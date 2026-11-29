@@ -589,14 +589,14 @@ impl Observation {
         let base = &task.identity.base;
         let instruction = match checks {
             CheckState::Conflict => format!(
-                "GitHub confirms a merge conflict at {head}. Fetch origin/{base}, rebase the task branch onto it, resolve the conflicts, run the relevant checks, and push the same PR branch with --force-with-lease."
+                "GitHub confirms a merge conflict at {head}. Fetch origin/{base}, update the task branch with it (rebase, or merge origin/{base} when the brief says not to rebase), resolve the conflicts, run the relevant checks, and push the same PR branch (with --force-with-lease after a rebase)."
             ),
             CheckState::BaseMoved => match pre_merge_check {
                 Some(command) => format!(
-                    "The base moved at reviewed head {head}. Fetch origin/{base}, rebase the task branch onto it, run the project's pre-merge check (`{command}`) and report its result, and push the same PR branch with --force-with-lease."
+                    "The base moved at reviewed head {head}. Fetch origin/{base}, update the task branch with it (rebase, or merge origin/{base} when the brief says not to rebase), run the project's pre-merge check (`{command}`) and report its result, and push the same PR branch (with --force-with-lease after a rebase)."
                 ),
                 None => format!(
-                    "The base moved at reviewed head {head}. Fetch origin/{base}, rebase the task branch onto it, run the relevant checks, and push the same PR branch with --force-with-lease."
+                    "The base moved at reviewed head {head}. Fetch origin/{base}, update the task branch with it (rebase, or merge origin/{base} when the brief says not to rebase), run the relevant checks, and push the same PR branch (with --force-with-lease after a rebase)."
                 ),
             },
             CheckState::FailedRequired(names) => format!(
