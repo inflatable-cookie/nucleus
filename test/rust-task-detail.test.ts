@@ -97,7 +97,7 @@ const looks = (ui: ReturnType<typeof mount>) =>
 const panel = (ui: ReturnType<typeof mount>) =>
   ["Planner question", "Your decision", "Needs attention", "Declined", "Held", "Report ready"].filter((name) => ui.query(name));
 const actions = (ui: ReturnType<typeof mount>) =>
-  ["Promoted", "Hold", "Move, Move", "Cancel", "Recheck", "Release", "Amend", "Open answer"].filter((name) => ui.query(name));
+  ["Promoted", "Hold", "Move, Move", "Done", "Cancel", "Recheck", "Release", "Amend", "Open answer"].filter((name) => ui.query(name));
 
 const done = (key: string, entered: number, left: number): Step => ({ key, state: "done", visits: [{ enteredAtMs: entered, leftAtMs: left }] });
 const baseCommands = [
@@ -414,6 +414,27 @@ test("queued on a prerequisite: the prerequisites, Promoted, and Cancel asks fir
   ui.press("Cancel task");
   await waitFor(() => posts.some(({ path }) => path === "/tasks/queued/commands"), 5000, "cancel posted");
   assert.deepEqual(posts.find(({ path }) => path === "/tasks/queued/commands")?.command, "cancel");
+});
+
+test("an audit with no PR finishes with Done and a reason", async () => {
+  const { ui } = await open("audit", {
+    phase: "working", stateLabel: "Working · planner", attention: "waiting", wait: null,
+    steps: steps(
+      { key: "queued", state: "done" },
+      { key: "working", state: "current", visits: [{ enteredAtMs: now - HOUR, leftAtMs: null }] },
+      { key: "review", state: "todo" }, { key: "merge", state: "todo" }, { key: "close", state: "todo" },
+    ),
+    commands: [{ name: "done", preflight: "ready" }, { name: "cancel", preflight: "ready" }],
+  });
+  assert.deepEqual(actions(ui), ["Done", "Cancel"]);
+  ui.press("Done");
+  assert.equal(ui.get("Mark done").props.disabled, true, "Done needs a reason");
+  ui.type("Reason", "Audit reported; nothing to merge");
+  ui.press("Mark done");
+  await waitFor(() => posts.some(({ path }) => path === "/tasks/audit/commands"), 5000, "done posted");
+  assert.deepEqual(posts.find(({ path }) => path === "/tasks/audit/commands")?.command, {
+    done: { reason: "Audit reported; nothing to merge" },
+  });
 });
 
 test("every history record kind renders, and an unknown one is skipped", async () => {
