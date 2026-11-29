@@ -293,29 +293,7 @@ async fn done_records_reason_actor_and_last_worker_summary_and_retires_checkout(
     fixture.admit_ordinary().await;
     let turn = fixture.reserve().await;
     let summary = "The follow-up audit found no code changes.\n\nThe old draft was closed.";
-    let pr = PullRequest {
-        url: format!("https://github.com/{REPOSITORY}/pull/17"),
-        head: fixture.head.clone(),
-    };
-    fixture
-        .report(
-            &turn,
-            &json!({"work":{"url":pr.url, "head":pr.head, "summary":summary}}),
-        )
-        .await;
-    let prior = fixture.service.task(TASK).await.unwrap();
-    let observation = Observation {
-        host: Observed::Unknown,
-        forge: Observed::Known(Forge::Closed(pr)),
-        workspace: Observed::Known(Workspace::Clean(fixture.head.clone())),
-    };
-    let action = nucleus_core::decide(&prior.task, &observation);
-    assert!(matches!(action, Action::Ask(_)));
-    fixture
-        .service
-        .apply(&prior, &observation, action)
-        .await
-        .unwrap();
+    fixture.report_closed_work(&turn, Some(summary)).await;
     let mut worker = fixture.idle_worker();
     worker["activeRunId"] = json!("native-run");
     fixture.observe_worker(&worker);
@@ -333,15 +311,7 @@ async fn done_records_reason_actor_and_last_worker_summary_and_retires_checkout(
     assert_eq!(response.status(), StatusCode::OK);
     let done = fixture.service.task(TASK).await.unwrap();
     assert_eq!(done.task.phase(), Phase::Done);
-    let audit = fixture
-        .service
-        .history(TASK, None, 20)
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|event| event.content.kind == "done_without_pr")
-        .unwrap();
-    let detail: Value = serde_json::from_str(&audit.content.detail).unwrap();
+    let detail = fixture.done_audit().await;
     assert_eq!(detail["reason"], "Audit accepted");
     assert_eq!(
         detail["authority"],
@@ -356,6 +326,33 @@ async fn done_records_reason_actor_and_last_worker_summary_and_retires_checkout(
         Action::Nothing
     );
     assert!(!fixture.checkout.exists());
+}
+
+#[tokio::test]
+async fn done_omits_an_earlier_summary_when_the_latest_work_report_has_none() {
+    let fixture = ReportFixture::new().await;
+    fixture.admit_ordinary().await;
+    let first = fixture.reserve().await;
+    fixture
+        .report_closed_work(&first, Some("First audit findings."))
+        .await;
+
+    let latest = fixture.revise("Recheck the findings").await;
+    fixture.report_closed_work(&latest, None).await;
+    let mut worker = fixture.idle_worker();
+    worker["pendingBackgroundTasks"] = json!([]);
+    fixture.observe_worker(&worker);
+    assert_eq!(
+        fixture
+            .command(json!({"done":{"reason":"Recheck complete"}}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        fixture.done_audit().await.get("workerSummary"),
+        Some(&Value::Null)
+    );
 }
 
 async fn assert_done_refusal(response: Response, expected: &str) {
@@ -1179,6 +1176,7 @@ impl ReportFixture {
             checkout.allocate(&self.head).expect("worktree"),
             Workspace::Clean(self.head.clone())
         );
+        let forge = task.pull_request().cloned().map(Forge::Closed);
         let observation = Observation {
             host: task
                 .threads()
@@ -1189,7 +1187,7 @@ impl ReportFixture {
                         state: RetainedThread::Queueable,
                     })
                 }),
-            forge: Observed::Unknown,
+            forge: forge.map_or(Observed::Unknown, Observed::Known),
             workspace: Observed::Known(Workspace::Clean(self.head.clone())),
         };
         if task.phase() == Phase::Queued {
@@ -1295,6 +1293,42 @@ impl ReportFixture {
             post_json(&self.api, &turn.callback(), turn.key(), report).await,
             StatusCode::NO_CONTENT
         );
+    }
+
+    async fn report_closed_work(&self, turn: &ReportTurn, summary: Option<&str>) {
+        let pr = PullRequest {
+            url: format!("https://github.com/{REPOSITORY}/pull/17"),
+            head: self.head.clone(),
+        };
+        let mut report = json!({"work":{"url":pr.url, "head":pr.head}});
+        if let Some(summary) = summary {
+            report["work"]["summary"] = json!(summary);
+        }
+        self.report(turn, &report).await;
+        let prior = self.service.task(TASK).await.unwrap();
+        let observation = Observation {
+            host: Observed::Unknown,
+            forge: Observed::Known(Forge::Closed(pr)),
+            workspace: Observed::Known(Workspace::Clean(self.head.clone())),
+        };
+        let action = nucleus_core::decide(&prior.task, &observation);
+        assert!(matches!(action, Action::Ask(_)));
+        self.service
+            .apply(&prior, &observation, action)
+            .await
+            .unwrap();
+    }
+
+    async fn done_audit(&self) -> Value {
+        let audit = self
+            .service
+            .history(TASK, None, 20)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|event| event.content.kind == "done_without_pr")
+            .unwrap();
+        serde_json::from_str(&audit.content.detail).unwrap()
     }
 
     async fn deliver(&self, turn: &ReportTurn, report: &Value) -> nucleus_store::TaskRow {

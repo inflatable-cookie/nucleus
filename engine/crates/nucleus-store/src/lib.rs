@@ -1305,7 +1305,7 @@ impl Store {
         )?)
     }
 
-    /// The latest authenticated worker summary, including older display records.
+    /// The latest authenticated work report's summary, including older display records.
     ///
     /// # Errors
     /// Returns an error if the task history cannot be read.
@@ -1317,11 +1317,10 @@ impl Store {
              WHERE e.task_id = ?1 AND e.kind = 'reported'
              AND json_extract(record.value, '$.kind') = 'run_reported'
              AND json_extract(record.value, '$.outcome.kind') = 'work'
-             AND json_type(record.value, '$.outcome.summary') = 'text'
              ORDER BY e.sequence DESC LIMIT 1",
             [id],
             |row| row.get(0),
-        ).optional()?)
+        ).optional()?.flatten())
     }
 
     fn last_event_text(
