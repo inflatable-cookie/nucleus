@@ -263,6 +263,20 @@ pub(super) fn decorate(prior: &Task, task: &Task, audit: &EventDraft, store: &St
             outcome: Some(report_outcome(task, report)),
         });
     }
+    if let Some(delivery) = task.text_report()
+        && let Some(run) = prior_run
+        && run.report().is_none()
+        && let Some(sent_at_ms) = run.last_send_at_ms()
+    {
+        records.insert(
+            0,
+            Milestone::RunReported {
+                instance: run.launch().instance.clone(),
+                sent_at_ms,
+                outcome: Some(report_outcome(task, &Report::ReportReady(delivery.clone()))),
+            },
+        );
+    }
     if let Some(pr) = task.pull_request()
         && prior.pull_request().is_none_or(|old| old.url != pr.url)
     {

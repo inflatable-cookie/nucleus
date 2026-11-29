@@ -404,6 +404,25 @@ fn check_live_threads(
 }
 
 impl T3 {
+    /// Check that retained roles are quiet in the synchronized shell.
+    ///
+    /// # Errors
+    /// Returns an error if a role is active, its binding differs, or its state is unknown.
+    pub fn require_idle_roles(&self, binding: &Binding, task: &Task) -> Result<(), HostError> {
+        self.rpc.with_shell(|shell| {
+            for thread in [Role::Worker, Role::Reviewer]
+                .into_iter()
+                .filter_map(|role| task.threads().get(role))
+            {
+                let row = shell
+                    .and_then(|shell| shell.marker(thread))
+                    .ok_or(HostError::Uncertain)?;
+                check_quiet_thread(binding, &row)?;
+            }
+            Ok(())
+        })
+    }
+
     /// Check both shell inventories and resolve omitted bound threads before checkout closeout.
     ///
     /// # Errors

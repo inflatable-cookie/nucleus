@@ -945,7 +945,8 @@ warning once per name. It validates the readiness of each recognized command.
 | Command | Effect |
 |---|---|
 | `move REF PHASE` | Ends any live run and moves the task when preflight allows it. Return a delivered report to work with `move REF work --instruction TEXT`. |
-| `complete REF --version V --lane KEY --artifact-version N --digest DIGEST --reason TEXT` | Accepts the exact delivered report for a report-only task. |
+| `complete REF --version V --lane KEY --artifact-version N --digest DIGEST --reason TEXT` | Accepts the exact delivered report for a lane-backed task. |
+| `done REF --reason TEXT` | The task planner or operator closes ordinary work without code to merge under ruling 71. |
 | `answer` | Answers the open question. Work guidance becomes a new brief version, retry clears the capped count, and authorized acceptance binds to the exact observed head. |
 | `cancel` | Ends any live run and sets `cancelled`. Leaves the worktree if it is dirty. |
 | `amend` | Replaces the brief and records the new version; rejects changes to delivery policy or `queue.priority`. |

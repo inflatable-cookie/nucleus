@@ -164,6 +164,12 @@ enum Action {
         #[arg(long)]
         reason: String,
     },
+    /// Mark ordinary work done when it has no code to merge.
+    Done {
+        id: String,
+        #[arg(long)]
+        reason: String,
+    },
     /// Answer the current question.
     Answer {
         id: String,
@@ -811,6 +817,7 @@ async fn control(endpoint: SocketAddr, action: Action) -> Result<()> {
                 reason,
             },
         )?,
+        A::Done { id, reason } => command_path(&id, Command::Done { reason })?,
         A::Answer { id, answer } => command_path(&id, Command::Answer(answer.into()))?,
         A::Cancel { id } => command_path(&id, Command::Cancel)?,
         A::Amend { id } => command_path(&id, Command::Amend(stdin_brief()?))?,

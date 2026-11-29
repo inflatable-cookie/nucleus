@@ -505,9 +505,11 @@ export function RustTaskDialog({
           {detail.report.delivery && (
             <>
               <Markdown text={detail.report.delivery.summary} c={c} />
-              <Text style={metaText(c)}>
-                {`${detail.report.delivery.artifact.key} · version ${detail.report.delivery.artifact.version}`}
-              </Text>
+              {detail.report.delivery.artifact && (
+                <Text style={metaText(c)}>
+                  {`${detail.report.delivery.artifact.key} · version ${detail.report.delivery.artifact.version}`}
+                </Text>
+              )}
             </>
           )}
           {detail.report.failure && (
@@ -807,8 +809,8 @@ function ReportActions({
   setReason: (value: string) => void;
   run: (command: RustCommand) => void;
 }) {
-  const delivery = detail.report?.delivery;
-  if (!delivery) return null;
+  const artifact = detail.report?.delivery?.artifact;
+  if (!artifact) return null;
   const open = panel === "complete" || panel === "move_work";
   return (
     <>
@@ -839,7 +841,7 @@ function ReportActions({
             onPress={() =>
               run(
                 panel === "complete"
-                  ? { complete: { version: detail.version, artifact: delivery.artifact, reason: reason.trim() } }
+                  ? { complete: { version: detail.version, artifact, reason: reason.trim() } }
                   : { move_work: { instruction: reason.trim() } },
               )
             }

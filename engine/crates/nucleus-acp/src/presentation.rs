@@ -327,16 +327,13 @@ fn plan(detail: &Detail) -> Value {
                     content = format!("{reference} · {content}");
                 }
                 if detail.phase == Phase::ReportReady
-                    && let Some(delivery) = detail
+                    && let Some(artifact) = detail
                         .report
                         .as_ref()
                         .and_then(|report| report.delivery.as_ref())
+                        .and_then(|delivery| delivery.artifact.as_ref())
                 {
-                    let _ = write!(
-                        content,
-                        " · {} v{}",
-                        delivery.artifact.key, delivery.artifact.version
-                    );
+                    let _ = write!(content, " · {} v{}", artifact.key, artifact.version);
                 }
             }
             for suffix in [&step.round_label, &step.note].into_iter().flatten() {

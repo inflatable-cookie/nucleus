@@ -157,16 +157,16 @@ impl Service {
         let mut identity =
             admission_identity(id, reference, input.review.as_ref(), caller, &route)?;
         let lane = delivery_lane(&policy, &[])?;
+        if policy.report_only == Some(true) && input.review.is_some() {
+            return Err(ServiceError::ReportInput(
+                "a report-only task cannot enter through a pull request".into(),
+            ));
+        }
         if let Some(lane) = &lane {
-            if input.review.is_some() {
-                return Err(ServiceError::ReportInput(
-                    "a report-only task cannot enter through a pull request".into(),
-                ));
-            }
             require_report_lanes(&state, &route, &policy, &[], lane)?;
         } else if input.planning_commit.is_some() {
             return Err(ServiceError::ReportInput(
-                "planningCommit is supported for report-only tasks".into(),
+                "planningCommit requires a lane-backed report-only task".into(),
             ));
         }
         drop(state);
@@ -356,17 +356,16 @@ impl Service {
             caller,
             scope,
         } = admission;
-        let task = if let Some(lane) = &lane {
-            let head = self
-                .capture_report_base(&identity, planning_commit.as_ref())
-                .await?;
-            Task::new_report_only(
-                identity,
-                brief,
-                route.project_id.clone(),
-                lane.clone(),
-                head,
-            )
+        let task = if policy.report_only == Some(true) {
+            let destination = if let Some(lane) = &lane {
+                let head = self
+                    .capture_report_base(&identity, planning_commit.as_ref())
+                    .await?;
+                Some((lane.clone(), head))
+            } else {
+                None
+            };
+            Task::new_report_only(identity, brief, route.project_id.clone(), destination)
         } else {
             admitted_code_task(identity, brief, review, &policy, caller)?
         };
@@ -952,11 +951,6 @@ fn delivery_lane(
         return Ok(Some(lane.clone()));
     }
     let lanes: std::collections::BTreeSet<_> = policy.lanes().iter().chain(attached).collect();
-    if lanes.is_empty() {
-        return Err(ServiceError::ReportInput(
-            "queue.reportOnly requires an attached lane".into(),
-        ));
-    }
     if lanes.len() > 1 {
         return Err(ServiceError::ReportInput("multiple lanes are attached; choose one with queue.reportLane and include it in queue.lanes".into()));
     }

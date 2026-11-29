@@ -1024,8 +1024,7 @@ fn a_silent_report_only_reminder_parks_with_an_owner_action() {
         base.identity().clone(),
         base.brief().text.clone(),
         "fixture".into(),
-        "delivery".into(),
-        sha('a'),
+        Some(("delivery".into(), sha('a'))),
     );
     let obs = observation();
     assert_eq!(task.reconcile(&obs), Action::Advance(Phase::Working));
