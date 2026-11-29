@@ -139,6 +139,12 @@ pub enum Retirement {
     Removed,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalWorkspace {
+    Workspace(Workspace),
+    Detached,
+}
+
 type RetirementStep<'a> = &'a dyn Fn() -> Result<(), WorkError>;
 
 /// Shared by a blocking call and the caller awaiting it. A caller which stops
@@ -794,6 +800,32 @@ impl Checkout<'_> {
         }
     }
 
+    /// Observe the owned checkout for terminal task retirement. A folder at the
+    /// task path with no `.git` entry and no listing in `git worktree list` is
+    /// already detached.
+    ///
+    /// # Errors
+    /// Returns an error if the checkout cannot be verified or belongs elsewhere.
+    pub fn observe_terminal_retirement(&self) -> Result<TerminalWorkspace, WorkError> {
+        self.worktrees.root.verify()?;
+        let metadata = match fs::symlink_metadata(&self.path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                self.worktrees.root.verify()?;
+                return Ok(TerminalWorkspace::Workspace(Workspace::Absent));
+            }
+            Err(error) => return Err(error.into()),
+        };
+        if !metadata.is_dir() || self.path.canonicalize()? != self.path {
+            return Err(WorkError::WrongCheckout);
+        }
+        if missing(&self.path.join(".git"))? && !self.listed_in_worktrees()? {
+            return Ok(TerminalWorkspace::Detached);
+        }
+        self.observe_for_retirement()
+            .map(TerminalWorkspace::Workspace)
+    }
+
     /// Observe the owned checkout for retirement, including an interrupted removal
     /// whose `.git` link was unlinked while its prunable Git registration remains.
     ///
@@ -1223,6 +1255,53 @@ impl Checkout<'_> {
         }
     }
 
+    /// Move an already-detached terminal task folder (no `.git` and not listed
+    /// in `git worktree list`) into same-volume trash under the caller's
+    /// admission guard, then prune any stale registration.
+    ///
+    /// # Errors
+    /// Returns an error if verification, guarded trash move, or cleanup fails.
+    pub fn retire_detached_guarded(
+        &self,
+        guard: impl FnOnce(RetirementStep<'_>) -> Result<bool, WorkError>,
+    ) -> Result<Retirement, WorkError> {
+        self.worktrees.root.verify()?;
+        if missing(&self.path)? {
+            return self.retire_prunable_registration(guard);
+        }
+        let metadata = self.path.symlink_metadata()?;
+        if !metadata.is_dir() || self.path.canonicalize()? != self.path {
+            return Err(WorkError::WrongCheckout);
+        }
+        if !missing(&self.path.join(".git"))? || self.listed_in_worktrees()? {
+            return Ok(Retirement::Retained);
+        }
+        let initial_id = (metadata.dev(), metadata.ino());
+        let outcome = self.move_to_trash(guard, |staged| {
+            let current = match self.path.symlink_metadata() {
+                Ok(current) => current,
+                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+                Err(error) => return Err(error.into()),
+            };
+            if !current.is_dir()
+                || (current.dev(), current.ino()) != initial_id
+                || (current.dev(), current.ino()) != (staged.dev(), staged.ino())
+                || self.path.canonicalize()? != self.path
+            {
+                return Ok(false);
+            }
+            Ok(missing(&self.path.join(".git"))? && !self.listed_in_worktrees()?)
+        })?;
+        if outcome != Retirement::Removed {
+            return Ok(outcome);
+        }
+        if self.prunable_identity()?.is_some() {
+            let _step = self.admit()?;
+            self.remove(&[])?;
+        }
+        Ok(Retirement::Removed)
+    }
+
     fn retire_to_trash(
         &self,
         published: &Head,
@@ -1233,6 +1312,22 @@ impl Checkout<'_> {
             return Ok(Retirement::Retained);
         }
         self.require_unlocked(&admin)?;
+        let outcome = self.move_to_trash(guard, |_| Ok(true))?;
+        if outcome != Retirement::Removed {
+            return Ok(outcome);
+        }
+        // A refusal leaves a prunable registration. Git must also refuse a
+        // directory recreated by a late write between the path check and removal.
+        let _step = self.admit()?;
+        self.remove(&[])?;
+        Ok(Retirement::Removed)
+    }
+
+    fn move_to_trash(
+        &self,
+        guard: impl FnOnce(RetirementStep<'_>) -> Result<bool, WorkError>,
+        recheck: impl Fn(&fs::Metadata) -> Result<bool, WorkError>,
+    ) -> Result<Retirement, WorkError> {
         {
             let _step = self.admit()?;
             self.worktrees.root.ensure_child(Path::new(TRASH))?;
@@ -1265,6 +1360,7 @@ impl Checkout<'_> {
                 Err(error) => return Err(error.into()),
             }
         }
+        let retained = std::cell::Cell::new(false);
         let result = (|| -> Result<bool, WorkError> {
             let entry_info = entry.symlink_metadata()?;
             let mut marker = fs::File::create_new(entry.join(TRASH_MARKER))?;
@@ -1274,6 +1370,10 @@ impl Checkout<'_> {
             self.worktrees.root.verify()?;
             guard(&|| {
                 let _step = self.worktrees.custody.mutate()?;
+                if !recheck(&checkout_info)? {
+                    retained.set(true);
+                    return Ok(());
+                }
                 renameat_with(
                     CWD,
                     &self.path,
@@ -1285,6 +1385,11 @@ impl Checkout<'_> {
                 Ok(())
             })
         })();
+        if retained.get() {
+            let _ = fs::remove_file(entry.join(TRASH_MARKER));
+            let _ = fs::remove_dir(&entry);
+            return Ok(Retirement::Retained);
+        }
         if !matches!(result, Ok(true)) {
             let _ = fs::remove_file(entry.join(TRASH_MARKER));
             let _ = fs::remove_dir(&entry);
@@ -1293,11 +1398,31 @@ impl Checkout<'_> {
         if !missing(&self.path)? {
             return Err(WorkError::WrongCheckout);
         }
-        // A refusal leaves a prunable registration. Git must also refuse a
-        // directory recreated by a late write between the path check and removal.
-        let _step = self.admit()?;
-        self.remove(&[])?;
         Ok(Retirement::Removed)
+    }
+
+    fn listed_in_worktrees(&self) -> Result<bool, WorkError> {
+        let repository = self.git_identity(&self.repository)?;
+        if repository.root() != self.repository {
+            return Err(WorkError::WrongCheckout);
+        }
+        let listed = match self.git(&self.repository, &["worktree", "list", "--porcelain", "-z"]) {
+            Ok(output) => output
+                .split('\0')
+                .filter_map(|line| line.strip_prefix("worktree "))
+                .any(|entry| {
+                    let candidate = Path::new(entry);
+                    candidate == self.path
+                        || candidate.canonicalize().ok().as_deref() == Some(self.path.as_path())
+                }),
+            Err(WorkError::Git { source, .. })
+                if source.code() == GitFailureCode::OutputTooLarge =>
+            {
+                return Ok(self.find_worktree_admin(&repository)?.is_some());
+            }
+            Err(error) => return Err(error),
+        };
+        Ok(listed || self.find_worktree_admin(&repository)?.is_some())
     }
 
     fn verified_admin_for_retirement(&self) -> Result<(PathBuf, Head), WorkError> {

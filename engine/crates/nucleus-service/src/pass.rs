@@ -20,7 +20,7 @@ use nucleus_hosts::{
 use nucleus_store::{
     CriticalReviewFallback, DispatchMode, ParentDelivery, ParentResult, StoreError, TaskRow,
 };
-use nucleus_work::{Checkout, Retirement, WorkError};
+use nucleus_work::{Checkout, Retirement, TerminalWorkspace, WorkError};
 use tokio::sync::RwLockReadGuard;
 
 use crate::{
@@ -199,6 +199,11 @@ fn parent_hold_write(
     ))
 }
 
+enum RetireMode {
+    Checkout(Workspace, Option<Head>),
+    Detached,
+}
+
 enum SendAttempt {
     Deferred,
     Prerequisite,
@@ -310,7 +315,17 @@ impl Service {
         let worktrees = self.worktrees();
         let checkout = worktrees.registered(&route.checkout, &identity.repository, &identity.id)?;
         let binding = self.checkout_binding(identity, &route, &checkout)?;
-        let workspace = self.observe_checkout_for_retirement(&checkout).await?;
+        let workspace = match self
+            .observe_checkout_for_terminal_retirement(&checkout)
+            .await?
+        {
+            TerminalWorkspace::Detached => {
+                return self
+                    .retire_detached_terminal_checkout(host, task, &binding, &checkout)
+                    .await;
+            }
+            TerminalWorkspace::Workspace(workspace) => workspace,
+        };
         if workspace == Workspace::Absent {
             if self.has_prunable_registration(&checkout).await?
                 && self
@@ -364,6 +379,30 @@ impl Service {
                 ServiceError::ReportCheckout("the checkout changed after publication was proved"),
             ),
             Retirement::Retained => Err(retained()),
+            Retirement::Deferred => Err(ServiceError::CheckoutRetained(
+                "Waiting for running Dispatch before removing the checkout.".into(),
+            )),
+            Retirement::Removed | Retirement::Absent => Ok(Action::Nothing),
+        }
+    }
+
+    async fn retire_detached_terminal_checkout(
+        &self,
+        host: &impl TaskHost,
+        task: &Task,
+        binding: &Binding,
+        checkout: &Checkout<'_>,
+    ) -> Result<Action, ServiceError> {
+        self.sweep_terminal_processes(host, task, binding, checkout)
+            .await;
+        match self
+            .retire_detached_if_idle(task, binding, checkout)
+            .await
+            .map_err(checkout_retirement_wait)?
+        {
+            Retirement::Retained => Err(ServiceError::CheckoutRetained(
+                "The task checkout was retained. Inspect its local changes.".into(),
+            )),
             Retirement::Deferred => Err(ServiceError::CheckoutRetained(
                 "Waiting for running Dispatch before removing the checkout.".into(),
             )),
@@ -2339,12 +2378,37 @@ impl Service {
         } else {
             Workspace::Absent
         };
+        self.retire_guarded_if_idle(
+            task,
+            binding,
+            checkout,
+            RetireMode::Checkout(initial, head.cloned()),
+        )
+        .await
+    }
+
+    async fn retire_detached_if_idle(
+        &self,
+        task: &Task,
+        binding: &Binding,
+        checkout: &Checkout<'_>,
+    ) -> Result<Retirement, ServiceError> {
+        self.retire_guarded_if_idle(task, binding, checkout, RetireMode::Detached)
+            .await
+    }
+
+    async fn retire_guarded_if_idle(
+        &self,
+        task: &Task,
+        binding: &Binding,
+        checkout: &Checkout<'_>,
+        mode: RetireMode,
+    ) -> Result<Retirement, ServiceError> {
         if self.dispatch_mode().await != DispatchMode::Running {
             return Ok(Retirement::Deferred);
         }
         let quiet = self.host.prepare_quiet_checkout(binding, task).await?;
         let state = self.state.clone();
-        let head = head.cloned();
         let (outcome, host_error) = self
             .checkout_job(
                 checkout,
@@ -2352,22 +2416,27 @@ impl Service {
                 Limit::Change,
                 move |checkout| {
                     let mut host_error = None;
-                    let outcome =
-                        checkout.finish_retirement_guarded(initial, head.as_ref(), |step| {
-                            let Ok(state) = state.try_lock() else {
-                                return Ok(false);
-                            };
-                            if state.dispatch_mode() != DispatchMode::Running {
-                                return Ok(false);
+                    let guard = |step: &dyn Fn() -> Result<(), WorkError>| {
+                        let Ok(state) = state.try_lock() else {
+                            return Ok(false);
+                        };
+                        if state.dispatch_mode() != DispatchMode::Running {
+                            return Ok(false);
+                        }
+                        match quiet.with_quiet_shell(step) {
+                            Ok(result) => result.map(|()| true),
+                            Err(error) => {
+                                host_error = Some(error);
+                                Ok(false)
                             }
-                            match quiet.with_quiet_shell(step) {
-                                Ok(result) => result.map(|()| true),
-                                Err(error) => {
-                                    host_error = Some(error);
-                                    Ok(false)
-                                }
-                            }
-                        })?;
+                        }
+                    };
+                    let outcome = match mode {
+                        RetireMode::Checkout(initial, head) => {
+                            checkout.finish_retirement_guarded(initial, head.as_ref(), guard)?
+                        }
+                        RetireMode::Detached => checkout.retire_detached_guarded(guard)?,
+                    };
                     Ok((outcome, host_error))
                 },
             )

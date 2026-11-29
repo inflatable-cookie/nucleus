@@ -1279,3 +1279,156 @@ fn a_missing_work_root_is_unavailable_rather_than_an_absent_checkout() {
     fs::rename(&away, &work).unwrap();
     assert_eq!(checkout.observe().unwrap(), Workspace::Clean(head));
 }
+
+#[test]
+fn terminal_retirement_trashes_detached_folder_without_git_metadata_and_keeps_listed_worktrees() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().join("repo");
+    let head = repository(&repo);
+    let worktrees = worktrees(root.path());
+    let storage = SettingsFile::open(root.path()).unwrap().storage().unwrap();
+    let checkout = worktrees
+        .checkout(&repo, "example/fixture", "task-detached")
+        .unwrap();
+    checkout.allocate(&head).unwrap();
+
+    fs::write(checkout.path().join("CLAUDE.md"), "notes").unwrap();
+    fs::create_dir_all(checkout.path().join("apps/web")).unwrap();
+    fs::write(checkout.path().join("apps/web/index.ts"), "export {};").unwrap();
+    fs::remove_file(checkout.path().join(".git")).unwrap();
+
+    // While git worktree list still names the path, terminal retirement keeps today's path.
+    assert_eq!(
+        checkout.observe_terminal_retirement().unwrap(),
+        nucleus_work::TerminalWorkspace::Workspace(Workspace::Dirty)
+    );
+    assert_eq!(
+        checkout
+            .retire_detached_guarded(|step| step().map(|()| true))
+            .unwrap(),
+        Retirement::Retained
+    );
+    assert!(checkout.path().is_dir());
+
+    // Once the registration is gone too, git metadata is absent and the folder is detached.
+    git(&repo, &["worktree", "prune"]);
+    assert!(checkout.observe().is_err());
+    assert!(checkout.observe_for_retirement().is_err());
+    assert_eq!(
+        checkout.observe_terminal_retirement().unwrap(),
+        nucleus_work::TerminalWorkspace::Detached
+    );
+    assert_eq!(
+        checkout
+            .retire_detached_guarded(|step| step().map(|()| true))
+            .unwrap(),
+        Retirement::Removed
+    );
+    assert!(!checkout.path().exists());
+    assert_eq!(
+        checkout.observe_terminal_retirement().unwrap(),
+        nucleus_work::TerminalWorkspace::Workspace(Workspace::Absent)
+    );
+    let entries: Vec<_> = fs::read_dir(storage.work().path().join(".trash"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        fs::read_to_string(entries[0].join("checkout/CLAUDE.md")).unwrap(),
+        "notes"
+    );
+    assert_eq!(
+        fs::read_to_string(entries[0].join("checkout/apps/web/index.ts")).unwrap(),
+        "export {};"
+    );
+    nucleus_work::prune_trash(storage.work(), u64::MAX, |_| true).unwrap();
+    assert_eq!(
+        fs::read_dir(storage.work().path().join(".trash"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn detached_retirement_retains_when_metadata_registration_or_folder_changes_before_guarded_step() {
+    #[derive(Clone, Copy)]
+    enum Race {
+        DotGitCreated,
+        RegistrationRestored,
+        FolderReplaced,
+    }
+
+    for (index, race) in [
+        Race::DotGitCreated,
+        Race::RegistrationRestored,
+        Race::FolderReplaced,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("repo");
+        let head = repository(&repo);
+        let worktrees = worktrees(root.path());
+        let storage = SettingsFile::open(root.path()).unwrap().storage().unwrap();
+        let checkout = worktrees
+            .checkout(&repo, "example/fixture", &format!("task-race-{index}"))
+            .unwrap();
+        checkout.allocate(&head).unwrap();
+
+        let admin = PathBuf::from(
+            git(checkout.path(), &["rev-parse", "--absolute-git-dir"]).trim_end_matches('\n'),
+        );
+        let saved_admin = root.path().join("saved-admin");
+        if matches!(race, Race::RegistrationRestored) {
+            fs::rename(&admin, &saved_admin).unwrap();
+        }
+        fs::remove_file(checkout.path().join(".git")).unwrap();
+        git(&repo, &["worktree", "prune"]);
+        fs::write(checkout.path().join("CLAUDE.md"), "keep").unwrap();
+        assert_eq!(
+            checkout.observe_terminal_retirement().unwrap(),
+            nucleus_work::TerminalWorkspace::Detached
+        );
+
+        let path = checkout.path().to_owned();
+        let replaced = root.path().join("replaced-folder");
+        let outcome = checkout
+            .retire_detached_guarded(|step| {
+                match race {
+                    Race::DotGitCreated => {
+                        fs::write(path.join(".git"), "gitdir: /nonexistent\n").unwrap();
+                    }
+                    Race::RegistrationRestored => {
+                        fs::create_dir_all(admin.parent().unwrap()).unwrap();
+                        fs::rename(&saved_admin, &admin).unwrap();
+                    }
+                    Race::FolderReplaced => {
+                        fs::rename(&path, &replaced).unwrap();
+                        fs::create_dir(&path).unwrap();
+                        fs::write(path.join("CLAUDE.md"), "fresh").unwrap();
+                    }
+                }
+                step().map(|()| true)
+            })
+            .unwrap();
+
+        assert_eq!(outcome, Retirement::Retained);
+        assert!(path.is_dir());
+        assert_eq!(
+            fs::read_dir(storage.work().path().join(".trash"))
+                .unwrap()
+                .count(),
+            0
+        );
+        match race {
+            Race::DotGitCreated => assert!(path.join(".git").is_file()),
+            Race::RegistrationRestored => assert!(admin.is_dir()),
+            Race::FolderReplaced => {
+                assert_eq!(fs::read_to_string(path.join("CLAUDE.md")).unwrap(), "fresh");
+            }
+        }
+    }
+}
