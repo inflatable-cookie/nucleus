@@ -57,12 +57,12 @@ const task = (id: string, since: string | null): PipelineCard =>
     value: { id, hold: since === null ? undefined : { since } },
   }) as unknown as PipelineCard;
 
-test("the menu lists Needs you, Planning, Leads, Papercuts, Queue, Working, In review and Closing, with no Active entry", () => {
+test("the menu lists Planning, Needs you, Leads, Papercuts, Queue, Working, In review and Closing, with no Active entry", () => {
   assert.deepEqual(
     inboxViews.map((view) => view.id),
     [
-      "needs",
       "planning",
+      "needs",
       "leads",
       "papercuts",
       "queue",
@@ -74,8 +74,8 @@ test("the menu lists Needs you, Planning, Leads, Papercuts, Queue, Working, In r
   assert.deepEqual(
     inboxViews.map((view) => view.label),
     [
-      "Needs you",
       "Planning",
+      "Needs you",
       "Leads",
       "Papercuts",
       "Queue",

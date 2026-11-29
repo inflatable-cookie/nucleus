@@ -791,8 +791,8 @@ async function verifyViewport(compact: boolean) {
     await settle(ui);
     // Tom, 2026-11-21: the menu replaces the Tasks, Planning and QA runs tabs.
     assert.deepEqual(navigationLabels(ui).map(viewName), [
-      "Needs you",
       "Planning",
+      "Needs you",
       "Leads",
       "Papercuts",
       "Queue",
@@ -1341,8 +1341,8 @@ for (const compact of [false, true]) {
       assert.deepEqual(
         navigationLabels(ui),
         [
-          "Needs you",
           "Planning",
+          "Needs you",
           "Leads",
           "Papercuts",
           "Queue",
@@ -1456,9 +1456,9 @@ test("the narrow drawer lists Working, In review and Closing top-level with grou
             : `other:${node.type}`,
       ),
       [
-        "entry:Needs you",
-        "divider",
         "entry:Planning",
+        "divider",
+        "entry:Needs you",
         "entry:Leads",
         "entry:Papercuts",
         "entry:Queue",
@@ -1538,11 +1538,11 @@ for (const compact of [false, true]) {
         () => Boolean(ui.query("History, 1")),
         "Rust task counts did not load",
       );
-      // nucleus#1667: Projects tops the menu, above Needs you.
+      // nucleus#1667: Projects tops the menu, with Planning under it.
       assert.deepEqual(navigationLabels(ui).map(viewName), [
         "Projects",
-        "Needs you",
         "Planning",
+        "Needs you",
         "Leads",
         "Papercuts",
         "Queue",
@@ -1558,10 +1558,10 @@ for (const compact of [false, true]) {
       const gaps = menu.filter(
         (node) => node.type === "View" && node.props.style?.height === space.md,
       );
-      assert.equal(gaps.length, 3);
+      assert.equal(gaps.length, 2);
       for (const gap of gaps)
         assert.equal(gap.props.style.backgroundColor, undefined);
-      // A gap after Projects, after Needs you, and before Working.
+      // A gap after Planning and before Working.
       assert.deepEqual(
         menu.map((node) =>
           gaps.includes(node)
@@ -1570,10 +1570,9 @@ for (const compact of [false, true]) {
         ),
         [
           "Projects",
+          "Planning",
           "gap",
           "Needs you",
-          "gap",
-          "Planning",
           "Leads",
           "Papercuts",
           "Queue",
