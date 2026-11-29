@@ -287,3 +287,202 @@ async fn retirement_requires_archive_or_deletion_evidence_for_omitted_roles() {
     assert_eq!(service.archive_done(&row).await.unwrap(), Action::Nothing);
     assert!(!base.exists());
 }
+
+#[tokio::test]
+async fn terminal_worktree_without_dot_git_is_trashed_once_and_next_pass_is_quiet() {
+    for prune_first in [true, false] {
+        let (home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
+        let (row, _) = settled_cleanup_task(&service, home.path(), false).await;
+        let head = service.fixture().start.clone();
+        let (forge, _forge) = publish_checkout_forge(head.clone()).await;
+        service.forge = forge;
+        service.set_fixture_acp_provider("fixture");
+        let route = service.project_for(row.task.identity()).await.unwrap();
+        let (base, roles) = {
+            let worktrees = service.worktrees();
+            let checkout = worktrees
+                .checkout(
+                    &service.fixture().checkout,
+                    REPOSITORY,
+                    &row.task.identity().id,
+                )
+                .unwrap();
+            checkout.allocate(&head).unwrap();
+            let binding = route.binding(&checkout).unwrap();
+            (
+                checkout.path().to_owned(),
+                archived_checkout_rows(&binding, &row.task),
+            )
+        };
+        let (host, _host) =
+            native_fixture(move |request| archive_snapshot_reply(request, 5, &roles)).await;
+        service.host = host;
+        service
+            .host
+            .fixture_held_shell(&json!({"kind":"snapshot","snapshot":{
+                "snapshotSequence":5,"projects":[],"threads":[]
+            }}));
+
+        std::fs::remove_file(base.join(".git")).unwrap();
+        if prune_first {
+            std::fs::write(base.join("CLAUDE.md"), "leftover").unwrap();
+            std::fs::create_dir_all(base.join("apps/web")).unwrap();
+            std::fs::write(base.join("apps/web/index.ts"), "export {};").unwrap();
+            let status = std::process::Command::new("git")
+                .args(["worktree", "prune"])
+                .current_dir(&service.fixture().checkout)
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+
+        assert_eq!(service.archive_done(&row).await.unwrap(), Action::Nothing);
+        assert!(!base.exists());
+        let trash_dir = service.storage.work().path().join(".trash");
+        let trashed: Vec<_> = std::fs::read_dir(&trash_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(trashed.len(), 1);
+        assert!(trashed[0].join(".nucleus-trash").is_file());
+        if prune_first {
+            assert_eq!(
+                std::fs::read_to_string(trashed[0].join("checkout/CLAUDE.md")).unwrap(),
+                "leftover"
+            );
+            assert!(trashed[0].join("checkout/apps/web/index.ts").is_file());
+        }
+        let listed = String::from_utf8(
+            std::process::Command::new("git")
+                .args(["worktree", "list", "--porcelain"])
+                .current_dir(&service.fixture().checkout)
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        assert!(!listed.contains(&row.task.identity().id));
+
+        let logs_before = crate::diagnostics::TEST_LINES.lock().unwrap().len();
+        assert_eq!(service.archive_done(&row).await.unwrap(), Action::Nothing);
+        assert_eq!(std::fs::read_dir(&trash_dir).unwrap().count(), 1);
+        let new_logs: Vec<_> = crate::diagnostics::TEST_LINES.lock().unwrap()[logs_before..]
+            .iter()
+            .filter(|line| line.contains(&row.task.identity().id))
+            .cloned()
+            .collect();
+        assert!(
+            new_logs.is_empty(),
+            "unexpected logs on second pass: {new_logs:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn non_terminal_worktree_without_dot_git_is_left_alone() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let head = service.fixture().start.clone();
+    let id = "active-missing-git";
+    let (template, _, _) = reservation(id, Entry::Brief, &head);
+    let task = Task::new(template.identity().clone(), "Active task".into(), None);
+    service
+        .state
+        .lock()
+        .await
+        .store
+        .create_with_facts(
+            &task,
+            &event("fixture"),
+            nucleus_store::TaskAdmissionFacts::default(),
+        )
+        .unwrap();
+    let row = service.task(id).await.unwrap();
+    assert!(!row.task.phase().is_terminal());
+
+    let worktrees = service.worktrees();
+    let checkout = worktrees
+        .checkout(&service.fixture().checkout, REPOSITORY, id)
+        .unwrap();
+    checkout.allocate(&head).unwrap();
+    std::fs::write(checkout.path().join("CLAUDE.md"), "keep").unwrap();
+    std::fs::create_dir_all(checkout.path().join("apps")).unwrap();
+    std::fs::remove_file(checkout.path().join(".git")).unwrap();
+    let status = std::process::Command::new("git")
+        .args(["worktree", "prune"])
+        .current_dir(&service.fixture().checkout)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    assert_eq!(service.archive_done(&row).await.unwrap(), Action::Nothing);
+    assert!(checkout.path().is_dir());
+    assert_eq!(
+        std::fs::read_to_string(checkout.path().join("CLAUDE.md")).unwrap(),
+        "keep"
+    );
+    let trash_dir = service.storage.work().path().join(".trash");
+    assert!(!trash_dir.exists() || std::fs::read_dir(&trash_dir).unwrap().count() == 0);
+}
+
+#[tokio::test]
+async fn normal_terminal_worktree_still_retires_as_today() {
+    let (home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let (row, _) = settled_cleanup_task(&service, home.path(), false).await;
+    let head = service.fixture().start.clone();
+    let (forge, _forge) = publish_checkout_forge(head.clone()).await;
+    service.forge = forge;
+    service.set_fixture_acp_provider("fixture");
+    let route = service.project_for(row.task.identity()).await.unwrap();
+    let (base, roles) = {
+        let worktrees = service.worktrees();
+        let checkout = worktrees
+            .checkout(
+                &service.fixture().checkout,
+                REPOSITORY,
+                &row.task.identity().id,
+            )
+            .unwrap();
+        checkout.allocate(&head).unwrap();
+        let binding = route.binding(&checkout).unwrap();
+        (
+            checkout.path().to_owned(),
+            archived_checkout_rows(&binding, &row.task),
+        )
+    };
+    let (host, _host) =
+        native_fixture(move |request| archive_snapshot_reply(request, 5, &roles)).await;
+    service.host = host;
+    service
+        .host
+        .fixture_held_shell(&json!({"kind":"snapshot","snapshot":{
+            "snapshotSequence":5,"projects":[],"threads":[]
+        }}));
+
+    // A normal worktree with local changes is still retained by custody checks.
+    let draft = base.join("draft.md");
+    std::fs::write(&draft, "unpublished").unwrap();
+    assert!(matches!(
+        service.archive_done(&row).await,
+        Err(ServiceError::CheckoutRetained(_))
+    ));
+    assert!(base.is_dir());
+    std::fs::remove_file(&draft).unwrap();
+
+    // Once clean at the published head, it retires to trash and removes its registration.
+    assert_eq!(service.archive_done(&row).await.unwrap(), Action::Nothing);
+    assert!(!base.exists());
+    let trash_dir = service.storage.work().path().join(".trash");
+    assert_eq!(std::fs::read_dir(&trash_dir).unwrap().count(), 1);
+    let listed = String::from_utf8(
+        std::process::Command::new("git")
+            .args(["worktree", "list", "--porcelain"])
+            .current_dir(&service.fixture().checkout)
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    assert!(!listed.contains(&row.task.identity().id));
+    assert_eq!(service.archive_done(&row).await.unwrap(), Action::Nothing);
+    assert_eq!(std::fs::read_dir(&trash_dir).unwrap().count(), 1);
+}

@@ -1279,3 +1279,74 @@ fn a_missing_work_root_is_unavailable_rather_than_an_absent_checkout() {
     fs::rename(&away, &work).unwrap();
     assert_eq!(checkout.observe().unwrap(), Workspace::Clean(head));
 }
+
+#[test]
+fn terminal_retirement_trashes_detached_folder_without_git_metadata_and_keeps_listed_worktrees() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().join("repo");
+    let head = repository(&repo);
+    let worktrees = worktrees(root.path());
+    let storage = SettingsFile::open(root.path()).unwrap().storage().unwrap();
+    let checkout = worktrees
+        .checkout(&repo, "example/fixture", "task-detached")
+        .unwrap();
+    checkout.allocate(&head).unwrap();
+
+    fs::write(checkout.path().join("CLAUDE.md"), "notes").unwrap();
+    fs::create_dir_all(checkout.path().join("apps/web")).unwrap();
+    fs::write(checkout.path().join("apps/web/index.ts"), "export {};").unwrap();
+    fs::remove_file(checkout.path().join(".git")).unwrap();
+
+    // While git worktree list still names the path, terminal retirement keeps today's path.
+    assert_eq!(
+        checkout.observe_terminal_retirement().unwrap(),
+        nucleus_work::TerminalWorkspace::Workspace(Workspace::Dirty)
+    );
+    assert_eq!(
+        checkout
+            .retire_detached_guarded(|step| step().map(|()| true))
+            .unwrap(),
+        Retirement::Retained
+    );
+    assert!(checkout.path().is_dir());
+
+    // Once the registration is gone too, git metadata is absent and the folder is detached.
+    git(&repo, &["worktree", "prune"]);
+    assert!(checkout.observe().is_err());
+    assert!(checkout.observe_for_retirement().is_err());
+    assert_eq!(
+        checkout.observe_terminal_retirement().unwrap(),
+        nucleus_work::TerminalWorkspace::Detached
+    );
+    assert_eq!(
+        checkout
+            .retire_detached_guarded(|step| step().map(|()| true))
+            .unwrap(),
+        Retirement::Removed
+    );
+    assert!(!checkout.path().exists());
+    assert_eq!(
+        checkout.observe_terminal_retirement().unwrap(),
+        nucleus_work::TerminalWorkspace::Workspace(Workspace::Absent)
+    );
+    let entries: Vec<_> = fs::read_dir(storage.work().path().join(".trash"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        fs::read_to_string(entries[0].join("checkout/CLAUDE.md")).unwrap(),
+        "notes"
+    );
+    assert_eq!(
+        fs::read_to_string(entries[0].join("checkout/apps/web/index.ts")).unwrap(),
+        "export {};"
+    );
+    nucleus_work::prune_trash(storage.work(), u64::MAX, |_| true).unwrap();
+    assert_eq!(
+        fs::read_dir(storage.work().path().join(".trash"))
+            .unwrap()
+            .count(),
+        0
+    );
+}

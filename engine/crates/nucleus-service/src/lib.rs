@@ -1733,6 +1733,23 @@ impl Service {
         .await
     }
 
+    #[expect(
+        clippy::redundant_closure_for_method_calls,
+        reason = "the method path is not general over the checkout's lifetime"
+    )]
+    async fn observe_checkout_for_terminal_retirement(
+        &self,
+        checkout: &Checkout<'_>,
+    ) -> Result<nucleus_work::TerminalWorkspace, WorkError> {
+        self.checkout_job(
+            checkout,
+            "observing the task checkout",
+            volume::Limit::Check,
+            |checkout| checkout.observe_terminal_retirement(),
+        )
+        .await
+    }
+
     async fn save(
         &self,
         prior: &TaskRow,
