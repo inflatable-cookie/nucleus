@@ -140,6 +140,8 @@ pub enum ServiceError {
     DependencyEdit(&'static str),
     #[error("task input is invalid")]
     Input,
+    #[error("Could not verify the pull request base. {0}.")]
+    ReviewBase(#[source] ForgeError),
     #[error("only the operator can attest external author models")]
     AuthorDeclarationOperator,
     #[error("{0}")]
@@ -1212,6 +1214,10 @@ impl Service {
         if owner_action {
             state.schedule.park(id);
         } else if !checking_workspace {
+            let waiting_on_forge = matches!(
+                wait,
+                Some(WaitReason::ForgeUnknown | WaitReason::ForgeBaseChanged)
+            );
             let (mut delay, priority) = schedule::retry(wait);
             if matches!(&detail, Some(WaitDetail::Observation(_)))
                 && wait == Some(WaitReason::HostUnknown)
@@ -1240,9 +1246,7 @@ impl Service {
                     | ServiceError::ParentHoldBackoff { until }
                     | ServiceError::ParentRetry { until, .. },
                 ) => *until,
-                _ if wait == Some(WaitReason::ForgeUnknown) => {
-                    now + self.forge_backoff().max(delay)
-                }
+                _ if waiting_on_forge => now + self.forge_backoff().max(delay),
                 _ if archive_due || wait == Some(WaitReason::HostUnknown) => {
                     (now + delay).max(self.host.request_retry_at().unwrap_or(now))
                 }
@@ -1257,7 +1261,7 @@ impl Service {
                 .is_some_and(|run| run.revoked() || run.last_send_at_ms().is_none())
                 || matches!(result, Err(ServiceError::ParentRetry { .. }))
                 || (previous == Priority::Effect && result.is_err())
-                || (row.task.phase() == Phase::Merging && wait == Some(WaitReason::ForgeUnknown))
+                || (row.task.phase() == Phase::Merging && waiting_on_forge)
             {
                 Priority::Effect
             } else if state.forge_requested.contains(id) {
@@ -2098,6 +2102,10 @@ fn task_wait(
             Some(WaitDetail::Blocked(format!(
                 "{error}. Use Recheck after the repair."
             ))),
+        ),
+        Err(ServiceError::Forge(ForgeError::BaseChanged)) => observation(
+            Wait::ForgeBaseChanged,
+            "The pull request base changed on GitHub.",
         ),
         Err(ServiceError::Forge(_) | ServiceError::ReviewTransitionDeferred { .. }) => {
             (Some(Wait::ForgeUnknown), None)

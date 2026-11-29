@@ -397,6 +397,132 @@ fn external_review_forge(
 }
 
 #[tokio::test]
+async fn review_entry_names_a_retargeted_pull_in_the_task_wait() {
+    let (_home, mut service, planner_server) =
+        enrolled_fixture(GitHub::new("fixture").unwrap()).await;
+    let head = service.fixture().start;
+    let retargeted = Arc::new(AtomicBool::new(false));
+    let (forge, server) = serve_forge(Router::new().route(
+        &format!("/repos/{REPOSITORY}/pulls/1"),
+        get({
+            let retargeted = retargeted.clone();
+            let head = head.clone();
+            move || {
+                let mut pull = forge_pull(&head);
+                pull["base"]["ref"] = json!(if retargeted.load(Ordering::Relaxed) {
+                    "main"
+                } else {
+                    "release/x"
+                });
+                std::future::ready(Json(pull))
+            }
+        }),
+    ))
+    .await;
+    service.forge = forge;
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [planner_controller(PLANNER_KEY, "planner")],
+    );
+    let admitted = post_as(
+        &api,
+        &format!("{PROJECT}/tasks"),
+        &PLANNER_KEY,
+        &json!({
+            "id":"release-review",
+            "brief":"---\nqueue: {complexity: low}\n---\nReview the release patch.",
+            "review":{"url":PR,"head":head},
+        }),
+    )
+    .await;
+    assert_eq!(admitted.status(), StatusCode::CREATED);
+    assert_eq!(json_body(admitted).await["identity"]["base"], "release/x");
+
+    retargeted.store(true, Ordering::Relaxed);
+    let outcomes = service.pass().await.unwrap();
+    assert!(matches!(
+        outcomes[0].result,
+        Err(ServiceError::Forge(ForgeError::BaseChanged))
+    ));
+    let detail = json_body(get_as(&api, "/v1/tasks/release-review", &PLANNER_KEY).await).await;
+    assert_eq!(detail["identity"]["base"], "release/x");
+    assert_eq!(detail["wait"], "forge_base_changed");
+    assert_eq!(
+        detail["waitDetail"],
+        "The pull request base changed on GitHub."
+    );
+    assert!(
+        service
+            .task("release-review")
+            .await
+            .unwrap()
+            .task
+            .run()
+            .is_none()
+    );
+    server.abort();
+    planner_server.abort();
+}
+
+#[tokio::test]
+async fn review_entry_requires_a_readable_base_in_the_selected_repository() {
+    let (_home, mut service) = fixture(GitHub::new("fixture").unwrap());
+    let head = service.fixture().start;
+    let mut foreign = forge_pull(&head);
+    foreign["base"]["repo"]["full_name"] = json!("fixture/other");
+    let (forge, server) = serve_forge(
+        Router::new()
+            .route(
+                &format!("/repos/{REPOSITORY}/pulls/1"),
+                get(move || async { Json(foreign) }),
+            )
+            .route(
+                &format!("/repos/{REPOSITORY}/pulls/2"),
+                get(|| async { StatusCode::BAD_GATEWAY }),
+            ),
+    )
+    .await;
+    service.forge = forge;
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "operator".into(),
+            },
+        }],
+    );
+    for (number, reason) in [(1, "identity does not match"), (2, "HTTP 502")] {
+        let refused = post_as(
+            &api,
+            &format!("{PROJECT}/tasks"),
+            &BOARD_KEY,
+            &json!({
+                "id":"unverified-review",
+                "brief":"---\nqueue: {complexity: low}\n---\nReview the fixture patch.",
+                "review":{"url":format!("https://github.com/{REPOSITORY}/pull/{number}"),"head":head},
+            }),
+        )
+        .await;
+        assert!(!refused.status().is_success());
+        let refused = json_body(refused).await;
+        let error = refused["error"].as_str().unwrap();
+        assert!(
+            error.contains("Could not verify the pull request base"),
+            "{error}"
+        );
+        assert!(error.contains(reason), "{error}");
+        assert!(matches!(
+            service.task("unverified-review").await,
+            Err(ServiceError::Missing)
+        ));
+    }
+    server.abort();
+}
+
+#[tokio::test]
 async fn review_entry_admission_retires_acceptance_when_the_exact_head_changes() {
     let (_home, mut service) = fixture(GitHub::new("fixture").unwrap());
     let head = service.fixture().start.clone();
@@ -435,7 +561,7 @@ async fn review_entry_admission_retires_acceptance_when_the_exact_head_changes()
         json_body(admitted).await["identity"]["entry"],
         "review_entry"
     );
-    assert_eq!(reads.load(Ordering::Relaxed), 0);
+    assert_eq!(reads.load(Ordering::Relaxed), 1);
 
     let _ = service.pass().await.expect("observe admitted PR");
     let asked = service.task("external").await.expect("task");

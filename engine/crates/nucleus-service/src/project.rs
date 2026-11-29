@@ -18,6 +18,7 @@ use crate::{Service, ServiceError, State, volume::Limit};
 pub(super) struct ProjectRoute {
     pub(super) project_id: String,
     pub(super) checkout: PathBuf,
+    registered_base: String,
     pub(super) host_project: String,
     pub(super) slots: Option<u32>,
     pub(super) repositories: Vec<String>,
@@ -67,12 +68,12 @@ impl Service {
         self.task_scope(identity)?;
         let (id, project, repo) = state
             .settings
-            .project_for_origin(&identity.repository)
-            .filter(|(_, _, repo)| repo.base == identity.base)
+            .project_for_task(identity)
             .ok_or(ServiceError::Project)?;
         Ok(ProjectRoute {
             project_id: id.into(),
             checkout: repo.path.clone(),
+            registered_base: repo.base.clone(),
             host_project: repo.host_project.clone().ok_or(ServiceError::Project)?,
             slots: (!project.archived).then(|| state.settings.project_slots(id)),
             repositories: project
@@ -100,7 +101,7 @@ impl Service {
     ) -> Result<Head, ServiceError> {
         let repository = identity.repository.clone();
         let checkout = route.checkout.clone();
-        let base = identity.base.clone();
+        let base = route.registered_base.clone();
         let git = self.git.clone();
         let (work, scratch) = (self.storage.work().clone(), self.storage.scratch().clone());
         let verify = move |_| {

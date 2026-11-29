@@ -123,8 +123,7 @@ pub struct MergeAttempt {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Branches {
-    owner: String,
-    repository: String,
+    repository: Repository,
     base: String,
     head: Option<String>,
 }
@@ -150,6 +149,36 @@ impl Branches {
     }
 
     fn scoped(repository: &str, base: &str, head: Option<String>) -> Result<Self, ForgeError> {
+        if base.is_empty() {
+            return Err(ForgeError::Identity);
+        }
+        Ok(Self {
+            repository: Repository::parse(repository)?,
+            base: base.into(),
+            head,
+        })
+    }
+
+    /// Parse a pull request URL from the configured repository.
+    ///
+    /// # Errors
+    /// Returns an error unless the URL names a GitHub PR in this repository.
+    pub fn target(&self, value: &str) -> Result<PullTarget, ForgeError> {
+        Ok(PullTarget {
+            branches: self.clone(),
+            number: self.repository.pull_number(value)?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Repository {
+    owner: String,
+    name: String,
+}
+
+impl Repository {
+    fn parse(repository: &str) -> Result<Self, ForgeError> {
         let (owner, name) = repository.split_once('/').ok_or(ForgeError::Identity)?;
         let component = |value: &str| {
             !value.is_empty()
@@ -159,29 +188,33 @@ impl Branches {
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
         };
-        if !component(owner) || !component(name) || base.is_empty() {
+        if !component(owner) || !component(name) {
             return Err(ForgeError::Identity);
         }
         Ok(Self {
             owner: owner.into(),
-            repository: name.into(),
-            base: base.into(),
-            head,
+            name: name.into(),
         })
     }
 
-    fn matches_repository(&self, value: &str) -> bool {
-        value.split_once('/').is_some_and(|(owner, repository)| {
-            self.owner.eq_ignore_ascii_case(owner)
-                && self.repository.eq_ignore_ascii_case(repository)
-        })
+    fn matches(&self, owner: &str, name: &str) -> bool {
+        self.owner.eq_ignore_ascii_case(owner) && self.name.eq_ignore_ascii_case(name)
     }
 
-    /// Parse a pull request URL from the configured repository.
-    ///
-    /// # Errors
-    /// Returns an error unless the URL names a GitHub PR in this repository.
-    pub fn target(&self, value: &str) -> Result<PullTarget, ForgeError> {
+    fn matches_full_name(&self, value: &str) -> bool {
+        value
+            .split_once('/')
+            .is_some_and(|(owner, name)| self.matches(owner, name))
+    }
+
+    fn matches_ref(&self, reference: &wire::GitRef) -> bool {
+        reference
+            .repo
+            .as_ref()
+            .is_some_and(|repo| self.matches_full_name(&repo.full_name))
+    }
+
+    fn pull_number(&self, value: &str) -> Result<i32, ForgeError> {
         let url = Url::parse(value).map_err(|_| ForgeError::Identity)?;
         if url.scheme() != "https"
             || url.host_str() != Some("github.com")
@@ -201,16 +234,14 @@ impl Branches {
             return Err(ForgeError::Identity);
         };
         let number = number.parse::<i32>().map_err(|_| ForgeError::Identity)?;
-        if number <= 0
-            || !self.owner.eq_ignore_ascii_case(owner)
-            || !self.repository.eq_ignore_ascii_case(repo)
-        {
+        if number <= 0 || !self.matches(owner, repo) {
             return Err(ForgeError::Identity);
         }
-        Ok(PullTarget {
-            branches: self.clone(),
-            number,
-        })
+        Ok(number)
+    }
+
+    fn pull_path(&self, number: i32) -> String {
+        format!("repos/{}/{}/pulls/{number}", self.owner, self.name)
     }
 }
 
@@ -227,28 +258,13 @@ impl PullTarget {
     }
 
     fn path(&self) -> String {
-        format!(
-            "repos/{}/{}/pulls/{}",
-            self.branches.owner, self.branches.repository, self.number
-        )
+        self.branches.repository.pull_path(self.number)
     }
 
     fn verify(&self, pull: &Pull) -> Result<(), ForgeError> {
-        let matches_repository = |reference: &wire::GitRef| {
-            reference
-                .repo
-                .as_ref()
-                .is_some_and(|repo| self.branches.matches_repository(&repo.full_name))
-        };
-        if pull.number != self.number
-            || self.branches.target(&pull.html_url)? != *self
-            || !matches_repository(&pull.base)
-            || self
-                .branches
-                .head
-                .as_ref()
-                .is_some_and(|head| *head != pull.head.branch || !matches_repository(&pull.head))
-        {
+        if self.branches.head.as_ref().is_some_and(|head| {
+            *head != pull.head.branch || !self.branches.repository.matches_ref(&pull.head)
+        }) {
             return Err(ForgeError::Identity);
         }
         if pull.base.branch != self.branches.base {
@@ -346,13 +362,9 @@ impl GitHub {
         struct Listed {
             html_url: String,
         }
-        let mut url = Url::parse(&format!(
-            "{}/repos/{}/{}/pulls",
-            self.origin, branches.owner, branches.repository
-        ))
-        .map_err(|_| ForgeError::Incomplete)?;
+        let mut url = self.repository_url(branches, "pulls")?;
         let head = branches.head.as_ref().ok_or(ForgeError::Identity)?;
-        let head = format!("{}:{head}", branches.owner);
+        let head = format!("{}:{head}", branches.repository.owner);
         url.query_pairs_mut().extend_pairs([
             ("state", "open"),
             ("head", &head),
@@ -384,7 +396,7 @@ impl GitHub {
             .graph(
                 query,
                 json!({
-                    "owner": branches.owner, "repo": branches.repository, "head": head
+                    "owner": branches.repository.owner, "repo": branches.repository.name, "head": head
                 }),
             )
             .await?;
@@ -527,7 +539,7 @@ impl GitHub {
     fn repository_url(&self, branches: &Branches, path: &str) -> Result<Url, ForgeError> {
         Url::parse(&format!(
             "{}/repos/{}/{}/{path}",
-            self.origin, branches.owner, branches.repository
+            self.origin, branches.repository.owner, branches.repository.name
         ))
         .map_err(|_| ForgeError::Incomplete)
     }
@@ -615,8 +627,8 @@ impl GitHub {
         after: Option<&str>,
     ) -> Result<GraphReply, ForgeError> {
         let mut variables = json!({
-            "owner": target.branches.owner,
-            "repo": target.branches.repository,
+            "owner": target.branches.repository.owner,
+            "repo": target.branches.repository.name,
             "number": target.number,
         });
         if query == CHECKS_QUERY {
@@ -651,6 +663,24 @@ impl GitHub {
         .await
     }
 
+    /// Read the base to pin when admitting an existing PR in this repository.
+    ///
+    /// # Errors
+    /// Returns an error if GitHub cannot verify the base of the named PR.
+    pub async fn review_entry_base(
+        &self,
+        repository: &str,
+        url: &str,
+    ) -> Result<String, ForgeError> {
+        let repository = Repository::parse(repository)?;
+        let number = repository.pull_number(url)?;
+        let pull = self.read_pull(&repository, number).await?;
+        if pull.base.branch.trim().is_empty() {
+            return Err(ForgeError::Incomplete);
+        }
+        Ok(pull.base.branch)
+    }
+
     /// Verify the declared GitHub author against the exact open PR head.
     ///
     /// # Errors
@@ -665,20 +695,29 @@ impl GitHub {
         Ok(pull.state == PullState::Open
             && !pull.merged
             && pull.head.sha == *head
-            && pull
-                .head
-                .repo
-                .as_ref()
-                .is_some_and(|repo| target.branches.matches_repository(&repo.full_name))
+            && target.branches.repository.matches_ref(&pull.head)
             && pull
                 .user
                 .is_some_and(|user| user.login.eq_ignore_ascii_case(login)))
     }
 
     async fn pull(&self, target: &PullTarget) -> Result<Pull, ForgeError> {
-        let url = format!("{}/{}", self.origin, target.path());
-        let pull: Pull = self.get(url).await?;
+        let pull = self
+            .read_pull(&target.branches.repository, target.number)
+            .await?;
         target.verify(&pull)?;
+        Ok(pull)
+    }
+
+    async fn read_pull(&self, repository: &Repository, number: i32) -> Result<Pull, ForgeError> {
+        let url = format!("{}/{}", self.origin, repository.pull_path(number));
+        let pull: Pull = self.get(url).await?;
+        if pull.number != number
+            || repository.pull_number(&pull.html_url)? != number
+            || !repository.matches_ref(&pull.base)
+        {
+            return Err(ForgeError::Identity);
+        }
         Ok(pull)
     }
 
@@ -713,7 +752,8 @@ impl GitHub {
     ) -> Result<MergeAttempt, ForgeError> {
         if !target
             .branches
-            .matches_repository(&task.identity().repository)
+            .repository
+            .matches_full_name(&task.identity().repository)
             || target.branches.base != task.identity().base
             || task
                 .pull_request()

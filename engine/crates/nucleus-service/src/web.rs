@@ -146,8 +146,7 @@ impl ControllerScope {
             }
             let (id, _, _) = state
                 .settings
-                .project_for_origin(&identity.repository)
-                .filter(|(_, _, repo)| repo.base == identity.base)
+                .project_for_task(identity)
                 .ok_or(ServiceError::Project)?;
             state.settings.require_active_project(id)?;
         }
@@ -1690,6 +1689,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
         | ServiceError::TaskReferenceMissing
         | ServiceError::Store(nucleus_store::StoreError::PlanningMissing) => StatusCode::NOT_FOUND,
         ServiceError::Input
+        | ServiceError::ReviewBase(nucleus_forge::ForgeError::Identity)
         | ServiceError::AuthorDeclaration(_)
         | ServiceError::TellReply
         | ServiceError::TellInput

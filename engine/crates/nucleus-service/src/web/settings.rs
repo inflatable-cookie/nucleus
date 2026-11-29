@@ -4,7 +4,7 @@ use axum::{
     Extension, Json,
     extract::{Path, State, rejection::JsonRejection},
 };
-use nucleus_core::{Authority, Role, Task};
+use nucleus_core::{Authority, Entry, Identity, Role, Task};
 use nucleus_store::{
     DispatchMode, DispatchSettings, EngineSettings, Hosts, Profiles, ProjectSettings, Projects,
     RepositorySettings, SettingsFile, SettingsSnapshot, SettingsValue, StorageError, StoreError,
@@ -142,6 +142,16 @@ impl RuntimeSettings {
                     .iter()
                     .find(|repo| repo.origin.eq_ignore_ascii_case(origin))
                     .map(|repo| (id.as_str(), project, repo))
+            })
+    }
+
+    pub(crate) fn project_for_task(
+        &self,
+        identity: &Identity,
+    ) -> Option<(&str, &ProjectSettings, &RepositorySettings)> {
+        self.project_for_origin(&identity.repository)
+            .filter(|(_, _, repo)| {
+                identity.entry == Entry::ReviewEntry || repo.base == identity.base
             })
     }
 

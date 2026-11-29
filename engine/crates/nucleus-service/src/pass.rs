@@ -2543,7 +2543,10 @@ fn current(task: &Task, state: RunState) -> Result<Host, ServiceError> {
     })
 }
 
-fn capture_forge<T>(service: &Service, result: Result<T, ForgeError>) -> Result<T, ForgeError> {
+pub(super) fn capture_forge<T>(
+    service: &Service,
+    result: Result<T, ForgeError>,
+) -> Result<T, ForgeError> {
     match &result {
         Ok(_) => {
             service.forge_retry_secs.store(0, Ordering::Relaxed);
