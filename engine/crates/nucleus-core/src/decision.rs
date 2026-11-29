@@ -151,6 +151,7 @@ pub enum WaitReason {
     Input,
     Stopping,
     ForgeUnknown,
+    ForgeBaseChanged,
     ReviewPublicationBlocked,
     ExternalMergeBlocked,
     WorkspaceUnknown,

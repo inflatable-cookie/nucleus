@@ -154,7 +154,8 @@ impl Service {
             None => new_id("t")?,
         };
         let reference = input.reference.unwrap_or_else(|| id.clone());
-        let identity = admission_identity(id, reference, input.review.as_ref(), caller, &route)?;
+        let mut identity =
+            admission_identity(id, reference, input.review.as_ref(), caller, &route)?;
         let lane = delivery_lane(&policy, &[])?;
         if let Some(lane) = &lane {
             if input.review.is_some() {
@@ -169,6 +170,14 @@ impl Service {
             ));
         }
         drop(state);
+        if input.author_declaration.is_some() && !matches!(caller, Authority::Operator { .. }) {
+            return Err(ServiceError::AuthorDeclarationOperator);
+        }
+        if let Some(pr) = &input.review {
+            identity.base = self
+                .review_entry_base(&identity.repository, &pr.url)
+                .await?;
+        }
         let (_, row) = self
             .publish_admission(Admission {
                 project,
@@ -361,9 +370,7 @@ impl Service {
         } else {
             admitted_code_task(identity, brief, review, &policy, caller)?
         };
-        let task = self
-            .attest_review_entry(task, author_declaration, caller)
-            .await?;
+        let task = self.attest_review_entry(task, author_declaration).await?;
         let affected_tests = self.affected_tests(&task, route.checkout.clone()).await;
         let mut state = self.state.lock().await;
         if self.planning_repository(&mut state, scope, project, repository)? != route {
@@ -429,18 +436,20 @@ impl Service {
         ))
     }
 
+    async fn review_entry_base(&self, repository: &str, url: &str) -> Result<String, ServiceError> {
+        self.check_forge_ready().map_err(ServiceError::ReviewBase)?;
+        crate::pass::capture_forge(self, self.forge.review_entry_base(repository, url).await)
+            .map_err(ServiceError::ReviewBase)
+    }
+
     async fn attest_review_entry(
         &self,
         task: Task,
         declaration: Option<AuthorDeclaration>,
-        caller: &Authority,
     ) -> Result<Task, ServiceError> {
         let Some(declaration) = declaration else {
             return Ok(task);
         };
-        if !matches!(caller, Authority::Operator { .. }) {
-            return Err(ServiceError::AuthorDeclarationOperator);
-        }
         let task = task.with_author_declaration(declaration).ok_or(
             ServiceError::AuthorDeclaration("authorDeclaration requires a review entry, concrete models, and attestation provenance"),
         )?;
@@ -900,11 +909,6 @@ fn admission_identity(
     crate::project::check_task_id(&id)?;
     if reference.trim().is_empty() {
         return Err(ServiceError::Input);
-    }
-    if let Some(pr) = review {
-        Branches::for_review_entry(&route.repository, &route.base)?
-            .target(&pr.url)
-            .map_err(|_| ServiceError::Input)?;
     }
     Ok(Identity {
         id,

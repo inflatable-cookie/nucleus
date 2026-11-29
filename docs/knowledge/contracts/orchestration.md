@@ -108,8 +108,14 @@ landed on the same repository and base. A failed fetch or commit lookup
 reports the Git failure. A missing landing names the prerequisite.
 Nucleus never falls back to the local head.
 
-Review-entry tasks start at their recorded head, and report-only tasks at their
-pinned planning commit.
+Review-entry admission reads the PR base from GitHub, verifies that it belongs
+to the selected repository, and records the branch for later review and merge.
+If the base cannot be verified, admission fails. If the PR is retargeted later,
+the task waits and reports the base change.
+
+Review-entry tasks start at their recorded head. Nucleus verifies the
+registered checkout against its configured branch. Report-only tasks start
+at their pinned planning commit.
 
 ### Registered checkout after a merge
 

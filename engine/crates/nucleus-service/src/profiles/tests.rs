@@ -237,13 +237,20 @@ async fn configured_profiles_participate_in_work_review_and_groups() {
 
 #[tokio::test]
 async fn review_entry_routes_attested_authors_through_review_and_first_revision() {
+    Box::pin(assert_review_entry_launches_on("main")).await;
+    Box::pin(assert_review_entry_launches_on("release/x")).await;
+}
+
+async fn assert_review_entry_launches_on(base: &str) {
     let (_home, mut service) = fixture(nucleus_forge::GitHub::new("fixture").unwrap());
     let pr = PullRequest {
         url: format!("https://github.com/{REPOSITORY}/pull/1"),
         head: service.fixture().start.clone(),
     };
-    let pull = forge_pull(&pr.head);
-    let checks = forge_checks(&pr.head);
+    let mut pull = forge_pull(&pr.head);
+    pull["base"]["ref"] = json!(base);
+    let mut checks = forge_checks(&pr.head);
+    checks["data"]["repository"]["pullRequest"]["baseRefName"] = json!(base);
     let (forge, forge_server) = serve_forge(
         Router::new()
             .route(
@@ -269,6 +276,7 @@ async fn review_entry_routes_attested_authors_through_review_and_first_revision(
     service.state.lock().await.settings.profiles = Some(Arc::new(profiles.clone()));
     let id = "attested-review";
     let row = admit_attested_fixture(&service, id, &pr).await;
+    assert_eq!(row.task.identity().base, base);
     assert!(native.lock().unwrap().launches.is_empty());
     let mut observation = Observation {
         forge: Observed::Known(Forge::Open {
@@ -292,6 +300,7 @@ async fn review_entry_routes_attested_authors_through_review_and_first_revision(
         ..profiles
     }));
     let reviewer = send_review_entry_role(&service, &row, Role::Reviewer).await;
+    assert_eq!(reviewer.task.identity().base, base);
     let reviewer_run = reviewer.task.run().unwrap().launch();
     assert!(
         reviewer_run
@@ -307,6 +316,7 @@ async fn review_entry_routes_attested_authors_through_review_and_first_revision(
     let row = service.task(id).await.unwrap();
     let worker = send_review_entry_role(&service, &row, Role::Worker).await;
     assert_eq!(worker.task.pull_request(), Some(&pr));
+    assert_eq!(worker.task.identity().base, base);
     assert_eq!(
         service
             .state
@@ -365,12 +375,6 @@ async fn admit_review_entry(
     pr: &PullRequest,
     declaration: Option<nucleus_core::AuthorDeclaration>,
 ) -> Result<TaskRow, ServiceError> {
-    let checkout = service.worktrees();
-    checkout
-        .checkout(&service.fixture().checkout, REPOSITORY, id)
-        .unwrap()
-        .allocate(&pr.head)
-        .unwrap();
     service.add_planned_task(
         Some("fixture-product"),
         crate::planning::TaskAdmission {
