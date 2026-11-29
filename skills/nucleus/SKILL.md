@@ -169,7 +169,7 @@ their supplied `blocked` or `error` result when they cannot deliver.
 Confirm the assigned branch before editing. Keep the held brief unchanged and
 preserve unrelated work. Own implementation and validation within scope. Use
 public review findings and bound instructions for revisions. When resumed
-because the base moved, rebase onto the current base, run the project's named
+because the base moved, update the branch with the current base (rebase, or merge it when the brief says not to rebase), run the project's named
 pre-merge check when the instruction includes one, report its result in the PR
 and summary, and push the same PR branch for fresh review. Continue on the
 existing task branch and PR. Continue unfinished work in the same checkout. Ask the
