@@ -11,12 +11,12 @@ const settingsScreen = readFileSync(
   "utf8",
 );
 
-test("the menu is Needs you, Planning, Leads, Papercuts, Queue, Working, In review and Closing; QA runs is not a board view", () => {
+test("the menu is Planning, Needs you, Leads, Papercuts, Queue, Working, In review and Closing; QA runs is not a board view", () => {
   assert.deepEqual(
     inboxViews.map((view) => view.label),
     [
-      "Needs you",
       "Planning",
+      "Needs you",
       "Leads",
       "Papercuts",
       "Queue",

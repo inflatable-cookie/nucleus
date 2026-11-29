@@ -14,8 +14,8 @@ import type { BoardLead, Project } from "./contracts";
  * entries (Tom, 2026-11-21).
  */
 export const inboxViews = [
-  { id: "needs", label: "Needs you", icon: "TriangleAlert" },
   { id: "planning", label: "Planning", icon: "Map" },
+  { id: "needs", label: "Needs you", icon: "TriangleAlert" },
   { id: "leads", label: "Leads", icon: "Lightbulb" },
   { id: "papercuts", label: "Papercuts", icon: "Scissors" },
   { id: "queue", label: "Queue", icon: "ListOrdered" },

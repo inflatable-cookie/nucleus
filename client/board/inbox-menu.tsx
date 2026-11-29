@@ -118,9 +118,9 @@ function MenuEntry({
 }
 
 /**
- * The board menu (Tom, 2026-11-21): Projects (nucleus#1666, Rust board only, no
- * count; at the top since nucleus#1667), a divider, Needs you, a divider, Planning,
- * Leads, Papercuts, Queue, a divider, then Working, In review and Closing. Counts are
+ * The board menu (Tom, 2026-11-21; reordered 2026-11-29): Projects (nucleus#1666,
+ * Rust board only, no count) and Planning, a divider, Needs you, Leads, Papercuts,
+ * Queue, a divider, then Working, In review and Closing. Counts are
  * real totals — Planning shows the number of open lanes in scope (nucleus#1546);
  * only Needs you is highlighted, because only it asks the operator to act. A count is hidden until the board loads. An entry whose count is 0
  * renders dimmed but stays selectable; the selected entry keeps its styling.
@@ -215,9 +215,8 @@ export function InboxMenu({
     >
       {entries.map((entry) => (
         <React.Fragment key={entry.id}>
-          {(entry.id === "planning" ||
-            entry.id === "working" ||
-            (entry.id === "needs" && entries[0]?.id === "projects")) &&
+          {(entry.id === "working" ||
+            (entry.id === "needs" && entries[0]?.id !== "needs")) &&
             divider(`${entry.id}-divider`)}
           {item(
             entry.id,
