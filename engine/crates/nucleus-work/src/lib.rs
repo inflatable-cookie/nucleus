@@ -1276,7 +1276,22 @@ impl Checkout<'_> {
         if !missing(&self.path.join(".git"))? || self.listed_in_worktrees()? {
             return Ok(Retirement::Retained);
         }
-        let outcome = self.move_to_trash(guard)?;
+        let initial_id = (metadata.dev(), metadata.ino());
+        let outcome = self.move_to_trash(guard, |staged| {
+            let current = match self.path.symlink_metadata() {
+                Ok(current) => current,
+                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+                Err(error) => return Err(error.into()),
+            };
+            if !current.is_dir()
+                || (current.dev(), current.ino()) != initial_id
+                || (current.dev(), current.ino()) != (staged.dev(), staged.ino())
+                || self.path.canonicalize()? != self.path
+            {
+                return Ok(false);
+            }
+            Ok(missing(&self.path.join(".git"))? && !self.listed_in_worktrees()?)
+        })?;
         if outcome != Retirement::Removed {
             return Ok(outcome);
         }
@@ -1297,7 +1312,7 @@ impl Checkout<'_> {
             return Ok(Retirement::Retained);
         }
         self.require_unlocked(&admin)?;
-        let outcome = self.move_to_trash(guard)?;
+        let outcome = self.move_to_trash(guard, |_| Ok(true))?;
         if outcome != Retirement::Removed {
             return Ok(outcome);
         }
@@ -1311,6 +1326,7 @@ impl Checkout<'_> {
     fn move_to_trash(
         &self,
         guard: impl FnOnce(RetirementStep<'_>) -> Result<bool, WorkError>,
+        recheck: impl Fn(&fs::Metadata) -> Result<bool, WorkError>,
     ) -> Result<Retirement, WorkError> {
         {
             let _step = self.admit()?;
@@ -1344,6 +1360,7 @@ impl Checkout<'_> {
                 Err(error) => return Err(error.into()),
             }
         }
+        let retained = std::cell::Cell::new(false);
         let result = (|| -> Result<bool, WorkError> {
             let entry_info = entry.symlink_metadata()?;
             let mut marker = fs::File::create_new(entry.join(TRASH_MARKER))?;
@@ -1353,6 +1370,10 @@ impl Checkout<'_> {
             self.worktrees.root.verify()?;
             guard(&|| {
                 let _step = self.worktrees.custody.mutate()?;
+                if !recheck(&checkout_info)? {
+                    retained.set(true);
+                    return Ok(());
+                }
                 renameat_with(
                     CWD,
                     &self.path,
@@ -1364,6 +1385,11 @@ impl Checkout<'_> {
                 Ok(())
             })
         })();
+        if retained.get() {
+            let _ = fs::remove_file(entry.join(TRASH_MARKER));
+            let _ = fs::remove_dir(&entry);
+            return Ok(Retirement::Retained);
+        }
         if !matches!(result, Ok(true)) {
             let _ = fs::remove_file(entry.join(TRASH_MARKER));
             let _ = fs::remove_dir(&entry);

@@ -1350,3 +1350,85 @@ fn terminal_retirement_trashes_detached_folder_without_git_metadata_and_keeps_li
         0
     );
 }
+
+#[test]
+fn detached_retirement_retains_when_metadata_registration_or_folder_changes_before_guarded_step() {
+    #[derive(Clone, Copy)]
+    enum Race {
+        DotGitCreated,
+        RegistrationRestored,
+        FolderReplaced,
+    }
+
+    for (index, race) in [
+        Race::DotGitCreated,
+        Race::RegistrationRestored,
+        Race::FolderReplaced,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("repo");
+        let head = repository(&repo);
+        let worktrees = worktrees(root.path());
+        let storage = SettingsFile::open(root.path()).unwrap().storage().unwrap();
+        let checkout = worktrees
+            .checkout(&repo, "example/fixture", &format!("task-race-{index}"))
+            .unwrap();
+        checkout.allocate(&head).unwrap();
+
+        let admin = PathBuf::from(
+            git(checkout.path(), &["rev-parse", "--absolute-git-dir"]).trim_end_matches('\n'),
+        );
+        let saved_admin = root.path().join("saved-admin");
+        if matches!(race, Race::RegistrationRestored) {
+            fs::rename(&admin, &saved_admin).unwrap();
+        }
+        fs::remove_file(checkout.path().join(".git")).unwrap();
+        git(&repo, &["worktree", "prune"]);
+        fs::write(checkout.path().join("CLAUDE.md"), "keep").unwrap();
+        assert_eq!(
+            checkout.observe_terminal_retirement().unwrap(),
+            nucleus_work::TerminalWorkspace::Detached
+        );
+
+        let path = checkout.path().to_owned();
+        let replaced = root.path().join("replaced-folder");
+        let outcome = checkout
+            .retire_detached_guarded(|step| {
+                match race {
+                    Race::DotGitCreated => {
+                        fs::write(path.join(".git"), "gitdir: /nonexistent\n").unwrap();
+                    }
+                    Race::RegistrationRestored => {
+                        fs::create_dir_all(admin.parent().unwrap()).unwrap();
+                        fs::rename(&saved_admin, &admin).unwrap();
+                    }
+                    Race::FolderReplaced => {
+                        fs::rename(&path, &replaced).unwrap();
+                        fs::create_dir(&path).unwrap();
+                        fs::write(path.join("CLAUDE.md"), "fresh").unwrap();
+                    }
+                }
+                step().map(|()| true)
+            })
+            .unwrap();
+
+        assert_eq!(outcome, Retirement::Retained);
+        assert!(path.is_dir());
+        assert_eq!(
+            fs::read_dir(storage.work().path().join(".trash"))
+                .unwrap()
+                .count(),
+            0
+        );
+        match race {
+            Race::DotGitCreated => assert!(path.join(".git").is_file()),
+            Race::RegistrationRestored => assert!(admin.is_dir()),
+            Race::FolderReplaced => {
+                assert_eq!(fs::read_to_string(path.join("CLAUDE.md")).unwrap(), "fresh");
+            }
+        }
+    }
+}
