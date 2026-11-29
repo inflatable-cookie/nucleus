@@ -51,7 +51,7 @@ import {
 import { clockTime, type TimelineTone } from "./rust-timeline";
 
 type CommandName = RustNext["commands"][number]["name"];
-type Footer = "hold" | "cancel" | null;
+type Footer = "hold" | "done" | "cancel" | null;
 type Panel = "answer" | "complete" | "move_work" | null;
 
 export type RustTaskProject = { name: string; key?: string; badge: ProjectBadge | null };
@@ -364,7 +364,7 @@ export function RustTaskDialog({
   const pullRequest = <PullRequestCard c={c} detail={detail} mergedCommit={mergedCommit} />;
 
   const footerBar =
-    !finished && commands && (offered("hold") || moves.length > 0 || canPromote || offered("cancel")) ? (
+    !finished && commands && (offered("hold") || moves.length > 0 || canPromote || offered("done") || offered("cancel")) ? (
       <View
         style={{
           ...row,
@@ -382,6 +382,15 @@ export function RustTaskDialog({
             <Button c={c} small text="Hold" label="Hold task" disabled={locked}
               onPress={() => run({ hold: reason.trim() })} />
             <Button c={c} small text="Keep" label="Keep running" onPress={() => setFooter(null)} />
+          </>
+        ) : footer === "done" ? (
+          <>
+            <View style={{ flex: 1, minWidth: 180 }}>
+              <Field c={c} label="Reason" hideLabel value={reason} onChange={setReason} disabled={locked} />
+            </View>
+            <Button c={c} small text="Done" label="Mark done" disabled={locked || !reason.trim()}
+              onPress={() => run({ done: { reason: reason.trim() } })} />
+            <Button c={c} small text="Keep" label="Keep open" onPress={() => setFooter(null)} />
           </>
         ) : (
           <>
@@ -417,6 +426,9 @@ export function RustTaskDialog({
               />
             )}
             <View style={{ flex: 1 }} />
+            {offered("done") && (
+              <Button c={c} small text="Done" hint="Finish without a PR" disabled={locked} onPress={() => setFooter("done")} />
+            )}
             {offered("cancel") &&
               (footer === "cancel" ? (
                 <View accessibilityRole="alert" style={{ ...row, gap: space.xs }}>

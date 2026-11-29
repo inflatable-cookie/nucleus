@@ -429,6 +429,7 @@ export type RustCommand =
   | { promote: number }
   | { demote: number }
   | { hold: string }
+  | { done: { reason: string } }
   | "cancel"
   | "release";
 

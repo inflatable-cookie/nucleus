@@ -1044,6 +1044,7 @@ test("typed Board commands match Rust serde shapes and pending is a single write
     { promote: 7 },
     { demote: 7 },
     { hold: "Hold for proof" },
+    { done: { reason: "Audit reported" } },
     "release",
   ];
   const sent: unknown[] = [];
