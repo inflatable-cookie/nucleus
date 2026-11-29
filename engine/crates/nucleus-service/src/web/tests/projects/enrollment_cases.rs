@@ -1,6 +1,34 @@
 use super::*;
 
 #[tokio::test]
+async fn done_refuses_an_agent_who_does_not_own_the_task() {
+    let registry = registry().await;
+    registry.enroll("alpha-planner").await;
+    registry.enroll(SCRATCH_AGENT).await;
+    registry.task("alpha-planner", "audit").await;
+    let response = caller_request(
+        &registry.api,
+        Method::POST,
+        "/v1/tasks/audit/commands",
+        SCRATCH_AGENT,
+        json!({"done":{"reason":"An unrelated agent asked"}}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let error = json_body(response).await;
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("task's planner or the operator")
+    );
+    assert_eq!(
+        registry.service.task("audit").await.unwrap().task.phase(),
+        Phase::Queued
+    );
+}
+
+#[tokio::test]
 async fn first_contact_enrolls_two_routes_and_allows_cross_project_task_commands() {
     let registry = registry().await;
     let api = &registry.api;

@@ -324,7 +324,7 @@ impl Service {
             || run.last_send_at_ms().is_none()
             || run.report().is_some()
             || report.project != project
-            || report.lane != key
+            || report.lane.as_deref() != Some(key)
             || !state.report_project_matches(&row.task)
         {
             return Err(CommandError::InvalidReportCredential.into());
@@ -412,14 +412,14 @@ impl Service {
         let Some(report) = task.report_task() else {
             return Ok(Action::Nothing);
         };
-        let Some(delivery) = report
+        let Some((delivery, artifact)) = report
             .delivery
             .as_ref()
             .filter(|_| !report.notice_attempted)
+            .and_then(|delivery| Some((delivery, delivery.artifact.as_ref()?)))
         else {
             return Ok(Action::Nothing);
         };
-        let artifact = &delivery.artifact;
         let text = format!(
             "Nucleus report ready for {}\n{}\nArtifact: {} v{} ({})\nUse complete with the exact artifact and an acceptance reason, or move to work with an instruction.",
             row.reference(),
@@ -623,12 +623,24 @@ impl Service {
             return Ok(());
         }
         let text = completion_notice_text(row);
+        let report = row.task.text_report().map(|delivery| {
+            format!(
+                "Nucleus report for {}\n{}\n\n{}",
+                row.reference(),
+                delivery.headline.as_deref().unwrap_or_default(),
+                delivery.summary
+            )
+        });
         let mut recheck = false;
         for notice in pending {
             let progress = match notice.watcher {
                 None => {
-                    self.advance_planner_notice(row, PlannerNotice::Completion, &text)
-                        .await
+                    self.advance_planner_notice(
+                        row,
+                        PlannerNotice::Completion,
+                        report.as_deref().unwrap_or(&text),
+                    )
+                    .await
                 }
                 Some(watcher) => {
                     self.advance_watcher_completion_notice(row, &watcher, &text)
@@ -865,7 +877,7 @@ impl Service {
         let task = &row.task;
         let report = task
             .report_task()
-            .filter(|report| report.acceptance.is_some())
+            .filter(|report| report.acceptance.is_some() || task.text_report().is_some())
             .ok_or(CommandError::ReportOwnerAction)?;
         if task.phase() != Phase::Done
             || task.hold().is_some()
@@ -888,7 +900,9 @@ impl Service {
         let route = self.project_for(identity).await?;
         self.checkout_binding(identity, &route, checkout)?;
         self.verify_route(identity, &route).await?;
-        let bounds: Vec<_> = std::iter::once(&report.planning_base)
+        let bounds: Vec<_> = report
+            .planning_base
+            .iter()
             .chain(&report.reported_heads)
             .cloned()
             .collect();
@@ -1003,11 +1017,10 @@ impl State {
                     .into(),
             )
         })?;
-        if !self.report_project_matches(task) || artifact.key != report.lane {
-            return Err(ServiceError::ReportInput(format!(
-                "report_ready artifact must use the task's attached report lane {}",
-                report.lane
-            )));
+        if !self.report_project_matches(task) || report.lane.as_deref() != Some(&artifact.key) {
+            return Err(ServiceError::ReportInput(
+                "report_ready artifact must use the task's attached report lane".into(),
+            ));
         }
         let exact = self
             .store
@@ -1103,8 +1116,7 @@ mod tests {
             },
             "Report brief".into(),
             "fixture-product".into(),
-            "qa".into(),
-            head.clone(),
+            Some(("qa".into(), head.clone())),
         );
         let mut observation = Observation {
             host: Observed::Unknown,
@@ -1132,11 +1144,11 @@ mod tests {
             &instance,
             credential.as_bytes(),
             Report::ReportReady(ReportDelivery {
-                artifact: ReportArtifact {
+                artifact: Some(ReportArtifact {
                     key: "qa".into(),
                     version: 1,
                     digest: "0".repeat(64),
-                },
+                }),
                 headline: None,
                 summary: "Report ready".into(),
                 head: Some(head),

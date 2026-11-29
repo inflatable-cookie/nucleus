@@ -1059,6 +1059,10 @@ impl Store {
     /// (rulings 55 and 42). A report-only task that already sent its report
     /// notice is not owed a second one.
     fn completion_notice_owed(task: &Task) -> bool {
+        // A lane-less report is the origin notice and shares its durable queue.
+        if task.text_report().is_some() {
+            return true;
+        }
         if task
             .report_task()
             .is_some_and(|report| report.notice_attempted)
@@ -1285,6 +1289,38 @@ impl Store {
             .last_event_text(id, "$.mergeCommit", None)?
             .map(|commit| serde_json::from_value(Value::String(commit)))
             .transpose()?)
+    }
+
+    /// Whether the current Done transition used the no-PR closeout.
+    ///
+    /// # Errors
+    /// Returns an error if the task history cannot be read.
+    pub fn done_without_pr(&self, id: &str) -> Result<bool, StoreError> {
+        Ok(self.connection.query_row(
+            "SELECT coalesce((SELECT kind = 'done_without_pr' FROM events
+             WHERE task_id = ?1 AND kind IN ('entered_done', 'done_without_pr')
+             ORDER BY sequence DESC LIMIT 1), 0)",
+            [id],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// The latest authenticated work report's summary, including older display records.
+    ///
+    /// # Errors
+    /// Returns an error if the task history cannot be read.
+    pub fn last_worker_summary(&self, id: &str) -> Result<Option<String>, StoreError> {
+        Ok(self.connection.query_row(
+            "SELECT coalesce(json_extract(e.detail, '$.workerSummary'),
+                             json_extract(record.value, '$.outcome.summary'))
+             FROM events e, json_each(CASE WHEN json_valid(e.detail) THEN e.detail END, '$.presentation') record
+             WHERE e.task_id = ?1 AND e.kind = 'reported'
+             AND json_extract(record.value, '$.kind') = 'run_reported'
+             AND json_extract(record.value, '$.outcome.kind') = 'work'
+             ORDER BY e.sequence DESC LIMIT 1",
+            [id],
+            |row| row.get(0),
+        ).optional()?.flatten())
     }
 
     fn last_event_text(
@@ -1575,8 +1611,7 @@ mod completion_notice_tests {
                         identity(id),
                         PLAIN.into(),
                         "fixture".into(),
-                        "qa".into(),
-                        head.clone(),
+                        Some(("qa".into(), head.clone())),
                     ),
                     &event("admitted"),
                     TaskAdmissionFacts::default(),

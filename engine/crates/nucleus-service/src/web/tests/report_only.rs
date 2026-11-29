@@ -118,12 +118,6 @@ async fn report_only_admits_an_attached_lane_and_proves_the_planning_pin() {
             "must also be attached",
         ),
         (
-            BRIEF
-                .replace("  lanes: [qa, notes]\n", "")
-                .replace("  reportLane: qa\n", ""),
-            "requires an attached lane",
-        ),
-        (
             BRIEF.replace("  reportLane: qa", "  reportLane: qa\n  interactive: true"),
             "queue.interactive",
         ),
@@ -179,8 +173,194 @@ async fn report_only_admits_an_attached_lane_and_proves_the_planning_pin() {
             .task
             .report_task()
             .expect("report")
-            .lane,
-        "qa"
+            .lane
+            .as_deref(),
+        Some("qa")
+    );
+}
+
+#[tokio::test]
+async fn text_report_finishes_on_callback_and_sends_one_notice_to_its_origin() {
+    let fixture = ReportFixture::new().await;
+    let brief = "---\nqueue:\n  complexity: low\n  reportOnly: true\n  notifyOriginOnCloseout: false\n---\nAudit the fixture.";
+    let response = fixture
+        .api
+        .clone()
+        .oneshot(
+            Request::post(format!("/v1/planning/{PROJECT}/tasks"))
+                .header("host", LOCAL_HOST)
+                .header("content-type", "application/json")
+                .header(
+                    "authorization",
+                    format!("Bearer {}", hex::encode(PLANNER_KEY)),
+                )
+                .header("x-nucleus-t3-caller", PLANNER)
+                .body(Body::from(json!({"id": TASK, "brief": brief}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let turn = fixture.reserve().await;
+    assert_eq!(
+        get_as(&fixture.api, &turn.lane("qa"), turn.key())
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let findings = json!({"report_ready": {
+        "headline": "Audit complete",
+        "summary": "Two follow-ups remain.\n\nNeither requires changing this repository.",
+    }});
+    let wrong_key = post_as(&fixture.api, &turn.callback(), &BOARD_KEY, &findings).await;
+    assert_eq!(wrong_key.status(), StatusCode::UNAUTHORIZED);
+    let artifact = fixture
+        .service
+        .state
+        .lock()
+        .await
+        .store
+        .lane(PROJECT, "qa")
+        .unwrap()
+        .unwrap()
+        .artifact();
+    let wrong_shape = post_as(
+        &fixture.api,
+        &turn.callback(),
+        turn.key(),
+        &ReportTurn::report(&json!(artifact), &fixture.head),
+    )
+    .await;
+    assert_eq!(wrong_shape.status(), StatusCode::BAD_REQUEST);
+    fixture.report(&turn, &findings).await;
+    let done = fixture.service.task(TASK).await.unwrap();
+    assert_eq!(done.task.phase(), Phase::Done);
+    assert!(done.task.run().is_none());
+    let detail =
+        json_body(get_as(&fixture.api, &format!("/v1/tasks/{TASK}"), &BOARD_KEY).await).await;
+    assert_eq!(
+        detail["report"]["delivery"]["summary"],
+        findings["report_ready"]["summary"]
+    );
+    assert!(detail["report"]["delivery"].get("artifact").is_none());
+    fixture.report(&turn, &findings).await;
+    assert_eq!(fixture.service.task(TASK).await.unwrap(), done);
+
+    fixture.observe_archived(&done.task);
+    fixture.service.host.wait_for_requests().await;
+    assert_eq!(fixture.notice_pass().await.unwrap(), Action::Nothing);
+    fixture.service.notify_completion(&done).await.unwrap();
+    assert!(!fixture.checkout.exists());
+    let notices = fixture.notices.lock().unwrap();
+    let [notice] = notices.sends.as_slice() else {
+        panic!("expected one report notice")
+    };
+    assert_eq!(notice["threadId"], PLANNER);
+    assert_eq!(notice["dispatchMode"]["type"], "queue_after_active");
+    let text = notice["text"].as_str().unwrap();
+    assert!(text.contains("Audit complete"));
+    assert!(text.contains(findings["report_ready"]["summary"].as_str().unwrap()));
+}
+
+#[tokio::test]
+async fn done_refuses_open_pr_unmerged_branch_and_running_role() {
+    let fixture = ReportFixture::new().await;
+    fixture.admit_ordinary().await;
+    let original = fixture.service.task(TASK).await.unwrap();
+    let command = json!({"done":{"reason":"Audit complete"}});
+    assert!(fixture.offers_done().await);
+    fixture.open_pr.store(true, Ordering::Relaxed);
+    assert!(!fixture.offers_done().await);
+    assert_done_refusal(fixture.command(command.clone()).await, "open pull request").await;
+    fixture.open_pr.store(false, Ordering::Relaxed);
+    *fixture.task_branch.lock().unwrap() = Some("a".repeat(40).parse().unwrap());
+    assert!(!fixture.offers_done().await);
+    assert_done_refusal(
+        fixture.command(command.clone()).await,
+        "commits outside its base",
+    )
+    .await;
+    assert_eq!(fixture.service.task(TASK).await.unwrap(), original);
+    *fixture.task_branch.lock().unwrap() = None;
+    fixture.reserve().await;
+    assert!(!fixture.offers_done().await);
+    assert_done_refusal(fixture.command(command).await, "role has not settled").await;
+}
+
+#[tokio::test]
+async fn done_records_reason_actor_and_last_worker_summary_and_retires_checkout() {
+    let fixture = ReportFixture::new().await;
+    fixture.admit_ordinary().await;
+    let turn = fixture.reserve().await;
+    let summary = "The follow-up audit found no code changes.\n\nThe old draft was closed.";
+    fixture.report_closed_work(&turn, Some(summary)).await;
+    let mut worker = fixture.idle_worker();
+    worker["activeRunId"] = json!("native-run");
+    fixture.observe_worker(&worker);
+    let command = json!({"done":{"reason":" Audit accepted "}});
+    assert_done_refusal(
+        fixture.command(command.clone()).await,
+        "role has not settled",
+    )
+    .await;
+    worker["activeRunId"] = Value::Null;
+    worker["pendingBackgroundTasks"] = json!([]);
+    fixture.observe_worker(&worker);
+    assert!(fixture.offers_done().await);
+    let response = fixture.command(command).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let done = fixture.service.task(TASK).await.unwrap();
+    assert_eq!(done.task.phase(), Phase::Done);
+    let detail = fixture.done_audit().await;
+    assert_eq!(detail["reason"], "Audit accepted");
+    assert_eq!(
+        detail["authority"],
+        json!(Authority::Operator {
+            actor: "operator".into()
+        })
+    );
+    assert_eq!(detail["workerSummary"], summary);
+    fixture.observe_archived(&done.task);
+    assert_eq!(
+        fixture.service.archive_done(&done).await.unwrap(),
+        Action::Nothing
+    );
+    assert!(!fixture.checkout.exists());
+}
+
+#[tokio::test]
+async fn done_omits_an_earlier_summary_when_the_latest_work_report_has_none() {
+    let fixture = ReportFixture::new().await;
+    fixture.admit_ordinary().await;
+    let first = fixture.reserve().await;
+    fixture
+        .report_closed_work(&first, Some("First audit findings."))
+        .await;
+
+    let latest = fixture.revise("Recheck the findings").await;
+    fixture.report_closed_work(&latest, None).await;
+    let mut worker = fixture.idle_worker();
+    worker["pendingBackgroundTasks"] = json!([]);
+    fixture.observe_worker(&worker);
+    assert_eq!(
+        fixture
+            .command(json!({"done":{"reason":"Recheck complete"}}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        fixture.done_audit().await.get("workerSummary"),
+        Some(&Value::Null)
+    );
+}
+
+async fn assert_done_refusal(response: Response, expected: &str) {
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let detail = json_body(response).await;
+    assert!(
+        detail["error"].as_str().unwrap().contains(expected),
+        "{detail}"
     );
 }
 
@@ -781,6 +961,7 @@ struct ReportFixture {
     api: Router,
     head: Head,
     published: Arc<Mutex<Option<Head>>>,
+    task_branch: Arc<Mutex<Option<Head>>>,
     open_pr: Arc<AtomicBool>,
     notices: Arc<Mutex<NoticeFixture>>,
     checkout: std::path::PathBuf,
@@ -812,6 +993,13 @@ impl ReportFixture {
         }));
     }
 
+    fn observe_archived(&self, task: &Task) {
+        self.service.host.fixture_held_shell(&json!({"kind":"snapshot","snapshot":{
+            "snapshotSequence":1,"projects":[{"id":HOST_PROJECT,"workspaceRoot":self.service.fixture().checkout}],
+            "threads":[],"archivedThreads":self.archived_threads(task)
+        }}));
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one fixture trace covers a complete lifecycle"
@@ -821,16 +1009,32 @@ impl ReportFixture {
         let head = service.fixture().start.clone();
         let published = Arc::new(Mutex::new(Some(head.clone())));
         let open_pr = Arc::new(AtomicBool::new(false));
+        let task_branch = Arc::new(Mutex::new(None::<Head>));
+        let task_head = Arc::clone(&task_branch);
         let origin = Arc::clone(&published);
         let branch = Arc::clone(&published);
         let prs = Arc::clone(&open_pr);
+        let closed_head = head.clone();
         let (forge, forge_server) = serve_forge(Router::new()
             .route(&format!("/repos/{REPOSITORY}/branches/main"), get(move || async move {
                 Json(json!({"name":"main","commit":{"sha":branch.lock().expect("branch").as_ref()}}))
             }))
             .route(&format!("/repos/{REPOSITORY}/branches"), get(move || async move {
                 let remote = origin.lock().expect("origin");
-                Json(remote.iter().map(|head| json!({"name":"main","commit":{"sha":head}})).collect::<Vec<_>>())
+                let task = task_head.lock().expect("task branch");
+                Json(remote.iter().map(|head| json!({"name":"main","commit":{"sha":head}}))
+                    .chain(task.iter().map(|head| json!({"name":format!("ns-{TASK}"),"commit":{"sha":head}})))
+                    .collect::<Vec<_>>())
+            }))
+            .route(&format!("/repos/{REPOSITORY}/compare/{{comparison}}"), get(|| async {
+                Json(json!({"status":"behind"}))
+            }))
+            .route(&format!("/repos/{REPOSITORY}/pulls/17"), get(move || async move {
+                Json(json!({"number":17,"html_url":format!("https://github.com/{REPOSITORY}/pull/17"),
+                    "merged":false,"state":"closed","user":null,
+                    "base":{"ref":"main","sha":closed_head,"repo":{"full_name":REPOSITORY}},
+                    "head":{"ref":format!("ns-{TASK}"),"sha":closed_head,"repo":{"full_name":REPOSITORY}}
+                }))
             }))
             .route("/graphql", post(move |Json(request): Json<Value>| async move {
                 assert_eq!(request["variables"]["head"], format!("ns-{TASK}"));
@@ -895,7 +1099,7 @@ impl ReportFixture {
         assert_eq!(service.take_enrollment().await.as_deref(), Some(PLANNER));
         service.complete_enrollment(PLANNER).await;
         assert_eq!(request.await.unwrap().status(), StatusCode::OK);
-        let api = router(
+        let api = crate::router_with_t3_callers(
             Arc::clone(&service),
             [Controller {
                 credential: BOARD_KEY,
@@ -903,6 +1107,7 @@ impl ReportFixture {
                     actor: "operator".into(),
                 },
             }],
+            Some(PLANNER_KEY),
         );
         for key in ["qa", "notes"] {
             let response = put_as(
@@ -922,6 +1127,7 @@ impl ReportFixture {
             api,
             head,
             published,
+            task_branch,
             open_pr,
             notices,
             checkout,
@@ -943,6 +1149,22 @@ impl ReportFixture {
         assert_eq!(response.status(), StatusCode::CREATED);
     }
 
+    async fn admit_ordinary(&self) {
+        let response = post_as(&self.api, &format!("/v1/planning/{PROJECT}/tasks"), &BOARD_KEY,
+            &json!({"id": TASK, "brief": "---\nqueue:\n  complexity: low\n---\nAudit the fixture."})).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+    }
+
+    async fn offers_done(&self) -> bool {
+        let next =
+            json_body(get_as(&self.api, &format!("/v1/tasks/{TASK}/next"), &BOARD_KEY).await).await;
+        next["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|command| command["name"] == "done" && command["preflight"] == "ready")
+    }
+
     async fn reserve(&self) -> ReportTurn {
         let prior = self.service.task(TASK).await.expect("task");
         let mut task = prior.task.clone();
@@ -954,6 +1176,7 @@ impl ReportFixture {
             checkout.allocate(&self.head).expect("worktree"),
             Workspace::Clean(self.head.clone())
         );
+        let forge = task.pull_request().cloned().map(Forge::Closed);
         let observation = Observation {
             host: task
                 .threads()
@@ -964,7 +1187,7 @@ impl ReportFixture {
                         state: RetainedThread::Queueable,
                     })
                 }),
-            forge: Observed::Unknown,
+            forge: forge.map_or(Observed::Unknown, Observed::Known),
             workspace: Observed::Known(Workspace::Clean(self.head.clone())),
         };
         if task.phase() == Phase::Queued {
@@ -1001,10 +1224,16 @@ impl ReportFixture {
         }
         .render()
         .text;
-        assert!(prompt.contains("Report-only delivery"));
-        assert!(prompt.contains("lane.put 'fixture-product' 'qa' VERSION --ticket"));
-        assert!(prompt.contains("report_ready"));
-        assert!(!prompt.contains("Ready for review"));
+        if let Some(report) = task.report_task() {
+            assert!(prompt.contains("Report-only delivery"));
+            assert!(prompt.contains("report_ready"));
+            assert!(!prompt.contains("Ready for review"));
+            assert_eq!(
+                prompt.contains("lane.put 'fixture-product' 'qa' VERSION --ticket"),
+                report.lane.is_some()
+            );
+            assert_eq!(prompt.contains("Planning commit:"), report.lane.is_some());
+        }
         if let Some(instruction) = task
             .report_task()
             .and_then(|report| report.instruction.as_deref())
@@ -1064,6 +1293,42 @@ impl ReportFixture {
             post_json(&self.api, &turn.callback(), turn.key(), report).await,
             StatusCode::NO_CONTENT
         );
+    }
+
+    async fn report_closed_work(&self, turn: &ReportTurn, summary: Option<&str>) {
+        let pr = PullRequest {
+            url: format!("https://github.com/{REPOSITORY}/pull/17"),
+            head: self.head.clone(),
+        };
+        let mut report = json!({"work":{"url":pr.url, "head":pr.head}});
+        if let Some(summary) = summary {
+            report["work"]["summary"] = json!(summary);
+        }
+        self.report(turn, &report).await;
+        let prior = self.service.task(TASK).await.unwrap();
+        let observation = Observation {
+            host: Observed::Unknown,
+            forge: Observed::Known(Forge::Closed(pr)),
+            workspace: Observed::Known(Workspace::Clean(self.head.clone())),
+        };
+        let action = nucleus_core::decide(&prior.task, &observation);
+        assert!(matches!(action, Action::Ask(_)));
+        self.service
+            .apply(&prior, &observation, action)
+            .await
+            .unwrap();
+    }
+
+    async fn done_audit(&self) -> Value {
+        let audit = self
+            .service
+            .history(TASK, None, 20)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|event| event.content.kind == "done_without_pr")
+            .unwrap();
+        serde_json::from_str(&audit.content.detail).unwrap()
     }
 
     async fn deliver(&self, turn: &ReportTurn, report: &Value) -> nucleus_store::TaskRow {

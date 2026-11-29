@@ -152,10 +152,13 @@ impl Service {
     /// Read the repository declaration from its chosen commit without running it.
     pub(super) async fn affected_tests(&self, task: &Task, root: PathBuf) -> bool {
         let git = self.git.clone();
-        let tree = task.report_task().map_or_else(
-            || format!("refs/heads/{}", task.identity().base),
-            |report| report.planning_base.to_string(),
-        );
+        let tree = task
+            .report_task()
+            .and_then(|report| report.planning_base.as_ref())
+            .map_or_else(
+                || format!("refs/heads/{}", task.identity().base),
+                ToString::to_string,
+            );
         tokio::task::spawn_blocking(move || {
             let git = Git::new(&git, Redactor::new([], RedactionRules::common()));
             git.run(

@@ -178,6 +178,7 @@ test("Rust task detail keeps Answer available alongside unknown command names", 
   const commands = [
     { name: "move", phase: "working", preflight: "ready" },
     { name: "answer", preflight: "ready" },
+    { name: "done", preflight: "ready" },
     { name: "recheck", preflight: "ready" },
     { name: "set_dependencies", preflight: "unavailable" },
     { name: "set_prerequisite_wait", preflight: "ready" },
@@ -447,6 +448,25 @@ test("Rust task detail schema accepts full transcripts, per-step times, and pre-
   assert.equal(parsedLegacy.lifecycle.steps[0]?.leftAtMs, null);
   assert.equal(parsedLegacy.lifecycle.steps[1]?.enteredAtMs, null);
   assert.equal(parsedLegacy.lifecycle.steps[4]?.leftAtMs, 10_000);
+});
+
+test("the Done column and task detail accept a report without a lane or PR", async () => {
+  const row = { ...task("audit", "done"), pullRequest: null };
+  const report = {
+    lane: null,
+    planningBase: null,
+    failure: null,
+    delivery: { summary: "The audit found no changes to make." },
+  };
+  const transport = createRustBoardTransport(async (url) =>
+    Response.json(String(url).endsWith("/audit")
+      ? { ...row, createdAtMs: 1_000, brief: { text: "Audit", version: 1 }, verdict: null, run: null, report }
+      : [row]),
+  );
+  const { signal } = new AbortController();
+  assert.deepEqual((await transport.detail("audit", signal)).report, report);
+  const groups = groupRustTasks(await transport.list(signal));
+  assert.equal(groups.history[0]?.identity.id, "audit");
 });
 
 async function eventually(

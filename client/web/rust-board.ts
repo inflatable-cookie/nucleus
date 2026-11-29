@@ -234,12 +234,12 @@ const detail = summary.extend({
   verdict: verdict.nullable(),
   report: z
     .object({
-      lane: z.string(),
-      planningBase: head,
+      lane: z.string().nullable(),
+      planningBase: head.nullable(),
       failure: z.string().nullable(),
       delivery: z
         .object({
-          artifact: reportArtifact,
+          artifact: reportArtifact.optional(),
           summary: z.string(),
         })
         .nullable(),
@@ -271,6 +271,7 @@ const commandName = z.enum([
   "promote",
   "demote",
   "complete",
+  "done",
   "move_work",
   "set_dependencies",
   "set_prerequisite_wait",

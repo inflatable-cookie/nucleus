@@ -309,7 +309,9 @@ impl Prompt<'_> {
             );
         }
         if let Some(report) = task.report_task() {
-            let _ = writeln!(text, "Planning commit: {}", report.planning_base);
+            if let Some(base) = &report.planning_base {
+                let _ = writeln!(text, "Planning commit: {base}");
+            }
             if let Some(instruction) = &report.instruction {
                 let _ = writeln!(
                     text,
@@ -457,20 +459,24 @@ impl Prompt<'_> {
     }
 
     fn write_report_only(&self, text: &mut String, report: &ReportTask) {
-        let project = shell_quote(&report.project);
-        let lane = shell_quote(&report.lane);
-        let read = self.bound_command(&format!("lane.get {project} {lane}"));
-        let write = self.bound_command(&format!("lane.put {project} {lane} VERSION"));
-        let example = serde_json::json!({"report_ready": {
-            "artifact": {"key": report.lane, "version": 1, "digest": "DIGEST"},
-            "headline": "HEADLINE",
-            "summary": "SUMMARY",
-            "head": "FULL_SHA",
-        }});
-        let _ = writeln!(
-            text,
-            "Read the delivery lane with `{read}`. Feed updated Markdown on stdin to `{write}`, using the version you last read.\nReport ready: {example} (replace the example version with the returned version)."
-        );
+        if let Some(key) = &report.lane {
+            let project = shell_quote(&report.project);
+            let lane = shell_quote(key);
+            let read = self.bound_command(&format!("lane.get {project} {lane}"));
+            let write = self.bound_command(&format!("lane.put {project} {lane} VERSION"));
+            let example = serde_json::json!({"report_ready": {
+                "artifact": {"key": key, "version": 1, "digest": "DIGEST"},
+                "headline": "HEADLINE",
+                "summary": "SUMMARY",
+                "head": "FULL_SHA",
+            }});
+            let _ = writeln!(
+                text,
+                "Read the delivery lane with `{read}`. Feed updated Markdown on stdin to `{write}`, using the version you last read.\nReport ready: {example} (replace the example version with the returned version)."
+            );
+        } else {
+            text.push_str("Report your findings as text.\nReport ready: {\"report_ready\":{\"headline\":\"HEADLINE\",\"summary\":\"FINDINGS\"}}\n");
+        }
         text.push_str(
             "Blocked: {\"blocked\":{\"summary\":\"REASON\"}}\nError: {\"error\":{\"summary\":\"REASON\"}}\n",
         );
@@ -674,8 +680,7 @@ mod tests {
             report.task.identity().clone(),
             report.task.brief().text.clone(),
             "fixture".into(),
-            "qa".into(),
-            HEAD.parse().unwrap(),
+            Some(("qa".into(), HEAD.parse().unwrap())),
         );
         let pr = PullRequest {
             url: PR.into(),

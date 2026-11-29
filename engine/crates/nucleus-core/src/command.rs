@@ -25,6 +25,9 @@ pub enum Command {
         artifact: ReportArtifact,
         reason: String,
     },
+    Done {
+        reason: String,
+    },
     Answer(Answer),
     Cancel,
     Amend(String),
@@ -77,6 +80,10 @@ pub enum CommandError {
     ReportOwnerAction,
     ReportAcceptanceMismatch,
     ReportInstructionRequired,
+    DoneUnavailable,
+    DoneRoleRunning,
+    DoneMergeInProgress,
+    DoneReasonRequired,
 }
 
 impl fmt::Display for CommandError {
@@ -94,6 +101,10 @@ impl fmt::Display for CommandError {
                 );
             }
             Self::AcceptanceReasonRequired => "accept requires a nonblank reason",
+            Self::DoneUnavailable => "done requires unfinished ordinary brief work",
+            Self::DoneRoleRunning => "a task role has not settled",
+            Self::DoneMergeInProgress => "the task is merging or closing a merge",
+            Self::DoneReasonRequired => "done requires a nonblank reason",
             Self::OperatorRequired => "the operator must accept the head of a review entry",
             Self::BriefVersionsExhausted => "the brief version cannot be incremented",
             Self::LaunchSequenceExhausted => "the launch sequence cannot be incremented",
@@ -622,7 +633,11 @@ impl Task {
             | (Report::Work(_), Role::Worker, None)
             | (Report::Blocked(_) | Report::Error(_), Role::Worker, Some(_)) => {}
             (Report::ReportReady(delivery), Role::Worker, Some(state))
-                if delivery.artifact.key == state.lane => {}
+                if delivery
+                    .artifact
+                    .as_ref()
+                    .map(|artifact| artifact.key.as_str())
+                    == state.lane.as_deref() => {}
             (Report::Review { head, .. }, Role::Reviewer, None)
                 if self
                     .run
@@ -639,6 +654,9 @@ impl Task {
             Some(prior) if prior != &report => Err(CommandError::ReportAlreadyReceived),
             Some(_) => Ok(()),
             None => {
+                let finishes_task = matches!(
+                    &report, Report::ReportReady(delivery) if delivery.artifact.is_none()
+                );
                 if let Some(state) = &mut self.report_state {
                     state.receipts.push(ReportReceipt {
                         instance: instance.into(),
@@ -647,6 +665,18 @@ impl Task {
                     });
                 }
                 run.report = Some(report);
+                if finishes_task {
+                    self.advance(
+                        Phase::Done,
+                        &Observation {
+                            host: Observed::Unknown,
+                            forge: Observed::Unknown,
+                            workspace: Observed::Unknown,
+                        },
+                        None,
+                    );
+                    self.question = None;
+                }
                 Ok(())
             }
         }
@@ -745,7 +775,8 @@ impl Task {
                     || report
                         .delivery
                         .as_ref()
-                        .is_none_or(|delivery| delivery.artifact != acceptance.artifact)
+                        .and_then(|delivery| delivery.artifact.as_ref())
+                        != Some(&acceptance.artifact)
                 {
                     return Err(CommandError::ReportAcceptanceMismatch);
                 }
@@ -756,6 +787,13 @@ impl Task {
                     return Err(CommandError::ReportAcceptanceMismatch);
                 }
                 report.acceptance = Some(acceptance);
+                self.move_to(Phase::Done);
+            }
+            Command::Done { reason } => {
+                self.check_done()?;
+                if reason.trim().is_empty() {
+                    return Err(CommandError::DoneReasonRequired);
+                }
                 self.move_to(Phase::Done);
             }
             Command::Cancel => self.move_to(Phase::Cancelled),
@@ -785,6 +823,26 @@ impl Task {
                     self.merge_hold = None;
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Check the local phase and run gates for closing ordinary work without a merge.
+    ///
+    /// # Errors
+    /// Returns an error for a terminal task, a different entry, a merge or a bound run.
+    pub fn check_done(&self) -> Result<(), CommandError> {
+        if self.report_state.is_some()
+            || self.identity.entry != crate::model::Entry::Brief
+            || self.phase.is_terminal()
+        {
+            return Err(CommandError::DoneUnavailable);
+        }
+        if matches!(self.phase, Phase::Merging | Phase::Closing) {
+            return Err(CommandError::DoneMergeInProgress);
+        }
+        if self.run.is_some() {
+            return Err(CommandError::DoneRoleRunning);
         }
         Ok(())
     }

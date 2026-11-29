@@ -12,6 +12,7 @@ mod attention;
 mod checkout_update;
 mod dependencies;
 mod diagnostics;
+mod done;
 mod enrollment;
 pub mod github_accounts;
 mod inbox;
@@ -134,6 +135,16 @@ pub enum ServiceError {
     ReportOpenPullRequest,
     #[error("the report checkout is preserved: {0}")]
     ReportCheckout(&'static str),
+    #[error("only the task's planner or the operator can mark it done")]
+    DoneAuthority,
+    #[error("the task has an open pull request")]
+    DoneOpenPullRequest,
+    #[error("the task has a merged pull request awaiting normal closeout")]
+    DoneMergedPullRequest,
+    #[error("the pushed task branch has commits outside its base")]
+    DoneBranchAhead,
+    #[error("could not confirm the task has no code to merge before the command deadline")]
+    DoneEvidenceTimeout,
     #[error("{0}")]
     DependencyInput(String),
     #[error("{0}")]
@@ -1516,6 +1527,9 @@ impl Service {
         session: Option<&acp::WriteAccess>,
         scope: &ControllerScope,
     ) -> Result<TaskRow, ServiceError> {
+        if let Command::Done { reason } = command {
+            return Box::pin(self.done(id, &reason, authority, session, scope)).await;
+        }
         let local_planner_answer = matches!(
             (&command, authority),
             (Command::Answer(_), Authority::Planner { .. })
@@ -1639,7 +1653,24 @@ impl Service {
                     "report_ready requires a summary".into(),
                 ));
             }
-            state.verify_report_artifact(&task, &delivery.artifact, true)?;
+            if let Some(artifact) = &delivery.artifact {
+                state.verify_report_artifact(&task, artifact, true)?;
+            } else if task
+                .report_task()
+                .is_some_and(|report| report.lane.is_some())
+            {
+                return Err(ServiceError::ReportInput(
+                    "report_ready for a lane requires its artifact".into(),
+                ));
+            } else if delivery
+                .headline
+                .as_ref()
+                .is_none_or(|headline| headline.trim().is_empty())
+            {
+                return Err(ServiceError::ReportInput(
+                    "report_ready without a lane requires a headline".into(),
+                ));
+            }
         }
         task.record_report(instance, credential, report)?;
         if let Some(Report::Work(pr)) = task.run().and_then(nucleus_core::Run::report) {
@@ -1654,7 +1685,13 @@ impl Service {
                 .map_err(|_| ServiceError::Input)?;
         }
         if task != prior.task {
-            self.commit(&mut state, &prior, &task, &event("reported"), None)?;
+            let mut audit = event("reported");
+            if let Some(Report::Work(work)) = task.run().and_then(nucleus_core::Run::report)
+                && let Some(summary) = &work.summary
+            {
+                audit.detail = serde_json::json!({ "workerSummary": summary }).to_string();
+            }
+            self.commit(&mut state, &prior, &task, &audit, None)?;
         }
         Ok(())
     }

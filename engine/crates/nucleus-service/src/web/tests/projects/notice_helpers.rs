@@ -20,8 +20,7 @@ pub(super) async fn seed_ready_report(service: &Service, id: &str, legacy_attemp
         },
         "Qualify the fixture".into(),
         project.into(),
-        "qa".into(),
-        head.clone(),
+        Some(("qa".into(), head.clone())),
     );
     let mut observation = Observation {
         host: Observed::Unknown,
@@ -49,11 +48,11 @@ pub(super) async fn seed_ready_report(service: &Service, id: &str, legacy_attemp
         &instance,
         credential.as_bytes(),
         Report::ReportReady(ReportDelivery {
-            artifact: ReportArtifact {
+            artifact: Some(ReportArtifact {
                 key: "qa".into(),
                 version: 3,
                 digest: "a".repeat(64),
-            },
+            }),
             headline: None,
             summary: "Synthetic qualification passed".into(),
             head: Some(head),

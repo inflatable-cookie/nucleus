@@ -845,24 +845,51 @@ async fn next(
     let state = api.service.state.lock().await;
     let row = api.service.lookup(&state, &id)?;
     scope.task(&state, row.task.identity())?;
+    let mut view = next_view(
+        &row,
+        &state,
+        &scope,
+        &authority,
+        api.service.uses_operator_inbox(),
+    )?;
+    let may_finish = state.command_authority(&authority).is_ok();
+    drop(state);
+    if may_finish && api.service.done_available(&row, &authority).await {
+        view.commands.push(CommandView {
+            name: "done",
+            preflight: CommandReadiness::Ready,
+            phase: None,
+        });
+    }
+    Ok(Json(view))
+}
+
+fn next_view(
+    row: &nucleus_store::TaskRow,
+    state: &EngineState,
+    scope: &ControllerScope,
+    authority: &Authority,
+    inbox_enabled: bool,
+) -> Result<NextView, ApiError> {
     let task = &row.task;
-    let summary = Summary::read(&row, &state, &scope, Some(&authority), None)?;
+    let id = &task.identity().id;
+    let summary = Summary::read(row, state, scope, Some(authority), None)?;
     let dependency_edits = summary.dependency_edits;
     let mut commands = command_options(
         task,
-        &authority,
-        &state.command_observation(&row),
-        &state,
-        api.service.uses_operator_inbox(),
+        authority,
+        &state.command_observation(row),
+        state,
+        inbox_enabled,
     );
-    if state.recheckable(task) && state.command_authority(&authority).is_ok() {
+    if state.recheckable(task) && state.command_authority(authority).is_ok() {
         commands.push(CommandView {
             name: "recheck",
             preflight: CommandReadiness::Ready,
             phase: None,
         });
     }
-    if state.can_change_queue_priority(task) && state.command_authority(&authority).is_ok() {
+    if state.can_change_queue_priority(task) && state.command_authority(authority).is_ok() {
         commands.push(CommandView {
             name: if task.queue_priority().is_promoted() {
                 "demote"
@@ -902,18 +929,18 @@ async fn next(
             }
         }
     }
-    let caller_thread = scope.actor().or(match &authority {
+    let caller_thread = scope.actor().or(match authority {
         Authority::Planner { actor } => Some(actor.as_str()),
         Authority::Operator { .. } => None,
     });
     let store = &state.store;
     let (count, watching) = store
-        .watcher_summary(&id, caller_thread)
+        .watcher_summary(id, caller_thread)
         .map_err(ServiceError::from)?;
-    Ok(Json(NextView {
+    Ok(NextView {
         last_provider_limit: task.threads().last_provider_limit.clone(),
-        shared_model: store.last_shared_model(&id).map_err(ServiceError::from)?,
-        profile_reselections: crate::profiles::profile_reselections(task, &state),
+        shared_model: store.last_shared_model(id).map_err(ServiceError::from)?,
+        profile_reselections: crate::profiles::profile_reselections(task, state),
         version: row.version,
         phase: summary.card.phase,
         queue_priority: summary.card.queue_priority,
@@ -930,14 +957,14 @@ async fn next(
             .map(Question::answer_form),
         question: summary.card.question,
         critical_review_fallbacks: store
-            .critical_review_fallbacks(&id)
+            .critical_review_fallbacks(id)
             .map_err(ServiceError::from)?,
         allowance: state.allowance_view(task).map_err(ServiceError::from)?,
         dependency_status: summary.dependency_status,
         dependency_edits,
         watchers: crate::report_only::WatcherSummary { count, watching },
         commands,
-    }))
+    })
 }
 
 fn command_options(
@@ -989,16 +1016,17 @@ fn command_options(
         ));
     }
     if task.phase() == Phase::ReportReady
-        && let Some(delivery) = task
+        && let Some(artifact) = task
             .report_task()
             .and_then(|report| report.delivery.as_ref())
+            .and_then(|delivery| delivery.artifact.as_ref())
     {
         // The real command rechecks the caller's version, forge and participant custody.
         commands.push((
             "complete",
             Command::Complete {
                 version: 0,
-                artifact: delivery.artifact.clone(),
+                artifact: artifact.clone(),
                 reason: "Accept report".into(),
             },
         ));
@@ -1549,8 +1577,8 @@ struct Detail {
 #[serde(rename_all = "camelCase")]
 struct ReportView {
     project: String,
-    lane: String,
-    planning_base: nucleus_core::Head,
+    lane: Option<String>,
+    planning_base: Option<nucleus_core::Head>,
     delivery: Option<ReportDelivery>,
     failure: Option<String>,
     acceptance: Option<ReportAcceptance>,
@@ -1721,6 +1749,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
         | ServiceError::UnboundCheckout { planner: true, .. }
         | ServiceError::PlannerEnrollmentRefused(_)
         | ServiceError::PlannerAuthorityRefused
+        | ServiceError::DoneAuthority
         | ServiceError::AnswerInInbox
         | ServiceError::DecisionOperator => StatusCode::FORBIDDEN,
         ServiceError::AcpUnauthorized => StatusCode::UNAUTHORIZED,
@@ -1736,6 +1765,9 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
         | ServiceError::BriefConflict
         | ServiceError::ReportOpenPullRequest
         | ServiceError::ReportWorkerBusy
+        | ServiceError::DoneOpenPullRequest
+        | ServiceError::DoneMergedPullRequest
+        | ServiceError::DoneBranchAhead
         | ServiceError::DependencyEdit(_)
         | ServiceError::Store(
             nucleus_store::StoreError::StaleTask

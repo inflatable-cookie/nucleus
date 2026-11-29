@@ -187,8 +187,9 @@ fn task_lanes(
     );
     if let Some(report) = task.report_task()
         && Some(report.project.as_str()) == project
+        && let Some(lane) = &report.lane
     {
-        lanes.push(report.lane.clone());
+        lanes.push(lane.clone());
     }
     lanes.sort_unstable();
     lanes.dedup();

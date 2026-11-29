@@ -81,7 +81,13 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   operator supplies `--author-declaration FILE` to enable dispatch. The JSON
   object contains `models`, `githubAuthor`, `authoringSystem`, `attestedBy` and
   `provenance`. Choose the repository explicitly when required.
-  For milestone QA, add these fields under `queue` alongside `complexity`.
+  For audits and assessments, add `reportOnly: true` under `queue` alongside
+  `complexity`. A lane is optional. Without a lane the worker sends its
+  findings as text, the task finishes as Done, and the findings reach the
+  dispatching thread. To close an audit already admitted as ordinary work,
+  use `nucleus done REF --reason TEXT` as its planner or the operator.
+
+  For milestone QA or another report that belongs in a lane, use these fields.
 
   ```yaml
   lanes: [qa]
@@ -187,9 +193,11 @@ from that branch and PR. Push finished authorized work before reporting a blocke
 when possible. Nucleus owns review routing, merge and cleanup.
 
 For report-only work, keep the checkout clean and deliver without a commit or PR.
-Run the brief's checks at the pinned commit. Save each settled slice through the
-assigned lane commands and preserve existing content. Re-read after a concurrent
-edit. Report `report_ready` with the returned lane key, version and digest.
+Without a delivery lane, send `report_ready` with a headline and summary of
+your findings. With a delivery lane, run the brief's checks at the pinned commit,
+save each settled slice through the assigned lane commands, and preserve existing
+content. Re-read after a concurrent edit. Report `report_ready` with the returned
+lane key, version and digest.
 
 ### Reviewer
 

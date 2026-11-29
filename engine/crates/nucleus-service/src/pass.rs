@@ -312,9 +312,20 @@ impl Service {
                 return Ok(Action::Wait(WaitReason::Stopping));
             }
         }
+        self.retire_terminal_checkout(row, &route, host).await
+    }
+
+    async fn retire_terminal_checkout(
+        &self,
+        row: &TaskRow,
+        route: &ProjectRoute,
+        host: &impl TaskHost,
+    ) -> Result<Action, ServiceError> {
+        let task = &row.task;
+        let identity = task.identity();
         let worktrees = self.worktrees();
         let checkout = worktrees.registered(&route.checkout, &identity.repository, &identity.id)?;
-        let binding = self.checkout_binding(identity, &route, &checkout)?;
+        let binding = self.checkout_binding(identity, route, &checkout)?;
         let workspace = match self
             .observe_checkout_for_terminal_retirement(&checkout)
             .await?
@@ -342,8 +353,16 @@ impl Service {
         }
         self.sweep_terminal_processes(host, task, &binding, &checkout)
             .await;
+        let published_only = task.phase() == Phase::Cancelled
+            || (task.report_task().is_none()
+                && self
+                    .state
+                    .lock()
+                    .await
+                    .store
+                    .done_without_pr(&identity.id)?);
         let head = self
-            .archive_retirement_head(row, &route, &checkout, &workspace)
+            .archive_retirement_head(row, route, &checkout, &workspace, published_only)
             .await?;
         let retained = || {
             ServiceError::CheckoutRetained(
@@ -358,7 +377,7 @@ impl Service {
         {
             return Err(retained());
         }
-        if task.phase() == Phase::Done && task.report_task().is_none() {
+        if !published_only && task.phase() == Phase::Done && task.report_task().is_none() {
             if matches!(&workspace, Workspace::Clean(local) if *local != head) {
                 return Err(retained());
             }
@@ -470,9 +489,10 @@ impl Service {
         route: &ProjectRoute,
         checkout: &Checkout<'_>,
         workspace: &Workspace,
+        published_only: bool,
     ) -> Result<Option<Head>, ServiceError> {
         let task = &row.task;
-        if task.phase() == Phase::Cancelled {
+        if published_only {
             let candidate = match workspace {
                 Workspace::Clean(head) => Some(head.clone()),
                 Workspace::Dirty => self.deletion_only_head(checkout).await?,
@@ -902,8 +922,11 @@ impl Service {
             })
             .await?
         } else {
-            let start = if let Some(report) = task.report_task() {
-                report.planning_base.clone()
+            let start = if let Some(pin) = task
+                .report_task()
+                .and_then(|report| report.planning_base.clone())
+            {
+                pin
             } else if identity.entry == nucleus_core::Entry::Brief {
                 self.published_start(identity, checkout).await?
             } else {
@@ -1120,6 +1143,7 @@ impl Service {
         if updated.phase() == Phase::ReportReady
             && let Some(report) = updated.report_task()
             && let Some(delivery) = &report.delivery
+            && let Some(artifact) = &delivery.artifact
         {
             audit.detail =
                 serde_json::json!({ "artifact": delivery.artifact, "summary": delivery.summary })
@@ -1132,7 +1156,7 @@ impl Service {
                     .await
                     .store
                     .last_report_artifact(&updated.identity().id)?
-                    .is_some_and(|prior| prior != delivery.artifact)
+                    .is_some_and(|prior| prior != *artifact)
             {
                 updated.reopen_report_notice();
             }
@@ -1532,8 +1556,9 @@ impl Service {
             crate::DependencyStatus::read(&state, row, &crate::ControllerScope::default())?;
         let mut context = LaneContext::default();
         let project = &route.project_id;
-        let mut keys = if let Some(report) = task.report_task() {
-            vec![report.lane.clone()]
+        let mut keys = if let Some(lane) = task.report_task().and_then(|report| report.lane.clone())
+        {
+            vec![lane]
         } else {
             policy.lanes().to_vec()
         };

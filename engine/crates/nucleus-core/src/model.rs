@@ -562,11 +562,12 @@ pub struct ReportArtifact {
     pub digest: String,
 }
 
-/// The worker's completed qualification record.
+/// The worker's findings and optional lane artifact.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReportDelivery {
-    pub artifact: ReportArtifact,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact: Option<ReportArtifact>,
     #[serde(default)]
     pub headline: Option<String>,
     pub summary: String,
@@ -607,8 +608,10 @@ pub struct ReportAcceptance {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReportTask {
     pub project: String,
-    pub lane: String,
-    pub planning_base: Head,
+    #[serde(default)]
+    pub lane: Option<String>,
+    #[serde(default)]
+    pub planning_base: Option<Head>,
     #[serde(default)]
     pub instruction: Option<String>,
     #[serde(default)]
@@ -960,8 +963,15 @@ impl TryFrom<StoredTask> for Task {
                         stored.phase,
                         Phase::Reviewing | Phase::Merging | Phase::Closing
                     )
-                    || (stored.phase == Phase::ReportReady && report.delivery.is_none())
-                    || (stored.phase == Phase::Done && report.acceptance.is_none())
+                    || report.lane.is_some() != report.planning_base.is_some()
+                    || (stored.phase == Phase::ReportReady
+                        && (report.lane.is_none() || report.delivery.is_none()))
+                    || (stored.phase == Phase::Done
+                        && if report.lane.is_some() {
+                            report.acceptance.is_none()
+                        } else {
+                            report.delivery.is_none()
+                        })
             })
         {
             return Err("stored report-only delivery does not match its task".into());
@@ -1076,16 +1086,16 @@ impl Task {
             .then_some(&author.declaration)
     }
 
-    /// Admit a report-only task with one proved lane and an immutable planning base.
+    /// Admit a report-only task, optionally with a delivery lane and its planning base.
     #[must_use]
     pub fn new_report_only(
         identity: Identity,
         brief: String,
         project: String,
-        lane: String,
-        planning_base: Head,
+        destination: Option<(String, Head)>,
     ) -> Self {
         let mut task = Self::new(identity, brief, None);
+        let (lane, planning_base) = destination.unzip();
         task.report_state = Some(ReportTask {
             project,
             lane,
@@ -1119,6 +1129,16 @@ impl Task {
     #[must_use]
     pub const fn report_task(&self) -> Option<&ReportTask> {
         self.report_state.as_ref()
+    }
+
+    /// Findings delivered directly to the origin thread at Done.
+    #[must_use]
+    pub fn text_report(&self) -> Option<&ReportDelivery> {
+        self.report_state
+            .as_ref()
+            .filter(|report| self.phase == Phase::Done && report.lane.is_none())?
+            .delivery
+            .as_ref()
     }
 
     /// Fence the initial planner notification before attempting native delivery.
