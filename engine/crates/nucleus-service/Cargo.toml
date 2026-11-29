@@ -40,7 +40,7 @@ nucleus-acp = { path = "../nucleus-acp", features = ["loopback-fixture"] }
 nucleus-forge = { path = "../nucleus-forge", features = ["loopback-fixture"] }
 nucleus-hosts = { path = "../nucleus-hosts", features = ["loopback-fixture"] }
 rusqlite = "0.43"
-tokio = { version = "1", features = ["macros", "rt"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tower = { version = "0.5", features = ["util"] }
 
 [lints]

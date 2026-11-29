@@ -1,8 +1,8 @@
 use std::{fs::Permissions, os::unix::fs::PermissionsExt, path::Path};
 
 use crate::{
-    Binding, Dispatch, HostError, RoleProfile, RunRequest, SendOutcome, SnoozeUpdate, StopProgress,
-    T3, T3Pass, TaskHost,
+    Binding, Dispatch, HostError, PruneOutcome, RoleProfile, RunRequest, SendOutcome, SnoozeUpdate,
+    StopProgress, T3, T3Pass, TaskHost,
 };
 use futures_util::{SinkExt, StreamExt};
 use nucleus_core::{
@@ -2743,13 +2743,18 @@ async fn retention_walk_removes_only_an_old_owned_archive_still_closed_at_the_wi
         work.iter().map(|w| w.thread.as_str()).collect::<Vec<_>>(),
         ["old", "reopened"]
     );
-    assert!(host.prune_thread(&work[0], || Ok(true)).await.unwrap());
-    host.rpc.fixture_shell(&json!({"kind":"thread.updated","sequence":15,"thread":{"id":"reopened","archivedAt":null,"deletedAt":null}}));
-    assert!(
-        !host
-            .prune_thread(&work[1], || panic!("no claim on a reopened thread"))
+    assert_eq!(
+        host.prune_thread(&work[0], || Ok(PruneOutcome::Pruned))
             .await
-            .unwrap()
+            .unwrap(),
+        PruneOutcome::Pruned
+    );
+    host.rpc.fixture_shell(&json!({"kind":"thread.updated","sequence":15,"thread":{"id":"reopened","archivedAt":null,"deletedAt":null}}));
+    assert_eq!(
+        host.prune_thread(&work[1], || panic!("no claim on a reopened thread"))
+            .await
+            .unwrap(),
+        PruneOutcome::Refused
     );
     let writes = wire.await.unwrap();
     let cmd: Value = serde_json::from_str(writes.last().unwrap().payload.get()).unwrap();
@@ -2780,7 +2785,12 @@ async fn retention_walk_drains_seventy_archives_in_three_bounded_batches() {
         let (batch, more) = host.prune_candidates(|_, _| true, u64::MAX).await.unwrap();
         sizes.push(batch.len());
         for write in batch {
-            assert!(host.prune_thread(&write, || Ok(true)).await.unwrap());
+            assert_eq!(
+                host.prune_thread(&write, || Ok(PruneOutcome::Pruned))
+                    .await
+                    .unwrap(),
+                PruneOutcome::Pruned
+            );
         }
         if !more {
             break;

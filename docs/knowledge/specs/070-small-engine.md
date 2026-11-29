@@ -649,7 +649,10 @@ Later decisions carry their own attribution.
     - Archived Nucleus task threads are pruned under the Dispatch thread
       retention settings, defaulting to 3 days and a 12-hour sweep, as ruled on
       2026-11-19. Only the engine's recorded task parents, workers and
-      reviewers are deleted. Your own threads are never touched.
+      reviewers are deleted. Your own threads are never touched. A sweep skips
+      candidates refused at the final check until the next interval, including
+      an archive whose socket-time fence no longer matches. A busy state lock
+      is retried at most three times in the current sweep.
     - The 1,500 archived threads left by the stopped TypeScript engine, each
       matched to its recorded task agents or parent bindings, are deleted once
       in bounded batches.
