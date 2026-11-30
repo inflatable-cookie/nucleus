@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -62,7 +63,9 @@ export function prepareLocks(root, version, members, checkpoint = () => {}) {
   const encode = files => Object.fromEntries(paths.map(path => [path, files[path].toString('base64')]));
   const journal = { head: git(root, 'rev-parse', 'HEAD'), before: encode(before), after: encode(after) };
   mkdirSync(dirname(journalPath(root)), { recursive: true });
-  writeFileSync(journalPath(root), JSON.stringify(journal), { flag: 'wx', mode: 0o600 });
+  const journalTemp = `${journalPath(root)}.${randomUUID()}.tmp`;
+  writeFileSync(journalTemp, JSON.stringify(journal), { flag: 'wx', mode: 0o600 });
+  renameSync(journalTemp, journalPath(root));
   try {
     for (const path of paths) {
       const temporary = join(root, '.effigy', `nucleus-release-${path.replaceAll('/', '-')}.tmp`);
