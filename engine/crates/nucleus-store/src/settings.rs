@@ -849,7 +849,8 @@ impl<S: SettingsValue> SettingsDomain<S> {
             BackupArchiveFileName::new(format!("{id}.longhorn-backup"))?,
             BackupCaptureOptions::new(timeout, longhorn_config::BackupLimits::default()),
             BackupArchiveLimits::default(),
-        );
+        )
+        .with_portable_publication();
         match store.rewrite_migrated_domain(
             &catalog,
             self,
@@ -1185,7 +1186,8 @@ mod tests {
                 .as_object_mut()
                 .unwrap()
                 .extend(stored_slots.as_object().unwrap().clone());
-            std::fs::write(&path, stored.to_string()).unwrap();
+            let original = stored.to_string();
+            std::fs::write(&path, &original).unwrap();
 
             let file = SettingsFile::open(&home).expect("upgrade on startup");
             let upgraded = std::fs::read(&path).unwrap();
@@ -1207,6 +1209,15 @@ mod tests {
             let settings = file.read::<DispatchSettings>().unwrap().value;
             assert_eq!(settings.heavy_slots, heavy);
             assert_eq!(settings.total_slots, total);
+
+            let mut backups = std::fs::read_dir(file.layout.storage_roots().backup()).unwrap();
+            let backup = std::fs::read(backups.next().unwrap().unwrap().path()).unwrap();
+            assert!(backups.next().is_none());
+            let archive =
+                longhorn_config::inspect_backup_archive(&backup, BackupArchiveLimits::default())
+                    .unwrap();
+            assert_eq!(archive.manifest().kind(), BackupKind::PreMigration);
+            assert_eq!(archive.payloads()[0].bytes(), original.as_bytes());
             drop(file);
 
             // Reopening current settings leaves the file byte-for-byte intact.

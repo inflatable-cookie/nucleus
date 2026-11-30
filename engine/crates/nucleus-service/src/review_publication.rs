@@ -779,7 +779,7 @@ fn review_body(run: &Run, summary: &str, findings: &[String]) -> ReviewBody {
 }
 
 fn digest(body: &str) -> String {
-    format!("{:x}", Sha256::digest(body.as_bytes()))
+    hex::encode(Sha256::digest(body.as_bytes()))
 }
 
 fn reviewer_identity_error(error: ForgeError) -> ServiceError {

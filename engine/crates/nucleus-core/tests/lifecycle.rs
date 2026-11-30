@@ -136,6 +136,28 @@ fn working() -> (Task, Observation) {
     (task, obs)
 }
 
+#[test]
+fn stored_sha2_0_10_callback_can_still_report() {
+    #[derive(serde::Deserialize)]
+    struct SavedRun {
+        task: Task,
+        bearer: [u8; 32],
+    }
+
+    // Captured from a synthetic launch using the previous engine and sha2 0.10.9.
+    let SavedRun { mut task, bearer } =
+        serde_json::from_str(include_str!("fixtures/sha2-0.10-callback.json")).unwrap();
+    let instance = instance(&task);
+    let report = Report::Work(pr('a').into());
+    assert_eq!(
+        task.record_report(&instance, &[0; 32], report.clone()),
+        Err(CommandError::InvalidReportCredential)
+    );
+    task.record_report(&instance, &bearer, report.clone())
+        .unwrap();
+    assert_eq!(task.run().unwrap().report(), Some(&report));
+}
+
 fn ready_for_merge() -> Task {
     let (task, obs) = working();
     finish_review(task, &obs)

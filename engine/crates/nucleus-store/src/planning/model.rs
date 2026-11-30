@@ -45,7 +45,7 @@ impl Lane {
         ReportArtifact {
             key: self.key.clone(),
             version: self.version,
-            digest: format!("{:x}", Sha256::digest(self.document.document.as_bytes())),
+            digest: hex::encode(Sha256::digest(self.document.document.as_bytes())),
         }
     }
 }

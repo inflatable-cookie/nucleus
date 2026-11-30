@@ -166,16 +166,13 @@ impl Service {
         } else {
             None
         };
-        let key = format!(
-            "{:x}",
-            Sha256::digest(
-                match &input.to {
-                    TellTarget::Reply { reply } => serde_json::to_vec(&(actor, reply, text)),
-                    _ => serde_json::to_vec(&(actor, &from, &selectors, text)),
-                }
-                .map_err(nucleus_store::StoreError::from)?
-            )
-        );
+        let key = hex::encode(Sha256::digest(
+            match &input.to {
+                TellTarget::Reply { reply } => serde_json::to_vec(&(actor, reply, text)),
+                _ => serde_json::to_vec(&(actor, &from, &selectors, text)),
+            }
+            .map_err(nucleus_store::StoreError::from)?,
+        ));
 
         if let Some(replay) = state.store.tell_replay(&key, now)? {
             return Ok(replay.into());

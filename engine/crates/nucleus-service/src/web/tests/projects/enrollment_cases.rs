@@ -1020,7 +1020,7 @@ async fn a_cold_promotion_keeps_imported_items_addressable_after_enrollment() {
     use sha2::{Digest, Sha256};
 
     let registry = registry().await;
-    let project = format!("repo-{:x}", Sha256::digest(ALPHA_REPO));
+    let project = format!("repo-{}", hex::encode(Sha256::digest(ALPHA_REPO)));
     registry
         .service
         .state
