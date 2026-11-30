@@ -67,7 +67,7 @@ impl Service {
         });
         let authority = Authority::Operator { actor };
         if !matches!(
-            state.preflight(&mut updated, &authority, &observation, command)?,
+            state.preflight(&mut updated, (&authority, false), &observation, command)?,
             Preflight::Ready
         ) {
             return Ok(waiting);

@@ -935,7 +935,7 @@ fn admitted_code_task(
 ) -> Result<Task, ServiceError> {
     let mut task = Task::new(identity, brief, review);
     if let Some(reason) = policy.merge_hold_reason() {
-        task.set_brief_merge_hold(Some(reason), caller, now_ms())?;
+        task.set_brief_merge_hold(Some(reason), caller, false, now_ms())?;
     }
     Ok(task)
 }

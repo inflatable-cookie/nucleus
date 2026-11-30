@@ -1,4 +1,7 @@
-use nucleus_core::{Action, OperatorDecline, Question, QuestionDelivery, Task, WaitReason};
+use nucleus_core::{
+    Action, Authority, Command, OperatorDecline, Question, QuestionDelivery, Task, WaitReason,
+    profiles::BriefPolicy,
+};
 use nucleus_hosts::{NoticeAuthorization, NoticeOutcome, NoticeState, T3};
 use nucleus_store::TaskRow;
 use tokio::time::Instant;
@@ -144,6 +147,67 @@ impl Service {
         }
         result?;
         Ok(wait)
+    }
+
+    /// Whether this planner is the task's origin thread, or the live planner of
+    /// its project that [`Self::responsible_planner`] resolves to. With
+    /// `claimed_only`, that successor must also hold the project's claim.
+    pub(super) async fn is_task_planner(
+        &self,
+        task: &Task,
+        actor: &str,
+        claimed_only: bool,
+    ) -> Result<bool, ServiceError> {
+        if task.identity().origin_thread.as_deref() == Some(actor) {
+            return Ok(true);
+        }
+        let state = self.state.lock().await;
+        let eligible = state
+            .settings
+            .project_for_task(task.identity())
+            .is_some_and(|(id, project, _)| {
+                state.live_planner_project(actor) == Some(id)
+                    && (!claimed_only
+                        || project
+                            .planner_claim
+                            .as_ref()
+                            .is_some_and(|claim| claim.thread == actor))
+            });
+        drop(state);
+        Ok(eligible
+            && self
+                .responsible_planner(task, claimed_only)
+                .await?
+                .as_deref()
+                == Some(actor))
+    }
+
+    /// Whether a release or amendment needs, and has, the task's responsible
+    /// planner to pass its merge hold: the origin, otherwise the claimed planner.
+    pub(super) async fn merge_hold_standing(
+        &self,
+        task: &Task,
+        command: &Command,
+        authority: &Authority,
+    ) -> Result<bool, ServiceError> {
+        let changes_hold = match command {
+            Command::Release => task.hold().is_none(),
+            Command::Amend(text) => {
+                let before = BriefPolicy::parse(&task.brief().text).unwrap_or_default();
+                before
+                    .amended(text)
+                    .is_ok_and(|after| before.merge_hold_reason() != after.merge_hold_reason())
+            }
+            _ => false,
+        };
+        match authority {
+            Authority::Planner { actor }
+                if changes_hold && task.merge_hold_needs_task_planner(authority) =>
+            {
+                self.is_task_planner(task, actor, true).await
+            }
+            _ => Ok(false),
+        }
     }
 
     /// The task's exact origin thread when T3 can route to it, then a checked

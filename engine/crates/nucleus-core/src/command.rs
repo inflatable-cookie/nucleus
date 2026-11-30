@@ -122,7 +122,7 @@ impl fmt::Display for CommandError {
             Self::QueuePriorityChanged => {
                 "queue.priority is read at admission only; use promote or demote commands"
             }
-            Self::MergeHoldOwner => "the planner who placed the merge hold or the operator must release it",
+            Self::MergeHoldOwner => "the task's planner or the operator must release it",
             Self::MergeHoldChangeTooLate => "the brief's merge hold cannot change once merging has started; use nucleus release REF to lift it",
             Self::ReportOwnerAction => {
                 "use complete to accept the delivered report or move to work with an instruction"
@@ -742,6 +742,21 @@ impl Task {
         authority: &Authority,
         observation: &Observation,
     ) -> Result<(), CommandError> {
+        self.command_as(command, authority, false, observation)
+    }
+
+    /// [`Self::command`] for a caller the service may have resolved as the
+    /// task's responsible planner, who can release another planner's merge hold.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::command`].
+    pub fn command_as(
+        &mut self,
+        command: Command,
+        authority: &Authority,
+        task_planner: bool,
+        observation: &Observation,
+    ) -> Result<(), CommandError> {
         match command {
             Command::Move(phase) => {
                 self.check_move(phase, observation)?;
@@ -819,7 +834,7 @@ impl Task {
                 if self.hold.is_some() {
                     self.hold = None;
                 } else {
-                    self.check_merge_hold_owner(authority)?;
+                    self.check_merge_hold_owner(authority, task_planner)?;
                     self.merge_hold = None;
                 }
             }
@@ -856,12 +871,13 @@ impl Task {
         &mut self,
         reason: Option<&str>,
         authority: &Authority,
+        task_planner: bool,
         since_ms: u64,
     ) -> Result<(), CommandError> {
         if matches!(self.phase, Phase::Merging | Phase::Closing) || self.phase.is_terminal() {
             return Err(CommandError::MergeHoldChangeTooLate);
         }
-        self.check_merge_hold_owner(authority)?;
+        self.check_merge_hold_owner(authority, task_planner)?;
         let (by, actor) = match authority {
             Authority::Operator { actor } => (HoldBy::Operator, actor),
             Authority::Planner { actor } => (HoldBy::Planner, actor),
@@ -875,10 +891,26 @@ impl Task {
         Ok(())
     }
 
-    fn check_merge_hold_owner(&self, authority: &Authority) -> Result<(), CommandError> {
+    /// Whether this caller can pass the merge hold only as the task's
+    /// responsible planner: another planner placed it.
+    #[must_use]
+    pub fn merge_hold_needs_task_planner(&self, authority: &Authority) -> bool {
+        matches!(
+            (authority, &self.merge_hold),
+            (Authority::Planner { actor }, Some(hold))
+                if hold.by == Some(HoldBy::Planner) && hold.actor.as_ref() != Some(actor)
+        )
+    }
+
+    fn check_merge_hold_owner(
+        &self,
+        authority: &Authority,
+        task_planner: bool,
+    ) -> Result<(), CommandError> {
         if let Authority::Planner { actor } = authority
             && let Some(hold) = &self.merge_hold
-            && (hold.by != Some(HoldBy::Planner) || hold.actor.as_ref() != Some(actor))
+            && (hold.by != Some(HoldBy::Planner)
+                || !task_planner && hold.actor.as_ref() != Some(actor))
         {
             return Err(CommandError::MergeHoldOwner);
         }

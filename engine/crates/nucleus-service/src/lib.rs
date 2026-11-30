@@ -1482,7 +1482,7 @@ impl Service {
         &self,
         state: &mut State,
         prior: &Task,
-        authority: &Authority,
+        (authority, task_planner): (&Authority, bool),
         observation: &Observation,
         command: Command,
     ) -> Result<Option<Task>, ServiceError> {
@@ -1498,7 +1498,7 @@ impl Service {
             ));
         }
         let mut task = prior.clone();
-        match state.preflight(&mut task, authority, observation, command) {
+        match state.preflight(&mut task, (authority, task_planner), observation, command) {
             Ok(Preflight::Ready) => Ok(Some(task)),
             Ok(Preflight::NeedsHead) => Ok(None),
             Err(error) => {
@@ -1516,6 +1516,23 @@ impl Service {
                 Err(error)
             }
         }
+    }
+
+    /// Resolve merge hold standing before the command takes the state lock.
+    async fn caller<'a>(
+        &self,
+        id: &str,
+        command: &Command,
+        authority: &'a Authority,
+        session: Option<&acp::WriteAccess>,
+        scope: &ControllerScope,
+    ) -> Result<(&'a Authority, bool), ServiceError> {
+        let task = {
+            let state = self.state.lock().await;
+            self.command_row(&state, id, scope, session)?.task
+        };
+        let task_planner = self.merge_hold_standing(&task, command, authority).await?;
+        Ok((authority, task_planner))
     }
 
     async fn command_with_session(
@@ -1538,6 +1555,7 @@ impl Service {
             .command_fence(id, session.is_some() || local_planner_answer)
             .await?;
         self.storage.database().verify()?;
+        let caller = self.caller(id, &command, authority, session, scope).await?;
         let mut state = self.state.lock().await;
         let prior = self.command_row(&state, id, scope, session)?;
         if self.uses_operator_inbox()
@@ -1547,10 +1565,7 @@ impl Service {
             return Err(ServiceError::AnswerInInbox);
         }
         check_amendment(&prior.task, &command, brief_version)?;
-        let command_event = match command {
-            Command::Answer(nucleus_core::Answer::Extend) => "allowance_extended",
-            _ => "command",
-        };
+        let command_event = command_event(&command);
         let amendment = matches!(command, Command::Amend(_));
         let explicit_move = matches!(command, Command::Move(_) | Command::MoveWork { .. });
         let returned = matches!(command, Command::MoveWork { .. })
@@ -1565,7 +1580,7 @@ impl Service {
         let mut task = if let Some(task) = self.prepare_command(
             &mut state,
             &prior.task,
-            authority,
+            caller,
             &observation,
             command.clone(),
         )? {
@@ -1584,7 +1599,7 @@ impl Service {
             if self.command_row(&state, id, scope, session)?.version != prior.version {
                 return Err(StoreError::StaleTask.into());
             }
-            self.prepare_command(&mut state, &prior.task, authority, &observation, command)?
+            self.prepare_command(&mut state, &prior.task, caller, &observation, command)?
                 .ok_or(ServiceError::CommandHeadUnconfirmed)?
         };
         let mut audit = event(command_event);
@@ -1612,7 +1627,7 @@ impl Service {
             presentation::note_merge(&mut audit, &observation.forge);
         }
         let version = if amendment {
-            self.commit_amendment(&mut state, &prior, &mut task, audit, scope, authority)?
+            self.commit_amendment(&mut state, &prior, &mut task, audit, scope, caller)?
         } else if explicit_move || prior.task != task {
             self.commit(&mut state, &prior, &task, &audit, None)?
         } else {
@@ -1820,7 +1835,7 @@ impl Service {
         task: &mut Task,
         mut audit: EventDraft,
         scope: &ControllerScope,
-        authority: &Authority,
+        (authority, task_planner): (&Authority, bool),
     ) -> Result<i64, ServiceError> {
         use nucleus_core::profiles::BriefPolicy;
 
@@ -1828,7 +1843,7 @@ impl Service {
         let after = before.amended(&task.brief().text)?;
         let reason = after.merge_hold_reason();
         if before.merge_hold_reason() != reason {
-            task.set_brief_merge_hold(reason, authority, now_ms())?;
+            task.set_brief_merge_hold(reason, authority, task_planner, now_ms())?;
             audit.kind = "brief_merge_hold_changed".into();
         }
         let Some(ids) = self.amended_dependencies(
@@ -2038,6 +2053,13 @@ impl Service {
             version,
             detail_only,
         });
+    }
+}
+
+const fn command_event(command: &Command) -> &'static str {
+    match command {
+        Command::Answer(nucleus_core::Answer::Extend) => "allowance_extended",
+        _ => "command",
     }
 }
 
@@ -2671,7 +2693,7 @@ impl State {
     fn preflight(
         &self,
         task: &mut Task,
-        actor: &Authority,
+        (actor, task_planner): (&Authority, bool),
         observation: &Observation,
         command: Command,
     ) -> Result<Preflight, ServiceError> {
@@ -2686,7 +2708,7 @@ impl State {
         ) && task.question_delivery().is_none();
         let authority = self.command_authority(actor);
         let was_terminal = task.phase().is_terminal();
-        let ready = match task.command(command, actor, observation) {
+        let ready = match task.command_as(command, actor, task_planner, observation) {
             Ok(()) => Preflight::Ready,
             Err(CommandError::HeadUnverified) => Preflight::NeedsHead,
             Err(error) => return Err(error.into()),

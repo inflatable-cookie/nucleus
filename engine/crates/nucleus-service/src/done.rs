@@ -80,19 +80,9 @@ impl Service {
         authority: &Authority,
     ) -> Result<(), ServiceError> {
         if let Authority::Planner { actor } = authority
-            && task.identity().origin_thread.as_ref() != Some(actor)
+            && !self.is_task_planner(task, actor, false).await?
         {
-            let state = self.state.lock().await;
-            let project_planner = state
-                .settings
-                .project_for_task(task.identity())
-                .is_some_and(|(project, _, _)| state.live_planner_project(actor) == Some(project));
-            drop(state);
-            if !project_planner
-                || self.responsible_planner(task, false).await?.as_ref() != Some(actor)
-            {
-                return Err(ServiceError::DoneAuthority);
-            }
+            return Err(ServiceError::DoneAuthority);
         }
         Ok(())
     }
