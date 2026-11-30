@@ -550,14 +550,16 @@ fn a_cancelled_task_stays_active_until_the_revoked_run_settles() {
             .expect("after cursor")
             .is_empty()
     );
+    let before = row(&store, "1");
+    assert_eq!(before.task.phase(), Phase::Cancelled);
+    assert!(before.task.run().unwrap().last_send_at_ms().is_some());
+    assert_eq!(store.occupied_slots("other").unwrap().total, 0);
     assert_eq!(
         store
-            .occupied_slots("other")
-            .expect("revoked pending")
-            .total,
-        1
+            .occupied_project_slots("other", &[task.identity().repository.clone()])
+            .unwrap(),
+        0
     );
-    let before = row(&store, "1");
     let settled = Observation {
         host: Observed::Known(Host::Current {
             instance: task.run().expect("revoked run").launch().instance.clone(),

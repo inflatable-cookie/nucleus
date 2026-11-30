@@ -444,11 +444,19 @@ async fn history_rebuilds_run_and_pr_presentation_without_replay_or_report_noise
         .await
         .expect("apply report");
     assert_working_transition(&service).await;
+    let row = service.task("worker").await.unwrap();
     service
         .state
         .lock()
         .await
-        .set_wait("worker", Some(WaitReason::Capacity));
+        .observe_wait_detail(
+            &row.task,
+            Some(WaitReason::Capacity),
+            Some(crate::WaitDetail::SlotCap(
+                "Waiting for a project slot (5/5)".into(),
+            )),
+        )
+        .unwrap();
     let api = router(
         Arc::new(service),
         [Controller {

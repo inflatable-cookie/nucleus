@@ -1152,16 +1152,9 @@ async fn a_reserved_reviewer_without_a_native_thread_allows_the_capacity_snooze(
         Some(&1)
     );
     assert!(fixture.sync().await.is_empty());
-    service
-        .schedule_result(
-            &row,
-            &Ok(Action::Wait(WaitReason::Capacity)),
-            Priority::Effect,
-        )
-        .await
-        .unwrap();
+    fixture.record_capacity_wait(&row).await;
     let card = fixture.board_task().await;
-    assert_eq!(card["stateLabel"], "Waiting for a slot");
+    assert_eq!(card["stateLabel"], "Waiting for a total slot (1/1)");
     assert_eq!(card["attention"], "waiting");
     fixture
         .native

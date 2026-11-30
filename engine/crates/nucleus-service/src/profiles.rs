@@ -16,7 +16,7 @@ use nucleus_hosts::{
 };
 use nucleus_store::{DispatchMode, NamedProfile, Profiles, SubscriptionPause, TaskRow};
 
-use crate::{Service, ServiceError, State, now_ms};
+use crate::{Service, ServiceError, State, WaitDetail, now_ms};
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -52,7 +52,7 @@ impl GroupPause {
         }
     }
 
-    fn group(&self) -> &str {
+    pub(super) fn group(&self) -> &str {
         match self {
             Self::Manual { group } | Self::Until { group, .. } => group,
         }
@@ -247,11 +247,13 @@ fn select_profile(
                 .iter()
                 .map(|(_, _, _, _, _, pause)| pause.clone())
                 .collect();
-            if let Some(pause) = earliest_eligible_pause(&mut candidates, &pauses, choose) {
+            let next_reset = earliest_eligible_pause(&mut candidates, &pauses, choose);
+            let offered = |id: &str| offers.iter().any(|(profile, ..)| profile.id == id);
+            let refusal = profile_refusal(error, profiles, usage, offered, next_reset.as_ref());
+            if let Some((_, pause)) = next_reset {
                 state.group_waits.insert(task.identity().id.clone(), pause);
-                return Ok(LaunchSelection::Paused);
             }
-            return Err(error.into());
+            return Err(refusal);
         }
         Err(error) => return Err(error.into()),
     };
@@ -268,6 +270,89 @@ fn select_profile(
         profiles: Arc::clone(profiles),
         usage,
     })))
+}
+
+fn profile_refusal(
+    error: ProfileLaunchError,
+    profiles: &Profiles,
+    usage: UsageLevel,
+    offered: impl Fn(&str) -> bool,
+    paused: Option<&(String, GroupPause)>,
+) -> ServiceError {
+    let find = |id: &str| profiles.profiles.iter().find(|p| p.selection.id == id);
+    let (reason, label, detail) = match error {
+        ProfileLaunchError::RequiredProfileUnavailable { role, id } => {
+            let profile = find(&id);
+            let name = profile.map_or(id.as_str(), |p| p.name.as_str());
+            let (status, cause) = match (profile, paused) {
+                (None, _) => ("missing", "is missing from Profiles.".into()),
+                (Some(p), _) if !p.enabled => ("disabled", "is disabled in Profiles.".into()),
+                (_, Some((_, pause))) => ("paused", format!("can't start. {}", pause.cause())),
+                (_, _) if !offered(&id) => (
+                    "unavailable",
+                    "has no matching model or runtime in the host.".into(),
+                ),
+                _ => (
+                    "unavailable",
+                    format!("doesn't meet the task's requirements at {usage:?} usage."),
+                ),
+            };
+            (
+                WaitReason::RequiredProfileUnavailable,
+                format!("Profile {status} · {name}"),
+                format!("Required {role:?} profile {name} ({id}) {cause}"),
+            )
+        }
+        ProfileLaunchError::NoEligibleProfile { role, demand } => {
+            let mut label = format!("No eligible profile · {usage:?} usage");
+            let mut detail =
+                format!("No eligible {role:?} profile for the {demand:?} tier at {usage:?} usage.");
+            if let Some((id, pause)) = paused {
+                let name = find(id).map_or(id.as_str(), |p| p.name.as_str());
+                label = format!("Profile paused · {name}");
+                detail = format!("{detail} {name} can't start. {}", pause.cause());
+            } else if let [profile] = profiles.profiles.as_slice() {
+                let name = &profile.name;
+                let cause = if !profile.enabled {
+                    "is disabled"
+                } else if !offered(&profile.selection.id) {
+                    "has no matching model or runtime in the host"
+                } else {
+                    "is outside the eligible pool"
+                };
+                detail = format!("{detail} {name} {cause}.");
+            }
+            (WaitReason::NoEligibleProfile, label, detail)
+        }
+        other => return other.into(),
+    };
+    ServiceError::ProfileRefused {
+        reason,
+        label,
+        detail,
+    }
+}
+
+pub(super) fn refusal(error: &ServiceError) -> Option<(WaitReason, WaitDetail)> {
+    let (reason, label, detail) = match error {
+        ServiceError::ProfileRefused {
+            reason,
+            label,
+            detail,
+        } => (*reason, label.clone(), detail.clone()),
+        ServiceError::ProfileConfiguration => (
+            WaitReason::NoEligibleProfile,
+            "Profiles needed".into(),
+            "Set up Profiles before this task can start.".into(),
+        ),
+        ServiceError::Profile(ProfileLaunchError::OpaqueAuthor) => (
+            WaitReason::AuthorModels,
+            "Author models unknown".into(),
+            "The author models for this task's current head could not be verified.".into(),
+        ),
+        _ => return None,
+    };
+    Some((reason, WaitDetail::Profile { label, detail }))
 }
 
 impl Service {
@@ -359,7 +444,7 @@ impl Service {
             }
         }
         state.group_waits.insert(task.identity().id.clone(), pause);
-        Ok(Some(Action::Wait(WaitReason::Capacity)))
+        Ok(Some(Action::Wait(WaitReason::ProfilePaused)))
     }
 }
 
@@ -433,7 +518,7 @@ fn earliest_eligible_pause(
     candidates: &mut [Candidate<'_>],
     pauses: &[Option<GroupPause>],
     choose: impl Fn(&[Candidate<'_>]) -> Result<Option<ProfileLaunch>, ProfileLaunchError>,
-) -> Option<GroupPause> {
+) -> Option<(String, GroupPause)> {
     let deadlines: BTreeSet<_> = pauses
         .iter()
         .flatten()
@@ -449,7 +534,11 @@ fn earliest_eligible_pause(
                 .iter()
                 .zip(pauses)
                 .find(|(candidate, _)| candidate.profile.id == intent.profile().id)
-                .and_then(|(_, pause)| pause.clone());
+                .and_then(|(candidate, pause)| {
+                    pause
+                        .clone()
+                        .map(|pause| (candidate.profile.id.clone(), pause))
+                });
         }
     }
     None

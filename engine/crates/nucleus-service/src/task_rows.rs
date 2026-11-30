@@ -601,7 +601,7 @@ fn row_question(state: &State, task: &Task) -> Result<bool, ServiceError> {
         (task.operator_decline().is_none() && task.operator_question().is_some())
             || matches!(
                 state.wait_reason(&task.identity().id),
-                Some(WaitReason::Permission | WaitReason::Input)
+                Some(WaitReason::Permission | WaitReason::Input | WaitReason::AuthorModels)
             )
             || state.has_open_usage_decision(task)?,
     )

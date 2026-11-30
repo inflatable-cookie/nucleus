@@ -470,6 +470,59 @@ impl Service {
         Ok(task)
     }
 
+    pub(super) async fn declare_author_models(
+        &self,
+        id: &str,
+        declaration: AuthorDeclaration,
+        authority: &Authority,
+        session: Option<&crate::acp::WriteAccess>,
+        scope: &ControllerScope,
+    ) -> Result<TaskRow, ServiceError> {
+        if !matches!(authority, Authority::Operator { .. }) {
+            return Err(ServiceError::AuthorDeclarationOperator);
+        }
+        let _fence = self.command_fence(id, session.is_some()).await?;
+        self.storage.database().verify()?;
+        let row = {
+            let state = self.state.lock().await;
+            state.command_authority(authority)?;
+            self.command_row(&state, id, scope, session)?
+        };
+        let updated = self
+            .attest_review_entry(row.task.clone(), Some(declaration))
+            .await?;
+        let mut state = self.state.lock().await;
+        let project = self
+            .resolve_project(&state, row.task.identity())?
+            .project_id;
+        let target = crate::native_inbox::task_target(&row, DecisionKind::AuthorModels);
+        if state
+            .store
+            .task_decision(&project, &target)?
+            .is_some_and(|decision| {
+                decision
+                    .answer
+                    .is_some_and(|answer| answer.input.option_id == "cancel")
+            })
+        {
+            return Err(ServiceError::AuthorDeclaration(
+                "the operator chose to cancel this review in the Inbox",
+            ));
+        }
+        let version = self.commit(
+            &mut state,
+            &row,
+            &updated,
+            &event("author_models_declared"),
+            None,
+        )?;
+        Ok(TaskRow {
+            task: updated,
+            version,
+            number: row.number,
+        })
+    }
+
     fn existing_promotion(
         &self,
         state: &State,

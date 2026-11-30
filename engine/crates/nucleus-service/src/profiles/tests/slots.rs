@@ -14,7 +14,6 @@ use crate::web::Controller;
 
 const KEY: [u8; 32] = [2; 32];
 const WAITING_HEAVY: &str = "Waiting for a heavy slot (1/1)";
-const FULL: &str = "Queued · capacity";
 const SIBLING_REPO: &str = "example/sibling";
 const SECOND_REPO: &str = "example/second";
 const THIRD_REPO: &str = "example/third";
@@ -579,7 +578,7 @@ async fn within_one_project_a_freed_slot_goes_to_promoted_then_heaviest_then_old
         fleet.admit(id, Some(weight), priority).await;
     }
     fleet.assert_running(&["blocker"]).await;
-    assert_eq!(fleet.label("heavy").await, FULL);
+    assert_eq!(fleet.label("heavy").await, "Waiting for a total slot (1/1)");
 
     let mut running = "blocker";
     for next in [
@@ -626,8 +625,14 @@ async fn a_full_heavy_cap_leaves_all_remaining_slots_available() {
     fleet
         .assert_running(&["heavy-run", "light-run", "normal-run", "second-normal"])
         .await;
-    assert_eq!(fleet.label("normal-wait").await, FULL);
-    assert_eq!(fleet.label("heavy-wait").await, FULL);
+    assert_eq!(
+        fleet.label("normal-wait").await,
+        "Waiting for a total slot (4/4)"
+    );
+    assert_eq!(
+        fleet.label("heavy-wait").await,
+        "Waiting for a total slot (4/4)"
+    );
     fleet.assert_no_idle_slot().await;
 
     // A freed slot goes to the fitting waiter even with a heavy task ahead of it.
@@ -658,7 +663,10 @@ async fn project_caps_apply_to_a_task_which_fits_its_weight() {
     fleet.add("first", "heavy").await;
     fleet.add("second", "light").await;
     fleet.assert_running(&["first"]).await;
-    assert_eq!(fleet.label("second").await, FULL);
+    assert_eq!(
+        fleet.label("second").await,
+        "Waiting for a project slot (1/1)"
+    );
 }
 
 #[tokio::test]

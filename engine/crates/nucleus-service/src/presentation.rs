@@ -71,6 +71,7 @@ impl State {
             && prior.question() == task.question()
             && prior.operator_decline() == task.operator_decline()
             && prior.pull_request() == task.pull_request()
+            && prior.review_author() == task.review_author()
             && prior.verdict() == task.verdict()
         {
             before

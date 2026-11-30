@@ -18,6 +18,7 @@ pub(super) enum TaskAttention {
 pub(super) fn waiting_for_person(task: &Task, wait: Option<WaitReason>) -> bool {
     (task.operator_decline().is_none() && task.question().is_some())
         || wait == Some(WaitReason::Question)
+        || wait.is_some_and(WaitReason::is_profile_wait)
         || waiting_for_operator_input(wait)
 }
 
@@ -28,6 +29,7 @@ fn waiting_for_operator_input(wait: Option<WaitReason>) -> bool {
             WaitReason::Permission
                 | WaitReason::Input
                 | WaitReason::UsagePermission
+                | WaitReason::AuthorModels
                 | WaitReason::ExternalMergeBlocked
                 | WaitReason::ReviewPublicationBlocked
                 | WaitReason::WorkspaceBlocked

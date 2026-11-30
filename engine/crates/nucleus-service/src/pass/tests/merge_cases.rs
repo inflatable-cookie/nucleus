@@ -401,10 +401,13 @@ async fn stopped_dispatch_waits_then_merges_the_approved_head() {
     let host = service.host.fixture_pass();
     let row = service.task("worker").await.unwrap();
     let result = Box::pin(service.advance(&row, &host)).await;
-    assert!(matches!(result, Err(ServiceError::MergeDispatchStopped)));
+    assert!(matches!(
+        result,
+        Ok(Action::Wait(WaitReason::DispatchPaused))
+    ));
     assert_eq!(puts.load(Ordering::Relaxed), 0);
     let (wait, detail) = crate::task_wait(&row, &result);
-    assert_eq!(wait, Some(WaitReason::Capacity));
+    assert_eq!(wait, Some(WaitReason::DispatchPaused));
     assert!(
         matches!(detail, Some(crate::WaitDetail::Observation(cause)) if cause.contains("Dispatch"))
     );

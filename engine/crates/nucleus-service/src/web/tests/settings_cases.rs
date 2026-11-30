@@ -128,7 +128,7 @@ async fn operators_can_pause_a_known_subscription_until_its_reset() {
 }
 
 #[tokio::test]
-async fn profile_pause_edits_wake_a_parked_capacity_waiter() {
+async fn profile_pause_edits_wake_a_parked_profile_waiter() {
     let (_home, service) = registry_fixture(GitHub::new("fixture").expect("client"));
     let service = Arc::new(service);
     let api = settings_api(&service);
@@ -146,7 +146,7 @@ async fn profile_pause_edits_wake_a_parked_capacity_waiter() {
     assert_eq!(paused["value"]["pausedGroups"], json!(["shared"]));
     {
         let mut state = service.state.lock().await;
-        state.set_wait("awaiting-group", Some(WaitReason::Capacity));
+        state.set_wait("awaiting-group", Some(WaitReason::ProfilePaused));
         state.group_waits.insert(
             "awaiting-group".into(),
             crate::profiles::GroupPause::Manual {
@@ -167,6 +167,10 @@ async fn profile_pause_edits_wake_a_parked_capacity_waiter() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one subscription is exercised through both operator and provider pauses"
+)]
 async fn board_profiles_use_dispatch_subscription_groups_and_pause_the_same_group() {
     use crate::profiles::LaunchSelection;
 
@@ -241,7 +245,13 @@ async fn board_profiles_use_dispatch_subscription_groups_and_pause_the_same_grou
         json_body(browser_request(&api, Method::PUT, path, Some(&cookie), Some(&input)).await)
             .await;
     assert_eq!(manual["value"]["pausedGroups"], json!(["codex-team"]));
-    assert!(matches!(select().await, Ok(LaunchSelection::Paused)));
+    assert!(matches!(
+        select().await,
+        Err(ServiceError::ProfileRefused {
+            reason: WaitReason::NoEligibleProfile,
+            ..
+        })
+    ));
 
     input["revision"] = manual["revision"].clone();
     input["value"]["pausedGroups"] = json!([]);
@@ -261,7 +271,13 @@ async fn board_profiles_use_dispatch_subscription_groups_and_pause_the_same_grou
     }
     let usage = read_paired_task(&api, "/api/engine/profiles/usage", &cookie).await;
     assert_eq!(usage["limitedGroups"], json!({"codex-team":deadline}));
-    assert!(matches!(select().await, Ok(LaunchSelection::Paused)));
+    assert!(matches!(
+        select().await,
+        Err(ServiceError::ProfileRefused {
+            reason: WaitReason::NoEligibleProfile,
+            ..
+        })
+    ));
     assert_paired_pause_clear(&api, &service, &cookie, now, deadline).await;
     native.abort();
 }
@@ -272,8 +288,6 @@ async fn board_profiles_use_dispatch_subscription_groups_and_pause_the_same_grou
     reason = "the admission, pause and both labels read as one story"
 )]
 async fn a_required_paused_group_is_named_and_a_slot_wait_stays_capacity() {
-    use crate::profiles::LaunchSelection;
-
     let (home, mut service) = fixture(GitHub::new("fixture").expect("client"));
     let (host, native) = crate::tests::native_fixture(subscription_catalog_reply).await;
     service.host = host;
@@ -345,39 +359,62 @@ async fn a_required_paused_group_is_named_and_a_slot_wait_stays_capacity() {
         Action::Advance(Phase::Working)
     );
     let pass = service.host.fixture_pass();
+    let result = service
+        .select_launch(&launch, &observation, nucleus_core::Role::Worker, &pass)
+        .await;
     assert!(matches!(
-        service
-            .select_launch(&launch, &observation, nucleus_core::Role::Worker, &pass)
-            .await,
-        Ok(LaunchSelection::Paused)
+        result,
+        Err(ServiceError::ProfileRefused {
+            reason: WaitReason::RequiredProfileUnavailable,
+            ..
+        })
     ));
+    let refusal = result.map(|_| Action::Nothing);
     let row = service.task("paused").await.unwrap();
     service
-        .schedule_result(
-            &row,
-            &Ok(Action::Wait(WaitReason::Capacity)),
-            crate::schedule::Priority::Wake,
-        )
+        .schedule_result(&row, &refusal, crate::schedule::Priority::Wake)
         .await
         .unwrap();
 
     let horizon = nucleus_hosts::snooze_deadline(deadline);
     let detail = read_paired_task(&api, "/api/engine/tasks/paused", &cookie).await;
-    assert_eq!(detail["stateLabel"], "Queued · paused");
+    assert_eq!(detail["stateLabel"], "Profile paused · Team");
     let next = read_paired_task(&api, "/api/engine/tasks/paused/next", &cookie).await;
-    assert_eq!(next["wait"], "capacity");
+    assert_eq!(next["wait"], "required_profile_unavailable");
     assert_eq!(
         next["waitDetail"],
-        format!("Paused: subscription group codex-team resets at {horizon}.")
+        format!(
+            "Required Worker profile Team (team) can't start. Paused: subscription group codex-team resets at {horizon}."
+        )
     );
     let list = read_paired_task(&api, "/api/engine/tasks", &cookie).await;
     assert!(
         list.as_array()
             .unwrap()
             .iter()
-            .any(|task| task["stateLabel"] == "Queued · paused")
+            .any(|task| task["stateLabel"] == "Profile paused · Team")
     );
 
+    {
+        let (mut holder, _, _) =
+            crate::tests::reservation("holder", Entry::Brief, &service.fixture().start);
+        let instance = holder.run().unwrap().launch().instance.clone();
+        holder.record_send(&instance, 1).unwrap();
+        let mut state = service.state.lock().await;
+        state
+            .store
+            .create_with_facts(
+                &holder,
+                &event("fixture"),
+                nucleus_store::TaskAdmissionFacts::default(),
+            )
+            .unwrap();
+        state.settings.dispatch = Some(nucleus_store::DispatchSettings {
+            total_slots: 1,
+            heavy_slots: 1,
+            ..Default::default()
+        });
+    }
     let slot_row = service.task("slot").await.unwrap();
     service
         .schedule_result(
@@ -388,10 +425,10 @@ async fn a_required_paused_group_is_named_and_a_slot_wait_stays_capacity() {
         .await
         .unwrap();
     let slot_detail = read_paired_task(&api, "/api/engine/tasks/slot", &cookie).await;
-    assert_eq!(slot_detail["stateLabel"], "Queued · capacity");
+    assert_eq!(slot_detail["stateLabel"], "Waiting for a total slot (1/1)");
     let slot_next = read_paired_task(&api, "/api/engine/tasks/slot/next", &cookie).await;
     assert_eq!(slot_next["wait"], "capacity");
-    assert!(slot_next["waitDetail"].is_null());
+    assert_eq!(slot_next["waitDetail"], "Waiting for a total slot (1/1)");
     native.abort();
 }
 

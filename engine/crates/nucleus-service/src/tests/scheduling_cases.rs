@@ -65,7 +65,7 @@ async fn full_checkout_budget_does_not_peek_at_t3() {
         assert!(matches!(
             outcomes.as_slice(),
             [PassOutcome {
-                result: Ok(Action::Wait(WaitReason::Capacity)),
+                result: Ok(Action::Wait(WaitReason::WorkspaceCapacity)),
                 ..
             }]
         ));
@@ -138,7 +138,7 @@ async fn paused_passes_leave_twenty_runless_rows_and_native_traffic_unchanged() 
             count += pass.len();
             for outcome in pass {
                 assert!(
-                    matches!(outcome.result, Ok(Action::Wait(WaitReason::Capacity))),
+                    matches!(outcome.result, Ok(Action::Wait(WaitReason::DispatchPaused))),
                     "{}",
                     outcome.task
                 );

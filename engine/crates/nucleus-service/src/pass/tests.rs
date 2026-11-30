@@ -1646,7 +1646,7 @@ async fn unconfigured_profiles_hold_admission_and_refuse_a_later_launch() {
         matches!(
             outcomes.as_slice(),
             [crate::PassOutcome {
-                result: Ok(Action::Wait(WaitReason::Capacity)),
+                result: Ok(Action::Wait(WaitReason::NoEligibleProfile)),
                 ..
             }]
         ),

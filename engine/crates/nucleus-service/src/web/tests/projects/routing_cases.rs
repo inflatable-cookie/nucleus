@@ -342,6 +342,78 @@ async fn an_uncertain_cold_origin_cannot_route_or_lose_its_persisted_binding() {
 }
 
 #[tokio::test]
+async fn a_disabled_required_worker_profile_notifies_the_responsible_planner_once() {
+    let (forge, forge_server) = crate::tests::serve_forge(Router::new().route(
+        &format!("/repos/{REPOSITORY}/pulls"),
+        axum::routing::get(|| async { Json(Vec::<Value>::new()) }),
+    ))
+    .await;
+    let registry = registry_with_forge(BETA_REPO, false, forge).await;
+    registry.enroll("alpha-planner").await;
+    registry.enroll("next-planner").await;
+    registry.task("alpha-planner", "disabled").await;
+    let authority = Authority::Operator {
+        actor: "fixture".into(),
+    };
+    registry.service.command("disabled", &authority, Command::Amend(
+        "---\nqueue: {complexity: low, profileRequests: {worker: {profileId: disabled-worker, reason: fixture, required: true}}}\n---\n# Synthetic brief".into()
+    )).await.unwrap();
+    registry.notices.lock().unwrap().server_config = Some(json!({
+        "environment":{"orchestrationProtocolVersion":2}, "providers":[]
+    }));
+    {
+        let mut state = registry.service.state.lock().await;
+        state.settings.profiles = Some(Arc::new(
+            serde_json::from_value(json!({
+                "profiles": [{"name":"Fixture worker", "enabled":false,
+                    "selection":{"id":"disabled-worker","provider":"codex","model":"fixture"}}]
+            }))
+            .unwrap(),
+        ));
+    }
+    let outcomes = notice_pass(&registry.service, "disabled").await;
+    assert!(matches!(
+        outcomes[0].result,
+        Ok(Action::Advance(nucleus_core::Phase::Working))
+    ));
+    for _ in 0..2 {
+        registry.service.state.lock().await.schedule.wake(
+            "disabled",
+            tokio::time::Instant::now(),
+            crate::schedule::Priority::Wake,
+        );
+        let outcomes = notice_pass(&registry.service, "disabled").await;
+        assert!(matches!(
+            outcomes[0].result,
+            Ok(Action::Wait(WaitReason::RequiredProfileUnavailable))
+        ));
+    }
+    let next = json_body(get_as(&registry.api, "/v1/tasks/disabled/next", &BOARD_KEY).await).await;
+    assert_eq!(next["wait"], "required_profile_unavailable");
+    assert_eq!(next["stateLabel"], "Profile disabled · Fixture worker");
+    let detail =
+        "Required Worker profile Fixture worker (disabled-worker) is disabled in Profiles.";
+    assert_eq!(next["waitDetail"], detail);
+    let list = json_body(get_as(&registry.api, "/v1/tasks", &BOARD_KEY).await).await;
+    assert_eq!(list[0]["stateLabel"], next["stateLabel"]);
+    assert!(
+        registry
+            .service
+            .task("disabled")
+            .await
+            .unwrap()
+            .task
+            .run()
+            .is_none()
+    );
+    let fixture = registry.notices.lock().unwrap();
+    assert_eq!(fixture.sends.len(), 1);
+    assert_eq!(fixture.sends[0]["threadId"], "alpha-planner");
+    assert!(fixture.sends[0]["text"].as_str().unwrap().contains(detail));
+    forge_server.abort();
+}
+
+#[tokio::test]
 async fn a_work_question_remains_unbound_until_its_planner_notice_can_be_sent() {
     let registry = registry().await;
     registry.enroll("alpha-planner").await;

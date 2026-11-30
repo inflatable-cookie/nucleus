@@ -68,6 +68,7 @@ fn board_wait_detail(detail: &crate::WaitDetail) -> Option<&str> {
         crate::WaitDetail::Blocked(message) | crate::WaitDetail::SlotCap(message) => {
             Some(message.as_str())
         }
+        crate::WaitDetail::Profile { detail, .. } => Some(detail.as_str()),
         crate::WaitDetail::Archive(_) | crate::WaitDetail::Prerequisites(_) => None,
     }
 }
@@ -874,6 +875,16 @@ async fn next(
             phase: None,
         });
     }
+    if may_command
+        && matches!(authority, Authority::Operator { .. })
+        && row.task.can_declare_author_models()
+    {
+        view.commands.push(CommandView {
+            name: "declare_author_models",
+            preflight: CommandReadiness::Ready,
+            phase: None,
+        });
+    }
     Ok(Json(view))
 }
 
@@ -1082,11 +1093,15 @@ fn command_options(
 }
 
 #[derive(Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 enum TaskCommand {
     Recheck(Recheck),
     QueuePriority(QueuePriorityCommand),
     VersionedAmend(VersionedAmend),
+    DeclareAuthorModels {
+        #[serde(rename = "declareAuthorModels")]
+        declaration: nucleus_core::AuthorDeclaration,
+    },
     Lifecycle(Command),
     Dependency(DependencyCommand),
 }
@@ -1172,6 +1187,11 @@ async fn command(
                     session.as_deref(),
                     &scope,
                 )
+                .await?
+        }
+        TaskCommand::DeclareAuthorModels { declaration } => {
+            api.service
+                .declare_author_models(&id, declaration, &authority, session.as_deref(), &scope)
                 .await?
         }
         TaskCommand::Dependency(command) => {

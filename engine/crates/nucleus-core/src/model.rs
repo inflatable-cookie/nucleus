@@ -1061,20 +1061,27 @@ impl Task {
     /// Bind the operator's declaration to this review entry's original PR head.
     #[must_use]
     pub fn with_author_declaration(mut self, declaration: AuthorDeclaration) -> Option<Self> {
-        let pr = self.pr.as_ref()?;
-        if self.identity.entry != Entry::ReviewEntry
-            || self.threads.launch_sequence != 0
-            || self.threads.review_author.is_some()
-            || !declaration.is_valid()
-        {
+        if !self.can_declare_author_models() || !declaration.is_valid() {
             return None;
         }
         self.threads.review_author = Some(Box::new(ReviewAuthor {
-            head: pr.head.clone(),
+            head: self.pr.as_ref()?.head.clone(),
             worker_head: None,
             declaration,
         }));
         Some(self)
+    }
+
+    /// An operator can attest the original head before this review entry launches.
+    #[must_use]
+    pub fn can_declare_author_models(&self) -> bool {
+        self.identity.entry == Entry::ReviewEntry
+            && self.phase == Phase::Reviewing
+            && self.pr.is_some()
+            && self.run.is_none()
+            && self.question.is_none()
+            && self.threads.launch_sequence == 0
+            && self.threads.review_author.is_none()
     }
 
     /// Return the external author evidence when the task head has known provenance.

@@ -605,6 +605,12 @@ impl Service {
         {
             return Err(error);
         }
+        if task.can_declare_author_models()
+            && task.hold().is_none()
+            && matches!(&observation.forge, Observed::Known(Forge::Open { pr, .. }) if task.pull_request() == Some(pr))
+        {
+            return self.author_models_decision(row).await;
+        }
         if task.phase() == Phase::Reviewing
             && task.run().is_none()
             && task.question().is_none()
@@ -615,13 +621,14 @@ impl Service {
             && let Some(target) = &target
         {
             let _fence = self.effect(row).await?;
-            if let Some(workspace) = self
+            match self
                 .allocate_checkout(task, &checkout, Some((&pr.head, target.number())))
                 .await?
             {
-                observation.workspace = Observed::Known(workspace);
-            } else if matches!(workspace, Err(WorkError::Initializing)) {
-                return Ok(Action::Wait(WaitReason::Capacity));
+                ControlFlow::Continue(workspace) => {
+                    observation.workspace = Observed::Known(workspace);
+                }
+                ControlFlow::Break(wait) => return Ok(Action::Wait(wait)),
             }
         }
         let (host_state, mut host_error, limit) =
@@ -639,7 +646,7 @@ impl Service {
                 .await
                 .allows_launch(task.first_launch())
             {
-                return Ok(Action::Wait(WaitReason::Capacity));
+                return Ok(Action::Wait(WaitReason::DispatchPaused));
             }
             // A runless task needs retained-thread custody only when it can launch.
             if action == Action::Wait(WaitReason::HostUnknown) {
@@ -662,18 +669,19 @@ impl Service {
                 let _projects = self.project_writes.read().await;
                 let route = self.project_for(identity).await?;
                 let Some(slots) = route.slots else {
-                    return Ok(Action::Wait(WaitReason::Capacity));
+                    return Ok(Action::Wait(WaitReason::ProjectArchived));
                 };
                 if observation.workspace == Observed::Known(Workspace::Absent)
                     && !self.workspace_capacity(identity, &route, slots).await?
                 {
-                    return Ok(Action::Wait(WaitReason::Capacity));
+                    return Ok(Action::Wait(WaitReason::WorkspaceCapacity));
                 }
                 let mut state = self.state.lock().await;
-                if !self.initial_dispatch_allowed(&state, identity)?
-                    || state.settings.profiles.is_none()
-                {
-                    return Ok(Action::Wait(WaitReason::Capacity));
+                if let Some((wait, _)) = self.launch_wait_in(&state, task, false)? {
+                    return Ok(Action::Wait(wait));
+                }
+                if state.settings.profiles.is_none() {
+                    return Err(ServiceError::ProfileConfiguration);
                 }
                 if state.store.dependency_blocked(&identity.id)? {
                     return Ok(Action::Wait(WaitReason::Prerequisite));
@@ -872,19 +880,19 @@ impl Service {
         task: &Task,
         checkout: &Checkout<'_>,
         review: Option<(&Head, i32)>,
-    ) -> Result<Option<Workspace>, ServiceError> {
+    ) -> Result<ControlFlow<WaitReason, Workspace>, ServiceError> {
         let _projects = self.project_writes.read().await;
         let identity = task.identity();
         let route = self.project_for(identity).await?;
         let Some(slots) = route.slots else {
-            return Ok(None);
+            return Ok(ControlFlow::Break(WaitReason::ProjectArchived));
         };
         if review.is_none()
             && identity.entry == nucleus_core::Entry::Brief
             && task.threads().get(Role::Worker).is_none()
             && !self.workspace_capacity(identity, &route, slots).await?
         {
-            return Ok(None);
+            return Ok(ControlFlow::Break(WaitReason::WorkspaceCapacity));
         }
         self.checkout_binding(identity, &route, checkout)?;
         let base_head = self.verify_route(identity, &route).await?;
@@ -898,13 +906,8 @@ impl Service {
                 )
                 .await?
         {
-            if !self
-                .dispatch_mode()
-                .await
-                .allows_launch(task.first_launch())
-                || !self.launch_capacity(identity, false).await?
-            {
-                return Ok(None);
+            if let Some(wait) = self.launch_wait(task, false).await? {
+                return Ok(ControlFlow::Break(wait));
             }
             self.checkout_job(
                 checkout,
@@ -937,7 +940,7 @@ impl Service {
             })
             .await?
         };
-        Ok(Some(workspace))
+        Ok(ControlFlow::Continue(workspace))
     }
 
     /// A brief task starts from the fetched published base, which must hold
@@ -1185,17 +1188,19 @@ impl Service {
         let route = self.project_for(identity).await?;
         let selected = match self.select_launch(task, &observation, role, host).await? {
             LaunchSelection::Profile(selected) => selected,
-            LaunchSelection::Paused => return Ok(Action::Wait(WaitReason::Capacity)),
+            LaunchSelection::Paused => return Ok(Action::Wait(WaitReason::DispatchPaused)),
         };
         if let Some(wait) = self.gate_allowance(row).await? {
             return Ok(wait);
         }
         let via = selected.intent.via().clone();
         if role == Role::Worker && observation.workspace == Observed::Known(Workspace::Absent) {
-            let Some(workspace) = self.allocate_checkout(task, checkout, None).await? else {
-                return Ok(Action::Wait(WaitReason::Capacity));
-            };
-            observation.workspace = Observed::Known(workspace);
+            match self.allocate_checkout(task, checkout, None).await? {
+                ControlFlow::Continue(workspace) => {
+                    observation.workspace = Observed::Known(workspace);
+                }
+                ControlFlow::Break(wait) => return Ok(Action::Wait(wait)),
+            }
         }
         let instance = task.next_launch_instance()?;
         let pr = match &observation.forge {
@@ -1275,7 +1280,7 @@ impl Service {
         let _fence = self.effect(row).await?;
         let task = &row.task;
         if !self.dispatch_mode().await.allows_launch(false) {
-            return Ok(Action::Wait(WaitReason::Capacity));
+            return Ok(Action::Wait(WaitReason::DispatchPaused));
         }
         if self.dependencies_blocked(row).await? {
             return Ok(Action::Wait(WaitReason::Prerequisite));
@@ -1395,8 +1400,8 @@ impl Service {
         if continuing_worker {
             return Ok(ControlFlow::Continue(None));
         }
-        if !self.launch_capacity(row.task.identity(), false).await? {
-            return Ok(ControlFlow::Break(WaitReason::Capacity));
+        if let Some(wait) = self.launch_wait(&row.task, false).await? {
+            return Ok(ControlFlow::Break(wait));
         }
         match self
             .reconcile_parent_hold(row, checkout, binding, true)
@@ -1660,7 +1665,7 @@ impl Service {
                         via,
                     })
             } else {
-                Ok(Action::Wait(WaitReason::Capacity))
+                Ok(Action::Wait(WaitReason::Starting))
             }
         };
         if !matches!(saved, Ok(Action::Launch { .. })) {
@@ -1726,13 +1731,8 @@ impl Service {
         if let Some(wait) = self.pause_prepared(row, &observation).await? {
             return Ok(wait);
         }
-        if !self
-            .dispatch_mode()
-            .await
-            .allows_launch(task.first_launch())
-            || !self.launch_capacity(task.identity(), false).await?
-        {
-            return Ok(Action::Wait(WaitReason::Capacity));
+        if let Some(wait) = self.launch_wait(task, false).await? {
+            return Ok(Action::Wait(wait));
         }
         let (sent, result, _) = match self.send(row, checkout, host).await? {
             SendAttempt::Sent(sent) => *sent,
@@ -2079,8 +2079,8 @@ impl Service {
                 if replay_policy(head, &observation).is_none() {
                     return Ok(stopping);
                 }
-                if !self.launch_capacity(task.identity(), true).await? {
-                    return Ok(Action::Wait(WaitReason::Capacity));
+                if let Some(wait) = self.launch_wait(task, true).await? {
+                    return Ok(Action::Wait(wait));
                 }
                 let SendAttempt::Sent(sent) = self.send(row, checkout, host).await? else {
                     return Ok(stopping);
@@ -2138,14 +2138,14 @@ impl Service {
         let task = &row.task;
         let route = self.project_for(task.identity()).await?;
         if route.slots.is_none() {
-            return Ok(Action::Wait(WaitReason::Capacity));
+            return Ok(Action::Wait(WaitReason::ProjectArchived));
         }
         if self.dependencies_blocked(row).await? {
             return Ok(Action::Wait(WaitReason::Prerequisite));
         }
         self.require_published_approval(row, target).await?;
         if self.dispatch_mode().await == DispatchMode::Stopped {
-            return Err(ServiceError::MergeDispatchStopped);
+            return Ok(Action::Wait(WaitReason::DispatchPaused));
         }
         let attempt = self
             .forge

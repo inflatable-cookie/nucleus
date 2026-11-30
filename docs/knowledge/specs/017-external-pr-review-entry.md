@@ -419,6 +419,13 @@ review uses that head. An authenticated worker report can establish a revised
 head, and future reviews compare both the external and Nucleus author models.
 A head without either source of evidence cannot start a role.
 
+An unlaunched review entry without a declaration waits for author models and
+raises an operator decision in the Inbox. The operator can run
+`nucleus declare-author-models REF FILE` with the same JSON to attest the
+already-recorded PR head and GitHub author. The command uses the admission
+checks, records the declaration and wakes the task. The Inbox also lets the
+operator keep waiting for evidence or cancel the review.
+
 On authenticated `changes_required` for the current reviewer and head, wait
 for the reviewer to release the run. Select a revision worker through the
 normal pool and availability gates. Prefer a different model from the

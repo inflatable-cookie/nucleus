@@ -151,9 +151,18 @@ pub(crate) const fn retry(wait: Option<WaitReason>) -> (Duration, Priority) {
         Some(WaitReason::ForgeUnknown | WaitReason::ForgeBaseChanged) => {
             (FORGE_RETRY, Priority::Decision)
         }
-        Some(WaitReason::Capacity | WaitReason::Prerequisite | WaitReason::AssignmentTooLarge) => {
-            (Duration::from_mins(1), Priority::Refresh)
-        }
+        Some(
+            WaitReason::Capacity
+            | WaitReason::Prerequisite
+            | WaitReason::AssignmentTooLarge
+            | WaitReason::DispatchPaused
+            | WaitReason::ProjectArchived
+            | WaitReason::WorkspaceCapacity
+            | WaitReason::AuthorModels
+            | WaitReason::RequiredProfileUnavailable
+            | WaitReason::NoEligibleProfile
+            | WaitReason::ProfilePaused,
+        ) => (Duration::from_mins(1), Priority::Refresh),
         Some(WaitReason::ChecksPending) => (Duration::from_secs(15), Priority::Decision),
         _ => (RETRY, Priority::Decision),
     }

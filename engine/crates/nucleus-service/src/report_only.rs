@@ -55,6 +55,7 @@ pub(super) enum PlannerNotice {
     ReportReady,
     PrerequisiteRelease(i64),
     Completion,
+    Profile,
 }
 
 struct NoticeOccurrence {
@@ -72,6 +73,7 @@ enum NoticeClaim {
     ReportReady(Box<TaskRow>),
     PrerequisiteRelease(i64),
     Completion(bool),
+    Profile,
 }
 
 enum SendOutcome {
@@ -117,6 +119,16 @@ impl PlannerNotice {
                 rejected_event: "completion_notice_rejected",
                 propagate_uncertain: false,
             },
+            Self::Profile => NoticeOccurrence {
+                kind: self,
+                effect: "profile",
+                version: row_version,
+                release_version: None,
+                intent_event: "profile_notice_intent",
+                not_sent_event: "profile_notice_not_sent",
+                rejected_event: "profile_notice_rejected",
+                propagate_uncertain: false,
+            },
         }
     }
 }
@@ -139,6 +151,7 @@ impl NoticeOccurrence {
             PlannerNotice::PrerequisiteRelease(release) => {
                 Ok(Some(store.planner_notice_rejected(task_id, Some(release))?))
             }
+            PlannerNotice::Profile => Ok(Some(false)),
         }
     }
 
@@ -179,6 +192,13 @@ impl NoticeOccurrence {
                 state.planner_notice_waiters.remove(id);
                 Ok(Some(NoticeClaim::Completion(retry)))
             }
+            PlannerNotice::Profile => Ok(service
+                .state
+                .lock()
+                .await
+                .store
+                .claim_task_effect_after(id, audit, false, Some(self.not_sent_event))?
+                .map(|_| NoticeClaim::Profile)),
         }
     }
 }
@@ -212,6 +232,7 @@ impl NoticeClaim {
                         Some(retry || rejected),
                         outcome,
                     )?,
+                    Self::Profile => state.store.record_task_effect(id, outcome)?,
                     Self::ReportReady(_) => unreachable!(),
                 }
             }
@@ -801,7 +822,12 @@ impl Service {
         let Some(thread) = self.planner_notice_target(task).await? else {
             return Ok(NoPlanner);
         };
-        let suffix = if retry { "-retry" } else { "" };
+        let profile_notice = matches!(notice, PlannerNotice::Profile);
+        let suffix = if profile_notice {
+            format!("-{}", hex::encode(&Sha256::digest(text.as_bytes())[..8]))
+        } else {
+            String::from(if retry { "-retry" } else { "" })
+        };
         let command = format!(
             "task-{id}-{}-{}{suffix}",
             occurrence.effect, occurrence.version
@@ -813,13 +839,18 @@ impl Service {
         };
         let dispatch = authorization.record(&mut attempt)?;
         let mut audit = event(occurrence.intent_event);
-        audit.detail = serde_json::json!({
-            "command": attempt.command,
-            "recipient": attempt.thread,
-            "releaseVersion": occurrence.release_version,
-            "version": occurrence.version,
-            "retry": retry,
-        })
+        audit.detail = if profile_notice {
+            // Keep one intent per refusal even if the responsible planner changes.
+            serde_json::json!({"command": attempt.command})
+        } else {
+            serde_json::json!({
+                "command": attempt.command,
+                "recipient": attempt.thread,
+                "releaseVersion": occurrence.release_version,
+                "version": occurrence.version,
+                "retry": retry,
+            })
+        }
         .to_string();
         let Some(claim) = occurrence.claim(self, row, retry, &audit).await? else {
             return Ok(Spent);

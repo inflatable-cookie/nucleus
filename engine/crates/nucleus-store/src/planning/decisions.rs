@@ -420,6 +420,9 @@ fn require_task_question(
                 && row.task.operator_decline().is_none()
         }
         DecisionKind::UsagePermission => !row.task.phase().is_terminal(),
+        DecisionKind::AuthorModels => {
+            row.version == target.task_version && row.task.can_declare_author_models()
+        }
     }) {
         Ok(())
     } else {
