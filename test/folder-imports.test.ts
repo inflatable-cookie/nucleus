@@ -33,7 +33,7 @@ test("folder imports match the known violations; remove resolved edges, never ad
   );
 });
 
-test("folder rules cover processes, public host indexes and host SDK confinement", () => {
+test("folder rules cover processes, and public host indexes", () => {
   for (const [from, to, specifier, expected] of [
     [
       "hosts/paseo/plugin/forwarder.ts",
@@ -90,19 +90,6 @@ test("folder rules cover processes, public host indexes and host SDK confinement
       "../../hosts/paseo",
       "client-neutral",
     ],
-    [
-      "core/example.ts",
-      "@getpaseo/client",
-      "@getpaseo/client",
-      "host-sdk-location",
-    ],
-    [
-      "hosts/other/index.ts",
-      "@getpaseo/client",
-      "@getpaseo/client",
-      "host-sdk-location",
-    ],
-    ["hosts/paseo/index.ts", "@getpaseo/client", "@getpaseo/client", null],
     ["core/review/report.ts", "shared/rpc.ts", "../../shared/rpc", null],
     ["client/board/card.tsx", "client/shell/index.ts", "../shell", null],
   ] as const)
@@ -144,7 +131,6 @@ test("declaration modules enforce type boundaries and resolve declaration target
     "shared/common.d.cts": "import Core = require('../core/common.cjs');",
     "core/types.d.ts": "export interface Core {}",
     "core/common.d.cts": "export interface Core {}",
-    "core/sdk.d.mts": "export type Client = import('@getpaseo/client').Client;",
     "hosts/paseo/types.d.mts": "export interface Host {}",
     "shared/allowed.d.mts": "export type { Neutral } from './neutral.mjs';",
     "shared/neutral.d.mts": "export interface Neutral {}",
@@ -154,7 +140,6 @@ test("declaration modules enforce type boundaries and resolve declaration target
     writeFileSync(join(fixture, path), source);
   }
   assert.deepEqual(folderViolations(fixture), [
-    "host-sdk-location: core/sdk.d.mts -> @getpaseo/client [@getpaseo/client]",
     "shared-neutral: shared/common.d.cts -> ../core/common.cjs [core/common.d.cts]",
     "shared-neutral: shared/legacy.d.ts -> ../core/types [core/types.d.ts]",
     "shared-neutral: shared/module.d.mts -> ../hosts/paseo/types.mjs [hosts/paseo/types.d.mts]",

@@ -3,14 +3,12 @@ import assert from "node:assert/strict";
 import React from "react";
 import { boardSource } from "./support/board-source";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-// The host wraps contributed components with these providers from the SDK's host
-// entry. A static import keeps them in the same module cache the client bundle's
-// own SDK imports resolve to (one React context instance).
+// Source and bundled surfaces share these test provider contexts.
 import {
   PluginClientStateProvider,
   PluginRpcProvider,
-} from "@getpaseo/plugin/client/host";
-import type { PluginWorkspaceSnapshot } from "@getpaseo/plugin";
+} from "./support/board-shell";
+import type { BoardWorkspace } from "../client/shell/types";
 import { mount, useNativeStubs } from "./support/render";
 import { openPlanning, planningEntry } from "./support/inbox";
 
@@ -93,7 +91,7 @@ const source = (root: string | null) => {
   // The host caches snapshots; a stable identity keeps external-store subscriptions quiet.
   const workspace = (
     root === null ? null : { projectRootPath: root, directory: root }
-  ) as PluginWorkspaceSnapshot | null;
+  ) as BoardWorkspace | null;
   return {
     subscribe: () => () => {},
     getWorkspace: (_id: string) => workspace,

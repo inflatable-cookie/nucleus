@@ -5,7 +5,7 @@ import { boardSource } from "./support/board-source";
 import { recentProjectActivity } from "./support/project-activity";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { PluginRpcProvider } from "@getpaseo/plugin/client/host";
+import { PluginRpcProvider } from "./support/board-shell";
 import { mount, useNativeStubs, type HostNode } from "./support/render";
 import { observeIntersections } from "./support/intersection";
 import {

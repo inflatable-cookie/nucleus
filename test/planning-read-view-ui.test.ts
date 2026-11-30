@@ -4,7 +4,7 @@ import React from "react";
 import { readFileSync } from "node:fs";
 import { createRustBoardTransport } from "../client/web/rust-board";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { PluginRpcProvider } from "@getpaseo/plugin/client/host";
+import { PluginRpcProvider } from "./support/board-shell";
 import { mount, useNativeStubs, type HostNode } from "./support/render";
 import { planningFixture } from "./support/planning-fixture";
 import { planningEntry } from "./support/inbox";

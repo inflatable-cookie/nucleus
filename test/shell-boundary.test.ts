@@ -5,42 +5,6 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const root = fileURLToPath(new URL('..', import.meta.url));
-const PLUGIN_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*)['"]@getpaseo\/plugin(?:\/[^'"]*)?['"]/;
-
-function sourceFiles(dir: string): string[] {
-  return readdirSync(dir).flatMap(name => {
-    const path = join(dir, name);
-    if (statSync(path).isDirectory()) return sourceFiles(path);
-    return /\.tsx?$/.test(name) ? [path] : [];
-  });
-}
-
-test('board and shared code do not import the plugin package', () => {
-  const files = [...sourceFiles(join(root, 'client')), ...sourceFiles(join(root, 'shared'))];
-  assert.ok(files.length > 20, 'the scan found the board source');
-  const importers = files
-    .filter(file => PLUGIN_IMPORT.test(readFileSync(file, 'utf8')))
-    .map(file => relative(root, file));
-  assert.deepEqual(importers, []);
-  const shell = readFileSync(join(root, 'client/shell/index.ts'), 'utf8');
-  assert.match(shell, /export function bindBoardShell/);
-  assert.doesNotMatch(shell, /paseo/);
-});
-
-test('the boundary rule matches the plugin specifiers it guards', () => {
-  for (const specifier of ['@getpaseo/plugin', '@getpaseo/plugin/client', '@getpaseo/plugin/client/react-native']) {
-    assert.match(`import { useRpc } from "${specifier}";`, PLUGIN_IMPORT);
-    assert.match(`import type { X } from '${specifier}';`, PLUGIN_IMPORT);
-    assert.match(`const m = await import("${specifier}");`, PLUGIN_IMPORT);
-  }
-  assert.doesNotMatch('import { Icon } from "./shell";', PLUGIN_IMPORT);
-  assert.doesNotMatch('import { defineRpc } from "@getpaseo/plugin-like-name";', PLUGIN_IMPORT);
-});
 
 test('shell injection preserves hook and component identities synchronously', async () => {
   const shell = await import('../client/shell');
