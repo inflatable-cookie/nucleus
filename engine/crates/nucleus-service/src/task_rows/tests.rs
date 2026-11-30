@@ -79,6 +79,7 @@ struct NativeRow {
     child: Option<Value>,
     instant_holds: bool,
     live_holds: bool,
+    parent_project: Option<String>,
     parent_runs: Vec<Value>,
     delivered_messages: Vec<Value>,
     windowed: bool,
@@ -162,7 +163,7 @@ impl Fixture {
                     json!({"_tag":"Chunk","requestId":request["id"],"values":[
                         {"kind":"snapshot","snapshotSequence":1 + row.commands.len(),
                             "hasMoreHistory":row.windowed,"historyCursor":row.windowed.then_some("older"),"projection":{
-                            "thread":{"id":expected,"projectId":destination.project_id,
+                            "thread":{"id":expected,"projectId":row.parent_project.as_ref().unwrap_or(&destination.project_id),
                                 "worktreePath":destination.worktree_path,"branch":destination.branch,
                                 "providerInstanceId":PROVIDER,
                                 "modelSelection":{"instanceId":PROVIDER,"model":"nucleus"},
@@ -321,7 +322,7 @@ impl Fixture {
         let row = self.native.lock().unwrap();
         let mut shell = json!({
             "projects":[{"id":self.binding.project_id,"workspaceRoot":self.service.fixture().checkout}],
-            "threads":[{"id":self.thread,"projectId":self.binding.project_id,"providerInstanceId":PROVIDER,
+            "threads":[{"id":self.thread,"projectId":row.parent_project.as_ref().unwrap_or(&self.binding.project_id),"providerInstanceId":PROVIDER,
                 "worktreePath":self.binding.worktree_path,"branch":self.binding.branch,
                 "title":row.title.as_deref().unwrap_or("Fixture"),"latestUserMessageAt":row.message_at,
                 "lastSnoozeWakeAt":row.wake_at,"snoozedUntil":row.until,"settledAt":row.settled_at,

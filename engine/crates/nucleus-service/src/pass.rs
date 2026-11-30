@@ -24,7 +24,9 @@ use nucleus_work::{Checkout, Retirement, TerminalWorkspace, WorkError};
 use tokio::sync::RwLockReadGuard;
 
 use crate::{
-    Service, ServiceError, active, event, now_ms,
+    Service, ServiceError,
+    acp::{ParentRecovery, StoredParent},
+    active, event, now_ms,
     profiles::{LaunchSelection, SelectedLaunch},
     project::ProjectRoute,
     prompt::{Assignment, LaneContext, Prompt, PromptSize, report_reminder},
@@ -1436,29 +1438,30 @@ impl Service {
         };
         let shell = self.host.parent_shell(binding, provider);
         let live = preparing_launch && matches!(&shell, Ok(ParentShell::Listed(turn)) if turn.busy);
-        if let Some(prior) = &prior {
-            if prior.result == ParentResult::Pending {
-                let stored = crate::acp::StoredParent::read(prior)?;
-                if stored.unresolved() {
-                    use crate::acp::ParentRecovery::{Replace, Settled};
-                    return match self
-                        .reconcile_parent_delivery(row, prior, stored, binding, provider, live)
-                        .await?
-                    {
-                        Settled(parent) => Ok(parent),
-                        Replace(write) => {
-                            self.send_run_parent(row, checkout, *write, Some(prior), true)
-                                .await?;
-                            Ok(None)
-                        }
-                    };
-                }
-            } else if live {
-                return Ok(self
-                    .host
-                    .live_parent(binding, provider, &prior.command)
-                    .await?);
+        if let Some(prior) = &prior
+            && prior.result == ParentResult::Pending
+        {
+            let stored = StoredParent::read(prior)?;
+            if stored.unresolved() {
+                return match self
+                    .reconcile_parent_delivery(row, prior, stored, binding, live, preparing_launch)
+                    .await?
+                {
+                    ParentRecovery::Settled(parent) => Ok(parent),
+                    ParentRecovery::Replace(write) => {
+                        self.send_run_parent(row, checkout, *write, Some(prior), true)
+                            .await?;
+                        Ok(None)
+                    }
+                };
             }
+        } else if let Some(prior) = &prior
+            && live
+        {
+            return Ok(self
+                .host
+                .live_parent(binding, provider, &prior.command)
+                .await?);
         }
         let shell = shell.map_err(|error| self.parent_not_sent(error))?;
         if matches!(shell, ParentShell::Deleted) {
