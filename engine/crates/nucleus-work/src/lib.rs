@@ -764,22 +764,31 @@ impl Checkout<'_> {
         Ok((!found.is_empty()).then(|| found.parse()).transpose()?)
     }
 
-    /// Observe the owned checkout and any changes that prevent clean removal.
-    ///
-    /// # Errors
-    /// Returns an error if the checkout cannot be inspected or belongs elsewhere.
-    pub fn observe(&self) -> Result<Workspace, WorkError> {
+    /// Whether the checkout folder is present. A missing folder is `false`; anything
+    /// else at the path must be the owned directory, or it belongs elsewhere.
+    fn present(&self) -> Result<bool, WorkError> {
         self.worktrees.root.verify()?;
         let metadata = match fs::symlink_metadata(&self.path) {
             Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(error) if error.kind() == ErrorKind::NotFound => {
                 self.worktrees.root.verify()?;
-                return Ok(Workspace::Absent);
+                return Ok(false);
             }
             Err(error) => return Err(error.into()),
         };
         if !metadata.is_dir() || self.path.canonicalize()? != self.path {
             return Err(WorkError::WrongCheckout);
+        }
+        Ok(true)
+    }
+
+    /// Observe the owned checkout and any changes that prevent clean removal.
+    ///
+    /// # Errors
+    /// Returns an error if the checkout cannot be inspected or belongs elsewhere.
+    pub fn observe(&self) -> Result<Workspace, WorkError> {
+        if !self.present()? {
+            return Ok(Workspace::Absent);
         }
         let identity = self.owned_identity()?;
         let admin = self.admin_directory(&identity)?;
@@ -807,17 +816,8 @@ impl Checkout<'_> {
     /// # Errors
     /// Returns an error if the checkout cannot be verified or belongs elsewhere.
     pub fn observe_terminal_retirement(&self) -> Result<TerminalWorkspace, WorkError> {
-        self.worktrees.root.verify()?;
-        let metadata = match fs::symlink_metadata(&self.path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                self.worktrees.root.verify()?;
-                return Ok(TerminalWorkspace::Workspace(Workspace::Absent));
-            }
-            Err(error) => return Err(error.into()),
-        };
-        if !metadata.is_dir() || self.path.canonicalize()? != self.path {
-            return Err(WorkError::WrongCheckout);
+        if !self.present()? {
+            return Ok(TerminalWorkspace::Workspace(Workspace::Absent));
         }
         if missing(&self.path.join(".git"))? && !self.listed_in_worktrees()? {
             return Ok(TerminalWorkspace::Detached);
@@ -832,17 +832,8 @@ impl Checkout<'_> {
     /// # Errors
     /// Returns an error if the checkout cannot be verified or belongs elsewhere.
     pub fn observe_for_retirement(&self) -> Result<Workspace, WorkError> {
-        self.worktrees.root.verify()?;
-        let metadata = match fs::symlink_metadata(&self.path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                self.worktrees.root.verify()?;
-                return Ok(Workspace::Absent);
-            }
-            Err(error) => return Err(error.into()),
-        };
-        if !metadata.is_dir() || self.path.canonicalize()? != self.path {
-            return Err(WorkError::WrongCheckout);
+        if !self.present()? {
+            return Ok(Workspace::Absent);
         }
         if !missing(&self.path.join(".git"))? {
             return self.observe();
