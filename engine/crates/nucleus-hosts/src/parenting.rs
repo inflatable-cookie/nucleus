@@ -45,6 +45,13 @@ pub enum ParentDeliveryEvidence {
     Absent,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PruneOutcome {
+    Pruned,
+    Refused,
+    Busy,
+}
+
 pub struct PruneWrite {
     pub thread: String,
     pub archived_ms: i64,
@@ -627,11 +634,11 @@ impl T3 {
     pub async fn prune_thread(
         &self,
         write: &PruneWrite,
-        claim: impl FnOnce() -> Result<bool, HostError> + Send,
-    ) -> Result<bool, HostError> {
+        claim: impl FnOnce() -> Result<PruneOutcome, HostError> + Send,
+    ) -> Result<PruneOutcome, HostError> {
         let id = &write.thread;
         let payload = json!({"type":"thread.delete","threadId":id,"commandId":format!("{id}-delete-{}",write.archived_ms)});
-        let mut sent = false;
+        let mut outcome = PruneOutcome::Refused;
         let reply = self
             .rpc
             .call_guarded(
@@ -653,13 +660,15 @@ impl T3 {
                             self.rpc.fence_at("", Some(shell)).matches(&write.inventory)
                         }
                     });
-                    sent = same && claim()?;
-                    Ok(sent)
+                    if same {
+                        outcome = claim()?;
+                    }
+                    Ok(outcome == PruneOutcome::Pruned)
                 },
             )
             .await?;
         match reply {
-            Reply::Value(_) => Ok(sent),
+            Reply::Value(_) => Ok(outcome),
             Reply::Failure(_) => Err(HostError::Uncertain),
         }
     }

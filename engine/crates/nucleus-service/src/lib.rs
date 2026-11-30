@@ -281,6 +281,14 @@ pub struct Service {
     title_wake: Notify,
     enrollment_wake: Notify,
     housekeeping_wake: Notify,
+    #[cfg(test)]
+    prune_test_gate: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    prune_ready: Notify,
+    #[cfg(test)]
+    prune_continue: Notify,
+    #[cfg(test)]
+    prune_busy: Notify,
     trash_wake: Notify,
     backup_failed: std::sync::atomic::AtomicBool,
     tell_wake: Notify,
@@ -472,6 +480,14 @@ impl Service {
             title_wake: Notify::new(),
             enrollment_wake: Notify::new(),
             housekeeping_wake: Notify::new(),
+            #[cfg(test)]
+            prune_test_gate: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
+            prune_ready: Notify::new(),
+            #[cfg(test)]
+            prune_continue: Notify::new(),
+            #[cfg(test)]
+            prune_busy: Notify::new(),
             trash_wake: Notify::new(),
             backup_failed: std::sync::atomic::AtomicBool::default(),
             tell_wake: Notify::new(),
@@ -989,7 +1005,7 @@ impl Service {
             return Ok(());
         }
         let now = now_ms();
-        let (days, owners) = {
+        let (days, owners, refusals) = {
             let state = self.state.lock().await;
             let settings = state.settings.dispatch.clone().unwrap_or_default();
             if settings.mode != DispatchMode::Running
@@ -1001,7 +1017,11 @@ impl Service {
             {
                 return Ok(());
             }
-            (settings.thread_retention_days, state.store.prune_owners()?)
+            (
+                settings.thread_retention_days,
+                state.store.prune_owners()?,
+                state.store.prune_refusals()?,
+            )
         };
         if owners.is_empty() {
             self.state
@@ -1012,9 +1032,10 @@ impl Service {
             return Ok(());
         }
         let eligible = |id: &str, stamp: i64| {
-            owners.get(id).is_some_and(|(_, prior)| {
-                !prior.is_some_and(|(when, attempts)| when == stamp && attempts >= 4)
-            })
+            refusals.get(&(id.to_owned(), stamp)).copied().unwrap_or(0) < 3
+                && owners.get(id).is_some_and(|(_, prior)| {
+                    !prior.is_some_and(|(when, attempts)| when == stamp && attempts >= 4)
+                })
         };
         let (candidates, mut more) = self
             .host
@@ -1023,11 +1044,15 @@ impl Service {
         for write in candidates {
             let task = &owners[&write.thread].0;
             let _fence = self.task_fence(task).await.lock_owned().await;
-            if self
+            #[cfg(test)]
+            self.wait_prune_test_gate().await;
+            let outcome = self
                 .host
                 .prune_thread(&write, || {
                     let Ok(state) = self.state.try_lock() else {
-                        return Ok(false);
+                        #[cfg(test)]
+                        self.prune_busy.notify_one();
+                        return Ok(nucleus_hosts::PruneOutcome::Busy);
                     };
                     if state.settings.dispatch.as_ref().is_some_and(|s| {
                         s.mode != DispatchMode::Running
@@ -1035,29 +1060,34 @@ impl Service {
                                 >= now_ms()
                                     .saturating_sub(u64::from(s.thread_retention_days) * 86_400_000)
                     }) {
-                        return Ok(false);
+                        return Ok(nucleus_hosts::PruneOutcome::Refused);
                     }
                     let row = self
                         .lookup(&state, task)
                         .map_err(|_| HostError::Uncertain)?;
                     if !row.task.phase().is_terminal() || row.task.run().is_some() {
-                        return Ok(false);
+                        return Ok(nucleus_hosts::PruneOutcome::Refused);
                     }
                     state
                         .store
                         .claim_thread_prune(&write.thread, write.archived_ms)
+                        .map(|claimed| {
+                            if claimed {
+                                nucleus_hosts::PruneOutcome::Pruned
+                            } else {
+                                nucleus_hosts::PruneOutcome::Refused
+                            }
+                        })
                         .map_err(|_| HostError::Uncertain)
                 })
-                .await?
-            {
-                self.state
-                    .lock()
-                    .await
-                    .store
-                    .confirm_thread_prune(&write.thread, write.archived_ms)?;
-            } else {
-                more = true;
-            }
+                .await?;
+            let previous = refusals
+                .get(&(write.thread.clone(), write.archived_ms))
+                .copied()
+                .unwrap_or(0);
+            more |= self
+                .record_prune_outcome(&write.thread, write.archived_ms, outcome, previous)
+                .await?;
         }
         if !more {
             self.state
@@ -1067,6 +1097,32 @@ impl Service {
                 .finish_housekeeping("archived_threads")?;
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    async fn wait_prune_test_gate(&self) {
+        if self.prune_test_gate.load(Ordering::Relaxed) {
+            self.prune_ready.notify_one();
+            self.prune_continue.notified().await;
+        }
+    }
+
+    async fn record_prune_outcome(
+        &self,
+        thread: &str,
+        stamp: i64,
+        outcome: nucleus_hosts::PruneOutcome,
+        previous: i64,
+    ) -> Result<bool, ServiceError> {
+        let state = self.state.lock().await;
+        if outcome == nucleus_hosts::PruneOutcome::Pruned {
+            state.store.confirm_thread_prune(thread, stamp)?;
+            Ok(false)
+        } else {
+            let busy = outcome == nucleus_hosts::PruneOutcome::Busy;
+            state.store.record_prune_refusal(thread, stamp, busy)?;
+            Ok(busy && previous + 1 < 3)
+        }
     }
 
     async fn wait_due_task(&self) -> Result<DueTask, ServiceError> {
