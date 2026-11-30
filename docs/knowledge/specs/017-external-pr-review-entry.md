@@ -411,7 +411,9 @@ Models are concrete provider/model names. Nucleus compares the final part
 case-insensitively and refuses opaque names such as `provider/unknown`.
 
 For the Rust engine, an operator-authorized admission may provide an
-`authorDeclaration` JSON object. The object has `models`, `githubAuthor`,
+`authorDeclaration` JSON object. With operator authority, `nucleus task.add
+--review PR_URL HEAD --author-declaration FILE` supplies the same object.
+The object has `models`, `githubAuthor`,
 `authoringSystem`, `attestedBy` and `provenance`. Admission verifies the open PR's
 head and GitHub login, then stores the declaration on the task. The first
 review uses that head. An authenticated worker report can establish a revised

@@ -80,6 +80,7 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   a supported key.
 
   For review entry, use `--review PR_URL HEAD` with the exact full head.
+  Admission also accepts `--author-declaration FILE` with operator authority.
   For an unlaunched review entry, the operator declares models on the Inbox
   card. A planner may record the operator’s chat declaration with
   `nucleus declare-author-models REF FILE --relayed "<his exact words>"`.

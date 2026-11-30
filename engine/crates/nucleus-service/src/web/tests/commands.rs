@@ -1519,15 +1519,10 @@ async fn assert_other_asking_thread_is_notified(
 
 #[tokio::test]
 async fn board_declares_author_models_at_the_recorded_head() {
-    use axum::{Json, routing::get};
-    let (home, mut service) = fixture(GitHub::new("fixture").unwrap());
+    let (home, mut service, _planner_host) =
+        enrolled_fixture(GitHub::new("fixture").unwrap()).await;
     let head = service.fixture().start.clone();
-    let pull = forge_pull(&head);
-    let (forge, _server) = serve_forge(Router::new().route(
-        &format!("/repos/{REPOSITORY}/pulls/1"),
-        get(move || async { Json(pull) }),
-    ))
-    .await;
+    let (forge, _server, moved) = author_models_forge(&head).await;
     service.forge = forge;
     let operator = Authority::Operator {
         actor: "operator".into(),
@@ -1561,14 +1556,19 @@ async fn board_declares_author_models_at_the_recorded_head() {
     std::fs::write(assets.join("app.js"), "").unwrap();
     let api = router_with_board(
         Arc::clone(&service),
-        [Controller {
-            credential: BOARD_KEY,
-            authority: operator,
-        }],
+        [
+            Controller {
+                credential: BOARD_KEY,
+                authority: operator,
+            },
+            planner_controller(PLANNER_KEY, "planner"),
+        ],
         &assets,
     )
     .unwrap();
     let cookie = pair_board(&api, &BOARD_KEY).await;
+    let planner_cookie = pair_board(&api, &PLANNER_KEY).await;
+    assert_prefill_refusals(&api, &cookie, &planner_cookie, &moved).await;
     let prefill = browser_request(
         &api,
         Method::GET,
@@ -1591,6 +1591,16 @@ async fn board_declares_author_models_at_the_recorded_head() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
+    let refused = browser_request(
+        &api,
+        Method::GET,
+        "/api/engine/tasks/board-review/author-models",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    assert!(json_body(refused).await.get("githubAuthor").is_none());
     let state = service.state.lock().await;
     assert!(crate::native_inbox::pending(&state).unwrap().is_empty());
     assert!(state.schedule.due("board-review").is_some());
@@ -1604,4 +1614,40 @@ async fn board_declares_author_models_at_the_recorded_head() {
             .github_author,
         "fixture-author"
     );
+}
+
+async fn assert_prefill_refusals(api: &Router, operator: &str, planner: &str, moved: &AtomicBool) {
+    let path = "/api/engine/tasks/board-review/author-models";
+    let response = browser_request(api, Method::GET, path, Some(planner), None).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(json_body(response).await.get("githubAuthor").is_none());
+    moved.store(true, Ordering::SeqCst);
+    let response = browser_request(api, Method::GET, path, Some(operator), None).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = json_body(response).await;
+    assert!(body.get("githubAuthor").is_none());
+    assert!(body.get("head").is_none());
+    assert!(body["error"].as_str().unwrap().contains("recorded head"));
+    moved.store(false, Ordering::SeqCst);
+}
+
+async fn author_models_forge(
+    head: &nucleus_core::Head,
+) -> (GitHub, tokio::task::JoinHandle<()>, Arc<AtomicBool>) {
+    use axum::{Json, routing::get};
+    let pull = forge_pull(head);
+    let moved = Arc::new(AtomicBool::new(false));
+    let moved_at_forge = Arc::clone(&moved);
+    let (forge, server) = serve_forge(Router::new().route(
+        &format!("/repos/{REPOSITORY}/pulls/1"),
+        get(move || {
+            let mut pull = pull.clone();
+            if moved_at_forge.load(Ordering::SeqCst) {
+                pull["head"]["sha"] = json!("f".repeat(40));
+            }
+            async move { Json(pull) }
+        }),
+    ))
+    .await;
+    (forge, server, moved)
 }
