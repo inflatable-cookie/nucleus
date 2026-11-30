@@ -23,7 +23,7 @@ async fn planners_coexist_and_archive_revokes_only_the_closed_binding() {
     assert_eq!(
         registry
             .service
-            .responsible_planner(&task, false)
+            .responsible_planner(&task)
             .await
             .expect("delivery route")
             .as_deref(),
@@ -75,12 +75,51 @@ async fn planners_coexist_and_archive_revokes_only_the_closed_binding() {
     assert_eq!(
         registry
             .service
-            .responsible_planner(&task, false)
+            .responsible_planner(&task)
             .await
             .expect("fallback planner")
             .as_deref(),
         Some("next-planner")
     );
+}
+
+#[tokio::test]
+async fn archived_origin_notices_prefer_the_project_claim_with_warm_or_cold_enrollment() {
+    for kind in [
+        TaskNotice::Question,
+        TaskNotice::Report,
+        TaskNotice::Prerequisite,
+        TaskNotice::Completion,
+    ] {
+        for (claimed, cold, expected) in [
+            (true, false, "next-planner"),
+            (true, true, "next-planner"),
+            (false, false, "latest-planner"),
+        ] {
+            let registry = registry().await;
+            registry.enroll("alpha-planner").await;
+            registry.enroll("next-planner").await;
+            if claimed {
+                claim(&registry, "next-planner").await;
+            }
+            registry.enroll("latest-planner").await;
+            kind.seed(&registry).await;
+            registry.archived.store(true, Ordering::Relaxed);
+            let registry = if cold { registry.reopen() } else { registry };
+
+            advance_task_notice(&registry).await.unwrap();
+            assert!(
+                !kind.pending(&registry.service).await,
+                "{kind:?} is pending"
+            );
+            let fixture = registry.notices.lock().unwrap();
+            let [send] = fixture.sends.as_slice() else {
+                panic!("expected one {kind:?} notice");
+            };
+            assert_eq!(send["threadId"], expected, "{kind:?}, cold={cold}");
+            assert_eq!(send["accepted"], true);
+        }
+    }
 }
 
 #[tokio::test]

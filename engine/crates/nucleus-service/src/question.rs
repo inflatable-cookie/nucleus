@@ -23,14 +23,13 @@ impl Service {
     pub(super) async fn planner_notice_target(
         &self,
         task: &Task,
-        prefer_claim: bool,
     ) -> Result<Option<String>, ServiceError> {
         self.state
             .lock()
             .await
             .planner_notice_waiters
             .insert(task.identity().id.clone());
-        self.responsible_planner(task, prefer_claim).await
+        self.responsible_planner(task).await
     }
 
     /// Check the recipient and dispatch gate before recording a send intent.
@@ -91,7 +90,7 @@ impl Service {
         let mut attempt = if let Some(attempt) = pending_attempt {
             attempt
         } else {
-            let Some(thread) = self.planner_notice_target(&row.task, false).await? else {
+            let Some(thread) = self.planner_notice_target(&row.task).await? else {
                 return Ok(wait);
             };
             let question = row.task.question().ok_or(ServiceError::Input)?;
@@ -174,12 +173,7 @@ impl Service {
                             .is_some_and(|claim| claim.thread == actor))
             });
         drop(state);
-        Ok(eligible
-            && self
-                .responsible_planner(task, claimed_only)
-                .await?
-                .as_deref()
-                == Some(actor))
+        Ok(eligible && self.responsible_planner(task).await?.as_deref() == Some(actor))
     }
 
     /// Whether a release or amendment needs, and has, the task's responsible
@@ -210,12 +204,11 @@ impl Service {
         }
     }
 
-    /// The task's exact origin thread when T3 can route to it, then a checked
-    /// planner of the task's project.
+    /// The task's routable origin, then the project's claimed planner, then
+    /// other registered planners in verification order.
     pub(super) async fn responsible_planner(
         &self,
         task: &Task,
-        prefer_claim: bool,
     ) -> Result<Option<String>, ServiceError> {
         let route = self.project_for(task.identity()).await?;
         if let Some(origin) = &task.identity().origin_thread
@@ -227,15 +220,13 @@ impl Service {
         let candidates = {
             let state = self.state.lock().await;
             let mut candidates = state.planner_candidates_for(project);
-            if prefer_claim {
-                let claimed = state
-                    .settings
-                    .projects
-                    .as_ref()
-                    .and_then(|registry| registry.projects.get(project))
-                    .and_then(|project| project.planner_claim.as_ref());
-                candidates.sort_by_key(|id| claimed.is_none_or(|claim| claim.thread != *id));
-            }
+            let claimed = state
+                .settings
+                .projects
+                .as_ref()
+                .and_then(|registry| registry.projects.get(project))
+                .and_then(|project| project.planner_claim.as_ref());
+            candidates.sort_by_key(|id| claimed.is_none_or(|claim| claim.thread != *id));
             candidates
         };
         for actor in candidates {
@@ -277,7 +268,7 @@ fn notice_text(reference: &str, question: &Question, limit: Option<&str>) -> Str
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::path::Path;
     use std::sync::{
         Arc, Mutex,
@@ -387,7 +378,7 @@ mod tests {
                 "fixture brief".into(),
                 None,
             );
-            let result = service.responsible_planner(&task, false).await;
+            let result = service.responsible_planner(&task).await;
             if let Some(expected) = expected {
                 assert_eq!(result.expect("exact routing").as_deref(), Some(expected));
             } else {
@@ -412,10 +403,7 @@ mod tests {
         service.host = host;
         register_planners(&service, &[]).await;
         let row = seed_question_from(&service, Some("gone")).await;
-        assert_eq!(
-            service.responsible_planner(&row.task, false).await.unwrap(),
-            None
-        );
+        assert_eq!(service.responsible_planner(&row.task).await.unwrap(), None);
         service.notify_question(&row).await.unwrap();
         assert_eq!(service.task("notice").await.unwrap(), row);
         server.abort();
@@ -508,7 +496,7 @@ mod tests {
         seed_question_from(service, None).await
     }
 
-    async fn seed_question_from(service: &Service, origin: Option<&str>) -> TaskRow {
+    pub(crate) async fn seed_question_from(service: &Service, origin: Option<&str>) -> TaskRow {
         let (reserved, credential, mut observation) =
             crate::tests::reservation("notice", Entry::Brief, &service.fixture().start);
         let (mut task, credential) = if let Some(origin) = origin {

@@ -62,7 +62,6 @@ struct NoticeOccurrence {
     effect: &'static str,
     version: i64,
     release_version: Option<i64>,
-    prefer_claim: bool,
     intent_event: &'static str,
     not_sent_event: &'static str,
     rejected_event: &'static str,
@@ -93,7 +92,6 @@ impl PlannerNotice {
                 effect: "report-ready",
                 version: row_version,
                 release_version: None,
-                prefer_claim: false,
                 intent_event: "report_ready_planner_notice_intent",
                 not_sent_event: "report_ready_planner_notice_not_sent",
                 rejected_event: "planner_notice_rejected",
@@ -104,7 +102,6 @@ impl PlannerNotice {
                 effect: "prerequisite-release",
                 version: release,
                 release_version: Some(release),
-                prefer_claim: false,
                 intent_event: "prerequisite_notice_intent",
                 not_sent_event: "prerequisite_notice_not_sent",
                 rejected_event: "planner_notice_rejected",
@@ -115,7 +112,6 @@ impl PlannerNotice {
                 effect: "completion",
                 version: 0,
                 release_version: None,
-                prefer_claim: true,
                 intent_event: "completion_notice_intent",
                 not_sent_event: "completion_notice_not_sent",
                 rejected_event: "completion_notice_rejected",
@@ -802,10 +798,7 @@ impl Service {
         let Some(retry) = occurrence.retry(&self.state.lock().await.store, row)? else {
             return Ok(Spent);
         };
-        let Some(thread) = self
-            .planner_notice_target(task, occurrence.prefer_claim)
-            .await?
-        else {
+        let Some(thread) = self.planner_notice_target(task).await? else {
             return Ok(NoPlanner);
         };
         let suffix = if retry { "-retry" } else { "" };
