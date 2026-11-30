@@ -9,13 +9,10 @@ use nucleus_core::{
     Authority, ReportArtifact,
     profiles::{BriefPolicy, Complexity},
 };
-use nucleus_store::{
-    StoreError,
-    planning::{
-        Decision, DecisionAnswerInput, DecisionInput, History, Horizon, Item, ItemContent,
-        ItemDisposition, ItemKind, ItemState, ItemWithTimes, Lane, LaneDisposition, LaneDocument,
-        MAX_TEXT_BYTES, Plan, RecordKind,
-    },
+use nucleus_store::planning::{
+    Decision, DecisionAnswerInput, DecisionInput, History, Horizon, Item, ItemContent,
+    ItemDisposition, ItemKind, ItemState, ItemWithTimes, Lane, LaneDisposition, LaneDocument,
+    MAX_TEXT_BYTES, Plan, RecordKind,
 };
 use serde::{Deserialize, Serialize};
 
@@ -28,12 +25,6 @@ use crate::{
 
 // A JSON string can use six bytes to escape one input byte.
 const PLANNING_BODY_LIMIT: usize = 6 * MAX_TEXT_BYTES + 64 * 1024;
-
-impl From<StoreError> for ApiError {
-    fn from(error: StoreError) -> Self {
-        ServiceError::from(error).into()
-    }
-}
 
 /// Tells the board that planning changed and answers with the labeled item.
 fn changed_item<T: Serialize>(api: &Api, item: T, author_label: String) -> Response {

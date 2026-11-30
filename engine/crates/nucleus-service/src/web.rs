@@ -820,19 +820,13 @@ async fn detail(
         plan_scope_id,
         parent_hold,
         active_child,
-        source: state.store.task_source(&id).map_err(ServiceError::from)?,
+        source: state.store.task_source(&id)?,
         pull_request: task.pull_request().cloned(),
         verdict: task.verdict().cloned(),
         report: task.report_task().map(ReportView::from),
-        critical_review_fallbacks: state
-            .store
-            .critical_review_fallbacks(&id)
-            .map_err(ServiceError::from)?,
-        shared_model: state
-            .store
-            .last_shared_model(&id)
-            .map_err(ServiceError::from)?,
-        allowance: state.allowance_view(task).map_err(ServiceError::from)?,
+        critical_review_fallbacks: state.store.critical_review_fallbacks(&id)?,
+        shared_model: state.store.last_shared_model(&id)?,
+        allowance: state.allowance_view(task)?,
         run,
     }))
 }
@@ -958,12 +952,10 @@ fn next_view(
         Authority::Operator { .. } => None,
     });
     let store = &state.store;
-    let (count, watching) = store
-        .watcher_summary(id, caller_thread)
-        .map_err(ServiceError::from)?;
+    let (count, watching) = store.watcher_summary(id, caller_thread)?;
     Ok(NextView {
         last_provider_limit: task.threads().last_provider_limit.clone(),
-        shared_model: store.last_shared_model(id).map_err(ServiceError::from)?,
+        shared_model: store.last_shared_model(id)?,
         profile_reselections: crate::profiles::profile_reselections(task, state),
         version: row.version,
         phase: summary.card.phase,
@@ -980,10 +972,8 @@ fn next_view(
             .filter(|_| commands.iter().any(|command| command.name == "answer"))
             .map(Question::answer_form),
         question: summary.card.question,
-        critical_review_fallbacks: store
-            .critical_review_fallbacks(id)
-            .map_err(ServiceError::from)?,
-        allowance: state.allowance_view(task).map_err(ServiceError::from)?,
+        critical_review_fallbacks: store.critical_review_fallbacks(id)?,
+        allowance: state.allowance_view(task)?,
         dependency_status: summary.dependency_status,
         dependency_edits,
         watchers: crate::report_only::WatcherSummary { count, watching },
@@ -1709,6 +1699,12 @@ impl From<ServiceError> for ApiError {
 
 impl From<nucleus_store::StorageError> for ApiError {
     fn from(error: nucleus_store::StorageError) -> Self {
+        ServiceError::from(error).into()
+    }
+}
+
+impl From<nucleus_store::StoreError> for ApiError {
+    fn from(error: nucleus_store::StoreError) -> Self {
         ServiceError::from(error).into()
     }
 }
