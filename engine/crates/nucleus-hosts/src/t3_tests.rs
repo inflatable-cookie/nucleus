@@ -972,7 +972,7 @@ async fn a_rejected_initial_message_retries_as_a_hold_on_the_created_parent() {
         host.write_parent(write, |_| Ok(())).await,
         Err(crate::ParentSendError::InitialMessageRejected)
     ));
-    let command = frozen.replace_rejected_command(true).unwrap();
+    let command = frozen.replace_command(true).unwrap();
     let wire = serde_json::to_value(frozen).unwrap();
     assert_ne!(command, id);
     assert_eq!(wire["method"], "continue");

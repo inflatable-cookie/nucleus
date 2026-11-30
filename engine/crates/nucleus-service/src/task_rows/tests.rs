@@ -62,6 +62,7 @@ enum NextReply {
     #[default]
     Accepted,
     Lost,
+    Dropped,
     Rejected,
 }
 
@@ -80,6 +81,7 @@ struct NativeRow {
     live_holds: bool,
     parent_runs: Vec<Value>,
     delivered_messages: Vec<Value>,
+    windowed: bool,
     peer: Option<Value>,
 }
 
@@ -158,7 +160,8 @@ impl Fixture {
                     assert_eq!(target, &expected);
                     let activity = row.parent_activity();
                     json!({"_tag":"Chunk","requestId":request["id"],"values":[
-                        {"kind":"snapshot","snapshotSequence":1 + row.commands.len(),"projection":{
+                        {"kind":"snapshot","snapshotSequence":1 + row.commands.len(),
+                            "hasMoreHistory":row.windowed,"historyCursor":row.windowed.then_some("older"),"projection":{
                             "thread":{"id":expected,"projectId":destination.project_id,
                                 "worktreePath":destination.worktree_path,"branch":destination.branch,
                                 "providerInstanceId":PROVIDER,
@@ -205,7 +208,7 @@ impl Fixture {
                         }});
                     }
                     let lose_reply = reply == NextReply::Lost;
-                    if lose_reply && payload["type"] != "message.dispatch" {
+                    if reply == NextReply::Dropped || (lose_reply && payload["type"] != "message.dispatch") {
                         return json!({"_tag":"Exit","requestId":request["id"],
                             "exit":{"_tag":"Failure","cause":[]}});
                     }
@@ -478,6 +481,14 @@ impl Fixture {
 
     // The browser task list uses this same handler and groups cards by attention.
     async fn board_task(&self) -> Value {
+        self.task_view::<Vec<Value>>("/v1/tasks")
+            .await
+            .into_iter()
+            .find(|card| card["identity"]["id"] == ID)
+            .expect("fixture task appears in the board list")
+    }
+
+    async fn task_view<T: serde::de::DeserializeOwned>(&self, path: &str) -> T {
         let key = [2; 32];
         let api = router(
             Arc::clone(&self.service),
@@ -490,7 +501,7 @@ impl Fixture {
         );
         let response = api
             .oneshot(
-                Request::get("/v1/tasks")
+                Request::get(path)
                     .header("host", "127.0.0.1:9")
                     .header("authorization", format!("Bearer {}", hex::encode(key)))
                     .body(Body::empty())
@@ -500,11 +511,7 @@ impl Fixture {
             .unwrap();
         assert!(response.status().is_success());
         let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
-        let cards: Vec<Value> = serde_json::from_slice(&body).unwrap();
-        cards
-            .into_iter()
-            .find(|card| card["identity"]["id"] == ID)
-            .expect("fixture task appears in the board list")
+        serde_json::from_slice(&body).unwrap()
     }
 
     fn commands(&self) -> Vec<String> {

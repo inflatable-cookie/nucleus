@@ -122,6 +122,10 @@ fn next_parent_hold(
             HoldAction::Replace(0)
         });
     };
+    if prior.result == ParentResult::Pending {
+        crate::acp::parent_due(prior)?;
+        return Ok(HoldAction::Replay);
+    }
     if let Some(checkpoint) = checkpoint
         && turn.latest_run != checkpoint.after_run
         && let Some(end) = turn
@@ -144,10 +148,6 @@ fn next_parent_hold(
             });
         }
         return Ok(HoldAction::Replace(count));
-    }
-    if prior.result == ParentResult::Pending {
-        crate::acp::parent_due(prior)?;
-        return Ok(HoldAction::Replay);
     }
     if crate::acp::ms(now) < prior.due_ms {
         return Err(crate::acp::parent_delivery_retry(
@@ -1407,7 +1407,7 @@ impl Service {
         }
     }
 
-    async fn reconcile_parent_hold(
+    pub(super) async fn reconcile_parent_hold(
         &self,
         row: &TaskRow,
         checkout: &Checkout<'_>,
@@ -1434,19 +1434,33 @@ impl Service {
                 crate::presentation::role_start_line(task, &state.store),
             )
         };
-        let shell = self
-            .host
-            .parent_shell(binding, provider)
-            .map_err(|error| self.parent_not_sent(error))?;
-        if let ParentShell::Listed(turn) = &shell
-            && turn.busy
-            && preparing_launch
-            && let Some(prior) = &prior
-        {
-            return self
-                .live_parent_for_launch(row, binding, provider, prior)
-                .await;
+        let shell = self.host.parent_shell(binding, provider);
+        let live = preparing_launch && matches!(&shell, Ok(ParentShell::Listed(turn)) if turn.busy);
+        if let Some(prior) = &prior {
+            if prior.result == ParentResult::Pending {
+                let stored = crate::acp::StoredParent::read(prior)?;
+                if stored.unresolved() {
+                    use crate::acp::ParentRecovery::{Replace, Settled};
+                    return match self
+                        .reconcile_parent_delivery(row, prior, stored, binding, provider, live)
+                        .await?
+                    {
+                        Settled(parent) => Ok(parent),
+                        Replace(write) => {
+                            self.send_run_parent(row, checkout, *write, Some(prior), true)
+                                .await?;
+                            Ok(None)
+                        }
+                    };
+                }
+            } else if live {
+                return Ok(self
+                    .host
+                    .live_parent(binding, provider, &prior.command)
+                    .await?);
+            }
         }
+        let shell = shell.map_err(|error| self.parent_not_sent(error))?;
         if matches!(shell, ParentShell::Deleted) {
             return Ok(None);
         }
@@ -1468,7 +1482,8 @@ impl Service {
                 .prepare_parent_unarchive(binding, provider)
                 .await?
             {
-                self.send_run_parent(row, checkout, write, None).await?;
+                self.send_run_parent(row, checkout, write, None, false)
+                    .await?;
                 return Ok(None);
             }
             if !missing_after_start_deadline || missing_dispatch {
@@ -1487,33 +1502,10 @@ impl Service {
             if write.creates_thread() {
                 self.host.check_parent_provider(provider).await?;
             }
-            self.send_run_parent(row, checkout, write, prior).await?;
+            self.send_run_parent(row, checkout, write, prior.as_ref(), false)
+                .await?;
         }
         Ok(None)
-    }
-
-    async fn live_parent_for_launch(
-        &self,
-        row: &TaskRow,
-        binding: &Binding,
-        provider: &str,
-        prior: &ParentDelivery,
-    ) -> Result<Option<ParentRun>, ServiceError> {
-        let parent = self
-            .host
-            .live_parent(binding, provider, &prior.command)
-            .await?;
-        if parent.is_some() && prior.result == ParentResult::Pending {
-            let deadline = now_ms().saturating_add(crate::acp::PARENT_START_TIMEOUT_MS);
-            self.finish_parent_delivery(
-                row,
-                prior,
-                ParentResult::Accepted,
-                crate::acp::ms(deadline),
-            )
-            .await?;
-        }
-        Ok(parent)
     }
 
     async fn send_run_parent(
@@ -1521,7 +1513,8 @@ impl Service {
         row: &TaskRow,
         checkout: &Checkout<'_>,
         write: nucleus_hosts::ParentWrite,
-        prior: Option<ParentDelivery>,
+        prior: Option<&ParentDelivery>,
+        replaced: bool,
     ) -> Result<(), ServiceError> {
         let Some(_permit) = self
             .dispatch_gate(
@@ -1538,7 +1531,11 @@ impl Service {
         };
         self.ensure_parent_reader(&row.task.identity().id, checkout.path())
             .await?;
-        self.deliver_parent(row, write, prior).await?;
+        if replaced {
+            self.send_parent_attempt(row, write, prior, true).await?;
+        } else {
+            self.deliver_parent(row, write, prior).await?;
+        }
         self.recheck_effect(row, WaitReason::HostUnknown).await;
         Ok(())
     }
