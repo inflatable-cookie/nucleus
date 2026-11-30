@@ -741,7 +741,7 @@ Later decisions carry their own attribution.
 
     > Spec 070 caps the Rust engine at 30,000 lines. It was 33,000 on 24 Nov and is 41,800 now. An independent costed review found only ~300–550 lines removable without changing what Nucleus does; the growth is mostly features you asked for (native Inbox, GitHub accounts, reply routes, recovery). Reaching 30k would mean giving up Nucleus running workers/reviewers in T3 itself. How should we treat the budget?
 
-    Tom chose “Freeze at today's size (Recommended)”. Later on 2026-11-26 he amended the ceiling: “We don't need to be that tight with budget - let's cap at 50k”. The Rust production line ceiling is 50,000. Each engine PR reports its net production-line delta and justifies growth under [Production Rust budget](#production-rust-budget).
+    Tom chose “Freeze at today's size (Recommended)”. Later on 2026-11-26 he amended the ceiling: “We don't need to be that tight with budget - let's cap at 50k”. The Rust production line ceiling was 50,000. On 2026-11-30 Tom raised it to 55,000: "I'm happy to raise the ceiling - nucleus has fundamentally grown feature wise - it's not creeping, it's stuff I've asked for. Make it 55k". Each engine PR reports its net production-line delta and justifies growth under [Production Rust budget](#production-rust-budget).
 
     > Separately, three optional features each cost 600–1,200 lines and could go without touching core execution. Do you want to retire any of them?
 
@@ -986,7 +986,7 @@ Tom, 2026-11-24: "How are we doing on complexity? No horrible extra narrow fixes
 
 Every fix states its general rule and what it replaces. An independent review
 checks for special cases, duplicate paths and dead code before the milestone 3
-cutover. The ceiling is 50,000 production Rust lines. The measured baseline at
+cutover. The ceiling is 55,000 production Rust lines (raised from 50,000 on 2026-11-30, ruling 49). The measured baseline at
 `1d92ea014` is 41,785.
 
 Count nonblank lines of operator-shipped Rust after removing comments, tests,
