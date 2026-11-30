@@ -2,7 +2,8 @@
 
 ## Changelog fragments
 
-Pull requests add a Markdown fragment under `changelog.d/`; they do not edit
+Pull requests add `changelog.d/<task-number>-<slug>.<type>.md`, with type
+`added`, `changed`, `fixed`, `removed` or `security`; they do not edit
 `CHANGELOG.md`'s `[Unreleased]` section. When cutting a release, collect and
 review the fragments, curate their entries into a dated version section in
 `CHANGELOG.md`, leave an empty `[Unreleased]`, and remove the folded fragment
@@ -58,8 +59,19 @@ Publishing, changing repository visibility and editing CI or release workflows
 require operator authorization. Keep fixtures synthetic and private evidence out
 of the published tree. Preserve the original tag and assets of a published
 release. The Rust release model is [Spec 070 ruling 39](../specs/070-small-engine.md#rulings):
-per-platform archives on GitHub Releases through Effigy's pipeline, with
-operator approval before tagging. A Homebrew tap waits until Nucleus is ready
+per-platform archives on GitHub Releases through Effigy's pipeline. `engine/Cargo.toml`
+is the version source. Effigy folds fragments and updates the workspace, Cargo
+lock and package version. The pre-gate stages the selected version in the npm
+lockfile so the same preparation commit includes it. If preparation fails before
+its commit, inspect and restore that staged lockfile before restarting.
+
+A release runs `effigy release run` from a clean source commit. Its certify gates
+require exactly one successful manual `ci.yml` run for the source commit, then
+run `effigy qa` and `effigy engine:machete` on the prepared commit. Certify
+captures the signed archive and checksum. One publish approval covers the tag
+and GitHub Release. Existing incomplete or conflicting assets stop reconciliation;
+never move tags or overwrite assets. Verification downloads the published assets
+and installs them into scratch using the shared unpacker. CI does not publish. A Homebrew tap waits until Nucleus is ready
 for other people to use.
 
 ## Historical TypeScript runtime package

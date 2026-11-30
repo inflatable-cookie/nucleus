@@ -1,0 +1,1 @@
+Removed `bin/nucleus-dependencies.mjs`, `bin/nucleus-dispose.mjs` and `bin/nucleus-promote.mjs`: three copies of the same versioned-write retry loop that also skipped the caller the CLI records. The surviving operations are `queue-cli task` and `nucleus-subscribe`, which retry only an idempotent write whose failure is uncertain and never a definitive refusal.

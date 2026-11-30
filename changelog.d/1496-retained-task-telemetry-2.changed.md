@@ -1,0 +1,1 @@
+The Telemetry screen offers 24h, 7d, 30d and 90d and retires All. Each result says whether the window is complete, labels it partial where history was purged before retention began, and notes that task controls cover only 30 days. The `queue.telemetry` RPC still accepts `all`, bounded by what is retained.

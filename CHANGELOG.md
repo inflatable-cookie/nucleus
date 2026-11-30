@@ -8,7 +8,7 @@ Nucleus's first release brings durable local task dispatch, independent review,
 merge gates and recovery to agent work. This release ships a standalone runtime
 for macOS on Apple silicon, with a Paseo integration and a local web board.
 
-### Install and distribution
+### Added
 
 - Install a pinned release with `nucleus install owner/repository@tag`, a release
   manifest URL or a local archive. Packages include Node and its non-system
@@ -26,8 +26,6 @@ for macOS on Apple silicon, with a Paseo integration and a local web board.
   and release notes, and prints the publish command. A fresh-install proof checks
   those artifacts through a loopback HTTPS manifest and a private Paseo daemon.
 
-### Board and UI
-
 - Follow queued submissions and tasks through the Pipeline, inspect task details,
   filter by project and open a project board from its workspace. The local web
   board is available through `nucleus ui` with live updates.
@@ -41,8 +39,6 @@ for macOS on Apple silicon, with a Paseo integration and a local web board.
 - Consistent controls, accessible help popovers, focused dialogs and quieter
   settings reduce clutter. Telemetry separates active work from waiting and shows
   lifecycle timings, recovery causes and partial historical evidence.
-
-### Task lifecycle and review
 
 - One worker owns each task through implementation and revisions, one retained
   reviewer reviews the exact source head, the planner ladder handles planning
@@ -65,8 +61,6 @@ for macOS on Apple silicon, with a Paseo integration and a local web board.
   activated proof execution, and merged commits can receive proof-only
   qualification without creating an implementation PR.
 
-### QA and repository integration
-
 - Run project validation against the exact prospective merge candidate, and
   milestone QA in isolated checkouts. Results retain setup, validation and teardown
   outcomes, failing test identities and bounded diagnostic excerpts.
@@ -77,8 +71,6 @@ for macOS on Apple silicon, with a Paseo integration and a local web board.
   identities. Closeout follows the selected repository authority and reconciles
   publication before completion. Worktree and sibling preparation preserve
   unrelated checkouts and shared Git state.
-
-### CLI and agent tools
 
 - Use `nucleus` for task controls, planning records, project QA, backups, telemetry
   and outcome search. Helper commands submit briefs, reparent tasks and admit
@@ -91,8 +83,6 @@ for macOS on Apple silicon, with a Paseo integration and a local web board.
 - CLI QA output remains valid JSON, with progress notices on stderr. Bounded
   refusals explain invalid input, identity conflicts and unresolved effects.
 
-### Data home and storage
-
 - Nucleus uses `~/.nucleus`, or `NUCLEUS_DATA_HOME` when set, independently of
   Paseo's home. Old move journals and legacy data folders are ignored. The plugin
   and installed skill are named `nucleus`; the retired skill alias is removed
@@ -103,8 +93,6 @@ for macOS on Apple silicon, with a Paseo integration and a local web board.
 - Repository rekeying preserves history through origin or checkout changes.
   Workspace cleanup checks ownership, clean published state and active tools
   before archiving or removing task resources.
-
-### Performance
 
 - Git and database work move off the service's main thread. Dispatch visits the
   runnable queue front, board publications coalesce, and planning lists refresh

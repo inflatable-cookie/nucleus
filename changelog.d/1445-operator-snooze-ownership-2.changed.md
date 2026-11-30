@@ -1,0 +1,1 @@
+T3Code: a Nucleus message no longer wakes a thread the operator snoozed. T3 clears a thread's snooze on an ordinary delivery, so the adapter refuses that send before it leaves and the durable notice waits for the thread to wake instead; a thread Nucleus settled by hand keeps its distinct unsettle-and- deliver rule.

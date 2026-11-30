@@ -1,0 +1,1 @@
+**Detached supervisors** (`core/qa/supervisor-process.ts`) start and stop the same way everywhere: milestone QA, project validation and host runs share one launch and one stale stop, and a supervisor is always identified by its recorded start identity rather than a command-line substring.

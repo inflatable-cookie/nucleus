@@ -562,12 +562,13 @@ Later decisions carry their own attribution.
       keychain account storage (ruling 38).
     - Releases publish to GitHub Releases. A Homebrew tap waits until Nucleus
       is ready for other people to use.
-    - Each binary carries a SHA-256 sidecar. Apple signing and notarisation
+    - Each archive carries a SHA-256 sidecar. Apple signing and notarisation
       wait for outside users. Local builds sign with the stable local identity
       described in the [engine README](../../../engine/README.md#stage-an-engine-release).
     - Effigy's `release:run` pipeline certifies a commit with Nucleus's gates
-      (QA, dependency checks, docs QA) and stops for operator approval before
-      it tags or publishes.
+      (QA, dependency checks and one exact-source manual CI run) and stops for
+      one operator approval before it tags and publishes. The Rust workspace is
+      the version source; preparation folds typed fragments and syncs both locks.
 
 40. **Every delivered message carries its own reply route.** Tom, 2026-11-25:
     "In the TS version, we provided a reply route in messages from which you

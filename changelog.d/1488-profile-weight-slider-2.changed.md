@@ -1,0 +1,1 @@
+The profile editor no longer has a Cost rating or a numeric Weight stepper (Tom, 2026-11-21). Weight is now a five-stop slider in the former Cost position, beside Capability: Fewest, Fewer, Default, More and Most, with Default at the centre for every new profile.

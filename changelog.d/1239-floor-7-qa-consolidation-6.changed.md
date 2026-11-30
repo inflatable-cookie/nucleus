@@ -1,0 +1,1 @@
+**The Effigy run-status client** drops the follow-logs, capability probe and help classifier that had no product caller, lets a producer record always decide before producer text, and bounds the output one status call collects.

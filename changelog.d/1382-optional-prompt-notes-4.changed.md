@@ -1,0 +1,1 @@
+The extended context index says to read a section if needed and that a failed or refused optional read is never a blocker; nothing in the run context is owed for the turn unless the brief or a review finding names it.

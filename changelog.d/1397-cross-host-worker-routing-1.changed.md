@@ -1,0 +1,1 @@
+Support cross-host task moves when routing or re-selecting a worker profile that only another online host can launch, preserving task branch and PR continuity while cleaning up displaced old-host workspaces and threads via the ordinary lifecycle lane.

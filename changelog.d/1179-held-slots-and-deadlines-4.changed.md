@@ -1,0 +1,1 @@
+Removing a populated checkout — a sibling worktree, an orphan checkout or an archived owned worktree — runs on libuv's pool instead of synchronously on the thread that serves reads. The path is re-proved immediately before the removal, exactly as before; nothing is renamed and no side record is written.

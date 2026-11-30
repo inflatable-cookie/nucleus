@@ -1,0 +1,1 @@
+A task on T3Code reads as one row. The worker thread is the task's row: its title names the step the task is on (`Reviewing: … · reviewing`, `Working: … · reviewer needs input`, `· blocked: reviewer`), and it stays in T3's main list while any of the task's agents is still working instead of settling at handover.

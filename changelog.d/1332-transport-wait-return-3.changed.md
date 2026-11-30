@@ -1,0 +1,1 @@
+A host that fails at the transport boundary during its own pass now holds only its own tasks: the sweep reads the failure rather than the registry's connected claim, so other hosts' tasks are still visited and dispatched, and the failover pass and a host read made during a task visit answer for one host instead of the fleet.

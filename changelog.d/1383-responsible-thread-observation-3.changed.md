@@ -1,0 +1,1 @@
+`project.get` shows the whole shortlist in rank order: each thread's host, ranking reasons, last interaction, and its last observation (state, detail and when it was taken), beside the resolved thread and the cache age. A project with no live thread is no longer reported as having none when the planner was only slow to answer.

@@ -1,0 +1,1 @@
+BB now supports queued messages (`enqueueMessage`), interrupt-and-continue (`interruptAndContinue`), cascade-proven thread deletion (`deleteAgent` via `thread.delete`), and closeout workspace recovery using the task workspaces root.

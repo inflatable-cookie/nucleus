@@ -1,3 +1,6 @@
+[manifest]
+include = ["release.toml"]
+
 [catalog]
 alias = "nucleus"
 

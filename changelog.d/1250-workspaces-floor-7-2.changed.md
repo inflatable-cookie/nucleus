@@ -1,0 +1,1 @@
+A catalog archive that admission deferred records that fact as a typed field instead of a phrase in its detail line. An entry recorded before that field existed is no longer read as a deferral: an uncertain one now counts as an unknown native answer and waits for an owner retry, and a held one waits out its recorded backoff, up to an hour, before it is due again.

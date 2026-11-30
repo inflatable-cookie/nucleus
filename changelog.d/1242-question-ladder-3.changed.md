@@ -1,0 +1,1 @@
+Delegated questions read subscription availability and a task-addressed answer through typed owners. When Nucleus cannot issue a planner's answering ticket, or cannot archive a spent decider, the failure is recorded on the delegation instead of being dropped.

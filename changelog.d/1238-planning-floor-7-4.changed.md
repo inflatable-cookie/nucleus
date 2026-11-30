@@ -1,0 +1,1 @@
+Lane documents come from the task's typed lane-document declaration alone. The inference from brief prose and `## Read` headings is gone, and a declaration the lane list no longer offers is reported instead of pinned.

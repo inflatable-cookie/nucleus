@@ -1,0 +1,1 @@
+Every reviewer, recovery and other support thread is tagged `nucleus-support` and linked from the worker's conversation as a card that opens it, so a blocked task is one row to scan and its support threads are one click away. A side-effect-free retry makes neither the tag nor the card duplicate when a reply is lost.
