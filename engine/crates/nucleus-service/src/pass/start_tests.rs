@@ -183,9 +183,16 @@ impl Registered {
         let checkout = worktrees
             .checkout(&self.checkout, REPOSITORY, &row.task.identity().id)
             .expect("checkout");
-        self.service
-            .allocate_checkout(&row.task, &checkout, None)
-            .await
+        Ok(
+            match self
+                .service
+                .allocate_checkout(&row.task, &checkout, None)
+                .await?
+            {
+                std::ops::ControlFlow::Continue(workspace) => Some(workspace),
+                std::ops::ControlFlow::Break(_) => None,
+            },
+        )
     }
 
     fn registered_state(&self) -> [String; 4] {

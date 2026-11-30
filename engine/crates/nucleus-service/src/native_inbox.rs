@@ -13,7 +13,7 @@ use std::{
 };
 
 use nucleus_core::{
-    Action, Authority, WaitReason,
+    Action, Authority, Command, WaitReason,
     acp::{InboxAnswer, InboxChoice, InboxForm, InboxSnapshot, inbox_field},
 };
 use nucleus_hosts::{HostError, INBOX_THREAD, InboxStep, InboxTarget, T3_RETRY_DELAY};
@@ -339,39 +339,26 @@ impl Service {
         let Some(head) = row.task.operator_question() else {
             return Ok(waiting);
         };
-        let target = task_target(row);
-        let decision = {
-            let mut state = self.state.lock().await;
-            let route = self.resolve_project(&state, row.task.identity())?;
-            let project = route.project_id;
-            if let Some(decision) = state.store.task_decision(&project, &target)? {
-                decision
-            } else {
-                let decision = state.store.ensure_task_decision(
-                    &project,
-                    target,
-                    DecisionInput {
-                        question: format!(
-                            "Accept the external merge for {} at {head}?",
-                            super::inbox::reference(row)
-                        ),
-                        options: vec![
-                            DecisionOption {
-                                id: ACCEPT.into(),
-                                label: "Accept merge".into(),
-                            },
-                            DecisionOption {
-                                id: DECLINE.into(),
-                                label: "Decline".into(),
-                            },
-                        ],
-                    },
-                    engine_stamp(),
-                )?;
-                self.decision_changed();
-                decision
-            }
-        };
+        let target = task_target(row, DecisionKind::Question);
+        let decision =
+            self.ensure_task_decision(&mut *self.state.lock().await, row, target, || {
+                DecisionInput {
+                    question: format!(
+                        "Accept the external merge for {} at {head}?",
+                        super::inbox::reference(row)
+                    ),
+                    options: vec![
+                        DecisionOption {
+                            id: ACCEPT.into(),
+                            label: "Accept merge".into(),
+                        },
+                        DecisionOption {
+                            id: DECLINE.into(),
+                            label: "Decline".into(),
+                        },
+                    ],
+                }
+            })?;
         let Some(answer) = decision.answer else {
             return Ok(waiting);
         };
@@ -388,18 +375,76 @@ impl Service {
         .await
     }
 
-    pub(super) fn retire_native_decision(&self, state: &mut State, row: &TaskRow) {
-        if self.native_inbox.is_none() || row.task.operator_question().is_none() {
-            return;
+    pub(super) async fn author_models_decision(
+        &self,
+        row: &TaskRow,
+    ) -> Result<Action, ServiceError> {
+        let _fence = self.effect(row).await?;
+        let mut state = self.state.lock().await;
+        let target = task_target(row, DecisionKind::AuthorModels);
+        let decision = self.ensure_task_decision(&mut state, row, target, || {
+            let reference = row.reference();
+            let id = &row.task.identity().id;
+            DecisionInput {
+                question: format!(
+                    "{reference} needs the pull request author's models. Run nucleus declare-author-models {id} FILE once GitHub confirms the pull request is open at its recorded head. If the head changed, cancel this review and submit the current head."
+                ),
+                options: vec![
+                    DecisionOption { id: "wait".into(), label: "Keep waiting for a declaration".into() },
+                    DecisionOption { id: "cancel".into(), label: "Cancel the review".into() },
+                ],
+            }
+        })?;
+        if let Some(answer) = decision
+            .answer
+            .filter(|answer| answer.input.option_id == "cancel")
+        {
+            let authority = Authority::Operator {
+                actor: answer.author,
+            };
+            let observation = state.command_observation(row);
+            let mut updated = row.task.clone();
+            updated.command(Command::Cancel, &authority, &observation)?;
+            self.commit(&mut state, row, &updated, &crate::event("cancelled"), None)?;
+            return Ok(Action::Advance(updated.phase()));
         }
+        Ok(Action::Wait(WaitReason::AuthorModels))
+    }
+
+    fn ensure_task_decision(
+        &self,
+        state: &mut State,
+        row: &TaskRow,
+        target: DecisionTarget,
+        input: impl FnOnce() -> DecisionInput,
+    ) -> Result<Decision, ServiceError> {
+        let project = self.resolve_project(state, row.task.identity())?.project_id;
+        if let Some(decision) = state.store.task_decision(&project, &target)? {
+            return Ok(decision);
+        }
+        let decision =
+            state
+                .store
+                .ensure_task_decision(&project, target, input(), engine_stamp())?;
+        self.decision_changed();
+        Ok(decision)
+    }
+
+    pub(super) fn retire_native_decision(&self, state: &mut State, row: &TaskRow) {
+        let target = if row.task.can_declare_author_models() {
+            task_target(row, DecisionKind::AuthorModels)
+        } else if self.native_inbox.is_some() && row.task.operator_question().is_some() {
+            task_target(row, DecisionKind::Question)
+        } else {
+            return;
+        };
         let Ok(route) = self.resolve_project(state, row.task.identity()) else {
             return;
         };
         let project = route.project_id;
-        if let Err(error) =
-            state
-                .store
-                .withdraw_task_decision(&project, &task_target(row), engine_stamp())
+        if let Err(error) = state
+            .store
+            .withdraw_task_decision(&project, &target, engine_stamp())
         {
             // The old row version is already fenced by the shared pending and answer paths.
             service_log!("{}: {error}", row.task.identity().id);
@@ -438,11 +483,11 @@ fn engine_stamp() -> WriteAt<'static> {
     }
 }
 
-fn task_target(row: &TaskRow) -> DecisionTarget {
+pub(super) fn task_target(row: &TaskRow, kind: DecisionKind) -> DecisionTarget {
     DecisionTarget {
         task_id: row.task.identity().id.clone(),
         task_version: row.version,
-        kind: DecisionKind::Question,
+        kind,
     }
 }
 

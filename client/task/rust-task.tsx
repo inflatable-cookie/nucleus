@@ -111,6 +111,15 @@ function attentionFor(
       answerOpen: false,
     };
   }
+  if (detail.wait === "author_models") {
+    return {
+      eyebrow: "Author models needed",
+      tone: "warning",
+      text: detail.waitDetail ?? "The pull request author's models must be verified.",
+      detail: null,
+      answerOpen: false,
+    };
+  }
   if (detail.phase === "report_ready" && detail.report?.delivery) {
     return { eyebrow: "Report ready", tone: "warning", text: detail.report.delivery.summary, detail: null, answerOpen: false };
   }
@@ -144,6 +153,8 @@ const WAIT_WORDS: Record<string, string> = {
   input: "Waiting for input",
   stopping: "Stopping the run",
   capacity: "Waiting for a free slot",
+  project_archived: "This project is archived",
+  workspace_capacity: "Waiting for room for another managed checkout",
   prerequisite: "Waiting for prerequisites",
   assignment_too_large: "The assignment exceeds the T3 message limit",
 };
@@ -153,7 +164,7 @@ function waitWords(wait: string | null): string | null {
 }
 
 /** Waits the attention panel already explains. */
-const PANEL_WAITS = new Set(["hold", "question", "operator_declined"]);
+const PANEL_WAITS = new Set(["hold", "question", "operator_declined", "author_models"]);
 
 export function RustTaskDialog({
   id,

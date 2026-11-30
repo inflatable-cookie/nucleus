@@ -82,7 +82,8 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   For review entry, use `--review PR_URL HEAD` with the exact full head. The
   operator supplies `--author-declaration FILE` to enable dispatch. The JSON
   object contains `models`, `githubAuthor`, `authoringSystem`, `attestedBy` and
-  `provenance`. Choose the repository explicitly when required.
+  `provenance`. For an existing unlaunched review entry, the operator can use
+  `nucleus declare-author-models REF FILE`. Choose the repository explicitly when required.
   For audits and assessments, add `reportOnly: true` under `queue` alongside
   `complexity`. A lane is optional. Without a lane the worker sends its
   findings as text, the task finishes as Done, and the findings reach the

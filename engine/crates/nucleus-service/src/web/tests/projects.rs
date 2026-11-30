@@ -289,11 +289,15 @@ async fn registry() -> Registry {
     registry_with_options(BETA_REPO, false).await
 }
 
+async fn registry_with_options(beta_repo: &str, imported: bool) -> Registry {
+    registry_with_forge(beta_repo, imported, GitHub::new("fixture").unwrap()).await
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "one fixture trace covers a complete lifecycle"
 )]
-async fn registry_with_options(beta_repo: &str, imported: bool) -> Registry {
+async fn registry_with_forge(beta_repo: &str, imported: bool, forge: GitHub) -> Registry {
     let (home, legacy) = fixture(GitHub::new("fixture").expect("client"));
     let alpha_path = legacy.fixture().checkout.clone();
     let beta_path = alpha_path.with_file_name("second");
@@ -381,7 +385,7 @@ async fn registry_with_options(beta_repo: &str, imported: bool) -> Registry {
     })
     .await;
     host.fixture_project_shell(&snapshot, "fixture-acp");
-    let service = registry_service(&settings, host);
+    let service = open_registry_service(&settings, host, forge);
     let api = registry_api(&service);
     Registry {
         home,
@@ -397,12 +401,20 @@ async fn registry_with_options(beta_repo: &str, imported: bool) -> Registry {
 }
 
 fn registry_service(settings: &nucleus_store::SettingsFile, host: T3) -> Arc<Service> {
+    open_registry_service(settings, host, GitHub::new("fixture").unwrap())
+}
+
+fn open_registry_service(
+    settings: &nucleus_store::SettingsFile,
+    host: T3,
+    forge: GitHub,
+) -> Arc<Service> {
     Arc::new(
         Service::open_projects(
             settings.lock_profile().expect("lock fixture profile"),
             "fixture-acp".into(),
             host,
-            GitHub::new("fixture").expect("client"),
+            forge,
             LOCAL_HOST.parse().expect("loopback"),
             std::env::current_exe().expect("test binary"),
         )
@@ -733,23 +745,26 @@ async fn assert_project_slots(registry: &Registry, beta: &Task) {
         .identity()
         .clone();
     waiting.id = "other-first".into();
+    let waiting = Task::new(waiting, "Waiting".into(), None);
     assert!(
-        !registry
+        registry
             .service
-            .launch_capacity(&waiting, false)
+            .launch_wait(&waiting, false)
             .await
             .expect("Alpha full")
+            .is_some()
     );
     assert!(
         registry
             .service
-            .launch_capacity(beta.identity(), false)
+            .launch_wait(beta, false)
             .await
             .expect("Beta has capacity")
+            .is_none()
     );
     let project = registry
         .service
-        .project_for(&waiting)
+        .project_for(waiting.identity())
         .await
         .expect("Alpha route")
         .project_id;
@@ -778,17 +793,19 @@ async fn assert_project_slots(registry: &Registry, beta: &Task) {
         assert_eq!(
             registry
                 .service
-                .launch_capacity(&waiting, false)
+                .launch_wait(&waiting, false)
                 .await
-                .expect("Alpha capacity"),
+                .expect("Alpha capacity")
+                .is_none(),
             alpha_allowed
         );
         assert_eq!(
             registry
                 .service
-                .launch_capacity(beta.identity(), false)
+                .launch_wait(beta, false)
                 .await
-                .expect("Beta capacity"),
+                .expect("Beta capacity")
+                .is_none(),
             beta_allowed
         );
     }

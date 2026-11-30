@@ -166,10 +166,14 @@ pub(super) fn task_state_label(
         }
         .into();
     }
-    if wait == Some(WaitReason::Capacity)
-        && let Some(WaitDetail::SlotCap(label)) = detail
-    {
-        return label.clone();
+    match (wait, detail) {
+        (Some(WaitReason::Capacity), Some(WaitDetail::SlotCap(label))) => return label.clone(),
+        (Some(wait), Some(WaitDetail::Profile { label, .. }))
+            if wait.is_profile_wait() || wait == WaitReason::AuthorModels =>
+        {
+            return label.clone();
+        }
+        _ => {}
     }
     if task.phase() != Phase::Queued {
         match (wait, detail) {
@@ -186,27 +190,9 @@ pub(super) fn task_state_label(
                 };
                 return format!("Waiting for #{first}{extra}");
             }
-            (Some(WaitReason::Capacity), Some(WaitDetail::Blocked(cause))) => {
-                if let Some(group) =
-                    cause
-                        .strip_prefix("Paused: subscription group ")
-                        .and_then(|s| {
-                            s.split_once(" resets at ")
-                                .map(|(group, _)| group)
-                                .or_else(|| s.strip_suffix(". Resume it in Profiles."))
-                        })
-                {
-                    return format!("Paused · {group}");
-                }
-            }
-            (Some(WaitReason::Capacity), _) => return "Waiting for a slot".into(),
             (Some(WaitReason::Starting | WaitReason::HostUnknown), _) => return "Starting".into(),
             _ => {}
         }
-    }
-    // A capacity wait that carries a cause is a paused subscription group (ruling 51).
-    if wait == Some(WaitReason::Capacity) && matches!(detail, Some(WaitDetail::Blocked(_))) {
-        return phase_with_delay(task, Some("paused"));
     }
     if task.phase() == Phase::Reviewing
         && wait == Some(WaitReason::ForgeUnknown)
@@ -299,7 +285,14 @@ fn wait_label(task: &Task, wait: Option<WaitReason>) -> Option<&'static str> {
         Some(WaitReason::Starting) if live_role(task) => "starting",
         Some(WaitReason::Starting | WaitReason::HostUnknown) => "T3",
         Some(WaitReason::Question) => "planner",
-        Some(WaitReason::Capacity) => "capacity",
+        Some(WaitReason::AuthorModels) => "author models needed",
+        Some(WaitReason::RequiredProfileUnavailable | WaitReason::NoEligibleProfile) => {
+            "profile unavailable"
+        }
+        Some(WaitReason::ProfilePaused) => "profile paused",
+        Some(WaitReason::DispatchPaused) => "dispatch paused",
+        Some(WaitReason::ProjectArchived) => "project archived",
+        Some(WaitReason::WorkspaceCapacity) => "waiting for workspace room",
         Some(WaitReason::Prerequisite) => "prerequisite",
         Some(WaitReason::HostObservationBlocked) => "unverified",
         Some(WaitReason::ParentBindingBlocked) => "T3 binding",
@@ -317,7 +310,10 @@ fn wait_label(task: &Task, wait: Option<WaitReason>) -> Option<&'static str> {
         Some(WaitReason::Stopping) => "stopping",
         Some(WaitReason::EngineBlocked) => "blocked",
         Some(WaitReason::OperatorDeclined) => "declined",
-        Some(WaitReason::Running | WaitReason::Hold | WaitReason::MergeHold) | None => return None,
+        Some(
+            WaitReason::Running | WaitReason::Hold | WaitReason::MergeHold | WaitReason::Capacity,
+        )
+        | None => return None,
     })
 }
 
@@ -511,9 +507,17 @@ impl Service {
         }
         let id = &task.identity().id;
         // Slot counts belong on the board; changing counts must not rename T3 rows.
-        let detail = state
-            .wait_detail(id)
-            .filter(|detail| !matches!(detail, WaitDetail::SlotCap(_)));
+        let short_slot;
+        let detail = match state.wait_detail(id) {
+            Some(WaitDetail::SlotCap(label)) => {
+                let short = label
+                    .split_once(" (")
+                    .map_or(label.as_str(), |(name, _)| name);
+                short_slot = WaitDetail::SlotCap(short.into());
+                Some(&short_slot)
+            }
+            other => other,
+        };
         let (activity, _, handover) = self.role_window(thread, task);
         let wait = state.effective_wait(task)?.filter(|reason| {
             *reason != WaitReason::Starting || activity != nucleus_hosts::RowChildren::Active
@@ -955,7 +959,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_weight_slot_wait_keeps_the_capacity_title() {
+    async fn a_weight_slot_wait_names_the_pool_in_the_title() {
         let (_home, service) = registry_fixture(GitHub::new("fixture").expect("client"));
         let task = task();
         let id = task.identity().id.clone();
@@ -983,7 +987,7 @@ mod tests {
         let (title, _) = service
             .row_label(&state, &task, "thread", TitleTiming::Stable)
             .expect("title label");
-        assert_eq!(title, "Queued · capacity");
+        assert_eq!(title, "Waiting for a heavy slot");
     }
 
     #[test]
@@ -992,18 +996,16 @@ mod tests {
         let (mut task, _, observation) =
             crate::tests::reservation("waiting", Entry::Brief, &service.fixture().start);
         let label = |task: &Task, wait, detail| task_state_label(task, Some(wait), detail);
-        assert_eq!(
-            label(&task, WaitReason::Capacity, None),
-            "Waiting for a slot"
-        );
+        assert_eq!(label(&task, WaitReason::Capacity, None), "Working");
         assert_eq!(label(&task, WaitReason::Starting, None), "Starting");
         assert_eq!(label(&task, WaitReason::HostUnknown, None), "Starting");
-        let paused = WaitDetail::Blocked(
-            "Paused: subscription group opencode-go. Resume it in Profiles.".into(),
-        );
+        let paused = WaitDetail::Profile {
+            label: "Profile paused · opencode-go".into(),
+            detail: "Paused: subscription group opencode-go. Resume it in Profiles.".into(),
+        };
         assert_eq!(
-            label(&task, WaitReason::Capacity, Some(&paused)),
-            "Paused · opencode-go"
+            label(&task, WaitReason::ProfilePaused, Some(&paused)),
+            "Profile paused · opencode-go"
         );
         let prereqs = WaitDetail::Prerequisites(vec!["fixture#1184".into(), "fixture#1185".into()]);
         assert_eq!(
@@ -1046,9 +1048,13 @@ mod tests {
             task_title(
                 &task,
                 Some(1),
-                &task_state_label(&task, Some(WaitReason::Capacity), None)
+                &task_state_label(
+                    &task,
+                    Some(WaitReason::Capacity),
+                    Some(&WaitDetail::SlotCap("Waiting for a total slot".into()))
+                )
             ),
-            "Queued · capacity: #1 Add a greeting"
+            "Waiting for a total slot: #1 Add a greeting"
         );
         assert_eq!(
             task_title(
@@ -1196,7 +1202,13 @@ mod tests {
         service
             .commit(&mut state, &row, &task, &event("queue_admitted"), None)
             .unwrap();
-        state.set_wait(&id, Some(WaitReason::Capacity));
+        state
+            .observe_wait_detail(
+                &task,
+                Some(WaitReason::Capacity),
+                Some(WaitDetail::SlotCap("Waiting for a total slot (1/1)".into())),
+            )
+            .unwrap();
         service.desire_title(&mut state, &task, row.number);
         assert!(
             state

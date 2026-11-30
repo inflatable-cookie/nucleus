@@ -430,7 +430,7 @@ async fn board_age_survives_an_amendment_and_restart_only_baselines_the_wait() {
         .record_board_entry("age", since)
         .unwrap();
     let capacity = read_paired_task(&api, list, &cookie).await[0].clone();
-    assert_eq!(capacity["stateLabel"], "Queued · capacity");
+    assert_eq!(capacity["stateLabel"], "Waiting for a total slot (1/1)");
     assert_eq!(capacity["stateSinceMs"], since);
 
     let amend = json!({"amend": "---\nqueue:\n  complexity: low\n---\n# Renamed title"});

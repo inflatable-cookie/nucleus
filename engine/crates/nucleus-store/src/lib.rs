@@ -575,7 +575,11 @@ impl Store {
     /// # Errors
     /// Returns an error if row custody cannot be read.
     pub fn occupied_slots(&self, except: &str) -> Result<Slots, StoreError> {
-        let mut query = self.connection.prepare_cached("SELECT json_extract(brief, '$.text') FROM tasks WHERE id <> ?1 AND run IS NOT NULL AND json_extract(run, '$.last_send_at_ms') IS NOT NULL")?;
+        let mut query = self.connection.prepare_cached(
+            "SELECT json_extract(brief, '$.text') FROM tasks
+             WHERE id <> ?1 AND phase NOT IN ('done', 'cancelled')
+             AND json_extract(run, '$.last_send_at_ms') IS NOT NULL",
+        )?;
         let mut rows = query.query([except])?;
         let mut occupied = Slots::default();
         while let Some(row) = rows.next()? {
@@ -595,7 +599,8 @@ impl Store {
         let repositories = serde_json::to_string(repositories)?;
         Ok(self.connection.query_row(
             "SELECT count(*) FROM tasks
-             WHERE id <> ?1 AND run IS NOT NULL AND json_extract(run, '$.last_send_at_ms') IS NOT NULL
+             WHERE id <> ?1 AND phase NOT IN ('done', 'cancelled')
+             AND json_extract(run, '$.last_send_at_ms') IS NOT NULL
              AND EXISTS (SELECT 1 FROM json_each(?2) AS route
                  WHERE tasks.repository = route.value COLLATE NOCASE)",
             params![except, repositories],

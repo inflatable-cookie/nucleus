@@ -178,6 +178,8 @@ enum Action {
     },
     /// Cancel the task and revoke its current run.
     Cancel { id: String },
+    /// Attest author models for an unlaunched review entry. Operator only.
+    DeclareAuthorModels { id: String, file: PathBuf },
     /// Replace the brief. Read the text from stdin.
     Amend { id: String },
     /// Hold the task for a reason.
@@ -820,6 +822,10 @@ async fn control(endpoint: SocketAddr, action: Action) -> Result<()> {
         A::Done { id, reason } => command_path(&id, Command::Done { reason })?,
         A::Answer { id, answer } => command_path(&id, Command::Answer(answer.into()))?,
         A::Cancel { id } => command_path(&id, Command::Cancel)?,
+        A::DeclareAuthorModels { id, file } => command_path(
+            &id,
+            json!({ "declareAuthorModels": planning::read_author_declaration(file)? }),
+        )?,
         A::Amend { id } => command_path(&id, Command::Amend(stdin_brief()?))?,
         A::Hold { id, reason } => command_path(&id, Command::Hold(reason))?,
         A::Recheck { id, version } => command_path(&id, json!({ "recheck": version }))?,

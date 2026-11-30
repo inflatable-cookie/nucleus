@@ -55,9 +55,9 @@ use std::{
 use diagnostics::StateMutex;
 use longhorn_redact::{RedactionRules, Redactor};
 use nucleus_core::{
-    Action, Authority, Command, CommandError, Forge, Identity, Observation, Observed,
-    OperatorDecline, Phase, QueuePriority, Report, Task, WaitReason, Workspace,
-    profiles::{SlotBlock, Slots, TaskWeight},
+    Action, Authority, Command, CommandError, Forge, Observation, Observed, OperatorDecline, Phase,
+    QueuePriority, Report, Task, WaitReason, Workspace,
+    profiles::{SlotBlock, Slots},
 };
 use nucleus_forge::{Branches, ForgeError, GitHub};
 use nucleus_hosts::{HostCalls, HostError, RunActivity, T3, T3_RETRY_DELAY, ThreadHint};
@@ -85,8 +85,6 @@ pub use web::{
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
-    #[error("Waiting for Dispatch to run before merging.")]
-    MergeDispatchStopped,
     #[error("{0}")]
     ArchiveEvidence(String),
     /// A checkout stays until its changes, publication, roles or Dispatch move.
@@ -215,6 +213,12 @@ pub enum ServiceError {
     AcpBinding,
     #[error(transparent)]
     Profile(#[from] nucleus_core::profiles::ProfileLaunchError),
+    #[error("{detail}")]
+    ProfileRefused {
+        reason: WaitReason,
+        label: String,
+        detail: String,
+    },
     #[error("project dispatch requires a configured Profiles domain")]
     ProfileConfiguration,
     #[error("set NUCLEUS_RUST_NATIVE_INBOX to 0 or 1")]
@@ -302,7 +306,11 @@ enum WaitDetail {
     ConfirmingDelivery(&'static str),
     Observation(&'static str),
     Blocked(String),
-    /// A capacity wait on a task weight cap; the text is its whole label.
+    Profile {
+        label: String,
+        detail: String,
+    },
+    /// The slot pool and counts shown on the board and in Next.
     SlotCap(String),
     Archive(String),
     Prerequisites(Vec<String>),
@@ -602,6 +610,23 @@ impl Service {
         };
         let result = volume::watched(id, advance).await;
         self.schedule_result(&row, &result, *priority).await?;
+        if let Err(error) = &result
+            && let Some((wait, WaitDetail::Profile { detail, .. })) = profiles::refusal(error)
+        {
+            if wait == WaitReason::AuthorModels
+                && row.task.identity().entry == nucleus_core::Entry::ReviewEntry
+            {
+                return Ok(Some(Ok(Action::Wait(wait))));
+            }
+            let text = format!("{} is waiting to launch. {detail}", row.reference());
+            let notice = self
+                .advance_planner_notice(&row, report_only::PlannerNotice::Profile, &text)
+                .await;
+            if matches!(notice, Ok(report_only::NoticeProgress::Pending) | Err(_)) {
+                self.recheck_effect(&row, WaitReason::Question).await;
+            }
+            return Ok(Some(Ok(Action::Wait(wait))));
+        }
         // The commit can wake the watcher while this task's send fence is still held.
         if matches!(result, Ok(Action::Launch { .. })) {
             self.title_wake.notify_one();
@@ -660,9 +685,9 @@ impl Service {
         if task.first_launch() && task.hold().is_none() && task.question().is_none() {
             let state = self.state.lock().await;
             if !state.forge_requested.contains(&task.identity().id)
-                && !self.initial_dispatch_allowed(&state, task.identity())?
+                && let Some((wait, _)) = self.launch_wait_in(&state, task, false)?
             {
-                return Ok(Action::Wait(WaitReason::Capacity));
+                return Ok(Action::Wait(wait));
             }
         }
         // This pass registers the task again if it still waits for a planner.
@@ -811,78 +836,51 @@ impl Service {
         self.state.lock().await.dispatch_mode()
     }
 
-    async fn launch_capacity(
+    async fn launch_wait(
         &self,
-        identity: &Identity,
+        task: &Task,
         recovery: bool,
-    ) -> Result<bool, ServiceError> {
-        self.launch_capacity_in(&*self.state.lock().await, identity, recovery)
+    ) -> Result<Option<WaitReason>, ServiceError> {
+        Ok(self
+            .launch_wait_in(&*self.state.lock().await, task, recovery)?
+            .map(|(reason, _)| reason))
     }
 
-    fn initial_dispatch_allowed(
+    fn launch_wait_in(
         &self,
         state: &State,
-        identity: &Identity,
-    ) -> Result<bool, ServiceError> {
-        Ok(state
-            .settings
-            .dispatch
-            .as_ref()
-            .is_none_or(|dispatch| dispatch.mode.allows_launch(true))
-            && self.launch_capacity_in(state, identity, false)?)
-    }
-
-    fn launch_capacity_in(
-        &self,
-        state: &State,
-        identity: &Identity,
+        task: &Task,
         recovery: bool,
-    ) -> Result<bool, ServiceError> {
-        if !self.project_capacity(state, identity, recovery)? {
-            return Ok(false);
-        }
-        // A task which has gone holds no weight of its own.
-        let weight = state
-            .store
-            .row(&identity.id)?
-            .map_or_else(TaskWeight::default, |row| row.task.weight());
-        Ok(slot_block(state, &identity.id, weight)?.is_none())
-    }
-
-    fn project_capacity(
-        &self,
-        state: &State,
-        identity: &Identity,
-        recovery: bool,
-    ) -> Result<bool, ServiceError> {
-        let route = self.resolve_project(state, identity)?;
-        let project_slots = match route.slots {
-            Some(slots) => slots,
-            None if recovery => u32::MAX,
-            None => return Ok(false),
+    ) -> Result<Option<(WaitReason, Option<WaitDetail>)>, ServiceError> {
+        let blocked = |pool, running, limit| {
+            let label = format!("Waiting for a {pool} slot ({running}/{limit})");
+            Ok(Some((
+                WaitReason::Capacity,
+                Some(WaitDetail::SlotCap(label)),
+            )))
         };
-        Ok(state
-            .store
-            .occupied_project_slots(&identity.id, &route.repositories)?
-            < project_slots)
-    }
-
-    /// The label of a task which only its weight cap keeps from launching.
-    fn slot_wait(&self, state: &State, task: &Task) -> Result<Option<String>, ServiceError> {
+        if !recovery && !state.dispatch_mode().allows_launch(task.first_launch()) {
+            return Ok(Some((WaitReason::DispatchPaused, None)));
+        }
         let identity = task.identity();
-        if !state.dispatch_mode().allows_launch(task.first_launch())
-            || !self.project_capacity(state, identity, false)?
-        {
-            return Ok(None);
+        let route = self.resolve_project(state, identity)?;
+        if let Some(limit) = route.slots {
+            let running = state
+                .store
+                .occupied_project_slots(&identity.id, &route.repositories)?;
+            if running >= limit {
+                return blocked("project", running, limit);
+            }
+        } else if !recovery {
+            return Ok(Some((WaitReason::ProjectArchived, None)));
         }
-        let Some(SlotBlock::Heavy { running, limit }) =
-            slot_block(state, &identity.id, task.weight())?
-        else {
-            return Ok(None);
-        };
-        Ok(Some(format!(
-            "Waiting for a heavy slot ({running}/{limit})"
-        )))
+        let limits = slot_limits(state);
+        let occupied = state.store.occupied_slots(&identity.id)?;
+        match limits.blocks(occupied, task.weight()) {
+            Some(SlotBlock::Total) => blocked("total", occupied.total, limits.total),
+            Some(SlotBlock::Heavy { running, limit }) => blocked("heavy", running, limit),
+            None => Ok(None),
+        }
     }
 
     async fn watch_housekeeping(&self) {
@@ -1171,6 +1169,13 @@ impl Service {
             }
             return Ok(());
         }
+        if wait == Some(WaitReason::Capacity) {
+            let recovery = current.task.run().is_some_and(nucleus_core::Run::revoked);
+            let (current_wait, current_detail) = self
+                .launch_wait_in(&state, &current.task, recovery)?
+                .unwrap_or((WaitReason::Starting, None));
+            (wait, detail) = (Some(current_wait), current_detail);
+        }
         if wait == Some(WaitReason::Capacity)
             && current.task.phase() == Phase::Working
             && current.task.first_launch()
@@ -1292,7 +1297,7 @@ impl Service {
                 .group_waits
                 .get(id)
                 .cloned()
-                .filter(|_| wait == Some(WaitReason::Capacity))
+                .filter(|_| wait.is_some_and(WaitReason::is_profile_wait))
             {
                 Some(profiles::GroupPause::Until { reset, .. }) => state.schedule.wake(
                     id,
@@ -1303,16 +1308,11 @@ impl Service {
                 None => state.schedule.wake(id, due, priority),
             }
         }
-        // A capacity wait on a paused subscription group names the group and its reset (ruling 51).
-        if wait == Some(WaitReason::Capacity) && detail.is_none() {
-            detail = state
-                .group_waits
-                .get(id)
-                .filter(|pause| pause.remaining(now_ms()))
-                .map(|pause| WaitDetail::Blocked(pause.cause()));
-        }
-        if wait == Some(WaitReason::Capacity) && detail.is_none() {
-            detail = self.slot_wait(&state, &row.task)?.map(WaitDetail::SlotCap);
+        if wait == Some(WaitReason::ProfilePaused) && detail.is_none() {
+            detail = state.group_waits.get(id).map(|pause| WaitDetail::Profile {
+                label: format!("Profile paused · {}", pause.group()),
+                detail: pause.cause(),
+            });
         }
         let prior_wait = state.wait_reason(id);
         let changed = state.observe_wait_detail(&row.task, wait, detail)?;
@@ -2130,10 +2130,6 @@ fn task_wait(
     let pre_wire = |cause| (Some(Wait::HostUnknown), Some(WaitDetail::BeforeSend(cause)));
     let observation = |wait, cause| (Some(wait), Some(WaitDetail::Observation(cause)));
     match result {
-        Err(ServiceError::MergeDispatchStopped) => observation(
-            Wait::Capacity,
-            "Waiting for Dispatch to run before merging.",
-        ),
         Err(
             error @ (ServiceError::ArchiveEvidence(_)
             | ServiceError::CheckoutRetained(_)
@@ -2203,8 +2199,15 @@ fn task_wait(
             (Some(Wait::ForgeUnknown), None)
         }
         Err(ServiceError::InboxUnavailable { .. }) => (Some(Wait::Question), None),
-        Err(ServiceError::Profile(_) | ServiceError::ProfileConfiguration) => {
-            (Some(Wait::Capacity), None)
+        Ok(Action::Wait(Wait::AuthorModels)) => observation(
+            Wait::AuthorModels,
+            "The operator can run nucleus declare-author-models REF FILE once GitHub confirms the pull request is open at its recorded head. If the head changed, cancel the review in the Inbox and submit the current head.",
+        ),
+        Ok(Action::Wait(Wait::DispatchPaused)) => {
+            observation(Wait::DispatchPaused, "Waiting for Dispatch to resume.")
+        }
+        Err(error) if let Some((reason, detail)) = profiles::refusal(error) => {
+            (Some(reason), Some(detail))
         }
         Ok(Action::Wait(reason)) => (Some(*reason), None),
         Ok(_) => (None, None),
@@ -2427,8 +2430,10 @@ impl State {
     }
 
     fn set_wait(&mut self, id: &str, reason: Option<WaitReason>) -> bool {
-        if reason != Some(WaitReason::Capacity) {
+        if !reason.is_some_and(WaitReason::is_profile_wait) {
             self.group_waits.remove(id);
+        }
+        if reason != Some(WaitReason::Capacity) {
             self.remove_capacity_waiter(id);
         }
         let entry = self.waits.entry(id.into()).or_insert_with(|| TaskWait {
@@ -2537,9 +2542,11 @@ impl State {
 }
 
 fn occupied_slot(task: &Task) -> bool {
-    task.run()
-        .and_then(nucleus_core::Run::last_send_at_ms)
-        .is_some()
+    !task.phase().is_terminal()
+        && task
+            .run()
+            .and_then(nucleus_core::Run::last_send_at_ms)
+            .is_some()
 }
 
 impl Service {
@@ -2593,9 +2600,6 @@ impl Service {
         let mut project_counts = BTreeMap::new();
         candidates
             .filter_map(|(&(weight, priority, admission, ref id), ready)| {
-                if state.group_waits.contains_key(id) {
-                    return None;
-                }
                 let task = state.store.row(id).ok().flatten()?.task;
                 if occupied_slot(&task)
                     || limits.blocks(occupied, task.weight()).is_some()
@@ -2666,15 +2670,6 @@ impl Service {
             tracked.due = threads.iter().any(|due| due == thread);
         }
     }
-}
-
-/// The global cap which keeps another run of this weight from starting.
-fn slot_block(
-    state: &State,
-    id: &str,
-    weight: TaskWeight,
-) -> Result<Option<SlotBlock>, ServiceError> {
-    Ok(slot_limits(state).blocks(state.store.occupied_slots(id)?, weight))
 }
 
 fn slot_limits(state: &State) -> Slots {

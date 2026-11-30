@@ -968,15 +968,22 @@ impl Service {
 
     fn wake_settings_capacity(&self, state: &mut crate::State) {
         let now = Instant::now();
-        for id in state
-            .capacity_waiters
-            .iter()
-            .map(|(_, _, _, id)| id)
-            .chain(state.group_waits.keys())
-            .chain(state.waits.iter().filter_map(|(id, wait)| {
-                (wait.reason == Some(nucleus_core::WaitReason::UsagePermission)).then_some(id)
-            }))
-        {
+        for id in state.capacity_waiters.iter().map(|(_, _, _, id)| id).chain(
+            state.waits.iter().filter_map(|(id, wait)| {
+                wait.reason
+                    .is_some_and(|reason| {
+                        reason.is_profile_wait()
+                            || matches!(
+                                reason,
+                                nucleus_core::WaitReason::UsagePermission
+                                    | nucleus_core::WaitReason::DispatchPaused
+                                    | nucleus_core::WaitReason::ProjectArchived
+                                    | nucleus_core::WaitReason::WorkspaceCapacity
+                            )
+                    })
+                    .then_some(id)
+            }),
+        ) {
             state
                 .schedule
                 .wake(id, now, crate::schedule::Priority::Wake);

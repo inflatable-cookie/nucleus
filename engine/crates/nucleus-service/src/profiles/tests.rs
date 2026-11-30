@@ -1,11 +1,16 @@
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Instant,
 };
 
 use axum::{
     Json, Router,
+    http::StatusCode,
+    response::IntoResponse,
     routing::{get, post},
 };
 use nucleus_core::{
@@ -110,11 +115,12 @@ async fn worker_launches_exclude_disabled_and_unavailable_profiles() {
             }
             (
                 Some((requested, true)),
-                Err(ServiceError::Profile(ProfileLaunchError::RequiredProfileUnavailable {
-                    id,
+                Err(ServiceError::ProfileRefused {
+                    reason: WaitReason::RequiredProfileUnavailable,
+                    detail,
                     ..
-                })),
-            ) => assert_eq!(requested, id),
+                }),
+            ) => assert!(detail.contains(requested), "{detail}"),
             _ => panic!("unexpected eligibility result for {request:?}"),
         }
     }
@@ -241,6 +247,138 @@ async fn review_entry_routes_attested_authors_through_review_and_first_revision(
     Box::pin(assert_review_entry_launches_on("release/x")).await;
 }
 
+#[tokio::test]
+async fn a_moved_review_head_keeps_the_author_models_decision() {
+    assert_author_models_decision_with_forge_problem(false).await;
+}
+
+#[tokio::test]
+async fn a_forge_error_keeps_the_author_models_decision() {
+    assert_author_models_decision_with_forge_problem(true).await;
+}
+
+async fn assert_author_models_decision_with_forge_problem(outage: bool) {
+    let (_home, mut service) = fixture(nucleus_forge::GitHub::new("fixture").unwrap());
+    let pr = PullRequest {
+        url: format!("https://github.com/{REPOSITORY}/pull/1"),
+        head: service.fixture().start,
+    };
+    let moved: nucleus_core::Head = "f".repeat(40).parse().unwrap();
+    let changed = Arc::new(AtomicBool::new(false));
+    let initial = forge_pull(&pr.head);
+    let revised = forge_pull(&moved);
+    let checks = forge_checks(&moved);
+    let (forge, server) = serve_forge(
+        Router::new()
+            .route(
+                &format!("/repos/{REPOSITORY}/pulls/1"),
+                get({
+                    let changed = Arc::clone(&changed);
+                    move || async move {
+                        if !changed.load(Ordering::Relaxed) {
+                            Json(initial).into_response()
+                        } else if outage {
+                            StatusCode::SERVICE_UNAVAILABLE.into_response()
+                        } else {
+                            Json(revised).into_response()
+                        }
+                    }
+                }),
+            )
+            .route("/graphql", post(move || async { Json(checks) })),
+    )
+    .await;
+    service.forge = forge;
+    let service = Arc::new(service);
+    let id = "unattested-review";
+    let row = admit_review_entry(&service, id, &pr, None).await.unwrap();
+    changed.store(true, Ordering::Relaxed);
+    for _ in 0..2 {
+        wake(&service, &[id]).await;
+        assert!(matches!(
+            pass(&service).await[0].result,
+            Ok(Action::Wait(WaitReason::AuthorModels))
+        ));
+    }
+    assert_eq!(service.task(id).await.unwrap(), row);
+    let decision = {
+        let state = service.state.lock().await;
+        if outage {
+            assert!(!service.forge_backoff().is_zero());
+        } else {
+            assert!(matches!(state.command_observation(&row).forge,
+                Observed::Known(Forge::Open { pr, .. }) if pr.head == moved));
+        }
+        let mut pending = crate::native_inbox::pending(&state).unwrap();
+        assert_eq!(pending.len(), 1);
+        pending.pop().unwrap()
+    };
+    assert_eq!(decision.task.as_ref().unwrap().task_id, id);
+    let operator = Authority::Operator {
+        actor: "operator".into(),
+    };
+    let next = read_next(&service, id, &operator).await;
+    assert_eq!(next["wait"], "author_models");
+    assert!(
+        next["waitDetail"]
+            .as_str()
+            .unwrap()
+            .contains("recorded head")
+    );
+    assert!(
+        service
+            .history(id, None, 20)
+            .await
+            .unwrap()
+            .iter()
+            .all(|record| { record.content.kind != "profile_notice_intent" })
+    );
+    if !outage {
+        let result = service
+            .declare_author_models(
+                id,
+                crate::tests::author_declaration(),
+                &operator,
+                None,
+                &crate::ControllerScope::default(),
+            )
+            .await;
+        assert!(matches!(result, Err(ServiceError::AuthorDeclaration(_))));
+    }
+    cancel_author_models_decision(&service, id, &decision, &operator).await;
+    server.abort();
+}
+
+async fn cancel_author_models_decision(
+    service: &Service,
+    id: &str,
+    decision: &nucleus_store::planning::Decision,
+    operator: &Authority,
+) {
+    service
+        .answer_decision(
+            &decision.project_id,
+            &decision.id,
+            nucleus_store::planning::DecisionAnswerInput {
+                option_id: "cancel".into(),
+                answer: None,
+                note: None,
+                based_on_option_id: None,
+            },
+            operator,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        pass(service).await[0].result,
+        Ok(Action::Advance(Phase::Cancelled))
+    ));
+    assert_eq!(
+        service.task(id).await.unwrap().task.phase(),
+        Phase::Cancelled
+    );
+}
+
 async fn assert_review_entry_launches_on(base: &str) {
     let (_home, mut service) = fixture(nucleus_forge::GitHub::new("fixture").unwrap());
     let pr = PullRequest {
@@ -274,6 +412,7 @@ async fn assert_review_entry_launches_on(base: &str) {
         {"name":"Different", "selection":{"id":"different", "provider":"codex", "model":"second", "capability":"mechanical"}}
     ]})).unwrap();
     service.state.lock().await.settings.profiles = Some(Arc::new(profiles.clone()));
+    let service = Arc::new(service);
     let id = "attested-review";
     let row = admit_attested_fixture(&service, id, &pr).await;
     assert_eq!(row.task.identity().base, base);
@@ -333,38 +472,87 @@ async fn assert_review_entry_launches_on(base: &str) {
     forge_server.abort();
 }
 
-async fn admit_attested_fixture(service: &Service, id: &str, pr: &PullRequest) -> TaskRow {
+async fn admit_attested_fixture(service: &Arc<Service>, id: &str, pr: &PullRequest) -> TaskRow {
     let declaration = crate::tests::author_declaration();
     let mismatch = nucleus_core::AuthorDeclaration {
         github_author: "unverified-author".into(),
         ..declaration.clone()
     };
     assert!(matches!(
-        admit_review_entry(service, "wrong-author", pr, Some(mismatch)).await,
+        admit_review_entry(service, "wrong-author", pr, Some(mismatch.clone())).await,
         Err(ServiceError::AuthorDeclaration(_))
     ));
-    let missing = admit_review_entry(service, "missing-author", pr, None)
-        .await
-        .unwrap();
-    assert!(matches!(
-        Box::pin(service.advance(&missing, &service.host.fixture_pass())).await,
-        Err(ServiceError::Profile(ProfileLaunchError::OpaqueAuthor))
-    ));
+    let missing = admit_review_entry(service, id, pr, None).await.unwrap();
+    for _ in 0..2 {
+        wake(service, &[id]).await;
+        assert!(matches!(
+            pass(service).await[0].result,
+            Ok(Action::Wait(WaitReason::AuthorModels))
+        ));
+    }
+    assert_eq!(service.task(id).await.unwrap(), missing);
+    let authority = Authority::Operator {
+        actor: "operator".into(),
+    };
+    let next = read_next(service, id, &authority).await;
+    assert_eq!(next["wait"], "author_models");
     assert!(
-        service
-            .task("missing-author")
-            .await
+        next["waitDetail"]
+            .as_str()
             .unwrap()
-            .task
-            .run()
-            .is_none()
+            .contains("declare-author-models")
     );
+    assert!(next["commands"].as_array().unwrap().iter().any(|command| {
+        command["name"] == "declare_author_models" && command["preflight"] == "ready"
+    }));
+    let list = read_task_api(service, "/v1/tasks", &authority).await;
+    assert_eq!(list[0]["stateLabel"], "Reviewing · author models needed");
+    let pending = {
+        let state = service.state.lock().await;
+        crate::native_inbox::pending(&state).unwrap()
+    };
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].task.as_ref().unwrap().task_id, id);
+    assert!(pending[0].input.question.contains("declare-author-models"));
 
-    let admitted = admit_review_entry(service, id, pr, Some(declaration))
-        .await
-        .unwrap();
+    assert!(matches!(
+        service
+            .declare_author_models(
+                id,
+                declaration.clone(),
+                &Authority::Planner {
+                    actor: "fixture".into()
+                },
+                None,
+                &crate::ControllerScope::default()
+            )
+            .await,
+        Err(ServiceError::AuthorDeclarationOperator)
+    ));
+    let path = format!("/v1/tasks/{id}/commands");
+    let declare = |declaration| {
+        task_api_response(
+            service,
+            &path,
+            &authority,
+            Some(json!({"declareAuthorModels":declaration})),
+        )
+    };
+    assert_eq!(
+        declare(mismatch).await.status(),
+        axum::http::StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        declare(declaration.clone()).await.status(),
+        axum::http::StatusCode::OK
+    );
+    {
+        let state = service.state.lock().await;
+        assert!(crate::native_inbox::pending(&state).unwrap().is_empty());
+    }
     let row = service.task(id).await.unwrap();
-    assert_eq!(row.task.review_author(), admitted.task.review_author());
+    assert_eq!(row.task.review_author(), Some(&declaration));
+    assert_eq!(row.task.pull_request(), Some(pr));
     assert!(row.task.threads().get(Role::Worker).is_none());
     row
 }
@@ -922,7 +1110,10 @@ async fn three_overlapping_tasks_share_provider_pauses_and_measure_t3_traffic() 
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].task, IDS[0]);
     assert!(
-        matches!(result[0].result, Ok(Action::Wait(WaitReason::Capacity))),
+        matches!(
+            result[0].result,
+            Ok(Action::Wait(WaitReason::NoEligibleProfile))
+        ),
         "{:?}",
         result[0].result
     );
@@ -1282,10 +1473,6 @@ async fn retained_role_endpoints(
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "follow both retained roles from the shared model to one notice"
-)]
 async fn retained_roles_launch_on_a_shared_model_and_leave_a_single_reservation_notice() {
     let profiles = configured_profiles();
     let [author, shared, reviewer, _] = profiles.profiles.as_slice() else {
@@ -1343,20 +1530,6 @@ async fn retained_roles_launch_on_a_shared_model_and_leave_a_single_reservation_
                 "---\nqueue: {complexity: very_high, profileRequests: {worker: {profileId: sol-alternate, reason: fixture, required: true}}}\n---\nFix the typo.".into()
             )).await.unwrap();
         }
-        let row = service.task(id).await.unwrap();
-        service
-            .schedule_result(
-                &row,
-                &Ok(Action::Wait(WaitReason::Capacity)),
-                Priority::Wake,
-            )
-            .await
-            .unwrap();
-        assert_eq!(
-            read_next(&service, id, &authority).await["wait"],
-            "capacity"
-        );
-
         wake(&service, &[id]).await;
         assert_eq!(
             pass(&service).await[0].result.as_ref().unwrap(),
@@ -1409,6 +1582,10 @@ async fn assert_shared_reservation(service: &Service, id: &str, instance: &str, 
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "compare stored role replacement against an explicit required profile wait"
+)]
 async fn paused_retained_roles_reselect_from_stored_rows_and_required_profiles_wait() {
     let profiles: Profiles = serde_json::from_value(json!({
         "profiles": [
@@ -1465,29 +1642,35 @@ async fn paused_retained_roles_reselect_from_stored_rows_and_required_profiles_w
         }
         let row = service.task(id).await.unwrap();
         assert_eq!(row.task.threads().get(role), Some(thread));
-        let actual = advance_with_parent(&service, &row).await.unwrap();
+        let actual = advance_with_parent(&service, &row).await;
         let next = service.task(id).await.unwrap();
         if required {
-            assert_eq!(actual, Action::Wait(WaitReason::Capacity));
+            assert!(matches!(
+                actual,
+                Err(ServiceError::ProfileRefused {
+                    reason: WaitReason::RequiredProfileUnavailable,
+                    ..
+                })
+            ));
             assert!(next.task.run().is_none());
             service
-                .schedule_result(&row, &Ok(actual), Priority::Wake)
+                .schedule_result(&row, &actual, Priority::Wake)
                 .await
                 .unwrap();
             let state = service.state.lock().await;
             let wait = &state.waits[id];
             assert_eq!(
                 crate::titles::task_state_label(&next.task, wait.reason, wait.detail.as_ref()),
-                "Paused · review"
+                "Profile paused · Reviewer"
             );
             assert!(matches!(
                 &wait.detail,
-                Some(crate::WaitDetail::Blocked(cause))
-                    if cause == &format!("Paused: subscription group review resets at {}.", snooze_deadline(RESET_MS))
+                Some(crate::WaitDetail::Profile { detail, .. })
+                    if detail.contains(&format!("subscription group review resets at {}.", snooze_deadline(RESET_MS)))
             ));
         } else {
             assert_eq!(
-                actual,
+                actual.unwrap(),
                 Action::Launch {
                     role,
                     via: Launch::Create
@@ -1618,6 +1801,20 @@ async fn read_next(service: &Arc<Service>, id: &str, authority: &Authority) -> V
 }
 
 async fn read_task_api(service: &Arc<Service>, path: &str, authority: &Authority) -> Value {
+    let response = task_api_response(service, path, authority, None).await;
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+async fn task_api_response(
+    service: &Arc<Service>,
+    path: &str,
+    authority: &Authority,
+    body: Option<Value>,
+) -> axum::response::Response {
     let key = [13; 32];
     let api = crate::web::router(
         Arc::clone(service),
@@ -1626,21 +1823,19 @@ async fn read_task_api(service: &Arc<Service>, path: &str, authority: &Authority
             authority: authority.clone(),
         }],
     );
-    let response = api
-        .oneshot(
-            axum::http::Request::get(path)
-                .header("host", "127.0.0.1:9")
-                .header("authorization", format!("Bearer {}", hex::encode(key)))
-                .body(axum::body::Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), axum::http::StatusCode::OK);
-    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .unwrap();
-    serde_json::from_slice(&bytes).unwrap()
+    let request = axum::http::Request::builder()
+        .uri(path)
+        .header("host", "127.0.0.1:9")
+        .header("authorization", format!("Bearer {}", hex::encode(key)));
+    let request = match body {
+        Some(body) => request
+            .method("POST")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string())),
+        None => request.body(axum::body::Body::empty()),
+    }
+    .unwrap();
+    api.oneshot(request).await.unwrap()
 }
 
 const REMINDER_TASK: &str = "reserved-reminder";
@@ -1759,12 +1954,12 @@ async fn paused_reserved_reminders_reselect_from_stored_rows_unless_required() {
         let first = pass(&service).await.pop().unwrap().result.unwrap();
         let after = service.task(REMINDER_TASK).await.unwrap();
         if required {
-            assert_eq!(first, Action::Wait(WaitReason::Capacity));
+            assert_eq!(first, Action::Wait(WaitReason::ProfilePaused));
             assert_eq!(after.task.run(), Some(run));
             assert!(matches!(
                 service.state.lock().await.wait_detail(REMINDER_TASK),
-                Some(crate::WaitDetail::Blocked(cause))
-                    if cause == &format!("Paused: subscription group opencode-go resets at {}.", snooze_deadline(RESET_MS))
+                Some(crate::WaitDetail::Profile { detail, .. })
+                    if detail == &format!("Paused: subscription group opencode-go resets at {}.", snooze_deadline(RESET_MS))
             ));
         } else {
             assert_eq!(first, Action::Advance(task.phase()));

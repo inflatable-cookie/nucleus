@@ -15,8 +15,8 @@ use axum::{
     routing::{get, post},
 };
 use nucleus_core::{
-    AuthorDeclaration, CallbackCredential, CheckState, Entry, Forge, Head, Host, LaunchInputs,
-    Observation, Observed, PullRequest, Role, Run, Workspace,
+    AuthorDeclaration, CallbackCredential, CheckState, Entry, Forge, Head, Host, Identity,
+    LaunchInputs, Observation, Observed, PullRequest, Role, Run, Workspace,
 };
 use nucleus_hosts::{
     Binding, ControlDispatch, ReplayAuthorization, RunDispatch, RunObservation, SendOutcome,
@@ -1020,8 +1020,32 @@ async fn a_generic_runless_check_cannot_replace_a_proven_refusal_with_a_fence() 
 }
 
 #[tokio::test]
-async fn a_settled_run_wakes_the_oldest_slot_waiter() {
+async fn a_cancelled_run_wakes_the_oldest_slot_waiter_before_native_cleanup() {
     let (_home, service) = fixture(GitHub::new("fixture").expect("client"));
+    let (mut holder, _, _) = reservation("holder", Entry::Brief, &service.fixture().start);
+    let instance = holder
+        .run()
+        .expect("reserved run")
+        .launch()
+        .instance
+        .clone();
+    holder.record_send(&instance, 1).expect("slot occupied");
+    service
+        .state
+        .lock()
+        .await
+        .store
+        .create_with_facts(
+            &holder,
+            &event("fixture"),
+            nucleus_store::TaskAdmissionFacts::default(),
+        )
+        .expect("seed holder");
+    service.state.lock().await.settings.dispatch = Some(nucleus_store::DispatchSettings {
+        total_slots: 1,
+        heavy_slots: 1,
+        ..Default::default()
+    });
     for id in ["z-first", "a-second"] {
         let (task, _, _) = reservation(id, Entry::Brief, &service.fixture().start);
         service
@@ -1045,25 +1069,6 @@ async fn a_settled_run_wakes_the_oldest_slot_waiter() {
             .await
             .expect("schedule capacity backstop");
     }
-    let (mut holder, _, _) = reservation("holder", Entry::Brief, &service.fixture().start);
-    let instance = holder
-        .run()
-        .expect("reserved run")
-        .launch()
-        .instance
-        .clone();
-    holder.record_send(&instance, 1).expect("slot occupied");
-    service
-        .state
-        .lock()
-        .await
-        .store
-        .create_with_facts(
-            &holder,
-            &event("fixture"),
-            nucleus_store::TaskAdmissionFacts::default(),
-        )
-        .expect("seed holder");
     let actor = Authority::Operator {
         actor: "fixture".into(),
     };
@@ -1071,26 +1076,11 @@ async fn a_settled_run_wakes_the_oldest_slot_waiter() {
         .command("holder", &actor, Command::Cancel)
         .await
         .expect("cancel");
-    {
-        let now = Instant::now();
-        let state = service.state.lock().await;
-        assert!(!state.schedule.effect_ready("z-first", now));
-        assert!(state.schedule.due("z-first").expect("backstop") > now + Duration::from_secs(55));
-    }
-    let mut settled = revoked.task.clone();
-    settled.reconcile(&Observation {
-        host: Observed::Known(Host::Current {
-            instance,
-            state: nucleus_core::RunState::Ended,
-        }),
-        forge: Observed::Unknown,
-        workspace: Observed::Unknown,
-    });
-    assert!(settled.run().is_none());
-    service
-        .save(&revoked, settled, &event("phase_reconciled"))
-        .await
-        .expect("release slot");
+    assert_eq!(revoked.task.phase(), Phase::Cancelled);
+    assert!(
+        revoked.task.run().is_some(),
+        "native cleanup still owns the run"
+    );
     let state = service.state.lock().await;
     let now = Instant::now();
     assert!(state.schedule.effect_ready("z-first", now));

@@ -472,7 +472,7 @@ impl Action {
     }
 }
 
-fn read_author_declaration(path: PathBuf) -> Result<AuthorDeclaration> {
+pub(super) fn read_author_declaration(path: PathBuf) -> Result<AuthorDeclaration> {
     let bytes = read_with_limit(std::fs::File::open(path)?, u64::try_from(MAX_TEXT_BYTES)?)?;
     Ok(serde_json::from_slice(&bytes)?)
 }

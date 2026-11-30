@@ -617,6 +617,9 @@ const fn current_tone(phase: Phase, wait: Option<WaitReason>) -> StepTone {
                 | WaitReason::OperatorDeclined
                 | WaitReason::Permission
                 | WaitReason::UsagePermission
+                | WaitReason::AuthorModels
+                | WaitReason::RequiredProfileUnavailable
+                | WaitReason::NoEligibleProfile
                 | WaitReason::Input,
             ),
         ) => StepTone::Warning,

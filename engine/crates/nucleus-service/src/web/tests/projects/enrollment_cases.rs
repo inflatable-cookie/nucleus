@@ -698,11 +698,12 @@ async fn imported_container_scopes_commands_and_slots_across_exact_native_routes
         .await
         .expect("occupied slot");
     assert!(
-        !registry
+        registry
             .service
-            .launch_capacity(beta.identity(), false)
+            .launch_wait(&beta, false)
             .await
             .expect("shared project limit")
+            .is_some()
     );
     assert_eq!(
         caller_request(

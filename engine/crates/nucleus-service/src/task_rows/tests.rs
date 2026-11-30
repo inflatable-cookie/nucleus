@@ -364,12 +364,16 @@ impl Fixture {
 
     async fn record_capacity_wait(&self, row: &TaskRow) {
         self.service
-            .schedule_result(
-                row,
-                &Ok(Action::Wait(WaitReason::Capacity)),
-                Priority::Effect,
-            )
+            .state
+            .lock()
             .await
+            .observe_wait_detail(
+                &row.task,
+                Some(WaitReason::Capacity),
+                Some(crate::WaitDetail::SlotCap(
+                    "Waiting for a total slot (1/1)".into(),
+                )),
+            )
             .unwrap();
     }
 

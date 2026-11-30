@@ -160,9 +160,27 @@ pub enum WaitReason {
     ChecksPending,
     Prerequisite,
     Capacity,
+    DispatchPaused,
+    ProjectArchived,
+    WorkspaceCapacity,
+    AuthorModels,
+    RequiredProfileUnavailable,
+    NoEligibleProfile,
+    ProfilePaused,
     AssignmentTooLarge,
     /// A step failed for a cause with no more specific wait. It retries with backoff.
     EngineBlocked,
+}
+
+impl WaitReason {
+    /// Whether a profile or subscription change can clear this wait.
+    #[must_use]
+    pub const fn is_profile_wait(self) -> bool {
+        matches!(
+            self,
+            Self::RequiredProfileUnavailable | Self::NoEligibleProfile | Self::ProfilePaused
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -80,7 +80,7 @@ fn assert_worker_detail(detail: &Value, list: &Value, thread: &str) {
     assert_eq!(lifecycle["steps"][1]["elapsedMs"], 831_000);
     assert!(lifecycle["steps"][1]["activeSinceMs"].is_null());
     assert_eq!(lifecycle["steps"][2]["roundLabel"], "Round 1");
-    assert_eq!(detail["stateLabel"], "Waiting for a slot");
+    assert_eq!(detail["stateLabel"], "Waiting for a project slot (5/5)");
     assert_eq!(lifecycle["steps"][2]["note"], detail["stateLabel"]);
     assert_eq!(lifecycle["admittedAtMs"], detail["createdAtMs"]);
     assert!(lifecycle["steps"][2]["activeSinceMs"].is_null());
@@ -1028,6 +1028,21 @@ async fn run_mounted_task_board(
 
 async fn observe_task_wait(service: &Service, wait: WaitReason) {
     let row = service.task("age").await.unwrap();
+    if wait == WaitReason::Capacity {
+        service
+            .state
+            .lock()
+            .await
+            .observe_wait_detail(
+                &row.task,
+                Some(wait),
+                Some(crate::WaitDetail::SlotCap(
+                    "Waiting for a total slot (1/1)".into(),
+                )),
+            )
+            .unwrap();
+        return;
+    }
     service
         .schedule_result(
             &row,

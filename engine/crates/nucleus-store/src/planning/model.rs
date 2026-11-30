@@ -232,6 +232,7 @@ pub enum DecisionKind {
     #[default]
     Question,
     UsagePermission,
+    AuthorModels,
 }
 
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {
@@ -243,6 +244,9 @@ impl DecisionTarget {
         match self.kind {
             DecisionKind::Question => format!("task-{}-{}", self.task_id, self.task_version),
             DecisionKind::UsagePermission => format!("usage-permission-{}", self.task_id),
+            DecisionKind::AuthorModels => {
+                format!("author-models-{}-{}", self.task_id, self.task_version)
+            }
         }
     }
 }
