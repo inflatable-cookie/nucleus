@@ -5,7 +5,6 @@ import ts from 'typescript';
 const extensions = ['.ts', '.tsx', '.mts', '.cts', '.mjs', '.cjs', '.js'];
 const declarationExtensions = ['.d.ts', '.d.mts', '.d.cts'];
 const sourceRoots = ['shared', 'core', 'service', 'hosts', 'server', 'host', 'client', 'bin'];
-const hostSdk = /^(?:@getpaseo\/|paseo-provenance-client(?:\/|$))/;
 
 // Legacy locations are classified by responsibility, so moving a file does not
 // silently exempt its imports. Exact offending edges live in the ratchet file.
@@ -48,7 +47,6 @@ export function importEdges(path, source) {
 
 export function edgeRule(from, target, specifier) {
   const a = area(from), b = area(target);
-  if (hostSdk.test(specifier)) return /^hosts\/paseo\//.test(from) ? null : 'host-sdk-location';
   if (!specifier.startsWith('.') && !specifier.startsWith('/')) return null; // platform/library dependency
   if (a === 'shared') return b === 'shared' ? null : 'shared-neutral';
   if (a === 'core') return b === 'core' || b === 'shared' ? null : 'core-neutral';

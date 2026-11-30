@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 // The host wraps contributed components with these providers from the SDK's host
 // entry. A static import keeps them in the same module cache the client bundle's
 // own SDK imports resolve to (one React context instance).
-import { PluginRpcProvider } from "@getpaseo/plugin/client/host";
+import { PluginRpcProvider } from "./support/board-shell";
 import { boardShellPlugin, mount, useNativeStubs } from "./support/render";
 import { acrossViews, openView, planningEntry } from "./support/inbox";
 /** The inbox lists one view at a time; card reads reach every view (support/inbox.ts). */

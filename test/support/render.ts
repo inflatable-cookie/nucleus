@@ -11,7 +11,7 @@ import type { Plugin } from "esbuild";
 import { bindBoardShell } from "../../client/shell";
 
 const stub = new URL("./native-stub.mjs", import.meta.url).href;
-/** react-native (Flow source) and the plugin's native entry resolve to host-string stubs. */
+/** Resolve react-native Flow source to host-string stubs. */
 export function useNativeStubs() {
   const { registerHooks } = nodeModule as unknown as {
     registerHooks(hooks: {
@@ -24,8 +24,7 @@ export function useNativeStubs() {
   };
   registerHooks({
     resolve: (specifier, context, next) =>
-      specifier === "react-native" ||
-      specifier === "@getpaseo/plugin/client/react-native"
+      specifier === "react-native"
         ? { url: stub, shortCircuit: true }
         : next(specifier, context),
   });
@@ -41,7 +40,7 @@ export const boardShellPlugin: Plugin = {
       const path = resolve(args.resolveDir, args.path);
       const shell = resolve(import.meta.dirname, "../../client/shell");
       if (path === shell || path === `${shell}/index`)
-        return { path: resolve(import.meta.dirname, "board-shell.ts") };
+        return { path: resolve(import.meta.dirname, "board-shell.ts"), external: true };
     });
   },
 };

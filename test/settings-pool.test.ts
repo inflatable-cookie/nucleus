@@ -4,7 +4,7 @@ import React from "react";
 import { createRequire } from "node:module";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { build } from "esbuild";
-import { PluginRpcProvider } from "@getpaseo/plugin/client/host";
+import { PluginRpcProvider } from "./support/board-shell";
 import { boardShellPlugin, mount, useNativeStubs } from "./support/render";
 import {
   capacitySchema,

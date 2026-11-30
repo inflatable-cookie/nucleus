@@ -17,13 +17,10 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { build } from "esbuild";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-// The host wraps contributed components with these providers from the SDK's host
-// entry. A static import keeps them in the same module cache the client bundle's
-// own SDK imports resolve to (one React context instance).
+// Source and bundled surfaces share these test provider contexts.
 import {
-  PluginClientStateProvider,
   PluginRpcProvider,
-} from "@getpaseo/plugin/client/host";
+} from "./support/board-shell";
 import {
   boardShellPlugin,
   mount,
@@ -424,15 +421,9 @@ async function bundleMainSurface() {
       "react",
       "react/jsx-runtime",
       "@tanstack/react-query",
-      "@getpaseo/plugin/client",
-      "@getpaseo/plugin/client/host",
     ],
     alias: {
       "react-native": join(root, "test/support/native-stub.mjs"),
-      "@getpaseo/plugin/client/react-native": join(
-        root,
-        "test/support/native-stub.mjs",
-      ),
     },
   });
   const compiled = { exports: {} as Record<string, unknown> };

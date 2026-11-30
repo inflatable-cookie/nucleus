@@ -1,4 +1,4 @@
-// Host stand-ins for react-native and the plugin's native components, so client
+// Host stand-ins for react-native components, so client
 // components mount under node in test/support/render.ts.
 export const View = 'View', Text = 'Text', Pressable = 'Pressable', ScrollView = 'ScrollView', TextInput = 'TextInput', Modal = 'Modal', Image = 'Image', Icon = 'Icon';
 // Mutable so a test can take the web branch (a real `<input>`) and restore it.
