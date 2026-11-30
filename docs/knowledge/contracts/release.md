@@ -10,20 +10,43 @@ files in the same release change. The folded changelog is that change’s releas
 record; it needs no additional fragment. This keeps parallel pull requests from
 contending on the shared changelog.
 
+## Engine release packages
+
+On Apple Silicon, `effigy engine:package -- /absolute/output-directory`
+requires Python 3 and a clean checkout with all tracked inputs visible to Git.
+Use `--source /absolute/clean-checkout` to build another revision. The build
+uses the Rust lockfile and the source revision's web dependencies and skill.
+The packager signs the binary with the available Apple Development identity
+and the identifier `com.inflatable-cookie.nucleus`. When multiple Apple
+Development identities are available, set `NUCLEUS_CODESIGN_IDENTITY` to the
+certificate fingerprint shown by `security find-identity -v -p codesigning`.
+Reuse the same certificate across releases so Keychain can recognize the engine.
+
+After signature verification, the packager writes
+`nucleus-v<version>-aarch64-apple-darwin.tar.gz` and its `.tar.gz.sha256`
+sidecar. The archive holds `nucleus`, `nucleus.sha256`, the browser bundle
+under `board-assets/`, `skills/nucleus/SKILL.md` and `release.json` at its
+root. The metadata records the CLI crate version, source commit and platform.
+
+Staging and installation share the same unpacker. It checks the archive and
+binary digests, complete contents and platform before publishing the release
+directory atomically. It refuses links, unexpected paths, an existing release
+and a destination that changes during staging. Install from an archive and
+sidecar obtained through a trusted channel.
+
 ## Local staging and activation
 
-Stage the binary, browser board and Nucleus skill from one clean revision
-using the [engine staging command](../../../engine/README.md#stage-an-engine-release).
+Use the [engine staging command](../../../engine/README.md#stage-an-engine-release)
+to build a temporary archive and install it into the configured builds root.
 Run [milestone QA](milestone-qa.md) against a published main commit. Keep
 artifacts and private validation evidence in the configured scratch location.
 
-Staging produces an inactive release. An authorized operator controls the service
-roll. Preserve the existing profile, storage placement, credentials and dispatch
-setting. For a schema change, pause dispatch and account for potentially sent
-commands before switching. Confirm the service owns the listener, the schema
-opens and the board pairs before restoring the prior dispatch state. Keep T3
-and its daemon running. After a UI change, check the installed board in the
-operator’s dark theme.
+Installation writes only to the builds root. An authorized operator activates
+the installed release with a service roll. For a schema change, pause dispatch
+and account for potentially sent commands before switching. Confirm the service
+owns the listener, the schema opens and the board pairs before restoring the
+prior dispatch state. Keep T3 and its daemon running. After a UI change, check
+the installed board in the operator’s dark theme.
 
 Releases move forward. Restoring an older database is an operator-directed
 recovery with dispatch held until the later native effects are reconciled.

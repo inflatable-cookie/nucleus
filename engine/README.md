@@ -11,18 +11,15 @@ From a clean checkout of the intended revision with the web dependencies
 installed, run `effigy engine:stage -- /absolute/builds-root`. Pass the active
 builds root shown in Storage. This is the Barge builds class when placement is
 enabled and no explicit override is set. The builds root must already exist.
-The selector creates its `releases` child if needed. It builds `nucleus` with
-`oxide build --profile release` and publishes the executable, `board-assets/`
-and `skills/nucleus/SKILL.md` together under `<builds-root>/releases/<git-sha>/`.
-Staging requires Git to see all tracked inputs. Index entries marked
-assume-unchanged or skip-worktree prevent publication. It also refuses an
-existing release or a destination that changes during staging.
+Export `NUCLEUS_SCRATCH_ROOT` to the existing scratch directory for the build
+and its temporary archive.
 
-On macOS, staging uses the installed `Nucleus Local Signing` identity by default.
-Set `NUCLEUS_CODESIGN_IDENTITY` to use another installed identity by name.
-Staging signs the copied executable with the fixed identifier
-`com.inflatable-cookie.nucleus` and verifies it before publishing. Reuse the
-same certificate across releases so Keychain can recognize the engine.
+To install a package you already have, keep its `.sha256` sidecar next to it
+and run `effigy engine:install -- /absolute/archive.tar.gz /absolute/builds-root`.
+With Node.js and Python 3 available, you can also run
+`node scripts/install-engine-release.mjs /absolute/archive.tar.gz /absolute/builds-root`
+directly. Both commands use the [same release format and checks](../docs/knowledge/contracts/release.md#engine-release-packages)
+and prepare an inactive release under `<builds-root>/releases/<git-sha>/`.
 
 At activation, point the CLI runtime link and the service and ACP launchers
 at the staged `nucleus`. The new release then

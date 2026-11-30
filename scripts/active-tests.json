@@ -22,6 +22,7 @@
   "test/decision-read.test.ts",
   "test/device-pairing-ui.test.ts",
   "test/dropdown-select.test.ts",
+  "test/engine-release-install.test.ts",
   "test/focus-modality.test.ts",
   "test/hold-prompt-ui.test.ts",
   "test/inbox-board.test.ts",
