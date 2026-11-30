@@ -424,7 +424,7 @@ impl Prompt<'_> {
         match self.role {
             Role::Worker => {
                 if self.pr.is_some() {
-                    text.push_str("For added proof or a PR description correction at the same head, report work as usual and say in the summary that the head is unchanged and what you added or corrected.\n");
+                    text.push_str("After a review requests changes, report a pushed head different from the reviewed head. On other resumes that only add proof or correct the PR description, report the unchanged head and describe the update in the summary.\n");
                 }
                 let example = serde_json::json!({"work": {
                     "url": self.pr.map_or("https://github.com/OWNER/REPO/pull/NUMBER", |pr| &pr.url),

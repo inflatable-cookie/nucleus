@@ -56,7 +56,7 @@ use diagnostics::StateMutex;
 use longhorn_redact::{RedactionRules, Redactor};
 use nucleus_core::{
     Action, Authority, Command, CommandError, Forge, Observation, Observed, OperatorDecline, Phase,
-    QueuePriority, Report, Task, WaitReason, Workspace,
+    QueuePriority, Report, Role, Task, WaitReason, Workspace,
     profiles::{SlotBlock, Slots},
 };
 use nucleus_forge::{Branches, ForgeError, GitHub};
@@ -1707,13 +1707,14 @@ impl Service {
     /// Accept an idempotent report only for the current unrevoked run.
     ///
     /// # Errors
-    /// Returns an error for a stale credential, a conflicting report or a failed write.
+    /// Returns an error for a stale credential, an invalid or conflicting report,
+    /// or a failed write.
     pub async fn report(
         &self,
         id: &str,
         instance: &str,
         credential: &[u8; 32],
-        report: Report,
+        mut report: Report,
     ) -> Result<(), ServiceError> {
         let _fence = self.report_fence(id).await;
         self.storage.database().verify()?;
@@ -1751,18 +1752,39 @@ impl Service {
                 ));
             }
         }
-        task.record_report(instance, credential, report)?;
-        if let Some(Report::Work(pr)) = task.run().and_then(nucleus_core::Run::report) {
+        if let Report::Work(work) = &mut report
+            && current.launch().role == Role::Worker
+            && task.report_task().is_none()
+        {
             let identity = task.identity();
             let branches = Branches::new(
                 &identity.repository,
                 &identity.base,
                 &format!("ns-{}", identity.id),
             )?;
-            branches
-                .target(&pr.pull_request.url)
-                .map_err(|_| ServiceError::Input)?;
+            let recorded = task.pull_request();
+            let url = work.pull_request.url.as_str();
+            let reported_url = if recorded.is_some() {
+                url.split_once(['?', '#']).map_or(url, |(url, _)| url)
+            } else {
+                url
+            };
+            let target = branches.target(reported_url).map_err(|_| {
+                ServiceError::ReportInput(
+                    "work report requires a GitHub pull request URL in the task repository".into(),
+                )
+            })?;
+            if let Some(pr) = recorded {
+                if branches.target(&pr.url)? != target {
+                    return Err(ServiceError::ReportInput(format!(
+                        "work report must name the task's existing pull request ({})",
+                        pr.url
+                    )));
+                }
+                work.pull_request.url.clone_from(&pr.url);
+            }
         }
+        task.record_report(instance, credential, report)?;
         if task != prior.task {
             let mut audit = event("reported");
             if let Some(Report::Work(work)) = task.run().and_then(nucleus_core::Run::report)
