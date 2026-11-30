@@ -1,0 +1,46 @@
+{
+  "bearer": [194, 164, 48, 150, 137, 19, 114, 190, 154, 246, 17, 84, 150, 7, 44, 70, 51, 37, 55, 182, 151, 91, 20, 162, 170, 238, 15, 254, 52, 85, 191, 60],
+  "task": {
+    "attempts": 0,
+    "brief": {
+      "digest": [236, 118, 254, 75, 107, 237, 200, 3, 134, 98, 214, 32, 116, 42, 149, 134, 56, 132, 55, 229, 44, 206, 132, 82, 190, 190, 56, 222, 226, 33, 6, 207],
+      "text": "Add the greeting",
+      "version": 1
+    },
+    "hold": null,
+    "identity": {
+      "base": "main",
+      "entry": "brief",
+      "id": "task-1",
+      "origin_thread": null,
+      "reference": "fixture#1",
+      "repository": "example/fixture"
+    },
+    "phase": "working",
+    "pr": null,
+    "question": null,
+    "run": {
+      "last_send_at_ms": null,
+      "launch": {
+        "credential": [108, 96, 251, 74, 128, 9, 245, 170, 150, 115, 166, 247, 243, 224, 182, 247, 204, 80, 144, 28, 201, 148, 233, 174, 225, 93, 50, 209, 201, 125, 169, 249],
+        "input": "fixture-launch",
+        "instance": "task-task-1-run-1",
+        "label": "task-task-1-working-none-0",
+        "review_head": null,
+        "role": "worker",
+        "started_at": 1,
+        "subscription_group": "fixture-group",
+        "thread": "fixture-worker"
+      },
+      "rejected_awaiting_archive": false,
+      "report": null,
+      "revoked": false
+    },
+    "threads": {
+      "launch_sequence": 1,
+      "reviewer": null,
+      "worker": null
+    },
+    "verdict": null
+  }
+}

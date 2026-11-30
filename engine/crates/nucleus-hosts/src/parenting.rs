@@ -258,12 +258,12 @@ impl ParentWrite {
 }
 
 fn successor_command(base: &str, previous: &str) -> String {
-    let fingerprint = format!("{:x}", Sha256::digest(previous));
+    let fingerprint = hex::encode(Sha256::digest(previous));
     format!("{base}~{}", &fingerprint[..16])
 }
 
 fn hold_marker(command: &str) -> String {
-    let fingerprint = format!("{:x}", Sha256::digest(command));
+    let fingerprint = hex::encode(Sha256::digest(command));
     format!(" [{}]", &fingerprint[..16])
 }
 

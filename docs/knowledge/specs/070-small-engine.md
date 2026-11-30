@@ -131,9 +131,11 @@ Later decisions carry their own attribution.
    accounts. Machine state contains Storage, Projects and Hosts. Dispatch owns
    all slot limits. The [engine settings table](../../../engine/README.md#settings)
    lists the file shapes. Startup refuses a version 1 file by name and leaves it
-   untouched. It migrates a version 2 Dispatch file once, verifies a backup of
-   the original beside the existing backups and publishes the new file
-   atomically. The current schema rejects unknown keys and identifies the file
+   untouched. It migrates a version 2 Dispatch file once. Longhorn writes
+   the safety archive to a unique filename in the profile backup directory so
+   removable volumes can store it too. Once the archive is synced and verified,
+   the engine publishes the new settings file atomically.
+   The current schema rejects unknown keys and identifies the file
    and field. The upgrade affects settings files only. Recorded provider pauses, reset times and reasons stay
    in the database.
 

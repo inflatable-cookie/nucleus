@@ -102,7 +102,7 @@ pub fn inbox_field(project: &str, id: &str) -> String {
         .chain_update([0])
         .chain_update(id.as_bytes())
         .finalize();
-    format!("nucleus_inbox_{digest:x}")
+    format!("nucleus_inbox_{}", hex::encode(digest))
 }
 
 #[must_use]
@@ -115,7 +115,7 @@ pub fn is_inbox_field(field: &str) -> bool {
 #[must_use]
 pub fn session_id(checkout: &Path) -> String {
     format!(
-        "nucleus-{:x}",
-        Sha256::digest(checkout.as_os_str().as_encoded_bytes())
+        "nucleus-{}",
+        hex::encode(Sha256::digest(checkout.as_os_str().as_encoded_bytes()))
     )
 }

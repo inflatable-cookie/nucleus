@@ -216,15 +216,12 @@ fn preview(
         [id],
         |row| row.get(0),
     )?;
-    let digest = format!(
-        "{:x}",
-        Sha256::digest(serde_json::to_vec(&(
-            &snapshot.revision,
-            id,
-            newest,
-            &tasks
-        ))?)
-    );
+    let digest = hex::encode(Sha256::digest(serde_json::to_vec(&(
+        &snapshot.revision,
+        id,
+        newest,
+        &tasks,
+    ))?));
     Ok(ProjectRemoval {
         project: project.clone(),
         digest,

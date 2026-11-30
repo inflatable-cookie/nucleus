@@ -219,8 +219,15 @@ impl Store {
 
 fn digest(mut reader: impl Read) -> io::Result<[u8; 32]> {
     let mut hash = Sha256::new();
-    io::copy(&mut reader, &mut hash)?;
-    Ok(hash.finalize().into())
+    let mut buffer = [0; 8192];
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) => return Ok(hash.finalize().into()),
+            Ok(count) => hash.update(&buffer[..count]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 fn link_copy(source: &Path, target: &Path) -> io::Result<()> {

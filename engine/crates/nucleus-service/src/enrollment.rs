@@ -854,7 +854,7 @@ fn register(
             return Ok(());
         }
     }
-    let id = format!("repo-{:x}", Sha256::digest(&repository.origin));
+    let id = format!("repo-{}", hex::encode(Sha256::digest(&repository.origin)));
     if projects.projects.contains_key(&id) {
         return Err(conflict());
     }

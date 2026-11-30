@@ -9,7 +9,7 @@ publish.workspace = true
 loopback-fixture = []
 
 [dependencies]
-getrandom = "0.3"
+getrandom = "0.4"
 hex = "0.4"
 nucleus-core = { path = "../nucleus-core" }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }

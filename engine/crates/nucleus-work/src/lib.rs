@@ -450,7 +450,7 @@ fn prune_trash_entry(
 /// Derive the path used for a task checkout without opening the filesystem.
 #[must_use]
 pub fn checkout_path(root: &Path, repository: &str, task: &str) -> PathBuf {
-    let bucket = format!("{:x}", Sha256::digest(repository.as_bytes()));
+    let bucket = hex::encode(Sha256::digest(repository.as_bytes()));
     root.join(bucket).join(format!("ns-{task}"))
 }
 
