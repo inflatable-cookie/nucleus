@@ -41,8 +41,8 @@ pub enum ParentDeliveryEvidence {
         parent: Option<ParentRun>,
         predecessor: Option<usize>,
     },
-    Absent(Box<ParentWrite>),
-    Unknown,
+    Replace(Box<ParentWrite>),
+    Absent,
 }
 
 pub struct PruneWrite {
@@ -176,6 +176,12 @@ impl FrozenParentWrite {
     #[must_use]
     pub fn matches(&self, binding: &Binding, provider: &str) -> bool {
         self.binding == *binding && self.provider == provider
+    }
+
+    fn matches_checkout(&self, binding: &Binding, provider: &str) -> bool {
+        self.binding.worktree_path == binding.worktree_path
+            && self.binding.branch == binding.branch
+            && self.provider == provider
     }
 
     #[must_use]
@@ -800,7 +806,7 @@ impl T3 {
         ))
     }
 
-    /// Reuse the held thread observation to resolve a frozen parent message.
+    /// Resolve a frozen parent message and require a fresh read before replacing it.
     ///
     /// # Errors
     /// Returns an error when the observation or the frozen binding cannot be verified.
@@ -808,10 +814,13 @@ impl T3 {
         &self,
         frozen: &FrozenParentWrite,
         predecessors: &[FrozenParentWrite],
+        binding: &Binding,
+        provider: &str,
         replace_at_ms: Option<u64>,
+        preparing_launch: bool,
     ) -> Result<ParentDeliveryEvidence, HostError> {
-        use ParentDeliveryEvidence::{Absent, Delivered, Unknown};
-        let thread = parent_thread(Path::new(&frozen.binding.worktree_path));
+        use ParentDeliveryEvidence::{Absent, Delivered, Replace};
+        let thread = parent_thread(Path::new(&binding.worktree_path));
         let writes = std::iter::once((None, frozen)).chain(
             predecessors
                 .iter()
@@ -820,16 +829,52 @@ impl T3 {
                 .map(|(index, write)| (Some(index), write)),
         );
         if writes.clone().any(|(_, write)| {
-            !write.matches(&frozen.binding, &frozen.provider) || write.payload["threadId"] != thread
+            !write.matches_checkout(binding, provider) || write.payload["threadId"] != thread
         }) {
-            return Err(HostError::Binding);
+            return Err(HostError::ParentBinding(
+                "the recorded message names another thread, checkout, branch or provider",
+            ));
         }
-        let (projection, fence) = self
-            .observe_thread(&frozen.binding, &thread, ThreadRead::Observation)
-            .await?;
+        let rebinding = writes
+            .clone()
+            .any(|(_, write)| write.binding.project_id != binding.project_id);
+        let read = if replace_at_ms.is_some() {
+            ThreadRead::Exact
+        } else {
+            ThreadRead::Observation
+        };
+        let (projection, fence) = self.observe_thread(binding, &thread, read).await.map_err(
+            |error| match error {
+                HostError::Binding => HostError::ParentBinding(
+                    "the thread snapshot disagrees with the registered project, checkout or branch",
+                ),
+                HostError::Uncertain => HostError::ParentObservation(
+                    "no stable thread snapshot agrees with the held shell",
+                ),
+                HostError::Protocol => {
+                    HostError::ParentObservation("T3 returned an invalid task thread snapshot")
+                }
+                other => other,
+            },
+        )?;
+        let row = fence.row.as_deref();
+        if row.is_some_and(|row| !closed_row(row) && !parent_row_matches(row, binding, provider)) {
+            return Err(HostError::ParentBinding(
+                "the held shell disagrees with the registered project, checkout, branch or provider",
+            ));
+        }
+        if rebinding && row.is_none() {
+            return Err(HostError::ParentBinding(
+                "the held shell has no thread row to verify the new project",
+            ));
+        }
         let parent_created = match projection {
             Some(projection) => {
-                projection.require_parent_provider(&frozen.provider)?;
+                projection.require_parent_provider(provider).map_err(|_| {
+                    HostError::ParentBinding(
+                        "the thread snapshot has a different parent or provider",
+                    )
+                })?;
                 for (predecessor, write) in writes {
                     let message = write.message_id().ok_or(HostError::Protocol)?;
                     if projection.has_delivery(message) {
@@ -839,37 +884,31 @@ impl T3 {
                         });
                     }
                 }
-                let quiet = fence.row.as_deref().is_some_and(|row| {
-                    !closed_row(row)
-                        && row_activity(row) == RowChildren::Quiet
-                        && parent_row_matches(row, &frozen.binding, &frozen.provider)
-                        && (fence.at_or_after(projection.sequence())
-                            || projection.matches_update(row))
-                });
-                if !quiet || !projection.covers_parent_absence() {
-                    return Ok(Unknown);
-                }
+                require_parent_absence(&projection, &fence)?;
                 true
             }
-            None if frozen.method == Method::Create => false,
-            None => return Ok(Unknown),
+            None if frozen.method == Method::Create && !rebinding => false,
+            None => {
+                return Err(HostError::ParentObservation(
+                    "T3 did not find the existing task thread",
+                ));
+            }
         };
         let Some(now) = replace_at_ms else {
-            return Ok(Unknown);
+            return Ok(Absent);
         };
         let mut frozen = frozen.clone();
+        frozen.binding.project_id.clone_from(&binding.project_id);
+        frozen.checkpoint = Some(HoldCheckpoint {
+            recorded_at_ms: now,
+            after_run: row.and_then(|row| row["latestRunId"].as_str().map(str::to_owned)),
+            short_turns: 0,
+            preparing_launch,
+        });
         frozen
             .replace_command(parent_created && frozen.method == Method::Create)
             .ok_or(HostError::Protocol)?;
-        if let Some(checkpoint) = &mut frozen.checkpoint {
-            checkpoint.recorded_at_ms = now;
-            checkpoint.after_run = fence
-                .row
-                .as_deref()
-                .and_then(|row| row["latestRunId"].as_str().map(str::to_owned));
-            checkpoint.short_turns = 0;
-        }
-        Ok(Absent(Box::new(ParentWrite {
+        Ok(Replace(Box::new(ParentWrite {
             wire: frozen,
             fence: Some(fence),
             turn: None,
@@ -967,7 +1006,13 @@ impl T3 {
                             .as_deref()
                             .is_none_or(|thread| !self.rpc.same_thread(thread, fence))
                     {
-                        return Err(HostError::Uncertain);
+                        return Err(if expects_receipt {
+                            HostError::ParentObservation(
+                                "the held thread row changed before the send",
+                            )
+                        } else {
+                            HostError::Uncertain
+                        });
                     }
                     if let Some(provider) = &launch_provider
                         && let Some(row) = thread_id
@@ -1023,6 +1068,24 @@ impl T3 {
         }
         result
     }
+}
+
+fn require_parent_absence(projection: &Projection, fence: &ThreadFence) -> Result<(), HostError> {
+    let row = fence.row.as_deref().ok_or(HostError::ParentObservation(
+        "the held shell has no row for the task thread",
+    ))?;
+    let reason = if closed_row(row) {
+        "the task thread is archived or deleted"
+    } else if row_activity(row) != RowChildren::Quiet {
+        "the held shell does not show an idle task thread"
+    } else if !fence.at_or_after(projection.sequence()) && !projection.matches_update(row) {
+        "the held shell is behind the thread snapshot"
+    } else if !projection.covers_parent_absence() {
+        "the thread snapshot does not cover the full message history"
+    } else {
+        return Ok(());
+    };
+    Err(HostError::ParentObservation(reason))
 }
 
 fn hold_command(base: String, previous: Option<(&str, bool)>) -> String {

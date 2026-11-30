@@ -603,6 +603,7 @@ const fn current_tone(phase: Phase, wait: Option<WaitReason>) -> StepTone {
             _,
             Some(
                 WaitReason::HostObservationBlocked
+                | WaitReason::ParentBindingBlocked
                 | WaitReason::AssignmentTooLarge
                 | WaitReason::EngineBlocked,
             ),

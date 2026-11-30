@@ -504,6 +504,147 @@ async fn prepare_reviewer_parent(fixture: &Fixture, row: &TaskRow) -> Result<Act
 }
 
 #[tokio::test]
+async fn recheck_replaces_an_old_hold_for_a_snoozed_idle_reviewer_parent() {
+    recheck_parent_after_old_hold(false).await;
+}
+
+#[tokio::test]
+async fn recheck_replaces_an_old_hold_after_the_parent_project_changes() {
+    recheck_parent_after_old_hold(true).await;
+}
+
+async fn recheck_parent_after_old_hold(project_changed: bool) {
+    let (fixture, row) = reviewing_parent_fixture().await;
+    let record = freeze_old_parent_hold(&fixture, &row, project_changed);
+    assert!(prepare_reviewer_parent(&fixture, &row).await.is_err());
+    assert!(fixture.commands().is_empty());
+    recheck_parent(&fixture, &row).await;
+    let (result, calls) =
+        nucleus_hosts::T3::count_pass_calls(Box::pin(prepare_reviewer_parent(&fixture, &row)))
+            .await;
+    assert_eq!(
+        calls.get("orchestration.subscribeThread"),
+        Some(&1),
+        "{result:?}"
+    );
+    assert!(result.is_ok(), "{result:?} with native calls {calls:?}");
+    assert_eq!(fixture.commands(), ["message.dispatch"]);
+    let accepted = fixture.parent_record(&row).await;
+    assert_eq!(accepted.result, nucleus_store::ParentResult::Accepted);
+    assert_ne!(accepted.command, record.command);
+    let accepted_wire = crate::acp::frozen_parent(&accepted).unwrap();
+    assert!(accepted_wire.matches(&fixture.binding, PROVIDER));
+    assert!(accepted_wire.checkpoint().unwrap().preparing_launch);
+    {
+        let state = fixture.service.state.lock().await;
+        let (prompt, _) = fixture.service.acp_turn_view(&state, &row).unwrap();
+        assert_eq!(prompt.as_deref(), accepted_wire.prompt());
+    }
+    fixture.publish_shell();
+    assert!(
+        fixture
+            .service
+            .host
+            .live_parent(&fixture.binding, PROVIDER, &accepted.command)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+fn freeze_old_parent_hold(
+    fixture: &Fixture,
+    row: &TaskRow,
+    project_changed: bool,
+) -> nucleus_store::ParentDelivery {
+    let finished = native_timestamp(now_ms().saturating_sub(10_000));
+    {
+        let mut native = fixture.native.lock().unwrap();
+        native.live_holds = true;
+        native.until = json!(OPERATOR_SNOOZE);
+        native.parent_runs = vec![json!({
+            "id":"parent-run-0","status":"completed","userMessageId":"older-message",
+            "startedAt":finished,"completedAt":finished,
+        })];
+    }
+    // The live shell can be ahead of the thread projection even though both
+    // show the same completed turn and the same thread update time.
+    fixture.publish_shell_at(Some(100));
+    let write = fixture.prepare_hold("Starting reviewer round 1", None);
+    let mut frozen = serde_json::to_value(write.freeze()).unwrap();
+    frozen["checkpoint"]["preparing_launch"] = json!(false);
+    frozen["checkpoint"]["after_run"] = json!("parent-run-0");
+    frozen["stage"] = json!("blocked");
+    frozen["replaced"] = json!(false);
+    if project_changed {
+        frozen["binding"]["projectId"] = json!("older-native-project");
+    }
+    let record = nucleus_store::ParentDelivery {
+        version: row.version,
+        command: write.command_id().unwrap().into(),
+        wire: frozen.to_string(),
+        due_ms: 0,
+        result: nucleus_store::ParentResult::Pending,
+    };
+    let store = nucleus_store::Store::open(&fixture.service.storage).unwrap();
+    assert!(store.freeze_parent_delivery(ID, &record).unwrap());
+    record
+}
+
+async fn recheck_parent(fixture: &Fixture, row: &TaskRow) {
+    fixture
+        .service
+        .recheck(
+            ID,
+            row.version,
+            &Authority::Operator {
+                actor: "fixture".into(),
+            },
+            None,
+            &crate::ControllerScope::default(),
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_parent_in_an_unregistered_project_keeps_its_message_and_names_the_wait() {
+    let (mut fixture, row) = reviewing_parent_fixture().await;
+    let original = freeze_old_parent_hold(&fixture, &row, false);
+    assert!(prepare_reviewer_parent(&fixture, &row).await.is_err());
+    fixture.native.lock().unwrap().parent_project = Some("unregistered-project".into());
+    fixture.publish_shell();
+    recheck_parent(&fixture, &row).await;
+    let result = prepare_reviewer_parent(&fixture, &row).await;
+    assert!(matches!(result, Err(ServiceError::ParentBindingBlocked(_))));
+    assert!(fixture.commands().is_empty());
+    assert_eq!(fixture.parent_record(&row).await.command, original.command);
+
+    fixture.restart();
+    fixture.publish_shell();
+    assert!(matches!(
+        prepare_reviewer_parent(&fixture, &row).await,
+        Err(ServiceError::ParentBindingBlocked(_))
+    ));
+    let next: Value = fixture.task_view("/v1/tasks/row/next").await;
+    assert_eq!(next["wait"], "parent_binding_blocked");
+    assert_eq!(next["attention"], "attention");
+    assert!(
+        next["waitDetail"]
+            .as_str()
+            .unwrap()
+            .contains("registered project")
+    );
+    assert!(next["nextCheckAt"].is_null());
+
+    fixture.native.lock().unwrap().parent_project = None;
+    fixture.publish_shell();
+    recheck_parent(&fixture, &row).await;
+    prepare_reviewer_parent(&fixture, &row).await.unwrap();
+    assert_eq!(fixture.commands(), ["message.dispatch"]);
+}
+
+#[tokio::test]
 async fn a_lost_parent_reply_accepts_the_exact_observed_message_without_resending() {
     let (mut fixture, row) = reviewing_parent_fixture().await;
     fixture.native.lock().unwrap().next_reply = NextReply::Lost;
@@ -559,8 +700,8 @@ async fn restart_before_the_replacement_guard_recovers_a_late_original_message()
             &original,
             StoredParent::read(&original).unwrap(),
             &fixture.binding,
-            PROVIDER,
             false,
+            true,
         )
         .await
         .unwrap()
@@ -677,7 +818,7 @@ async fn an_absent_parent_message_gets_one_new_delivery_then_needs_attention() {
     due_frozen_delivery(&store, &row);
     assert!(matches!(
         prepare_reviewer_parent(&fixture, &row).await,
-        Err(ServiceError::ParentDeliveryBlocked)
+        Err(ServiceError::ParentDeliveryBlocked(_))
     ));
     let next: Value = fixture.task_view("/v1/tasks/row/next").await;
     assert_eq!(next["attention"], "attention");
@@ -686,7 +827,7 @@ async fn an_absent_parent_message_gets_one_new_delivery_then_needs_attention() {
         next["waitDetail"]
             .as_str()
             .unwrap()
-            .contains("did not confirm")
+            .contains("replacement message is absent")
     );
     assert!(
         next["commands"]
@@ -700,7 +841,10 @@ async fn an_absent_parent_message_gets_one_new_delivery_then_needs_attention() {
     let (result, calls) =
         nucleus_hosts::T3::count_pass_calls(Box::pin(prepare_reviewer_parent(&fixture, &row)))
             .await;
-    assert!(matches!(result, Err(ServiceError::ParentDeliveryBlocked)));
+    assert!(matches!(
+        result,
+        Err(ServiceError::ParentDeliveryBlocked(_))
+    ));
     assert!(calls.is_empty(), "{calls:?}");
     assert_eq!(fixture.commands(), ["message.dispatch"; 2]);
     let events = fixture.service.history(ID, None, 100).await.unwrap();
@@ -748,7 +892,7 @@ async fn a_windowed_parent_snapshot_cannot_authorize_a_replacement() {
     fixture.publish_shell();
     assert!(matches!(
         prepare_reviewer_parent(&fixture, &row).await,
-        Err(ServiceError::ParentDeliveryBlocked)
+        Err(ServiceError::ParentDeliveryBlocked(reason)) if reason.contains("full message history")
     ));
     assert_eq!(fixture.commands(), ["message.dispatch"]);
 }

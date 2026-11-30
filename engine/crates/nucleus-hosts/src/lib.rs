@@ -123,6 +123,10 @@ pub enum HostError {
     Protocol,
     #[error("the host thread does not match the configured project and checkout")]
     Binding,
+    #[error("T3 task thread binding changed ({0})")]
+    ParentBinding(&'static str),
+    #[error("T3 could not confirm the task turn ({0})")]
+    ParentObservation(&'static str),
     #[error("T3 cannot confirm report completion: {0}")]
     ReportObservation(&'static str),
     #[error("the retained role thread binding changed before the send")]

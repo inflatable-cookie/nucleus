@@ -99,8 +99,12 @@ pub enum ServiceError {
     },
     #[error("T3 parent delivery pending: {source}")]
     ParentRetry { source: HostError, until: Instant },
-    #[error("T3 did not confirm the task turn. Check the T3 task thread, then use Recheck.")]
-    ParentDeliveryBlocked,
+    #[error("{0}. Check the T3 task thread, then use Recheck.")]
+    ParentDeliveryBlocked(String),
+    #[error(
+        "{0}. Restore the task's registered T3 project and checkout binding, then use Recheck."
+    )]
+    ParentBindingBlocked(String),
     #[error("The T3 task turn ended in under a second. The next hold is scheduled automatically.")]
     ParentHoldBackoff { until: Instant },
     #[error("run scratch is already reserved for another run")]
@@ -1220,6 +1224,7 @@ impl Service {
             wait,
             Some(
                 WaitReason::HostObservationBlocked
+                    | WaitReason::ParentBindingBlocked
                     | WaitReason::ReviewPublicationBlocked
                     | WaitReason::ExternalMergeBlocked
             )
@@ -2146,8 +2151,12 @@ fn task_wait(
             "The T3 task turn failed. Open the task thread to check, then update the task to retry.",
         ),
         Err(ServiceError::ParentNotSent { .. }) => pre_wire(None),
-        Err(error @ ServiceError::ParentDeliveryBlocked) => (
+        Err(error @ ServiceError::ParentDeliveryBlocked(_)) => (
             Some(Wait::HostObservationBlocked),
+            Some(WaitDetail::Blocked(error.to_string())),
+        ),
+        Err(error @ ServiceError::ParentBindingBlocked(_)) => (
+            Some(Wait::ParentBindingBlocked),
             Some(WaitDetail::Blocked(error.to_string())),
         ),
         Err(ServiceError::ParentRetry { source, .. }) => (
@@ -2368,6 +2377,7 @@ impl State {
                 Some(
                     WaitReason::WorkspaceBlocked
                     | WaitReason::ExternalMergeBlocked
+                    | WaitReason::ParentBindingBlocked
                     | WaitReason::ReviewPublicationBlocked
                     | WaitReason::EngineBlocked,
                 ) => true,

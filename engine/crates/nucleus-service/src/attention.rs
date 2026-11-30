@@ -31,6 +31,7 @@ fn waiting_for_operator_input(wait: Option<WaitReason>) -> bool {
                 | WaitReason::ExternalMergeBlocked
                 | WaitReason::ReviewPublicationBlocked
                 | WaitReason::WorkspaceBlocked
+                | WaitReason::ParentBindingBlocked
         )
     )
 }

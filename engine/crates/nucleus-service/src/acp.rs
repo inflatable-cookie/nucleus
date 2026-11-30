@@ -89,6 +89,13 @@ enum ParentStage {
     Blocked,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ParentBlock {
+    Binding(String),
+    Observation(String),
+}
+
 // The store keeps the recovery state with the frozen wire on the same task row.
 #[derive(Deserialize, Serialize)]
 pub(super) struct StoredParent {
@@ -100,6 +107,8 @@ pub(super) struct StoredParent {
     replaced: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     predecessors: Vec<FrozenParentWrite>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    block: Option<ParentBlock>,
 }
 
 impl StoredParent {
@@ -109,6 +118,18 @@ impl StoredParent {
 
     pub(super) fn unresolved(&self) -> bool {
         self.stage != ParentStage::Ready
+    }
+
+    fn blocked_error(&self) -> ServiceError {
+        match &self.block {
+            Some(ParentBlock::Binding(reason)) => {
+                ServiceError::ParentBindingBlocked(reason.clone())
+            }
+            Some(ParentBlock::Observation(reason)) => {
+                ServiceError::ParentDeliveryBlocked(reason.clone())
+            }
+            None => ServiceError::ParentDeliveryBlocked("T3 did not confirm the task turn".into()),
+        }
     }
 
     fn deadline(&self, record: &ParentDelivery) -> i64 {
@@ -148,6 +169,7 @@ pub(super) fn recheck_parent_delivery(state: &mut State, row: &TaskRow) -> Resul
         if stored.stage == ParentStage::Blocked {
             stored.stage = ParentStage::Observing;
             stored.replaced = false;
+            stored.block = None;
             let next = stored.delivery(record.version, record.command.clone(), 0)?;
             state
                 .store
@@ -248,11 +270,11 @@ impl Service {
         record: &ParentDelivery,
         stored: StoredParent,
         binding: &nucleus_hosts::Binding,
-        provider: &str,
         live: bool,
+        preparing_launch: bool,
     ) -> Result<ParentRecovery, ServiceError> {
         if stored.stage == ParentStage::Blocked {
-            return Err(ServiceError::ParentDeliveryBlocked);
+            return Err(stored.blocked_error());
         }
         let now = crate::now_ms();
         let deadline = stored.deadline(record);
@@ -261,40 +283,46 @@ impl Service {
         if !live && !expired {
             return Err(waiting());
         }
-        let evidence =
-            if stored.write.matches(binding, provider) && self.host.projects_synchronized() {
-                self.host
-                    .observe_parent_delivery(
-                        &stored.write,
-                        &stored.predecessors,
-                        (expired && !stored.replaced).then_some(now),
-                    )
-                    .await
-            } else {
-                Err(HostError::Uncertain)
-            };
-        match evidence {
+        let evidence = if self.host.projects_synchronized() {
+            self.host
+                .observe_parent_delivery(
+                    &stored.write,
+                    &stored.predecessors,
+                    binding,
+                    self.acp_provider(),
+                    (expired && !stored.replaced).then_some(now),
+                    preparing_launch,
+                )
+                .await
+        } else {
+            Err(HostError::ParentObservation(
+                "the held T3 shell is not synchronized",
+            ))
+        };
+        let cause = match evidence {
             Ok(ParentDeliveryEvidence::Delivered {
                 parent,
                 predecessor,
             }) => {
                 self.accept_parent_delivery(row, record, stored, predecessor)
                     .await?;
-                Ok(ParentRecovery::Settled(parent))
+                return Ok(ParentRecovery::Settled(parent));
             }
-            Ok(ParentDeliveryEvidence::Absent(write)) => Ok(ParentRecovery::Replace(write)),
-            _ if !expired => Err(waiting()),
-            evidence => {
-                let reason = match evidence {
-                    Err(error) => error.to_string(),
-                    Ok(_) if stored.replaced => "replacement not confirmed".into(),
-                    Ok(_) => "absence could not be established".into(),
-                };
-                Err(self
-                    .block_parent_delivery(row, record, record, stored, &reason)
-                    .await?)
+            Ok(ParentDeliveryEvidence::Replace(write)) => {
+                return Ok(ParentRecovery::Replace(write));
             }
-        }
+            Err(error) if !expired && !matches!(error, HostError::ParentBinding(_)) => {
+                return Err(parent_delivery_retry(error, deadline));
+            }
+            Ok(ParentDeliveryEvidence::Absent) if !expired => return Err(waiting()),
+            Ok(ParentDeliveryEvidence::Absent) => HostError::ParentObservation(
+                "the replacement message is absent and its recovery window expired",
+            ),
+            Err(error) => error,
+        };
+        Err(self
+            .block_parent_delivery(row, record, record, stored, cause)
+            .await?)
     }
 
     pub(super) async fn deliver_parent(
@@ -367,7 +395,7 @@ impl Service {
                         &record,
                         original,
                         StoredParent::read(original)?,
-                        &error.to_string(),
+                        error,
                     )
                     .await?)
             }
@@ -392,7 +420,7 @@ impl Service {
                     .await
             }
             Err(ParentSendError::Rejected | ParentSendError::InitialMessageRejected) => Err(self
-                .block_parent_delivery(row, &record, &record, stored, "replacement rejected")
+                .block_parent_delivery(row, &record, &record, stored, HostError::ParentHoldRejected)
                 .await?),
         }
     }
@@ -423,9 +451,17 @@ impl Service {
         record: &ParentDelivery,
         observed: &ParentDelivery,
         mut stored: StoredParent,
-        reason: &str,
+        cause: HostError,
     ) -> Result<ServiceError, StoreError> {
         stored.stage = ParentStage::Blocked;
+        let reason = cause.to_string();
+        stored.block = Some(
+            if matches!(cause, HostError::Binding | HostError::ParentBinding(_)) {
+                ParentBlock::Binding(reason.clone())
+            } else {
+                ParentBlock::Observation(reason.clone())
+            },
+        );
         let blocked = stored.delivery(row.version, observed.command.clone(), observed.due_ms)?;
         let mut audit = crate::event("parent_delivery_blocked");
         audit.detail = serde_json::json!({
@@ -439,7 +475,7 @@ impl Service {
             &blocked,
             Some(&audit),
         )?;
-        Ok(ServiceError::ParentDeliveryBlocked)
+        Ok(stored.blocked_error())
     }
 
     async fn write_parent(
@@ -455,23 +491,32 @@ impl Service {
         let result = self
             .host
             .write_parent(write, |update| {
-                journal.authorize(update, |state| {
-                    let dispatch = state.dispatch_mode();
-                    if !self.lookup(state, id).is_ok_and(|fresh| fresh == *row)
-                        || dispatch == DispatchMode::Stopped
-                        || starts_turn
-                            && !wants_parent_hold(
-                                row,
-                                dispatch,
-                                preparing && dispatch.allows_launch(row.task.first_launch()),
-                                self.active_parent_role(&row.task, &checkout),
-                                crate::now_ms(),
-                            )
-                    {
-                        return Err(HostError::Uncertain);
-                    }
-                    Ok(())
-                })
+                journal
+                    .authorize(update, |state| {
+                        let dispatch = state.dispatch_mode();
+                        if !self.lookup(state, id).is_ok_and(|fresh| fresh == *row)
+                            || dispatch == DispatchMode::Stopped
+                            || starts_turn
+                                && !wants_parent_hold(
+                                    row,
+                                    dispatch,
+                                    preparing && dispatch.allows_launch(row.task.first_launch()),
+                                    self.active_parent_role(&row.task, &checkout),
+                                    crate::now_ms(),
+                                )
+                        {
+                            return Err(HostError::ParentObservation(
+                                "the current task state no longer authorizes the send",
+                            ));
+                        }
+                        Ok(())
+                    })
+                    .map_err(|error| match error {
+                        HostError::Uncertain => HostError::ParentObservation(
+                            "the task state or snooze journal was unavailable before the send",
+                        ),
+                        other => other,
+                    })
             })
             .await;
         journal.settle().await;
@@ -496,6 +541,7 @@ impl Service {
             stage: ParentStage::Observing,
             replaced,
             predecessors,
+            block: None,
         };
         let record = stored.delivery(
             row.version,

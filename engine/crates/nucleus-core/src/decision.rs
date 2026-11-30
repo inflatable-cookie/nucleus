@@ -143,6 +143,7 @@ pub enum WaitReason {
     OperatorDeclined,
     HostUnknown,
     HostObservationBlocked,
+    ParentBindingBlocked,
     Starting,
     Running,
     IdleWithoutTerminalRun,
