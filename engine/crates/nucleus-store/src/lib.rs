@@ -263,7 +263,22 @@ pub struct Store {
     connection: Connection,
 }
 
+/// Accept a guarded write only when it changed exactly one row.
+fn one_row(changed: usize) -> Result<(), StoreError> {
+    (changed == 1).then_some(()).ok_or(StoreError::StaleTask)
+}
+
 impl Store {
+    /// Begin an immediate write transaction, so a concurrent writer waits its turn.
+    ///
+    /// # Errors
+    /// Returns an error if `SQLite` cannot begin the transaction.
+    fn write_transaction(&mut self) -> Result<Transaction<'_>, StoreError> {
+        Ok(self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?)
+    }
+
     /// Open `engine.sqlite` under the engine's verified database root.
     ///
     /// # Errors
@@ -782,13 +797,10 @@ impl Store {
         audit: &EventDraft,
     ) -> Result<(), StoreError> {
         let tx = self.connection.transaction()?;
-        if tx.execute(
+        one_row(tx.execute(
             "UPDATE completion_notices SET retry=?4 WHERE task_id=?1 AND recipient=?2 AND retry IS ?3",
             params![id, watcher.unwrap_or(""), expected, next],
-        )? != 1
-        {
-            return Err(StoreError::StaleTask);
-        }
+        )?)?;
         append(&tx, id, audit)?;
         Ok(tx.commit()?)
     }
@@ -804,9 +816,7 @@ impl Store {
         thread: &str,
         now_ms: i64,
     ) -> Result<Option<(TaskRow, bool)>, StoreError> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.write_transaction()?;
         let Some(row) = load(&tx, id)? else {
             return Ok(None);
         };
@@ -827,9 +837,7 @@ impl Store {
     /// # Errors
     /// Returns an error if the task or watcher table cannot be updated.
     pub fn unwatch_task(&mut self, id: &str, thread: &str) -> Result<Option<TaskRow>, StoreError> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.write_transaction()?;
         let Some(row) = load(&tx, id)? else {
             return Ok(None);
         };
@@ -927,9 +935,7 @@ impl Store {
         event: &EventDraft,
         facts: TaskAdmissionFacts<'_>,
     ) -> Result<i64, StoreError> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.write_transaction()?;
         let number = admit(&tx, task, event, facts)?;
         tx.commit()?;
         Ok(number)
@@ -1021,9 +1027,7 @@ impl Store {
         entered: bool,
         not_sent: Option<&str>,
     ) -> Result<Option<i64>, StoreError> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.write_transaction()?;
         let recorded: bool = tx.query_row(
             "SELECT coalesce((SELECT kind = ?2 FROM events WHERE task_id = ?1
                AND kind IN (?2, ?4) AND detail = ?3 ORDER BY sequence DESC LIMIT 1), 0)",
@@ -1090,9 +1094,7 @@ impl Store {
         if expected.task.identity() != task.identity() {
             return Err(StoreError::IdentityChanged);
         }
-        let mut tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut tx = self.write_transaction()?;
         let row = load(&tx, &task.identity().id)?.ok_or(StoreError::StaleTask)?;
         if row != *expected {
             return Err(StoreError::StaleTask);

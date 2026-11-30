@@ -8,7 +8,7 @@ mod retention;
 use std::collections::BTreeSet;
 
 use nucleus_core::Task;
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{EventDraft, Store, StoreError, TaskAdmissionFacts, admit, decode_error};
@@ -265,11 +265,7 @@ impl Store {
     ) -> Result<ItemWithTimes, StoreError> {
         validate_item(&content)?;
         let tx = self.planning_write()?;
-        let mut saved = tx
-            .prepare_cached(&format!("{ITEM_VIEW} WHERE i.project = ?1 AND i.id = ?2"))?
-            .query_row([project, id], item_view)
-            .optional()?
-            .ok_or(StoreError::PlanningMissing)?;
+        let mut saved = item_row(&tx, project, id)?;
         if expected_version.is_some_and(|version| version != saved.version) {
             return Err(StoreError::PlanningConflict);
         }
@@ -327,11 +323,7 @@ impl Store {
         stamp: WriteAt<'_>,
     ) -> Result<ItemWithTimes, StoreError> {
         let tx = self.planning_write()?;
-        let mut saved = tx
-            .prepare_cached(&format!("{ITEM_VIEW} WHERE i.project = ?1 AND i.id = ?2"))?
-            .query_row([project, id], item_view)
-            .optional()?
-            .ok_or(StoreError::PlanningMissing)?;
+        let mut saved = item_row(&tx, project, id)?;
         if version.is_some_and(|version| version != saved.version)
             || !matches!(
                 saved.item.state,
@@ -372,11 +364,7 @@ impl Store {
         tell_id: &str,
     ) -> Result<ItemWithTimes, StoreError> {
         let tx = self.planning_write()?;
-        let mut saved = tx
-            .prepare_cached(&format!("{ITEM_VIEW} WHERE i.project = ?1 AND i.id = ?2"))?
-            .query_row([project, id], item_view)
-            .optional()?
-            .ok_or(StoreError::PlanningMissing)?;
+        let mut saved = item_row(&tx, project, id)?;
         if version.is_some_and(|expected| expected != saved.version)
             || !matches!(saved.item.state, ItemState::Open | ItemState::Parked { .. })
         {
@@ -491,11 +479,7 @@ impl Store {
         } = source;
         let ItemWithTimes {
             mut item, version, ..
-        } = tx
-            .prepare_cached(&format!("{ITEM_VIEW} WHERE i.project = ?1 AND i.id = ?2"))?
-            .query_row([project, id], item_view)
-            .optional()?
-            .ok_or(StoreError::PlanningMissing)?;
+        } = item_row(&tx, project, id)?;
         if !matches!(item.state, ItemState::Open | ItemState::Parked { .. })
             || item.content.body != check.body
             || check.version.is_some_and(|expected| expected != version)
@@ -578,9 +562,7 @@ impl Store {
     }
 
     fn planning_write(&mut self) -> Result<Transaction<'_>, StoreError> {
-        Ok(self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?)
+        self.write_transaction()
     }
 }
 
@@ -644,6 +626,14 @@ fn list<T: DeserializeOwned>(
 fn decode<T: DeserializeOwned>(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<T> {
     let json = row.get_ref(column)?.as_str()?;
     serde_json::from_str(json).map_err(|error| decode_error(column, error))
+}
+
+/// One item with its clock, read inside the write transaction that will change it.
+fn item_row(tx: &Transaction<'_>, project: &str, id: &str) -> Result<ItemWithTimes, StoreError> {
+    tx.prepare_cached(&format!("{ITEM_VIEW} WHERE i.project = ?1 AND i.id = ?2"))?
+        .query_row([project, id], item_view)
+        .optional()?
+        .ok_or(StoreError::PlanningMissing)
 }
 
 fn item_view(row: &rusqlite::Row<'_>) -> rusqlite::Result<ItemWithTimes> {

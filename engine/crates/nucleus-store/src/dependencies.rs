@@ -1,9 +1,9 @@
 use std::collections::{HashMap, VecDeque, hash_map::Entry};
 
 use nucleus_core::ReportArtifact;
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
-use crate::{EventDraft, Store, StoreError, append, board_state};
+use crate::{EventDraft, Store, StoreError, append, board_state, one_row};
 
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS task_prerequisite_waits (
@@ -127,9 +127,7 @@ impl Store {
         release_version: i64,
         event: &EventDraft,
     ) -> Result<bool, StoreError> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.write_transaction()?;
         let changed = tx.execute(
             "UPDATE task_prerequisite_notices SET attempted_at_ms = ?3
              WHERE task_id = ?1 AND release_version = ?2 AND attempted_at_ms IS NULL",
@@ -201,17 +199,12 @@ impl Store {
         attempted: &EventDraft,
         outcome: &EventDraft,
     ) -> Result<(), StoreError> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if tx.execute(
+        let tx = self.write_transaction()?;
+        one_row(tx.execute(
             "UPDATE task_prerequisite_notices SET attempted_at_ms = NULL
              WHERE task_id = ?1 AND release_version = ?2 AND attempted_at_ms = ?3",
             params![id, release_version, attempted.at],
-        )? != 1
-        {
-            return Err(StoreError::StaleTask);
-        }
+        )?)?;
         append(&tx, id, outcome)?;
         tx.commit()?;
         Ok(())
@@ -229,9 +222,7 @@ impl Store {
         event: &EventDraft,
         clock: DependencyClock<'_>,
     ) -> Result<i64, StoreError> {
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = self.write_transaction()?;
         let changed = tx.execute(
             "UPDATE tasks SET version = version + 1 WHERE id = ?1 AND version = ?2",
             params![id, version],
@@ -261,7 +252,7 @@ impl Store {
                 replace_edges(&tx, id, ids, true)?;
             }
             DependencyEdit::ReleaseWait => {
-                if tx.execute(
+                one_row(tx.execute(
                     "UPDATE task_prerequisite_waits SET released_at_ms = ?2
                      WHERE task_id = ?1 AND released_at_ms IS NULL AND NOT EXISTS (
                         SELECT 1 FROM task_dependencies d
@@ -270,10 +261,7 @@ impl Store {
                         AND coalesce(p.phase, '') != 'done'
                      )",
                     params![id, event.at],
-                )? != 1
-                {
-                    return Err(StoreError::StaleTask);
-                }
+                )?)?;
                 let wait = read(&tx, id)?.wait.ok_or(StoreError::StaleTask)?;
                 let detail = serde_json::to_string(&PrerequisiteRelease {
                     prerequisites: wait.ids,
