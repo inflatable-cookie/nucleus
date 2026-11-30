@@ -55,7 +55,8 @@ use launch::{Method, Wire, delegated_child, message_id};
 use nucleus_core::{Host, Launch, LaunchInputs, RetainedThread, Role, Run, RunState, Task};
 pub use parenting::{
     ArchiveWrite, DoneArchive, FrozenParentWrite, HoldCheckpoint, ParentDeliveryEvidence,
-    ParentRun, ParentSendError, ParentShell, ParentTurn, ParentWrite, QuietCheckout, parent_thread,
+    ParentRun, ParentSendError, ParentShell, ParentTurn, ParentWrite, PruneOutcome, QuietCheckout,
+    parent_thread,
 };
 /// A link within the same T3 environment as the task thread.
 #[must_use]

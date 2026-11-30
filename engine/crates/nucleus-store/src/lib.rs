@@ -383,6 +383,10 @@ impl Store {
             "CREATE TABLE IF NOT EXISTS housekeeping_runs (
             name TEXT PRIMARY KEY, started_ms INTEGER NOT NULL, next_batch_ms INTEGER
         ) STRICT;
+        CREATE TABLE IF NOT EXISTS thread_prune_refusals (
+            thread TEXT NOT NULL, archived_ms INTEGER NOT NULL, attempts INTEGER NOT NULL,
+            PRIMARY KEY (thread, archived_ms)
+        ) STRICT;
         CREATE TABLE IF NOT EXISTS thread_prune_attempts (
             thread TEXT PRIMARY KEY, archived_ms INTEGER NOT NULL, attempts INTEGER NOT NULL
         ) STRICT;",
@@ -667,10 +671,43 @@ impl Store {
     /// # Errors
     /// Returns a database error if the cadence cannot be saved.
     pub fn finish_housekeeping(&self, name: &str) -> Result<(), StoreError> {
-        self.connection.execute(
+        let tx = self.connection.unchecked_transaction()?;
+        tx.execute(
             "UPDATE housekeeping_runs SET next_batch_ms=NULL WHERE name=?1",
             [name],
         )?;
+        if name == "archived_threads" {
+            tx.execute("DELETE FROM thread_prune_refusals", [])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Refusals recorded during the current archived-thread sweep.
+    ///
+    /// # Errors
+    /// Returns a database error if the refusals cannot be read.
+    pub fn prune_refusals(
+        &self,
+    ) -> Result<std::collections::HashMap<(String, i64), i64>, StoreError> {
+        let mut query = self
+            .connection
+            .prepare("SELECT thread, archived_ms, attempts FROM thread_prune_refusals")?;
+        let rows = query.query_map([], |row| Ok(((row.get(0)?, row.get(1)?), row.get(2)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Record a refusal; permanent refusals consume the retry allowance at once.
+    ///
+    /// # Errors
+    /// Returns a database error if the refusal cannot be recorded.
+    pub fn record_prune_refusal(
+        &self,
+        thread: &str,
+        stamp: i64,
+        busy: bool,
+    ) -> Result<(), StoreError> {
+        self.connection.execute("INSERT INTO thread_prune_refusals VALUES (?1, ?2, ?3) ON CONFLICT(thread, archived_ms) DO UPDATE SET attempts=CASE WHEN ?3=1 THEN attempts+1 ELSE ?3 END", params![thread, stamp, if busy { 1 } else { 3 }])?;
         Ok(())
     }
 
