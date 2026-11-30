@@ -105,8 +105,9 @@ pub(super) async fn notice_pass(service: &Service, task: &str) -> Vec<crate::Pas
     service.pass().await.expect("scheduler pass")
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) enum TaskNotice {
+    Question,
     Report,
     Prerequisite,
     Completion,
@@ -117,7 +118,19 @@ impl TaskNotice {
         let registry = registry().await;
         registry.enroll("alpha-planner").await;
         registry.enroll("next-planner").await;
+        self.seed(&registry).await;
+        registry.reopen()
+    }
+
+    pub(super) async fn seed(self, registry: &Registry) {
         match self {
+            Self::Question => {
+                crate::question::tests::seed_question_from(
+                    &registry.service,
+                    Some("alpha-planner"),
+                )
+                .await;
+            }
             Self::Report => {
                 seed_ready_report(&registry.service, "notice", false).await;
             }
@@ -146,7 +159,7 @@ impl TaskNotice {
                     )
                     .unwrap();
                 drop(state);
-                release_notice(&registry).await;
+                release_notice(registry).await;
             }
             Self::Completion => {
                 let brief = "---\nqueue:\n  complexity: low\n  notifyOriginOnCloseout: true\n---\n# Fix rounding";
@@ -173,11 +186,17 @@ impl TaskNotice {
                 }
             }
         }
-        registry.reopen()
     }
 
     pub(super) async fn pending(self, service: &Service) -> bool {
         match self {
+            Self::Question => service
+                .task("notice")
+                .await
+                .unwrap()
+                .task
+                .question_delivery()
+                .is_none(),
             Self::Report => {
                 !service
                     .task("notice")

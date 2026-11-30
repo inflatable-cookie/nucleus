@@ -613,8 +613,11 @@ Later decisions carry their own attribution.
       delivery says it is a fallback, so the recipient can claim the project or
       pass the message on. Messages are never dropped.
     - Settings → Projects shows each project's claimed planner and can clear it.
-    - Task workers and reviewers still reach their task's dispatching planner.
-      Replies use the message's reply route (ruling 40).
+    - Task questions, report-ready, prerequisite-release and completion notices
+      go to the dispatching thread while it is routable. If it is archived or
+      gone, Nucleus checks the saved project claim first, even after a restart,
+      then falls back to the existing planner activity order.
+    - Replies use the message's reply route (ruling 40).
 
 42. **Completion notices are opt-in.** (Superseded by ruling 55: notices are now opt-out.) Tom, 2026-11-25: "Do we have completion
     notices in rust nucleus? I don't see any planners being notified when a task
