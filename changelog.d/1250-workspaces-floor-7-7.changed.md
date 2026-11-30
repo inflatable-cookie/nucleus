@@ -1,0 +1,1 @@
+The one-folder registration check during workspace creation answers a new "unreadable" result and logs a skipped progress line when the workspace inventory cannot be read. Nothing reads that line yet, and creation still proceeds, so an unreadable inventory is still treated as no duplicate; the check itself is unchanged.

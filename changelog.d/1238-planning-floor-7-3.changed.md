@@ -1,0 +1,1 @@
+The owner-to-planner migration reads one typed liveness state: a qualified owner is observed on its own host and an unqualified legacy thread only on a Paseo host, so a host that cannot hold the thread, a missing host read and an ambiguous seeded id are unknown and never retire the owner record.

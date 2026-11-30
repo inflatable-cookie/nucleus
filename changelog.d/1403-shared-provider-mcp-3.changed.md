@@ -1,0 +1,1 @@
+The boundary is unchanged elsewhere. A process that merely carries a helper's name, anything below those direct children, a shell, a live run's own report helper and a same-shaped app-server whose parent is a shell or another daemon all still hold.

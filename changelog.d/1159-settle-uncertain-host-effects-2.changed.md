@@ -1,0 +1,1 @@
+A `project.create`, workspace or thread creation whose delivery was unknown is settled as delivered, with the evidence recorded, when the task recorded a workspace binding after the control was accepted and a run used that workspace since. Review dispatches without a human step, and `retry_effect` settles the same operation without `force`.

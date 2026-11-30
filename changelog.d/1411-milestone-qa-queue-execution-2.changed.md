@@ -1,0 +1,1 @@
+A project planner that is missing or archived is cleared from the project again by the observing pass, with one durable notice for that episode and a fallback to the Nucleus planner; a live project planner is asked first, and a cleared rung still counts as failed for the decider rule.

@@ -1,0 +1,1 @@
+A T3 task that enters `blocked`, `error`, `needs_attention` or an attention escalation unsettles its worker thread, so the stuck task shows in T3's main list; returning to work or review settles it again through the ordinary rules.

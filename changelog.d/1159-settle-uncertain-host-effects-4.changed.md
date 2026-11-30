@@ -1,0 +1,1 @@
+A phase blocked on an uncertain effect past a short bound raises attention naming the blocking effect with `retry_effect` suggested, and the task's owner gets the ordinary attention notice. The phase is kept, so the answer resumes the same review.

@@ -1,0 +1,1 @@
+Slot admission names the limit that refuses a request as a typed fact rather than matching the word "Global" in the wait text, reads its two dispatch-pass facts through one cached reader, and writes every wait label through one rule. The pending snapshot verification faults a test injects no longer ship in the worker; no behaviour changes.

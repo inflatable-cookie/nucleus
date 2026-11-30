@@ -1,0 +1,1 @@
+**Saved profiles.** Existing profiles and recorded diagnostics still load: the old weight 1 reads as Default, 2 as More and 3–10 as Most (a deliberate compression of the old range), and the old Cost value is discarded. Nothing stored is rewritten; the next profile save writes only the new form.

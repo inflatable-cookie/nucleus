@@ -1,0 +1,1 @@
+Removed `core/recovery/merge-occurrence.ts` and its derived-witness rules, the `restart`-to-closeout lever, and terminal/fenced `stop` turn-lever bypasses in favour of `turn.release` and `closeout.now`.

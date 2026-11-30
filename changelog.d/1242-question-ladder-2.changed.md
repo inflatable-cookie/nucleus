@@ -1,0 +1,1 @@
+Each recorded consult or escalation keeps its readback identity: the cause is read from the record's own line, which is what the episode id derives from, while the run, question and refusal class come from the typed payload written beside it.

@@ -1,0 +1,1 @@
+BB can become a third Nucleus host (Spec 062). Phase 0 proves its transport before any later phase depends on it, against an isolated BB server: a BB plugin connects out to the Nucleus service on the existing owner-only socket, declares the `host-executor` role, and answers bounded host operations through `bb.sdk`, so the service never hand-decodes BB's undocumented HTTP routes.

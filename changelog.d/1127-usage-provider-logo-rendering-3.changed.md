@@ -1,0 +1,1 @@
+"Plenty of room" now means projected use at reset of 80% or less; above that the verdict reads "On track" with the spare share. The used bar takes the state colour (red when it will run out), and reset times round to the nearest minute.

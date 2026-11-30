@@ -2,7 +2,8 @@
 
 ## Changelog fragments
 
-Pull requests add a Markdown fragment under `changelog.d/`; they do not edit
+Pull requests add `changelog.d/<task-number>-<slug>.<type>.md`, with type
+`added`, `changed`, `fixed`, `removed` or `security`; they do not edit
 `CHANGELOG.md`'s `[Unreleased]` section. When cutting a release, collect and
 review the fragments, curate their entries into a dated version section in
 `CHANGELOG.md`, leave an empty `[Unreleased]`, and remove the folded fragment
@@ -58,9 +59,24 @@ Publishing, changing repository visibility and editing CI or release workflows
 require operator authorization. Keep fixtures synthetic and private evidence out
 of the published tree. Preserve the original tag and assets of a published
 release. The Rust release model is [Spec 070 ruling 39](../specs/070-small-engine.md#rulings):
-per-platform archives on GitHub Releases through Effigy's pipeline, with
-operator approval before tagging. A Homebrew tap waits until Nucleus is ready
-for other people to use.
+per-platform archives on GitHub Releases through Effigy's pipeline. `engine/Cargo.toml`
+is the version source. Effigy folds fragments and updates the workspace and
+package versions. A repository-owned pre-gate stages both lockfiles for the same
+preparation commit. Its journal restores them if preparation fails or is
+interrupted; recovery refuses unexpected edits.
+
+A release runs `effigy release:run -- run` from a clean source commit. Resume
+with `effigy release:run -- resume <run>`. The wrapper recovers any interrupted
+lockfile preparation before invoking Effigy. After lockfile recovery, abort the
+unpublished run with `effigy release:run -- abort --yes` before starting again.
+Its certify gates require exactly one successful manual `ci.yml` run for the source commit, then
+run `effigy qa` and `effigy engine:machete` on the prepared commit. Certify
+captures the signed archive and checksum. One publish approval covers the tag
+and GitHub Release. Existing incomplete or conflicting assets stop reconciliation;
+never move tags or overwrite assets. Verification downloads the published assets
+and installs them into scratch using the shared unpacker. CI does not publish.
+
+A Homebrew tap waits until Nucleus is ready for other people to use.
 
 ## Historical TypeScript runtime package
 

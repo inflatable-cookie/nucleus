@@ -1,0 +1,1 @@
+The board's project selector now has one compact top row: the project search takes the remaining width, with a Clear project selection icon button beside the Settings icon. The Enabled switch, the All and None buttons and the selection-count row are gone.

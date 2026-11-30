@@ -1,0 +1,40 @@
+name: CI
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qa:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      NUCLEUS_SCRATCH_ROOT: ${{ runner.temp }}
+      OXIDE_TASK_SCRATCH_ROOT: ${{ runner.temp }}
+      OXIDE_POOL: ${{ runner.temp }}/oxide-pool
+      OXIDE_POOL_CREATE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '26.11.0'
+      - name: Install pinned tools
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --component rustfmt --component clippy
+          rustup default 1.100.0
+          cargo install --locked --git https://github.com/inflatable-cookie/effigy.git --rev e6f65c12a550c64c93b3d9173c4067d59892b1cd effigy
+          cargo install --locked --git https://github.com/inflatable-cookie/oxide.git --rev 36b261b3dc85447ff7bdf98a4cd07313dcf3b8bc oxide-storage
+          cargo install --locked cargo-nextest --version 0.9.145
+          cargo install --locked cargo-deny --version 0.19.4
+          cargo install --locked cargo-machete --version 0.9.2
+      - name: Install locked dependencies
+        run: |
+          npm ci
+          cargo fetch --locked --manifest-path engine/Cargo.toml
+      - name: Run QA and dependency gate
+        env:
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          effigy qa
+          effigy engine:machete

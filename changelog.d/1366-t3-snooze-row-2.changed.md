@@ -1,0 +1,1 @@
+T3Code: the top-level role-thread fallback is retired. A role that cannot be created as the task parent's native child (provider missing or not ready, an archived or deleted parent, a different checkout, a parent T3 will not run) refuses before the send and the task waits visibly with the reason and the fix (`nucleus t3 install`) instead of launching a thread nothing would own.

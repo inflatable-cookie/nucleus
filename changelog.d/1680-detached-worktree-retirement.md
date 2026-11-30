@@ -1,1 +1,0 @@
-- Worktree retirement moves a finished task's detached folder (missing `.git` and unlisted in `git worktree list`) into 24-hour trash, prunes any stale registration, and stops retrying instead of failing with `not a git repository`.

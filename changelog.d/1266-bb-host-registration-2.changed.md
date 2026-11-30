@@ -1,0 +1,1 @@
+Repositories can opt into it with `repository.set hostKind: "bb"`; Paseo stays the default host, T3Code is unchanged, and a live task never changes host. BB dispatches no task yet: the registered host refuses every task-workflow call by name.

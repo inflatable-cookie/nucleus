@@ -1,0 +1,1 @@
+`hostRunEndpoint.retentionFailures` is now a typed record: `clear`, `unresolved` with the exact durable total and its bounded sample, or `unknown` with the reason the set could not be read. An unreadable set is never reported as clear (a client reading `null` for "nothing outstanding" now reads `state: "clear"`).

@@ -1,0 +1,1 @@
+BB (getbb.app) joins Paseo and T3Code as a designed Nucleus host. The new design note puts one BB workspace per task, with the worker, reviewer, coordinator and proof executor threads sharing the task's worktree and the whole group nested under the task's planner thread — the Paseo plugin cannot do that nesting, which is the reason BB is worth hosting.

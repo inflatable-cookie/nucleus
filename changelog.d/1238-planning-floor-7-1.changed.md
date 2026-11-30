@@ -1,0 +1,1 @@
+Durable operations record their pre-send receipt from one typed proof: a refusal that may prove nothing was sent is decided once, with the parked restart's own evidence hashes and the shared unchanged-attempt facts, instead of two long conjunctions inside the settle path. An operation's lane key now reads its payload through the shared schemas rather than casting it.

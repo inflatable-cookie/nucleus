@@ -1,0 +1,1 @@
+The preserved external workspace's catalog archive, the task workspace lifecycle and the retained/accepted-PR workspace policy now have one owner per mechanism. Most of what they do is unchanged; the behaviour changes are named below.

@@ -1,0 +1,1 @@
+Classify exhausted live/archived `snapshotSequence` retries as `T3InventoryChurnError` (`HostReadRefusalError`) so moving inventory remains a bounded operation refusal instead of taking T3 offline or dropping model eligibility, while preserving complete-inventory refusals for deletion, origin absence, and archive cleanup.

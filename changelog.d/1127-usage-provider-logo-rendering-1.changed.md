@@ -1,0 +1,1 @@
+Usage gauge: provider logos now render as bundled PNG marks cropped to the mark and tinted to the theme, in the Paseo sidebar rings (slightly larger: 26 px ring, 14 px mark) and on the Usage page in the plugin and the web board.

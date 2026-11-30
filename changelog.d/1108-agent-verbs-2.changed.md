@@ -1,0 +1,1 @@
+Before any message is sent, Nucleus observes the recipient thread. An archived or gone thread is never sent to: an `ask` moves on to the next rung (the project planner, a decider, then the board), and a `tell` to a planner with no live planner waits in that project's inbox and reaches the next live planner. A named agent that is archived or gone is refused with its state.

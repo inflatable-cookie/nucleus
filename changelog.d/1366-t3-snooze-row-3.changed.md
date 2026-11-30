@@ -1,0 +1,1 @@
+T3Code: support-thread tags and `thread_created` cards are gone, and a row title gets its own command identity per title (with its own failure label), so a changed title is never refused as a changed payload under a spent command.

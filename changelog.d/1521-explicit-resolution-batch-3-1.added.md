@@ -1,0 +1,1 @@
+Added explicit resolution commands `turn.take`, `turn.release`, `merge.now` and `closeout.now` (Spec 067 batch 3), including exact-head review / operator source acceptance and unknown-merge-outcome hard gates, coordinator access to `merge.now` and `closeout.now`, and operator-only `unverified_merge` acceptance.

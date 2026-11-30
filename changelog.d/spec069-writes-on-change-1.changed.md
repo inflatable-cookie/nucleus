@@ -1,0 +1,1 @@
+A host going down or coming back now writes one outage record, not a record on every task (Spec 069 §3). The board card, `next`, task detail and the wall-time budget work each task's host wait out from that record when they are read, and the budget keeps a closed outage off the task's wall time.

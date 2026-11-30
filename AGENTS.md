@@ -42,7 +42,8 @@ Existing npm scripts stay package-native; do not add wrappers around Effigy.
 ## Changelog
 
 Each pull request adds a Markdown fragment under `changelog.d/`, named
-`<task-number>-<short-slug>.md`. Put the user-facing change in the fragment;
+`<task-number>-<short-slug>.<type>.md`, where type is `added`, `changed`,
+`fixed`, `removed` or `security`. Put the user-facing change in the fragment;
 do not edit `CHANGELOG.md`'s `[Unreleased]` section. Release preparation folds
 all fragments into the changelog and removes the folded files.
 
