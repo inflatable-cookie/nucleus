@@ -22,7 +22,7 @@ export function recoverLocks(root) {
       }
     }
     rmSync(journalPath(root));
-    return;
+    return 'committed';
   }
   for (const path of paths) {
     const actual = readFileSync(join(root, path));
@@ -36,6 +36,7 @@ export function recoverLocks(root) {
   }
   execFileSync('git', ['restore', '--source=HEAD', '--staged', '--worktree', '--', ...paths], { cwd: root });
   rmSync(journalPath(root));
+  return 'restored';
 }
 
 export function prepareLocks(root, version, members, checkpoint = () => {}) {

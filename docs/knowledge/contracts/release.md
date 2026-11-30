@@ -67,7 +67,9 @@ interrupted; recovery refuses unexpected edits.
 
 A release runs `effigy release:run -- run` from a clean source commit. Resume
 with `effigy release:run -- resume <run>`. The wrapper recovers any interrupted
-lockfile preparation before invoking Effigy. Its certify gates
+lockfile preparation before invoking Effigy. After lockfile recovery, abort the
+unpublished run with `effigy release:run -- abort --yes` before starting again.
+Its certify gates
 require exactly one successful manual `ci.yml` run for the source commit, then
 run `effigy qa` and `effigy engine:machete` on the prepared commit. Certify
 captures the signed archive and checksum. One publish approval covers the tag
