@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -63,7 +63,12 @@ export function prepareLocks(root, version, members, checkpoint = () => {}) {
   mkdirSync(dirname(journalPath(root)), { recursive: true });
   writeFileSync(journalPath(root), JSON.stringify(journal), { flag: 'wx', mode: 0o600 });
   try {
-    for (const path of paths) { writeFileSync(join(root, path), after[path]); checkpoint(path); }
+    for (const path of paths) {
+      const temporary = join(root, '.effigy', `nucleus-release-${path.replaceAll('/', '-')}.tmp`);
+      writeFileSync(temporary, after[path], { mode: statSync(join(root, path)).mode & 0o777 });
+      renameSync(temporary, join(root, path));
+      checkpoint(path);
+    }
     execFileSync('git', ['add', '--', ...paths], { cwd: root });
     checkpoint('staged');
   } catch (error) {

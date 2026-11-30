@@ -30,6 +30,7 @@ check = "release:check"
 verify = "release:verify"
 
 [tasks]
+"release:test" = "node --test scripts/release-sync-lock.test.mjs scripts/release-github.test.mjs"
 "release:run" = "node scripts/release-run.mjs {args}"
 "release:sync-lock" = "node scripts/release-sync-lock.mjs"
 "release:ci" = "node scripts/release-ci.mjs"

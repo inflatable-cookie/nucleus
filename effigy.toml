@@ -67,6 +67,7 @@ fmt = "node scripts/format-changed-typescript.mjs"
 # Fast checks first: a type or docs failure surfaces in seconds, not after the unit stage.
 qa = [
   { task = "engine:fmt" },
+  { task = "release:test" },
   { task = "engine:deny" },
   { task = "engine:check" },
   { task = "engine:clippy" },

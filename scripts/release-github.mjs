@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { configuredScratchRoot } from '../shared/scratch-root.mjs';
 
+function main() {
 const input = JSON.parse(readFileSync(process.env.EFFIGY_RELEASE_INPUT, 'utf8'));
 if (input.schema !== 'effigy.release.input.v1' || input.identities?.length !== 1) throw Error('Invalid release input');
 const tag = input.identities[0].tag;
@@ -26,12 +27,12 @@ const result = spawnSync('gh', ['api', '-i', `repos/${repo}/releases/tags/${tag}
 const status = Number(result.stdout.match(/^HTTP\/\S+\s+(\d+)/)?.[1]);
 function output(committed, note) { writeFileSync(process.env.EFFIGY_RELEASE_OUTPUT, JSON.stringify({ schema: 'effigy.release.output.v1', committed, note })); }
 if (status === 404) {
-  if (process.argv[2] === 'check') { output(false, 'Release is absent'); process.exit(0); }
+  if (process.argv[2] === 'check') { output(false, 'Release is absent'); return; }
   if (process.argv[2] !== 'publish') throw Error('Release is absent');
   // Failure after this point is unknown; never clobber existing assets.
   execFileSync('gh', ['release', 'create', tag, '--verify-tag', '--title', tag, '--generate-notes', ...files.map(f => f.path)], { stdio: 'inherit' });
   output(true, `Published ${tag}`);
-  process.exit(0);
+  return;
 }
 if (status !== 200) throw Error(`Cannot inspect GitHub release: ${result.stderr || result.stdout}`);
 const boundary = result.stdout.match(/\r?\n\r?\n/);
@@ -41,7 +42,7 @@ const assets = release.assets ?? [];
 if (release.draft || assets.length !== 2 || names.some(name => !assets.some(asset => asset.name === name && asset.state === 'uploaded'))) {
   output('unknown', 'Release assets are incomplete or conflicting');
   if (process.argv[2] !== 'check') throw Error('Release assets are incomplete or conflicting');
-  process.exit(0);
+  return;
 }
 const scratch = mkdtempSync(join(configuredScratchRoot(), 'release-verify-'));
 try {
@@ -49,7 +50,7 @@ try {
   for (const f of files) if (createHash('sha256').update(readFileSync(join(scratch, basename(f.path)))).digest('hex') !== f.sha256) {
     output('unknown', 'Published asset digest conflicts with the candidate');
     if (process.argv[2] !== 'check') throw Error('Published asset digest conflicts with the candidate');
-    process.exit(0);
+    return;
   }
   if (process.argv[2] === 'publish') throw Error('Release already exists; refusing to overwrite');
   if (process.argv[2] === 'verify') {
@@ -61,3 +62,7 @@ try {
   }
   output(true, `Verified ${release.html_url}`);
 } finally { rmSync(scratch, { recursive: true, force: true }); }
+
+}
+
+main();
