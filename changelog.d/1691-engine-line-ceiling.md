@@ -1,0 +1,1 @@
+- The engine's production code is back under its 50,000-line ceiling. The change is internal consolidation; no behaviour, wire, stored or CLI shape changed.
