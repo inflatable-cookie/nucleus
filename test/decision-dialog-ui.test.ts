@@ -40,6 +40,7 @@ const base: DecisionView = {
 async function setup(decision: DecisionView) {
   const { DecisionDialog } = await import("../client/records/decision-dialog");
   const answers: Record<string, unknown>[] = [];
+  const declarations: unknown[] = [];
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -49,6 +50,8 @@ async function setup(decision: DecisionView) {
       children: h(PluginRpcProvider, {
         invoke: async (method: string, input: unknown) => {
           if (method === "decision.get") return decision;
+          if (method === "decision.authorModelsGet") return { githubAuthor: "octocat", head: "a".repeat(40) };
+          if (method === "decision.authorModelsDeclare") { declarations.push(input); return { ok: true }; }
           if (method === "decision.answer") {
             answers.push(input as Record<string, unknown>);
             return decision;
@@ -85,6 +88,7 @@ async function setup(decision: DecisionView) {
   return {
     ui,
     answers,
+    declarations,
     close: () => {
       ui.update(h("View"));
       client.clear();
@@ -228,4 +232,29 @@ test("arrow keys move focus and Enter submits the selected choice", async () => 
   } finally {
     close();
   }
+});
+
+
+test("author models can be declared from the Inbox decision", async () => {
+  const { ui, declarations, close } = await setup({
+    ...base, gate: true, authorModelsTask: "review-1",
+    choices: [
+      { id: "wait", label: "Keep waiting for a declaration", consequence: "" },
+      { id: "cancel", label: "Cancel the review", consequence: "" },
+    ],
+  });
+  try {
+    await waitFor(() => Boolean(ui.query("Models")), 4000, "author prefill");
+    assert.match(ui.text(), /octocat/);
+    assert.match(ui.text(), /a{40}/);
+    assert.ok(ui.query("Use option: Keep waiting for a declaration"));
+    assert.ok(ui.query("Use option: Cancel the review"));
+    assert.equal(ui.get("Declare").props.disabled, true);
+    ui.type("Models", "openai/model-a\nanthropic/model-b");
+    ui.press("Declare");
+    await waitFor(() => declarations.length === 1, 4000, "declaration sent");
+    assert.deepEqual(declarations[0], {
+      task: "review-1", githubAuthor: "octocat", models: ["openai/model-a", "anthropic/model-b"],
+    });
+  } finally { close(); }
 });

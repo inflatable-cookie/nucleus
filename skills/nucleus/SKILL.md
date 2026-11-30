@@ -79,11 +79,13 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   remove an existing legacy key. Adding a key or changing its value requires
   a supported key.
 
-  For review entry, use `--review PR_URL HEAD` with the exact full head. The
-  operator supplies `--author-declaration FILE` to enable dispatch. The JSON
-  object contains `models`, `githubAuthor`, `authoringSystem`, `attestedBy` and
-  `provenance`. For an existing unlaunched review entry, the operator can use
-  `nucleus declare-author-models REF FILE`. Choose the repository explicitly when required.
+  For review entry, use `--review PR_URL HEAD` with the exact full head.
+  Admission also accepts `--author-declaration FILE` with operator authority.
+  For an unlaunched review entry, the operator declares models on the Inbox
+  card. A planner may record the operator’s chat declaration with
+  `nucleus declare-author-models REF FILE --relayed "<his exact words>"`.
+  The JSON object contains `models`, `githubAuthor`, `authoringSystem`,
+  `attestedBy` and `provenance`. Choose the repository explicitly when required.
   For audits and assessments, add `reportOnly: true` under `queue` alongside
   `complexity`. A lane is optional. Without a lane the worker sends its
   findings as text, the task finishes as Done, and the findings reach the

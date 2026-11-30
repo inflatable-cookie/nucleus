@@ -473,14 +473,23 @@ impl Service {
     pub(super) async fn declare_author_models(
         &self,
         id: &str,
-        declaration: AuthorDeclaration,
+        mut declaration: AuthorDeclaration,
+        relayed: Option<String>,
         authority: &Authority,
         session: Option<&crate::acp::WriteAccess>,
         scope: &ControllerScope,
     ) -> Result<TaskRow, ServiceError> {
-        if !matches!(authority, Authority::Operator { .. }) {
-            return Err(ServiceError::AuthorDeclarationOperator);
-        }
+        let relay = match (authority, relayed) {
+            (Authority::Operator { .. }, None) => None,
+            (Authority::Planner { actor }, Some(quote)) if scope.actor() == Some(actor) => {
+                if quote.trim().is_empty() || quote.encode_utf16().count() > 48_000 {
+                    return Err(ServiceError::Input);
+                }
+                declaration.attested_by = format!("operator, relayed by planner {actor} from chat");
+                Some((actor.as_str(), quote))
+            }
+            _ => return Err(ServiceError::AuthorDeclarationOperator),
+        };
         let _fence = self.command_fence(id, session.is_some()).await?;
         self.storage.database().verify()?;
         let row = {
@@ -488,9 +497,15 @@ impl Service {
             state.command_authority(authority)?;
             self.command_row(&state, id, scope, session)?
         };
-        let updated = self
+        let mut updated = self
             .attest_review_entry(row.task.clone(), Some(declaration))
             .await?;
+        if let Some((thread, quote)) = &relay {
+            updated.record_author_relay(
+                format!("operator, relayed by planner {thread} from chat"),
+                quote.clone(),
+            );
+        }
         let mut state = self.state.lock().await;
         let project = self
             .resolve_project(&state, row.task.identity())?
@@ -509,13 +524,43 @@ impl Service {
                 "the operator chose to cancel this review in the Inbox",
             ));
         }
-        let version = self.commit(
-            &mut state,
-            &row,
-            &updated,
-            &event("author_models_declared"),
-            None,
-        )?;
+        let mut audit = event("author_models_declared");
+        if let Some((thread, quote)) = &relay {
+            audit.detail = serde_json::json!({"author": format!("operator, relayed by planner {thread} from chat"), "relayed": quote}).to_string();
+        }
+        let asking = row.task.identity().origin_thread.as_deref();
+        let recording = relay.as_ref().map(|(thread, _)| *thread);
+        let version = if let Some(thread) = asking.filter(|thread| Some(*thread) != recording) {
+            let key = new_id("decision")?;
+            let tell_id = new_id("tell")?;
+            let text = format!("Author models were declared for {}.", row.reference());
+            let tell = TellSubmission {
+                key: &key,
+                sender: "Nucleus",
+                direct: Some(thread),
+                from_project: &project,
+                text: &text,
+                recorded_at: audit.at,
+                no_live_planners: &[],
+            };
+            let audit = crate::presentation::decorate(&row.task, &updated, &audit, &state.store);
+            let allowance = state.allowance_transition(&row.task, &updated, &audit.kind);
+            let (wait, changed) = state.task_wait_transition(&row.task, &updated)?;
+            let version = state.store.save_accounted_with_notice(
+                &row,
+                &updated,
+                &audit,
+                allowance,
+                changed,
+                (&project, &tell, &tell_id),
+            )?;
+            state.apply_task_wait(&updated, wait, changed);
+            self.task_committed(&mut state, &row, &updated, &audit, version);
+            self.tell_wake.notify_one();
+            version
+        } else {
+            self.commit(&mut state, &row, &updated, &audit, None)?
+        };
         Ok(TaskRow {
             task: updated,
             version,

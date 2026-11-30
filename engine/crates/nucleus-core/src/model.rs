@@ -887,6 +887,14 @@ pub(crate) struct ReviewAuthor {
     head: Head,
     pub(crate) worker_head: Option<Head>,
     declaration: AuthorDeclaration,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relay: Option<AuthorRelay>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct AuthorRelay {
+    author: String,
+    relayed: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1068,8 +1076,16 @@ impl Task {
             head: self.pr.as_ref()?.head.clone(),
             worker_head: None,
             declaration,
+            relay: None,
         }));
         Some(self)
+    }
+
+    /// Record the operator's exact words and the planner who relayed them.
+    pub fn record_author_relay(&mut self, author: String, relayed: String) {
+        if let Some(review_author) = &mut self.threads.review_author {
+            review_author.relay = Some(AuthorRelay { author, relayed });
+        }
     }
 
     /// An operator can attest the original head before this review entry launches.

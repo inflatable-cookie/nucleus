@@ -181,6 +181,7 @@ export function boardDecision(
     },
     status,
     gate: Boolean(decision.task),
+    ...(decision.task?.kind === "author_models" ? { authorModelsTask: decision.task.taskId } : {}),
     answer:
       answer && (chosen || answer.answer)
         ? {
@@ -750,6 +751,16 @@ export function createRustPlanning(
         input.project,
       );
       return boardDecision(record, row.board.key, row.project);
+    },
+    "decision.authorModelsGet": (input: { task: string }) =>
+      rust.board.read(z.object({ githubAuthor: z.string(), head: z.string() }),
+        `/tasks/${encodeURIComponent(input.task)}/author-models`),
+    "decision.authorModelsDeclare": async (input: { task: string; githubAuthor: string; models: string[] }) => {
+      await rust.board.command(input.task, { declareAuthorModels: {
+        models: input.models, githubAuthor: input.githubAuthor, authoringSystem: "External author",
+        attestedBy: "operator (board)", provenance: "Declared by the operator on the board.",
+      } });
+      return { ok: true };
     },
     "decision.answer": async (input: {
       id: string;

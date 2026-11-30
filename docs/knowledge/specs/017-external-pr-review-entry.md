@@ -410,9 +410,10 @@ review it.
 Models are concrete provider/model names. Nucleus compares the final part
 case-insensitively and refuses opaque names such as `provider/unknown`.
 
-For the Rust engine, the operator can pass `--author-declaration FILE` with
-`nucleus task.add --review PR_URL HEAD`, or send the same JSON object as
-`authorDeclaration` in task admission. The object has `models`, `githubAuthor`,
+For the Rust engine, an operator-authorized admission may provide an
+`authorDeclaration` JSON object. With operator authority, `nucleus task.add
+--review PR_URL HEAD --author-declaration FILE` supplies the same object.
+The object has `models`, `githubAuthor`,
 `authoringSystem`, `attestedBy` and `provenance`. Admission verifies the open PR's
 head and GitHub login, then stores the declaration on the task. The first
 review uses that head. An authenticated worker report can establish a revised
@@ -421,12 +422,14 @@ A head without either source of evidence cannot start a role.
 
 An unlaunched review entry without a declaration waits for author models and
 raises an operator decision in the Inbox even if GitHub is unavailable or the
-head has changed. The operator can run
-`nucleus declare-author-models REF FILE` with the same JSON to attest the
-already-recorded PR head and GitHub author. The command uses the admission
-checks, records the declaration and wakes the task. The Inbox also lets the
-operator keep waiting for evidence or cancel the review. If the head changed,
-the operator can cancel and submit a review entry for the new head.
+head has changed. The operator declares models on the board; GitHub supplies the
+author and the recorded head is shown. A planner may record the operator’s chat
+declaration with `nucleus declare-author-models REF FILE --relayed "EXACT QUOTE"`.
+Nucleus records the exact quote and relaying thread as the operator’s attestation.
+Both paths use the admission checks, record the declaration and wake the task.
+The Inbox decision closes without notifying the relaying planner; another asking
+thread still receives a notice. The operator can also keep waiting or cancel.
+If the head changed, cancel and submit a review entry for the new head.
 
 On authenticated `changes_required` for the current reviewer and head, wait
 for the reviewer to release the run. Select a revision worker through the

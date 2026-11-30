@@ -280,7 +280,7 @@ export const decision = z.object({
       answeredAtMs: integer,
     })
     .nullable(),
-  task: z.object({ taskId: z.string(), taskVersion: z.number() }).optional(),
+  task: z.object({ taskId: z.string(), taskVersion: z.number(), kind: z.string().optional() }).optional(),
   withdrawn: z.boolean().optional(),
 });
 export const themeInputs = z.object({
