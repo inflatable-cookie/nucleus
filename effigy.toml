@@ -53,6 +53,8 @@ venv="$(mktemp -d "$scratch/engine-lines.XXXXXX")"
 "engine:clippy" = "oxide clippy --manifest-path engine/Cargo.toml --all-targets --all-features {args} -- -D warnings"
 "engine:nextest" = "oxide exec --manifest-path engine/Cargo.toml -- cargo nextest run --manifest-path engine/Cargo.toml {args}"
 "engine:stage" = "node scripts/stage-engine-release.mjs {args}"
+"engine:package" = "node scripts/package-engine-release.mjs {args}"
+"engine:install" = "node scripts/install-engine-release.mjs {args}"
 # Proves a move PR changed no moved code; see scripts/check-moves.ts.
 "check:moves" = "node --import tsx scripts/check-moves.ts {args}"
 fmt = "node scripts/format-changed-typescript.mjs"

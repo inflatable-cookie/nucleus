@@ -5,10 +5,10 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-export async function buildEngineBoard(out) {
+export async function buildEngineBoard(out, source = root) {
   await mkdir(out, { recursive: true });
   const bundle = await build({
-    absWorkingDir: root,
+    absWorkingDir: source,
     entryPoints: ['client/web/engine-index.tsx'],
     outfile: 'app.js',
     write: false,
@@ -21,9 +21,9 @@ export async function buildEngineBoard(out) {
       setup(api) {
         api.onResolve({ filter: /^\./ }, args => {
           const target = resolve(args.resolveDir, args.path);
-          if (args.importer.startsWith(join(root, 'client') + '/') &&
-              (target === join(root, 'client/shell') || target === join(root, 'client/shell/index'))) {
-            return { path: join(root, 'client/web/shell.tsx') };
+          if (args.importer.startsWith(join(source, 'client') + '/') &&
+              (target === join(source, 'client/shell') || target === join(source, 'client/shell/index'))) {
+            return { path: join(source, 'client/web/shell.tsx') };
           }
           return null;
         });

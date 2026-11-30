@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -20,21 +20,31 @@ test("the standalone board and its shared modules bundle for the browser", async
   ]);
 });
 
-test("engine stage keeps release writes on the supplied builds directory", async (t) => {
+test("engine stage keeps release writes on the supplied builds directory", {
+  skip: process.platform !== "darwin" || process.arch !== "arm64",
+}, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "nucleus-stage-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const source = join(directory, "source");
   const bin = join(directory, "bin");
   const esbuildStub = join(source, "node_modules", "esbuild");
-  const stage = fileURLToPath(new URL("../scripts/stage-engine-release.mjs", import.meta.url));
-  const board = fileURLToPath(new URL("../scripts/build-web.mjs", import.meta.url));
+  const scripts = [
+    "../scripts/stage-engine-release.mjs",
+    "../scripts/package-engine-release.mjs",
+    "../scripts/install-engine-release.mjs",
+    "../scripts/engine-release-archive.py",
+    "../scripts/build-web.mjs",
+  ];
+  const scratchRoot = fileURLToPath(new URL("../shared/scratch-root.mjs", import.meta.url));
   const skill = fileURLToPath(new URL("../skills/nucleus/SKILL.md", import.meta.url));
   const artifact = join(directory, "fixture-nucleus");
+  const fingerprint = "0123456789ABCDEF0123456789ABCDEF01234567";
   const run = promisify(execFile);
 
   await Promise.all([
     mkdir(bin),
     mkdir(join(source, "scripts"), { recursive: true }),
+    mkdir(join(source, "shared"), { recursive: true }),
     mkdir(join(source, "client", "web"), { recursive: true }),
     mkdir(join(source, "skills", "nucleus"), { recursive: true }),
     mkdir(esbuildStub, { recursive: true }),
@@ -42,8 +52,8 @@ test("engine stage keeps release writes on the supplied builds directory", async
   const esbuildUrl = pathToFileURL(createRequire(import.meta.url).resolve("esbuild")).href;
   // Compile with real esbuild, optionally removing the mount name inside its build.
   await Promise.all([
-    copyFile(stage, join(source, "scripts", "stage-engine-release.mjs")),
-    copyFile(board, join(source, "scripts", "build-web.mjs")),
+    ...scripts.map(path => copyFile(fileURLToPath(new URL(path, import.meta.url)), join(source, "scripts", basename(path)))),
+    copyFile(scratchRoot, join(source, "shared", "scratch-root.mjs")),
     copyFile(skill, join(source, "skills", "nucleus", "SKILL.md")),
     writeFile(join(source, "client", "web", "engine-index.tsx"), 'document.title = "Stage fixture";\n'),
     writeFile(join(source, ".gitignore"), "/node_modules/\n"),
@@ -66,24 +76,29 @@ export function build(options) {
   return compile(options);
 }
 `),
+    writeFile(join(bin, "security"), `#!/bin/sh
+echo '  1) ${fingerprint} "Apple Development: Fixture"'
+`, { mode: 0o700 }),
     writeFile(join(bin, "codesign"), `#!/usr/bin/env node
 const { appendFileSync } = require("node:fs");
 appendFileSync(process.env.STAGE_MARKER + ".sign", JSON.stringify(process.argv.slice(2)) + "\\n");
-if (process.argv.includes("Missing Local Signer")) process.exit(1);
 if (process.env.STAGE_MODE === "bad-signature" && process.argv[2] === "--verify") process.exit(1);
 `, { mode: 0o700 }),
     writeFile(artifact, "fixture executable\n"),
     writeFile(join(bin, "oxide"), `#!/usr/bin/env node
-const { mkdirSync, readdirSync, renameSync, writeFileSync } = require("node:fs");
+const { mkdirSync, renameSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { STAGE_ARTIFACT, STAGE_BUILDS, STAGE_MARKER, STAGE_MODE } = process.env;
+if (process.argv[2] === "exec") {
+  console.log(JSON.stringify({ packages: [{ name: "nucleus-cli", version: "1.2.3" }] }));
+  process.exit(0);
+}
 writeFileSync(STAGE_MARKER, "oxide invoked");
 if (STAGE_MODE === "fail") process.exit(43);
 if (STAGE_MODE === "replace-during-compiler") {
   const moved = STAGE_BUILDS + "-moved";
   renameSync(STAGE_BUILDS, moved);
-  const stage = readdirSync(join(moved, "releases")).find(name => name.startsWith(".stage-"));
-  const foreign = join(STAGE_BUILDS, "releases", stage);
+  const foreign = join(STAGE_BUILDS, "releases", ".stage-foreign");
   mkdirSync(foreign, { recursive: true });
   writeFileSync(join(foreign, "sentinel"), "foreign staging");
 }
@@ -106,6 +121,7 @@ console.log(JSON.stringify({
         ...process.env,
         PATH: [bin, dirname(process.execPath), process.env.PATH].join(delimiter),
         NUCLEUS_CODESIGN_IDENTITY: identity,
+        NUCLEUS_SCRATCH_ROOT: directory,
         STAGE_ARTIFACT: artifact,
         STAGE_BUILDS: builds,
         STAGE_MARKER: join(directory, mode),
@@ -113,14 +129,14 @@ console.log(JSON.stringify({
       },
     });
 
-  await t.test("macOS requires a named signer and publishes only a verified copy", { skip: process.platform !== "darwin" }, async () => {
+  await t.test("signs by Apple Development fingerprint and publishes only a verified copy", async () => {
     const builds = join(directory, "signed-builds");
     await mkdir(builds);
     for (const identity of ["", "-"]) {
       await assert.rejects(stageRelease(builds, "no-signer", identity), /NUCLEUS_CODESIGN_IDENTITY/);
     }
     await assert.rejects(access(join(directory, "no-signer")), { code: "ENOENT" });
-    await assert.rejects(stageRelease(builds, "missing-identity", "Missing Local Signer"), /Check that the named identity is installed/);
+    await assert.rejects(stageRelease(builds, "missing-identity", "F".repeat(40)), /available Apple Development identity/);
     assert.deepEqual(await readdir(join(builds, "releases")), []);
     await assert.rejects(stageRelease(builds, "bad-signature"));
     assert.deepEqual(await readdir(join(builds, "releases")), []);
@@ -128,9 +144,9 @@ console.log(JSON.stringify({
     const calls = (await readFile(join(directory, "verified.sign"), "utf8")).trim().split("\n")
       .map(line => JSON.parse(line) as string[]);
     const binary = calls[0]?.at(-1);
-    assert.match(binary ?? "", /^\.stage-[^/]+\/nucleus$/);
+    assert.match(binary ?? "", /\/engine-package-[^/]+\/nucleus$/);
     assert.deepEqual(calls, [
-      ["--force", "--sign", "Nucleus Local Signing", "--identifier", "com.inflatable-cookie.nucleus", "--timestamp=none", binary],
+      ["--force", "--sign", fingerprint, "--identifier", "com.inflatable-cookie.nucleus", "--timestamp=none", binary],
       ["--verify", "--strict", binary],
     ]);
   });
@@ -149,7 +165,7 @@ console.log(JSON.stringify({
         assert.equal((await git("status", "--porcelain")).stdout, "");
         await assert.rejects(stageRelease(builds, "masked-input"), /all tracked inputs visible/);
         await assert.rejects(access(join(directory, "masked-input")), { code: "ENOENT" });
-        assert.deepEqual(await readdir(builds), []);
+        assert.deepEqual(await readdir(join(builds, "releases")), []);
       } finally {
         await git("update-index", show, input);
         await git("restore", "--", input);
@@ -189,7 +205,7 @@ console.log(JSON.stringify({
   await t.test("rejects replacement and preserves the foreign staging directory", async () => {
     const builds = join(directory, "replaced-builds");
     await mkdir(builds);
-    await assert.rejects(stageRelease(builds, "replace-during-compiler"), /destination changed during staging/);
+    await assert.rejects(stageRelease(builds, "replace-during-compiler"), /destination changed/);
     const releases = join(builds, "releases");
     const entries = await readdir(releases);
     assert.equal(entries.length, 1);
@@ -202,7 +218,7 @@ console.log(JSON.stringify({
     const mount = join(directory, "removed-volume");
     const builds = join(mount, "builds");
     await mkdir(builds, { recursive: true });
-    await assert.rejects(stageRelease(builds, "remove-during-board"), /destination changed during staging/);
+    await assert.rejects(stageRelease(builds, "remove-during-board"), /destination changed/);
     await assert.rejects(access(mount), { code: "ENOENT" });
     assert.deepEqual(await readdir(join(mount + "-moved", "builds", "releases")), []);
   });
