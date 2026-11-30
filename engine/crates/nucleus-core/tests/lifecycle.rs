@@ -2,7 +2,7 @@ use nucleus_core::{
     Action, Answer, Authority, CallbackCredential, CheckState, CloseWorkspace, Command,
     CommandError, Entry, Forge, Head, Host, Identity, Launch, LaunchInputs, Observation, Observed,
     Phase, PullRequest, Question, QueuePriority, Repair, Report, RetainedThread, Review, Role,
-    RunState, Task, Verdict, WaitReason, Workspace, decide,
+    RunState, Task, Verdict, WaitReason, WorkReport, Workspace, decide,
 };
 
 const SEED: [u8; 32] = [7; 32];
@@ -496,7 +496,7 @@ fn a_stale_review_report_refreshes_the_head_without_applying_a_verdict() {
 }
 
 #[test]
-fn changes_continue_the_worker_and_allow_review_at_the_same_head() {
+fn changes_continue_the_worker_and_allow_same_head_proof() {
     let (mut task, obs) = working();
     let bearer = start(&mut task, &obs, Role::Worker, "worker", "work-1");
     report(&mut task, &bearer, Report::Work(pr('a').into()));
@@ -509,7 +509,7 @@ fn changes_continue_the_worker_and_allow_review_at_the_same_head() {
         Report::Review {
             head: sha('a'),
             decision: Review::Changes,
-            summary: "Add handling for empty input".into(),
+            summary: "Provide proof of empty-input handling".into(),
             finding_titles: Vec::new(),
         },
     );
@@ -525,7 +525,15 @@ fn changes_continue_the_worker_and_allow_review_at_the_same_head() {
         }
     );
     let bearer = start(&mut task, &worker, Role::Worker, "worker", "work-2");
-    report(&mut task, &bearer, Report::Work(pr('a').into()));
+    report(
+        &mut task,
+        &bearer,
+        Report::Work(WorkReport {
+            pull_request: pr('a'),
+            summary: Some("Head unchanged. Added the empty-input test output.".into()),
+            code_changed: false,
+        }),
+    );
     let ended = host(&task, review.clone(), RunState::Ended);
     assert_eq!(task.reconcile(&ended), Action::Advance(Phase::Reviewing));
     assert_eq!(

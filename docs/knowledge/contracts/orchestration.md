@@ -198,13 +198,14 @@ lacks the matching installed role sections, the engine includes them. See
 A worker reports the real open non-draft PR and exact pushed head from its assigned
 branch to its assigned base. Finding a branch or PR is evidence of identity.
 A readiness report comes from the current worker. On continuation or revision,
-keep the existing checkout, source custody and PR. A same-head revision after
-changes are requested returns to exact-head review with its worker summary. The
-reviewer reads the current PR description. The assignment includes a fresh
-copy from the verified PR head when it fits. An explicit code-change claim in
-the worker summary at the reviewed head asks the planner to resolve the
-contradiction. Report-only work delivers the bound lane artifact at the exact
-key, version and digest.
+keep the existing checkout, source custody and PR. The report may include a
+query or anchor on the recorded GitHub PR link. Nucleus uses the recorded URL
+and verifies the reported head with GitHub before review. After changes are
+requested, a code revision requires a new head. A same-head proof or PR
+description correction requires a summary of the update and returns to
+exact-head review. The reviewer reads the current PR description and receives
+a fresh copy from the verified head when it fits. Report-only work delivers the
+bound lane artifact at the exact key, version and digest.
 Its planner accepts that version with `complete`. See
 [report-only milestone QA](milestone-qa.md) and
 [report verification](../../../engine/crates/nucleus-core/src/command.rs).

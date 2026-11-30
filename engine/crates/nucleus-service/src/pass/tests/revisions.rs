@@ -1,5 +1,11 @@
+use axum::{
+    body::{Body, to_bytes},
+    http::Request,
+    response::Response,
+};
 use nucleus_core::RetainedThread;
 use nucleus_store::TaskAdmissionFacts;
+use tower::ServiceExt;
 
 use super::*;
 use crate::tests::{create_fixture_commit, forge_pull, git, reserved_reviewer};
@@ -32,24 +38,29 @@ impl Revision {
 }
 
 async fn revision_forge(
-    head: &Head,
+    head: Arc<std::sync::Mutex<Head>>,
 ) -> (
     GitHub,
     Arc<std::sync::Mutex<&'static str>>,
     tokio::task::JoinHandle<()>,
 ) {
-    let mut pull = forge_pull(head);
-    pull["head"]["ref"] = json!("ns-revision");
     let description = Arc::new(std::sync::Mutex::new(OLD_DESCRIPTION));
     let current = Arc::clone(&description);
-    let router = Router::new().route(
-        &format!("/repos/{REPOSITORY}/pulls/1"),
-        get(move || async move {
-            let mut pull = pull;
-            pull["body"] = json!(*current.lock().unwrap());
-            Json(pull)
-        }),
-    );
+    let pull_head = Arc::clone(&head);
+    let router = Router::new()
+        .route(
+            &format!("/repos/{REPOSITORY}/pulls/1"),
+            get(move || async move {
+                let mut pull = forge_pull(&pull_head.lock().unwrap());
+                pull["head"]["ref"] = json!("ns-revision");
+                pull["body"] = json!(*current.lock().unwrap());
+                Json(pull)
+            }),
+        )
+        .route(
+            "/graphql",
+            post(move || async move { Json(forge_checks(&head.lock().unwrap())) }),
+        );
     let (forge, server) = serve_forge(router).await;
     (forge, description, server)
 }
@@ -107,8 +118,10 @@ async fn revision(summary: &str, kind: Revision) {
     service.host = host;
     crate::profiles::tests::publish_parent_shell(&service).await;
     let reviewed_head = &service.fixture().start;
-    let (forge, description, server) = revision_forge(reviewed_head).await;
+    let pushed_head = Arc::new(std::sync::Mutex::new(reviewed_head.clone()));
+    let (forge, description, server) = revision_forge(Arc::clone(&pushed_head)).await;
     service.forge = forge;
+    let service = Arc::new(service);
     let (row, mut observation) = after_changes(&service, reviewed_head).await;
     let worktrees = service.worktrees();
     let project = service.fixture();
@@ -142,12 +155,17 @@ async fn revision(summary: &str, kind: Revision) {
         .unwrap();
         git(checkout.path(), &["add", "fix.rs"]);
         create_fixture_commit(checkout.path(), "revision");
-        git(checkout.path(), &["rev-parse", "HEAD"])
+        git(checkout.path(), &["push", "origin", checkout.branch()]);
+        git(checkout.path(), &["ls-remote", "origin", checkout.branch()])
+            .split_whitespace()
+            .next()
+            .unwrap()
             .parse()
             .unwrap()
     } else {
         reviewed_head.clone()
     };
+    *pushed_head.lock().unwrap() = head.clone();
     let pr = PullRequest {
         url: row.task.pull_request().unwrap().url.clone(),
         head: head.clone(),
@@ -168,37 +186,20 @@ async fn revision(summary: &str, kind: Revision) {
         );
         *description.lock().unwrap() = UPDATED_DESCRIPTION;
     }
-    let instance = report_revision(&service, &row, &pr, summary).await;
-    observation.host = Observed::Known(Host::Current {
-        instance,
-        state: RunState::Ended,
-    });
-    observation.forge = Observed::Known(Forge::Open {
-        pr,
-        checks: CheckState::Ready,
-    });
-    observation.workspace = Observed::Known(Workspace::Clean(head.clone()));
-    let row = service.task("revision").await.unwrap();
-    let action = decide(&row.task, &observation);
-    service
-        .apply(&row, &observation, action.clone())
-        .await
-        .unwrap();
-    let row = service.task("revision").await.unwrap();
-    if matches!(kind, Revision::Contradiction) {
-        assert!(matches!(action, Action::Ask(_)));
-        let Some(nucleus_core::Question::Work { prompt, .. }) = row.task.question() else {
-            panic!("expected a durable planner question");
-        };
-        assert!(prompt.contains(
-            "reported code changes, but the PR is still at the previously reviewed head"
-        ));
-        assert_eq!(
-            decide(&row.task, &observation),
-            Action::Wait(WaitReason::Question)
-        );
-    } else {
+    if let Some(instance) = report_revision(&service, &row, &pr, summary, kind).await {
+        observation.host = Observed::Known(Host::Current {
+            instance,
+            state: RunState::Ended,
+        });
+        observation.workspace = Observed::Known(Workspace::Clean(head.clone()));
+        let row = service.task("revision").await.unwrap();
+        observation.forge =
+            Observed::Known(service.read_forge(&row.task, &checkout).await.unwrap().0);
+        let action = decide(&row.task, &observation);
         assert_eq!(action, Action::Advance(Phase::Reviewing));
+        service.apply(&row, &observation, action).await.unwrap();
+        let row = service.task("revision").await.unwrap();
+        assert_eq!(row.task.pull_request(), Some(&pr));
         assert!(row.task.question().is_none());
         let prompt = reviewer_prompt(&service, &row, &checkout, observation, &head).await;
         kind.assert_review(&prompt, summary);
@@ -209,11 +210,12 @@ async fn revision(summary: &str, kind: Revision) {
 }
 
 async fn report_revision(
-    service: &Service,
+    service: &Arc<Service>,
     row: &TaskRow,
     pr: &PullRequest,
     summary: &str,
-) -> String {
+    kind: Revision,
+) -> Option<String> {
     let instance = row.task.run().unwrap().launch().instance.clone();
     let mut sent = row.task.clone();
     sent.record_send(&instance, now_ms()).unwrap();
@@ -222,18 +224,71 @@ async fn report_revision(
         &std::fs::read(ticket::path(service.storage.scratch(), &instance)).unwrap(),
     )
     .unwrap();
-    let payload = json!({"work": {
+    let api = crate::router(Arc::clone(service), []);
+    let mut payload = json!({"work": {
         "url": pr.url, "head": pr.head, "summary": summary,
     }});
-    service
-        .report(
-            "revision",
-            &instance,
-            &binding.credential,
-            serde_json::from_value(payload).unwrap(),
+    if matches!(kind, Revision::Contradiction) {
+        assert_refusal(
+            &api,
+            &binding,
+            &payload,
+            StatusCode::CONFLICT,
+            "requires a new head",
         )
-        .await
-        .unwrap();
+        .await;
+        assert!(
+            service
+                .task("revision")
+                .await
+                .unwrap()
+                .task
+                .run()
+                .unwrap()
+                .report()
+                .is_none()
+        );
+        return None;
+    }
+    if matches!(kind, Revision::NewHead) {
+        let old_head = &row.task.pull_request().unwrap().head;
+        let unchanged = json!({"work": {"url": pr.url, "head": old_head}});
+        assert_refusal(
+            &api,
+            &binding,
+            &unchanged,
+            StatusCode::CONFLICT,
+            "requires a new head",
+        )
+        .await;
+        payload["work"]["url"] = json!(format!("https://github.com/{REPOSITORY}/pull/2"));
+        assert_refusal(
+            &api,
+            &binding,
+            &payload,
+            StatusCode::BAD_REQUEST,
+            "existing pull request",
+        )
+        .await;
+        payload["work"]["url"] = json!(format!(
+            "{}?notification_referrer_id=fixture#pullrequestreview-1",
+            pr.url
+        ));
+    }
+    let response = post_revision(&api, &binding, &payload).await;
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    payload["work"]["url"] = json!(pr.url);
+    assert_eq!(
+        post_revision(&api, &binding, &payload).await.status(),
+        StatusCode::NO_CONTENT
+    );
     let reported = service
         .state
         .lock()
@@ -245,7 +300,42 @@ async fn report_revision(
         .unwrap();
     let detail: serde_json::Value = serde_json::from_str(&reported.content.detail).unwrap();
     assert_eq!(detail["presentation"][0]["outcome"]["revision"], true);
-    instance
+    Some(instance)
+}
+
+async fn post_revision(
+    api: &Router,
+    ticket: &ticket::ReportTicket,
+    payload: &serde_json::Value,
+) -> Response {
+    let request = Request::post(format!(
+        "/v1/runs/{}/{}/report",
+        ticket.task, ticket.instance
+    ))
+    .header("host", ticket.endpoint.strip_prefix("http://").unwrap())
+    .header(
+        "authorization",
+        format!("Bearer {}", hex::encode(ticket.credential)),
+    )
+    .header("content-type", "application/json")
+    .body(Body::from(payload.to_string()))
+    .unwrap();
+    api.clone().oneshot(request).await.unwrap()
+}
+
+async fn assert_refusal(
+    api: &Router,
+    ticket: &ticket::ReportTicket,
+    payload: &serde_json::Value,
+    status: StatusCode,
+    message: &str,
+) {
+    let response = post_revision(api, ticket, payload).await;
+    let actual = response.status();
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    let error = String::from_utf8_lossy(&body);
+    assert_eq!(actual, status, "{error}");
+    assert!(error.contains(message), "{error}");
 }
 
 async fn reviewer_prompt(
@@ -345,7 +435,7 @@ async fn new_head_revision_returns_to_review_at_the_new_head() {
 }
 
 #[tokio::test]
-async fn same_head_code_change_claim_asks_the_planner() {
+async fn same_head_code_change_claim_is_refused() {
     Box::pin(revision(
         "Published the requested code fix.",
         Revision::Contradiction,
@@ -354,7 +444,7 @@ async fn same_head_code_change_claim_asks_the_planner() {
 }
 
 #[tokio::test]
-async fn same_head_claim_in_present_perfect_asks_the_planner() {
+async fn same_head_claim_in_present_perfect_is_refused() {
     Box::pin(revision(
         "I have fixed the parser.",
         Revision::Contradiction,
@@ -363,7 +453,7 @@ async fn same_head_claim_in_present_perfect_asks_the_planner() {
 }
 
 #[tokio::test]
-async fn same_head_report_with_proof_and_bare_code_claim_asks_the_planner() {
+async fn same_head_report_with_proof_and_bare_code_claim_is_refused() {
     Box::pin(revision(
         "Head unchanged. Added proof and changed code.",
         Revision::Contradiction,
