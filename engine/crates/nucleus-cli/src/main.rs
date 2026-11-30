@@ -750,7 +750,7 @@ fn require_private_file(file: impl AsFd) -> Result<()> {
 async fn control(endpoint: SocketAddr, action: Action) -> Result<()> {
     use Action as A;
     loopback(endpoint)?;
-    let (key, actor) = control_caller()?;
+    let (key, actor) = command_caller(&action)?;
     let board_link = matches!(action, A::Ui { revoke: false });
     let (method, path, body) = match action {
         A::Planning(action) => action.request()?,
@@ -877,6 +877,18 @@ fn command_path(
         format!("/v1/tasks/{}/commands", task_segment(id)?),
         Some(serde_json::to_value(command)?),
     ))
+}
+
+fn command_caller(action: &Action) -> Result<([u8; 32], Option<String>)> {
+    let (key, actor) = control_caller().map_err(|error| {
+        if matches!(action, Action::DeclareAuthorModels { .. }) {
+            "Declare author models on the board, or use --relayed with the operator's exact chat words from a planner thread.".into()
+        } else { error }
+    })?;
+    if actor.is_some() && matches!(action, Action::DeclareAuthorModels { relayed: None, .. }) {
+        return Err("Declare author models on the board, or use --relayed with the operator's exact chat words from a planner thread.".into());
+    }
+    Ok((key, actor))
 }
 
 fn control_caller() -> Result<([u8; 32], Option<String>)> {

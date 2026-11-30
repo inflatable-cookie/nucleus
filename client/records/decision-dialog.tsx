@@ -10,6 +10,7 @@ import {
   DetailSection,
   HelpTip,
   HelpPopover,
+  LabelHelp,
   SurfacePress,
   row,
   muted,
@@ -582,6 +583,10 @@ export function DecisionDialog({
                 )}
               </DetailSection>
             )}
+          {decisionDetail.status === "open" && decisionDetail.authorModelsTask && (
+            <AuthorModels task={decisionDetail.authorModelsTask} busy={busy} act={act} c={c}
+              onDone={() => setRecordNotice({ kind: "ok", text: "Declared" })} />
+          )}
           {decisionDetail.status === "open" && (
             <DetailSection title="Answer" c={c}>
               <TextInput
@@ -642,5 +647,33 @@ export function DecisionDialog({
         </>
       )}
     </RecordModal>
+  );
+}
+
+function AuthorModels({ task, busy, act, c, onDone }: {
+  task: string; busy: boolean; act: BoardAct; c: Colors; onDone: () => void;
+}) {
+  const get = useRpc(api.decisionAuthorModelsGet);
+  const declare = useRpc(api.decisionAuthorModelsDeclare);
+  const [models, setModels] = useState("");
+  const prefill = useQuery({ queryKey: ["nucleus", "author-models", task], queryFn: () => get({ task }), retry: false });
+  const values = models.split(/[,\n]/).map((model) => model.trim()).filter(Boolean);
+  return (
+    <DetailSection title="Declaration" c={c}>
+      {prefill.isLoading && <Text style={muted(c)}>Loading…</Text>}
+      {prefill.error && <Text accessibilityRole="alert" style={{ color: c.statusDanger }}>{String(prefill.error)}</Text>}
+      {prefill.data && <>
+        <Text style={muted(c)}>Author</Text><Text style={{ color: c.foreground }}>{prefill.data.githubAuthor}</Text>
+        <Text style={muted(c)}>Head</Text><Text selectable style={{ color: c.foreground }}>{prefill.data.head}</Text>
+        <LabelHelp c={c} label="Models" text="Enter provider/model names, one per line." />
+        <TextInput accessibilityLabel="Models" multiline value={models} onChangeText={setModels}
+          editable={!busy} style={{ minHeight: 64, textAlignVertical: "top", color: c.foreground,
+            backgroundColor: c.surface0, borderColor: c.border, borderWidth: 1,
+            borderRadius: radius.control, padding: space.xs }} />
+        <Button c={c} text="Declare" selected disabled={busy || values.length === 0}
+          onPress={() => { const author = prefill.data?.githubAuthor; if (!author) return;
+            void act(async () => { await declare({ task, githubAuthor: author, models: values }); onDone(); }, "record"); }} />
+      </>}
+    </DetailSection>
   );
 }

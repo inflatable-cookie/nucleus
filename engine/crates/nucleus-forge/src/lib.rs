@@ -681,6 +681,24 @@ impl GitHub {
         Ok(pull.base.branch)
     }
 
+    /// Read the author of the open pull request at the recorded head.
+    ///
+    /// # Errors
+    /// Returns an error when GitHub cannot verify the pull request identity.
+    pub async fn review_entry_author(
+        &self,
+        target: &PullTarget,
+        head: &Head,
+    ) -> Result<Option<String>, ForgeError> {
+        let pull = self.pull(target).await?;
+        Ok((pull.state == PullState::Open
+            && !pull.merged
+            && pull.head.sha == *head
+            && target.branches.repository.matches_ref(&pull.head))
+        .then(|| pull.user.map(|user| user.login))
+        .flatten())
+    }
+
     /// Verify the declared GitHub author against the exact open PR head.
     ///
     /// # Errors

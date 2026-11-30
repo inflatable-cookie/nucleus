@@ -2201,7 +2201,7 @@ fn task_wait(
         Err(ServiceError::InboxUnavailable { .. }) => (Some(Wait::Question), None),
         Ok(Action::Wait(Wait::AuthorModels)) => observation(
             Wait::AuthorModels,
-            "The operator can run nucleus declare-author-models REF FILE once GitHub confirms the pull request is open at its recorded head. If the head changed, cancel the review in the Inbox and submit the current head.",
+            "Declare models on the board, or a planner can run nucleus declare-author-models REF FILE --relayed QUOTE with the operator’s exact words. GitHub must confirm the recorded head. If the head changed, cancel the review in the Inbox and submit the current head.",
         ),
         Ok(Action::Wait(Wait::DispatchPaused)) => {
             observation(Wait::DispatchPaused, "Waiting for Dispatch to resume.")

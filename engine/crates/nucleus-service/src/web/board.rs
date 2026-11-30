@@ -187,6 +187,10 @@ impl Board {
             .route("/api/engine/tasks", get(super::list).post(super::admit))
             .route("/api/engine/tasks/{id}", get(super::detail))
             .route("/api/engine/tasks/{id}/next", get(super::next))
+            .route(
+                "/api/engine/tasks/{id}/author-models",
+                get(super::author_models),
+            )
             .route("/api/engine/tasks/{id}/history", get(super::history))
             .route("/api/engine/tasks/{id}/commands", post(super::command))
             .route("/api/engine/events", get(events))

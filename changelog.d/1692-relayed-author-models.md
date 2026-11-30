@@ -1,1 +1,1 @@
-Planners can record author models the operator supplied in chat for an unlaunched review.
+Declare author models on the Inbox card, or have a planner record the operator’s declaration from chat.

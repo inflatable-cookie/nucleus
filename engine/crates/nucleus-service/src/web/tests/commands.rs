@@ -1335,6 +1335,7 @@ async fn planner_relays_author_models_for_a_stored_review_entry() {
     ))
     .await;
     service.forge = forge;
+    let service = Arc::new(service);
     let planner = Authority::Planner {
         actor: "planner".into(),
     };
@@ -1367,17 +1368,8 @@ async fn planner_relays_author_models_for_a_stored_review_entry() {
     assert_relay_requires_a_quote(&service, &declaration, &planner, &scope).await;
     let quote = "Used fixture/FIRST.\n  Confirmed in chat. ";
     service.state.lock().await.schedule.park("relay-review");
-    let updated = service
-        .declare_author_models(
-            "relay-review",
-            declaration,
-            Some(quote.into()),
-            &planner,
-            None,
-            &scope,
-        )
-        .await
-        .unwrap();
+    assert_relay_http(&service, &declaration, quote).await;
+    let updated = service.task("relay-review").await.unwrap();
     assert_eq!(
         updated.task.review_author().unwrap().attested_by,
         "operator, relayed by planner planner from chat"
@@ -1414,6 +1406,37 @@ async fn planner_relays_author_models_for_a_stored_review_entry() {
         &scope,
     )
     .await;
+}
+
+async fn assert_relay_http(
+    service: &Arc<Service>,
+    declaration: &nucleus_core::AuthorDeclaration,
+    quote: &str,
+) {
+    let api = router_with_t3_callers(Arc::clone(service), [], Some(PLANNER_KEY));
+    let path = "/v1/tasks/relay-review/commands";
+    assert_eq!(
+        post_as(
+            &api,
+            path,
+            &PLANNER_KEY,
+            &json!({"declareAuthorModels": declaration})
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post_as(
+            &api,
+            path,
+            &PLANNER_KEY,
+            &json!({"declareAuthorModels": declaration, "relayed": quote})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
 }
 
 async fn assert_relay_requires_a_quote(
@@ -1491,5 +1514,94 @@ async fn assert_other_asking_thread_is_notified(
     assert_eq!(
         state.store.next_tell().unwrap().unwrap().direct.as_deref(),
         Some("planner")
+    );
+}
+
+#[tokio::test]
+async fn board_declares_author_models_at_the_recorded_head() {
+    use axum::{Json, routing::get};
+    let (home, mut service) = fixture(GitHub::new("fixture").unwrap());
+    let head = service.fixture().start.clone();
+    let pull = forge_pull(&head);
+    let (forge, _server) = serve_forge(Router::new().route(
+        &format!("/repos/{REPOSITORY}/pulls/1"),
+        get(move || async { Json(pull) }),
+    ))
+    .await;
+    service.forge = forge;
+    let operator = Authority::Operator {
+        actor: "operator".into(),
+    };
+    let row = service
+        .add_planned_task(
+            Some("fixture-product"),
+            crate::planning::TaskAdmission {
+                id: Some("board-review".into()),
+                reference: None,
+                repository: None,
+                brief: "---\nqueue: {complexity: low}\n---\nReview the change.".into(),
+                review: Some(nucleus_core::PullRequest {
+                    url: format!("https://github.com/{REPOSITORY}/pull/1"),
+                    head: head.clone(),
+                }),
+                author_declaration: None,
+                planning_commit: None,
+            },
+            &operator,
+            &ControllerScope::default(),
+        )
+        .await
+        .unwrap();
+    service.author_models_decision(&row).await.unwrap();
+    service.state.lock().await.schedule.park("board-review");
+    let service = Arc::new(service);
+    let assets = home.path().join("board");
+    std::fs::create_dir(&assets).unwrap();
+    std::fs::write(assets.join("index.html"), "Board").unwrap();
+    std::fs::write(assets.join("app.js"), "").unwrap();
+    let api = router_with_board(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: operator,
+        }],
+        &assets,
+    )
+    .unwrap();
+    let cookie = pair_board(&api, &BOARD_KEY).await;
+    let prefill = browser_request(
+        &api,
+        Method::GET,
+        "/api/engine/tasks/board-review/author-models",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(prefill.status(), StatusCode::OK);
+    let prefill = json_body(prefill).await;
+    assert_eq!(prefill["githubAuthor"], "fixture-author");
+    assert_eq!(prefill["head"], head.to_string());
+    let command = json!({"declareAuthorModels":crate::tests::author_declaration()});
+    let response = browser_request(
+        &api,
+        Method::POST,
+        "/api/engine/tasks/board-review/commands",
+        Some(&cookie),
+        Some(&command),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let state = service.state.lock().await;
+    assert!(crate::native_inbox::pending(&state).unwrap().is_empty());
+    assert!(state.schedule.due("board-review").is_some());
+    assert_eq!(
+        service
+            .lookup(&state, "board-review")
+            .unwrap()
+            .task
+            .review_author()
+            .unwrap()
+            .github_author,
+        "fixture-author"
     );
 }

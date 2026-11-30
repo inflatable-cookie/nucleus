@@ -67,3 +67,11 @@ export const decisionSupersede = defineRpc({ name: "decision.supersede", input: 
   if (value.choices && value.recommended && !value.choices.some(choice => choice.label === value.recommended))
     ctx.addIssue({ code: "custom", path: ["recommended"], message: "Recommended must match one choice label" });
 }), output: decisionViewSchema });
+
+/** The recorded review head and GitHub author for the operator's declaration. */
+export const decisionAuthorModelsGet = defineRpc({ name: "decision.authorModelsGet",
+  input: z.object({ task: z.string().min(1) }).strict(),
+  output: z.object({ githubAuthor: z.string(), head: z.string() }).strict() });
+export const decisionAuthorModelsDeclare = defineRpc({ name: "decision.authorModelsDeclare",
+  input: z.object({ task: z.string().min(1), githubAuthor: z.string().min(1), models: z.array(z.string().min(1)).min(1) }).strict(),
+  output: z.object({ ok: z.boolean() }).strict() });
