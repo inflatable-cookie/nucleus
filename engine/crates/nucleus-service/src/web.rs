@@ -852,9 +852,22 @@ async fn next(
         &authority,
         api.service.uses_operator_inbox(),
     )?;
-    let may_finish = state.command_authority(&authority).is_ok();
+    let may_command = state.command_authority(&authority).is_ok();
     drop(state);
-    if may_finish && api.service.done_available(&row, &authority).await {
+    if may_command
+        && api
+            .service
+            .merge_hold_standing(&row.task, &Command::Release, &authority)
+            .await
+            .unwrap_or(false)
+    {
+        for command in &mut view.commands {
+            if command.name == "release" {
+                command.preflight = CommandReadiness::Ready;
+            }
+        }
+    }
+    if may_command && api.service.done_available(&row, &authority).await {
         view.commands.push(CommandView {
             name: "done",
             preflight: CommandReadiness::Ready,
@@ -998,8 +1011,12 @@ fn command_options(
         };
         commands.push(("answer", Command::Answer(answer)));
     }
-    let check = |command| match state.preflight(&mut task.clone(), authority, observation, command)
-    {
+    let check = |command| match state.preflight(
+        &mut task.clone(),
+        (authority, false),
+        observation,
+        command,
+    ) {
         Ok(Preflight::Ready) => CommandReadiness::Ready,
         Ok(Preflight::NeedsHead) => CommandReadiness::Pending,
         Err(_) => CommandReadiness::Unavailable,

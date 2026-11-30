@@ -72,7 +72,9 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   `task.add` resolves those references before dispatch can start.
   Set `queue.mergeHold: true` with a nonblank `queue.mergeHoldReason` to wait
   for a named condition after work, review and required checks finish.
-  The submitting planner or the operator lifts the hold with `nucleus release REF`.
+  The task's planner or the operator lifts the hold with `nucleus release REF`.
+  That is the planner who placed it or the task's responsible planner: its origin
+  thread while routable, otherwise the project's claimed planner.
   Submission rejects unknown `queue` keys by name. An amendment may keep or
   remove an existing legacy key. Adding a key or changing its value requires
   a supported key.

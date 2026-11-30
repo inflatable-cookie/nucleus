@@ -175,8 +175,10 @@ fn a_brief_merge_hold_allows_work_and_review_then_requires_its_owner_to_release(
     let brief = "---\nqueue:\n  complexity: low\n  mergeHold: true\n  mergeHoldReason: '  Check release evidence  '\n---\nPublish the reviewed candidate.";
     let policy = nucleus_core::profiles::BriefPolicy::submitted(brief).unwrap();
     let mut task = Task::new(task(Entry::Brief).identity().clone(), brief.into(), None);
-    task.set_brief_merge_hold(policy.merge_hold_reason(), &planner(), 123)
+    task.set_brief_merge_hold(policy.merge_hold_reason(), &planner(), false, 123)
         .unwrap();
+    // A brief amendment can change the hold only before merging starts.
+    let queued = task.clone();
     let obs = Observation {
         workspace: Observed::Known(Workspace::Absent),
         ..observation()
@@ -201,6 +203,44 @@ fn a_brief_merge_hold_allows_work_and_review_then_requires_its_owner_to_release(
         task.command(Command::Release, &other, &ready),
         Err(CommandError::MergeHoldOwner)
     );
+    // The service's responsible-planner finding passes another planner's hold.
+    assert!(task.merge_hold_needs_task_planner(&other));
+    let mut successor = queued.clone();
+    successor
+        .set_brief_merge_hold(Some("Check the new candidate"), &other, true, 456)
+        .unwrap();
+    let changed = successor.merge_hold().unwrap();
+    assert_eq!(changed.actor.as_deref(), Some("other"));
+    assert!(!successor.merge_hold_needs_task_planner(&other));
+    assert_eq!(
+        successor.command(Command::Release, &planner(), &ready),
+        Err(CommandError::MergeHoldOwner)
+    );
+    successor.command(Command::Release, &other, &ready).unwrap();
+    assert_eq!(successor.merge_hold(), None);
+    let mut successor = task.clone();
+    successor
+        .command_as(Command::Release, &other, true, &ready)
+        .unwrap();
+    assert_eq!(successor.merge_hold(), None);
+    let mut operator_held = queued;
+    let operator = Authority::Operator {
+        actor: "operator".into(),
+    };
+    operator_held
+        .set_brief_merge_hold(Some("Operator check"), &operator, false, 789)
+        .unwrap();
+    for caller in [planner(), other] {
+        assert!(!operator_held.merge_hold_needs_task_planner(&caller));
+        assert_eq!(
+            operator_held.command_as(Command::Release, &caller, true, &ready),
+            Err(CommandError::MergeHoldOwner)
+        );
+        assert_eq!(
+            operator_held.set_brief_merge_hold(None, &caller, true, 790),
+            Err(CommandError::MergeHoldOwner)
+        );
+    }
     task.command(Command::Hold("Pause the task".into()), &planner(), &ready)
         .unwrap();
     assert_eq!(decide(&task, &ready), Action::Wait(WaitReason::Hold));

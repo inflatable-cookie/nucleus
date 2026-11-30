@@ -1,4 +1,7 @@
-use nucleus_core::{Action, OperatorDecline, Question, QuestionDelivery, Task, WaitReason};
+use nucleus_core::{
+    Action, Authority, Command, OperatorDecline, Question, QuestionDelivery, Task, WaitReason,
+    profiles::BriefPolicy,
+};
 use nucleus_hosts::{NoticeAuthorization, NoticeOutcome, NoticeState, T3};
 use nucleus_store::TaskRow;
 use tokio::time::Instant;
@@ -144,6 +147,59 @@ impl Service {
         }
         result?;
         Ok(wait)
+    }
+
+    /// Whether this planner is the task's origin thread, or the live planner of
+    /// its project that [`Self::responsible_planner`] resolves to.
+    pub(super) async fn is_task_planner(
+        &self,
+        task: &Task,
+        actor: &str,
+        prefer_claim: bool,
+    ) -> Result<bool, ServiceError> {
+        if task.identity().origin_thread.as_deref() == Some(actor) {
+            return Ok(true);
+        }
+        let state = self.state.lock().await;
+        let project_planner = state
+            .settings
+            .project_for_task(task.identity())
+            .is_some_and(|(project, _, _)| state.live_planner_project(actor) == Some(project));
+        drop(state);
+        Ok(project_planner
+            && self
+                .responsible_planner(task, prefer_claim)
+                .await?
+                .as_deref()
+                == Some(actor))
+    }
+
+    /// Whether a release or amendment needs, and has, the task's responsible
+    /// planner to pass its merge hold. The project's claim decides after the origin.
+    pub(super) async fn merge_hold_standing(
+        &self,
+        task: &Task,
+        command: &Command,
+        authority: &Authority,
+    ) -> Result<bool, ServiceError> {
+        let changes_hold = match command {
+            Command::Release => task.hold().is_none(),
+            Command::Amend(text) => {
+                let before = BriefPolicy::parse(&task.brief().text).unwrap_or_default();
+                before
+                    .amended(text)
+                    .is_ok_and(|after| before.merge_hold_reason() != after.merge_hold_reason())
+            }
+            _ => false,
+        };
+        match authority {
+            Authority::Planner { actor }
+                if changes_hold && task.merge_hold_needs_task_planner(authority) =>
+            {
+                self.is_task_planner(task, actor, true).await
+            }
+            _ => Ok(false),
+        }
     }
 
     /// The task's exact origin thread when T3 can route to it, then a checked
