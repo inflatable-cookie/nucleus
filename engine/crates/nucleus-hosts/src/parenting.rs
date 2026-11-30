@@ -10,6 +10,7 @@ use crate::{
     Binding, HostError, RowChildren, T3,
     launch::Method,
     message_id,
+    projection::Projection,
     rpc::{Read, Reply, Rpc, ShellRevision, ThreadFence, closed_row},
     task_row::{DeliverySnooze, SnoozeUpdate, timestamp_ms},
     thread_snapshots::{ShellCustody, ThreadRead, ThreadSnapshots, belongs_to, row_activity},
@@ -21,6 +22,24 @@ pub struct ParentRun {
     pub(crate) thread: String,
     pub(crate) run: String,
     pub(crate) node: String,
+}
+
+impl ParentRun {
+    fn observe(projection: &Projection, thread: String, message: &str) -> Option<Self> {
+        let (run, node) = projection.live_parent_run(message)?;
+        Some(Self {
+            thread,
+            run: run.into(),
+            node: node.into(),
+        })
+    }
+}
+
+/// Evidence about the exact message of an uncertain parent send.
+pub enum ParentDeliveryEvidence {
+    Delivered(Option<ParentRun>),
+    Absent(Box<ParentWrite>),
+    Unknown,
 }
 
 pub struct PruneWrite {
@@ -123,7 +142,7 @@ pub struct ArchiveWrite {
 /// Native mutation bound to the same project and checkout as the evidence.
 pub struct ParentWrite {
     wire: FrozenParentWrite,
-    unarchive_fence: Option<ThreadFence>,
+    fence: Option<ThreadFence>,
     turn: Option<ParentTurn>,
 }
 
@@ -139,6 +158,12 @@ pub struct FrozenParentWrite {
 }
 
 impl FrozenParentWrite {
+    fn message_id(&self) -> Option<&str> {
+        self.payload["messageId"]
+            .as_str()
+            .or_else(|| self.payload["initialMessage"]["messageId"].as_str())
+    }
+
     #[must_use]
     pub fn matches(&self, binding: &Binding, provider: &str) -> bool {
         self.binding == *binding && self.provider == provider
@@ -153,15 +178,15 @@ impl FrozenParentWrite {
         }
     }
 
-    /// Advance to a fresh ID after T3 proves it rejected a turn command.
-    pub fn replace_rejected_command(&mut self, initial_message: bool) -> Option<String> {
+    /// Advance to a fresh ID once the prior message is known absent.
+    pub fn replace_command(&mut self, parent_created: bool) -> Option<String> {
         let previous = self.payload["commandId"].as_str()?;
         let base = previous.split_once('~').map_or(previous, |(base, _)| base);
         let command = successor_command(base, previous);
         let prompt = self.prompt()?;
         let old_marker = hold_marker(previous);
         let prompt = prompt.strip_suffix(&old_marker).unwrap_or(prompt);
-        if initial_message {
+        if parent_created {
             let thread = self.payload["threadId"].as_str()?;
             let base = format!("{thread}-hold-acp-0:{}", self.provider);
             let command = successor_command(&base, previous);
@@ -203,7 +228,7 @@ impl ParentWrite {
                 provider: provider.into(),
                 checkpoint: None,
             },
-            unarchive_fence: None,
+            fence: None,
             turn: None,
         }
     }
@@ -333,7 +358,7 @@ fn unarchive_parent(
 ) -> ParentWrite {
     let payload = json!({"type":"thread.unarchive", "threadId":thread, "commandId":format!("{thread}-unarchive-{sequence}")});
     let mut write = ParentWrite::new(binding, provider, Method::Continue, payload);
-    write.unarchive_fence = Some(fence);
+    write.fence = Some(fence);
     write
 }
 
@@ -759,13 +784,72 @@ impl T3 {
             return Ok(None);
         };
         projection.require_parent_provider(provider)?;
-        Ok(projection
-            .live_parent_run(&message_id(command))
-            .map(|(run, node)| ParentRun {
-                thread,
-                run: run.into(),
-                node: node.into(),
-            }))
+        Ok(ParentRun::observe(
+            &projection,
+            thread,
+            &message_id(command),
+        ))
+    }
+
+    /// Reuse the held thread observation to resolve a frozen parent message.
+    ///
+    /// # Errors
+    /// Returns an error when the observation or the frozen binding cannot be verified.
+    pub async fn observe_parent_delivery(
+        &self,
+        frozen: &FrozenParentWrite,
+        replace_at_ms: Option<u64>,
+    ) -> Result<ParentDeliveryEvidence, HostError> {
+        use ParentDeliveryEvidence::{Absent, Delivered, Unknown};
+        let thread = parent_thread(Path::new(&frozen.binding.worktree_path));
+        let message = frozen.message_id().ok_or(HostError::Protocol)?;
+        if frozen.payload["threadId"] != thread {
+            return Err(HostError::Binding);
+        }
+        let (projection, fence) = self
+            .observe_thread(&frozen.binding, &thread, ThreadRead::Observation)
+            .await?;
+        let parent_created = match projection {
+            Some(projection) => {
+                projection.require_parent_provider(&frozen.provider)?;
+                if projection.has_delivery(message) {
+                    return Ok(Delivered(ParentRun::observe(&projection, thread, message)));
+                }
+                let quiet = fence.row.as_deref().is_some_and(|row| {
+                    !closed_row(row)
+                        && row_activity(row) == RowChildren::Quiet
+                        && parent_row_matches(row, &frozen.binding, &frozen.provider)
+                        && (fence.at_or_after(projection.sequence())
+                            || projection.matches_update(row))
+                });
+                if !quiet || !projection.covers_parent_absence() {
+                    return Ok(Unknown);
+                }
+                true
+            }
+            None if frozen.method == Method::Create => false,
+            None => return Ok(Unknown),
+        };
+        let Some(now) = replace_at_ms else {
+            return Ok(Unknown);
+        };
+        let mut frozen = frozen.clone();
+        frozen
+            .replace_command(parent_created && frozen.method == Method::Create)
+            .ok_or(HostError::Protocol)?;
+        if let Some(checkpoint) = &mut frozen.checkpoint {
+            checkpoint.recorded_at_ms = now;
+            checkpoint.after_run = fence
+                .row
+                .as_deref()
+                .and_then(|row| row["latestRunId"].as_str().map(str::to_owned));
+            checkpoint.short_turns = 0;
+        }
+        Ok(Absent(Box::new(ParentWrite {
+            wire: frozen,
+            fence: Some(fence),
+            turn: None,
+        })))
     }
 
     /// Recover an archived task parent from the held or archived shell.
@@ -846,10 +930,7 @@ impl T3 {
                 })
             })
             .flatten();
-        let delivered_message = write.wire.payload["messageId"]
-            .as_str()
-            .or_else(|| write.wire.payload["initialMessage"]["messageId"].as_str())
-            .map(str::to_owned);
+        let delivered_message = write.wire.message_id().map(str::to_owned);
         let reply = self
             .rpc
             .write_guarded(
@@ -857,7 +938,7 @@ impl T3 {
                 write.wire.payload,
                 Read::One,
                 || {
-                    if let Some(fence) = &write.unarchive_fence
+                    if let Some(fence) = &write.fence
                         && thread_id
                             .as_deref()
                             .is_none_or(|thread| !self.rpc.same_thread(thread, fence))

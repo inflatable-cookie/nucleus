@@ -1,6 +1,6 @@
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
-use crate::{Store, StoreError};
+use crate::{EventDraft, Store, StoreError, append};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParentResult {
@@ -119,37 +119,45 @@ impl Store {
         )? == 1)
     }
 
-    /// Store a due retry of the same command or its replacement after rejection.
+    /// Update a pending delivery and commit any audit event under the same fence.
     ///
     /// # Errors
     /// Returns an error if persistence fails or the task or intent has changed.
-    pub fn retry_parent_delivery(
-        &self,
+    pub fn update_parent_delivery(
+        &mut self,
         task: &str,
         current_version: i64,
-        delivery: &ParentDelivery,
-        command: &str,
-        wire: &str,
-        due_ms: i64,
+        prior: &ParentDelivery,
+        next: &ParentDelivery,
+        event: Option<&EventDraft>,
     ) -> Result<(), StoreError> {
-        let count = self.connection.execute(
+        let tx = self.connection.transaction()?;
+        let count = tx.execute(
             "UPDATE parent_deliveries
-             SET command=?5, wire=?6, due_ms=?7, result='pending'
-             WHERE task_id=?1 AND version=?2 AND command=?3 AND result<>'accepted'
+             SET version=?5, command=?6, wire=?7, due_ms=?8
+             WHERE task_id=?1 AND version=?2 AND command=?3 AND result='pending'
+               AND wire=?9 AND due_ms=?10
                AND EXISTS (SELECT 1 FROM tasks WHERE id=?1 AND version=?4)",
             params![
                 task,
-                delivery.version,
-                delivery.command,
+                prior.version,
+                prior.command,
                 current_version,
-                command,
-                wire,
-                due_ms
+                next.version,
+                next.command,
+                next.wire,
+                next.due_ms,
+                prior.wire,
+                prior.due_ms
             ],
         )?;
         if count != 1 {
             return Err(StoreError::StaleTask);
         }
+        if let Some(event) = event {
+            append(&tx, task, event)?;
+        }
+        tx.commit()?;
         Ok(())
     }
 

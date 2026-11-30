@@ -169,8 +169,9 @@ Later decisions carry their own attribution.
    work. The live subscription omits archived rows. An
    exact bound archive that needs a quiet decision uses the archived shell on
    demand and discards its evidence if the live shell changes. Delivery follows
-   the matching native run or the command receipt. A missing timeline item
-   cannot prove past delivery or absence. T3's `message.dispatch` deduplicates
+   the matching native run or the command receipt. Parent holds can also use
+   the exact frozen message or prove its absence with coverage under ruling 57.
+   T3's `message.dispatch` deduplicates
    the exact frozen command ID, so a parent hold pinned to the ACP provider and
    model can queue while busy and reconcile an ambiguous send under that ID.
    A retry reuses the original intent and prompt under the parent delivery
@@ -763,7 +764,7 @@ Later decisions carry their own attribution.
 56. **Any agent can watch a task for its completion.** Built. Tom, 2026-11-27, asked whether a planner can subscribe to another task's completion after it has started: "Yeah, the latter case is what i'm after, a general subscription model for any agent to receive notifications of a task completing". Any agent thread can run `nucleus watch <task>` to receive that task's completion notice, whichever project the task belongs to, and `nucleus unwatch <task>` to stop. Watching is read-only, so it needs no access to the task's project beyond reading its reference and title. When the task reaches Done or Cancelled, every watcher gets the ruling 55 notice once, through the same queued delivery. A watcher that is also the dispatching thread gets one notice, not two. If a watcher's thread is archived or gone, its notice is dropped and recorded in the task's history. Tom, 2026-11-27: "if a watcher's thread has gone then it _should_ be dropped.. the point of this opt-in subscription is to allow interested parties to see when a task finishes, not as a general workflow mechanism. The thread's project planner probably won't be interested". This is the one exception to ruling 41's never-dropped rule. The dispatching thread's own notice (ruling 55) still falls back. Watching a task that has already finished returns its outcome at once and sends nothing. The watch ends when the task does.
 
 57. **One re-sendable parent hold per task.** Tom approved Z1 on 2026-11-27 (nucleus#1638). A live task wants its read-only hold during admitted delegated launch preparation, while a role reservation is unsent or awaits its reply, or while a bound role thread has an active turn or background work in the held shell. A task hold, operator decline or stopped Dispatch ends it. The engine records one hold per task with its command ID, fingerprinted prompt and the latest parent run it follows. An ACP turn stays open while the task wants the hold and its prompt exactly matches the recorded prompt. An attached turn can keep its prompt across a restart until the first synchronized shell arrives. Older ACP clients receive the active-child hint only when the shell shows an active role and no hold is recorded.
-    - Unconfirmed sends retry the same command ID. T3 deduplicates that ID. A proven rejection allows a fresh ID.
+    - An unconfirmed send keeps its frozen identity while Nucleus checks the held thread observation for the exact message or its run. After three minutes, a bound and complete observation of a quiet parent can prove absence and authorize one replacement with fresh command and message IDs. Incomplete evidence, or a replacement that remains unconfirmed after its own window, records a history event and parks the task in Needs attention. Recheck observes the frozen message again and can authorize another replacement under the same evidence rule. A known pre-wire failure can retry the same ID. An exact rejection of an ordinary hold can use a fresh ID.
     - An idle parent can receive a new command after the shell shows a run finished since the record or after 30 seconds without a visible start for the accepted command. The shell can present a queued run as `latestRunId` before it starts and can hide a held queue entry. A changed run ID alone therefore cannot prove completion.
     - Turns shorter than one second delay the next hold by three seconds, doubling for repeated short turns up to five minutes. The task card shows the cause and the retry is automatic. A longer turn resets the delay.
     - The native parent read for delegation still proves the exact live run and root node. Role launch custody is unchanged.
@@ -1013,15 +1014,13 @@ Host request failures defer reads for 15 seconds, doubling up to four minutes. S
 
 ### Parent delivery storage and upgrade
 
-The database stores the command, frozen wire payload and due time for each parent
-send. A pending command is due again after backoff and uses the same ID and
-payload across reconnects and restarts. Current task and destination checks
-still authorize sending it. An accepted reply or positive native turn evidence
-settles the occurrence. An exact T3 rejection replaces the rejected message ID
-with a fresh due command before another send. No planner or operator action is
-needed for unconfirmed delivery. Old refused, failed and held rows with command
-IDs resume as pending. A row without a command ID or a frozen wire is never read
-and does not gate delivery.
+The database stores the command, frozen wire payload, recovery state and due
+time for each parent send. The observation deadline and replacement allowance
+survive reconnects and restarts. The store commits an exhausted delivery and
+its history event together. Pending rows from older releases enter observation
+using their last persisted due time as the start of the window. Old refused,
+failed and held rows with command IDs resume as pending. A row without a
+command ID or a frozen wire is never read and does not gate delivery.
 
 The delivery snooze journal records the destination, message and future
 operator horizon before a send. It includes pending parent-only records

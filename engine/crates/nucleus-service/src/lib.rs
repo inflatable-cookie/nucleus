@@ -97,8 +97,10 @@ pub enum ServiceError {
         reason: String,
         retry_at: Option<Instant>,
     },
-    #[error("T3 parent send will retry: {source}")]
+    #[error("T3 parent delivery pending: {source}")]
     ParentRetry { source: HostError, until: Instant },
+    #[error("T3 did not confirm the task turn. Check the T3 task thread, then use Recheck.")]
+    ParentDeliveryBlocked,
     #[error("The T3 task turn ended in under a second. The next hold is scheduled automatically.")]
     ParentHoldBackoff { until: Instant },
     #[error("run scratch is already reserved for another run")]
@@ -1434,6 +1436,7 @@ impl Service {
         if version != row.version || !state.recheckable(&row.task) {
             return Err(ServiceError::RecheckUnavailable);
         }
+        acp::recheck_parent_delivery(&mut state, &row)?;
         state.schedule.recheck(id, Instant::now());
         self.wake.notify_one();
         Ok(row)
@@ -2143,13 +2146,17 @@ fn task_wait(
             "The T3 task turn failed. Open the task thread to check, then update the task to retry.",
         ),
         Err(ServiceError::ParentNotSent { .. }) => pre_wire(None),
+        Err(error @ ServiceError::ParentDeliveryBlocked) => (
+            Some(Wait::HostObservationBlocked),
+            Some(WaitDetail::Blocked(error.to_string())),
+        ),
         Err(ServiceError::ParentRetry { source, .. }) => (
             Some(Wait::HostUnknown),
             Some(WaitDetail::Observation(
                 if matches!(source, HostError::ParentHoldRejected) {
                     "T3 rejected the task turn. A new attempt is scheduled."
                 } else {
-                    "The T3 task turn will retry."
+                    "Waiting for T3 task-turn confirmation."
                 },
             )),
         ),

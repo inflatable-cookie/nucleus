@@ -459,89 +459,236 @@ async fn delivery_snooze_replays_a_lost_reply_and_rotates_a_rejected_id() {
     assert_eq!(native.until, OPERATOR_SNOOZE);
 }
 
-#[tokio::test]
-async fn lost_pinned_parent_reply_reopens_the_original_intent_and_wire() {
-    let mut fixture = Fixture::new(&pending_task()).await;
-    let service = &fixture.service;
+async fn reviewing_parent_fixture() -> (Fixture, TaskRow) {
+    let head = "1".repeat(40).parse().unwrap();
+    let (mut task, _, mut observation) = crate::tests::reserved_reviewer(ID, &head);
+    observation.host = Observed::Known(Host::Current {
+        instance: task.run().unwrap().launch().instance.clone(),
+        state: RunState::ParentEnded,
+    });
+    assert_eq!(
+        task.reconcile(&observation),
+        Action::Advance(Phase::Reviewing)
+    );
+    assert!(task.run().is_none());
+    let fixture = Fixture::new(&task).await;
     let row = {
-        let mut state = service.state.lock().await;
+        let mut state = fixture.service.state.lock().await;
         state
             .store
             .create_with_facts(
-                &pending_task(),
-                &event("fixture"),
+                &task,
+                &event("delegated_parent_ended"),
                 nucleus_store::TaskAdmissionFacts::default(),
             )
             .unwrap();
-        service.lookup(&state, ID).unwrap()
+        fixture.service.lookup(&state, ID).unwrap()
     };
     fixture.publish_shell();
-    let write = fixture.prepare_hold("Original task prompt", None);
-    let command = write.command_id().unwrap().to_owned();
-    fixture.native.lock().unwrap().next_reply = NextReply::Lost;
-    let error = service.deliver_parent(&row, write, None).await.unwrap_err();
-    assert!(matches!(error, ServiceError::ParentRetry { .. }));
+    (fixture, row)
+}
+
+async fn prepare_reviewer_parent(fixture: &Fixture, row: &TaskRow) -> Result<Action, ServiceError> {
+    let service = &fixture.service;
+    let worktrees = service.worktrees();
+    let checkout = worktrees.registered(&service.fixture().checkout, REPOSITORY, ID)?;
+    let result = service
+        .reconcile_parent_hold(row, &checkout, &fixture.binding, true)
+        .await
+        .map(|_| Action::Wait(WaitReason::Starting));
     service
-        .schedule_result(&row, &Err(error), Priority::Effect)
+        .schedule_result(row, &result, Priority::Effect)
         .await
         .unwrap();
+    result
+}
+
+#[tokio::test]
+async fn a_lost_parent_reply_accepts_the_exact_observed_message_without_resending() {
+    let (mut fixture, row) = reviewing_parent_fixture().await;
+    fixture.native.lock().unwrap().next_reply = NextReply::Lost;
+    let result = prepare_reviewer_parent(&fixture, &row).await;
+    assert!(matches!(
+        result,
+        Err(ServiceError::ParentRetry {
+            source: nucleus_hosts::HostError::Uncertain,
+            ..
+        })
+    ));
+    let first = fixture.parent_record(&row).await;
     let board = fixture.board_task().await;
     assert_eq!(board["attention"], "waiting");
-    assert_eq!(board["waitDetail"], "The T3 task turn will retry.");
+    assert_eq!(
+        board["waitDetail"],
+        "Waiting for T3 task-turn confirmation."
+    );
     assert!(board["nextCheckAt"].as_u64().unwrap() > now_ms());
+
     fixture.restart();
-    let service = &fixture.service;
     fixture.publish_shell();
-    let reopened = nucleus_store::Store::open(&service.storage).unwrap();
-    let waiting = fixture.parent_record(&row).await;
     assert!(matches!(
-        crate::acp::parent_due(&waiting),
+        crate::acp::parent_due(&fixture.parent_record(&row).await),
         Err(ServiceError::ParentRetry { until, .. }) if until > tokio::time::Instant::now()
     ));
-    let original = due_frozen_delivery(&reopened, &row);
-    assert_eq!(original.command, command);
-    let retry = || {
-        fixture.prepare_hold(
-            "A later render must not change the frozen prompt",
-            Some(&command),
+    let store = nucleus_store::Store::open(&fixture.service.storage).unwrap();
+    due_frozen_delivery(&store, &row);
+    prepare_reviewer_parent(&fixture, &row).await.unwrap();
+    let accepted = fixture.parent_record(&row).await;
+    assert_eq!(accepted.command, first.command);
+    assert_eq!(accepted.result, nucleus_store::ParentResult::Accepted);
+    assert_eq!(fixture.commands(), ["message.dispatch"]);
+}
+
+fn age_legacy_parent_delivery(
+    fixture: &Fixture,
+    row: &TaskRow,
+    first: &nucleus_store::ParentDelivery,
+    mut legacy: Value,
+) {
+    let mut store = nucleus_store::Store::open(&fixture.service.storage).unwrap();
+    // The installed engine already has pending rows without recovery fields.
+    let fields = legacy.as_object_mut().unwrap();
+    fields.remove("stage").unwrap();
+    fields.remove("replaced").unwrap();
+    store
+        .update_parent_delivery(
+            ID,
+            row.version,
+            first,
+            &nucleus_store::ParentDelivery {
+                version: first.version,
+                command: first.command.clone(),
+                wire: legacy.to_string(),
+                due_ms: crate::acp::ms(now_ms().saturating_sub(600_000)),
+                result: first.result,
+            },
+            None,
         )
-    };
-    let refused = retry();
-    service
-        .host
-        .fixture_project_shell(&json!({"projects":[],"threads":[]}), PROVIDER);
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_absent_parent_message_gets_one_new_delivery_then_needs_attention() {
+    let (mut fixture, row) = reviewing_parent_fixture().await;
+    fixture.native.lock().unwrap().next_reply = NextReply::Dropped;
     assert!(matches!(
-        service.deliver_parent(&row, refused, Some(original)).await,
-        Err(ServiceError::ParentRetry { .. })
+        prepare_reviewer_parent(&fixture, &row).await,
+        Err(ServiceError::ParentRetry {
+            source: nucleus_hosts::HostError::Uncertain,
+            ..
+        })
     ));
-    assert_eq!(fixture.commands().len(), 1);
-    let original = due_frozen_delivery(&reopened, &row);
+    let first = fixture.parent_record(&row).await;
+    let wire: Value = serde_json::from_str(&first.wire).unwrap();
+    assert_eq!(wire["method"], "continue");
+    assert!(first.due_ms > crate::acp::ms(now_ms()));
     fixture.publish_shell();
-    let write = retry();
-    assert!(
-        service
-            .deliver_parent(&row, write, Some(original))
-            .await
-            .unwrap()
-    );
+    let (result, calls) =
+        nucleus_hosts::T3::count_pass_calls(Box::pin(prepare_reviewer_parent(&fixture, &row)))
+            .await;
+    assert!(matches!(result, Err(ServiceError::ParentRetry { .. })));
+    assert!(calls.is_empty(), "{calls:?}");
+
+    age_legacy_parent_delivery(&fixture, &row, &first, wire);
+    fixture.native.lock().unwrap().next_reply = NextReply::Dropped;
+    assert!(matches!(
+        prepare_reviewer_parent(&fixture, &row).await,
+        Err(ServiceError::ParentRetry {
+            source: nucleus_hosts::HostError::Uncertain,
+            ..
+        })
+    ));
+    let second = fixture.parent_record(&row).await;
+    assert_ne!(first.command, second.command);
     {
         let native = fixture.native.lock().unwrap();
-        assert_eq!(native.commands.len(), 2);
-        assert_eq!(native.commands[0], native.commands[1]);
-        assert_eq!(native.delivered_messages.len(), 1);
+        assert!(native.delivered_messages.is_empty());
+        let [original, replacement] = &native.commands[..] else {
+            panic!("expected one original send and one replacement");
+        };
+        assert_ne!(original["messageId"], replacement["messageId"]);
     }
+
+    fixture.restart();
+    fixture.publish_shell();
+    let store = nucleus_store::Store::open(&fixture.service.storage).unwrap();
+    due_frozen_delivery(&store, &row);
+    assert!(matches!(
+        prepare_reviewer_parent(&fixture, &row).await,
+        Err(ServiceError::ParentDeliveryBlocked)
+    ));
+    let next: Value = fixture.task_view("/v1/tasks/row/next").await;
+    assert_eq!(next["attention"], "attention");
+    assert_eq!(next["wait"], "host_observation_blocked");
+    assert!(
+        next["waitDetail"]
+            .as_str()
+            .unwrap()
+            .contains("did not confirm")
+    );
+    assert!(
+        next["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|command| command["name"] == "recheck")
+    );
+    assert!(next["nextCheckAt"].is_null());
+
+    let (result, calls) =
+        nucleus_hosts::T3::count_pass_calls(Box::pin(prepare_reviewer_parent(&fixture, &row)))
+            .await;
+    assert!(matches!(result, Err(ServiceError::ParentDeliveryBlocked)));
+    assert!(calls.is_empty(), "{calls:?}");
+    assert_eq!(fixture.commands(), ["message.dispatch"; 2]);
+    let events = fixture.service.history(ID, None, 100).await.unwrap();
+    let [blocked] = events
+        .iter()
+        .filter(|entry| entry.content.kind == "parent_delivery_blocked")
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("expected one blocked delivery event");
+    };
+    assert!(blocked.content.detail.contains(&second.command));
+
+    fixture
+        .service
+        .recheck(
+            ID,
+            row.version,
+            &Authority::Operator {
+                actor: "fixture".into(),
+            },
+            None,
+            &crate::ControllerScope::default(),
+        )
+        .await
+        .unwrap();
+    prepare_reviewer_parent(&fixture, &row).await.unwrap();
+    assert_eq!(fixture.commands(), ["message.dispatch"; 3]);
     assert_eq!(
         fixture.parent_record(&row).await.result,
         nucleus_store::ParentResult::Accepted
     );
-    assert!(
-        service
-            .history(ID, None, 100)
-            .await
-            .unwrap()
-            .iter()
-            .all(|entry| !entry.content.kind.starts_with("parent_recovery_notice"))
-    );
+}
+
+#[tokio::test]
+async fn a_windowed_parent_snapshot_cannot_authorize_a_replacement() {
+    let (fixture, row) = reviewing_parent_fixture().await;
+    fixture.native.lock().unwrap().next_reply = NextReply::Dropped;
+    assert!(matches!(
+        prepare_reviewer_parent(&fixture, &row).await,
+        Err(ServiceError::ParentRetry { .. })
+    ));
+    let store = nucleus_store::Store::open(&fixture.service.storage).unwrap();
+    due_frozen_delivery(&store, &row);
+    fixture.native.lock().unwrap().windowed = true;
+    fixture.publish_shell();
+    assert!(matches!(
+        prepare_reviewer_parent(&fixture, &row).await,
+        Err(ServiceError::ParentDeliveryBlocked)
+    ));
+    assert_eq!(fixture.commands(), ["message.dispatch"]);
 }
 
 #[tokio::test]
@@ -594,7 +741,7 @@ async fn a_rejected_hold_persists_its_replacement_before_retrying() {
     assert_eq!(fresh.command_id(), Some(replacement.command.as_str()));
     assert!(
         service
-            .deliver_parent(&row, fresh, Some(replacement))
+            .deliver_parent(&row, fresh, Some(&replacement))
             .await
             .unwrap()
     );

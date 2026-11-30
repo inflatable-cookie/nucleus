@@ -467,6 +467,22 @@ impl Projection {
             .any(|run| run.user_message_id.as_deref() == Some(message_id))
     }
 
+    pub(crate) fn has_delivery(&self, message: &str) -> bool {
+        let (message, run) = self.delivery(message);
+        message.is_some() || run.is_some()
+    }
+
+    pub(crate) const fn covers_parent_absence(&self) -> bool {
+        !self.windowed && !self.archived() && !self.deleted()
+    }
+
+    pub(crate) fn matches_update(&self, row: &Value) -> bool {
+        self.thread
+            .updated_at
+            .as_deref()
+            .is_some_and(|at| row["updatedAt"] == at)
+    }
+
     pub(crate) const fn archived(&self) -> bool {
         self.thread.archived_at.is_some()
     }
