@@ -83,7 +83,9 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   operator supplies `--author-declaration FILE` to enable dispatch. The JSON
   object contains `models`, `githubAuthor`, `authoringSystem`, `attestedBy` and
   `provenance`. For an existing unlaunched review entry, the operator can use
-  `nucleus declare-author-models REF FILE`. Choose the repository explicitly when required.
+  `nucleus declare-author-models REF FILE`. A planner may record the operator’s
+  declaration from chat with `nucleus declare-author-models REF FILE --relayed "<his exact words>"`.
+  Choose the repository explicitly when required.
   For audits and assessments, add `reportOnly: true` under `queue` alongside
   `complexity`. A lane is optional. Without a lane the worker sends its
   findings as text, the task finishes as Done, and the findings reach the

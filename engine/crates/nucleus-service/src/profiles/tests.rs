@@ -338,6 +338,7 @@ async fn assert_author_models_decision_with_forge_problem(outage: bool) {
             .declare_author_models(
                 id,
                 crate::tests::author_declaration(),
+                None,
                 &operator,
                 None,
                 &crate::ControllerScope::default(),
@@ -520,6 +521,7 @@ async fn admit_attested_fixture(service: &Arc<Service>, id: &str, pr: &PullReque
             .declare_author_models(
                 id,
                 declaration.clone(),
+                None,
                 &Authority::Planner {
                     actor: "fixture".into()
                 },

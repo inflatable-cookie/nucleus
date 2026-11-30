@@ -147,9 +147,23 @@ pub struct Event {
     pub content: EventDraft,
 }
 
-struct AccountedUpdate {
+struct AccountedUpdate<'a> {
     allowance: AllowanceObservation,
     board_state_changed: bool,
+    notice: Option<(&'a str, &'a TellSubmission<'a>, &'a str)>,
+}
+
+impl AccountedUpdate<'_> {
+    fn apply(self, tx: &Transaction<'_>, task: &Task, at: i64) -> Result<(), StoreError> {
+        allowance::observe(tx, task, self.allowance)?;
+        if let Some((project, tell, id)) = self.notice {
+            tells::insert_tell_in_tx(tx, project, tell, id)?;
+        }
+        if self.board_state_changed {
+            board_state::record(tx, &task.identity().id, at)?;
+        }
+        Ok(())
+    }
 }
 
 /// A committed fresh reviewer reservation that used the ordinary fallback.
@@ -973,8 +987,30 @@ impl Store {
         let update = AccountedUpdate {
             allowance: observation,
             board_state_changed,
+            notice: None,
         };
         self.save(expected, task, event, group, None, Some(update))
+    }
+
+    /// Save an accounted task change and queue its direct notice atomically.
+    ///
+    /// # Errors
+    /// Returns an error if the task is stale or the transaction fails.
+    pub fn save_accounted_with_notice(
+        &mut self,
+        expected: &TaskRow,
+        task: &Task,
+        event: &EventDraft,
+        observation: AllowanceObservation,
+        board_state_changed: bool,
+        notice: (&str, &TellSubmission<'_>, &str),
+    ) -> Result<i64, StoreError> {
+        let update = AccountedUpdate {
+            allowance: observation,
+            board_state_changed,
+            notice: Some(notice),
+        };
+        self.save(expected, task, event, None, None, Some(update))
     }
 
     /// Read Spec 053 counts for one candidate from the local engine database.
@@ -1085,7 +1121,7 @@ impl Store {
         event: &EventDraft,
         group: Option<&str>,
         prerequisites: Option<(&[String], Option<DependencyClock<'_>>)>,
-        accounted: Option<AccountedUpdate>,
+        accounted: Option<AccountedUpdate<'_>>,
     ) -> Result<i64, StoreError> {
         if expected.task.identity() != task.identity() {
             return Err(StoreError::IdentityChanged);
@@ -1131,10 +1167,7 @@ impl Store {
             }
         }
         if let Some(update) = accounted {
-            allowance::observe(&tx, task, update.allowance)?;
-            if update.board_state_changed {
-                board_state::record(&tx, &task.identity().id, event.at)?;
-            }
+            update.apply(&tx, task, event.at)?;
         }
         if task.phase() == Phase::Done {
             tx.execute(

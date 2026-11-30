@@ -875,10 +875,7 @@ async fn next(
             phase: None,
         });
     }
-    if may_command
-        && matches!(authority, Authority::Operator { .. })
-        && row.task.can_declare_author_models()
-    {
+    if may_command && row.task.can_declare_author_models() {
         view.commands.push(CommandView {
             name: "declare_author_models",
             preflight: CommandReadiness::Ready,
@@ -1101,6 +1098,7 @@ enum TaskCommand {
     DeclareAuthorModels {
         #[serde(rename = "declareAuthorModels")]
         declaration: nucleus_core::AuthorDeclaration,
+        relayed: Option<String>,
     },
     Lifecycle(Command),
     Dependency(DependencyCommand),
@@ -1189,9 +1187,19 @@ async fn command(
                 )
                 .await?
         }
-        TaskCommand::DeclareAuthorModels { declaration } => {
+        TaskCommand::DeclareAuthorModels {
+            declaration,
+            relayed,
+        } => {
             api.service
-                .declare_author_models(&id, declaration, &authority, session.as_deref(), &scope)
+                .declare_author_models(
+                    &id,
+                    declaration,
+                    relayed,
+                    &authority,
+                    session.as_deref(),
+                    &scope,
+                )
                 .await?
         }
         TaskCommand::Dependency(command) => {

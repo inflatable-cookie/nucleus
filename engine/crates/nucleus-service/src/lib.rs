@@ -157,7 +157,7 @@ pub enum ServiceError {
     Input,
     #[error("Could not verify the pull request base. {0}.")]
     ReviewBase(#[source] ForgeError),
-    #[error("only the operator can attest external author models")]
+    #[error("author models require the operator or a planner relaying the operator’s exact words")]
     AuthorDeclarationOperator,
     #[error("{0}")]
     AuthorDeclaration(&'static str),

@@ -423,8 +423,12 @@ An unlaunched review entry without a declaration waits for author models and
 raises an operator decision in the Inbox even if GitHub is unavailable or the
 head has changed. The operator can run
 `nucleus declare-author-models REF FILE` with the same JSON to attest the
-already-recorded PR head and GitHub author. The command uses the admission
-checks, records the declaration and wakes the task. The Inbox also lets the
+already-recorded PR head and GitHub author. A planner may record the operator’s
+chat declaration with `nucleus declare-author-models REF FILE --relayed "EXACT QUOTE"`.
+Nucleus records the exact quote and relaying thread as the operator’s attestation.
+The command uses the admission checks, records the declaration and wakes the task.
+It closes the Inbox decision without notifying the relaying planner; another
+asking thread still receives a notice. The Inbox also lets the
 operator keep waiting for evidence or cancel the review. If the head changed,
 the operator can cancel and submit a review entry for the new head.
 

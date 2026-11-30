@@ -1321,3 +1321,175 @@ async fn an_unanswered_forge_read_refuses_the_command_at_its_deadline() {
     assert_eq!(service.task("reviewer").await.unwrap(), prior);
     server.abort();
 }
+
+#[tokio::test]
+async fn planner_relays_author_models_for_a_stored_review_entry() {
+    use axum::{Json, routing::get};
+    let (_home, mut service, _planner_host) =
+        enrolled_fixture(GitHub::new("fixture").unwrap()).await;
+    let head = service.fixture().start.clone();
+    let pull = forge_pull(&head);
+    let (forge, _forge_server) = serve_forge(Router::new().route(
+        &format!("/repos/{REPOSITORY}/pulls/1"),
+        get(move || async { Json(pull) }),
+    ))
+    .await;
+    service.forge = forge;
+    let planner = Authority::Planner {
+        actor: "planner".into(),
+    };
+    let scope = ControllerScope {
+        actor: Some("planner".into()),
+        ..Default::default()
+    };
+    let row = service
+        .add_planned_task(
+            Some("fixture-product"),
+            crate::planning::TaskAdmission {
+                id: Some("relay-review".into()),
+                reference: None,
+                repository: None,
+                brief: "---\nqueue: {complexity: low}\n---\nReview this change.".into(),
+                review: Some(nucleus_core::PullRequest {
+                    url: format!("https://github.com/{REPOSITORY}/pull/1"),
+                    head,
+                }),
+                author_declaration: None,
+                planning_commit: None,
+            },
+            &planner,
+            &scope,
+        )
+        .await
+        .unwrap();
+    service.author_models_decision(&row).await.unwrap();
+    let declaration = crate::tests::author_declaration();
+    assert_relay_requires_a_quote(&service, &declaration, &planner, &scope).await;
+    let quote = "Used fixture/FIRST.\n  Confirmed in chat. ";
+    service.state.lock().await.schedule.park("relay-review");
+    let updated = service
+        .declare_author_models(
+            "relay-review",
+            declaration,
+            Some(quote.into()),
+            &planner,
+            None,
+            &scope,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        updated.task.review_author().unwrap().attested_by,
+        "operator, relayed by planner planner from chat"
+    );
+    let stored = serde_json::to_value(&updated.task).unwrap();
+    assert_eq!(
+        stored["threads"]["review_author"]["relay"]["relayed"],
+        quote
+    );
+    assert_eq!(
+        stored["threads"]["review_author"]["relay"]["author"],
+        "operator, relayed by planner planner from chat"
+    );
+    let history = service.history("relay-review", None, 20).await.unwrap();
+    let audit = history
+        .iter()
+        .find(|entry| entry.content.kind == "author_models_declared")
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&audit.content.detail).unwrap()["relayed"],
+        quote
+    );
+    let state = service.state.lock().await;
+    assert!(crate::native_inbox::pending(&state).unwrap().is_empty());
+    assert!(state.store.next_tell().unwrap().is_none());
+    assert!(state.schedule.due("relay-review").is_some());
+    assert_ne!(updated.version, row.version);
+    drop(state);
+
+    assert_other_asking_thread_is_notified(
+        &service,
+        row.task.pull_request().unwrap(),
+        &planner,
+        &scope,
+    )
+    .await;
+}
+
+async fn assert_relay_requires_a_quote(
+    service: &Service,
+    declaration: &nucleus_core::AuthorDeclaration,
+    planner: &Authority,
+    scope: &ControllerScope,
+) {
+    assert!(matches!(
+        service
+            .declare_author_models(
+                "relay-review",
+                declaration.clone(),
+                None,
+                planner,
+                None,
+                scope
+            )
+            .await,
+        Err(ServiceError::AuthorDeclarationOperator)
+    ));
+    assert!(matches!(
+        service
+            .declare_author_models(
+                "relay-review",
+                declaration.clone(),
+                Some("  ".into()),
+                planner,
+                None,
+                scope
+            )
+            .await,
+        Err(ServiceError::Input)
+    ));
+}
+
+async fn assert_other_asking_thread_is_notified(
+    service: &Service,
+    pr: &nucleus_core::PullRequest,
+    planner: &Authority,
+    scope: &ControllerScope,
+) {
+    let other = service
+        .add_planned_task(
+            Some("fixture-product"),
+            crate::planning::TaskAdmission {
+                id: Some("operator-review".into()),
+                reference: None,
+                repository: None,
+                brief: "---\nqueue: {complexity: low}\n---\nReview another change.".into(),
+                review: Some(pr.clone()),
+                author_declaration: None,
+                planning_commit: None,
+            },
+            planner,
+            scope,
+        )
+        .await
+        .unwrap();
+    service.author_models_decision(&other).await.unwrap();
+    service
+        .declare_author_models(
+            "operator-review",
+            crate::tests::author_declaration(),
+            None,
+            &Authority::Operator {
+                actor: "operator".into(),
+            },
+            None,
+            &ControllerScope::default(),
+        )
+        .await
+        .unwrap();
+    let state = service.state.lock().await;
+    assert_eq!(
+        state.store.next_tell().unwrap().unwrap().direct.as_deref(),
+        Some("planner")
+    );
+}
