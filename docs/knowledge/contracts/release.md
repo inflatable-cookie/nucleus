@@ -61,11 +61,13 @@ of the published tree. Preserve the original tag and assets of a published
 release. The Rust release model is [Spec 070 ruling 39](../specs/070-small-engine.md#rulings):
 per-platform archives on GitHub Releases through Effigy's pipeline. `engine/Cargo.toml`
 is the version source. Effigy folds fragments and updates the workspace, Cargo
-lock and package version. The pre-gate stages the selected version in the npm
-lockfile so the same preparation commit includes it. If preparation fails before
-its commit, inspect and restore that staged lockfile before restarting.
+package version. A repository-owned pre-gate stages both lockfiles for the same
+preparation commit. Its journal restores them if preparation fails or is
+interrupted; recovery refuses unexpected edits.
 
-A release runs `effigy release run` from a clean source commit. Its certify gates
+A release runs `effigy release:run -- run` from a clean source commit. Resume
+with `effigy release:run -- resume <run>`. The wrapper recovers any interrupted
+lockfile preparation before invoking Effigy. Its certify gates
 require exactly one successful manual `ci.yml` run for the source commit, then
 run `effigy qa` and `effigy engine:machete` on the prepared commit. Certify
 captures the signed archive and checksum. One publish approval covers the tag
