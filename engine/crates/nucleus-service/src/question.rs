@@ -150,32 +150,40 @@ impl Service {
     }
 
     /// Whether this planner is the task's origin thread, or the live planner of
-    /// its project that [`Self::responsible_planner`] resolves to.
+    /// its project that [`Self::responsible_planner`] resolves to. With
+    /// `claimed_only`, that successor must also hold the project's claim.
     pub(super) async fn is_task_planner(
         &self,
         task: &Task,
         actor: &str,
-        prefer_claim: bool,
+        claimed_only: bool,
     ) -> Result<bool, ServiceError> {
         if task.identity().origin_thread.as_deref() == Some(actor) {
             return Ok(true);
         }
         let state = self.state.lock().await;
-        let project_planner = state
+        let eligible = state
             .settings
             .project_for_task(task.identity())
-            .is_some_and(|(project, _, _)| state.live_planner_project(actor) == Some(project));
+            .is_some_and(|(id, project, _)| {
+                state.live_planner_project(actor) == Some(id)
+                    && (!claimed_only
+                        || project
+                            .planner_claim
+                            .as_ref()
+                            .is_some_and(|claim| claim.thread == actor))
+            });
         drop(state);
-        Ok(project_planner
+        Ok(eligible
             && self
-                .responsible_planner(task, prefer_claim)
+                .responsible_planner(task, claimed_only)
                 .await?
                 .as_deref()
                 == Some(actor))
     }
 
     /// Whether a release or amendment needs, and has, the task's responsible
-    /// planner to pass its merge hold. The project's claim decides after the origin.
+    /// planner to pass its merge hold: the origin, otherwise the claimed planner.
     pub(super) async fn merge_hold_standing(
         &self,
         task: &Task,

@@ -1555,9 +1555,7 @@ impl Service {
             .command_fence(id, session.is_some() || local_planner_answer)
             .await?;
         self.storage.database().verify()?;
-        let caller = self
-            .caller(id, &command, authority, session, scope)
-            .await?;
+        let caller = self.caller(id, &command, authority, session, scope).await?;
         let mut state = self.state.lock().await;
         let prior = self.command_row(&state, id, scope, session)?;
         if self.uses_operator_inbox()

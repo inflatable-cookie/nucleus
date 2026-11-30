@@ -58,11 +58,16 @@ async fn release_preflight(registry: &Registry, actor: &str, id: &str) -> Value 
         .clone()
 }
 
-async fn archive_origin(registry: &Registry) {
-    registry.archived.store(true, Ordering::Relaxed);
+async fn archive(registry: &Registry, thread: &str) {
+    registry
+        .notices
+        .lock()
+        .unwrap()
+        .archived_threads
+        .insert(thread.into());
     let archived = json!({
         "kind": "thread.updated", "sequence": 17,
-        "thread": {"id": "alpha-planner", "projectId": "alpha-native",
+        "thread": {"id": thread, "projectId": "alpha-native",
             "archivedAt": "2026-11-23T18:10:00Z"},
     });
     registry.service.host.fixture_shell_delta(&archived);
@@ -85,7 +90,7 @@ async fn a_claimed_planner_takes_over_an_archived_planners_merge_hold() {
 
     // The routable origin remains the responsible planner despite the claim.
     assert_refused(&registry, "next-planner", "held").await;
-    archive_origin(&registry).await;
+    archive(&registry, "alpha-planner").await;
     for unrelated in ["later-planner", "beta-planner"] {
         assert_refused(&registry, unrelated, "held").await;
     }
@@ -103,6 +108,30 @@ async fn a_claimed_planner_takes_over_an_archived_planners_merge_hold() {
     assert_eq!(hold.actor.as_deref(), Some("next-planner"));
 
     let response = command(&registry, "next-planner", "held", &json!("release")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let task = registry.service.task("held").await.unwrap().task;
+    assert_eq!(task.merge_hold(), None);
+}
+
+#[tokio::test]
+async fn an_absent_or_unavailable_claim_gives_no_successor_authority() {
+    let registry = registry().await;
+    registry.enroll("alpha-planner").await;
+    submit_held(&registry, "alpha-planner", "held").await;
+    registry.enroll("next-planner").await;
+    registry.enroll("later-planner").await;
+    archive(&registry, "alpha-planner").await;
+    // Unclaimed, so even the planner which would receive the task's mail is refused.
+    for unclaimed in ["next-planner", "later-planner"] {
+        assert_refused(&registry, unclaimed, "held").await;
+    }
+
+    claim(&registry, "next-planner").await;
+    archive(&registry, "next-planner").await;
+    assert_refused(&registry, "later-planner", "held").await;
+
+    claim(&registry, "later-planner").await;
+    let response = command(&registry, "later-planner", "held", &json!("release")).await;
     assert_eq!(response.status(), StatusCode::OK);
     let task = registry.service.task("held").await.unwrap().task;
     assert_eq!(task.merge_hold(), None);
