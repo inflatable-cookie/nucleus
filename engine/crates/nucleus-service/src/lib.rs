@@ -609,6 +609,11 @@ impl Service {
         if let Err(error) = &result
             && let Some((wait, WaitDetail::Profile { detail, .. })) = profiles::refusal(error)
         {
+            if wait == WaitReason::AuthorModels
+                && row.task.identity().entry == nucleus_core::Entry::ReviewEntry
+            {
+                return Ok(Some(Ok(Action::Wait(wait))));
+            }
             let text = format!("{} is waiting to launch. {detail}", row.reference());
             let notice = self
                 .advance_planner_notice(&row, report_only::PlannerNotice::Profile, &text)
@@ -2187,7 +2192,7 @@ fn task_wait(
         Err(ServiceError::InboxUnavailable { .. }) => (Some(Wait::Question), None),
         Ok(Action::Wait(Wait::AuthorModels)) => observation(
             Wait::AuthorModels,
-            "The operator can run nucleus declare-author-models REF FILE to attest the pull request author's models.",
+            "The operator can run nucleus declare-author-models REF FILE once GitHub confirms the pull request is open at its recorded head. If the head changed, cancel the review in the Inbox and submit the current head.",
         ),
         Ok(Action::Wait(Wait::DispatchPaused)) => {
             observation(Wait::DispatchPaused, "Waiting for Dispatch to resume.")

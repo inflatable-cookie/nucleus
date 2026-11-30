@@ -200,7 +200,7 @@ pub(super) fn task_state_label(
     {
         return phase_with_delay(task, Some("confirming review"));
     }
-    phase_with_delay(task, wait_label(wait))
+    phase_with_delay(task, wait_label(task, wait))
 }
 
 fn live_role(task: &Task) -> bool {
@@ -280,8 +280,9 @@ fn held_label(hold: &Hold) -> &str {
     })
 }
 
-fn wait_label(wait: Option<WaitReason>) -> Option<&'static str> {
+fn wait_label(task: &Task, wait: Option<WaitReason>) -> Option<&'static str> {
     Some(match wait {
+        Some(WaitReason::Starting) if live_role(task) => "starting",
         Some(WaitReason::Starting | WaitReason::HostUnknown) => "T3",
         Some(WaitReason::Question) => "planner",
         Some(WaitReason::AuthorModels) => "author models needed",

@@ -626,7 +626,9 @@ async fn a_forge_outage_defers_other_tasks_without_sending_a_request() {
             reserved.identity().clone(),
             reserved.brief().text.clone(),
             reserved.pull_request().cloned(),
-        );
+        )
+        .with_author_declaration(crate::tests::author_declaration())
+        .expect("attested review entry");
         service
             .state
             .lock()

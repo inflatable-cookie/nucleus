@@ -483,7 +483,7 @@ fn a_row_that_returns_to_the_same_task_still_invalidates_old_decisions() {
 }
 
 #[test]
-fn a_cancelled_task_stays_active_until_the_revoked_run_settles() {
+fn cancellation_frees_slots_while_the_revoked_run_stays_bound() {
     let root = tempfile::tempdir().expect("scratch directory");
     let storage = fixture_storage(root.path());
     let mut task = task("1", "fixture#1");

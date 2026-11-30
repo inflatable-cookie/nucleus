@@ -577,6 +577,12 @@ impl Service {
         {
             return Ok(Action::Wait(WaitReason::Prerequisite));
         }
+        if task.can_declare_author_models()
+            && task.hold().is_none()
+            && !matches!(forge, Observed::Known(Forge::Merged { .. }))
+        {
+            return self.author_models_decision(row).await;
+        }
         let binding = route.binding(&checkout)?;
         let workspace = self.observe_checkout(&checkout).await;
         let mut observation = Observation {
@@ -604,12 +610,6 @@ impl Service {
             ) = forge_error
         {
             return Err(error);
-        }
-        if task.can_declare_author_models()
-            && task.hold().is_none()
-            && matches!(&observation.forge, Observed::Known(Forge::Open { pr, .. }) if task.pull_request() == Some(pr))
-        {
-            return self.author_models_decision(row).await;
         }
         if task.phase() == Phase::Reviewing
             && task.run().is_none()

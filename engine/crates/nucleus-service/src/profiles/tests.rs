@@ -1,11 +1,16 @@
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Instant,
 };
 
 use axum::{
     Json, Router,
+    http::StatusCode,
+    response::IntoResponse,
     routing::{get, post},
 };
 use nucleus_core::{
@@ -240,6 +245,138 @@ async fn configured_profiles_participate_in_work_review_and_groups() {
 async fn review_entry_routes_attested_authors_through_review_and_first_revision() {
     Box::pin(assert_review_entry_launches_on("main")).await;
     Box::pin(assert_review_entry_launches_on("release/x")).await;
+}
+
+#[tokio::test]
+async fn a_moved_review_head_keeps_the_author_models_decision() {
+    assert_author_models_decision_with_forge_problem(false).await;
+}
+
+#[tokio::test]
+async fn a_forge_error_keeps_the_author_models_decision() {
+    assert_author_models_decision_with_forge_problem(true).await;
+}
+
+async fn assert_author_models_decision_with_forge_problem(outage: bool) {
+    let (_home, mut service) = fixture(nucleus_forge::GitHub::new("fixture").unwrap());
+    let pr = PullRequest {
+        url: format!("https://github.com/{REPOSITORY}/pull/1"),
+        head: service.fixture().start,
+    };
+    let moved: nucleus_core::Head = "f".repeat(40).parse().unwrap();
+    let changed = Arc::new(AtomicBool::new(false));
+    let initial = forge_pull(&pr.head);
+    let revised = forge_pull(&moved);
+    let checks = forge_checks(&moved);
+    let (forge, server) = serve_forge(
+        Router::new()
+            .route(
+                &format!("/repos/{REPOSITORY}/pulls/1"),
+                get({
+                    let changed = Arc::clone(&changed);
+                    move || async move {
+                        if !changed.load(Ordering::Relaxed) {
+                            Json(initial).into_response()
+                        } else if outage {
+                            StatusCode::SERVICE_UNAVAILABLE.into_response()
+                        } else {
+                            Json(revised).into_response()
+                        }
+                    }
+                }),
+            )
+            .route("/graphql", post(move || async { Json(checks) })),
+    )
+    .await;
+    service.forge = forge;
+    let service = Arc::new(service);
+    let id = "unattested-review";
+    let row = admit_review_entry(&service, id, &pr, None).await.unwrap();
+    changed.store(true, Ordering::Relaxed);
+    for _ in 0..2 {
+        wake(&service, &[id]).await;
+        assert!(matches!(
+            pass(&service).await[0].result,
+            Ok(Action::Wait(WaitReason::AuthorModels))
+        ));
+    }
+    assert_eq!(service.task(id).await.unwrap(), row);
+    let decision = {
+        let state = service.state.lock().await;
+        if outage {
+            assert!(!service.forge_backoff().is_zero());
+        } else {
+            assert!(matches!(state.command_observation(&row).forge,
+                Observed::Known(Forge::Open { pr, .. }) if pr.head == moved));
+        }
+        let mut pending = crate::native_inbox::pending(&state).unwrap();
+        assert_eq!(pending.len(), 1);
+        pending.pop().unwrap()
+    };
+    assert_eq!(decision.task.as_ref().unwrap().task_id, id);
+    let operator = Authority::Operator {
+        actor: "operator".into(),
+    };
+    let next = read_next(&service, id, &operator).await;
+    assert_eq!(next["wait"], "author_models");
+    assert!(
+        next["waitDetail"]
+            .as_str()
+            .unwrap()
+            .contains("recorded head")
+    );
+    assert!(
+        service
+            .history(id, None, 20)
+            .await
+            .unwrap()
+            .iter()
+            .all(|record| { record.content.kind != "profile_notice_intent" })
+    );
+    if !outage {
+        let result = service
+            .declare_author_models(
+                id,
+                crate::tests::author_declaration(),
+                &operator,
+                None,
+                &crate::ControllerScope::default(),
+            )
+            .await;
+        assert!(matches!(result, Err(ServiceError::AuthorDeclaration(_))));
+    }
+    cancel_author_models_decision(&service, id, &decision, &operator).await;
+    server.abort();
+}
+
+async fn cancel_author_models_decision(
+    service: &Service,
+    id: &str,
+    decision: &nucleus_store::planning::Decision,
+    operator: &Authority,
+) {
+    service
+        .answer_decision(
+            &decision.project_id,
+            &decision.id,
+            nucleus_store::planning::DecisionAnswerInput {
+                option_id: "cancel".into(),
+                answer: None,
+                note: None,
+                based_on_option_id: None,
+            },
+            operator,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        pass(service).await[0].result,
+        Ok(Action::Advance(Phase::Cancelled))
+    ));
+    assert_eq!(
+        service.task(id).await.unwrap().task.phase(),
+        Phase::Cancelled
+    );
 }
 
 async fn assert_review_entry_launches_on(base: &str) {

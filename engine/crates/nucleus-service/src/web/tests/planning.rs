@@ -423,16 +423,25 @@ async fn review_entry_names_a_retargeted_pull_in_the_task_wait() {
     let service = Arc::new(service);
     let api = router(
         Arc::clone(&service),
-        [planner_controller(PLANNER_KEY, "planner")],
+        [
+            planner_controller(PLANNER_KEY, "planner"),
+            Controller {
+                credential: BOARD_KEY,
+                authority: Authority::Operator {
+                    actor: "fixture".into(),
+                },
+            },
+        ],
     );
     let admitted = post_as(
         &api,
         &format!("{PROJECT}/tasks"),
-        &PLANNER_KEY,
+        &BOARD_KEY,
         &json!({
             "id":"release-review",
             "brief":"---\nqueue: {complexity: low}\n---\nReview the release patch.",
             "review":{"url":PR,"head":head},
+            "authorDeclaration":crate::tests::author_declaration(),
         }),
     )
     .await;

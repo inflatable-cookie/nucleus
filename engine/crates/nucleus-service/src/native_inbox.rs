@@ -387,7 +387,7 @@ impl Service {
             let id = &row.task.identity().id;
             DecisionInput {
                 question: format!(
-                    "{reference} needs the pull request author's models. Run nucleus declare-author-models {id} FILE with the declaration, or cancel the review."
+                    "{reference} needs the pull request author's models. Run nucleus declare-author-models {id} FILE once GitHub confirms the pull request is open at its recorded head. If the head changed, cancel this review and submit the current head."
                 ),
                 options: vec![
                     DecisionOption { id: "wait".into(), label: "Keep waiting for a declaration".into() },
