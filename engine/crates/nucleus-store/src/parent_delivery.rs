@@ -134,7 +134,7 @@ impl Store {
         let tx = self.connection.transaction()?;
         let count = tx.execute(
             "UPDATE parent_deliveries
-             SET version=?5, command=?6, wire=?7, due_ms=?8
+             SET version=?5, command=?6, wire=?7, due_ms=?8, result=?11
              WHERE task_id=?1 AND version=?2 AND command=?3 AND result='pending'
                AND wire=?9 AND due_ms=?10
                AND EXISTS (SELECT 1 FROM tasks WHERE id=?1 AND version=?4)",
@@ -148,7 +148,8 @@ impl Store {
                 next.wire,
                 next.due_ms,
                 prior.wire,
-                prior.due_ms
+                prior.due_ms,
+                next.result.label()
             ],
         )?;
         if count != 1 {

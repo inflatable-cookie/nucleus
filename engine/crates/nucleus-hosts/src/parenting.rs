@@ -37,7 +37,10 @@ impl ParentRun {
 
 /// Evidence about the exact message of an uncertain parent send.
 pub enum ParentDeliveryEvidence {
-    Delivered(Option<ParentRun>),
+    Delivered {
+        parent: Option<ParentRun>,
+        predecessor: Option<usize>,
+    },
     Absent(Box<ParentWrite>),
     Unknown,
 }
@@ -158,6 +161,12 @@ pub struct FrozenParentWrite {
 }
 
 impl FrozenParentWrite {
+    /// The command ID pinned in the native payload.
+    #[must_use]
+    pub fn command_id(&self) -> Option<&str> {
+        self.payload["commandId"].as_str()
+    }
+
     fn message_id(&self) -> Option<&str> {
         self.payload["messageId"]
             .as_str()
@@ -180,7 +189,7 @@ impl FrozenParentWrite {
 
     /// Advance to a fresh ID once the prior message is known absent.
     pub fn replace_command(&mut self, parent_created: bool) -> Option<String> {
-        let previous = self.payload["commandId"].as_str()?;
+        let previous = self.command_id()?;
         let base = previous.split_once('~').map_or(previous, |(base, _)| base);
         let command = successor_command(base, previous);
         let prompt = self.prompt()?;
@@ -240,7 +249,7 @@ impl ParentWrite {
 
     #[must_use]
     pub fn command_id(&self) -> Option<&str> {
-        self.wire.payload["commandId"].as_str()
+        self.wire.command_id()
     }
 
     #[must_use]
@@ -798,12 +807,21 @@ impl T3 {
     pub async fn observe_parent_delivery(
         &self,
         frozen: &FrozenParentWrite,
+        predecessors: &[FrozenParentWrite],
         replace_at_ms: Option<u64>,
     ) -> Result<ParentDeliveryEvidence, HostError> {
         use ParentDeliveryEvidence::{Absent, Delivered, Unknown};
         let thread = parent_thread(Path::new(&frozen.binding.worktree_path));
-        let message = frozen.message_id().ok_or(HostError::Protocol)?;
-        if frozen.payload["threadId"] != thread {
+        let writes = std::iter::once((None, frozen)).chain(
+            predecessors
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(index, write)| (Some(index), write)),
+        );
+        if writes.clone().any(|(_, write)| {
+            !write.matches(&frozen.binding, &frozen.provider) || write.payload["threadId"] != thread
+        }) {
             return Err(HostError::Binding);
         }
         let (projection, fence) = self
@@ -812,8 +830,14 @@ impl T3 {
         let parent_created = match projection {
             Some(projection) => {
                 projection.require_parent_provider(&frozen.provider)?;
-                if projection.has_delivery(message) {
-                    return Ok(Delivered(ParentRun::observe(&projection, thread, message)));
+                for (predecessor, write) in writes {
+                    let message = write.message_id().ok_or(HostError::Protocol)?;
+                    if projection.has_delivery(message) {
+                        return Ok(Delivered {
+                            parent: ParentRun::observe(&projection, thread, message),
+                            predecessor,
+                        });
+                    }
                 }
                 let quiet = fence.row.as_deref().is_some_and(|row| {
                     !closed_row(row)

@@ -1016,8 +1016,11 @@ Host request failures defer reads for 15 seconds, doubling up to four minutes. S
 
 The database stores the command, frozen wire payload, recovery state and due
 time for each parent send. The observation deadline and replacement allowance
-survive reconnects and restarts. The store commits an exhausted delivery and
-its history event together. Pending rows from older releases enter observation
+survive reconnects and restarts. Recording a replacement keeps the earlier
+unresolved wires until delivery is confirmed. One held observation checks all
+their message IDs, including after a restart before the send guard. The store
+commits an exhausted delivery and its history event together. Older pending rows
+enter observation
 using their last persisted due time as the start of the window. Old refused,
 failed and held rows with command IDs resume as pending. A row without a
 command ID or a frozen wire is never read and does not gate delivery.

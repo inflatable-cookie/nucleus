@@ -539,6 +539,68 @@ async fn a_lost_parent_reply_accepts_the_exact_observed_message_without_resendin
     assert_eq!(fixture.commands(), ["message.dispatch"]);
 }
 
+#[tokio::test]
+async fn restart_before_the_replacement_guard_recovers_a_late_original_message() {
+    use crate::acp::{ParentRecovery, StoredParent};
+
+    let (mut fixture, row) = reviewing_parent_fixture().await;
+    fixture.native.lock().unwrap().next_reply = NextReply::Dropped;
+    assert!(matches!(
+        prepare_reviewer_parent(&fixture, &row).await,
+        Err(ServiceError::ParentRetry { .. })
+    ));
+    fixture.publish_shell();
+    let store = nucleus_store::Store::open(&fixture.service.storage).unwrap();
+    let original = due_frozen_delivery(&store, &row);
+    let ParentRecovery::Replace(write) = fixture
+        .service
+        .reconcile_parent_delivery(
+            &row,
+            &original,
+            StoredParent::read(&original).unwrap(),
+            &fixture.binding,
+            PROVIDER,
+            false,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("the quiet thread proves the original message absent");
+    };
+    let (replacement, _) = fixture
+        .service
+        .begin_parent_delivery(&row, &write, Some(&original), true)
+        .await
+        .unwrap();
+    assert_ne!(replacement.command, original.command);
+
+    // Stop after the durable write but before the guarded host call can run.
+    drop(write);
+    {
+        let mut native = fixture.native.lock().unwrap();
+        let message = native.commands[0]["messageId"].clone();
+        native.delivered_messages.push(json!({"id": message}));
+        native.message_at = json!(native_timestamp(now_ms()));
+    }
+    drop(store);
+    fixture.restart();
+    fixture.publish_shell();
+    let store = nucleus_store::Store::open(&fixture.service.storage).unwrap();
+    assert_eq!(
+        due_frozen_delivery(&store, &row).command,
+        replacement.command
+    );
+    let (result, calls) =
+        nucleus_hosts::T3::count_pass_calls(Box::pin(prepare_reviewer_parent(&fixture, &row)))
+            .await;
+    result.unwrap();
+    assert_eq!(calls.get("orchestration.subscribeThread"), Some(&1));
+    let accepted = fixture.parent_record(&row).await;
+    assert_eq!(accepted.command, original.command);
+    assert_eq!(accepted.result, nucleus_store::ParentResult::Accepted);
+    assert_eq!(fixture.commands(), ["message.dispatch"]);
+}
+
 fn age_legacy_parent_delivery(
     fixture: &Fixture,
     row: &TaskRow,

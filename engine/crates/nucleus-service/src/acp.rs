@@ -98,6 +98,8 @@ pub(super) struct StoredParent {
     stage: ParentStage,
     #[serde(default)]
     replaced: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    predecessors: Vec<FrozenParentWrite>,
 }
 
 impl StoredParent {
@@ -264,6 +266,7 @@ impl Service {
                 self.host
                     .observe_parent_delivery(
                         &stored.write,
+                        &stored.predecessors,
                         (expired && !stored.replaced).then_some(now),
                     )
                     .await
@@ -271,8 +274,12 @@ impl Service {
                 Err(HostError::Uncertain)
             };
         match evidence {
-            Ok(ParentDeliveryEvidence::Delivered(parent)) => {
-                self.accept_parent_delivery(row, record).await?;
+            Ok(ParentDeliveryEvidence::Delivered {
+                parent,
+                predecessor,
+            }) => {
+                self.accept_parent_delivery(row, record, stored, predecessor)
+                    .await?;
                 Ok(ParentRecovery::Settled(parent))
             }
             Ok(ParentDeliveryEvidence::Absent(write)) => Ok(ParentRecovery::Replace(write)),
@@ -338,20 +345,13 @@ impl Service {
                     other => HostError::from(other).into(),
                 });
         }
-        let mut stored = StoredParent {
-            write: frozen.clone(),
-            stage: ParentStage::Observing,
-            replaced,
-        };
-        let record = stored.delivery(
-            row.version,
-            write.command_id().ok_or(ServiceError::Input)?.to_owned(),
-            ms(crate::now_ms().saturating_add(PARENT_OBSERVATION_MS)),
-        )?;
-        self.begin_parent_delivery(row, prior, &record).await?;
+        let (record, mut stored) = self
+            .begin_parent_delivery(row, &write, prior, replaced)
+            .await?;
         match self.write_parent(row, write, preparing).await {
             Ok(()) => {
-                self.accept_parent_delivery(row, &record).await?;
+                self.accept_parent_delivery(row, &record, stored, None)
+                    .await?;
                 Ok(true)
             }
             Err(ParentSendError::Unknown(error)) => {
@@ -478,20 +478,38 @@ impl Service {
         result
     }
 
-    async fn begin_parent_delivery(
+    pub(super) async fn begin_parent_delivery(
         &self,
         row: &TaskRow,
+        write: &ParentWrite,
         prior: Option<&ParentDelivery>,
-        record: &ParentDelivery,
-    ) -> Result<(), ServiceError> {
+        replaced: bool,
+    ) -> Result<(ParentDelivery, StoredParent), ServiceError> {
+        let mut predecessors = Vec::new();
+        if replaced {
+            let original = StoredParent::read(prior.ok_or(ServiceError::Input)?)?;
+            predecessors = original.predecessors;
+            predecessors.push(original.write);
+        }
+        let stored = StoredParent {
+            write: write.freeze().clone(),
+            stage: ParentStage::Observing,
+            replaced,
+            predecessors,
+        };
+        let record = stored.delivery(
+            row.version,
+            write.command_id().ok_or(ServiceError::Input)?.to_owned(),
+            ms(crate::now_ms().saturating_add(PARENT_OBSERVATION_MS)),
+        )?;
         let id = &row.task.identity().id;
         let mut state = self.state.lock().await;
-        // A crash after this point leaves an uncertain delivery to observe.
+        // Recovery still needs the original if the process stops before the send guard.
         if let Some(prior) = prior {
             state
                 .store
-                .update_parent_delivery(id, row.version, prior, record, None)?;
-        } else if !state.store.freeze_parent_delivery(id, record)? {
+                .update_parent_delivery(id, row.version, prior, &record, None)?;
+        } else if !state.store.freeze_parent_delivery(id, &record)? {
             return Err(StoreError::StaleTask.into());
         }
         if row.task.run().is_none() {
@@ -500,21 +518,37 @@ impl Service {
         } else {
             self.publish_detail(id, row.version);
         }
-        Ok(())
+        Ok((record, stored))
     }
 
     async fn accept_parent_delivery(
         &self,
         row: &TaskRow,
         record: &ParentDelivery,
+        mut stored: StoredParent,
+        predecessor: Option<usize>,
     ) -> Result<(), ServiceError> {
+        let predecessors = std::mem::take(&mut stored.predecessors);
+        if let Some(index) = predecessor {
+            stored.write = predecessors
+                .into_iter()
+                .nth(index)
+                .ok_or(ServiceError::Input)?;
+        }
         let deadline = crate::now_ms().saturating_add(PARENT_START_TIMEOUT_MS);
-        self.state.lock().await.store.finish_parent_delivery(
+        let command = stored
+            .write
+            .command_id()
+            .ok_or(ServiceError::Input)?
+            .to_owned();
+        let mut accepted = stored.delivery(row.version, command, ms(deadline))?;
+        accepted.result = ParentResult::Accepted;
+        self.state.lock().await.store.update_parent_delivery(
             &row.task.identity().id,
             row.version,
             record,
-            ParentResult::Accepted,
-            ms(deadline),
+            &accepted,
+            None,
         )?;
         Ok(())
     }
