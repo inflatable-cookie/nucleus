@@ -190,9 +190,9 @@ review evidence in the PR without exposing credentials or local paths.
 
 Observe the remote branch or PR before retrying an uncertain write. Recheck the
 clean checkout and the real open non-draft PR at the exact pushed head before
-reporting `work`. If a resume adds proof or corrects the PR description at the
-same head, report `work` as usual. Say that the head is unchanged and name the
-evidence or correction in the summary.
+reporting `work`. After a review requests changes, report a pushed head different
+from the reviewed head. On other resumes that only add proof or correct the PR
+description, report the unchanged head and describe the update in the summary.
 If sent a read-only identity check, report the observed identity
 from that branch and PR. Push finished authorized work before reporting a blocker
 when possible. Nucleus owns review routing, merge and cleanup.

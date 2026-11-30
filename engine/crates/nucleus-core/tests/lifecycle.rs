@@ -2,7 +2,7 @@ use nucleus_core::{
     Action, Answer, Authority, CallbackCredential, CheckState, CloseWorkspace, Command,
     CommandError, Entry, Forge, Head, Host, Identity, Launch, LaunchInputs, Observation, Observed,
     Phase, PullRequest, Question, QueuePriority, Repair, Report, RetainedThread, Review, Role,
-    RunState, Task, Verdict, WaitReason, WorkReport, Workspace, decide,
+    RunState, Task, Verdict, WaitReason, Workspace, decide,
 };
 
 const SEED: [u8; 32] = [7; 32];
@@ -496,7 +496,7 @@ fn a_stale_review_report_refreshes_the_head_without_applying_a_verdict() {
 }
 
 #[test]
-fn changes_continue_the_worker_and_allow_same_head_proof() {
+fn changes_continue_the_worker_and_review_the_new_head() {
     let (mut task, obs) = working();
     let bearer = start(&mut task, &obs, Role::Worker, "worker", "work-1");
     report(&mut task, &bearer, Report::Work(pr('a').into()));
@@ -509,7 +509,7 @@ fn changes_continue_the_worker_and_allow_same_head_proof() {
         Report::Review {
             head: sha('a'),
             decision: Review::Changes,
-            summary: "Provide proof of empty-input handling".into(),
+            summary: "Add handling for empty input".into(),
             finding_titles: Vec::new(),
         },
     );
@@ -525,21 +525,14 @@ fn changes_continue_the_worker_and_allow_same_head_proof() {
         }
     );
     let bearer = start(&mut task, &worker, Role::Worker, "worker", "work-2");
-    report(
-        &mut task,
-        &bearer,
-        Report::Work(WorkReport {
-            pull_request: pr('a'),
-            summary: Some("Head unchanged. Added the empty-input test output.".into()),
-            code_changed: false,
-        }),
-    );
-    let ended = host(&task, review.clone(), RunState::Ended);
+    report(&mut task, &bearer, Report::Work(pr('b').into()));
+    let revision = open('b', CheckState::Ready);
+    let ended = host(&task, revision.clone(), RunState::Ended);
     assert_eq!(task.reconcile(&ended), Action::Advance(Phase::Reviewing));
     assert_eq!(
         decide(
             &task,
-            &retained(review, "reviewer", RetainedThread::Queueable)
+            &retained(revision, "reviewer", RetainedThread::Queueable)
         ),
         Action::Launch {
             role: Role::Reviewer,
