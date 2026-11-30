@@ -1,1 +1,1 @@
-- The engine's production code is back under its 50,000-line ceiling. The change is internal consolidation; no behaviour, wire, stored or CLI shape changed.
+- Internal engine consolidation removes about 128 production lines of duplicated helpers and conversions. No behaviour, wire, stored or CLI shape changed; the production line count still exceeds the engine's 50,000-line ceiling.
