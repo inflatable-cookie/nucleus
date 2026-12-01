@@ -2,18 +2,20 @@
 //! ruling 78). Each takes a [`Delegation`], records its intent before the
 //! effect and its outcome after it.
 
+use nucleus_core::{Authority, Command, Observed, profiles::BriefPolicy};
 use nucleus_store::{
     ActionOutcome, DispatchSettings, EngineSettings, Hosts, PlannerAction, PlannerActionIntent,
-    Profiles, SettingsSnapshot, SettingsValue, StorageError, StoreError,
+    Profiles, SettingsSnapshot, SettingsValue, StorageError, StoreError, TaskRow,
     planning::{Decision, DecisionAnswerInput, DecisionAnswerOrigin},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::{
-    ControllerScope, Service, ServiceError,
+    ControllerScope, Proof, Service, ServiceError, check_amendment, check_brief_size, dependencies,
     diagnostics::StateGuard,
-    now_ms,
+    event, now_ms,
     planning::DecisionAnswerSource,
     project_archive::MAX_REASON_CHARS,
     web::settings::{host_view_with_status, storage_fields, storage_view},
@@ -71,6 +73,68 @@ impl Delegation<'_> {
         recorded?;
         Ok(saved)
     }
+
+    fn finish_task(
+        &self,
+        record: i64,
+        result: Result<TaskRow, ServiceError>,
+    ) -> Result<TaskMutation, ServiceError> {
+        let outcome = if result.is_ok() {
+            ActionOutcome::Applied
+        } else {
+            ActionOutcome::Refused
+        };
+        let recorded = self.finish(record, outcome);
+        let row = result?;
+        recorded?;
+        Ok(TaskMutation { row, changed: true })
+    }
+
+    /// Check whether this exact action already committed a mutation for `id`.
+    /// Returns `Ok(Some(TaskMutation { changed: false }))` only when the
+    /// matching `applied` outcome is durably recorded (completing a `pending`
+    /// outcome if its linked task event proves the mutation committed). A
+    /// pre-mutation interruption without a linked task event returns `Ok(None)`
+    /// so an independent change is never falsely attributed to it.
+    fn retry_committed_task_action(
+        &self,
+        action: &str,
+        id: &str,
+        change: &Value,
+        prior: &TaskRow,
+    ) -> Result<Option<TaskMutation>, ServiceError> {
+        let Some((record_id, outcome)) = self
+            .state
+            .store
+            .find_planner_action_intent(action, id, change)?
+        else {
+            return Ok(None);
+        };
+        match outcome {
+            ActionOutcome::Applied => Ok(Some(TaskMutation {
+                row: prior.clone(),
+                changed: false,
+            })),
+            ActionOutcome::Pending => {
+                if !self
+                    .state
+                    .store
+                    .task_has_planner_action_event(id, record_id)?
+                {
+                    return Ok(None);
+                }
+                self.state
+                    .store
+                    .finish_planner_action(record_id, ActionOutcome::Applied)
+                    .map_err(ServiceError::PlannerActionUnrecorded)?;
+                Ok(Some(TaskMutation {
+                    row: prior.clone(),
+                    changed: false,
+                }))
+            }
+            _ => Ok(None),
+        }
+    }
 }
 
 /// Settings fields to replace at a revision the planner has read.
@@ -122,6 +186,46 @@ pub(crate) struct SettingsViewChanged {
     changed: bool,
 }
 
+/// Release an operator-owned merge hold at the task version and hold identity
+/// the planner read from Next.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct MergeHoldReleaseRequest {
+    version: i64,
+    hold_id: String,
+    reason: String,
+}
+
+/// Amend a brief to remove or replace an operator-owned merge hold at the task
+/// version and hold identity the planner read from Next.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct MergeHoldAmendRequest {
+    version: i64,
+    hold_id: String,
+    reason: String,
+    brief: String,
+    brief_version: Option<u64>,
+}
+
+pub(crate) struct TaskMutation {
+    pub(crate) row: TaskRow,
+    /// False when an identical prior action already applied this change.
+    pub(crate) changed: bool,
+}
+
+fn validate_delegation_input<'a>(
+    scope: &'a ControllerScope,
+    reason: &'a str,
+) -> Result<(&'a str, &'a str), ServiceError> {
+    let actor = scope.actor().ok_or(ServiceError::PlannerActionAuthority)?;
+    let reason = reason.trim();
+    if reason.is_empty() || reason.chars().count() > MAX_REASON_CHARS {
+        return Err(ServiceError::PlannerActionReason);
+    }
+    Ok((actor, reason))
+}
+
 impl Service {
     /// Prove that the caller is a verified planner thread of an active project
     /// and that it gave a reason.
@@ -130,11 +234,7 @@ impl Service {
         scope: &'a ControllerScope,
         reason: &'a str,
     ) -> Result<Delegation<'a>, ServiceError> {
-        let actor = scope.actor().ok_or(ServiceError::PlannerActionAuthority)?;
-        let reason = reason.trim();
-        if reason.is_empty() || reason.chars().count() > MAX_REASON_CHARS {
-            return Err(ServiceError::PlannerActionReason);
-        }
+        let (actor, reason) = validate_delegation_input(scope, reason)?;
         let state = scope
             .with_enrollment(|| async {
                 let mut state = self.state.lock().await;
@@ -432,6 +532,243 @@ impl Service {
         })
     }
 
+    /// Release an operator-owned merge hold for a planner acting on an explicit
+    /// operator instruction. Leaves any standard task hold untouched.
+    pub(crate) async fn release_operator_merge_hold_for_planner(
+        &self,
+        id: &str,
+        scope: &ControllerScope,
+        request: MergeHoldReleaseRequest,
+    ) -> Result<TaskMutation, ServiceError> {
+        let MergeHoldReleaseRequest {
+            version,
+            hold_id,
+            reason,
+        } = request;
+        let (_, reason) = validate_delegation_input(scope, &reason)?;
+        let hold_id = hold_id.trim();
+        if hold_id.is_empty() {
+            return Err(ServiceError::Input);
+        }
+        let _fence = self.command_fence(id, false).await?;
+        let mut delegation = self.delegation(scope, reason).await?;
+        let prior = self.command_row(&delegation.state, id, scope, None)?;
+        let change = serde_json::json!({
+            "version": version,
+            "holdId": hold_id,
+        });
+        if prior.version > version
+            && let Some(retried) =
+                delegation.retry_committed_task_action("merge_hold.release", id, &change, &prior)?
+        {
+            return Ok(retried);
+        }
+        let record = delegation.begin("merge_hold.release", id, &change)?;
+        let result = (|| -> Result<TaskRow, ServiceError> {
+            if prior.version != version {
+                return Err(StoreError::StaleTask.into());
+            }
+            let mut task = prior.task.clone();
+            task.release_operator_merge_hold(hold_id)?;
+            let mut audit = event("command");
+            audit.detail = serde_json::json!({
+                "action": "merge_hold.release",
+                "actor": delegation.actor,
+                "holdId": hold_id,
+                "plannerActionId": record,
+                "reason": delegation.reason,
+            })
+            .to_string();
+            let saved_version = self.commit(&mut delegation.state, &prior, &task, &audit, None)?;
+            Ok(TaskRow {
+                task,
+                version: saved_version,
+                number: prior.number,
+            })
+        })();
+        delegation.finish_task(record, result)
+    }
+
+    /// Amend a brief to remove or replace an operator-owned merge hold for a
+    /// planner acting on an explicit operator instruction.
+    pub(crate) async fn amend_operator_merge_hold_for_planner(
+        &self,
+        id: &str,
+        scope: &ControllerScope,
+        request: MergeHoldAmendRequest,
+    ) -> Result<TaskMutation, ServiceError> {
+        let MergeHoldAmendRequest {
+            version,
+            hold_id,
+            reason,
+            brief,
+            brief_version,
+        } = request;
+        let (_, reason) = validate_delegation_input(scope, &reason)?;
+        let hold_id = hold_id.trim();
+        if hold_id.is_empty() {
+            return Err(ServiceError::Input);
+        }
+        check_brief_size(brief.len())?;
+        let input = DelegatedAmend {
+            version,
+            hold_id,
+            brief: &brief,
+            brief_version,
+        };
+        let change = amend_change_payload(version, hold_id, &brief, brief_version);
+
+        let mut proved: Option<(TaskRow, Proof)> = None;
+        loop {
+            let fence = self.command_fence(id, false).await?;
+            let mut delegation = self.delegation(scope, reason).await?;
+            let prior = self.command_row(&delegation.state, id, scope, None)?;
+            if prior.version > version
+                && let Some(retried) = delegation.retry_committed_task_action(
+                    "merge_hold.amend",
+                    id,
+                    &change,
+                    &prior,
+                )?
+            {
+                return Ok(retried);
+            }
+            let authority = Authority::Planner {
+                actor: delegation.actor.to_owned(),
+            };
+            let mut observation = delegation.state.command_observation(&prior);
+            if let Some((proved_row, Proof::Head(merges, read))) = &proved {
+                if *proved_row != prior
+                    || delegation.state.store.merge_attempts(id)? != *merges
+                    || observation.forge != Observed::Unknown && observation.forge != *read
+                {
+                    let record = delegation.begin("merge_hold.amend", id, &change)?;
+                    let _ = delegation
+                        .state
+                        .store
+                        .finish_planner_action(record, ActionOutcome::Refused);
+                    return Err(StoreError::StaleTask.into());
+                }
+                observation.forge = read.clone();
+            } else if prior.version == version
+                && prior.task.pull_request().is_some()
+                && matches!(
+                    self.prepare_command(
+                        &mut delegation.state,
+                        &prior.task,
+                        (&authority, false),
+                        &observation,
+                        Command::Amend(brief.clone()),
+                    ),
+                    Ok(None)
+                )
+            {
+                let mut proof = Proof::Head(
+                    delegation.state.store.merge_attempts(id)?,
+                    Observed::Unknown,
+                );
+                drop(delegation);
+                drop(fence);
+                self.prove_command(&prior.task, &mut proof).await?;
+                proved = Some((prior, proof));
+                continue;
+            }
+
+            let record = delegation.begin("merge_hold.amend", id, &change)?;
+            let result = self.apply_delegated_merge_hold_amendment(
+                &mut delegation,
+                scope,
+                &prior,
+                &authority,
+                &observation,
+                input,
+                record,
+            );
+            return delegation.finish_task(record, result);
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "passes the verified delegation, task row, observation and audit record into the commit step"
+    )]
+    fn apply_delegated_merge_hold_amendment(
+        &self,
+        delegation: &mut Delegation<'_>,
+        scope: &ControllerScope,
+        prior: &TaskRow,
+        authority: &Authority,
+        observation: &nucleus_core::Observation,
+        input: DelegatedAmend<'_>,
+        record: i64,
+    ) -> Result<TaskRow, ServiceError> {
+        if prior.version != input.version {
+            return Err(StoreError::StaleTask.into());
+        }
+        let command = Command::Amend(input.brief.to_owned());
+        check_amendment(&prior.task, &command, input.brief_version)?;
+        let Some(mut task) = self.prepare_command(
+            &mut delegation.state,
+            &prior.task,
+            (authority, false),
+            observation,
+            command,
+        )?
+        else {
+            return Err(ServiceError::CommandHeadUnconfirmed);
+        };
+        let before = BriefPolicy::parse(&prior.task.brief().text).unwrap_or_default();
+        let after = before.amended(&task.brief().text)?;
+        let next_reason = after.merge_hold_reason();
+        if before.merge_hold_reason() == next_reason {
+            return Err(ServiceError::MergeHoldUnchanged);
+        }
+        task.set_delegated_brief_merge_hold(input.hold_id, next_reason, now_ms())?;
+        let mut audit = event("brief_merge_hold_changed");
+        audit.detail = serde_json::json!({
+            "action": "merge_hold.amend",
+            "actor": delegation.actor,
+            "holdId": input.hold_id,
+            "plannerActionId": record,
+            "reason": delegation.reason,
+        })
+        .to_string();
+        let saved_version = if let Some(ids) = self.amended_dependencies(
+            &delegation.state,
+            scope,
+            &prior.task,
+            &before.depends_on,
+            &after.depends_on,
+        )? {
+            audit.detail = serde_json::json!({
+                "action": "merge_hold.amend",
+                "actor": delegation.actor,
+                "holdId": input.hold_id,
+                "plannerActionId": record,
+                "reason": delegation.reason,
+                "prerequisites": ids,
+            })
+            .to_string();
+            let saved_version = delegation
+                .state
+                .edit_board_dependency(&task, |store, clock| {
+                    store.save_brief_with_dependencies(prior, &task, &audit, &ids, Some(clock))
+                })
+                .map_err(|error| {
+                    dependencies::describe_dependency_error(&delegation.state, scope, error)
+                })?;
+            self.task_committed(&mut delegation.state, prior, &task, &audit, saved_version);
+            saved_version
+        } else {
+            self.commit(&mut delegation.state, prior, &task, &audit, None)?
+        };
+        Ok(TaskRow {
+            task,
+            version: saved_version,
+            number: prior.number,
+        })
+    }
+
     pub(crate) async fn recent_planner_actions(&self) -> Result<Vec<PlannerAction>, ServiceError> {
         Ok(self
             .state
@@ -440,6 +777,31 @@ impl Service {
             .store
             .planner_actions(LISTED_ACTIONS)?)
     }
+}
+
+#[derive(Clone, Copy)]
+struct DelegatedAmend<'a> {
+    version: i64,
+    hold_id: &'a str,
+    brief: &'a str,
+    brief_version: Option<u64>,
+}
+
+fn amend_change_payload(
+    version: i64,
+    hold_id: &str,
+    brief: &str,
+    brief_version: Option<u64>,
+) -> Value {
+    let brief_digest = hex::encode(Sha256::digest(brief.as_bytes()));
+    let mut change_map = Map::new();
+    change_map.insert("version".into(), Value::from(version));
+    change_map.insert("holdId".into(), Value::from(hold_id));
+    change_map.insert("briefDigest".into(), Value::from(brief_digest));
+    if let Some(bv) = brief_version {
+        change_map.insert("briefVersion".into(), Value::from(bv));
+    }
+    Value::Object(change_map)
 }
 
 /// The settings with each requested field replaced whole.

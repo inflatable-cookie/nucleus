@@ -963,6 +963,7 @@ fn next_view(
         state_label: summary.card.state_label,
         state_since_ms: summary.card.state_since_ms,
         hold: task.hold().or(task.merge_hold()).cloned(),
+        merge_hold: task.merge_hold().map(MergeHoldView::from),
         wait: summary.card.wait,
         wait_detail: summary.card.wait_detail,
         attention: summary.card.attention,
@@ -1646,6 +1647,23 @@ impl From<&ReportTask> for ReportView {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct MergeHoldView {
+    id: String,
+    #[serde(flatten)]
+    hold: Hold,
+}
+
+impl From<&Hold> for MergeHoldView {
+    fn from(hold: &Hold) -> Self {
+        Self {
+            id: hold.identity(),
+            hold: hold.clone(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct NextView {
     #[serde(skip_serializing_if = "Option::is_none")]
     shared_model: Option<String>,
@@ -1660,6 +1678,8 @@ struct NextView {
     state_since_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     hold: Option<Hold>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    merge_hold: Option<MergeHoldView>,
     wait: Option<WaitReason>,
     #[serde(skip_serializing_if = "Option::is_none")]
     wait_detail: Option<String>,
@@ -1826,6 +1846,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
         | ServiceError::QueuePriorityUnavailable
         | ServiceError::EffectInProgress
         | ServiceError::BriefConflict
+        | ServiceError::MergeHoldUnchanged
         | ServiceError::ReportOpenPullRequest
         | ServiceError::ReportWorkerBusy
         | ServiceError::DoneOpenPullRequest

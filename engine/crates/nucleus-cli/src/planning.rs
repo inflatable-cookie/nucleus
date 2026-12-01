@@ -156,6 +156,40 @@ pub(super) enum Action {
     /// List recent planner actions with their reasons and outcomes.
     #[command(name = "planner.actions")]
     PlannerActions,
+    /// Release an operator-owned merge hold. Use only on the operator's instruction.
+    #[command(name = "merge-hold.release")]
+    MergeHoldRelease {
+        /// Task ID or public reference, such as repo#42.
+        id: String,
+        /// The current task version from next.
+        #[arg(long)]
+        version: i64,
+        /// The current merge hold identity from next (mergeHold.id).
+        #[arg(long)]
+        hold_id: String,
+        /// Why the operator instructed releasing this merge hold.
+        #[arg(long)]
+        reason: String,
+    },
+    /// Amend a brief to remove or replace an operator-owned merge hold.
+    /// Read the replacement brief from stdin. Use only on the operator's instruction.
+    #[command(name = "merge-hold.amend")]
+    MergeHoldAmend {
+        /// Task ID or public reference, such as repo#42.
+        id: String,
+        /// The current task version from next.
+        #[arg(long)]
+        version: i64,
+        /// The current merge hold identity from next (mergeHold.id).
+        #[arg(long)]
+        hold_id: String,
+        /// Why the operator instructed changing this merge hold.
+        #[arg(long)]
+        reason: String,
+        /// Optional current brief version for optimistic concurrency.
+        #[arg(long)]
+        brief_version: Option<u64>,
+    },
     /// Read the project's plan and lane documents.
     #[command(name = "plan.get")]
     PlanGet { project: Option<String> },
@@ -485,6 +519,41 @@ impl Action {
                 ));
             }
             A::PlannerActions => return Ok((Method::GET, "/v1/planner/actions".into(), None)),
+            A::MergeHoldRelease {
+                id,
+                version,
+                hold_id,
+                reason,
+            } => {
+                return Ok((
+                    Method::POST,
+                    format!(
+                        "/v1/planner/tasks/{}/merge-hold/release",
+                        super::task_segment(&id)?
+                    ),
+                    Some(json!({
+                        "version": version,
+                        "holdId": hold_id,
+                        "reason": reason,
+                    })),
+                ));
+            }
+            A::MergeHoldAmend {
+                id,
+                version,
+                hold_id,
+                reason,
+                brief_version,
+            } => {
+                return merge_hold_amend_request(
+                    &id,
+                    version,
+                    &hold_id,
+                    &reason,
+                    stdin_brief()?,
+                    brief_version,
+                );
+            }
             A::ProjectArchive { project, reason } => (
                 Method::POST,
                 Some(project),
@@ -757,6 +826,32 @@ fn reply_text(text: String, stdin: impl io::Read) -> Result<String> {
     } else {
         Ok(text)
     }
+}
+
+fn merge_hold_amend_request(
+    id: &str,
+    version: i64,
+    hold_id: &str,
+    reason: &str,
+    brief: String,
+    brief_version: Option<u64>,
+) -> Result<(Method, String, Option<Value>)> {
+    let mut body = Map::new();
+    body.insert("version".into(), Value::from(version));
+    body.insert("holdId".into(), Value::from(hold_id));
+    body.insert("reason".into(), Value::from(reason));
+    body.insert("brief".into(), Value::from(brief));
+    if let Some(bv) = brief_version {
+        body.insert("briefVersion".into(), Value::from(bv));
+    }
+    Ok((
+        Method::POST,
+        format!(
+            "/v1/planner/tasks/{}/merge-hold/amend",
+            super::task_segment(id)?
+        ),
+        Some(Value::Object(body)),
+    ))
 }
 
 fn segment(value: &str) -> Result<&str> {
@@ -1306,5 +1401,94 @@ mod tests {
         let controller = Cli::try_parse_from(input.into_iter().chain(["QA", "Qualification"]))
             .expect("controller edit");
         assert!(matches!(controller.action, Action::Planning(action) if !action.uses_ticket()));
+    }
+
+    #[test]
+    fn merge_hold_release_and_amend_cli_require_version_hold_id_and_reason() {
+        let parsed = Cli::try_parse_from([
+            "nucleus",
+            "merge-hold.release",
+            "repo#42",
+            "--version",
+            "7",
+            "--hold-id",
+            "mh_abc",
+            "--reason",
+            "Operator asked in chat",
+        ])
+        .expect("merge-hold.release");
+        let Action::Planning(action) = parsed.action else {
+            panic!("expected planning command");
+        };
+        let (method, path, body) = action.request().expect("release request");
+        assert_eq!(method, reqwest::Method::POST);
+        assert_eq!(path, "/v1/planner/tasks/repo%2342/merge-hold/release");
+        assert_eq!(
+            body.unwrap(),
+            serde_json::json!({
+                "version": 7,
+                "holdId": "mh_abc",
+                "reason": "Operator asked in chat",
+            })
+        );
+
+        let (method, path, body) = super::merge_hold_amend_request(
+            "repo#42",
+            7,
+            "mh_abc",
+            "Operator approved new brief",
+            "---\nqueue:\n  complexity: low\n---\nUpdated".into(),
+            Some(2),
+        )
+        .expect("amend request");
+        assert_eq!(method, reqwest::Method::POST);
+        assert_eq!(path, "/v1/planner/tasks/repo%2342/merge-hold/amend");
+        assert_eq!(
+            body.unwrap(),
+            serde_json::json!({
+                "version": 7,
+                "holdId": "mh_abc",
+                "reason": "Operator approved new brief",
+                "brief": "---\nqueue:\n  complexity: low\n---\nUpdated",
+                "briefVersion": 2,
+            })
+        );
+
+        assert!(
+            Cli::try_parse_from([
+                "nucleus",
+                "merge-hold.release",
+                "repo#42",
+                "--version",
+                "7",
+                "--hold-id",
+                "mh_abc",
+            ])
+            .is_err()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "nucleus",
+                "merge-hold.release",
+                "repo#42",
+                "--version",
+                "7",
+                "--reason",
+                "Operator asked",
+            ])
+            .is_err()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "nucleus",
+                "merge-hold.amend",
+                "repo#42",
+                "--hold-id",
+                "mh_abc",
+                "--reason",
+                "Operator asked",
+            ])
+            .is_err()
+        );
     }
 }
