@@ -139,6 +139,10 @@ fn live_checkout_rows(binding: &Binding, task: &Task) -> Vec<Value> {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "keep the closeout wait, stop and recheck sequence in one fixture"
+)]
 async fn closeout_releases_the_parent_hold_and_rechecks_reported_background_work() {
     let (_home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
     let head = service.fixture().start.clone();
@@ -146,7 +150,7 @@ async fn closeout_releases_the_parent_hold_and_rechecks_reported_background_work
     let (mut task, mut observation) = code_task_at_merge(id, &head);
     let (forge, _forge) = merged_closeout_forge(&head).await;
     service.forge = forge;
-    let (host, _archive) = empty_archive_fixture(2).await;
+    let (host, stops, _archive) = recording_host(2, Arc::default()).await;
     service.host = host;
     let work = service.worktrees();
     let checkout = work
@@ -155,6 +159,7 @@ async fn closeout_releases_the_parent_hold_and_rechecks_reported_background_work
     checkout.allocate(&head).unwrap();
     let route = service.project_for(task.identity()).await.unwrap();
     let binding = route.binding(&checkout).unwrap();
+    let project_root = route.checkout.to_str().unwrap().to_owned();
     observation.forge = Observed::Known(Forge::Merged {
         pr: task.pull_request().unwrap().clone(),
         commit: head,
@@ -189,7 +194,8 @@ async fn closeout_releases_the_parent_hold_and_rechecks_reported_background_work
         .unwrap()["pendingBackgroundTasks"] = json!([{"kind":"command","taskId":"unfinished"}]);
     let publish_shell = |sequence, threads| {
         service.host.fixture_held_shell(&json!({
-            "kind":"snapshot", "snapshot":{"snapshotSequence":sequence,"projects":[],"threads":threads}
+            "kind":"snapshot", "snapshot":{"snapshotSequence":sequence,"threads":threads,
+                "projects":[{"id":binding.project_id,"workspaceRoot":project_root}]}
         }));
     };
     publish_shell(1, busy);
@@ -206,6 +212,7 @@ async fn closeout_releases_the_parent_hold_and_rechecks_reported_background_work
         matches!(result, Err(ServiceError::CloseoutQuiet)),
         "{result:?}"
     );
+    assert_eq!(stops.lock().unwrap().len(), 1);
     service
         .schedule_result(&row, &result, crate::schedule::Priority::Effect)
         .await
@@ -646,4 +653,443 @@ async fn normal_terminal_worktree_still_retires_as_today() {
     assert!(!listed.contains(&row.task.identity().id));
     assert_eq!(service.archive_done(&row).await.unwrap(), Action::Nothing);
     assert_eq!(std::fs::read_dir(&trash_dir).unwrap().count(), 1);
+}
+
+// A native host that accepts control commands and records them.
+async fn recording_host(
+    archive_sequence: u64,
+    refuse: Arc<AtomicBool>,
+) -> (
+    T3,
+    Arc<std::sync::Mutex<Vec<Value>>>,
+    tokio::task::JoinHandle<()>,
+) {
+    let commands = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let (host, server) = native_fixture({
+        let commands = Arc::clone(&commands);
+        move |request| match request["tag"].as_str() {
+            Some("orchestration.getArchivedShellSnapshot") => {
+                archive_snapshot_reply(request, archive_sequence, &[])
+            }
+            Some("orchestration.dispatchCommand") => {
+                commands.lock().unwrap().push(request["payload"].clone());
+                if refuse.load(Ordering::Relaxed) {
+                    return json!({"_tag":"Exit","requestId":request["id"],"exit":{"_tag":"Failure",
+                        "cause":[{"_tag":"Fail","error":{"_tag":"Unavailable"}}]}});
+                }
+                json!({"_tag":"Exit","requestId":request["id"],"exit":{"_tag":"Success","value":{}}})
+            }
+            tag => panic!("unexpected native request: {tag:?}"),
+        }
+    })
+    .await;
+    (host, commands, server)
+}
+
+struct MergedCloseout {
+    home: tempfile::TempDir,
+    servers: Vec<tokio::task::JoinHandle<()>>,
+    service: Service,
+    row: TaskRow,
+    binding: Binding,
+    checkout_path: PathBuf,
+    project_root: String,
+    rows: Vec<Value>,
+    worker: String,
+    commands: Arc<std::sync::Mutex<Vec<Value>>>,
+    refuse: Arc<AtomicBool>,
+}
+
+impl MergedCloseout {
+    async fn new(id: &str) -> Self {
+        let (home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
+        let head = service.fixture().start.clone();
+        let (mut task, mut observation) = code_task_at_merge(id, &head);
+        let (forge, forge_server) = merged_closeout_forge(&head).await;
+        service.forge = forge;
+        let refuse = Arc::new(AtomicBool::new(false));
+        let (host, commands, host_server) = recording_host(100, Arc::clone(&refuse)).await;
+        service.host = host;
+        let (binding, checkout_path, project_root) = {
+            let worktrees = service.worktrees();
+            let checkout = worktrees
+                .checkout(&service.fixture().checkout, REPOSITORY, id)
+                .unwrap();
+            checkout.allocate(&head).unwrap();
+            let route = service.project_for(task.identity()).await.unwrap();
+            (
+                route.binding(&checkout).unwrap(),
+                checkout.path().to_owned(),
+                route.checkout.to_str().unwrap().to_owned(),
+            )
+        };
+        observation.forge = Observed::Known(Forge::Merged {
+            pr: task.pull_request().unwrap().clone(),
+            commit: head,
+        });
+        assert_eq!(
+            task.reconcile(&observation),
+            Action::Advance(Phase::Closing)
+        );
+        let row = {
+            let mut state = service.state.lock().await;
+            state
+                .store
+                .create_with_facts(
+                    &task,
+                    &event("fixture"),
+                    nucleus_store::TaskAdmissionFacts::default(),
+                )
+                .unwrap();
+            service.lookup(&state, id).unwrap()
+        };
+        let mut rows = live_checkout_rows(&binding, &row.task);
+        for row in &mut rows {
+            row["latestRunId"] = json!("run-1");
+        }
+        let worker = task.threads().get(Role::Worker).unwrap().to_owned();
+        Self {
+            home,
+            servers: vec![forge_server, host_server],
+            service,
+            row,
+            binding,
+            checkout_path,
+            project_root,
+            rows,
+            worker,
+            commands,
+            refuse,
+        }
+    }
+
+    // A new service over the same durable store, with the same T3 and forge servers.
+    async fn restart(mut self) -> Self {
+        let endpoint = self.service.host.endpoint().to_owned();
+        let forge = std::mem::replace(&mut self.service.forge, GitHub::new("fixture").unwrap());
+        let id = self.row.task.identity().id.clone();
+        let Self {
+            home,
+            servers,
+            service,
+            binding,
+            checkout_path,
+            project_root,
+            rows,
+            worker,
+            commands,
+            refuse,
+            ..
+        } = self;
+        drop(service);
+        let settings = crate::SettingsFile::open(&home.path().canonicalize().unwrap()).unwrap();
+        let service = Service::open_projects(
+            settings.lock_profile().unwrap(),
+            "fixture-acp".into(),
+            T3::new(&endpoint, "fixture").unwrap(),
+            forge,
+            "127.0.0.1:9".parse().unwrap(),
+            std::env::current_exe().unwrap(),
+        )
+        .unwrap();
+        let row = service.task(&id).await.unwrap();
+        Self {
+            home,
+            servers,
+            service,
+            row,
+            binding,
+            checkout_path,
+            project_root,
+            rows,
+            worker,
+            commands,
+            refuse,
+        }
+    }
+
+    fn publish(&self, sequence: u64, leftover: impl FnOnce(&mut Value)) {
+        let mut rows = self.rows.clone();
+        leftover(
+            rows.iter_mut()
+                .find(|thread| thread["id"] == self.worker.as_str())
+                .unwrap(),
+        );
+        self.service.host.fixture_held_shell(&json!({
+            "kind":"snapshot","snapshot":{"snapshotSequence":sequence,"threads":rows,
+                "projects":[{"id":self.binding.project_id,"workspaceRoot":self.project_root}]}
+        }));
+    }
+
+    async fn advance(&self) -> Result<Action, ServiceError> {
+        self.service
+            .advance(&self.row, &self.service.host.fixture_pass())
+            .await
+    }
+
+    fn stops(&self) -> Vec<Value> {
+        self.commands.lock().unwrap().clone()
+    }
+}
+
+fn background_leftover(worker: &mut Value) {
+    worker["pendingBackgroundTasks"] = json!([{"kind":"command","taskId":"ghost"}]);
+}
+
+fn request_leftover(worker: &mut Value) {
+    worker["pendingRuntimeRequest"] = json!({"kind":"user-input","requestId":"report-ticket"});
+}
+
+#[tokio::test]
+async fn a_merged_task_with_an_open_request_finishes_after_one_stop() {
+    let closeout = MergedCloseout::new("closing").await;
+    closeout.publish(1, request_leftover);
+    let result = closeout.advance().await;
+    assert!(matches!(result, Ok(Action::Close { .. })), "{result:?}");
+    let id = &closeout.row.task.identity().id;
+    assert_eq!(
+        closeout.service.task(id).await.unwrap().task.phase(),
+        Phase::Done
+    );
+    assert!(!closeout.checkout_path.exists());
+    // Only the stop is sent. Nucleus never answers the request.
+    let stops = closeout.stops();
+    assert_eq!(stops.len(), 1, "{stops:?}");
+    assert_eq!(stops[0]["type"], "thread.stop");
+    assert_eq!(stops[0]["threadId"], closeout.worker.as_str());
+}
+
+#[tokio::test]
+async fn a_stop_is_not_sent_when_the_thread_starts_a_new_turn_before_dispatch() {
+    let closeout = MergedCloseout::new("closing").await;
+    closeout.publish(1, request_leftover);
+    let worktrees = closeout.service.worktrees();
+    let checkout = worktrees
+        .checkout(
+            &closeout.service.fixture().checkout,
+            REPOSITORY,
+            &closeout.row.task.identity().id,
+        )
+        .unwrap();
+    // The dispatch gate waits on this lock while the thread starts a new turn.
+    let projects = closeout.service.project_writes.write().await;
+    let stop = closeout.service.stop_role_leftovers(
+        &closeout.row.task,
+        &closeout.binding,
+        &checkout,
+        true,
+    );
+    let new_turn = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        closeout.publish(2, |worker| {
+            worker["status"] = json!("running");
+            worker["activeRunId"] = json!("run-2");
+            worker["latestRunId"] = json!("run-2");
+        });
+        drop(projects);
+    };
+    let (result, ()) = tokio::join!(stop, new_turn);
+    assert!(result.unwrap().is_empty());
+    assert!(closeout.stops().is_empty());
+    let id = &closeout.row.task.identity().id;
+    let state = closeout.service.state.lock().await;
+    assert!(state.store.role_leftover_stops(id).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_stop_refused_before_the_wire_is_planned_again_and_sent_once() {
+    for (leftover, background) in [
+        (background_leftover as fn(&mut Value), true),
+        (request_leftover, false),
+    ] {
+        let closeout = MergedCloseout::new("closing").await;
+        let id = closeout.row.task.identity().id.clone();
+        closeout.publish(1, leftover);
+        let stopped = closeout.service.role_stops(&id).await.unwrap();
+        let mut planned =
+            closeout
+                .service
+                .host
+                .role_leftovers(&closeout.binding, &closeout.row.task, &stopped);
+        assert_eq!(planned.len(), 1);
+        // The row changes after the stop is planned and before it is written. It keeps the
+        // same latest run and the same leftover.
+        closeout.publish(2, |worker| {
+            leftover(worker);
+            worker["updatedAt"] = json!("2026-12-01T12:00:00Z");
+        });
+        closeout
+            .service
+            .send_leftover_stop(&id, planned.remove(0))
+            .await
+            .unwrap();
+        assert!(closeout.stops().is_empty());
+        let state = closeout.service.state.lock().await;
+        assert!(state.store.role_leftover_stops(&id).unwrap().is_empty());
+        drop(state);
+        // A later pass plans a fresh stop for the same run and sends it once.
+        let result = closeout.advance().await;
+        assert_eq!(closeout.stops().len(), 1, "{result:?}");
+        if background {
+            assert!(
+                matches!(result, Err(ServiceError::CloseoutQuiet)),
+                "{result:?}"
+            );
+            closeout.publish(3, background_leftover);
+            let result = closeout.advance().await;
+            assert!(
+                matches!(result, Err(ServiceError::CloseoutLeftover(_))),
+                "{result:?}"
+            );
+        } else {
+            assert!(matches!(result, Ok(Action::Close { .. })), "{result:?}");
+        }
+        assert_eq!(closeout.stops().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_failed_stop_is_never_retried_across_passes_or_a_restart() {
+    let closeout = MergedCloseout::new("closing").await;
+    closeout.refuse.store(true, Ordering::Relaxed);
+    closeout.publish(1, background_leftover);
+    let first = closeout.advance().await;
+    assert!(
+        matches!(first, Err(ServiceError::CloseoutQuiet)),
+        "{first:?}"
+    );
+    let id = closeout.row.task.identity().id.clone();
+    let result = closeout
+        .service
+        .history(&id, None, 30)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|event| event.content.kind == "role_leftover_stop_result")
+        .expect("the refused stop is recorded");
+    assert!(result.content.detail.contains(&closeout.worker));
+    let closeout = closeout.restart().await;
+    closeout.publish(2, background_leftover);
+    for _ in 0..2 {
+        let result = closeout.advance().await;
+        assert!(
+            matches!(&result, Err(ServiceError::CloseoutLeftover(thread)) if *thread == closeout.worker),
+            "{result:?}"
+        );
+    }
+    assert_eq!(closeout.stops().len(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_stop_still_releases_an_open_request() {
+    let closeout = MergedCloseout::new("closing").await;
+    closeout.refuse.store(true, Ordering::Relaxed);
+    closeout.publish(1, request_leftover);
+    let result = closeout.advance().await;
+    assert!(matches!(result, Ok(Action::Close { .. })), "{result:?}");
+    assert_eq!(closeout.stops().len(), 1);
+}
+
+#[tokio::test]
+async fn one_stop_survives_an_engine_restart() {
+    let closeout = MergedCloseout::new("closing").await;
+    closeout.publish(1, background_leftover);
+    let first = closeout.advance().await;
+    assert!(
+        matches!(first, Err(ServiceError::CloseoutQuiet)),
+        "{first:?}"
+    );
+    let closeout = closeout.restart().await;
+    closeout.publish(2, background_leftover);
+    let result = closeout.advance().await;
+    assert!(
+        matches!(&result, Err(ServiceError::CloseoutLeftover(thread)) if *thread == closeout.worker),
+        "{result:?}"
+    );
+    closeout.publish(3, |_| ());
+    let result = closeout.advance().await;
+    assert!(matches!(result, Ok(Action::Close { .. })), "{result:?}");
+    assert_eq!(closeout.stops().len(), 1);
+}
+
+#[tokio::test]
+async fn a_surviving_background_entry_keeps_blocking_and_names_its_thread() {
+    let closeout = MergedCloseout::new("closing").await;
+    let id = &closeout.row.task.identity().id;
+    closeout.publish(1, background_leftover);
+    // The pass that sends the stop cannot yet tell whether the stop worked.
+    let first = closeout.advance().await;
+    assert!(
+        matches!(first, Err(ServiceError::CloseoutQuiet)),
+        "{first:?}"
+    );
+    assert_eq!(closeout.stops().len(), 1);
+    let stored = closeout
+        .service
+        .state
+        .lock()
+        .await
+        .store
+        .role_leftover_stops(id)
+        .unwrap();
+    assert_eq!(stored, [(closeout.worker.clone(), "run-1".to_owned())]);
+
+    // Later passes and a repeated shell never send the stop again.
+    for sequence in 2..4 {
+        closeout.publish(sequence, background_leftover);
+        let result = closeout.advance().await;
+        assert!(
+            matches!(&result, Err(ServiceError::CloseoutLeftover(thread)) if *thread == closeout.worker),
+            "{result:?}"
+        );
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains(&closeout.worker) && message.contains("move done"));
+    }
+    assert_eq!(closeout.stops().len(), 1);
+    assert!(closeout.checkout_path.exists());
+
+    // Once T3 clears the entry the task finishes without a second stop.
+    closeout.publish(4, |_| ());
+    let result = closeout.advance().await;
+    assert!(matches!(result, Ok(Action::Close { .. })), "{result:?}");
+    assert_eq!(closeout.stops().len(), 1);
+}
+
+#[tokio::test]
+async fn an_unmerged_task_with_the_same_leftovers_still_waits() {
+    for leftover in [background_leftover, request_leftover] {
+        let closeout = MergedCloseout::new("closing").await;
+        closeout.publish(1, leftover);
+        let worktrees = closeout.service.worktrees();
+        let checkout = worktrees
+            .checkout(
+                &closeout.service.fixture().checkout,
+                REPOSITORY,
+                &closeout.row.task.identity().id,
+            )
+            .unwrap();
+        let stopped = closeout
+            .service
+            .stop_role_leftovers(&closeout.row.task, &closeout.binding, &checkout, false)
+            .await
+            .unwrap();
+        assert!(stopped.is_empty());
+        let result = closeout
+            .service
+            .retire_if_idle(&closeout.row.task, &closeout.binding, &checkout, None)
+            .await;
+        assert!(
+            matches!(result, Err(ServiceError::Host(HostError::RowChildBusy))),
+            "{result:?}"
+        );
+        assert!(matches!(
+            closeout
+                .service
+                .host
+                .require_idle_roles(&closeout.binding, &closeout.row.task),
+            Err(HostError::RowChildBusy)
+        ));
+        assert!(closeout.stops().is_empty());
+        assert!(closeout.checkout_path.exists());
+    }
 }
