@@ -1,0 +1,1 @@
+Planning lane pages now show each recently finished task's retained pull request from the engine task list instead of displaying `No pull request` for merged work, while keeping older list rows and finished tasks without a pull request readable.

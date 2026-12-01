@@ -170,6 +170,7 @@ const lifecycle = z.object({
   reviewer: participant.nullable(),
   transcript: transcript.nullish(),
 });
+const pullRequest = z.object({ url: z.httpUrl(), head });
 const summary = current.extend({
   lanes: z.array(z.string()).optional(),
   queuePriority: z.enum(["normal", "promoted"]).optional(),
@@ -190,6 +191,7 @@ const summary = current.extend({
       by: z.enum(["operator", "planner"]).optional().catch(undefined),
     })
     .nullable(),
+  pullRequest: pullRequest.nullish(),
 });
 const verdict = z.union([
   z.object({
@@ -230,7 +232,7 @@ const detail = summary.extend({
   dependencyStatus: dependencyStatus.optional().catch(undefined),
   createdAtMs: timestamp.nullable(),
   brief: z.object({ text: z.string(), version: revision }),
-  pullRequest: z.object({ url: z.httpUrl(), head }).nullable(),
+  pullRequest: pullRequest.nullable(),
   verdict: verdict.nullable(),
   report: z
     .object({

@@ -383,6 +383,436 @@ async fn mounted_task_detail_uses_the_paired_stored_task() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "proves store persistence, GET /api/engine/tasks JSON shape, cache invalidation, and mounted browser lane labels together"
+)]
+async fn mounted_lane_recently_finished_projects_retained_pr_and_no_pr_outcomes() {
+    let (home, mut service) = registry_fixture(GitHub::new("fixture").expect("client"));
+    let head = service.fixture().start.clone();
+    let forge_head = head.clone();
+    let forge_branches_head = head.clone();
+    let (forge, forge_server) = serve_forge(
+        Router::new()
+            .route(
+                &format!("/repos/{REPOSITORY}/branches/main"),
+                get(
+                    move || async move { Json(json!({"name":"main","commit":{"sha":forge_head}})) },
+                ),
+            )
+            .route(
+                &format!("/repos/{REPOSITORY}/branches"),
+                get(move || async move {
+                    Json(json!([{"name":"main","commit":{"sha":forge_branches_head}}]))
+                }),
+            )
+            .route(
+                &format!("/repos/{REPOSITORY}/compare/{{comparison}}"),
+                get(|| async { Json(json!({"status":"behind"})) }),
+            )
+            .route(
+                "/graphql",
+                post(|| async {
+                    Json(json!({"data":{"repository":{"pullRequests":{"totalCount":0}}}}))
+                }),
+            ),
+    )
+    .await;
+    service.forge = forge;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    service.callback = address;
+    let project_checkout = service.fixture().checkout.clone();
+    let host_project = service.fixture().host_project.clone();
+    let report_checkout =
+        nucleus_work::checkout_path(service.storage.work().path(), REPOSITORY, "report-task");
+    service
+        .worktrees()
+        .checkout(&project_checkout, REPOSITORY, "report-task")
+        .unwrap()
+        .allocate(&head)
+        .unwrap();
+    service.host = service.host.with_quiet_fixture_processes();
+    service.host.fixture_held_shell(&json!({
+        "kind": "snapshot",
+        "snapshot": {
+            "snapshotSequence": 1,
+            "projects": [{"id": host_project, "workspaceRoot": project_checkout}],
+            "threads": [{
+                "id": "thread-report",
+                "projectId": host_project,
+                "worktreePath": report_checkout,
+                "branch": "ns-report-task",
+                "status": "completed",
+                "latestRunId": "native-run",
+                "activeRunId": null,
+                "pendingRuntimeRequest": null,
+            }]
+        }
+    }));
+
+    let assets = home.path().join("board");
+    std::fs::create_dir(&assets).unwrap();
+    std::fs::write(assets.join("index.html"), "Fixture Board").unwrap();
+    std::fs::write(assets.join("app.js"), "").unwrap();
+    let service = Arc::new(service);
+    let api = router_with_board(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+        &assets,
+    )
+    .unwrap();
+    let paired_request =
+        |method, path: &str, credential: Option<&str>, cookie: Option<&str>, body: Body| {
+            let mut builder = Request::builder()
+                .method(method)
+                .uri(path)
+                .header(HOST, address.to_string())
+                .header(ORIGIN, format!("http://{address}"))
+                .header("x-nucleus-board", "1")
+                .header("content-type", "application/json");
+            if let Some(credential) = credential {
+                builder = builder.header(AUTHORIZATION, format!("Bearer {credential}"));
+            }
+            if let Some(cookie) = cookie {
+                builder = builder.header("cookie", cookie);
+            }
+            builder.body(body).unwrap()
+        };
+    let link = json_body(
+        api.clone()
+            .oneshot(paired_request(
+                Method::POST,
+                "/v1/board/link",
+                Some(&hex::encode(BOARD_KEY)),
+                None,
+                Body::from("{}"),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let token = link["url"]
+        .as_str()
+        .unwrap()
+        .split("#token=")
+        .nth(1)
+        .unwrap();
+    let pair = api
+        .clone()
+        .oneshot(paired_request(
+            Method::POST,
+            "/api/engine/pair",
+            Some(token),
+            None,
+            Body::empty(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(pair.status(), StatusCode::NO_CONTENT);
+    let cookie = pair.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+
+    let board_call = |method, path: &str, body: Option<Value>| {
+        let api = api.clone();
+        let payload = body.map_or_else(Body::empty, |value| Body::from(value.to_string()));
+        let req = paired_request(method, path, None, Some(&cookie), payload);
+        async move { api.oneshot(req).await.unwrap() }
+    };
+
+    let lane_res = board_call(
+        Method::PUT,
+        "/api/engine/planning/fixture-product/lanes/delivery",
+        Some(json!({"version":0,"title":"Delivery","aim":"Ship features","document":"## Steps"})),
+    )
+    .await;
+    assert_eq!(lane_res.status(), StatusCode::OK);
+    let plan_res = board_call(
+        Method::PUT,
+        "/api/engine/planning/fixture-product/plan",
+        Some(json!({"version":0,"lanes":[{"key":"delivery","horizon":"now","doneWhen":"Outcomes show","statusNote":"Ready"}]})),
+    )
+    .await;
+    assert_eq!(plan_res.status(), StatusCode::OK);
+
+    // 1. Admit and finish a report-only task without a PR via the normal store & command path.
+    let report_admit = board_call(
+        Method::POST,
+        "/api/engine/tasks",
+        Some(json!({
+            "repository": REPOSITORY,
+            "id": "report-task",
+            "reference": "R1",
+            "brief": "---\nqueue:\n  complexity: low\n  lanes: [delivery]\n  reportOnly: true\n  notifyOriginOnCloseout: false\n---\n# Report-only fixture"
+        })),
+    )
+    .await;
+    assert_eq!(report_admit.status(), StatusCode::CREATED);
+    let lane_doc = service
+        .state
+        .lock()
+        .await
+        .store
+        .lane("fixture-product", "delivery")
+        .unwrap()
+        .unwrap();
+    let lane_artifact = lane_doc.artifact();
+    let report_start = crate::now_ms();
+    let report_row = service.task("report-task").await.unwrap();
+    let obs_report_work = Observation {
+        forge: Observed::Known(Forge::Absent),
+        host: Observed::Unknown,
+        workspace: Observed::Known(nucleus_core::Workspace::Clean(head.clone())),
+    };
+    let mut working_report = report_row.task.clone();
+    assert_eq!(
+        working_report.reconcile(&obs_report_work),
+        Action::Advance(Phase::Working)
+    );
+    let report_row = service
+        .save(
+            &report_row,
+            working_report,
+            &at_event("phase_reconciled", report_start.saturating_sub(4_000)),
+        )
+        .await
+        .unwrap();
+    let report_ready = run_routed_report(
+        &service,
+        report_row,
+        &obs_report_work,
+        "thread-report",
+        ("claude-fixture", "claude-model-1"),
+        (
+            report_start.saturating_sub(3_000),
+            report_start.saturating_sub(2_000),
+            report_start.saturating_sub(1_000),
+        ),
+        (
+            10,
+            Report::ReportReady(nucleus_core::ReportDelivery {
+                artifact: Some(nucleus_core::ReportArtifact {
+                    key: lane_artifact.key.clone(),
+                    version: lane_artifact.version,
+                    digest: lane_artifact.digest.clone(),
+                }),
+                headline: Some("Audit complete".into()),
+                summary: "No PR needed.".into(),
+                head: Some(head.clone()),
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(report_ready.task.phase(), Phase::ReportReady);
+    let completed_report = board_call(
+        Method::POST,
+        "/api/engine/tasks/report-task/commands",
+        Some(json!({
+            "complete": {
+                "version": report_ready.version,
+                "artifact": {
+                    "key": lane_artifact.key,
+                    "version": lane_artifact.version,
+                    "digest": lane_artifact.digest,
+                },
+                "reason": "Report accepted"
+            }
+        })),
+    )
+    .await;
+    assert_eq!(completed_report.status(), StatusCode::OK);
+    assert_eq!(json_body(completed_report).await["phase"], "done");
+
+    // 2. Admit a code task (starts with pullRequest: null in GET /api/engine/tasks), then run it to Done with a PR.
+    let pr_admit = board_call(
+        Method::POST,
+        "/api/engine/tasks",
+        Some(json!({
+            "repository": REPOSITORY,
+            "id": "merged-pr",
+            "reference": "M1",
+            "brief": "---\nqueue:\n  complexity: low\n  lanes: [delivery]\n---\n# Merged PR fixture"
+        })),
+    )
+    .await;
+    assert_eq!(pr_admit.status(), StatusCode::CREATED);
+    let initial_list = json_body(board_call(Method::GET, "/api/engine/tasks", None).await).await;
+    let queued_pr_row = initial_list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["identity"]["id"] == "merged-pr")
+        .unwrap();
+    assert!(
+        queued_pr_row["pullRequest"].is_null(),
+        "queued task starts without a pull request"
+    );
+
+    let finish_base = crate::now_ms().saturating_add(10_000);
+    let pr = PullRequest {
+        url: PR.into(),
+        head: head.clone(),
+    };
+    let pr_row = service.task("merged-pr").await.unwrap();
+    let obs_pr_work = Observation {
+        forge: Observed::Known(Forge::Absent),
+        host: Observed::Unknown,
+        workspace: Observed::Known(nucleus_core::Workspace::Clean(head.clone())),
+    };
+    let mut working_pr = pr_row.task.clone();
+    assert_eq!(
+        working_pr.reconcile(&obs_pr_work),
+        Action::Advance(Phase::Working)
+    );
+    let pr_row = service
+        .save(
+            &pr_row,
+            working_pr,
+            &at_event("phase_reconciled", finish_base + 1_000),
+        )
+        .await
+        .unwrap();
+    let pr_row = run_routed_report(
+        &service,
+        pr_row,
+        &obs_pr_work,
+        "thread-w-pr",
+        ("claude-fixture", "claude-model-1"),
+        (
+            finish_base + 2_000,
+            finish_base + 3_000,
+            finish_base + 4_000,
+        ),
+        (
+            11,
+            Report::Work(nucleus_core::WorkReport {
+                pull_request: pr.clone(),
+                code_changed: false,
+                summary: Some("Implemented PR fixture".into()),
+            }),
+        ),
+    )
+    .await;
+    let obs_pr_review = Observation {
+        forge: Observed::Known(Forge::Open {
+            pr: pr.clone(),
+            checks: CheckState::Ready,
+        }),
+        host: Observed::Known(Host::Retained {
+            thread: "thread-r-pr".into(),
+            state: RetainedThread::Queueable,
+        }),
+        workspace: Observed::Known(nucleus_core::Workspace::Clean(head.clone())),
+    };
+    let pr_row = run_routed_report(
+        &service,
+        pr_row,
+        &obs_pr_review,
+        "thread-r-pr",
+        ("codex-fixture", "codex-model-1"),
+        (
+            finish_base + 5_000,
+            finish_base + 6_000,
+            finish_base + 7_000,
+        ),
+        (
+            12,
+            Report::Review {
+                head: head.clone(),
+                decision: Review::Approve,
+                summary: "Approved".into(),
+                finding_titles: Vec::new(),
+                no_code_defect: false,
+            },
+        ),
+    )
+    .await;
+    let obs_merged = Observation {
+        forge: Observed::Known(Forge::Merged {
+            pr: pr.clone(),
+            commit: head.clone(),
+        }),
+        host: Observed::Unknown,
+        workspace: Observed::Known(nucleus_core::Workspace::Absent),
+    };
+    let mut closing_pr = pr_row.task.clone();
+    assert_eq!(
+        closing_pr.reconcile(&obs_merged),
+        Action::Advance(Phase::Closing)
+    );
+    let mut merge_audit = at_event("phase_reconciled", finish_base + 8_000);
+    crate::presentation::note_merge(&mut merge_audit, &obs_merged.forge);
+    let pr_row = service
+        .save(&pr_row, closing_pr, &merge_audit)
+        .await
+        .unwrap();
+    let mut done_pr = pr_row.task.clone();
+    assert!(done_pr.finish_close(&obs_merged));
+    service
+        .save(
+            &pr_row,
+            done_pr,
+            &at_event("phase_reconciled", finish_base + 9_000),
+        )
+        .await
+        .unwrap();
+
+    // 3. Verify GET /api/engine/tasks serialized shape (twice to cover ListCard invalidation & cache reuse).
+    for pass in 0..2 {
+        let listed = json_body(board_call(Method::GET, "/api/engine/tasks", None).await).await;
+        let items = listed.as_array().expect("task list array");
+        let merged = items
+            .iter()
+            .find(|row| row["identity"]["id"] == "merged-pr")
+            .expect("merged-pr in list");
+        assert_eq!(merged["phase"], "done", "pass {pass}");
+        assert_eq!(merged["title"], "Merged PR fixture", "pass {pass}");
+        assert_eq!(merged["lanes"], json!(["delivery"]), "pass {pass}");
+        assert_eq!(
+            merged["pullRequest"],
+            json!({"url": PR, "head": head}),
+            "pass {pass}"
+        );
+        let report = items
+            .iter()
+            .find(|row| row["identity"]["id"] == "report-task")
+            .expect("report-task in list");
+        assert_eq!(report["phase"], "done", "pass {pass}");
+        assert_eq!(report["title"], "Report-only fixture", "pass {pass}");
+        assert_eq!(report["lanes"], json!(["delivery"]), "pass {pass}");
+        assert!(report["pullRequest"].is_null(), "pass {pass}");
+        assert!(
+            merged["lifecycle"]["finishedAtMs"].as_u64().unwrap()
+                > report["lifecycle"]["finishedAtMs"].as_u64().unwrap(),
+            "pass {pass}"
+        );
+    }
+
+    // 4. Verify the built board renders the visible lane labels from GET /api/engine/tasks with no detail fetches.
+    let server = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+    let output =
+        run_mounted_board("test/support/mounted-lane-outcomes.mjs", address, &cookie).await;
+    server.abort();
+    forge_server.abort();
+    assert!(
+        output.status.success(),
+        "mounted lane outcomes failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[tokio::test]
 async fn board_age_survives_an_amendment_and_restart_only_baselines_the_wait() {
     let forge = || GitHub::new("unused-fixture-forge").unwrap();
     let (home, service) = fixture(forge());
