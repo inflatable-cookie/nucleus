@@ -480,13 +480,13 @@ impl Schedule {
 
 #[cfg(test)]
 mod tests {
-    use nucleus_store::SettingsFile;
+    use nucleus_core::{Entry, Identity, Task, profiles::TaskWeight};
+    use nucleus_store::{SettingsFile, TaskAdmissionFacts};
     use rusqlite::Connection;
 
     use super::*;
 
-    #[test]
-    fn archive_read_failure_preserves_the_first_active_page_for_retry() {
+    fn fixture() -> (tempfile::TempDir, Store, Connection) {
         let home = tempfile::tempdir().expect("isolated database home");
         let storage = SettingsFile::open(&home.path().canonicalize().unwrap())
             .unwrap()
@@ -494,13 +494,111 @@ mod tests {
             .unwrap();
         let store = Store::open(&storage).unwrap();
         let database = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+        (home, store, database)
+    }
+
+    fn queue(store: &mut Store, id: &str, brief: &str) {
+        let task = Task::new(
+            Identity {
+                id: id.into(),
+                reference: id.into(),
+                repository: "example/fixture".into(),
+                base: "main".into(),
+                entry: Entry::Brief,
+                origin_thread: None,
+            },
+            brief.into(),
+            None,
+        );
+        store
+            .create_with_facts(
+                &task,
+                &crate::event("fixture"),
+                TaskAdmissionFacts::default(),
+            )
+            .expect("persist queued task");
+    }
+
+    #[test]
+    fn unreadable_brief_preserves_startup_ranking_and_paged_progress() {
+        let (_home, mut store, database) = fixture();
+        for number in 0..SCAN_PAGE {
+            queue(
+                &mut store,
+                &format!("early-{number:02}"),
+                "---\nqueue: {complexity: medium, weight: light}\n---\nFixture",
+            );
+        }
+        queue(&mut store, "unreadable", "Fixture");
+        let original = store.row("unreadable").unwrap().unwrap();
+        assert_eq!(
+            database
+                .execute(
+                    "UPDATE tasks SET brief = json_set(brief, '$.text', 42) WHERE id = 'unreadable'",
+                    [],
+                )
+                .unwrap(),
+            1
+        );
+        queue(
+            &mut store,
+            "late-heavy",
+            "---\nqueue: {complexity: medium, weight: heavy}\n---\nFixture",
+        );
+
+        let mut schedule = Schedule::new();
+        let now = schedule.next();
+        let mut waiters = CapacityWaiters::new();
+        schedule.seed(&store, now, &mut waiters).expect("restore");
+        assert!(waiters.iter().all(|waiter| waiter.3 != "unreadable"));
+        assert!(schedule.due("unreadable").is_some());
+        let ready = schedule
+            .take_ready(
+                now,
+                &BTreeSet::new(),
+                waiters.iter().map(|key| key.3.as_str()),
+            )
+            .expect("heavy waiter behind the unreadable row");
+        assert_eq!(ready.id, "late-heavy");
+
+        // This task was absent during restoration. Only the second page can wake it.
+        queue(&mut store, "paged-normal", "Fixture");
+        let next_page = schedule.scan_at;
+        schedule
+            .seed(&store, next_page, &mut waiters)
+            .expect("second page");
+        let ready = schedule
+            .take_ready(next_page, &BTreeSet::new(), ["paged-normal"])
+            .expect("healthy task from the second page");
+        assert_eq!(ready.id, "paged-normal");
+        assert!(
+            waiters
+                .iter()
+                .any(|(heavy, _, _, id)| { id == "paged-normal" && *heavy == Reverse(false) })
+        );
+        assert!(waiters.iter().all(|key| key.3 != "unreadable"));
+        assert_eq!(
+            store.row("paged-normal").unwrap().unwrap().task.weight(),
+            TaskWeight::Normal
+        );
+
+        let listed = store.list().unwrap();
+        let [unreadable] = listed.unreadable.as_slice() else {
+            panic!("expected one unreadable task: {:?}", listed.unreadable);
+        };
+        assert_eq!(&unreadable.identity, original.task.identity());
+        assert_eq!(unreadable.reference, original.reference());
+        assert_eq!(unreadable.version, original.version);
+    }
+
+    #[test]
+    fn archive_read_failure_preserves_the_first_active_page_for_retry() {
+        let (_home, mut store, database) = fixture();
         let insert =
             "INSERT INTO tasks (id, reference, repository, base, entry, brief, phase, threads)
             VALUES (?1, ?1, 'example/fixture', 'main', 'brief', '\"fixture\"', ?2, '{}')";
         for number in 0..=SCAN_PAGE {
-            database
-                .execute(insert, [format!("active-{number:02}"), "queued".into()])
-                .unwrap();
+            queue(&mut store, &format!("active-{number:02}"), "Fixture");
         }
         database.execute(insert, ["archival", "done"]).unwrap();
         // Only the archive page decodes this finished task's invalid UTF-8 ID.

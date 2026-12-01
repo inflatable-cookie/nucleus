@@ -486,6 +486,11 @@ Later decisions carry their own attribution.
     retained role returns to Queued if capacity closes before reservation.
     When both are due, Closing and terminal housekeeping alternate with
     ordinary scheduler work. Capacity ordering applies on the ordinary turns.
+    Startup and paged scans keep the identity of a task whose stored brief text
+    is unreadable so ordinary task handling can surface its error. That task
+    stays out of the launch ranking. A recorded possible send still counts
+    toward total and project capacity, and it counts as heavy when the brief
+    text cannot be read. A readable brief with no weight still means Normal.
     An unresolved parent attempt keeps its task version and waits for capacity.
     Schema 12 reads that decision from the current delivery occurrence. Exact
     acceptance releases that occurrence's guard.
