@@ -287,6 +287,18 @@ fn one_slot() -> nucleus_store::DispatchSettings {
     }
 }
 
+async fn allocate(
+    service: Arc<Service>,
+    id: &'static str,
+) -> Result<ControlFlow<WaitReason, Workspace>, ServiceError> {
+    let row = service.task(id).await.unwrap();
+    let worktrees = service.worktrees();
+    let checkout = worktrees
+        .checkout(&service.fixture().checkout, REPOSITORY, id)
+        .unwrap();
+    service.allocate_checkout(&row.task, &checkout, None).await
+}
+
 fn sent(row: &TaskRow) -> bool {
     row.task
         .run()
@@ -525,6 +537,8 @@ async fn a_slot_freed_during_an_advance_is_retried_at_once() {
     let fixture = fixture_service("never", 0).await;
     fixture.admit(SLOW, false).await;
     let row = fixture.row(SLOW).await;
+    // Drop the admission wake, so only this result can schedule a retry.
+    fixture.service.state.lock().await.schedule.park(SLOW);
     // The advance saw no free slot. One is free when it publishes that result.
     fixture
         .service
@@ -538,6 +552,40 @@ async fn a_slot_freed_during_an_advance_is_retried_at_once() {
     let state = fixture.service.state.lock().await;
     let due = state.schedule.due(SLOW).expect("a retry");
     assert!(due <= Instant::now() + crate::schedule::RETRY);
+}
+
+#[tokio::test]
+async fn a_start_finding_its_repository_fetching_retries_shortly() {
+    let fixture = fixture_service("fetch", 0).await;
+    fixture.admit(SLOW, false).await;
+    fixture.admit(SECOND, false).await;
+    let allocate = |id: &'static str| allocate(Arc::clone(&fixture.service), id);
+    let slow = tokio::spawn(allocate(SLOW));
+    fixture.held(1).await;
+    // Drop the admission wake, so only the allocation can schedule a retry.
+    fixture.service.state.lock().await.schedule.park(SECOND);
+    // The second start neither waits behind the fetch nor starts its own.
+    let second = tokio::time::timeout(DEADLINE, allocate(SECOND))
+        .await
+        .expect("no wait for another task's fetch");
+    assert!(matches!(
+        second,
+        Ok(ControlFlow::Break(WaitReason::Starting))
+    ));
+    assert_eq!(fixture.entered(), 1);
+    assert!(!fixture.checkout(SECOND).exists());
+    {
+        let state = fixture.service.state.lock().await;
+        let due = state.schedule.due(SECOND).expect("a retry");
+        assert!(due <= Instant::now() + crate::schedule::RETRY);
+    }
+    fixture.gate.release();
+    assert!(matches!(slow.await.unwrap(), Ok(ControlFlow::Continue(_))));
+    assert!(matches!(
+        allocate(SECOND).await,
+        Ok(ControlFlow::Continue(_))
+    ));
+    fixture.assert_one_checkout(SECOND);
 }
 
 #[tokio::test]
@@ -573,17 +621,7 @@ async fn an_allocation_in_progress_counts_toward_the_workspace_budget() {
             head.as_str(),
         ],
     );
-    let allocate = |id: &'static str| {
-        let service = Arc::clone(&fixture.service);
-        async move {
-            let row = service.task(id).await.unwrap();
-            let worktrees = service.worktrees();
-            let checkout = worktrees
-                .checkout(&service.fixture().checkout, REPOSITORY, id)
-                .unwrap();
-            service.allocate_checkout(&row.task, &checkout, None).await
-        }
-    };
+    let allocate = |id: &'static str| allocate(Arc::clone(&fixture.service), id);
     let slow = tokio::spawn(allocate(SLOW));
     fixture.held(1).await;
     assert!(matches!(

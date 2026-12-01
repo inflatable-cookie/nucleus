@@ -33,6 +33,7 @@ use crate::{
     profiles::{LaunchSelection, SelectedLaunch},
     project::ProjectRoute,
     prompt::{Assignment, LaneContext, Prompt, PromptSize, report_reminder},
+    schedule::{self, Priority},
     scratch, ticket,
     volume::{Limit, Step},
 };
@@ -958,7 +959,7 @@ impl Service {
             } else if identity.entry == nucleus_core::Entry::Brief {
                 match self.published_start(identity, checkout).await? {
                     Some(start) => start,
-                    None => return Ok(ControlFlow::Break(WaitReason::Starting)),
+                    None => return Ok(self.retry_allocation(task).await),
                 }
             } else {
                 base_head
@@ -976,9 +977,19 @@ impl Service {
             return Ok(ControlFlow::Break(WaitReason::ProjectArchived));
         }
         if current != route {
-            return Ok(ControlFlow::Break(WaitReason::Starting));
+            return Ok(self.retry_allocation(task).await);
         }
         Ok(ControlFlow::Continue(workspace))
+    }
+
+    /// Nothing stands in this allocation's way for long, so try again shortly.
+    async fn retry_allocation(&self, task: &Task) -> ControlFlow<WaitReason, Workspace> {
+        self.state.lock().await.schedule.wake(
+            &task.identity().id,
+            tokio::time::Instant::now() + schedule::RETRY,
+            Priority::Effect.for_phase(task.phase()),
+        );
+        ControlFlow::Break(WaitReason::Starting)
     }
 
     /// A brief task starts from the fetched published base, which must hold

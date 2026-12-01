@@ -1052,7 +1052,7 @@ A task whose launch is in progress holds no slot, so another waiting task can
 take a free slot first. The commit which records a send rechecks Dispatch and
 the slot limits. A checkout being allocated counts toward its project's
 workspace budget. Each registered repository has one fetch at a time, and a
-start which finds a fetch running waits for a later pass.
+start which finds a fetch running tries again a few seconds later.
 
 The project fence runs from a project check to the write it admits. Checkout
 allocation, observation and removal never hold it, so planner verification and
