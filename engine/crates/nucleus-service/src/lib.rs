@@ -24,6 +24,7 @@ mod planning;
 mod presentation;
 mod profiles;
 mod project;
+mod project_archive;
 mod prompt;
 mod question;
 mod report_only;
@@ -193,6 +194,12 @@ pub enum ServiceError {
     TellAmbiguousProject(String),
     #[error("project {0:?} is archived")]
     TellArchivedProject(String),
+    #[error(
+        "archiving or restoring a project by command requires a verified planner thread; the operator uses the board or Settings → Projects"
+    )]
+    ProjectArchivePlanner,
+    #[error("a project archive or restore needs a reason of 1 to 4000 characters")]
+    ProjectArchiveReason,
     #[error("answering an operator decision requires the operator binding")]
     DecisionOperator,
     #[error("The question has not been delivered to a planner. Read Next after delivery.")]

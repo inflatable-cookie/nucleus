@@ -30,6 +30,24 @@ pub(super) enum Action {
     /// Receive new project messages in this verified planner thread.
     #[command(name = "planner.claim")]
     PlannerClaim,
+    /// Archive a project. Use only when the user has asked for it.
+    #[command(name = "project.archive")]
+    ProjectArchive {
+        /// Project key or display name.
+        project: String,
+        /// Why the project is being archived.
+        #[arg(long)]
+        reason: String,
+    },
+    /// Restore an archived project. Use only when the user has asked for it.
+    #[command(name = "project.restore")]
+    ProjectRestore {
+        /// Project key or display name.
+        project: String,
+        /// Why the project is being restored.
+        #[arg(long)]
+        reason: String,
+    },
     /// Read the project's plan and lane documents.
     #[command(name = "plan.get")]
     PlanGet { project: Option<String> },
@@ -309,6 +327,18 @@ impl Action {
             }
             A::PlannerClaim => return Ok((Method::POST, "/v1/planning/claim".into(), None)),
             A::LaneGet { .. } => return Err("use an authenticated report ticket".into()),
+            A::ProjectArchive { project, reason } => (
+                Method::POST,
+                Some(project),
+                "archive".into(),
+                Some(json!({ "reason": reason })),
+            ),
+            A::ProjectRestore { project, reason } => (
+                Method::POST,
+                Some(project),
+                "restore".into(),
+                Some(json!({ "reason": reason })),
+            ),
             A::PlanGet { project } => (Method::GET, project, "plan".into(), None),
             A::PlanSet { args } => {
                 let (project, [version]) = project_and_args(args)?;
@@ -618,6 +648,44 @@ mod tests {
                 serde_json::json!({
                     "optionId": option, "answer": answer, "note": null, "relayed": quote
                 })
+            );
+        }
+    }
+
+    #[test]
+    fn project_archive_and_restore_send_the_selector_and_reason() {
+        for verb in ["archive", "restore"] {
+            let command = format!("project.{verb}");
+            for (project, path) in [
+                ("repo-abc", format!("/v1/planning/repo-abc/{verb}")),
+                (
+                    "Old Product",
+                    format!("/v1/planning-current/{verb}?project=Old+Product"),
+                ),
+            ] {
+                let parsed = Cli::try_parse_from([
+                    "nucleus",
+                    command.as_str(),
+                    project,
+                    "--reason",
+                    "Asked in chat",
+                ])
+                .expect("project command");
+                let Action::Planning(action) = parsed.action else {
+                    panic!("expected a planning command");
+                };
+                let (method, requested, body) = action.request().expect("project request");
+                assert_eq!(method, reqwest::Method::POST);
+                assert_eq!(requested, path);
+                assert_eq!(
+                    body.unwrap(),
+                    serde_json::json!({"reason": "Asked in chat"})
+                );
+            }
+            assert!(Cli::try_parse_from(["nucleus", command.as_str(), "repo-abc"]).is_err());
+            assert!(
+                Cli::try_parse_from(["nucleus", command.as_str(), "--reason", "Missing project"])
+                    .is_err()
             );
         }
     }

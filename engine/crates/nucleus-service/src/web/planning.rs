@@ -21,6 +21,7 @@ use crate::{
     ServiceError,
     diagnostics::StateGuard,
     planning::{ItemPromotion, TaskAdmission, new_id, stamp},
+    project_archive::ProjectArchived,
 };
 
 // A JSON string can use six bytes to escape one input byte.
@@ -48,9 +49,17 @@ pub(super) fn routes() -> Router<Api> {
             post(add_task).layer(DefaultBodyLimit::max(PLANNING_BODY_LIMIT)),
         )
         .route("/v1/planning/items/{id}/promote", post(promote))
-        .nest("/v1/planning/{project}", project_routes())
+        .nest("/v1/planning/{project}", controller_project_routes())
         // A separate prefix keeps unqualified record paths out of the project namespace.
-        .nest("/v1/planning-current", project_routes())
+        .nest("/v1/planning-current", controller_project_routes())
+}
+
+/// The board archives through its operator-only settings write, so only the
+/// controller API mounts the planner's archive commands.
+fn controller_project_routes() -> Router<Api> {
+    project_routes()
+        .route("/archive", post(archive_project))
+        .route("/restore", post(restore_project))
 }
 
 /// GET and PUT are bound to one run and its one durable delivery lane.
@@ -170,6 +179,48 @@ impl FromRequestParts<Api> for ProjectSelector {
             .map_err(|_| ApiError::Invalid)?;
         Ok(selector)
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArchiveReason {
+    reason: String,
+}
+
+async fn archive_project(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    input: Result<Json<ArchiveReason>, JsonRejection>,
+) -> Result<Json<ProjectArchived>, ApiError> {
+    set_archived(api, scope, project, true, body(input)?).await
+}
+
+async fn restore_project(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    input: Result<Json<ArchiveReason>, JsonRejection>,
+) -> Result<Json<ProjectArchived>, ApiError> {
+    set_archived(api, scope, project, false, body(input)?).await
+}
+
+async fn set_archived(
+    api: Api,
+    scope: ControllerScope,
+    project: Option<String>,
+    archived: bool,
+    ArchiveReason { reason }: ArchiveReason,
+) -> Result<Json<ProjectArchived>, ApiError> {
+    // Finish publishing the local read model even if the HTTP client disconnects.
+    let saved = tokio::spawn(async move {
+        api.service
+            .set_project_archived(&scope, project.as_deref(), archived, &reason)
+            .await
+    })
+    .await
+    .map_err(|_| ServiceError::Input)??;
+    Ok(Json(saved))
 }
 
 #[derive(Deserialize)]

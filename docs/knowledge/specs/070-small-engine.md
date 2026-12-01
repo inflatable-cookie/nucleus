@@ -98,6 +98,7 @@ Later decisions carry their own attribution.
      - The board's project selector offers Archive and Remove. Its saved filter binds to project identity across registry changes. A saved filter in the old slug format asks the operator to choose the project again or clear the selection. The board and Settings accept project names up to the registry limit of 240 UTF-8 bytes. Project names use regular-weight card title text, with full foreground on hovered, focused, checked or open rows (Tom, 2026-11-24). The Rust board applies Spec 026’s two-item, three-day activity rule using work timestamps and linked planning items. Housekeeping events leave the last work timestamp unchanged.
      - Archive hides the project from the selector and refreshes the board's planning counts.
        Restore in Settings → Projects reverses it. Both actions write the same archived flag.
+       Verified planners can write it by command under ruling 75.
      - Remove ports the TypeScript removal dialog. It previews blockers, refuses while tasks are open or offers to cancel them, then deletes the project and its planning records.
      - Finished task history stays readable by repository, but nothing new routes to the removed project.
      - Rust refuses removal while tasks are open or a bound role shows active work. A leftover run record alone does not block a finished task's project removal.
@@ -804,6 +805,8 @@ Later decisions carry their own attribution.
 
 74. **Author models never need the operator.** Tom, 2026-12-01, after a planner asked him to confirm a declaration for a PR its own thread submitted: "Why do planners keep asking me for a declaration? Praxis just asked for one for me to confirm it was that thread submitting the task? It's utterly redundant and a waste of time?" Since ruling 64 a shared model never blocks a review, so author models only steer reviewer selection. The planner submitting a review entry records the author models itself at admission, on its own authority, and Nucleus stores them as that planner's attestation. When none are given, Nucleus reads them from the PR's commit trailers where it can. Otherwise the review launches on the best usable profile with the ruling 64 notice. Missing author models never raise an operator Inbox decision or hold a launch. An agent that contributed to the work still can't review it. This supersedes ruling 72 and Spec 017's operator-attestation boundary for author models.
 
+75. **Verified planners may archive and restore projects.** Planner ruling, 2026-12-01, on Tom's request to delegate project management to planners in chat. A planner asked to archive a project for him couldn't, because settings writes need an operator. A verified planner thread may run `nucleus project.archive PROJECT --reason TEXT` or `nucleus project.restore PROJECT --reason TEXT` (`POST /v1/planning/{project}/archive` and `/restore`), and does so only when the user has asked. `PROJECT` is a project key or name, and the reason is required, up to 4,000 characters. The commands write the same archived flag as the board's Archive and Settings → Projects' Restore. Archiving keeps the plan, lanes, leads, papercuts and task history, and planning commands refuse the project until it's restored. A command whose state already holds counts as done and records nothing. Each change to the flag records an engine event with the action, project, actor, reason and time. A planner is recorded by its thread. An operator's settings write is recorded under the operator with the reason "Changed in project settings". The settings read shows the latest archive event of each archived project. A thread in an archived project is no longer a verified planner, so another project's planner or the operator restores it. Every other settings write, including removal, enrollment and repository edits, stays operator-only, and the settings route keeps its operator check.
+
 ## The model
 
 ### Stored state per task
@@ -1173,7 +1176,7 @@ The board and `item.drop --disposition completed|deprecated` preserve the closin
 disposition and the separate reason. Older dropped records and calls that omit
 the disposition default to deprecated.
 
-**Verbs:** `plan.get` and `plan.set`; `lane.put` and `lane.status`; `item.add`, `item.edit`, `item.park`, `item.drop`, `item.reopen` and `item.promote`; `task.add`; `decision.add` and `decision.answer`.
+**Verbs:** `plan.get` and `plan.set`; `lane.put` and `lane.status`; `item.add`, `item.edit`, `item.park`, `item.drop`, `item.reopen` and `item.promote`; `task.add`; `decision.add` and `decision.answer`; `project.archive` and `project.restore` (ruling 75).
 
 Without a project selector, planning commands use the verified caller's project
 when it has one; a caller without a project names the target explicitly. An

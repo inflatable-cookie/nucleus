@@ -6,9 +6,9 @@ use axum::{
 };
 use nucleus_core::{Authority, Entry, Identity, Role, Task};
 use nucleus_store::{
-    DispatchMode, DispatchSettings, EngineSettings, Hosts, Profiles, ProjectSettings, Projects,
-    RepositorySettings, SettingsFile, SettingsSnapshot, SettingsValue, StorageError, StoreError,
-    planning::ProjectRemoval,
+    DispatchMode, DispatchSettings, EngineSettings, Hosts, Profiles, ProjectAction,
+    ProjectSettings, Projects, RepositorySettings, SettingsFile, SettingsSnapshot, SettingsValue,
+    StorageError, StoreError, planning::ProjectRemoval,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -306,7 +306,7 @@ pub(super) async fn all(State(api): State<Api>) -> Result<Json<Value>, ApiError>
     Ok(Json(json!({
         "profiles": profiles_view(&service, &profiles),
         "dispatch": dispatch,
-        "projects": project_view(&service, projects).await,
+        "projects": project_view(&service, projects).await?,
         "hosts": host_view(&service, hosts).await,
         "storage": storage_view(&service, &storage),
     })))
@@ -321,7 +321,7 @@ pub(super) async fn get(
     let view = match domain {
         Domain::Profiles => profiles_view(&service, &read(file).await?),
         Domain::Dispatch => json!(read::<DispatchSettings>(file).await?),
-        Domain::Projects => project_view(&service, read(file).await?).await,
+        Domain::Projects => project_view(&service, read(file).await?).await?,
         Domain::Hosts => host_view(&service, read(file).await?).await,
         Domain::Storage => {
             let settings = read(file).await?;
@@ -371,11 +371,24 @@ fn profiles_view(service: &Service, settings: &SettingsSnapshot<Profiles>) -> Va
     view
 }
 
-async fn project_view(service: &Service, settings: SettingsSnapshot<Projects>) -> Value {
+async fn project_view(
+    service: &Service,
+    settings: SettingsSnapshot<Projects>,
+) -> Result<Value, ApiError> {
     let state = service.state.lock().await;
     let mut resolved = serde_json::Map::new();
     let mut verified = serde_json::Map::new();
+    let mut archives = serde_json::Map::new();
     for (id, project) in &settings.value.projects {
+        if project.archived {
+            let events = state.store.project_events(id)?;
+            let latest = events
+                .into_iter()
+                .rfind(|event| event.action == ProjectAction::Archive);
+            if let Some(event) = latest {
+                archives.insert(id.clone(), json!(event));
+            }
+        }
         let mut planners = Vec::new();
         if !project.archived && state.settings.projects.as_ref() == Some(&settings.value) {
             planners.extend(
@@ -398,7 +411,12 @@ async fn project_view(service: &Service, settings: SettingsSnapshot<Projects>) -
     }
     let mut settings = settings;
     settings.value.removed.clear();
-    json!({"settings": settings, "resolvedPlanners": resolved, "verifiedPlanners": verified})
+    Ok(json!({
+        "settings": settings,
+        "resolvedPlanners": resolved,
+        "verifiedPlanners": verified,
+        "archives": archives,
+    }))
 }
 
 async fn host_view(service: &Service, settings: SettingsSnapshot<Hosts>) -> Value {
@@ -457,7 +475,7 @@ pub(super) async fn put(
     Extension(authority): Extension<Authority>,
     input: Result<Json<Save>, JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    require_operator(&authority)?;
+    let actor = require_operator(&authority)?.to_owned();
     let Save { revision, value } = body(input)?;
     let service = api.service;
     // Finish publishing the local read model even if the HTTP client disconnects.
@@ -473,7 +491,7 @@ pub(super) async fn put(
             }
             Domain::Projects => {
                 let value = decode::<Projects>(value)?;
-                save_projects(&service, revision, move |current| {
+                save_projects(&service, &actor, revision, move |current| {
                     edit_project_details(current, value)
                 })
                 .await
@@ -521,11 +539,11 @@ pub(super) async fn clear_planner(
     Extension(authority): Extension<Authority>,
     input: Result<Json<ClearClaim>, JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    require_operator(&authority)?;
+    let actor = require_operator(&authority)?.to_owned();
     let revision = body(input)?.revision;
     let service = api.service;
     let saved = task::spawn(async move {
-        save_projects(&service, revision, move |projects| {
+        save_projects(&service, &actor, revision, move |projects| {
             let entry = projects
                 .projects
                 .get_mut(&project)
@@ -551,7 +569,7 @@ pub(super) async fn reassign(
     Extension(authority): Extension<Authority>,
     input: Result<Json<Reassign>, JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    require_operator(&authority)?;
+    let actor = require_operator(&authority)?.to_owned();
     let Reassign {
         revision,
         origin,
@@ -560,7 +578,7 @@ pub(super) async fn reassign(
     let service = api.service;
     Ok(Json(
         task::spawn(async move {
-            save_projects(&service, revision, move |projects| {
+            save_projects(&service, &actor, revision, move |projects| {
                 move_repository(projects, &origin, &to_project)
             })
             .await
@@ -783,9 +801,9 @@ fn move_repository(
     ))
 }
 
-fn require_operator(authority: &Authority) -> Result<(), ApiError> {
+fn require_operator(authority: &Authority) -> Result<&str, ApiError> {
     match authority {
-        Authority::Operator { .. } => Ok(()),
+        Authority::Operator { actor } => Ok(actor),
         Authority::Planner { .. } => Err(ApiError::SettingsOperator),
     }
 }
@@ -912,34 +930,24 @@ async fn save_profiles(
 
 async fn save_projects(
     service: &Service,
+    actor: &str,
     revision: String,
-    patch: impl FnOnce(&mut Projects) -> Result<(), StorageError> + Send + 'static,
+    patch: impl FnOnce(&mut Projects) -> Result<(), StorageError>,
 ) -> Result<Value, ApiError> {
     let _writes = service.project_writes.write().await;
     // This is the same lock direct and ACP planner commands use to apply a decision.
     // An in-flight scheduler refresh carries the previous epoch and cannot publish.
     let mut state = service.state.lock().await;
-    service.recover_claim_notices(&mut state)?;
-    let result = edit(&service.settings, revision, patch).await;
-    match result {
-        Ok((saved, changed)) => {
-            if changed {
-                state.settings.projects = Some(saved.value.clone());
-                service.project_settings_changed(&mut state);
-            }
-            drop(state);
-            Ok(project_view(service, saved).await)
-        }
-        Err(error) => {
-            if error.may_have_published() {
-                let saved = read::<Projects>(&service.settings).await;
-                state.settings.projects =
-                    Some(saved.map_or_else(|_| Projects::default(), |saved| saved.value));
-                service.project_settings_changed(&mut state);
-            }
-            Err(error.into())
-        }
-    }
+    // The settings write carries no reason of its own.
+    let (saved, _) = service.publish_projects(
+        &mut state,
+        &revision,
+        actor,
+        "Changed in project settings",
+        patch,
+    )?;
+    drop(state);
+    project_view(service, saved).await
 }
 
 impl Service {
