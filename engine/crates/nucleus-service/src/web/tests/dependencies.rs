@@ -88,6 +88,7 @@ async fn an_unreadable_task_has_a_scoped_error_card_and_does_not_block_its_sibli
     let outcome = service
         .run_due_task(
             &crate::schedule::DueTask {
+                claim: None,
                 id: "damaged".into(),
                 priority: crate::schedule::Priority::Decision,
                 timing: None,
@@ -105,6 +106,7 @@ async fn an_unreadable_task_has_a_scoped_error_card_and_does_not_block_its_sibli
     let next = service
         .run_due_task(
             &crate::schedule::DueTask {
+                claim: None,
                 id: "dependent".into(),
                 priority: crate::schedule::Priority::Decision,
                 timing: None,

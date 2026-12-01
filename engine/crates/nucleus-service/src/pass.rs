@@ -1,5 +1,6 @@
 use std::{
     borrow::Cow,
+    collections::BTreeSet,
     ops::ControlFlow,
     path::{Path, PathBuf},
     sync::atomic::Ordering,
@@ -23,7 +24,7 @@ use nucleus_store::{
     ParentDelivery, ParentResult, StoreError, TaskRow,
 };
 use nucleus_work::{Checkout, Retirement, TerminalWorkspace, WorkError};
-use tokio::sync::RwLockReadGuard;
+use tokio::sync::{OwnedMutexGuard, RwLockReadGuard};
 
 use crate::{
     Service, ServiceError,
@@ -32,6 +33,7 @@ use crate::{
     profiles::{LaunchSelection, SelectedLaunch},
     project::ProjectRoute,
     prompt::{Assignment, LaneContext, Prompt, PromptSize, report_reminder},
+    schedule::{self, Priority},
     scratch, ticket,
     volume::{Limit, Step},
 };
@@ -227,6 +229,7 @@ enum SendAttempt {
     Deferred,
     Prerequisite,
     Allowance,
+    Wait(WaitReason),
     Sent(Box<(TaskRow, SendOutcome, bool)>),
 }
 
@@ -311,26 +314,28 @@ impl Service {
         }
         let identity = task.identity();
         let _fence = self.effect(row).await?;
-        let _projects = self.project_writes.read().await;
-        let route = self.project_for(identity).await?;
-        match self.prepare_terminal_archive(task, &route)? {
-            DoneArchive::Finished => {}
-            DoneArchive::Wait(cause) => return Err(ServiceError::ArchiveEvidence(cause)),
-            DoneArchive::Write(write) => {
-                let running = || {
-                    self.state
-                        .try_lock()
-                        .is_ok_and(|state| state.dispatch_mode() == DispatchMode::Running)
-                };
-                if !self.host.write_archive(write, running).await? {
-                    return Err(ServiceError::ArchiveEvidence(
-                        "Waiting for running Dispatch and an unchanged idle T3 thread before archiving.".into(),
-                    ));
+        let route = {
+            let _projects = self.project_writes.read().await;
+            let route = self.project_for(identity).await?;
+            match self.prepare_terminal_archive(task, &route)? {
+                DoneArchive::Finished => route,
+                DoneArchive::Wait(cause) => return Err(ServiceError::ArchiveEvidence(cause)),
+                DoneArchive::Write(write) => {
+                    let running = || {
+                        self.state
+                            .try_lock()
+                            .is_ok_and(|state| state.dispatch_mode() == DispatchMode::Running)
+                    };
+                    if !self.host.write_archive(write, running).await? {
+                        return Err(ServiceError::ArchiveEvidence(
+                            "Waiting for running Dispatch and an unchanged idle T3 thread before archiving.".into(),
+                        ));
+                    }
+                    self.recheck_effect(row, WaitReason::Stopping).await;
+                    return Ok(Action::Wait(WaitReason::Stopping));
                 }
-                self.recheck_effect(row, WaitReason::Stopping).await;
-                return Ok(Action::Wait(WaitReason::Stopping));
             }
-        }
+        };
         self.retire_terminal_checkout(row, &route, host).await
     }
 
@@ -679,13 +684,15 @@ impl Service {
                     return Err(workspace.err().unwrap_or(WorkError::MissingCheckout).into());
                 }
                 let _fence = self.effect(row).await?;
-                let _projects = self.project_writes.read().await;
                 let route = self.project_for(identity).await?;
                 let Some(slots) = route.slots else {
                     return Ok(Action::Wait(WaitReason::ProjectArchived));
                 };
+                let allocating = self.allocations.held().clone();
                 if observation.workspace == Observed::Known(Workspace::Absent)
-                    && !self.workspace_capacity(identity, &route, slots).await?
+                    && !self
+                        .workspace_capacity(identity, &route, slots, allocating)
+                        .await?
                 {
                     return Ok(Action::Wait(WaitReason::WorkspaceCapacity));
                 }
@@ -889,22 +896,25 @@ impl Service {
         )?)
     }
 
-    async fn allocate_checkout(
+    pub(super) async fn allocate_checkout(
         &self,
         task: &Task,
         checkout: &Checkout<'_>,
         review: Option<(&Head, i32)>,
     ) -> Result<ControlFlow<WaitReason, Workspace>, ServiceError> {
-        let _projects = self.project_writes.read().await;
         let identity = task.identity();
         let route = self.project_for(identity).await?;
         let Some(slots) = route.slots else {
             return Ok(ControlFlow::Break(WaitReason::ProjectArchived));
         };
+        // Claimed before the count, so allocations beside this one count it.
+        let (claim, earlier) = self.allocations.claim(&identity.id);
         if review.is_none()
             && identity.entry == nucleus_core::Entry::Brief
             && task.threads().get(Role::Worker).is_none()
-            && !self.workspace_capacity(identity, &route, slots).await?
+            && !self
+                .workspace_capacity(identity, &route, slots, earlier)
+                .await?
         {
             return Ok(ControlFlow::Break(WaitReason::WorkspaceCapacity));
         }
@@ -932,9 +942,11 @@ impl Service {
             .await?;
         }
         let step = "allocating the task checkout";
+        // The claim moves into the job: it lasts as long as the Git call does.
         let workspace = if let Some((head, pull)) = review {
             let head = head.clone();
             self.checkout_job(checkout, step, Limit::Change, move |checkout| {
+                let _claim = claim;
                 checkout.allocate_review(&head, pull)
             })
             .await?
@@ -945,40 +957,73 @@ impl Service {
             {
                 pin
             } else if identity.entry == nucleus_core::Entry::Brief {
-                self.published_start(identity, checkout).await?
+                match self.published_start(identity, checkout).await? {
+                    Some(start) => start,
+                    None => return Ok(self.retry_allocation(task).await),
+                }
             } else {
                 base_head
             };
             self.checkout_job(checkout, step, Limit::Change, move |checkout| {
+                let _claim = claim;
                 checkout.allocate(&start)
             })
             .await?
         };
+        // A project change made meanwhile discards this result. The checkout
+        // stays the task's own, and a later pass adopts it.
+        let current = self.project_for(identity).await?;
+        if current.slots.is_none() {
+            return Ok(ControlFlow::Break(WaitReason::ProjectArchived));
+        }
+        if current != route {
+            return Ok(self.retry_allocation(task).await);
+        }
         Ok(ControlFlow::Continue(workspace))
+    }
+
+    /// Nothing stands in this allocation's way for long, so try again shortly.
+    async fn retry_allocation(&self, task: &Task) -> ControlFlow<WaitReason, Workspace> {
+        self.state.lock().await.schedule.wake(
+            &task.identity().id,
+            tokio::time::Instant::now() + schedule::RETRY,
+            Priority::Effect.for_phase(task.phase()),
+        );
+        ControlFlow::Break(WaitReason::Starting)
     }
 
     /// A brief task starts from the fetched published base, which must hold
     /// every landed prerequisite. The registered checkout's local branch can be
-    /// behind it.
+    /// behind it. `None` while another fetch has the repository: waiting here
+    /// would hold this pass on another task's work.
     async fn published_start(
         &self,
         identity: &nucleus_core::Identity,
         checkout: &Checkout<'_>,
-    ) -> Result<Head, ServiceError> {
+    ) -> Result<Option<Head>, ServiceError> {
+        let Ok(turn) = self
+            .merges
+            .fetch_turn(checkout.repository())
+            .try_lock_owned()
+        else {
+            return Ok(None);
+        };
         let landings = self.prerequisite_landings(identity).await?;
         let base = identity.base.clone();
-        Ok(self
-            .fetch_registered(checkout, move |checkout| {
+        Ok(Some(
+            self.fetch_registered(checkout, turn, move |checkout| {
                 checkout.published_start(&base, &landings)
             })
-            .await?)
+            .await?,
+        ))
     }
 
-    /// Run a fetch in the registered repository, one at a time: concurrent
+    /// Run a fetch in the registered repository, holding its turn: concurrent
     /// moves of one tracking ref fail.
     pub(super) async fn fetch_registered(
         &self,
         checkout: &Checkout<'_>,
+        _turn: OwnedMutexGuard<()>,
         operation: impl FnOnce(&Checkout<'_>) -> Result<Head, WorkError> + Send + 'static,
     ) -> Result<Head, WorkError> {
         let fetch = checkout.job(
@@ -989,7 +1034,6 @@ impl Service {
         // The fetch moves a ref every task of the repository reads, so a fetch
         // still running holds back all of them.
         let repository = checkout.repository().to_string_lossy();
-        let _one = self.merges.fetching.lock().await;
         self.volume
             .run(
                 &repository,
@@ -1015,11 +1059,14 @@ impl Service {
             }
     }
 
+    /// Whether the project's workspace budget has room, counting each checkout
+    /// present on disk or named in `allocating`.
     pub(super) async fn workspace_capacity(
         &self,
         identity: &nucleus_core::Identity,
         route: &ProjectRoute,
         slots: u32,
+        allocating: BTreeSet<String>,
     ) -> Result<bool, ServiceError> {
         let candidates = self
             .state
@@ -1032,6 +1079,10 @@ impl Service {
             work.verify()?;
             let mut in_flight = 0_u32;
             for (task, repository) in candidates {
+                if allocating.contains(&task) {
+                    in_flight += 1;
+                    continue;
+                }
                 let path = nucleus_work::checkout_path(work.path(), &repository, &task);
                 match std::fs::symlink_metadata(path) {
                     Ok(_) => in_flight += 1,
@@ -1815,6 +1866,7 @@ impl Service {
             SendAttempt::Sent(sent) => *sent,
             SendAttempt::Allowance => return Ok(Action::Wait(WaitReason::Question)),
             SendAttempt::Prerequisite => return Ok(Action::Wait(WaitReason::Prerequisite)),
+            SendAttempt::Wait(wait) => return Ok(Action::Wait(wait)),
             SendAttempt::Deferred => {
                 return Ok(self
                     .pause_prepared(row, &observation)
@@ -1906,6 +1958,13 @@ impl Service {
             if !run.revoked() && state.prepared_pause(run)?.is_some() {
                 return Ok(SendAttempt::Deferred);
             }
+            // This commit takes the slot, and another pass may have taken it.
+            if !run.revoked()
+                && run.last_send_at_ms().is_none()
+                && let Some((wait, _)) = self.launch_wait_in(&state, task, false)?
+            {
+                return Ok(SendAttempt::Wait(wait));
+            }
             let mut task = task.clone();
             let dispatch = authorization.record(&mut task)?;
             let version = self.commit(&mut state, row, &task, &event("host_send"), None)?;
@@ -1946,18 +2005,21 @@ impl Service {
         Ok(SendAttempt::Sent(Box::new((sent, result, archive))))
     }
 
-    async fn check_planner_notice_route(
+    /// The planner checkout a notice must still be addressed to, from held
+    /// state alone. `None` for the task's origin, which is an exact thread
+    /// address, even in a scratch folder.
+    async fn planner_notice_root(
         &self,
         identity: &nucleus_core::Identity,
         route: &ProjectRoute,
         authorization: &NoticeAuthorization,
-    ) -> Result<(), ServiceError> {
+    ) -> Result<Option<PathBuf>, ServiceError> {
         let target = authorization.target();
         self.host.check_notice_target(authorization)?;
-        let root = if identity.origin_thread.as_deref() == Some(&target.thread) {
-            // The task's origin is an exact thread address, even in a scratch folder.
-            return Ok(());
-        } else {
+        if identity.origin_thread.as_deref() == Some(&target.thread) {
+            return Ok(None);
+        }
+        let root = {
             let state = self.state.lock().await;
             state
                 .live_planner_route(&target.thread)
@@ -1974,8 +2036,23 @@ impl Service {
                             .is_ok_and(|project| Path::new(&project.root) == repo.path)
                 })
                 .map(|(_, repo)| repo.path.clone())
-        }
-        .ok_or(HostError::Binding)?;
+        };
+        Ok(Some(root.ok_or(HostError::Binding)?))
+    }
+
+    async fn check_planner_notice_route(
+        &self,
+        identity: &nucleus_core::Identity,
+        route: &ProjectRoute,
+        authorization: &NoticeAuthorization,
+    ) -> Result<(), ServiceError> {
+        let Some(root) = self
+            .planner_notice_root(identity, route, authorization)
+            .await?
+        else {
+            return Ok(());
+        };
+        let target = authorization.target();
         if target.project_id != route.host_project {
             self.host
                 .check_project(
@@ -1999,7 +2076,6 @@ impl Service {
         task: &Task,
         target: DispatchTarget<'_>,
     ) -> Result<Option<DispatchPermit<'_>>, ServiceError> {
-        let projects = self.project_writes.read().await;
         let identity = task.identity();
         let route = self.project_for(identity).await?;
         match &target {
@@ -2027,7 +2103,7 @@ impl Service {
         if !matches!(target, DispatchTarget::Presentation { .. }) {
             self.check_project_route(identity, &route).await?;
         }
-        let result = match target {
+        let result = match &target {
             DispatchTarget::Presentation { checkout, .. } => {
                 // Exact native destination and project came from the synchronized
                 // shell. Keep the usual local identity and ownership fence.
@@ -2038,7 +2114,7 @@ impl Service {
             DispatchTarget::Run {
                 checkout, launch, ..
             } => {
-                if launch {
+                if *launch {
                     let run = task.run().ok_or(ServiceError::Input)?;
                     if let Some(head) = run.launch().review_head.as_ref() {
                         let forge = Observed::Known(self.read_forge(task, checkout).await?.0);
@@ -2073,6 +2149,16 @@ impl Service {
                 Some(false)
             }
         };
+        // Those checks held no project lock. Take it now, and discard them if
+        // the project or the planner route changed meanwhile.
+        let projects = self.project_writes.read().await;
+        if self.project_for(identity).await? != route {
+            return Ok(None);
+        }
+        if let DispatchTarget::Planner(authorization) = &target {
+            self.planner_notice_root(identity, &route, authorization)
+                .await?;
+        }
         self.require_unchanged(task).await?;
         Ok(result.map(|superseded| DispatchPermit {
             _projects: projects,
@@ -2607,7 +2693,8 @@ impl Service {
         }
     }
 
-    // Both callers hold the current task and project fences through Git retirement.
+    // Callers hold the task fence through Git retirement. Each destructive step
+    // rechecks Dispatch and the project route under the state lock.
     async fn retire_if_idle(
         &self,
         task: &Task,
@@ -2651,6 +2738,7 @@ impl Service {
         }
         let quiet = self.host.prepare_quiet_checkout(binding, task).await?;
         let state = self.state.clone();
+        let identity = task.identity().clone();
         let (outcome, host_error) = self
             .checkout_job(
                 checkout,
@@ -2658,11 +2746,17 @@ impl Service {
                 Limit::Change,
                 move |checkout| {
                     let mut host_error = None;
+                    let repository = checkout.repository().to_owned();
                     let guard = |step: &dyn Fn() -> Result<(), WorkError>| {
                         let Ok(state) = state.try_lock() else {
                             return Ok(false);
                         };
-                        if state.dispatch_mode() != DispatchMode::Running {
+                        if state.dispatch_mode() != DispatchMode::Running
+                            || state
+                                .settings
+                                .project_for_task(&identity)
+                                .is_none_or(|(_, _, route)| route.path != repository)
+                        {
                             return Ok(false);
                         }
                         match quiet.with_quiet_shell(step) {
@@ -2716,7 +2810,6 @@ impl Service {
         } = &action
         {
             let _fence = self.effect(row).await?;
-            let _projects = self.project_writes.read().await;
             let route = self.project_for(task.identity()).await?;
             if self.checkout_binding(task.identity(), &route, checkout)? != *binding {
                 return Err(HostError::Binding.into());
@@ -2741,7 +2834,6 @@ impl Service {
         ) && self.has_prunable_registration(checkout).await?
         {
             let _fence = self.effect(row).await?;
-            let _projects = self.project_writes.read().await;
             let route = self.project_for(task.identity()).await?;
             if self.checkout_binding(task.identity(), &route, checkout)? != *binding {
                 return Err(HostError::Binding.into());

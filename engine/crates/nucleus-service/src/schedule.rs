@@ -1,6 +1,7 @@
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -18,6 +19,9 @@ type Ready<'a> = Option<(Priority, &'a str)>;
 
 const SCAN_PAGE: u32 = 32;
 pub(crate) const PASS_BATCH: usize = 8;
+/// Passes which run at once. Each advances one task at a time, so slow work
+/// holds only its own pass.
+pub(crate) const CONCURRENT_PASSES: usize = 4;
 const SCAN_INTERVAL: Duration = Duration::from_mins(1);
 pub(crate) const LIVE_CHECK: Duration = Duration::from_secs(45);
 pub(crate) const RETRY: Duration = Duration::from_secs(3);
@@ -44,6 +48,40 @@ pub(crate) struct DueTask {
     pub(crate) id: String,
     pub(crate) priority: Priority,
     pub(crate) timing: Option<DueTiming>,
+    /// Held until the advance ends or is dropped.
+    pub(crate) claim: Option<Claim>,
+}
+
+/// Task IDs held by work in progress. Dropping a claim releases its ID.
+#[derive(Clone, Default)]
+pub(crate) struct Claims(Arc<Mutex<BTreeSet<String>>>);
+
+pub(crate) struct Claim {
+    claims: Claims,
+    id: String,
+}
+
+impl Claims {
+    pub(crate) fn held(&self) -> MutexGuard<'_, BTreeSet<String>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Claim an ID, unless it is already held, and name every earlier holder.
+    pub(crate) fn claim(&self, id: &str) -> (Option<Claim>, BTreeSet<String>) {
+        let mut held = self.held();
+        let earlier = held.clone();
+        let claim = held.insert(id.into()).then(|| Claim {
+            claims: self.clone(),
+            id: id.into(),
+        });
+        (claim, earlier)
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.claims.held().remove(&self.id);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -171,6 +209,8 @@ pub(crate) const fn retry(wait: Option<WaitReason>) -> (Duration, Priority) {
 
 pub(crate) struct Schedule {
     tasks: BTreeMap<String, Pending>,
+    /// Tasks a pass is advancing. Their wakes wait until it ends.
+    running: Claims,
     workspace: BTreeMap<String, Recovery>,
     /// Earlier failures in a row for each task which is backing off.
     failures: BTreeMap<String, u32>,
@@ -201,6 +241,7 @@ impl Schedule {
     pub(crate) fn new() -> Self {
         Self {
             tasks: BTreeMap::new(),
+            running: Claims::default(),
             workspace: BTreeMap::new(),
             failures: BTreeMap::new(),
             scan_at: Instant::now(),
@@ -341,6 +382,8 @@ impl Schedule {
                 SCAN_INTERVAL
             };
         self.restored = true;
+        // A task in progress sets its own next due time.
+        let running = self.running.held().clone();
         for seed in waiting {
             self.wake(&seed.id, now, Priority::Decision);
             if let Some(admitted) = seed.admission_order {
@@ -352,7 +395,7 @@ impl Schedule {
                 ));
             }
         }
-        for seed in ids {
+        for seed in ids.into_iter().filter(|seed| !running.contains(&seed.id)) {
             self.tasks.entry(seed.id.clone()).or_insert_with(|| {
                 if let Some(admitted) = seed.admission_order {
                     capacity_waiters.insert((
@@ -372,7 +415,7 @@ impl Schedule {
                 pending
             });
         }
-        for id in archival {
+        for id in archival.into_iter().filter(|id| !running.contains(id)) {
             self.tasks.entry(id).or_insert_with(|| {
                 let mut pending = Pending::default();
                 pending.wake(now, Priority::Closeout);
@@ -390,7 +433,11 @@ impl Schedule {
     ) -> (Ready<'a>, Ready<'a>) {
         let mut closeout = None;
         let mut ordinary = None;
+        let running = self.running.held();
         for (id, pending) in &self.tasks {
+            if running.contains(id) {
+                continue;
+            }
             let Some((priority, due)) = pending.ready(now) else {
                 continue;
             };
@@ -418,6 +465,9 @@ impl Schedule {
     }
 
     fn capacity_ready(&self, id: &str, now: Instant) -> Option<Priority> {
+        if self.running.held().contains(id) {
+            return None;
+        }
         let (priority, _) = self.tasks.get(id)?.ready(now)?;
         (priority != Priority::Closeout).then_some(priority)
     }
@@ -431,10 +481,12 @@ impl Schedule {
             selected_due: pending.deadlines[priority as usize].expect("selected priority is due"),
             depth,
         });
+        let claim = self.running.claim(&id).0;
         DueTask {
             id,
             priority,
             timing,
+            claim,
         }
     }
 
@@ -483,9 +535,11 @@ impl Schedule {
     }
 
     pub(crate) fn next(&self) -> Instant {
+        let running = self.running.held();
         self.tasks
-            .values()
-            .filter_map(Pending::due)
+            .iter()
+            .filter(|(id, _)| !running.contains(*id))
+            .filter_map(|(_, pending)| pending.due())
             .chain(self.capacity_wake)
             .min()
             .map_or(self.scan_at, |due| due.min(self.scan_at))
@@ -501,6 +555,7 @@ impl Schedule {
 
     fn can_wake_capacity(&self, id: &str, now: Instant) -> bool {
         if !self.capacity_due(now)
+            || self.running.held().contains(id)
             || self
                 .tasks
                 .get(id)
@@ -586,7 +641,12 @@ impl Service {
         }
         let (priority, id) = chosen?;
         // Start a fresh pass before observing the same task again.
-        (!visited.contains(&id)).then(|| state.schedule.take(priority, id))
+        (!visited.contains(&id)).then(|| {
+            let task = state.schedule.take(priority, id);
+            // One wake reaches one idle pass. Hand it on for any other due task.
+            self.wake.notify_one();
+            task
+        })
     }
 
     pub(super) fn capacity_candidate<'a, T>(
