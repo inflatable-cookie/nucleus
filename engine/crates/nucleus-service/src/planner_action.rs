@@ -89,6 +89,52 @@ impl Delegation<'_> {
         recorded?;
         Ok(TaskMutation { row, changed: true })
     }
+
+    /// Check whether this exact action already committed a mutation for `id`.
+    /// Returns `Ok(Some(TaskMutation { changed: false }))` only when the
+    /// matching `applied` outcome is durably recorded (completing a `pending`
+    /// outcome if its linked task event proves the mutation committed). A
+    /// pre-mutation interruption without a linked task event returns `Ok(None)`
+    /// so an independent change is never falsely attributed to it.
+    fn retry_committed_task_action(
+        &self,
+        action: &str,
+        id: &str,
+        change: &Value,
+        prior: &TaskRow,
+    ) -> Result<Option<TaskMutation>, ServiceError> {
+        let Some((record_id, outcome)) = self
+            .state
+            .store
+            .find_planner_action_intent(action, id, change)?
+        else {
+            return Ok(None);
+        };
+        match outcome {
+            ActionOutcome::Applied => Ok(Some(TaskMutation {
+                row: prior.clone(),
+                changed: false,
+            })),
+            ActionOutcome::Pending => {
+                if !self
+                    .state
+                    .store
+                    .task_has_planner_action_event(id, record_id)?
+                {
+                    return Ok(None);
+                }
+                self.state
+                    .store
+                    .finish_planner_action(record_id, ActionOutcome::Applied)
+                    .map_err(ServiceError::PlannerActionUnrecorded)?;
+                Ok(Some(TaskMutation {
+                    row: prior.clone(),
+                    changed: false,
+                }))
+            }
+            _ => Ok(None),
+        }
+    }
 }
 
 /// Settings fields to replace at a revision the planner has read.
@@ -512,17 +558,10 @@ impl Service {
             "holdId": hold_id,
         });
         if prior.version > version
-            && prior.task.merge_hold().is_none()
-            && delegation.state.store.has_planner_action_intent(
-                "merge_hold.release",
-                id,
-                &change,
-            )?
+            && let Some(retried) =
+                delegation.retry_committed_task_action("merge_hold.release", id, &change, &prior)?
         {
-            return Ok(TaskMutation {
-                row: prior,
-                changed: false,
-            });
+            return Ok(retried);
         }
         let record = delegation.begin("merge_hold.release", id, &change)?;
         let result = (|| -> Result<TaskRow, ServiceError> {
@@ -536,6 +575,7 @@ impl Service {
                 "action": "merge_hold.release",
                 "actor": delegation.actor,
                 "holdId": hold_id,
+                "plannerActionId": record,
                 "reason": delegation.reason,
             })
             .to_string();
@@ -584,17 +624,14 @@ impl Service {
             let mut delegation = self.delegation(scope, reason).await?;
             let prior = self.command_row(&delegation.state, id, scope, None)?;
             if prior.version > version
-                && prior.task.brief().text == brief
-                && delegation.state.store.has_planner_action_intent(
+                && let Some(retried) = delegation.retry_committed_task_action(
                     "merge_hold.amend",
                     id,
                     &change,
+                    &prior,
                 )?
             {
-                return Ok(TaskMutation {
-                    row: prior,
-                    changed: false,
-                });
+                return Ok(retried);
             }
             let authority = Authority::Planner {
                 actor: delegation.actor.to_owned(),
@@ -645,11 +682,16 @@ impl Service {
                 &authority,
                 &observation,
                 input,
+                record,
             );
             return delegation.finish_task(record, result);
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "passes the verified delegation, task row, observation and audit record into the commit step"
+    )]
     fn apply_delegated_merge_hold_amendment(
         &self,
         delegation: &mut Delegation<'_>,
@@ -658,6 +700,7 @@ impl Service {
         authority: &Authority,
         observation: &nucleus_core::Observation,
         input: DelegatedAmend<'_>,
+        record: i64,
     ) -> Result<TaskRow, ServiceError> {
         if prior.version != input.version {
             return Err(StoreError::StaleTask.into());
@@ -680,17 +723,13 @@ impl Service {
         if before.merge_hold_reason() == next_reason {
             return Err(ServiceError::MergeHoldUnchanged);
         }
-        task.set_delegated_brief_merge_hold(
-            input.hold_id,
-            next_reason,
-            delegation.actor,
-            now_ms(),
-        )?;
+        task.set_delegated_brief_merge_hold(input.hold_id, next_reason, now_ms())?;
         let mut audit = event("brief_merge_hold_changed");
         audit.detail = serde_json::json!({
             "action": "merge_hold.amend",
             "actor": delegation.actor,
             "holdId": input.hold_id,
+            "plannerActionId": record,
             "reason": delegation.reason,
         })
         .to_string();
@@ -705,6 +744,7 @@ impl Service {
                 "action": "merge_hold.amend",
                 "actor": delegation.actor,
                 "holdId": input.hold_id,
+                "plannerActionId": record,
                 "reason": delegation.reason,
                 "prerequisites": ids,
             })

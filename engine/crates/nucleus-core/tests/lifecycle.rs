@@ -336,7 +336,7 @@ fn delegated_operator_merge_hold_release_and_amend_require_owner_and_identity() 
         Err(CommandError::MergeHoldIdentityMismatch)
     );
     assert_eq!(
-        task.set_delegated_brief_merge_hold("mh_wrong", None, "planner-a", 790),
+        task.set_delegated_brief_merge_hold("mh_wrong", None, 790),
         Err(CommandError::MergeHoldIdentityMismatch)
     );
 
@@ -358,24 +358,40 @@ fn delegated_operator_merge_hold_release_and_amend_require_owner_and_identity() 
         Some("Pause dispatch")
     );
 
-    // Delegated amendment replaces the operator hold with a planner-owned hold.
+    // Delegated amendment preserves operator ownership and mints a new hold identity.
     let mut amended = task.clone();
     amended
-        .set_delegated_brief_merge_hold(&hold_id, Some("Planner follow-up"), "planner-a", 800)
+        .set_delegated_brief_merge_hold(&hold_id, Some("Updated operator reason"), 800)
         .unwrap();
     let next_hold = amended.merge_hold().unwrap();
-    assert_eq!(next_hold.by, Some(nucleus_core::HoldBy::Planner));
-    assert_eq!(next_hold.actor.as_deref(), Some("planner-a"));
+    assert_eq!(next_hold.by, Some(nucleus_core::HoldBy::Operator));
+    assert_eq!(next_hold.actor.as_deref(), Some("operator"));
+    assert_eq!(next_hold.reason, "Updated operator reason");
     let next_hold_id = next_hold.identity();
     assert_ne!(next_hold_id, hold_id);
 
-    // Planner-owned merge hold is refused by delegated operator-hold release/amend.
+    // Ordinary planner release/amend on the replacement hold is still refused.
     assert_eq!(
-        amended.release_operator_merge_hold(&next_hold_id),
+        amended.command_as(Command::Release, &planner(), true, &observation()),
+        Err(CommandError::MergeHoldOwner)
+    );
+    assert_eq!(
+        amended.set_brief_merge_hold(None, &planner(), true, 801),
+        Err(CommandError::MergeHoldOwner)
+    );
+
+    // Planner-owned merge hold is refused by delegated operator-hold release/amend.
+    let mut planner_held = Task::new(task.identity().clone(), brief.into(), None);
+    planner_held
+        .set_brief_merge_hold(Some("Planner check"), &planner(), false, 802)
+        .unwrap();
+    let planner_hold_id = planner_held.merge_hold().unwrap().identity();
+    assert_eq!(
+        planner_held.release_operator_merge_hold(&planner_hold_id),
         Err(CommandError::MergeHoldNotOperatorOwned)
     );
     assert_eq!(
-        amended.set_delegated_brief_merge_hold(&next_hold_id, None, "planner-b", 801),
+        planner_held.set_delegated_brief_merge_hold(&planner_hold_id, None, 803),
         Err(CommandError::MergeHoldNotOperatorOwned)
     );
 

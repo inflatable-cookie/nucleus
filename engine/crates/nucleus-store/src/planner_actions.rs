@@ -108,24 +108,55 @@ impl Store {
         crate::one_row(changed)
     }
 
-    /// Whether a planner action with the exact action, target and change has
-    /// already been recorded as applied or pending (outcome unrecorded).
+    /// Find the newest applied or pending planner action matching the exact
+    /// action, target and change payload.
     ///
     /// # Errors
     /// Returns an error if the records cannot be read.
-    pub fn has_planner_action_intent(
+    pub fn find_planner_action_intent(
         &self,
         action: &str,
         target: &str,
         change: &Value,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<Option<(i64, ActionOutcome)>, StoreError> {
         let mut query = self.connection.prepare_cached(
-            "SELECT 1 FROM planner_actions
+            "SELECT sequence, outcome FROM planner_actions
              WHERE action = ?1 AND target = ?2 AND change = ?3
                AND outcome IN ('applied', 'pending')
+             ORDER BY sequence DESC
              LIMIT 1",
         )?;
-        Ok(query.exists(params![action, target, change.to_string()])?)
+        let mut rows = query.query(params![action, target, change.to_string()])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        let id: i64 = row.get(0)?;
+        let outcome_name: String = row.get(1)?;
+        let outcome = ActionOutcome::ALL
+            .into_iter()
+            .find(|known| known.name() == outcome_name)
+            .ok_or_else(|| rusqlite::Error::InvalidColumnType(1, outcome_name, Type::Text))?;
+        Ok(Some((id, outcome)))
+    }
+
+    /// Whether the task's durable event log records a mutation committed by the
+    /// exact `planner_actions` sequence ID.
+    ///
+    /// # Errors
+    /// Returns an error if the events cannot be read.
+    pub fn task_has_planner_action_event(
+        &self,
+        task_id: &str,
+        action_id: i64,
+    ) -> Result<bool, StoreError> {
+        let mut query = self.connection.prepare_cached(
+            "SELECT 1 FROM events
+             WHERE task_id = ?1
+               AND json_valid(detail)
+               AND json_extract(detail, '$.plannerActionId') = ?2
+             LIMIT 1",
+        )?;
+        Ok(query.exists(params![task_id, action_id])?)
     }
 
     /// Read the newest planner actions, newest first.

@@ -925,7 +925,9 @@ impl Task {
     }
 
     /// Replace or remove an operator-owned brief merge hold through a delegated
-    /// planner amendment matching the exact hold identity.
+    /// planner amendment matching the exact hold identity. A replacement hold
+    /// keeps operator ownership so subsequent releases or amendments still
+    /// require the operator or another delegated action.
     ///
     /// # Errors
     /// Returns an error if the task has reached merging, has no operator-owned
@@ -934,17 +936,17 @@ impl Task {
         &mut self,
         hold_id: &str,
         reason: Option<&str>,
-        actor: &str,
         since_ms: u64,
     ) -> Result<(), CommandError> {
         if matches!(self.phase, Phase::Merging | Phase::Closing) || self.phase.is_terminal() {
             return Err(CommandError::MergeHoldChangeTooLate);
         }
         self.check_operator_merge_hold(hold_id)?;
+        let operator_actor = self.merge_hold.as_ref().and_then(|hold| hold.actor.clone());
         self.merge_hold = reason.map(|reason| Hold {
             reason: reason.into(),
-            by: Some(HoldBy::Planner),
-            actor: Some(actor.into()),
+            by: Some(HoldBy::Operator),
+            actor: operator_actor,
             since_ms: Some(since_ms),
         });
         Ok(())
