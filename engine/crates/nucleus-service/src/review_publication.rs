@@ -340,7 +340,12 @@ impl Service {
         let mut write = reviewer_client
             .as_ref()
             .unwrap_or(&self.forge)
-            .submit_review(target, &binding(intent), &request.body.text)
+            .submit_review(
+                target,
+                &binding(intent),
+                &request.body.text,
+                self.admits_forge_write(),
+            )
             .await;
         if matches!(write, ReviewWrite::Http { status: 401, .. })
             && let Some(credential) = selected.as_ref()
@@ -376,9 +381,7 @@ impl Service {
         {
             return self.defer_refused_review(task, intent, claim).await;
         }
-        self.settle_review_write(task, publication, write)
-            .await
-            .map(Some)
+        self.settle_review_write(task, publication, write).await
     }
 
     async fn settle_review_write(
@@ -386,7 +389,7 @@ impl Service {
         task: &str,
         publication: ReviewPublication,
         write: ReviewWrite,
-    ) -> Result<ReviewPublication, ServiceError> {
+    ) -> Result<Option<ReviewPublication>, ServiceError> {
         let claim = publication.outcome;
         let resubmission = claim != ReviewPublicationOutcome::Pending;
         let intent = &publication.intent;
@@ -401,15 +404,15 @@ impl Service {
             } => ReviewPublicationOutcome::AccessRefused,
             ReviewWrite::Http { status: 422, .. } => ReviewPublicationOutcome::Refused,
             ReviewWrite::Deferred { until } => {
-                let deferred = if claim == ReviewPublicationOutcome::FinalAttempt {
-                    ReviewPublicationOutcome::FinalAttemptDeferred(until)
-                } else if resubmission {
-                    ReviewPublicationOutcome::ResubmissionDeferred(until)
-                } else {
-                    ReviewPublicationOutcome::Deferred(until)
-                };
-                self.record_review(task, intent, deferred).await?;
+                self.record_review(task, intent, deferred(claim, until))
+                    .await?;
                 return Err(ForgeError::Deferred { until }.into());
+            }
+            // Nothing was sent, so the same attempt is eligible again at once.
+            ReviewWrite::Withheld => {
+                self.record_review(task, intent, deferred(claim, SystemTime::now()))
+                    .await?;
+                return Ok(None);
             }
             ReviewWrite::Http { .. } | ReviewWrite::Unknown(_) => claim,
         };
@@ -418,11 +421,11 @@ impl Service {
         if !acknowledged && outcome == claim && claim != ReviewPublicationOutcome::FinalAttempt {
             return Err(PublicationError::UnknownDelivery.into());
         }
-        Ok(ReviewPublication {
+        Ok(Some(ReviewPublication {
             outcome,
             response,
             ..publication
-        })
+        }))
     }
 
     async fn claim_publication(
@@ -559,10 +562,10 @@ impl Service {
         {
             return Err(PublicationError::Unverified.into());
         }
-        if self.dispatch_mode().await == DispatchMode::Stopped {
-            return Ok(None);
-        }
-        Ok(Some(client.submit_review(target, &binding, body).await))
+        let write = client
+            .submit_review(target, &binding, body, self.admits_forge_write())
+            .await;
+        Ok((!matches!(write, ReviewWrite::Withheld)).then_some(write))
     }
 
     async fn reviewer_client(
@@ -748,6 +751,19 @@ fn blocked_response(record: &ReviewPublication, fallback: PublicationBlock) -> P
         error: fallback,
         pull_url: record.intent.pull_url.clone(),
         response: response.clone(),
+    }
+}
+
+/// The state of a claimed attempt which definitely wasn't delivered.
+fn deferred(claim: ReviewPublicationOutcome, until: SystemTime) -> ReviewPublicationOutcome {
+    match claim {
+        ReviewPublicationOutcome::FinalAttempt => {
+            ReviewPublicationOutcome::FinalAttemptDeferred(until)
+        }
+        ReviewPublicationOutcome::Resubmitted => {
+            ReviewPublicationOutcome::ResubmissionDeferred(until)
+        }
+        _ => ReviewPublicationOutcome::Deferred(until),
     }
 }
 

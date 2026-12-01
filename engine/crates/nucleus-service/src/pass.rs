@@ -2216,11 +2216,15 @@ impl Service {
         if self.dispatch_mode().await == DispatchMode::Stopped {
             return Ok(Action::Wait(WaitReason::DispatchPaused));
         }
+        let up_to_date = route.require_up_to_date_base;
         let attempt = self
             .forge
-            .merge(task, target, route.require_up_to_date_base)
+            .merge(task, target, up_to_date, self.admits_forge_write())
             .await
             .inspect_err(|error| record_forge_failure(self, error))?;
+        if attempt.write == MergeWrite::Withheld {
+            return Ok(Action::Wait(WaitReason::DispatchPaused));
+        }
         if let MergeWrite::Deferred { until } = attempt.write {
             defer(self, until);
             return Err(ForgeError::Deferred { until }.into());

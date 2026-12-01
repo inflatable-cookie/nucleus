@@ -1,0 +1,1 @@
+- Dispatch Stop now holds back a merge or GitHub review that was still waiting to be sent, including one queued behind other GitHub traffic.

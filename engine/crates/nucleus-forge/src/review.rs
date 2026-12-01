@@ -45,6 +45,7 @@ pub enum ReviewError {
 pub enum ReviewWrite {
     Verified(VerifiedReview),
     Deferred { until: SystemTime },
+    Withheld,
     Http { status: u16, message: String },
     Unknown(String),
 }
@@ -157,18 +158,21 @@ impl GitHub {
 
     /// Submit one review after the caller has durably claimed this exact intent.
     /// The client disables HTTP retries. Callers must reconcile unknown delivery.
+    /// `admit` is awaited after every wait, immediately before the POST leaves;
+    /// `false` withholds it.
     pub async fn submit_review(
         &self,
         target: &PullTarget,
         binding: &ReviewBinding<'_>,
         body: &str,
+        admit: impl Future<Output = bool>,
     ) -> ReviewWrite {
         let request = self
             .client
             .post(format!("{}/{}/reviews", self.origin, target.path()))
             .json(&json!({"commit_id": binding.head, "event": binding.event(), "body": body}));
         let response = self
-            .request(request, true, |status, bytes, _| {
+            .request(request, Some(admit), |status, bytes, _| {
                 if !status.is_success() {
                     #[derive(Deserialize)]
                     struct ErrorBody {
@@ -213,6 +217,7 @@ impl GitHub {
         match response {
             Ok(write) => write,
             Err(ForgeError::Deferred { until }) => ReviewWrite::Deferred { until },
+            Err(ForgeError::Withheld) => ReviewWrite::Withheld,
             Err(error) => ReviewWrite::Unknown(error.to_string()),
         }
     }

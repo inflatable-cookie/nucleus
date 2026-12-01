@@ -1,13 +1,18 @@
 use crate::tests::registry_fixture;
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+use std::{
+    future::{Future, poll_fn},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    task::Poll,
 };
 
 use axum::{
     Json, Router,
+    body::{Body, to_bytes},
     extract::State,
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, Request, StatusCode},
     response::IntoResponse,
     routing::{get, post, put},
 };
@@ -15,6 +20,7 @@ use nucleus_core::{Entry, Question};
 use nucleus_store::{GitHubAccount, Store};
 use serde_json::{Value, json};
 use tokio::{net::TcpListener, sync::Notify, task::JoinHandle};
+use tower::ServiceExt as _;
 
 use super::*;
 use crate::{
@@ -51,7 +57,10 @@ struct ForgeFixture {
     remote: Mutex<Option<Value>>,
     reads: AtomicUsize,
     traffic: Mutex<Vec<&'static str>>,
-    merges: AtomicUsize,
+    merges: Mutex<Vec<Value>>,
+    hold: Mutex<Option<(&'static str, usize)>>,
+    held: Notify,
+    release: Notify,
 }
 
 impl ForgeFixture {
@@ -70,8 +79,32 @@ impl ForgeFixture {
             remote: Mutex::default(),
             reads: AtomicUsize::new(0),
             traffic: Mutex::default(),
-            merges: AtomicUsize::new(0),
+            merges: Mutex::default(),
+            hold: Mutex::default(),
+            held: Notify::new(),
+            release: Notify::new(),
         })
+    }
+
+    /// Stall the nth request to `route` from now until the test releases it.
+    fn hold_nth(&self, route: &'static str, nth: usize) {
+        *self.hold.lock().unwrap() = Some((route, nth));
+    }
+
+    async fn arrive(&self, route: &'static str) {
+        let stalled = self
+            .hold
+            .lock()
+            .unwrap()
+            .take_if(|(held, nth)| {
+                *nth -= usize::from(*held == route);
+                *nth == 0
+            })
+            .is_some();
+        if stalled {
+            self.held.notify_one();
+            self.release.notified().await;
+        }
     }
 }
 
@@ -157,6 +190,7 @@ async fn list_reviews(
 ) -> Json<Vec<Value>> {
     assert_eq!(bearer(&headers), OPERATOR);
     remote.traffic.lock().unwrap().push("inventory");
+    remote.arrive("inventory").await;
     let inventory = remote.reads.fetch_add(1, Ordering::Relaxed) + 1;
     let visible = remote.visible.load(Ordering::Relaxed)
         || inventory >= remote.visible_at_inventory.load(Ordering::Relaxed);
@@ -197,15 +231,19 @@ async fn create_service(
         )
         .route(
             "/user",
-            get(|headers: HeaderMap| async move {
-                Json(json!({"id": reviewer_id(&headers), "login": "review-fixture"}))
-            }),
+            get(
+                |State(remote): State<Arc<ForgeFixture>>, headers: HeaderMap| async move {
+                    remote.arrive("user").await;
+                    Json(json!({"id": reviewer_id(&headers), "login": "review-fixture"}))
+                },
+            ),
         )
         .route(
             &pr_path,
             get(
                 move |State(remote): State<Arc<ForgeFixture>>, headers: HeaderMap| async move {
                     assert_eq!(bearer(&headers), OPERATOR);
+                    remote.arrive("pull").await;
                     let mut pull = pull;
                     if remote.merged.load(Ordering::Relaxed) {
                         pull["merged"] = true.into();
@@ -230,10 +268,12 @@ async fn create_service(
         .route(&format!("{pr_path}/reviews/17"), get(read_review))
         .route(
             &format!("{pr_path}/merge"),
-            put(|State(remote): State<Arc<ForgeFixture>>| async move {
-                remote.merges.fetch_add(1, Ordering::Relaxed);
-                StatusCode::FORBIDDEN
-            }),
+            put(
+                |State(remote): State<Arc<ForgeFixture>>, Json(input): Json<Value>| async move {
+                    remote.merges.lock().unwrap().push(input);
+                    StatusCode::FORBIDDEN
+                },
+            ),
         )
         .with_state(remote.clone());
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
@@ -378,7 +418,7 @@ async fn formal_review_reconciles_once_under_the_original_account_and_fences_mer
             PublicationError::Unverified
         ))
     ));
-    assert_eq!(remote.merges.load(Ordering::Relaxed), 0);
+    assert!(remote.merges.lock().unwrap().is_empty());
     server.abort();
 }
 
@@ -684,6 +724,130 @@ async fn dispatch_stopped_after_unauthorized_post_keeps_the_claim_pending() {
     );
     assert_eq!(remote.posts.lock().unwrap().len(), 1);
     server.abort();
+}
+
+/// Save the Dispatch mode the way the board does.
+async fn set_dispatch(api: &Router, mode: &str) {
+    let request = |method: &str, body: String| {
+        Request::builder()
+            .method(method)
+            .uri("/v1/settings/dispatch")
+            .header("host", "127.0.0.1:9")
+            .header("authorization", format!("Bearer {}", "02".repeat(32)))
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .unwrap()
+    };
+    let saved = api.clone().oneshot(request("GET", String::new())).await;
+    let saved = to_bytes(saved.unwrap().into_body(), 64 * 1024).await;
+    let mut saved: Value = serde_json::from_slice(&saved.unwrap()).unwrap();
+    saved["value"]["mode"] = mode.into();
+    let update = json!({"revision": saved["revision"], "value": saved["value"]});
+    let response = api
+        .clone()
+        .oneshot(request("PUT", update.to_string()))
+        .await;
+    assert_eq!(response.unwrap().status(), StatusCode::OK);
+}
+
+/// Publish Stop while the pass is inside its last preflight read, or while its
+/// write waits for the account behind another request.
+async fn stop_before_egress(write: &str, queued: bool) {
+    let remote = ForgeFixture::new(10, Delivery::Saved);
+    let (_home, service, server) = create_service(&remote).await;
+    let service = Arc::new(service);
+    let operator = crate::Controller {
+        credential: [2; 32],
+        authority: nucleus_core::Authority::Operator {
+            actor: "fixture".into(),
+        },
+    };
+    let api = crate::router(service.clone(), [operator]);
+    let instance = record_report(&service, Review::Approve).await;
+    let (route, nth, waiting) = if write == "merge" {
+        assert_eq!(
+            advance(&service).await.unwrap(),
+            Action::Advance(Phase::Merging)
+        );
+        // The pass observes the PR, then the merge reads it twice.
+        ("pull", 3, WaitReason::DispatchPaused)
+    } else {
+        ("inventory", 1, WaitReason::Stopping)
+    };
+    let sent = || {
+        if write == "merge" {
+            remote.merges.lock().unwrap().len()
+        } else {
+            remote.posts.lock().unwrap().len()
+        }
+    };
+    remote.hold_nth(route, nth);
+    let (result, ()) = tokio::join!(advance(&service), async {
+        remote.held.notified().await;
+        if !queued {
+            set_dispatch(&api, "stopped").await;
+            remote.release.notify_one();
+            return;
+        }
+        let mut ahead = std::pin::pin!(service.forge.authenticated_user());
+        // One poll joins the account queue behind the stalled preflight.
+        let joined = poll_fn(|context| Poll::Ready(ahead.as_mut().poll(context))).await;
+        assert!(joined.is_pending());
+        remote.hold_nth("user", 1);
+        remote.release.notify_one();
+        let (user, ()) = tokio::join!(ahead, async {
+            remote.held.notified().await;
+            // A review claims its publication before its write queues.
+            while write == "review"
+                && service
+                    .state
+                    .lock()
+                    .await
+                    .store
+                    .review_publication(TASK, &instance)
+                    .unwrap()
+                    .is_none()
+            {
+                tokio::task::yield_now().await;
+            }
+            set_dispatch(&api, "stopped").await;
+            remote.release.notify_one();
+        });
+        user.unwrap();
+    });
+    assert_eq!(result.unwrap(), Action::Wait(waiting));
+    assert_eq!(sent(), 0, "{write}, queued: {queued}");
+    // Paused drains admitted work, so it permits the write again.
+    set_dispatch(&api, if queued { "paused" } else { "running" }).await;
+    let resumed = advance(&service).await;
+    assert_eq!(sent(), 1, "{write}, queued: {queued}: {resumed:?}");
+    let head = service.fixture().start.clone();
+    if write == "merge" {
+        assert_eq!(
+            remote.merges.lock().unwrap()[0],
+            json!({"sha": head, "merge_method": "merge"})
+        );
+    } else {
+        assert_eq!(resumed.unwrap(), Action::Advance(Phase::Merging));
+        let posts = remote.posts.lock().unwrap();
+        assert_eq!(posts[0].1["commit_id"], json!(head));
+        assert_eq!(posts[0].1["event"], "APPROVE");
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn acknowledged_stop_withholds_a_review_until_dispatch_permits_it() {
+    for queued in [false, true] {
+        Box::pin(stop_before_egress("review", queued)).await;
+    }
+}
+
+#[tokio::test]
+async fn acknowledged_stop_withholds_a_merge_until_dispatch_permits_it() {
+    for queued in [false, true] {
+        Box::pin(stop_before_egress("merge", queued)).await;
+    }
 }
 
 #[tokio::test]
