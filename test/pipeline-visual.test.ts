@@ -18,9 +18,7 @@ import { join, resolve } from "node:path";
 import { build } from "esbuild";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 // Source and bundled surfaces share these test provider contexts.
-import {
-  PluginRpcProvider,
-} from "./support/board-shell";
+import { PluginRpcProvider } from "./support/board-shell";
 import {
   boardShellPlugin,
   mount,
@@ -417,11 +415,7 @@ async function bundleMainSurface() {
     write: false,
     jsx: "automatic",
     logLevel: "silent",
-    external: [
-      "react",
-      "react/jsx-runtime",
-      "@tanstack/react-query",
-    ],
+    external: ["react", "react/jsx-runtime", "@tanstack/react-query"],
     alias: {
       "react-native": join(root, "test/support/native-stub.mjs"),
     },
@@ -1628,6 +1622,7 @@ test("032 Rust inbox places a work question and a held task in Needs you", async
       () => Boolean(ui.query("Needs you, 2")),
       "Needs you did not load",
     );
+    ui.press("Needs you, 2");
     assert.match(ui.text(), /Choose the next step/);
     assert.match(ui.text(), /Held merge/);
   } finally {
@@ -1768,6 +1763,7 @@ for (const compact of [false, true]) {
         () => Boolean(ui.query("Working, 40")),
         "working total did not load",
       );
+      ui.press("Needs you, 0");
       assert.ok(ui.get("Needs you, 0"));
       assert.match(ui.text(), /Nothing here\./);
       assert.ok(ui.get("Queue, 0"));

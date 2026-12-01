@@ -28,7 +28,11 @@ import {
   matchesRepository,
   scopeContains,
 } from "../shared/project-scope";
-import { isOpenTask, type SettingsTarget } from "../shared/queue-navigation";
+import {
+  initialBoardView,
+  isOpenTask,
+  type SettingsTarget,
+} from "../shared/queue-navigation";
 import {
   inboxLayout,
   inboxListWidth,
@@ -152,7 +156,9 @@ export function MainSurface({
   const changeLaneStatus = useRpc(api.laneStatus);
   const readPlan = useRpc(api.planGet);
   const queryClient = useQueryClient();
-  const [view, setView] = useState<BoardView>("needs");
+  const [view, setView] = useState<BoardView>(() =>
+    initialBoardView(Boolean(rustBoard), Boolean(workspaceBoard)),
+  );
   const [menuOpen, setMenuOpen] = useState(false);
   // The reads still key on the two data shapes: Planning's, and the card lists'.
   const tab: BoardTab = view === "planning" ? "planning" : "queue";

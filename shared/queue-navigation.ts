@@ -1,3 +1,11 @@
+/** The full Rust board opens on Projects; other board surfaces open on Needs you. */
+export function initialBoardView(
+  projectsAvailable: boolean,
+  standalone: boolean,
+): "projects" | "needs" {
+  return projectsAvailable && !standalone ? "projects" : "needs";
+}
+
 export const settingsViews = [
   { id: "capacity", label: "Dispatch limits", short: "Limits" },
   // Spec 052 / nucleus#934: one Profiles page holds the stored records and their dispatch settings;

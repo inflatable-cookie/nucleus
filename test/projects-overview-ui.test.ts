@@ -258,11 +258,13 @@ test("columns follow the project select's order and leave archived projects out"
   ).map(({ name }) => name);
   assert.deepEqual(
     columns.map(({ project }) => project.name),
-    selectorOrder,
+    selectorOrder.filter((name) => name !== "Acowtancy"),
   );
   assert.deepEqual(
     ui.all(/ column$/).map((node) => node.props.accessibilityLabel),
-    selectorOrder.map((name) => `${name} column`),
+    selectorOrder
+      .filter((name) => name !== "Acowtancy")
+      .map((name) => `${name} column`),
   );
   // Orchard has the most open work, so the select lists it first, not in settings order.
   assert.equal(selectorOrder[0], "Orchard");
@@ -275,6 +277,92 @@ test("columns follow the project select's order and leave archived projects out"
     ui.query("Retired column"),
     undefined,
     "an archived project has no column",
+  );
+});
+
+test("empty projects hide only after all four tab reads load", async () => {
+  const inputs = await boardInputs();
+  const { projectOverviewColumns } = await import(
+    "../client/board/projects-overview"
+  );
+  const emptyProject = inputs.projects.find(({ name }) => name === "Acowtancy");
+  assert.ok(emptyProject, "fixture includes an empty project");
+  const emptyKey = emptyProject.key;
+  const baseColumns = projectOverviewColumns(inputs);
+  assert.ok(!baseColumns.some(({ project }) => project.key === emptyKey));
+
+  const emptyRepository = {
+    path: "/fixture/empty-project",
+    origin: "fixture/empty-project",
+  };
+  const withEmptyRepository = {
+    ...inputs,
+    projects: inputs.projects.map((project) =>
+      project.key === emptyKey
+        ? {
+            ...project,
+            repositories: [emptyRepository],
+            primary: emptyRepository,
+          }
+        : project,
+    ),
+  };
+  const papercut = {
+    ...inputs.leads.find(({ id }) => id === "n-cut-1")!,
+    project: emptyKey,
+    repositories: [emptyRepository],
+    id: "only-papercut",
+    title: "Only papercut",
+  };
+  const papercutColumns = projectOverviewColumns({
+    ...withEmptyRepository,
+    leads: [...inputs.leads, papercut],
+  });
+  assert.ok(
+    papercutColumns.some(
+      ({ project, papercuts }) =>
+        project.key === emptyKey &&
+        papercuts?.some(({ id }) => id === papercut.id),
+    ),
+  );
+
+  const queuedBase = inputs.tasks.find(({ phase }) => phase === "queued")!;
+  const queued = {
+    ...queuedBase,
+    identity: {
+      ...queuedBase.identity,
+      repository: emptyRepository.origin,
+      id: "only-queued",
+    },
+    title: "Only queued task",
+  };
+  const queuedColumns = projectOverviewColumns({
+    ...inputs,
+    projects: withEmptyRepository.projects,
+    tasks: [...inputs.tasks, queued],
+  });
+  assert.ok(
+    queuedColumns.some(
+      ({ project, queue }) =>
+        project.key === emptyKey &&
+        queue?.some(({ identity }) => identity.id === queued.identity.id),
+    ),
+  );
+
+  const loadingColumns = projectOverviewColumns({
+    ...inputs,
+    leads: undefined,
+    tasks: undefined,
+  });
+  assert.ok(
+    loadingColumns.some(
+      ({ project, active, leads, papercuts, queue }) =>
+        project.key === emptyKey &&
+        active === undefined &&
+        leads === undefined &&
+        papercuts === undefined &&
+        queue === undefined,
+    ),
   );
 });
 
@@ -479,15 +567,16 @@ test("each card type opens its detail and the column keeps its tab", async () =>
 test("each empty tab says so quietly", async () => {
   const inputs = await boardInputs();
   const { ui } = await mountOverview(inputs);
-  for (const name of ["Nucleus", "Acowtancy"])
-    assert.ok(ui.query(`${name} overview`), `${name} keeps its header card`);
-  assert.equal(textOf(ui.get("Acowtancy active")), "No active tasks");
-  ui.press("0 Leads in Acowtancy");
-  assert.equal(textOf(ui.get("Acowtancy leads")), "No open leads");
-  ui.press("0 Papercuts in Acowtancy");
-  assert.equal(textOf(ui.get("Acowtancy papercuts")), "No open papercuts");
-  ui.press("0 Queue in Acowtancy");
-  assert.equal(textOf(ui.get("Acowtancy queue")), "Nothing queued");
+  assert.ok(ui.query("Nucleus overview"), "Nucleus keeps its header card");
+  assert.equal(
+    ui.query("Acowtancy overview"),
+    undefined,
+    "empty projects are hidden",
+  );
+  const { render } = await mountOverview(inputs);
+  const empty = mount(render({ columns: [] }));
+  mounted.push(() => empty.update(h(React.Fragment)));
+  assert.equal(textOf(empty.get("Projects overview")), "Nothing to show.");
 });
 
 test("the Projects entry opens the overview, a tab stays on the board, and a lead opens and closes its detail", async () => {
@@ -551,11 +640,24 @@ test("the Projects entry opens the overview, a tab stays on the board, and a lea
     return ui.get(label);
   };
   await waitFor("Projects");
+  assert.equal(
+    ui.get("Projects").props.accessibilityState.selected,
+    true,
+    "the full Rust board starts on Projects",
+  );
+  await waitFor("roadmap overview");
+  ui.press(/^Needs you/);
+  assert.equal(
+    ui.all(/^Needs you/).find((node) => node.props.accessibilityRole === "tab")
+      ?.props.accessibilityState.selected,
+    true,
+    "the menu still switches views",
+  );
   ui.press("Projects");
   await waitFor("roadmap overview");
   assert.deepEqual(
     ui.all(/ column$/).map((node) => node.props.accessibilityLabel),
-    ["roadmap column", "dormant column", "idle column"],
+    ["roadmap column"],
     "the active project first, then the rest by name, as the select lists them",
   );
   const leads = await waitFor(/^2 Leads in roadmap$/);
