@@ -318,8 +318,9 @@ export function readRepository(base, head, paths = null) {
 /**
  * Why `--run` cannot report committed-head results, or null. The selection is read
  * from `head`, but `npm test` runs the checkout's test files, so `head` must resolve
- * to the checkout's HEAD and no tracked file may differ from it, staged or unstaged.
- * Untracked files are not read through the graph and do not count.
+ * to the checkout's HEAD and no tracked file may differ from it, staged or unstaged,
+ * or carry a flag (assume-unchanged, skip-worktree) that hides its edits from git
+ * status. Untracked files are not read through the graph and do not count.
  */
 export function committedRunProblem(head, { cwd = process.cwd() } = {}) {
   let selected;
@@ -331,6 +332,12 @@ export function committedRunProblem(head, { cwd = process.cwd() } = {}) {
   const checkout = git(['rev-parse', 'HEAD'], { cwd }).trim();
   if (selected !== checkout) {
     return `${head} is ${selected.slice(0, 10)}, but the checkout is at ${checkout.slice(0, 10)}; npm runs the checkout's test files, so check out ${head} first`;
+  }
+  // `git status` and `git diff` skip entries marked assume-unchanged (tag `h`) or
+  // skip-worktree (tag `S`), so an edit to one reads as clean. Every normal entry is `H`.
+  const hidden = git(['ls-files', '-v'], { cwd }).split('\n').filter(line => line && line[0] !== 'H');
+  if (hidden.length) {
+    return `${hidden.length} tracked file(s) are marked assume-unchanged or skip-worktree, so git status cannot see their edits; clear the flag before the committed-head run`;
   }
   if (git(['status', '--porcelain', '--untracked-files=no'], { cwd }).trim()) {
     return 'tracked files differ from HEAD; commit or discard them before the committed-head run';

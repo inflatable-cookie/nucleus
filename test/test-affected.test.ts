@@ -365,6 +365,21 @@ test('committedRunProblem refuses staged and unstaged tracked edits, and ignores
   });
 });
 
+test('committedRunProblem refuses edits that git status hides behind assume-unchanged or skip-worktree', () => {
+  withHistory(({ dir }) => {
+    git(dir, 'update-index', '--assume-unchanged', 'core/x.ts');
+    git(dir, 'update-index', '--skip-worktree', 'test/a.test.ts');
+    writeFileSync(join(dir, 'core/x.ts'), 'export const x = 3;\n');
+    writeFileSync(join(dir, 'test/a.test.ts'), 'export const hidden = 1;\n');
+    // Both edits are invisible to `git status`, which is why the flags themselves are refused.
+    assert.equal(git(dir, 'status', '--porcelain', '--untracked-files=no'), '');
+    assert.match(committedRunProblem('HEAD', { cwd: dir }) ?? '', /2 tracked file\(s\) are marked assume-unchanged or skip-worktree/);
+    const result = runSelector(dir, ['HEAD~1', '--run']);
+    assert.equal(result.status, 2);
+    assert.match(result.err, /assume-unchanged or skip-worktree/);
+  });
+});
+
 test('committedRunProblem refuses a ref that names no commit', () => {
   withHistory(({ dir }) => {
     assert.match(committedRunProblem('no-such-ref', { cwd: dir }) ?? '', /does not name a commit/);
