@@ -1,0 +1,1 @@
+- Internal engine consolidation removes about 128 production lines of duplicated helpers and conversions. No behaviour, wire, stored or CLI shape changed; the production line count still exceeds the engine's 50,000-line ceiling.
