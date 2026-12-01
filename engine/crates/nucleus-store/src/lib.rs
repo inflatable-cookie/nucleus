@@ -40,7 +40,7 @@ pub use dependencies::{
 };
 pub use github_accounts::{GITHUB_HOST, GitHubAccount, GitHubAccountSettings};
 pub use merge_attempt::{
-    MERGE_RETRY_AUTHORIZED, MergeAttempts, MergeBinding, MergeBlock, MergeClaim,
+    MERGE_RETRY_AUTHORIZED, MergeAnswer, MergeAttempts, MergeBinding, MergeBlock, MergeClaim,
 };
 pub use parent_delivery::{ParentDelivery, ParentResult};
 pub use project_events::{ProjectAction, ProjectAudit, ProjectEvent};

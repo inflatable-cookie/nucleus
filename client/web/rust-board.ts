@@ -56,6 +56,7 @@ const repair = z.enum([
   "merge_blocked",
   "merge_unconfirmed",
   "merge_unanswered",
+  "merge_receipt_contradicted",
 ]);
 
 const question = z.union([
@@ -821,6 +822,8 @@ const repairPrompts: Record<z.infer<typeof repair>, string> = {
   merge_blocked: "GitHub is blocking the merge.",
   merge_unconfirmed: "GitHub has not confirmed the merge.",
   merge_unanswered: "GitHub never answered the merge.",
+  merge_receipt_contradicted:
+    "GitHub returned a merge receipt, but the pull request still reads as open.",
 };
 
 export function rustQuestionText(question: RustQuestion): string {

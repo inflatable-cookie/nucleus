@@ -19,8 +19,8 @@ use nucleus_hosts::{
     SendOutcome, StopProgress, T3, TaskHost, launch_diagnostic,
 };
 use nucleus_store::{
-    CriticalReviewFallback, DispatchMode, MergeBinding, MergeBlock, MergeClaim, ParentDelivery,
-    ParentResult, StoreError, TaskRow,
+    CriticalReviewFallback, DispatchMode, MergeAnswer, MergeBinding, MergeBlock, MergeClaim,
+    ParentDelivery, ParentResult, StoreError, TaskRow,
 };
 use nucleus_work::{Checkout, Retirement, TerminalWorkspace, WorkError};
 use tokio::sync::RwLockReadGuard;
@@ -2274,8 +2274,10 @@ impl Service {
         let observed = observed?;
         self.verify_external_merge(task, target, &observed).await?;
         let observed = Observed::Known(observed);
-        if attempt.write == MergeWrite::Unknown
-            && !matches!(observed, Observed::Known(Forge::Merged { .. }))
+        if matches!(
+            attempt.write,
+            MergeWrite::Unknown | MergeWrite::Merged { .. }
+        ) && !matches!(observed, Observed::Known(Forge::Merged { .. }))
         {
             return Ok(Action::Wait(WaitReason::ForgeUnknown));
         }
@@ -2335,18 +2337,23 @@ impl Service {
         match claim.transpose()?.flatten() {
             Some(MergeClaim::Blocked(block)) => return Ok(MergeSend::Blocked(block)),
             Some(MergeClaim::Claimed(claimed)) => {
-                let refused = match attempt.write {
-                    MergeWrite::Refused { .. } | MergeWrite::HeadMismatch => Some(true),
-                    MergeWrite::Deferred { .. } => Some(false),
-                    _ => None,
+                let answer = match &attempt.write {
+                    MergeWrite::Refused { .. } | MergeWrite::HeadMismatch => {
+                        Some(MergeAnswer::Refused)
+                    }
+                    MergeWrite::Deferred { .. } => Some(MergeAnswer::Deferred),
+                    MergeWrite::Merged { commit } => Some(MergeAnswer::Merged {
+                        commit: commit.clone(),
+                    }),
+                    MergeWrite::Unknown | MergeWrite::Skipped | MergeWrite::Withheld => None,
                 };
-                if let Some(refused) = refused {
+                if let Some(answer) = answer {
                     let at = self.merge_now();
                     self.state
                         .lock()
                         .await
                         .store
-                        .answer_merge_attempt(id, &claimed, refused, at)?;
+                        .answer_merge_attempt(id, &claimed, answer, at)?;
                 }
             }
             None => {}
@@ -2377,18 +2384,39 @@ impl Service {
         block: MergeBlock,
     ) -> Result<Action, ServiceError> {
         let mut updated = row.task.clone();
-        if !updated.ask_operator_to_merge(head) {
+        let (asked, repair, detail) = match block {
+            MergeBlock::ReceiptContradicted { commit } => (
+                updated.ask_operator_about_merge_receipt(head),
+                Repair::MergeReceiptContradicted,
+                serde_json::json!({
+                    "reason": "GitHub returned a merge receipt, but readback still shows the PR open at the same head.",
+                    "receiptCommit": commit,
+                    "observedHead": head,
+                    "observedState": "open",
+                }),
+            ),
+            MergeBlock::BaseMoved => (
+                updated.ask_operator_to_merge(head),
+                Repair::MergeUnanswered,
+                serde_json::json!({
+                    "reason": "The base moved after a merge response was lost.",
+                }),
+            ),
+            MergeBlock::Exhausted | MergeBlock::NotDue => (
+                updated.ask_operator_to_merge(head),
+                Repair::MergeUnanswered,
+                serde_json::json!({
+                    "reason": "Three merge attempts went unanswered.",
+                }),
+            ),
+        };
+        if !asked {
             return Ok(Action::Wait(WaitReason::ForgeUnknown));
         }
         let mut audit = event("question_asked");
-        let reason = if block == MergeBlock::BaseMoved {
-            "The base moved after a merge response was lost."
-        } else {
-            "Three merge attempts went unanswered."
-        };
-        audit.detail = serde_json::json!({ "reason": reason }).to_string();
+        audit.detail = detail.to_string();
         self.save(row, updated, &audit).await?;
-        Ok(Action::Ask(Question::Repair(Repair::MergeUnanswered)))
+        Ok(Action::Ask(Question::Repair(repair)))
     }
 
     #[cfg_attr(

@@ -13,7 +13,7 @@ use std::{
 };
 
 use nucleus_core::{
-    Action, Authority, WaitReason,
+    Action, Authority, Question, Repair, WaitReason,
     acp::{InboxAnswer, InboxChoice, InboxForm, InboxSnapshot, inbox_field},
 };
 use nucleus_hosts::{HostError, INBOX_THREAD, InboxStep, InboxTarget, T3_RETRY_DELAY};
@@ -30,9 +30,7 @@ use tokio::{
     time::Instant,
 };
 
-use crate::{
-    Service, ServiceError, State, inbox::asks_to_merge, now_ms, planning::DecisionAnswerSource,
-};
+use crate::{Service, ServiceError, State, now_ms, planning::DecisionAnswerSource};
 
 use self::commands::InboxReply;
 
@@ -342,23 +340,38 @@ impl Service {
             return Ok(waiting);
         };
         let target = task_target(row, DecisionKind::Question);
-        let decision =
-            self.ensure_task_decision(&mut *self.state.lock().await, row, target, || {
+        let decision = {
+            let mut state = self.state.lock().await;
+            let receipt = state
+                .store
+                .merge_attempts(&row.task.identity().id)?
+                .and_then(|attempts| attempts.receipt);
+            self.ensure_task_decision(&mut state, row, target, || {
                 let reference = super::inbox::reference(row);
-                let (question, accept, decline) = if asks_to_merge(&row.task) {
-                    (
+                let (question, accept, decline) = match row.task.question() {
+                    Some(Question::Repair(Repair::MergeReceiptContradicted)) => {
+                        let question = match &receipt {
+                            Some(commit) => format!(
+                                "GitHub returned a merge receipt ({commit}) for {reference} at {head}, but readback still shows the PR open at {head}. Nucleus won't resend the merge on its own. Check the PR. Send the merge again?"
+                            ),
+                            None => format!(
+                                "GitHub returned a merge receipt for {reference} at {head}, but readback still shows the PR open at {head}. Nucleus won't resend the merge on its own. Check the PR. Send the merge again?"
+                            ),
+                        };
+                        (question, "Send merge again", "Leave unmerged")
+                    }
+                    Some(Question::Repair(Repair::MergeUnanswered)) => (
                         format!(
                             "GitHub never answered the merge of {reference} at {head}, and Nucleus won't resend it on its own. Check the PR. Send the merge again?"
                         ),
                         "Send merge again",
                         "Leave unmerged",
-                    )
-                } else {
-                    (
+                    ),
+                    _ => (
                         format!("Accept the external merge for {reference} at {head}?"),
                         "Accept merge",
                         "Decline",
-                    )
+                    ),
                 };
                 DecisionInput {
                     question,
@@ -373,7 +386,8 @@ impl Service {
                         },
                     ],
                 }
-            })?;
+            })?
+        };
         let Some(answer) = decision.answer else {
             return Ok(waiting);
         };

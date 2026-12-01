@@ -16,11 +16,13 @@ pub(super) fn reference(row: &TaskRow) -> String {
         .collect()
 }
 
-/// Whether the open question asks the operator about an unanswered merge.
+/// Whether the open question asks the operator about a blocked merge.
 pub(super) fn asks_to_merge(task: &Task) -> bool {
     matches!(
         task.question(),
-        Some(Question::Repair(Repair::MergeUnanswered))
+        Some(Question::Repair(
+            Repair::MergeUnanswered | Repair::MergeReceiptContradicted
+        ))
     )
 }
 

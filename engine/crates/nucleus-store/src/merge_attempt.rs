@@ -1,4 +1,4 @@
-//! The durable record of merge writes GitHub never answered (Spec 070 ruling 77).
+//! The durable record of merge writes and positive merge receipts (Spec 070 ruling 77).
 
 use nucleus_core::Head;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -12,7 +12,7 @@ pub const MERGE_RETRY_AUTHORIZED: &str = "merge_retry_authorized";
 const UNANSWERED_LIMIT: u8 = 3;
 const SPACING_MS: u64 = 60_000;
 
-/// The exact write the unanswered attempts belong to. The task is the event's.
+/// The exact write the merge record belongs to. The task is the event's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MergeBinding {
@@ -30,14 +30,32 @@ pub struct MergeAttempts {
     /// Writes claimed without a definite answer from GitHub.
     pub unanswered: u8,
     pub last_attempt_ms: u64,
+    /// The merge commit SHA from a positive merge receipt for this binding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<Head>,
 }
 
-/// Why an unanswered merge cannot be sent now.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// GitHub's definite answer to a claimed merge write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergeAnswer {
+    /// GitHub refused the merge (4xx or head mismatch).
+    Refused,
+    /// GitHub deferred the write without acting on it.
+    Deferred,
+    /// GitHub answered with a positive merge receipt and its merge commit.
+    Merged { commit: Head },
+}
+
+/// Why a merge cannot be sent now.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeBlock {
     NotDue,
     BaseMoved,
     Exhausted,
+    /// A positive merge receipt was recorded, but readback still shows the PR open.
+    ReceiptContradicted {
+        commit: Head,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +79,10 @@ impl MergeAttempts {
             None
         } else if now_ms.saturating_sub(self.last_attempt_ms) < SPACING_MS {
             Some(MergeBlock::NotDue)
+        } else if let Some(commit) = &self.receipt {
+            Some(MergeBlock::ReceiptContradicted {
+                commit: commit.clone(),
+            })
         } else if base.is_some_and(|base| *base != self.binding.base) {
             Some(MergeBlock::BaseMoved)
         } else {
@@ -69,7 +91,9 @@ impl MergeAttempts {
     }
 
     fn holds(&self, pull_url: &str, head: &Head) -> bool {
-        self.unanswered > 0 && self.binding.pull_url == pull_url && self.binding.head == *head
+        (self.unanswered > 0 || self.receipt.is_some())
+            && self.binding.pull_url == pull_url
+            && self.binding.head == *head
     }
 }
 
@@ -112,15 +136,16 @@ impl Store {
             binding,
             unanswered,
             last_attempt_ms: now_ms,
+            receipt: None,
         };
         append(&tx, task, &audit(&claimed, now_ms)?)?;
         tx.commit()?;
         Ok(MergeClaim::Claimed(claimed))
     }
 
-    /// Record GitHub's definite answer to a claimed write. A refusal of the
-    /// merge ends the run of unanswered writes. A write GitHub deferred
-    /// without acting on it only stops counting.
+    /// Record GitHub's definite answer to a claimed write. A refusal ends the
+    /// run of unanswered writes. A deferred write only stops counting. A
+    /// positive receipt stores the merge commit and blocks further writes.
     ///
     /// # Errors
     /// Returns an error if the answer cannot be committed.
@@ -128,7 +153,7 @@ impl Store {
         &mut self,
         task: &str,
         claimed: &MergeAttempts,
-        refused: bool,
+        answer: MergeAnswer,
         now_ms: u64,
     ) -> Result<(), StoreError> {
         let tx = self.write_transaction()?;
@@ -136,11 +161,14 @@ impl Store {
             return Ok(());
         }
         let mut answered = claimed.clone();
-        answered.unanswered = if refused {
-            0
-        } else {
-            claimed.unanswered.saturating_sub(1)
-        };
+        match answer {
+            MergeAnswer::Refused => answered.unanswered = 0,
+            MergeAnswer::Deferred => answered.unanswered = claimed.unanswered.saturating_sub(1),
+            MergeAnswer::Merged { commit } => {
+                answered.unanswered = 0;
+                answered.receipt = Some(commit);
+            }
+        }
         append(&tx, task, &audit(&answered, now_ms)?)?;
         tx.commit()?;
         Ok(())
