@@ -30,7 +30,9 @@ use tokio::{
     time::Instant,
 };
 
-use crate::{Service, ServiceError, State, now_ms, planning::DecisionAnswerSource};
+use crate::{
+    Service, ServiceError, State, inbox::asks_to_merge, now_ms, planning::DecisionAnswerSource,
+};
 
 use self::commands::InboxReply;
 
@@ -342,19 +344,32 @@ impl Service {
         let target = task_target(row, DecisionKind::Question);
         let decision =
             self.ensure_task_decision(&mut *self.state.lock().await, row, target, || {
+                let reference = super::inbox::reference(row);
+                let (question, accept, decline) = if asks_to_merge(&row.task) {
+                    (
+                        format!(
+                            "GitHub never answered the merge of {reference} at {head}, and Nucleus won't resend it on its own. Check the PR. Send the merge again?"
+                        ),
+                        "Send merge again",
+                        "Leave unmerged",
+                    )
+                } else {
+                    (
+                        format!("Accept the external merge for {reference} at {head}?"),
+                        "Accept merge",
+                        "Decline",
+                    )
+                };
                 DecisionInput {
-                    question: format!(
-                        "Accept the external merge for {} at {head}?",
-                        super::inbox::reference(row)
-                    ),
+                    question,
                     options: vec![
                         DecisionOption {
                             id: ACCEPT.into(),
-                            label: "Accept merge".into(),
+                            label: accept.into(),
                         },
                         DecisionOption {
                             id: DECLINE.into(),
-                            label: "Decline".into(),
+                            label: decline.into(),
                         },
                     ],
                 }
@@ -362,6 +377,7 @@ impl Service {
         let Some(answer) = decision.answer else {
             return Ok(waiting);
         };
+        // Only an acceptance records this reason.
         let reason = answer
             .relayed
             .or_else(|| answer.input.note.filter(|note| !note.trim().is_empty()))

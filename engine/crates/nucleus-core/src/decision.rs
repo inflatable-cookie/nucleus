@@ -718,6 +718,8 @@ impl Observation {
                     )
             }
             Repair::MergeUnconfirmed => matches!(forge, Forge::Merged { .. }),
+            // Only the operator releases an open PR at the asked head.
+            Repair::MergeUnanswered => !matches!(forge, Forge::Open { .. }),
         }
     }
 

@@ -281,6 +281,27 @@ observed head, merge commit and reason with the task's outcome. See
 [command authority](../../../engine/crates/nucleus-core/src/command.rs) and
 [merge scheduling](../../../engine/crates/nucleus-service/src/pass.rs).
 
+### Lost merge responses
+
+Nucleus records each merge attempt before the PUT leaves: the task, PR, head and
+base tip, the count of unanswered attempts and the last attempt time. A write
+withheld before sending records nothing. A refusal or head mismatch clears the
+count. A rate-limit reply removes only its own attempt. Any other unconfirmed
+result stays unanswered, including after a restart
+([Spec 070 ruling 77](../specs/070-small-engine.md#rulings),
+[attempt record](../../../engine/crates/nucleus-store/src/merge_attempt.rs)).
+
+Each later pass reads the PR first, and a confirmed merge completes the task.
+Another PUT needs the PR open at the recorded head and base, every merge gate
+passing, and 60 seconds since the last attempt. A new head starts afresh after
+its own review. A closed PR or changed base branch follows its usual handling
+without a send.
+
+The operator gets an Inbox question after three unanswered attempts, or when the
+base tip has moved since an unanswered one and nothing else sends the task back
+to work. **Send merge again** allows a new round. **Leave unmerged** parks the
+task and tells its planner once. A merge made on GitHub closes the question.
+
 ### Manual merges of Nucleus PRs
 
 Before merging a Nucleus PR by hand, fetch `origin/main` and merge its tip with

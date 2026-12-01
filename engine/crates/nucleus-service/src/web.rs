@@ -29,7 +29,8 @@ use axum::{
 use futures_util::{Stream, TryStreamExt, stream};
 use nucleus_core::{
     Answer, Authority, Brief, Command, Hold, Identity, Observation, Phase, PullRequest, Question,
-    QueuePriority, Report, ReportAcceptance, ReportDelivery, ReportTask, Task, Verdict, WaitReason,
+    QueuePriority, Repair, Report, ReportAcceptance, ReportDelivery, ReportTask, Task, Verdict,
+    WaitReason,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -998,8 +999,8 @@ fn command_options(
         && !(inbox_enabled && task.operator_question().is_some())
     {
         let answer = match question {
+            Question::Retry { .. } | Question::Repair(Repair::MergeUnanswered) => Answer::Retry,
             Question::Work { .. } | Question::Repair(_) => Answer::Work("Continue work".into()),
-            Question::Retry { .. } => Answer::Retry,
             Question::Allowance { .. } => Answer::Extend,
             Question::Accept { head } => Answer::Accept {
                 head: head.clone(),

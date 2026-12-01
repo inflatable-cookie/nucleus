@@ -55,6 +55,7 @@ const repair = z.enum([
   "revision_has_same_head",
   "merge_blocked",
   "merge_unconfirmed",
+  "merge_unanswered",
 ]);
 
 const question = z.union([
@@ -819,6 +820,7 @@ const repairPrompts: Record<z.infer<typeof repair>, string> = {
     "The revision still has the previously reviewed head.",
   merge_blocked: "GitHub is blocking the merge.",
   merge_unconfirmed: "GitHub has not confirmed the merge.",
+  merge_unanswered: "GitHub never answered the merge.",
 };
 
 export function rustQuestionText(question: RustQuestion): string {

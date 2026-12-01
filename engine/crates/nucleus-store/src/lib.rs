@@ -8,6 +8,7 @@ pub use board_state::BoardTimes;
 mod dependencies;
 mod github_accounts;
 mod inbox;
+mod merge_attempt;
 mod numbers;
 mod parent_delivery;
 pub mod planning;
@@ -38,6 +39,9 @@ pub use dependencies::{
     Dependencies, DependencyClock, DependencyEdit, PrerequisiteRelease, PrerequisiteWait,
 };
 pub use github_accounts::{GITHUB_HOST, GitHubAccount, GitHubAccountSettings};
+pub use merge_attempt::{
+    MERGE_RETRY_AUTHORIZED, MergeAttempts, MergeBinding, MergeBlock, MergeClaim,
+};
 pub use parent_delivery::{ParentDelivery, ParentResult};
 pub use project_events::{ProjectAction, ProjectAudit, ProjectEvent};
 pub use review_publication::{ReviewIntent, ReviewPublication, ReviewPublicationOutcome};

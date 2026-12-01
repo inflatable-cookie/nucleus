@@ -374,6 +374,7 @@ fn question_summary(question: &Question) -> String {
             Repair::RevisionHasSameHead => "The revision still has the previously reviewed head.",
             Repair::MergeBlocked => "GitHub is blocking the merge.",
             Repair::MergeUnconfirmed => "GitHub has not confirmed the merge.",
+            Repair::MergeUnanswered => "GitHub never answered the merge.",
         }
         .into(),
     }
