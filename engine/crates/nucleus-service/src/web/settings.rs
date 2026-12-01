@@ -847,21 +847,29 @@ async fn save_dispatch(
             *current = value;
             Ok(())
         })
-        .await?;
-    published.effects?;
+        .await;
+    // A Stop is delivered even when storage couldn't confirm its save.
+    let delivered = state.settle_stop();
+    let published = published?;
+    // Only the change which stops Dispatch fails with its wake.
+    if published.stopped {
+        delivered?;
+    }
     Ok(json!(published.saved))
 }
 
-/// A saved Dispatch edit, and whether its effects reached the scheduler.
+/// A saved Dispatch edit.
 pub(crate) struct DispatchPublication {
     pub(crate) saved: SettingsSnapshot<DispatchSettings>,
     pub(crate) changed: bool,
-    pub(crate) effects: Result<(), StoreError>,
+    /// This edit stopped Dispatch.
+    pub(crate) stopped: bool,
 }
 
 impl Service {
-    /// Publish a Dispatch edit at a revision and apply it, including Stop.
-    /// The caller holds the state lock.
+    /// Publish a Dispatch edit at a revision and apply it. A new Stop is left
+    /// owed: the caller holds the state lock and delivers it with
+    /// `settle_stop`, whether or not the save was confirmed.
     pub(crate) async fn publish_dispatch(
         &self,
         state: &mut crate::State,
@@ -873,11 +881,14 @@ impl Service {
             .dispatch
             .as_ref()
             .map(|dispatch| dispatch.mode);
-        match edit(&self.settings, revision, patch).await {
+        let edited = edit(&self.settings, revision, patch).await;
+        #[cfg(test)]
+        let edited = self.fixture_unconfirmed_save(edited);
+        match edited {
             Ok((saved, changed)) => {
-                let mut effects = Ok(());
+                let mut stopped = false;
                 if changed {
-                    let stopping = saved.value.mode == DispatchMode::Stopped
+                    stopped = saved.value.mode == DispatchMode::Stopped
                         && prior != Some(DispatchMode::Stopped);
                     state.settings.dispatch = Some(saved.value.clone());
                     if prior != Some(saved.value.mode) {
@@ -887,18 +898,13 @@ impl Service {
                     }
                     state.refresh_allowance_clock();
                     self.title_wake.notify_one();
-                    state.stop_owed |= stopping;
-                    let settled = state.settle_stop();
-                    // Only the change which stops Dispatch fails with its wake.
-                    if stopping {
-                        effects = settled;
-                    }
+                    state.stop_owed |= stopped;
                     self.wake_settings_capacity(state);
                 }
                 Ok(DispatchPublication {
                     saved,
                     changed,
-                    effects,
+                    stopped,
                 })
             }
             Err(error) => {
@@ -920,9 +926,6 @@ impl Service {
                     self.title_wake.notify_one();
                     state.stop_owed |=
                         mode == Some(DispatchMode::Stopped) && prior != Some(DispatchMode::Stopped);
-                    if let Err(error) = state.settle_stop() {
-                        service_log!("Stop has not reached every run: {error}");
-                    }
                     self.wake_settings_capacity(state);
                 }
                 Err(error)
@@ -1044,21 +1047,20 @@ impl crate::State {
             return Ok(());
         }
         // An unreadable mode proves nothing, so the Stop stays owed.
-        let Some(mode) = self
-            .settings
-            .dispatch
-            .as_ref()
-            .map(|dispatch| dispatch.mode)
-        else {
+        let Some(dispatch) = &self.settings.dispatch else {
             return Ok(());
         };
-        let outcome = if mode == DispatchMode::Stopped {
+        let outcome = if dispatch.mode == DispatchMode::Stopped {
+            let revision = SettingsFile::revision_of(dispatch)?;
             // A global stop reaches every task that holds a run on its next pass.
             let now = Instant::now();
             for id in self.store.run_ids()? {
                 self.schedule
                     .wake(&id, now, crate::schedule::Priority::Wake);
             }
+            // A planner's saved change may still be waiting for its outcome.
+            self.store
+                .resume_planner_action(DISPATCH_ACTION, &revision)?;
             ActionOutcome::Applied
         } else {
             ActionOutcome::Superseded
@@ -1067,6 +1069,31 @@ impl crate::State {
             .settle_planner_actions(DISPATCH_ACTION, outcome)?;
         self.stop_owed = false;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+impl Service {
+    /// Fail a saved edit the way Longhorn does when it replaced the file but
+    /// couldn't sync its directory.
+    fn fixture_unconfirmed_save<T>(
+        &self,
+        edited: Result<T, StorageError>,
+    ) -> Result<T, StorageError> {
+        use longhorn_config::{MutationError, PublicationFailure, PublicationStage};
+        let unconfirmed = self
+            .unconfirmed_dispatch_saves
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if edited.is_err() || !unconfirmed {
+            return edited;
+        }
+        Err(MutationError::Publication(PublicationFailure {
+            stage: PublicationStage::SyncDirectory,
+            path: "dispatch.json".into(),
+            published: true,
+            detail: "synthetic sync failure".into(),
+        })
+        .into())
     }
 }
 

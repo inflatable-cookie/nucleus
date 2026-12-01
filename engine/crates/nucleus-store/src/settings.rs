@@ -256,6 +256,14 @@ impl SettingsFile {
         snapshot(config.value, config.origin != LoadedOrigin::Default)
     }
 
+    /// The revision a domain holds once `value` is saved.
+    ///
+    /// # Errors
+    /// Returns an error if the value cannot be encoded.
+    pub fn revision_of<S: SettingsValue>(value: &S) -> Result<String, StorageError> {
+        revision_for(value, true)
+    }
+
     /// Compare a revision and apply a validated edit in one Longhorn transaction.
     ///
     /// # Errors

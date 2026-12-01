@@ -3,8 +3,8 @@
 //! effect and its outcome after it.
 
 use nucleus_store::{
-    ActionOutcome, DispatchSettings, PlannerAction, PlannerActionIntent, SettingsSnapshot,
-    StorageError, StoreError,
+    ActionOutcome, DispatchMode, DispatchSettings, PlannerAction, PlannerActionIntent,
+    SettingsFile, SettingsSnapshot, StorageError, StoreError,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -26,7 +26,13 @@ struct Delegation<'a> {
 }
 
 impl Delegation<'_> {
-    fn begin(&self, action: &str, target: &str, change: &Value) -> Result<i64, StoreError> {
+    fn begin(
+        &self,
+        action: &str,
+        target: &str,
+        change: &Value,
+        result_revision: Option<&str>,
+    ) -> Result<i64, StoreError> {
         self.state.store.begin_planner_action(&PlannerActionIntent {
             actor: self.actor,
             action,
@@ -34,6 +40,7 @@ impl Delegation<'_> {
             change,
             reason: self.reason,
             at_ms: now_ms(),
+            result_revision,
         })
     }
 }
@@ -100,7 +107,8 @@ impl Service {
         } = request;
         let mut delegation = self.delegation(scope, &reason).await?;
         let current = self.settings.read::<DispatchSettings>()?;
-        if replaced(&current.value, &change)? == current.value {
+        let next = replaced(&current.value, &change)?;
+        if next == current.value {
             delegation
                 .state
                 .settle_stop()
@@ -110,31 +118,44 @@ impl Service {
                 changed: false,
             });
         }
-        let record =
-            delegation.begin(DISPATCH_ACTION, "dispatch", &Value::Object(change.clone()))?;
+        // A stale request can't be saved, so it produces no revision.
+        let result = (revision == current.revision)
+            .then(|| SettingsFile::revision_of(&next))
+            .transpose()?;
+        let record = delegation.begin(
+            DISPATCH_ACTION,
+            "dispatch",
+            &Value::Object(change.clone()),
+            result.as_deref(),
+        )?;
         let published = self
             .publish_dispatch(&mut delegation.state, revision, move |current| {
                 *current = replaced(current, &change)?;
                 Ok(())
             })
             .await;
+        // A saved change is incomplete while a stored Stop has yet to reach
+        // every run. It is recorded first, then the wake is delivered.
+        let owed =
+            delegation.state.stop_owed && delegation.state.dispatch_mode() == DispatchMode::Stopped;
         let outcome = match &published {
-            Ok(published) if published.effects.is_err() => ActionOutcome::Incomplete,
+            Err(error) if !error.may_have_published() => ActionOutcome::Refused,
+            _ if owed => ActionOutcome::Incomplete,
             Ok(_) => ActionOutcome::Applied,
-            Err(error) if error.may_have_published() => ActionOutcome::Uncertain,
-            Err(_) => ActionOutcome::Refused,
+            Err(_) => ActionOutcome::Uncertain,
         };
         let recorded = delegation
             .state
             .store
             .finish_planner_action(record, outcome);
+        let delivered = delegation.state.settle_stop();
         // A refusal explains itself even when its outcome stays pending.
         let published = published?;
         self.settings_changes.send_replace(());
         recorded.map_err(ServiceError::PlannerActionUnrecorded)?;
-        published
-            .effects
-            .map_err(ServiceError::PlannerActionIncomplete)?;
+        if owed {
+            delivered.map_err(ServiceError::PlannerActionIncomplete)?;
+        }
         Ok(DispatchChanged {
             saved: published.saved,
             changed: published.changed,

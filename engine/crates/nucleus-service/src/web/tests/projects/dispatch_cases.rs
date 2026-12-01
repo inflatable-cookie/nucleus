@@ -273,6 +273,181 @@ async fn running_dispatch_again_supersedes_an_owed_stop() {
     assert!(!registry.service.state.lock().await.stop_owed);
 }
 
+fn fail_outcome_writes(registry: &Registry) {
+    database(registry)
+        .execute_batch(
+            "CREATE TRIGGER fail_outcome BEFORE UPDATE ON planner_actions
+             BEGIN SELECT RAISE(ABORT, 'injected outcome failure'); END;",
+        )
+        .unwrap();
+}
+
+fn allow_outcome_writes(registry: &Registry) {
+    database(registry)
+        .execute_batch("DROP TRIGGER fail_outcome")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_stop_with_a_lost_or_uncertain_outcome_is_recovered_by_a_repeat() {
+    for (unconfirmed, lost, restart) in [
+        (false, true, false),
+        (false, true, true),
+        (true, false, true),
+        (true, true, true),
+    ] {
+        let case = format!("unconfirmed: {unconfirmed}, lost: {lost}, restart: {restart}");
+        let mut registry = registry().await;
+        registry.enroll(PLANNER).await;
+        hold_run(&registry).await;
+        let revision = read(&registry, SETTINGS).await["revision"].clone();
+        let stop = json!({"mode": "stopped"});
+        registry
+            .service
+            .unconfirmed_dispatch_saves
+            .store(unconfirmed, Ordering::Relaxed);
+        rename_column(&registry, "run", "hidden_run");
+        if lost {
+            fail_outcome_writes(&registry);
+        }
+
+        let response = change(&registry, PLANNER, &revision, stop.clone()).await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "{case}");
+        assert_eq!(saved(&registry).mode, DispatchMode::Stopped, "{case}");
+        let recorded = if lost { "pending" } else { "incomplete" };
+        assert_eq!(
+            audit(&registry).await,
+            [(stop.clone(), recorded.to_owned())],
+            "{case}"
+        );
+
+        rename_column(&registry, "hidden_run", "run");
+        if lost {
+            allow_outcome_writes(&registry);
+        }
+        if restart {
+            registry = registry.reopen();
+            registry.enroll(PLANNER).await;
+        }
+        let retry = change(&registry, PLANNER, &revision, stop.clone()).await;
+        assert_eq!(retry.status(), StatusCode::OK, "{case}");
+        assert_eq!(json_body(retry).await["changed"], false, "{case}");
+        assert!(run_is_woken(&registry).await, "{case}");
+        assert_eq!(
+            audit(&registry).await,
+            [(stop, "applied".to_owned())],
+            "{case}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_confirmed_wake_settles_an_unconfirmed_save() {
+    let registry = registry().await;
+    registry.enroll(PLANNER).await;
+    hold_run(&registry).await;
+    let revision = read(&registry, SETTINGS).await["revision"].clone();
+    registry
+        .service
+        .unconfirmed_dispatch_saves
+        .store(true, Ordering::Relaxed);
+    let stop = json!({"mode": "stopped"});
+    // The caller still hears that the save wasn't confirmed.
+    let response = change(&registry, PLANNER, &revision, stop.clone()).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(run_is_woken(&registry).await);
+    assert_eq!(
+        audit(&registry).await,
+        [(stop.clone(), "applied".to_owned())]
+    );
+
+    // A change which owes no wake stays uncertain.
+    let slots = json!({"totalSlots": 8});
+    let current = read(&registry, SETTINGS).await["revision"].clone();
+    let response = change(&registry, PLANNER, &current, slots.clone()).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        audit(&registry).await,
+        [
+            (stop, "applied".to_owned()),
+            (slots, "uncertain".to_owned())
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_operator_stop_is_owed_again_after_a_restart() {
+    for unconfirmed in [false, true] {
+        let registry = registry().await;
+        registry.enroll(PLANNER).await;
+        hold_run(&registry).await;
+        let mut current = read(&registry, SETTINGS).await;
+        current["value"]["mode"] = json!("stopped");
+        let body = json!({"revision": current["revision"], "value": current["value"]});
+        registry
+            .service
+            .unconfirmed_dispatch_saves
+            .store(unconfirmed, Ordering::Relaxed);
+        rename_column(&registry, "run", "hidden_run");
+        let response = put_settings(&registry.api, SETTINGS, &BOARD_KEY, &body).await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        rename_column(&registry, "hidden_run", "run");
+
+        let registry = registry.reopen();
+        registry.enroll(PLANNER).await;
+        // No scheduler pass has seen the run in this process.
+        assert!(
+            registry
+                .service
+                .state
+                .lock()
+                .await
+                .schedule
+                .due("holder")
+                .is_none()
+        );
+        let stored = read(&registry, SETTINGS).await["revision"].clone();
+        let repeat = change(&registry, PLANNER, &stored, json!({"mode": "stopped"})).await;
+        assert_eq!(repeat.status(), StatusCode::OK);
+        assert!(run_is_woken(&registry).await, "unconfirmed: {unconfirmed}");
+        assert!(audit(&registry).await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_lost_refusal_is_never_settled_by_someone_elses_stop() {
+    let registry = registry().await;
+    registry.enroll(PLANNER).await;
+    let first = read(&registry, SETTINGS).await["revision"].clone();
+    let slots = json!({"totalSlots": 8});
+    let moved = change(&registry, PLANNER, &first, slots.clone()).await;
+    assert_eq!(moved.status(), StatusCode::OK);
+
+    // This stale Stop is refused, and its outcome is lost.
+    fail_outcome_writes(&registry);
+    let stop = json!({"mode": "stopped"});
+    let refused = change(&registry, PLANNER, &first, stop.clone()).await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    allow_outcome_writes(&registry);
+    let mut current = read(&registry, SETTINGS).await;
+    current["value"]["mode"] = json!("stopped");
+    let body = json!({"revision": current["revision"], "value": current["value"]});
+    let operator = put_settings(&registry.api, SETTINGS, &BOARD_KEY, &body).await;
+    assert_eq!(operator.status(), StatusCode::OK);
+
+    // After a restart the Stop is owed, delivered and settled again.
+    let registry = registry.reopen();
+    registry.enroll(PLANNER).await;
+    let stored = read(&registry, SETTINGS).await["revision"].clone();
+    let repeat = change(&registry, PLANNER, &stored, stop.clone()).await;
+    assert_eq!(repeat.status(), StatusCode::OK);
+    assert!(!registry.service.state.lock().await.stop_owed);
+    assert_eq!(
+        audit(&registry).await,
+        [(slots, "applied".to_owned()), (stop, "pending".to_owned())]
+    );
+}
+
 #[tokio::test]
 async fn dispatch_changes_need_a_reason_and_a_project_bound_planner() {
     let registry = registry().await;

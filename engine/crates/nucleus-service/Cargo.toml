@@ -34,6 +34,7 @@ toml = "1.2"
 tokio = { version = "1", features = ["macros", "process", "rt", "sync", "time"] }
 
 [dev-dependencies]
+longhorn-config.workspace = true
 longhorn-git-workspace = { workspace = true, features = ["fixture-server"] }
 axum = { version = "0.8.9", features = ["ws"] }
 nucleus-acp = { path = "../nucleus-acp", features = ["loopback-fixture"] }

@@ -8,7 +8,8 @@ pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS planner_actions (
     sequence INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL,
     action TEXT NOT NULL, target TEXT NOT NULL, change TEXT NOT NULL, reason TEXT NOT NULL,
     outcome TEXT NOT NULL CHECK (outcome IN
-        ('pending','applied','refused','uncertain','incomplete','superseded'))
+        ('pending','applied','refused','uncertain','incomplete','superseded')),
+    result_revision TEXT
 ) STRICT";
 
 /// What became of a planner's action.
@@ -61,6 +62,9 @@ pub struct PlannerActionIntent<'a> {
     pub change: &'a Value,
     pub reason: &'a str,
     pub at_ms: u64,
+    /// The settings revision this action produces if it is saved. None when it
+    /// cannot be saved, as with a stale request.
+    pub result_revision: Option<&'a str>,
 }
 
 /// The audit record of one planner action.
@@ -85,8 +89,9 @@ impl Store {
     /// Returns an error if the record cannot be saved.
     pub fn begin_planner_action(&self, intent: &PlannerActionIntent) -> Result<i64, StoreError> {
         self.connection.execute(
-            "INSERT INTO planner_actions (at, actor, action, target, change, reason, outcome)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO planner_actions
+                 (at, actor, action, target, change, reason, outcome, result_revision)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 i64::try_from(intent.at_ms).unwrap_or(i64::MAX),
                 intent.actor,
@@ -95,13 +100,13 @@ impl Store {
                 intent.change.to_string(),
                 intent.reason,
                 ActionOutcome::Pending.name(),
+                intent.result_revision,
             ],
         )?;
         Ok(self.connection.last_insert_rowid())
     }
 
-    /// Record the outcome of a pending action. Only an incomplete outcome
-    /// changes afterwards.
+    /// Record the outcome of a pending action.
     ///
     /// # Errors
     /// Returns an error if the action is not pending or cannot be saved.
@@ -123,6 +128,28 @@ impl Store {
             params![action, ActionOutcome::Incomplete.name()],
             |row| row.get(0),
         )?)
+    }
+
+    /// Mark the newest record of this action incomplete when its outcome is
+    /// lost or uncertain and `revision`, the stored settings, is what it
+    /// produces. Its change was saved, so it can wait on the same effect.
+    ///
+    /// # Errors
+    /// Returns an error if the record cannot be saved.
+    pub fn resume_planner_action(&self, action: &str, revision: &str) -> Result<(), StoreError> {
+        self.connection.execute(
+            "UPDATE planner_actions SET outcome = ?3
+             WHERE sequence = (SELECT max(sequence) FROM planner_actions WHERE action = ?1)
+                 AND result_revision = ?2 AND outcome IN (?4, ?5)",
+            params![
+                action,
+                revision,
+                ActionOutcome::Incomplete.name(),
+                ActionOutcome::Pending.name(),
+                ActionOutcome::Uncertain.name(),
+            ],
+        )?;
+        Ok(())
     }
 
     /// Give every incomplete record of this action its final outcome.

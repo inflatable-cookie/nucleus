@@ -93,9 +93,12 @@ Unauthorized and malformed requests aren't recorded. Every controller can read
 the records, so they hold no secret.
 
 A saved Stop which can't wake every run is `incomplete`, and the caller gets an
-error. The scheduler and a repeated request retry the wake, including after a
-restart. The record becomes `applied` when it lands, or `superseded` if Dispatch
-leaves `stopped` first. Until the wake lands, a repeat returns the error.
+error. The scheduler and a repeated request retry the wake, and a repeat returns
+the error until it lands. A new process owes the wake again whenever the stored
+mode is `stopped`, whoever saved it. The record becomes `applied` when the wake
+lands, or `superseded` if Dispatch leaves `stopped` first. The wake also
+completes the newest record if its outcome was lost or `uncertain` and the stored
+settings are exactly what it produces.
 
 `nucleus dispatch.get` reads the revision and values. `dispatch.set REVISION
 --reason TEXT` replaces each field named in a JSON object on stdin, through the

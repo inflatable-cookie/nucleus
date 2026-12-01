@@ -308,6 +308,9 @@ pub struct Service {
     title_wake: Notify,
     enrollment_wake: Notify,
     housekeeping_wake: Notify,
+    /// Report saved Dispatch edits as not confirmed durable.
+    #[cfg(test)]
+    unconfirmed_dispatch_saves: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     prune_test_gate: std::sync::atomic::AtomicBool,
     #[cfg(test)]
@@ -357,7 +360,7 @@ struct State {
     store: Store,
     allowance_clock: allowance::Clock,
     settings: web::RuntimeSettings,
-    /// A saved Stop has yet to wake every run.
+    /// A saved Stop has yet to wake every run in this process.
     stop_owed: bool,
     schedule: Schedule,
     last_pass_calls: HostCalls,
@@ -484,7 +487,13 @@ impl Service {
         }
         native_inbox::supersede_obsolete_decisions(&mut store, &runtime_settings)?;
         let allowance_clock = allowance::Clock::new(store.allowance_elapsed()?);
-        let stop_owed = store.has_incomplete_planner_action(planner_action::DISPATCH_ACTION)?;
+        // A stored Stop owes its runs a wake in every new process, whoever saved
+        // it. A replaced Stop may still have records to settle.
+        let stop_owed = runtime_settings
+            .dispatch
+            .as_ref()
+            .is_some_and(|dispatch| dispatch.mode == DispatchMode::Stopped)
+            || store.has_incomplete_planner_action(planner_action::DISPATCH_ACTION)?;
         host.use_held_shell();
         let github_accounts = Arc::new(github_accounts::GitHubAccounts::new(settings.clone()));
         Ok(Self {
@@ -541,6 +550,8 @@ impl Service {
             title_wake: Notify::new(),
             enrollment_wake: Notify::new(),
             housekeeping_wake: Notify::new(),
+            #[cfg(test)]
+            unconfirmed_dispatch_saves: std::sync::atomic::AtomicBool::default(),
             #[cfg(test)]
             prune_test_gate: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
