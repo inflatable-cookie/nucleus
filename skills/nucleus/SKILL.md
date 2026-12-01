@@ -51,6 +51,19 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   `incomplete` Stop was saved but didn't reach every run at the time. Nucleus
   keeps retrying; repeat the command to check it. Recorded outcomes never
   change.
+- Only when the user has asked for it, update Hosts or Storage settings from a
+  planner thread in an active project. Read `settings.revision` and current
+  active vs proposed values with `nucleus hosts.get` or `nucleus storage.get`,
+  then pipe a JSON object naming only the fields to change to
+  `nucleus hosts.set REVISION --reason TEXT` (field `t3`: `null` or
+  `{"endpoint","credentialRef"}` with a loopback HTTP/HTTPS URL and an
+  environment key, never a raw secret) or
+  `nucleus storage.set REVISION --reason TEXT` (fields `enabled`, `placement`
+  `"internal"` or `"barge"`, `workRoot`, `scratchRoot`, `buildsRoot`, `logRoot`
+  and `retention`). Both stage changes for the next start without altering the
+  running process's active endpoint or pinned roots. After a conflict or lost
+  answer, check `hosts.get`/`storage.get` and `nucleus planner.actions` before
+  retrying.
 - Only on the operator's instruction, revoke all paired board sessions,
   pending links and codes. Read `nucleus board.revoke-preview`, then run
   `nucleus board.revoke REVISION --reason TEXT` from a verified planner

@@ -416,10 +416,18 @@ async fn project_view(
 
 async fn host_view(service: &Service, settings: SettingsSnapshot<Hosts>) -> Value {
     let status = service.state.lock().await.settings.host;
+    host_view_with_status(service, &settings, status)
+}
+
+pub(crate) fn host_view_with_status(
+    service: &Service,
+    settings: &SettingsSnapshot<Hosts>,
+    status: CachedHost,
+) -> Value {
     json!({"settings": settings, "active": {"endpoint": service.host.endpoint(), "status": status}})
 }
 
-fn storage_view(service: &Service, settings: &SettingsSnapshot<EngineSettings>) -> Value {
+pub(crate) fn storage_fields(settings: &EngineSettings) -> Value {
     let EngineSettings {
         enabled,
         placement,
@@ -428,20 +436,27 @@ fn storage_view(service: &Service, settings: &SettingsSnapshot<EngineSettings>) 
         builds_root,
         log_root,
         retention,
-    } = &settings.value;
+    } = settings;
+    json!({
+        "enabled": enabled,
+        "placement": placement,
+        "workRoot": work_root,
+        "scratchRoot": scratch_root,
+        "buildsRoot": builds_root,
+        "logRoot": log_root,
+        "retention": retention,
+    })
+}
+
+pub(crate) fn storage_view(
+    service: &Service,
+    settings: &SettingsSnapshot<EngineSettings>,
+) -> Value {
     json!({
         "settings": {
             "revision": settings.revision,
             "configured": settings.configured,
-            "value": {
-                "enabled": enabled,
-                "placement": placement,
-                "workRoot": work_root,
-                "scratchRoot": scratch_root,
-                "buildsRoot": builds_root,
-                "logRoot": log_root,
-                "retention": retention,
-            },
+            "value": storage_fields(&settings.value),
         },
         "active": {
             "home": service.storage.home(),
@@ -862,6 +877,18 @@ pub(crate) struct DispatchPublication {
 }
 
 impl Service {
+    /// Publish a validated settings domain edit at a revision.
+    pub(crate) async fn edit_settings<S: SettingsValue + Send + 'static>(
+        &self,
+        revision: String,
+        patch: impl FnOnce(&mut S) -> Result<(), StorageError> + Send + 'static,
+    ) -> Result<(SettingsSnapshot<S>, bool), StorageError> {
+        let edited = edit(&self.settings, revision, patch).await;
+        #[cfg(test)]
+        let edited = self.fixture_unconfirmed_save(S::FILE, edited);
+        edited
+    }
+
     /// Publish a Dispatch edit at a revision and apply it. A new Stop is left
     /// owed: the caller holds the state lock and delivers it with
     /// `deliver_stop`, whether or not the save was confirmed.
@@ -876,9 +903,7 @@ impl Service {
             .dispatch
             .as_ref()
             .map(|dispatch| dispatch.mode);
-        let edited = edit(&self.settings, revision, patch).await;
-        #[cfg(test)]
-        let edited = self.fixture_unconfirmed_save(edited);
+        let edited = self.edit_settings(revision, patch).await;
         match edited {
             Ok((saved, changed)) => {
                 let mut stopped = false;
@@ -1105,18 +1130,19 @@ impl Service {
     /// couldn't sync its directory.
     fn fixture_unconfirmed_save<T>(
         &self,
+        file: &str,
         edited: Result<T, StorageError>,
     ) -> Result<T, StorageError> {
         use longhorn_config::{MutationError, PublicationFailure, PublicationStage};
         let unconfirmed = self
-            .unconfirmed_dispatch_saves
+            .unconfirmed_settings_saves
             .load(std::sync::atomic::Ordering::Relaxed);
         if edited.is_err() || !unconfirmed {
             return edited;
         }
         Err(MutationError::Publication(PublicationFailure {
             stage: PublicationStage::SyncDirectory,
-            path: "dispatch.json".into(),
+            path: file.into(),
             published: true,
             detail: "synthetic sync failure".into(),
         })

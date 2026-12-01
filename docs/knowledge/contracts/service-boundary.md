@@ -77,8 +77,8 @@ and [validated domains](../../../engine/crates/nucleus-store/src/settings_domain
 ### Planner actions
 
 [Spec 070 ruling 78](../specs/070-small-engine.md#rulings) lets planners take
-operator actions on the operator's instruction. This covers Dispatch settings,
-Profiles, provider pauses, Inbox answers and
+operator actions on the operator's instruction. This covers Dispatch, Hosts and
+Storage settings, Profiles, provider pauses, Inbox answers and
 [board session revocation](#local-web-board).
 
 An action needs a verified planner thread attached to an active project, and a
@@ -91,7 +91,11 @@ as `pending` before the change. It then records one outcome: `applied`, `refused
 (nothing changed), `uncertain` (storage could not confirm the result) or
 `incomplete`. If the first write fails, nothing changes. If the second fails, the
 caller gets an error and the record stays `pending`. A recorded outcome never
-changes. A request the settings already hold can be a no-op without a record.
+changes. A settings request whose requested values already match the stored
+state returns `changed: false` before the revision check and records nothing
+(for Profiles, only when the revision also matches); after an unrecorded
+outcome on Dispatch, Hosts or Storage, a retry is therefore a no-op and the
+first audit row stays `pending` even though the change was saved.
 Unauthorized and malformed requests aren't recorded. Every controller can read
 the records, so keep credentials and other secrets out of action reasons.
 
@@ -101,9 +105,15 @@ Dispatch leaves `stopped`, and a repeat returns the error until then. A new
 process owes the wake again whenever the stored mode is `stopped`, whoever saved
 it. Retries leave the record as it is: it describes the action when it ran.
 
-`nucleus dispatch.get` reads the revision and values. `dispatch.set REVISION
---reason TEXT` replaces each field named in a JSON object on stdin, through the
-Settings revision check, validator and Stop effects.
+`nucleus dispatch.get` reads the revision and values, and `dispatch.set
+REVISION --reason TEXT` replaces each field named in a JSON object on stdin,
+through the Settings revision check, validator and Stop effects. `hosts.get` /
+`hosts.set REVISION --reason TEXT` and `storage.get` / `storage.set REVISION
+--reason TEXT` follow the same revisioned pattern: `hosts.set` preserves the
+loopback endpoint and credential-reference checks and rejects embedded URL
+credentials, queries, fragments or non-key credential references before
+recording audit intent; `storage.set` validates real volumes, placement and
+retention while staging proposed roots without altering active pinned roots.
 
 `nucleus decision.answer PROJECT ID OPTION --reason TEXT` records an answer to
 an open Inbox decision. Ordinary decisions also accept `--answer TEXT` in place
@@ -117,7 +127,6 @@ The answer to a task gate grants only the authority bound to that decision. An
 `applied` audit means the answer was recorded. With the native Inbox enabled,
 merge questions are available as task decisions. See the [merge and closeout
 contract](orchestration.md#merge-and-closeout) for when an answer takes effect.
-
 `nucleus profiles.get` reads the saved profile and group settings and their
 revision. `profiles.set REVISION --reason TEXT` replaces each list named on
 stdin (`profiles` or `pausedGroups`) at that revision. A stale revision
