@@ -21,7 +21,7 @@ use reqwest::{
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard};
 use wire::{GraphReply, Pull, PullState};
 
 const BODY_LIMIT: usize = 2 * 1024 * 1024;
@@ -511,6 +511,21 @@ impl GitHub {
         ancestor: &Head,
         tip: &Head,
     ) -> Result<bool, ForgeError> {
+        let mut facts = self.ancestors.lock().await;
+        self.compare(&mut facts, None, branches, ancestor, tip)
+            .await
+    }
+
+    /// [`Self::contains`] for a caller holding the ancestor cache, which it
+    /// locks before any account turn. A cached proof needs no turn.
+    async fn compare(
+        &self,
+        facts: &mut VecDeque<Url>,
+        account: Option<&mut Account>,
+        branches: &Branches,
+        ancestor: &Head,
+        tip: &Head,
+    ) -> Result<bool, ForgeError> {
         #[derive(Deserialize)]
         #[serde(rename_all = "snake_case")]
         enum Relation {
@@ -524,11 +539,13 @@ impl GitHub {
             status: Relation,
         }
         let url = self.repository_url(branches, &format!("compare/{ancestor}...{tip}"))?;
-        let mut facts = self.ancestors.lock().await;
         if facts.contains(&url) {
             return Ok(true);
         }
-        let comparison: Comparison = self.get(url.clone()).await?;
+        let comparison: Comparison = match account {
+            Some(account) => self.get_in(account, url.clone()).await?,
+            None => self.get(url.clone()).await?,
+        };
         let contains = matches!(comparison.status, Relation::Ahead | Relation::Identical);
         if contains {
             if facts.len() == 256 {
@@ -677,7 +694,8 @@ impl GitHub {
     ) -> Result<String, ForgeError> {
         let repository = Repository::parse(repository)?;
         let number = repository.pull_number(url)?;
-        let pull = self.read_pull(&repository, number).await?;
+        let mut account = self.turn(false).await?;
+        let pull = self.read_pull(&mut account, &repository, number).await?;
         if pull.base.branch.trim().is_empty() {
             return Err(ForgeError::Incomplete);
         }
@@ -742,16 +760,30 @@ impl GitHub {
     }
 
     async fn pull(&self, target: &PullTarget) -> Result<Pull, ForgeError> {
+        let mut account = self.turn(false).await?;
+        self.pull_in(&mut account, target).await
+    }
+
+    async fn pull_in(
+        &self,
+        account: &mut Account,
+        target: &PullTarget,
+    ) -> Result<Pull, ForgeError> {
         let pull = self
-            .read_pull(&target.branches.repository, target.number)
+            .read_pull(account, &target.branches.repository, target.number)
             .await?;
         target.verify(&pull)?;
         Ok(pull)
     }
 
-    async fn read_pull(&self, repository: &Repository, number: i32) -> Result<Pull, ForgeError> {
+    async fn read_pull(
+        &self,
+        account: &mut Account,
+        repository: &Repository,
+        number: i32,
+    ) -> Result<Pull, ForgeError> {
         let url = format!("{}/{}", self.origin, repository.pull_path(number));
-        let pull: Pull = self.get(url).await?;
+        let pull: Pull = self.get_in(account, url).await?;
         if pull.number != number
             || repository.pull_number(&pull.html_url)? != number
             || !repository.matches_ref(&pull.base)
@@ -780,8 +812,9 @@ impl GitHub {
 
     /// Recheck the merge decision against fresh GitHub facts, submit its exact
     /// SHA once, then read back. Any later attempt starts with a new read.
-    /// `admit` receives the base tip just read and is awaited after every wait,
-    /// immediately before the PUT leaves; `false` withholds it.
+    /// The target and base are read again in the PUT's own account turn, after
+    /// the account wait and write pacing. `admit` receives that base tip and is
+    /// awaited immediately before the PUT leaves; `false` withholds it.
     ///
     /// # Errors
     /// Returns an error if the preflight cannot verify the target. After a PUT,
@@ -822,10 +855,20 @@ impl GitHub {
                 observed: Ok(forge),
             });
         };
-        // GitHub's PUT compares the supplied head SHA only. Recheck the base
-        // immediately before sending, and verify it again in the readback.
-        let latest = self.pull(target).await?;
+        // GitHub's PUT compares the supplied head SHA only. Read the target and
+        // base once the account wait and write pacing are over, and keep that
+        // turn through the PUT. The readback verifies the base again.
+        // Lock order: the ancestor cache, then the account, as in `contains`.
+        let mut ancestors = if require_up_to_date_base {
+            Some(self.ancestors.lock().await)
+        } else {
+            None
+        };
+        let mut account = self.turn(true).await?;
+        let latest = self.pull_in(&mut account, target).await?;
         if latest.head.sha != head || latest.merged || latest.state != PullState::Open {
+            // The merge commit lookup takes its own turn.
+            drop((account, ancestors));
             return Ok(MergeAttempt {
                 write: MergeWrite::Skipped,
                 observed: self
@@ -834,12 +877,15 @@ impl GitHub {
                     .and_then(|pull| pull.forge(CheckState::Unknown)),
             });
         }
-        if latest.base.sha != base
-            || (require_up_to_date_base
-                && !self
-                    .contains(&target.branches, &latest.base.sha, &head)
-                    .await?)
-        {
+        let mut current = latest.base.sha == base;
+        if current && let Some(facts) = &mut ancestors {
+            current = self
+                .compare(facts, Some(&mut account), &target.branches, &base, &head)
+                .await?;
+        }
+        // The cache is not held across admission or the PUT.
+        drop(ancestors);
+        if !current {
             return Ok(MergeAttempt {
                 write: MergeWrite::Skipped,
                 observed: latest.forge(CheckState::BaseMoved),
@@ -851,7 +897,11 @@ impl GitHub {
             .put(url)
             .json(&json!({ "sha": head, "merge_method": "merge" }));
         let admission = async { admit(base.clone()).await };
-        let write = classify_write(self.write(request, admission).await);
+        let reply = self
+            .exchange(&mut account, request, Some(admission), raw_success)
+            .await;
+        drop(account);
+        let write = classify_write(reply);
         let observed = match write {
             MergeWrite::Deferred { until } => Err(ForgeError::Deferred { until }),
             MergeWrite::Withheld => Err(ForgeError::Withheld),
@@ -960,21 +1010,19 @@ struct Representation {
 
 impl GitHub {
     async fn get<T: DeserializeOwned>(&self, url: impl IntoUrl) -> Result<T, ForgeError> {
-        self.request(self.client.get(url), NOT_A_WRITE, |status, bytes, _| {
-            require_success(status)?;
-            decode_json(bytes)
-        })
-        .await
+        let mut account = self.turn(false).await?;
+        self.get_in(&mut account, url).await
     }
 
-    async fn write(
+    async fn get_in<T: DeserializeOwned>(
         &self,
-        request: RequestBuilder,
-        admit: impl Future<Output = bool>,
-    ) -> Result<(StatusCode, Vec<u8>), ForgeError> {
-        self.request(request, Some(admit), |status, bytes, _| {
+        account: &mut Account,
+        url: impl IntoUrl,
+    ) -> Result<T, ForgeError> {
+        let request = self.client.get(url);
+        self.exchange(account, request, NOT_A_WRITE, |status, bytes, _| {
             require_success(status)?;
-            Ok((status, bytes.to_vec()))
+            decode_json(bytes)
         })
         .await
     }
@@ -987,18 +1035,31 @@ impl GitHub {
         write: Option<impl Future<Output = bool>>,
         parse: impl FnOnce(StatusCode, &[u8], SystemTime) -> Result<T, ForgeError>,
     ) -> Result<T, ForgeError> {
-        let mut request = request.header(AUTHORIZATION, self.auth.clone()).build()?;
-        let mut state = self.account.lock().await;
-        if let Some(until) = state.until
-            && until > SystemTime::now()
-        {
-            return Err(ForgeError::Deferred { until });
-        }
-        if write.is_some()
-            && let Some(next) = state.next_write
-        {
+        let mut account = self.turn(write.is_some()).await?;
+        self.exchange(&mut account, request, write, parse).await
+    }
+
+    /// Wait for the account, and for write pacing when the turn will write.
+    async fn turn(&self, write: bool) -> Result<MutexGuard<'_, Account>, ForgeError> {
+        let state = self.account.lock().await;
+        state.check_deferral()?;
+        if write && let Some(next) = state.next_write {
             tokio::time::sleep_until(next).await;
         }
+        Ok(state)
+    }
+
+    /// Send one request within a held account turn.
+    async fn exchange<T>(
+        &self,
+        state: &mut Account,
+        request: RequestBuilder,
+        write: Option<impl Future<Output = bool>>,
+        parse: impl FnOnce(StatusCode, &[u8], SystemTime) -> Result<T, ForgeError>,
+    ) -> Result<T, ForgeError> {
+        let mut request = request.header(AUTHORIZATION, self.auth.clone()).build()?;
+        // An earlier reply in this turn may have deferred the account.
+        state.check_deferral()?;
         let url = request.url().clone();
         let get = request.method() == reqwest::Method::GET;
         let cached = if get {
@@ -1071,6 +1132,13 @@ struct Reply {
 }
 
 impl Account {
+    fn check_deferral(&self) -> Result<(), ForgeError> {
+        match self.until {
+            Some(until) if until > SystemTime::now() => Err(ForgeError::Deferred { until }),
+            _ => Ok(()),
+        }
+    }
+
     async fn receive(&mut self, response: Response) -> Result<Reply, ForgeError> {
         let status = response.status();
         let headers = response.headers();
@@ -1122,6 +1190,15 @@ fn require_success(status: StatusCode) -> Result<(), ForgeError> {
     } else {
         Err(ForgeError::Status(status))
     }
+}
+
+fn raw_success(
+    status: StatusCode,
+    bytes: &[u8],
+    _: SystemTime,
+) -> Result<(StatusCode, Vec<u8>), ForgeError> {
+    require_success(status)?;
+    Ok((status, bytes.to_vec()))
 }
 
 fn secondary_limit(bytes: &[u8]) -> bool {

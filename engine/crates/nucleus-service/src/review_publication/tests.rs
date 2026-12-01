@@ -287,6 +287,7 @@ async fn create_service(
             post(
                 move |State(remote): State<Arc<ForgeFixture>>, headers: HeaderMap| async move {
                     assert_eq!(bearer(&headers), OPERATOR);
+                    remote.arrive("graphql").await;
                     Json(remote.changed(graph.0, graph.1).1)
                 },
             ),
@@ -800,8 +801,11 @@ async fn stop_before_egress(write: &str, queued: bool) {
             advance(&service).await.unwrap(),
             Action::Advance(Phase::Merging)
         );
-        // The pass observes the PR, then the merge reads it twice.
-        ("pull", 3, WaitReason::DispatchPaused)
+        // The pass and the merge preflight each read the PR and its checks.
+        // The merge's third PR read already holds the write's account turn, so a
+        // queued request has to join ahead of it, during the preflight checks.
+        let (route, nth) = if queued { ("graphql", 2) } else { ("pull", 3) };
+        (route, nth, WaitReason::DispatchPaused)
     } else {
         ("inventory", 1, WaitReason::Stopping)
     };

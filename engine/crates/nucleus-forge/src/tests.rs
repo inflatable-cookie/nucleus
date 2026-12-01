@@ -1428,6 +1428,109 @@ async fn a_paced_write_asks_for_admission_after_its_wait() {
     assert_eq!(calls.join().expect("one POST").len(), 1);
 }
 
+/// Hold the account's next write back, and say until when.
+async fn paced(forge: &GitHub) -> std::time::Instant {
+    let until = std::time::Instant::now() + Duration::from_millis(500);
+    forge.account.lock().await.next_write = Some(until.into());
+    until
+}
+
+#[tokio::test]
+async fn a_paced_merge_decides_from_a_target_read_after_its_wait() {
+    let target = branches().target(PR_URL).expect("target");
+    for case in ["base", "head", "branch", "behind", "quota", "stopped"] {
+        let mut latest = FixtureReply::ok(pull('a', false));
+        match case {
+            "base" => latest.body["base"]["sha"] = json!(sha('d')),
+            "head" => latest.body["head"]["sha"] = json!(sha('d')),
+            "branch" => latest.body["base"]["ref"] = json!("release"),
+            "quota" => latest.headers = "x-ratelimit-remaining: 0\r\n",
+            _ => {}
+        }
+        let mut responses = ready_preflight();
+        responses[2] = Some(latest);
+        if case == "behind" {
+            responses.push(Some(FixtureReply::ok(json!({"status": "diverged"}))));
+        }
+        let (forge, calls) = scripted(responses);
+        let until = paced(&forge).await;
+        let mut admissions = 0;
+        let result = forge
+            .merge(&task_with_approval(), &target, case == "behind", |_| {
+                admissions += 1;
+                std::future::ready(false)
+            })
+            .await;
+        match (case, result) {
+            ("branch", Err(ForgeError::BaseChanged)) => {}
+            ("quota", Ok(attempt)) => {
+                assert!(matches!(attempt.write, MergeWrite::Deferred { .. }));
+            }
+            ("stopped", Ok(attempt)) => assert_eq!(attempt.write, MergeWrite::Withheld),
+            ("base" | "behind", Ok(attempt)) => {
+                assert_eq!(attempt.write, MergeWrite::Skipped);
+                assert!(matches!(
+                    attempt.observed,
+                    Ok(Forge::Open {
+                        checks: CheckState::BaseMoved,
+                        ..
+                    })
+                ));
+            }
+            ("head", Ok(attempt)) => assert_eq!(attempt.write, MergeWrite::Skipped),
+            (_, result) => panic!("{case}: {result:?}"),
+        }
+        assert_eq!(admissions, u8::from(case == "stopped"), "{case}");
+        let calls = calls.join().expect("HTTP requests");
+        // Only reads: the scripted replies include no PUT.
+        assert!(
+            calls[2..]
+                .iter()
+                .all(|call| { call.method_and_path.starts_with("GET ") && call.at >= until })
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_paced_merge_and_a_concurrent_ancestry_check_share_one_comparison() {
+    let target = branches().target(PR_URL).expect("target");
+    let mut responses = ready_preflight();
+    responses.extend(
+        [
+            json!({"status": "ahead"}),
+            json!({"merged": true, "sha": sha('f')}),
+            pull('a', true),
+        ]
+        .map(|body| Some(FixtureReply::ok(body))),
+    );
+    let (forge, calls) = scripted(responses);
+    let until = paced(&forge).await;
+    let task = task_with_approval();
+    let merge = forge.merge(&task, &target, true, |_| {
+        assert!(std::time::Instant::now() >= until);
+        admitted()
+    });
+    // Starts while the merge waits out its pacing. Opposite lock orders would
+    // deadlock here.
+    let concurrent = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        forge.contains(&target.branches, &sha('b'), &sha('a')).await
+    };
+    let (attempt, contains) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(merge, concurrent)
+    })
+    .await
+    .expect("no deadlock");
+    assert_eq!(
+        attempt.expect("merge").write,
+        MergeWrite::Merged { commit: sha('f') }
+    );
+    assert!(contains.expect("ancestry"));
+    let calls = calls.join().expect("HTTP requests");
+    assert!(calls[3].method_and_path.contains("/compare/"));
+    assert!(calls[4].method_and_path.starts_with("PUT "));
+}
+
 #[tokio::test]
 async fn reviewer_posts_once_and_operator_reconciles_the_lost_response() {
     let marker = "<!-- nucleus-review:test -->";
@@ -1617,13 +1720,15 @@ async fn account_deadlines_and_write_spacing_follow_identity_across_bearers() {
         .await
         .unwrap();
     let (first, second) = tokio::join!(
-        operator.write(
+        operator.request(
             operator.client.put(format!("{}/merge", operator.origin)),
-            admitted()
+            Some(admitted()),
+            raw_success
         ),
-        reviewer.write(
+        reviewer.request(
             reviewer.client.post(format!("{}/reviews", reviewer.origin)),
-            admitted()
+            Some(admitted()),
+            raw_success
         ),
     );
     first.unwrap();
