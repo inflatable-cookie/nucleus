@@ -1703,6 +1703,7 @@ enum ApiError {
     ProjectOpenTasks,
     BoardUnavailable,
     BoardOperator,
+    BoardRevocationUncertain,
     Service(ServiceError),
 }
 
@@ -1754,6 +1755,11 @@ impl IntoResponse for ApiError {
             Self::BoardOperator => (
                 StatusCode::FORBIDDEN,
                 "revoking board sessions requires an operator".into(),
+            ),
+            Self::BoardRevocationUncertain => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Board pairings were cleared, but session storage could not confirm durability."
+                    .into(),
             ),
             Self::Service(error) => (service_error_status(&error), error.to_string()),
         };

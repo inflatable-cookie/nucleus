@@ -6,6 +6,8 @@ use axum::{
     routing::{get, post},
 };
 use nucleus_store::{PlannerAction, planning::Decision};
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 use super::{Api, ApiError, ControllerScope, body};
 use crate::{
@@ -18,6 +20,10 @@ pub(super) fn routes() -> Router<Api> {
         .route("/v1/planner/actions", get(actions))
         .route("/v1/planner/settings/dispatch", post(set_dispatch))
         .route("/v1/planner/decisions/{id}/answer", post(answer_inbox))
+        .route(
+            "/v1/planner/board/revoke",
+            get(board_revision).post(revoke_board),
+        )
 }
 
 async fn answer_inbox(
@@ -39,6 +45,37 @@ async fn answer_inbox(
 
 async fn actions(State(api): State<Api>) -> Result<Json<Vec<PlannerAction>>, ApiError> {
     Ok(Json(api.service.recent_planner_actions().await?))
+}
+
+async fn board_revision(State(api): State<Api>) -> Result<Json<Value>, ApiError> {
+    let board = api.service.board.get().ok_or(ApiError::BoardUnavailable)?;
+    Ok(Json(json!({"revision": board.revocation_revision()?})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BoardRevocationRequest {
+    revision: String,
+    reason: String,
+}
+
+async fn revoke_board(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    input: Result<Json<BoardRevocationRequest>, JsonRejection>,
+) -> Result<Json<Value>, ApiError> {
+    let BoardRevocationRequest { revision, reason } = body(input)?;
+    // Keep custody of the audit and revocation if the client disconnects.
+    let revoked = tokio::spawn(async move {
+        let service = &api.service;
+        let board = service.board.get().ok_or(ApiError::BoardUnavailable)?;
+        board
+            .revoke_for_planner(service, &scope, &revision, &reason)
+            .await
+    })
+    .await
+    .map_err(|_| ApiError::BoardUnavailable)??;
+    Ok(Json(json!({"revoked": revoked})))
 }
 
 async fn set_dispatch(

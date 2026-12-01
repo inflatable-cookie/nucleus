@@ -77,7 +77,8 @@ and [validated domains](../../../engine/crates/nucleus-store/src/settings_domain
 ### Planner actions
 
 [Spec 070 ruling 78](../specs/070-small-engine.md#rulings) lets planners take
-operator actions on the operator's instruction. Dispatch settings are the first.
+operator actions on the operator's instruction. This covers Dispatch settings,
+Inbox answers, and [board session revocation](#local-web-board).
 
 An action needs a verified planner thread attached to an active project, and a
 reason of 1 to 4,000 characters after trimming. The actor is that thread, proved
@@ -137,6 +138,17 @@ and any supplied Origin. The board's request header and session are required
 for its paired API. Controller credentials stay outside the browser. See
 [pairing and request checks](../../../engine/crates/nucleus-service/src/web/board.rs)
 and [session persistence](../../../engine/crates/nucleus-service/src/web/board/sessions.rs).
+
+Operators revoke all pairings with `nucleus ui --revoke`. On the operator's
+instruction, a verified planner reads `nucleus board.revoke-preview` and runs
+`nucleus board.revoke REVISION --reason TEXT`. The controller uses `GET` and
+`POST /v1/planner/board/revoke` for those commands. The revision is valid for one
+service instance and changes when pairings are issued, exchanged or revoked.
+A stale request returns HTTP 409 before revocation. A repeat with the same
+revision cannot revoke a device paired after the first request. After a failure
+or lost reply, check `nucleus planner.actions` before reading a fresh revision.
+The [audit](#planner-actions) stores the revision and reason. Keep credentials
+and pairing material out of the reason.
 
 The paired API mounts the same planning handlers as the controller API and
 checks the caller's authority. The browser subscribes to engine invalidations and

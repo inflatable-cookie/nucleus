@@ -197,8 +197,10 @@ operator session can edit Settings. See the [board pairing contract](../docs/kno
 A paired browser can reopen the plain loopback URL after a service restart.
 Sessions expire after 30 idle days and renew at most once per day. The private
 `web-sessions.json` beside the engine database holds token digests and expiry
-times. An operator can revoke all browser sessions and pending links with
-`nucleus ui --revoke`.
+times. An operator can revoke all browser sessions, pending links and codes with
+`nucleus ui --revoke`. A verified planner can do the same on the operator's
+instruction with `nucleus board.revoke`. See the
+[revocation commands](../docs/knowledge/contracts/service-boundary.md#local-web-board).
 
 ### Task references
 

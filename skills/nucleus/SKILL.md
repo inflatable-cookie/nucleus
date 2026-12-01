@@ -51,6 +51,12 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   `incomplete` Stop was saved but didn't reach every run at the time. Nucleus
   keeps retrying; repeat the command to check it. Recorded outcomes never
   change.
+- Only on the operator's instruction, revoke all paired board sessions,
+  pending links and codes. Read `nucleus board.revoke-preview`, then run
+  `nucleus board.revoke REVISION --reason TEXT` from a verified planner
+  thread in an active project. Keep credentials and pairing material out of
+  the reason. After a conflict, failure or lost reply, check
+  `nucleus planner.actions` before reading a fresh revision or retrying.
 - Send an approved brief on stdin to `nucleus task.add [PROJECT]`. For a sweep
   from a scratch thread, run `nucleus task.add PROJECT` with each project's brief.
   Direct admission through `task.add` or `admit` requires `queue.complexity` in the

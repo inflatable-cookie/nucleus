@@ -19,14 +19,19 @@ const LISTED_ACTIONS: u32 = 100;
 
 /// A planner's proven authority for one action. It holds the state lock, so the
 /// proof still holds when the effect publishes.
-struct Delegation<'a> {
+pub(crate) struct Delegation<'a> {
     state: StateGuard<'a>,
     actor: &'a str,
     reason: &'a str,
 }
 
 impl Delegation<'_> {
-    fn begin(&self, action: &str, target: &str, change: &Value) -> Result<i64, StoreError> {
+    pub(crate) fn begin(
+        &self,
+        action: &str,
+        target: &str,
+        change: &Value,
+    ) -> Result<i64, StoreError> {
         self.state.store.begin_planner_action(&PlannerActionIntent {
             actor: self.actor,
             action,
@@ -37,7 +42,7 @@ impl Delegation<'_> {
         })
     }
 
-    fn finish(&self, record: i64, outcome: ActionOutcome) -> Result<(), ServiceError> {
+    pub(crate) fn finish(&self, record: i64, outcome: ActionOutcome) -> Result<(), ServiceError> {
         self.state
             .store
             .finish_planner_action(record, outcome)
@@ -73,7 +78,7 @@ pub(crate) struct DispatchChanged {
 impl Service {
     /// Prove that the caller is a verified planner thread of an active project
     /// and that it gave a reason.
-    async fn delegation<'a>(
+    pub(crate) async fn delegation<'a>(
         &'a self,
         scope: &'a ControllerScope,
         reason: &'a str,
