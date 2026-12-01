@@ -202,14 +202,14 @@ review evidence in the PR without exposing credentials or local paths.
 Observe the remote branch or PR before retrying an uncertain write. Recheck the
 clean checkout and the real open non-draft PR at the exact pushed head before
 reporting `work`. After a review requests changes, report a pushed head different
-from the reviewed head, unless the recorded review says no code defect or the
-revision needed no code change. For no code change, report the unchanged head
-with `"code_changed": false` inside `work`. Never send `false` after changing
-code. The summary doesn't count as that declaration. After a gating check failure
-that your diff did not cause, rerun the checks and report the unchanged head once
-none is failing. A conflict or moved base still needs a new head. On other resumes
-that only add proof or correct the PR description, report the unchanged head.
-Describe every unchanged head's update in the summary.
+from the reviewed head. If the revision needed no code change, including after a
+review that says no code defect, report the unchanged head with
+`"code_changed": false` inside `work`. After a gating check failure that your diff
+did not cause, rerun the checks and report the unchanged head with the same field
+once none is failing. Never send `false` after changing code. The summary doesn't
+count as that declaration. A conflict or moved base still needs a new head. On
+other resumes that only add proof or correct the PR description, report the
+unchanged head. Describe every unchanged head's update in the summary.
 If sent a read-only identity check, report the observed identity
 from that branch and PR. Push finished authorized work before reporting a blocker
 when possible. Nucleus owns review routing, merge and cleanup.

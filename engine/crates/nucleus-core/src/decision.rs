@@ -424,11 +424,9 @@ fn settled(
                     {
                         Signal::Question(Question::Repair(Repair::RevisionHasSameHead))
                     }
-                    _ if task.revisits_head(&pr.head) && reported.code_changed == Some(true) => {
-                        Signal::Question(Question::Work {
-                            prompt: "The worker reported code changes, but the PR is still at the previously reviewed head.".into(),
-                            options: Vec::new(),
-                        })
+                    // Intake refuses these, but a stored report may predate that.
+                    _ if task.lacks_unchanged_declaration(reported) => {
+                        Signal::Question(Question::Repair(Repair::RevisionHasSameHead))
                     }
                     _ => Signal::WorkerReported,
                 }
@@ -628,7 +626,7 @@ impl Observation {
                 ),
             },
             CheckState::FailedRequired(names) => format!(
-                "Checks that gate the merge failed at {head}: {names:?}. Inspect those failures. If the diff caused them, fix the task branch, run the relevant checks, and push the new head to the same PR branch. If they are a flake the diff did not cause, rerun the failed checks, then report the unchanged head once none is failing and name the rerun in the summary."
+                "Checks that gate the merge failed at {head}: {names:?}. Inspect those failures. If the diff caused them, fix the task branch, run the relevant checks, and push the new head to the same PR branch. If they are a flake the diff did not cause, rerun the failed checks, then report the unchanged head once none is failing, with \"code_changed\": false inside \"work\", and name the rerun in the summary."
             ),
             _ => return None,
         };

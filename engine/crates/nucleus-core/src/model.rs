@@ -386,7 +386,7 @@ pub struct WorkReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
     /// The worker's declaration about published code. Only an explicit `false`
-    /// lets the same head answer a change request. Omission declares nothing.
+    /// lets the same head answer a change request or check failure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code_changed: Option<bool>,
 }
@@ -1241,19 +1241,18 @@ impl Task {
         matches!(&self.verdict, Some(Verdict::Reviewed { head, decision: Review::Changes, .. }) if head == target)
     }
 
-    /// Whether this report is refused because it answers a change request at
-    /// the reviewed head without saying why no new head is needed.
-    pub(crate) fn new_head_required_after_review(&self, work: &WorkReport) -> bool {
-        work.code_changed != Some(false)
-            && matches!(&self.verdict, Some(Verdict::Reviewed { head, decision: Review::Changes, no_code_defect: false, .. }) if *head == work.pull_request.head)
-    }
-
     /// Whether a work report at this head answers a change request or check failure.
     pub(crate) fn revisits_head(&self, target: &Head) -> bool {
         self.changes_requested_at(target)
             || self.work_continuation.as_ref().is_some_and(|work| {
                 work.checks_may_rerun && work.require_new_head_from.as_ref() == Some(target)
             })
+    }
+
+    /// Whether this report revisits a head without declaring that no code
+    /// needed to change. Such a report still owes a new head.
+    pub(crate) fn lacks_unchanged_declaration(&self, work: &WorkReport) -> bool {
+        work.code_changed != Some(false) && self.revisits_head(&work.pull_request.head)
     }
 
     pub(crate) fn observe_pr(&mut self, pr: &PullRequest) {

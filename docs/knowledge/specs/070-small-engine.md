@@ -226,7 +226,8 @@ Later decisions carry their own attribution.
     the retained worker's next run. It uses the same provider and model and
     keeps the native command ID on replay. The worker publishes a new head
     for independent review. After a check failure that was a flake, the worker
-    may instead rerun the checks and report the same head. It returns to review
+    may instead rerun the checks and report the same head, declaring
+    `code_changed: false` (ruling 76). It returns to review
     once the merge gate's read shows the checks pending or passing, and waits
     while that read is incomplete. Any other same-head report asks for a
     revision and waits. A legacy merge-blocked work answer or

@@ -117,7 +117,7 @@ impl fmt::Display for CommandError {
             }
             Self::ReportDoesNotMatch => "the report does not match the current role or review head",
             Self::ReportAlreadyReceived => "the run already sent a different report",
-            Self::RevisionHeadUnchanged => "a revision work report requires a new head after code changes are requested. Push the revision and report its full SHA. If no code needed to change, report the same head with \"code_changed\": false inside \"work\"",
+            Self::RevisionHeadUnchanged => "a revision work report requires a new head after a change request or check failure. Push the revision and report its full SHA. If no code needed to change, report the same head with \"code_changed\": false inside \"work\"",
             Self::ReportPolicyChanged => {
                 "amend cannot change report-only delivery or its attached lanes; resubmit"
             }
@@ -617,7 +617,7 @@ impl Task {
     ///
     /// # Errors
     /// Returns an error for an obsolete credential, a report for a different
-    /// role or head, the head at which code changes were requested without a
+    /// role or head, a head under a change request or check rerun without a
     /// `code_changed: false` declaration, or a conflicting second report.
     pub fn record_report(
         &mut self,
@@ -635,7 +635,7 @@ impl Task {
         }
         match (&report, role, self.report_state.as_ref()) {
             (Report::Work(work), Role::Worker, None)
-                if active.report().is_none() && self.new_head_required_after_review(work) =>
+                if active.report().is_none() && self.lacks_unchanged_declaration(work) =>
             {
                 return Err(CommandError::RevisionHeadUnchanged);
             }

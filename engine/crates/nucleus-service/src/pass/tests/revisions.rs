@@ -510,7 +510,7 @@ fn profiled_at_merge(
 }
 
 #[tokio::test]
-async fn an_unchanged_head_without_a_code_defect_returns_to_exact_head_review() {
+async fn a_declared_head_after_a_description_fix_or_flake_returns_to_exact_head_review() {
     for case in [SameHead::DescriptionOnly, SameHead::CheckFlake] {
         let (_home, mut service) = fixture(GitHub::new("unused-fixture").unwrap());
         let native = serve_native(&mut service).await;
@@ -555,6 +555,7 @@ async fn an_unchanged_head_without_a_code_defect_returns_to_exact_head_review() 
         observation.workspace = Observed::Known(Workspace::Clean(head.clone()));
         let row = resume_worker(&service, &row, &checkout, &mut observation).await;
         let input = &row.task.run().unwrap().launch().input;
+        assert!(input.contains("code_changed"), "{input}");
         assert!(
             input.contains(match case {
                 SameHead::DescriptionOnly => "you may report the unchanged head",
@@ -563,10 +564,19 @@ async fn an_unchanged_head_without_a_code_defect_returns_to_exact_head_review() 
             "{case:?}: {input}"
         );
         let (api, binding) = bound_report(&service, &row).await;
-        let payload = json!({"work": {
+        let mut payload = json!({"work": {
             "url": row.task.pull_request().unwrap().url, "head": head,
             "summary": "Head unchanged. Reran the job and corrected the description.",
         }});
+        assert_refusal(
+            &api,
+            &binding,
+            &payload,
+            StatusCode::CONFLICT,
+            "requires a new head",
+        )
+        .await;
+        payload["work"]["code_changed"] = json!(false);
         let response = post_revision(&api, &binding, &payload).await;
         assert_eq!(response.status(), StatusCode::NO_CONTENT, "{case:?}");
         rerun.store(true, Ordering::Relaxed);
