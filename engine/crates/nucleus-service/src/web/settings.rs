@@ -1051,16 +1051,12 @@ impl crate::State {
             return Ok(());
         };
         let outcome = if dispatch.mode == DispatchMode::Stopped {
-            let revision = SettingsFile::revision_of(dispatch)?;
             // A global stop reaches every task that holds a run on its next pass.
             let now = Instant::now();
             for id in self.store.run_ids()? {
                 self.schedule
                     .wake(&id, now, crate::schedule::Priority::Wake);
             }
-            // A planner's saved change may still be waiting for its outcome.
-            self.store
-                .resume_planner_action(DISPATCH_ACTION, &revision)?;
             ActionOutcome::Applied
         } else {
             ActionOutcome::Superseded

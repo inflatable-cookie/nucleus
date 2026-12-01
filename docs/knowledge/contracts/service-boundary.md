@@ -95,10 +95,10 @@ the records, so they hold no secret.
 A saved Stop which can't wake every run is `incomplete`, and the caller gets an
 error. The scheduler and a repeated request retry the wake, and a repeat returns
 the error until it lands. A new process owes the wake again whenever the stored
-mode is `stopped`, whoever saved it. The record becomes `applied` when the wake
-lands, or `superseded` if Dispatch leaves `stopped` first. The wake also
-completes the newest record if its outcome was lost or `uncertain` and the stored
-settings are exactly what it produces.
+mode is `stopped`, whoever saved it. An `incomplete` record becomes `applied`
+when the wake lands, or `superseded` if Dispatch leaves `stopped` first. Other
+outcomes never change: a wake doesn't prove that an `uncertain` save is durable,
+or that a `pending` request was saved.
 
 `nucleus dispatch.get` reads the revision and values. `dispatch.set REVISION
 --reason TEXT` replaces each field named in a JSON object on stdin, through the

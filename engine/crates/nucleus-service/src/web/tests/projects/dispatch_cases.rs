@@ -1,5 +1,7 @@
 use super::*;
 
+use std::os::unix::fs::PermissionsExt;
+
 use nucleus_store::{DispatchMode, DispatchSettings};
 
 const SETTINGS: &str = "/v1/settings/dispatch";
@@ -289,10 +291,11 @@ fn allow_outcome_writes(registry: &Registry) {
 }
 
 #[tokio::test]
-async fn a_stop_with_a_lost_or_uncertain_outcome_is_recovered_by_a_repeat() {
+async fn a_repeat_delivers_a_stop_without_proving_a_lost_or_uncertain_outcome() {
     for (unconfirmed, lost, restart) in [
         (false, true, false),
         (false, true, true),
+        (true, false, false),
         (true, false, true),
         (true, true, true),
     ] {
@@ -314,12 +317,11 @@ async fn a_stop_with_a_lost_or_uncertain_outcome_is_recovered_by_a_repeat() {
         let response = change(&registry, PLANNER, &revision, stop.clone()).await;
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "{case}");
         assert_eq!(saved(&registry).mode, DispatchMode::Stopped, "{case}");
-        let recorded = if lost { "pending" } else { "incomplete" };
-        assert_eq!(
-            audit(&registry).await,
-            [(stop.clone(), recorded.to_owned())],
-            "{case}"
-        );
+        let recorded = [(
+            stop.clone(),
+            if lost { "pending" } else { "uncertain" }.to_owned(),
+        )];
+        assert_eq!(audit(&registry).await, recorded, "{case}");
 
         rename_column(&registry, "hidden_run", "run");
         if lost {
@@ -329,20 +331,18 @@ async fn a_stop_with_a_lost_or_uncertain_outcome_is_recovered_by_a_repeat() {
             registry = registry.reopen();
             registry.enroll(PLANNER).await;
         }
-        let retry = change(&registry, PLANNER, &revision, stop.clone()).await;
+        let retry = change(&registry, PLANNER, &revision, stop).await;
         assert_eq!(retry.status(), StatusCode::OK, "{case}");
         assert_eq!(json_body(retry).await["changed"], false, "{case}");
         assert!(run_is_woken(&registry).await, "{case}");
-        assert_eq!(
-            audit(&registry).await,
-            [(stop, "applied".to_owned())],
-            "{case}"
-        );
+        assert!(!registry.service.state.lock().await.stop_owed, "{case}");
+        // A delivered wake says nothing about whether this save is durable.
+        assert_eq!(audit(&registry).await, recorded, "{case}");
     }
 }
 
 #[tokio::test]
-async fn a_confirmed_wake_settles_an_unconfirmed_save() {
+async fn a_wake_never_confirms_an_unconfirmed_save() {
     let registry = registry().await;
     registry.enroll(PLANNER).await;
     hold_run(&registry).await;
@@ -352,27 +352,17 @@ async fn a_confirmed_wake_settles_an_unconfirmed_save() {
         .unconfirmed_dispatch_saves
         .store(true, Ordering::Relaxed);
     let stop = json!({"mode": "stopped"});
-    // The caller still hears that the save wasn't confirmed.
     let response = change(&registry, PLANNER, &revision, stop.clone()).await;
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert!(run_is_woken(&registry).await);
-    assert_eq!(
-        audit(&registry).await,
-        [(stop.clone(), "applied".to_owned())]
-    );
+    assert!(!registry.service.state.lock().await.stop_owed);
+    let uncertain = [(stop, "uncertain".to_owned())];
+    assert_eq!(audit(&registry).await, uncertain);
 
-    // A change which owes no wake stays uncertain.
-    let slots = json!({"totalSlots": 8});
-    let current = read(&registry, SETTINGS).await["revision"].clone();
-    let response = change(&registry, PLANNER, &current, slots.clone()).await;
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(
-        audit(&registry).await,
-        [
-            (stop, "applied".to_owned()),
-            (slots, "uncertain".to_owned())
-        ]
-    );
+    let registry = registry.reopen();
+    assert!(schedule(&registry).await);
+    let actions = json_body(get_as(&registry.api, ACTIONS, &BOARD_KEY).await).await;
+    assert_eq!(actions[0]["outcome"], "uncertain");
 }
 
 #[tokio::test]
@@ -415,37 +405,55 @@ async fn an_operator_stop_is_owed_again_after_a_restart() {
 }
 
 #[tokio::test]
-async fn a_lost_refusal_is_never_settled_by_someone_elses_stop() {
+async fn a_lost_refusal_stays_pending_after_an_identical_operator_stop() {
     let registry = registry().await;
     registry.enroll(PLANNER).await;
-    let first = read(&registry, SETTINGS).await["revision"].clone();
-    let slots = json!({"totalSlots": 8});
-    let moved = change(&registry, PLANNER, &first, slots.clone()).await;
-    assert_eq!(moved.status(), StatusCode::OK);
+    hold_run(&registry).await;
+    let before = read(&registry, SETTINGS).await;
+    // Save once so the settings file and its folder exist.
+    let seed = change(
+        &registry,
+        PLANNER,
+        &before["revision"],
+        json!({"totalSlots": 8}),
+    )
+    .await;
+    assert_eq!(seed.status(), StatusCode::OK);
+    let current = read(&registry, SETTINGS).await;
+    let config = registry.service.settings.home().join("config");
+    let writable = std::fs::metadata(&config).unwrap().permissions();
 
-    // This stale Stop is refused, and its outcome is lost.
+    // A Stop at the current revision fails before it publishes, and the
+    // outcome which would say so is lost.
     fail_outcome_writes(&registry);
+    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o500)).unwrap();
     let stop = json!({"mode": "stopped"});
-    let refused = change(&registry, PLANNER, &first, stop.clone()).await;
-    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    let failed = change(&registry, PLANNER, &current["revision"], stop.clone()).await;
+    std::fs::set_permissions(&config, writable).unwrap();
+    assert!(!failed.status().is_success());
+    assert_eq!(read(&registry, SETTINGS).await, current);
     allow_outcome_writes(&registry);
-    let mut current = read(&registry, SETTINGS).await;
-    current["value"]["mode"] = json!("stopped");
-    let body = json!({"revision": current["revision"], "value": current["value"]});
+
+    // The operator then saves exactly the settings that request asked for.
+    let mut value = current["value"].clone();
+    value["mode"] = json!("stopped");
+    let body = json!({"revision": current["revision"], "value": value});
     let operator = put_settings(&registry.api, SETTINGS, &BOARD_KEY, &body).await;
     assert_eq!(operator.status(), StatusCode::OK);
+    assert!(run_is_woken(&registry).await);
+    let recorded = [
+        (json!({"totalSlots": 8}), "applied".to_owned()),
+        (stop.clone(), "pending".to_owned()),
+    ];
+    assert_eq!(audit(&registry).await, recorded);
 
-    // After a restart the Stop is owed, delivered and settled again.
     let registry = registry.reopen();
     registry.enroll(PLANNER).await;
     let stored = read(&registry, SETTINGS).await["revision"].clone();
-    let repeat = change(&registry, PLANNER, &stored, stop.clone()).await;
+    let repeat = change(&registry, PLANNER, &stored, stop).await;
     assert_eq!(repeat.status(), StatusCode::OK);
-    assert!(!registry.service.state.lock().await.stop_owed);
-    assert_eq!(
-        audit(&registry).await,
-        [(slots, "applied".to_owned()), (stop, "pending".to_owned())]
-    );
+    assert!(run_is_woken(&registry).await);
+    assert_eq!(audit(&registry).await, recorded);
 }
 
 #[tokio::test]
