@@ -4,41 +4,111 @@ include = ["release.toml"]
 [catalog]
 alias = "nucleus"
 
-[tasks]
-"qa:docs:links" = "effigy docs check links"
-"qa:docs:agent-defaults" = "effigy docs check forbidden AGENTS.md README.md docs/README.md --forbid '--repo .'"
-"qa:docs" = [
-  { task = "qa:docs:links" },
-  { task = "qa:docs:agent-defaults" },
-]
+[tasks."qa:docs:links"]
+run = "effigy docs check links"
+visibility = "internal"
+
+[tasks."qa:docs:agent-defaults"]
+run = "effigy docs check forbidden AGENTS.md README.md docs/README.md --forbid '--repo .'"
+visibility = "internal"
+
+[tasks."qa:docs"]
+run = [{ task = "qa:docs:links" }, { task = "qa:docs:agent-defaults" }]
+visibility = "public"
+description = "Checks documentation links and repository instructions"
+group = "docs"
+
 # The lean Northstar spine: orientation, knowledge index, plan and release.
-"qa:northstar:spine" = "effigy docs check paths README.md AGENTS.md docs/README.md docs/knowledge/README.md docs/knowledge/vision.md docs/knowledge/questions.md docs/knowledge/contracts/release.md"
-"qa:northstar:agent-contract" = "effigy docs check contains AGENTS.md --require 'effigy tasks' --require 'effigy test --plan' --require 'docs/README.md' --require 'docs/knowledge/README.md'"
-"qa:northstar:readme" = "effigy docs check contains README.md --require 'docs/README.md'"
-"qa:northstar:docs-front-door" = "effigy docs check contains docs/README.md --require 'knowledge/'"
-"qa:northstar" = [
+[tasks."qa:northstar:spine"]
+run = "effigy docs check paths README.md AGENTS.md docs/README.md docs/knowledge/README.md docs/knowledge/vision.md docs/knowledge/questions.md docs/knowledge/contracts/release.md"
+visibility = "internal"
+
+[tasks."qa:northstar:agent-contract"]
+run = "effigy docs check contains AGENTS.md --require 'effigy tasks' --require 'effigy test --plan' --require 'docs/README.md' --require 'docs/knowledge/README.md'"
+visibility = "internal"
+
+[tasks."qa:northstar:readme"]
+run = "effigy docs check contains README.md --require 'docs/README.md'"
+visibility = "internal"
+
+[tasks."qa:northstar:docs-front-door"]
+run = "effigy docs check contains docs/README.md --require 'knowledge/'"
+visibility = "internal"
+
+[tasks."qa:northstar"]
+run = [
   { task = "qa:northstar:spine" },
   { task = "qa:northstar:agent-contract" },
   { task = "qa:northstar:readme" },
   { task = "qa:northstar:docs-front-door" },
 ]
+visibility = "internal"
+
 # Cheap orientation for `effigy doctor`. Full board is `effigy qa`.
 # Never alias health to qa (or any aggregate that expands into the full suite).
-health = [{ task = "qa:docs:agent-defaults" }]
-setup = "npm ci"
-"proof:t3code:heartbeat" = "node scripts/acceptance/t3code-heartbeat.mjs {args}"
-"proof:t3code:read-sizes" = "node scripts/acceptance/t3code-read-sizes.mjs {args}"
-check = [{ task = "check:types" }, { task = "check:publication" }]
+[tasks.health]
+run = [{ task = "qa:docs:agent-defaults" }]
+description = "Runs the lightweight Effigy doctor check"
+group = "qa"
+
+[tasks.setup]
+run = "npm ci"
+description = "Installs the locked Node dependencies"
+group = "board"
+
+[tasks."proof:t3code:read-sizes"]
+run = "node scripts/acceptance/t3code-read-sizes.mjs {args}"
+description = "Measures T3 Code configuration and archive sizes"
+group = "board"
+
+[tasks.check]
+run = [{ task = "check:types" }, { task = "check:publication" }]
+description = "Runs TypeScript and publication checks"
+group = "board"
+
 # Test files a change can affect, from the import graph; `--run` runs them. See scripts/test-affected.mjs.
-"test:affected" = "node scripts/test-affected.mjs {args}"
-"test:baseline" = "node scripts/test-baseline.mjs {args}"
-"check:types" = "npm run typecheck"
-"check:publication" = "npm run publication:check"
-"engine:fmt" = "cargo fmt --manifest-path engine/Cargo.toml --all -- --check"
-"engine:board-build" = "node scripts/build-web.mjs {args}"
-"engine:deny" = "oxide exec --manifest-path engine/Cargo.toml -- node scripts/check-engine-dependencies.mjs {args}"
-"engine:machete" = "cargo machete engine {args}"
-"engine:lines" = '''set -eu
+[tasks."test:affected"]
+run = "node scripts/test-affected.mjs {args}"
+description = "Selects or runs tests affected by the current changes"
+group = "qa"
+
+[tasks."test:baseline"]
+run = "node scripts/test-baseline.mjs {args}"
+description = "Compares a test file with its origin/main baseline"
+group = "qa"
+
+[tasks."check:types"]
+run = "npm run typecheck"
+visibility = "internal"
+
+[tasks."check:publication"]
+run = "npm run publication:check"
+visibility = "internal"
+
+[tasks."engine:fmt"]
+run = "cargo fmt --manifest-path engine/Cargo.toml --all -- --check"
+visibility = "public"
+description = "Checks Rust formatting across the engine workspace"
+group = "engine"
+
+[tasks."engine:board-build"]
+run = "node scripts/build-web.mjs {args}"
+description = "Builds the browser board assets"
+group = "board"
+
+[tasks."engine:deny"]
+run = "oxide exec --manifest-path engine/Cargo.toml -- node scripts/check-engine-dependencies.mjs {args}"
+visibility = "public"
+description = "Checks the engine dependency policy"
+group = "engine"
+
+[tasks."engine:machete"]
+run = "cargo machete engine {args}"
+description = "Finds unused Rust dependencies in the engine"
+group = "engine"
+
+[tasks."engine:lines"]
+run = '''set -eu
 scratch="${NUCLEUS_SCRATCH_ROOT:?set NUCLEUS_SCRATCH_ROOT to the run scratch directory}"
 python=""
 for candidate in python3.13 python3.12 python3.11 python3.10 python3; do
@@ -52,20 +122,51 @@ venv="$(mktemp -d "$scratch/engine-lines.XXXXXX")"
 "$python" -m venv "$venv"
 "$venv/bin/python" -m pip install --disable-pip-version-check tree-sitter==0.25.2 tree-sitter-rust==0.24.2
 "$venv/bin/python" scripts/count-engine-rust.py --ceiling 55000 {args}'''
-"engine:check" = "oxide check --manifest-path engine/Cargo.toml --locked {args}"
-"engine:clippy" = "oxide clippy --manifest-path engine/Cargo.toml --all-targets --all-features --locked {args} -- -D warnings"
-"engine:nextest" = "oxide exec --manifest-path engine/Cargo.toml -- cargo nextest run --manifest-path engine/Cargo.toml --locked {args}"
-"engine:stage" = "node scripts/stage-engine-release.mjs {args}"
-"engine:package" = "node scripts/package-engine-release.mjs {args}"
-"engine:install" = "node scripts/install-engine-release.mjs {args}"
+description = "Counts Rust engine lines against the source ceiling"
+group = "engine"
+
+[tasks."engine:check"]
+run = "oxide check --manifest-path engine/Cargo.toml --locked {args}"
+visibility = "public"
+description = "Checks the Rust engine workspace"
+group = "engine"
+
+[tasks."engine:clippy"]
+run = "oxide clippy --manifest-path engine/Cargo.toml --all-targets --all-features --locked {args} -- -D warnings"
+visibility = "public"
+description = "Lints the Rust engine workspace"
+group = "engine"
+
+[tasks."engine:nextest"]
+run = "oxide exec --manifest-path engine/Cargo.toml -- cargo nextest run --manifest-path engine/Cargo.toml --locked {args}"
+visibility = "public"
+description = "Runs Rust engine tests"
+group = "engine"
+
+[tasks."engine:stage"]
+run = "node scripts/stage-engine-release.mjs {args}"
+description = "Stages a local engine release"
+group = "release"
+
+[tasks."engine:package"]
+run = "node scripts/package-engine-release.mjs {args}"
+description = "Packages the engine release archive"
+group = "release"
+
+[tasks."engine:install"]
+run = "node scripts/install-engine-release.mjs {args}"
+description = "Installs a staged engine release"
+group = "release"
+
 # Proves a move PR changed no moved code; see scripts/check-moves.ts.
-"check:moves" = "node --import tsx scripts/check-moves.ts {args}"
-fmt = "node scripts/format-changed-typescript.mjs"
-"fmt:check" = "node scripts/format-changed-typescript.mjs --check"
-# Archived TypeScript timing oracles can still be run by explicit file.
-"test:timing" = "npm run test:timing -- {args}"
+[tasks."check:moves"]
+run = "node --import tsx scripts/check-moves.ts {args}"
+description = "Verifies files moved without changing their contents"
+group = "qa"
+
 # Fast checks first: a type or docs failure surfaces in seconds, not after the unit stage.
-qa = [
+[tasks.qa]
+run = [
   { task = "engine:fmt" },
   { task = "release:test" },
   { task = "engine:deny" },
@@ -77,6 +178,8 @@ qa = [
   { task = "engine:nextest" },
   { task = "test" },
 ]
+description = "Runs the full repository milestone QA board"
+group = "qa"
 # `--` preserves Effigy's passthrough; the runner places options before files.
 [test.suites.unit]
 run = "npm test --"

@@ -1,0 +1,1 @@
+Effigy's task catalog now groups public selectors and describes their purpose, while task helpers and release plumbing stay out of the public inventory. Removed the unused `fmt`, `fmt:check`, `test:timing` and `proof:t3code:heartbeat` selectors: repository searches found no callers for those aliases; their underlying scripts remain available through their direct commands.
