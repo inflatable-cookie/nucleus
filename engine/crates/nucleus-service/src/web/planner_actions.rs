@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::{Api, ApiError, ControllerScope, body};
 use crate::{
     ServiceError,
-    planner_action::{DispatchChanged, DispatchRequest, InboxAnswerRequest},
+    planner_action::{DispatchChanged, InboxAnswerRequest, PauseChange, SettingsChange},
 };
 
 pub(super) fn routes() -> Router<Api> {
@@ -20,6 +20,8 @@ pub(super) fn routes() -> Router<Api> {
         .route("/v1/planner/actions", get(actions))
         .route("/v1/planner/settings/dispatch", post(set_dispatch))
         .route("/v1/planner/decisions/{id}/answer", post(answer_inbox))
+        .route("/v1/planner/settings/profiles", post(set_profiles))
+        .route("/v1/planner/settings/profiles/pauses", post(change_pause))
         .route(
             "/v1/planner/board/revoke",
             get(board_revision).post(revoke_board),
@@ -81,7 +83,7 @@ async fn revoke_board(
 async fn set_dispatch(
     State(api): State<Api>,
     Extension(scope): Extension<ControllerScope>,
-    input: Result<Json<DispatchRequest>, JsonRejection>,
+    input: Result<Json<SettingsChange>, JsonRejection>,
 ) -> Result<Json<DispatchChanged>, ApiError> {
     let request = body(input)?;
     // Finish the change and its record even if the HTTP client disconnects.
@@ -90,4 +92,30 @@ async fn set_dispatch(
             .await
             .map_err(|_| ServiceError::Input)??;
     Ok(Json(changed))
+}
+
+async fn set_profiles(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    input: Result<Json<SettingsChange>, JsonRejection>,
+) -> Result<Json<Value>, ApiError> {
+    let request = body(input)?;
+    Ok(Json(
+        tokio::spawn(async move { api.service.set_profiles_for_planner(&scope, request).await })
+            .await
+            .map_err(|_| ServiceError::Input)??,
+    ))
+}
+
+async fn change_pause(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    input: Result<Json<PauseChange>, JsonRejection>,
+) -> Result<Json<Value>, ApiError> {
+    let request = body(input)?;
+    Ok(Json(
+        tokio::spawn(async move { api.service.change_pause_for_planner(&scope, request).await })
+            .await
+            .map_err(|_| ServiceError::Input)??,
+    ))
 }

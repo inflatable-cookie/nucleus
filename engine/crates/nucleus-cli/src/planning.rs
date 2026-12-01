@@ -78,6 +78,46 @@ pub(super) enum Action {
         #[arg(long)]
         reason: String,
     },
+    /// Read Profiles settings and the revision that profiles.set needs.
+    #[command(name = "profiles.get")]
+    ProfilesGet,
+    /// Change Profiles settings. Use only on the operator's instruction.
+    ///
+    /// Read a JSON object from stdin with profiles, pausedGroups or both.
+    /// Each supplied list replaces the whole list at that revision.
+    #[command(name = "profiles.set", verbatim_doc_comment)]
+    ProfilesSet {
+        /// The revision from profiles.get.
+        revision: String,
+        /// Why the settings are being changed.
+        #[arg(long)]
+        reason: String,
+    },
+    /// Read active provider deadlines in Unix milliseconds and their fallback groups.
+    #[command(name = "profiles.pauses")]
+    ProfilesPauses,
+    /// Record a subscription's reset time. Use only on the operator's instruction.
+    #[command(name = "profiles.pause")]
+    ProfilesPause {
+        /// The configured subscription group.
+        group: String,
+        /// The future reset time in Unix milliseconds.
+        until_ms: u64,
+        /// Why the provider pause is being recorded.
+        #[arg(long)]
+        reason: String,
+    },
+    /// Clear an estimated pause after a top-up. Use only on the operator's instruction.
+    #[command(name = "profiles.clear-pause")]
+    ProfilesClearPause {
+        /// The subscription group listed in fallbackGroups by profiles.pauses.
+        group: String,
+        /// The exact deadline from limitedGroups, in Unix milliseconds.
+        expected_until_ms: u64,
+        /// Why the estimated pause can be cleared.
+        #[arg(long)]
+        reason: String,
+    },
     /// List recent planner actions with their reasons and outcomes.
     #[command(name = "planner.actions")]
     PlannerActions,
@@ -365,7 +405,31 @@ impl Action {
             A::LaneGet { .. } => return Err("use an authenticated report ticket".into()),
             A::DispatchGet => return Ok((Method::GET, "/v1/settings/dispatch".into(), None)),
             A::DispatchSet { revision, reason } => {
-                return dispatch_request(&revision, &reason, io::stdin().lock());
+                return settings_request("dispatch", &revision, &reason, io::stdin().lock());
+            }
+            A::ProfilesGet => return Ok((Method::GET, "/v1/settings/profiles".into(), None)),
+            A::ProfilesSet { revision, reason } => {
+                return settings_request("profiles", &revision, &reason, io::stdin().lock());
+            }
+            A::ProfilesPauses => {
+                return Ok((Method::GET, "/v1/settings/profiles/pauses".into(), None));
+            }
+            A::ProfilesPause {
+                group,
+                until_ms,
+                reason,
+            } => return Ok(pause_request("record", &group, until_ms, &reason)),
+            A::ProfilesClearPause {
+                group,
+                expected_until_ms,
+                reason,
+            } => {
+                return Ok(pause_request(
+                    "clear_fallback",
+                    &group,
+                    expected_until_ms,
+                    &reason,
+                ));
             }
             A::BoardRevokePreview => {
                 return Ok((Method::GET, "/v1/planner/board/revoke".into(), None));
@@ -605,19 +669,33 @@ fn stdin_text_from(source: impl io::Read) -> Result<String> {
     Ok(String::from_utf8(read_with_limit(source, limit)?)?)
 }
 
-/// A planner's Dispatch change, with the fields to replace read from `source`.
-fn dispatch_request(
+/// A planner's settings change, with the fields to replace read from `source`.
+fn settings_request(
+    domain: &str,
     revision: &str,
     reason: &str,
     source: impl io::Read,
 ) -> Result<(Method, String, Option<Value>)> {
     let change: Map<String, Value> = serde_json::from_str(&stdin_text_from(source)?)
-        .map_err(|_| "dispatch.set reads a JSON object of Dispatch fields from stdin")?;
+        .map_err(|_| format!("{domain}.set reads a JSON object of settings fields from stdin"))?;
     Ok((
         Method::POST,
-        "/v1/planner/settings/dispatch".into(),
+        format!("/v1/planner/settings/{domain}"),
         Some(json!({"revision": revision, "reason": reason, "change": change})),
     ))
+}
+
+fn pause_request(
+    action: &str,
+    group: &str,
+    until_ms: u64,
+    reason: &str,
+) -> (Method, String, Option<Value>) {
+    (
+        Method::POST,
+        "/v1/planner/settings/profiles/pauses".into(),
+        Some(json!({"action": action, "group": group, "untilMs": until_ms, "reason": reason})),
+    )
 }
 
 /// The tell request that answers a delivered message's reply handle.
@@ -665,6 +743,8 @@ fn decision_option(value: &str) -> std::result::Result<DecisionOption, String> {
 #[cfg(test)]
 mod tests {
     use clap::Parser;
+    use reqwest::Method;
+    use serde_json::json;
 
     use super::Action as Planning;
     use crate::{Action, Cli};
@@ -833,9 +913,8 @@ mod tests {
         let Planning::DispatchSet { revision, reason } = parsed else {
             panic!("expected dispatch.set");
         };
-        let send = |input: &str| {
-            super::dispatch_request(&revision, &reason, std::io::Cursor::new(input.to_owned()))
-        };
+        let send =
+            |input: &str| super::settings_request("dispatch", &revision, &reason, input.as_bytes());
         let (method, path, body) = send(r#"{"mode":"stopped","usageUntilMs":null}"#).unwrap();
         assert_eq!(method, reqwest::Method::POST);
         assert_eq!(path, "/v1/planner/settings/dispatch");
@@ -878,6 +957,70 @@ mod tests {
         }
         assert!(parse(&["board.revoke", "rev-1"]).is_err());
         assert!(parse(&["board.revoke", "--reason", "Operator asked"]).is_err());
+    }
+
+    #[test]
+    fn profile_cli_reads_and_writes_the_controller_routes() {
+        let action = |args: &[&str]| {
+            let parsed =
+                Cli::try_parse_from(std::iter::once("nucleus").chain(args.iter().copied()))
+                    .expect("profile command");
+            let Action::Planning(action) = parsed.action else {
+                panic!("expected a planning command");
+            };
+            action
+        };
+        for (command, path) in [
+            ("profiles.get", "/v1/settings/profiles"),
+            ("profiles.pauses", "/v1/settings/profiles/pauses"),
+        ] {
+            assert_eq!(
+                action(&[command]).request().unwrap(),
+                (Method::GET, path.into(), None)
+            );
+        }
+        let Planning::ProfilesSet { revision, reason } =
+            action(&["profiles.set", "revision-1", "--reason", "Asked in chat"])
+        else {
+            panic!("expected profiles.set");
+        };
+        let input = br#"{"pausedGroups":["team / monthly"]}"#;
+        assert_eq!(
+            super::settings_request("profiles", &revision, &reason, input.as_slice()).unwrap(),
+            (
+                Method::POST,
+                "/v1/planner/settings/profiles".into(),
+                Some(
+                    json!({"revision":"revision-1","reason":"Asked in chat","change":{"pausedGroups":["team / monthly"]}})
+                )
+            )
+        );
+        for (command, kind) in [
+            ("profiles.pause", "record"),
+            ("profiles.clear-pause", "clear_fallback"),
+        ] {
+            let request = action(&[
+                command,
+                "team / monthly",
+                "60000",
+                "--reason",
+                "Asked in chat",
+            ])
+            .request()
+            .unwrap();
+            assert_eq!(
+                request,
+                (
+                    Method::POST,
+                    "/v1/planner/settings/profiles/pauses".into(),
+                    Some(
+                        json!({"action":kind,"group":"team / monthly","untilMs":60000,"reason":"Asked in chat"})
+                    )
+                )
+            );
+            assert!(Cli::try_parse_from(["nucleus", command, "team / monthly", "60000"]).is_err());
+        }
+        assert!(Cli::try_parse_from(["nucleus", "profiles.set", "revision-1"]).is_err());
     }
 
     #[test]

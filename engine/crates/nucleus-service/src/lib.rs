@@ -206,6 +206,8 @@ pub enum ServiceError {
     PlannerActionAuthority,
     #[error("a planner action needs a reason of 1 to 4000 characters")]
     PlannerActionReason,
+    #[error("The estimated pause changed. Refresh Profiles.")]
+    FallbackPauseChanged,
     #[error(
         "The change was saved, but its audit outcome could not be recorded. Run planner.actions before retrying."
     )]

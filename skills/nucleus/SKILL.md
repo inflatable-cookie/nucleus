@@ -57,6 +57,16 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   thread in an active project. Keep credentials and pairing material out of
   the reason. After a conflict, failure or lost reply, check
   `nucleus planner.actions` before reading a fresh revision or retrying.
+- On the operator's instruction, read Profiles with `nucleus profiles.get`
+  and use `nucleus profiles.set REVISION --reason TEXT`. Pipe a JSON object
+  with `profiles`, `pausedGroups` or both. Each supplied list replaces the
+  whole list. Use `nucleus profiles.pause GROUP UNTIL_MS --reason TEXT` for a
+  known provider reset and `nucleus profiles.pauses` to read current deadlines.
+  After a top-up, use `nucleus profiles.clear-pause GROUP EXPECTED_UNTIL_MS
+  --reason TEXT` only for a group listed in `fallbackGroups`, with its exact
+  deadline from `limitedGroups`. Times are Unix milliseconds. After a conflict
+  or lost reply, check the current settings or deadlines and
+  `nucleus planner.actions` before retrying. Keep sensitive data out of reasons.
 - Send an approved brief on stdin to `nucleus task.add [PROJECT]`. For a sweep
   from a scratch thread, run `nucleus task.add PROJECT` with each project's brief.
   Direct admission through `task.add` or `admit` requires `queue.complexity` in the

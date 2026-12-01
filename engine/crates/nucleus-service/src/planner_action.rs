@@ -3,8 +3,8 @@
 //! effect and its outcome after it.
 
 use nucleus_store::{
-    ActionOutcome, DispatchSettings, PlannerAction, PlannerActionIntent, SettingsSnapshot,
-    StorageError, StoreError,
+    ActionOutcome, DispatchSettings, PlannerAction, PlannerActionIntent, Profiles,
+    SettingsSnapshot, SettingsValue, StorageError, StoreError,
     planning::{Decision, DecisionAnswerInput, DecisionAnswerOrigin},
 };
 use serde::{Deserialize, Serialize};
@@ -50,10 +50,10 @@ impl Delegation<'_> {
     }
 }
 
-/// The Dispatch fields to replace at a revision the planner has read.
+/// Settings fields to replace at a revision the planner has read.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct DispatchRequest {
+pub(crate) struct SettingsChange {
     revision: String,
     reason: String,
     change: Map<String, Value>,
@@ -65,6 +65,22 @@ pub(crate) struct InboxAnswerRequest {
     project: String,
     reason: String,
     answer: DecisionAnswerInput,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PauseChange {
+    action: PauseAction,
+    group: String,
+    until_ms: u64,
+    reason: String,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PauseAction {
+    Record,
+    ClearFallback,
 }
 
 #[derive(Serialize)]
@@ -111,16 +127,16 @@ impl Service {
     pub(crate) async fn set_dispatch_for_planner(
         &self,
         scope: &ControllerScope,
-        request: DispatchRequest,
+        request: SettingsChange,
     ) -> Result<DispatchChanged, ServiceError> {
-        let DispatchRequest {
+        let SettingsChange {
             revision,
             reason,
             change,
         } = request;
         let mut delegation = self.delegation(scope, &reason).await?;
         let current = self.settings.read::<DispatchSettings>()?;
-        if replaced(&current.value, &change)? == current.value {
+        if replaced("Dispatch", &current.value, &change)? == current.value {
             delegation
                 .state
                 .deliver_stop()
@@ -134,7 +150,7 @@ impl Service {
             delegation.begin("dispatch.set", "dispatch", &Value::Object(change.clone()))?;
         let published = self
             .publish_dispatch(&mut delegation.state, revision, move |current| {
-                *current = replaced(current, &change)?;
+                *current = replaced("Dispatch", current, &change)?;
                 Ok(())
             })
             .await;
@@ -215,6 +231,100 @@ impl Service {
         Ok(answered)
     }
 
+    pub(crate) async fn set_profiles_for_planner(
+        &self,
+        scope: &ControllerScope,
+        request: SettingsChange,
+    ) -> Result<Value, ServiceError> {
+        let SettingsChange {
+            revision,
+            reason,
+            change,
+        } = request;
+        let mut delegation = self.delegation(scope, &reason).await?;
+        let current = self.settings.read::<Profiles>()?;
+        // Profile notes and native feature values can contain private data.
+        let value =
+            replaced("Profiles", &current.value, &change).map_err(|_| ServiceError::Input)?;
+        if revision == current.revision && value == current.value {
+            return Ok(json!({"revision": current.revision, "changed": false}));
+        }
+        let record = delegation.begin(
+            "profiles.set",
+            "profiles",
+            &json!({"fields": change.keys().collect::<Vec<_>>()}),
+        )?;
+        let published = self
+            .publish_profiles(&mut delegation.state, revision, value)
+            .await;
+        let outcome = match &published {
+            Ok(_) => ActionOutcome::Applied,
+            Err(error) if error.may_have_published() => ActionOutcome::Uncertain,
+            Err(_) => ActionOutcome::Refused,
+        };
+        let recorded = delegation.finish(record, outcome);
+        if matches!(outcome, ActionOutcome::Applied | ActionOutcome::Uncertain) {
+            self.settings_changes.send_replace(());
+        }
+        let (saved, changed) = published?;
+        recorded?;
+        Ok(json!({"revision": saved.revision, "changed": changed}))
+    }
+
+    pub(crate) async fn change_pause_for_planner(
+        &self,
+        scope: &ControllerScope,
+        request: PauseChange,
+    ) -> Result<Value, ServiceError> {
+        let PauseChange {
+            action,
+            group,
+            until_ms,
+            reason,
+        } = request;
+        let mut delegation = self.delegation(scope, &reason).await?;
+        if group.is_empty() || i64::try_from(until_ms).is_err() {
+            return Err(ServiceError::Input);
+        }
+        let now = now_ms();
+        let command = match action {
+            PauseAction::Record => {
+                if !delegation.state.can_record_pause(&group, until_ms, now) {
+                    return Err(ServiceError::Input);
+                }
+                // The pause store keeps authoritative evidence at a later deadline.
+                if let Some(pause) = delegation.state.store.subscription_pause(&group, now)?
+                    && !pause.fallback
+                    && pause.until_ms >= until_ms
+                {
+                    return Ok(
+                        json!({"group": group, "untilMs": pause.until_ms, "changed": false}),
+                    );
+                }
+                "profiles.pause"
+            }
+            PauseAction::ClearFallback => "profiles.clear-pause",
+        };
+        let record = delegation.begin(command, &group, &json!({"untilMs": until_ms}))?;
+        let published = match action {
+            PauseAction::Record => self
+                .publish_subscription_pause(&mut delegation.state, &group, until_ms, now)
+                .map(|deadline| json!({"group": group, "untilMs": deadline, "changed": true})),
+            PauseAction::ClearFallback => self
+                .publish_fallback_clear(&mut delegation.state, &group, until_ms)
+                .map(|()| json!({"group": group, "changed": true})),
+        };
+        let outcome = match &published {
+            Ok(_) => ActionOutcome::Applied,
+            Err(ServiceError::FallbackPauseChanged) => ActionOutcome::Refused,
+            Err(_) => ActionOutcome::Uncertain,
+        };
+        let recorded = delegation.finish(record, outcome);
+        let changed = published?;
+        recorded?;
+        Ok(changed)
+    }
+
     pub(crate) async fn recent_planner_actions(&self) -> Result<Vec<PlannerAction>, ServiceError> {
         Ok(self
             .state
@@ -226,17 +336,18 @@ impl Service {
 }
 
 /// The settings with each requested field replaced whole.
-fn replaced(
-    current: &DispatchSettings,
+fn replaced<S: SettingsValue>(
+    domain: &str,
+    current: &S,
     change: &Map<String, Value>,
-) -> Result<DispatchSettings, StorageError> {
+) -> Result<S, StorageError> {
     let mut fields =
         serde_json::to_value(current).map_err(|_| StorageError::SettingsUnavailable)?;
     for (name, value) in change {
         fields
             .get_mut(name)
             .ok_or_else(|| {
-                StorageError::InvalidSettings(format!("{name:?} is not a Dispatch setting"))
+                StorageError::InvalidSettings(format!("{name:?} is not a {domain} setting"))
             })?
             .clone_from(value);
     }

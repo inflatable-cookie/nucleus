@@ -272,6 +272,7 @@ fn routes(
             "/v1/settings/profiles/pauses/{group}",
             put(settings::pause_group),
         )
+        .route("/v1/settings/profiles/pauses", get(board::profile_usage))
         .route("/v1/events", get(events))
         .merge(planning::routes())
         .merge(planner_actions::routes())
@@ -1818,6 +1819,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
             StatusCode::TOO_MANY_REQUESTS
         }
         ServiceError::Settings(nucleus_store::StorageError::SettingsConflict)
+        | ServiceError::FallbackPauseChanged
         | ServiceError::Core(_)
         | ServiceError::QuestionUnassigned
         | ServiceError::RecheckUnavailable
