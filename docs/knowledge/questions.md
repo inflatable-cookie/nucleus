@@ -4,9 +4,18 @@ The current engine rules live in [Spec 070](specs/070-small-engine.md) and the
 [service boundary](contracts/service-boundary.md). Dated TypeScript rulings
 below are retained for their historical context.
 
+## May a planner with no project take operator actions?
+
+Owner: operator. [Planner actions](contracts/service-boundary.md#planner-actions)
+currently need a thread attached to an active project. A verified thread with no
+project, such as one in a scratch folder, is a valid controller under
+[Spec 070 ruling 65](specs/070-small-engine.md#rulings) and keeps its other
+rights.
+
 ## Who may write host-wide settings?
 
-The Rust Settings API checks operator authority. See the
+The Rust Settings API checks operator authority, and planners change Dispatch
+through a [planner action](contracts/service-boundary.md#planner-actions). See the
 [current Settings and capacity boundary](contracts/service-boundary.md#settings-only-capacity-writes-tom-2026-10-25).
 
 The TypeScript ruling limited `queue.capacity` writes to the operator

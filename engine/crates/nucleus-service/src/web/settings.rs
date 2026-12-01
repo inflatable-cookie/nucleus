@@ -842,56 +842,83 @@ async fn save_dispatch(
     value: DispatchSettings,
 ) -> Result<Value, ApiError> {
     let mut state = service.state.lock().await;
-    let prior = state
-        .settings
-        .dispatch
-        .as_ref()
-        .map(|dispatch| dispatch.mode);
-    let result = edit(&service.settings, revision, move |current| {
-        *current = value;
-        Ok(())
-    })
-    .await;
-    match result {
-        Ok((saved, changed)) => {
-            if changed {
-                let stopping = saved.value.mode == DispatchMode::Stopped
-                    && prior != Some(DispatchMode::Stopped);
-                state.settings.dispatch = Some(saved.value.clone());
-                if prior != Some(saved.value.mode) {
-                    state
-                        .schedule
-                        .dispatch_changed(saved.value.mode == DispatchMode::Running);
+    let published = service
+        .publish_dispatch(&mut state, revision, move |current| {
+            *current = value;
+            Ok(())
+        })
+        .await?;
+    published.effects?;
+    Ok(json!(published.saved))
+}
+
+/// A saved Dispatch edit, and whether its effects reached the scheduler.
+pub(crate) struct DispatchPublication {
+    pub(crate) saved: SettingsSnapshot<DispatchSettings>,
+    pub(crate) changed: bool,
+    pub(crate) effects: Result<(), ServiceError>,
+}
+
+impl Service {
+    /// Publish a Dispatch edit at a revision and apply it, including Stop.
+    /// The caller holds the state lock.
+    pub(crate) async fn publish_dispatch(
+        &self,
+        state: &mut crate::State,
+        revision: String,
+        patch: impl FnOnce(&mut DispatchSettings) -> Result<(), StorageError> + Send + 'static,
+    ) -> Result<DispatchPublication, StorageError> {
+        let prior = state
+            .settings
+            .dispatch
+            .as_ref()
+            .map(|dispatch| dispatch.mode);
+        match edit(&self.settings, revision, patch).await {
+            Ok((saved, changed)) => {
+                let mut effects = Ok(());
+                if changed {
+                    let stopping = saved.value.mode == DispatchMode::Stopped
+                        && prior != Some(DispatchMode::Stopped);
+                    state.settings.dispatch = Some(saved.value.clone());
+                    if prior != Some(saved.value.mode) {
+                        state
+                            .schedule
+                            .dispatch_changed(saved.value.mode == DispatchMode::Running);
+                    }
+                    state.refresh_allowance_clock();
+                    self.title_wake.notify_one();
+                    if stopping {
+                        effects = wake_runs(state);
+                    }
+                    self.wake_settings_capacity(state);
                 }
-                state.refresh_allowance_clock();
-                service.title_wake.notify_one();
-                if stopping {
-                    wake_runs(&mut state)?;
-                }
-                service.wake_settings_capacity(&mut state);
+                Ok(DispatchPublication {
+                    saved,
+                    changed,
+                    effects,
+                })
             }
-            Ok(json!(saved))
-        }
-        Err(error) => {
-            if error.may_have_published() {
-                // Fall back to a read of the atomically replaced file before admitting more work.
-                let saved = read::<DispatchSettings>(&service.settings).await;
-                state.settings.dispatch = saved.ok().map(|snapshot| snapshot.value);
-                let mode = state
-                    .settings
-                    .dispatch
-                    .as_ref()
-                    .map(|dispatch| dispatch.mode);
-                if prior != mode {
-                    state
-                        .schedule
-                        .dispatch_changed(mode == Some(DispatchMode::Running));
+            Err(error) => {
+                if error.may_have_published() {
+                    // Fall back to a read of the atomically replaced file before admitting more work.
+                    let saved = read::<DispatchSettings>(&self.settings).await;
+                    state.settings.dispatch = saved.ok().map(|snapshot| snapshot.value);
+                    let mode = state
+                        .settings
+                        .dispatch
+                        .as_ref()
+                        .map(|dispatch| dispatch.mode);
+                    if prior != mode {
+                        state
+                            .schedule
+                            .dispatch_changed(mode == Some(DispatchMode::Running));
+                    }
+                    state.refresh_allowance_clock();
+                    self.title_wake.notify_one();
+                    self.wake_settings_capacity(state);
                 }
-                state.refresh_allowance_clock();
-                service.title_wake.notify_one();
-                service.wake_settings_capacity(&mut state);
+                Err(error)
             }
-            Err(error.into())
         }
     }
 }

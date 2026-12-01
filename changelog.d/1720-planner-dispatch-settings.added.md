@@ -1,0 +1,1 @@
+Planners can change Dispatch settings when you ask them to: dispatch mode, usage level, slot limits, thread retention and the planner model, with `nucleus dispatch.get` and `nucleus dispatch.set`. Each change needs a reason, and `nucleus planner.actions` shows who asked for what, why, when and how it ended.

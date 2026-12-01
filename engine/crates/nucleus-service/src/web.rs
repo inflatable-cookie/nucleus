@@ -49,6 +49,7 @@ use crate::{
 mod board;
 mod github_accounts;
 mod inbox;
+mod planner_actions;
 mod planning;
 mod settings;
 mod task_list;
@@ -273,6 +274,7 @@ fn routes(
         )
         .route("/v1/events", get(events))
         .merge(planning::routes())
+        .merge(planner_actions::routes())
         .route_layer(middleware::from_fn_with_state(api.clone(), authorize));
     let tasks = Router::new()
         .route("/v1/tasks/{id}", get(detail))
@@ -1774,6 +1776,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
         | ServiceError::TellAmbiguousProject(_)
         | ServiceError::TellArchivedProject(_)
         | ServiceError::ProjectArchiveReason
+        | ServiceError::PlannerActionReason
         | ServiceError::ReportInput(_)
         | ServiceError::ComplexityRequired
         | ServiceError::BriefTooLarge { .. }
@@ -1800,6 +1803,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
         | ServiceError::PlannerEnrollmentRefused(_)
         | ServiceError::PlannerAuthorityRefused
         | ServiceError::ProjectArchivePlanner
+        | ServiceError::PlannerActionAuthority
         | ServiceError::DoneAuthority
         | ServiceError::AnswerInInbox
         | ServiceError::DecisionOperator => StatusCode::FORBIDDEN,

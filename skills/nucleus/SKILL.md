@@ -36,6 +36,18 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   changes and new work are refused until it's restored. A thread in the archived project loses
   planner access, so another project's planner or the operator restores it.
   Removal and other project settings stay with the operator.
+- Only when the user has asked for it, change Dispatch settings from a planner
+  thread in an active project. Read the revision and values with
+  `nucleus dispatch.get`, then pipe a JSON object naming only the fields to
+  change to `nucleus dispatch.set REVISION --reason TEXT`, such as
+  `{"totalSlots":24,"heavySlots":4}`. Fields are `mode` (`running`, `held`,
+  `paused` or `stopped`, which ends running turns), `usage` (`low`, `normal`,
+  `high`, `extra_high` or `maximum`), `usageUntilMs` (a time or `null`),
+  `heavySlots`, `totalSlots`, `projectDefaultSlots`, `projectSlotOverrides` (by
+  project key; send the whole map), `threadRetentionDays`,
+  `threadRetentionIntervalHours` and `plannerModel`. After a conflict, read
+  again and check the change still applies. After any other failure or a lost
+  answer, check `dispatch.get` and `nucleus planner.actions` before retrying.
 - Send an approved brief on stdin to `nucleus task.add [PROJECT]`. For a sweep
   from a scratch thread, run `nucleus task.add PROJECT` with each project's brief.
   Direct admission through `task.add` or `admit` requires `queue.complexity` in the

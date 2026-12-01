@@ -4,7 +4,7 @@ use clap::Subcommand;
 use nucleus_core::{AuthorDeclaration, Head, profiles::Complexity};
 use nucleus_store::planning::{DecisionInput, DecisionOption, MAX_TEXT_BYTES, PlanLane, valid_key};
 use reqwest::{Method, Url};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::{Result, read_with_limit, stdin_brief};
 
@@ -48,6 +48,27 @@ pub(super) enum Action {
         #[arg(long)]
         reason: String,
     },
+    /// Read the Dispatch settings and the revision that dispatch.set needs.
+    #[command(name = "dispatch.get")]
+    DispatchGet,
+    /// Change Dispatch settings. Use only on the operator's instruction.
+    ///
+    /// Reads a JSON object from stdin naming the fields to replace: mode, usage,
+    /// usageUntilMs, heavySlots, totalSlots, projectDefaultSlots,
+    /// projectSlotOverrides, threadRetentionDays, threadRetentionIntervalHours
+    /// and plannerModel. Each named field is replaced whole, so send every
+    /// project override you want to keep.
+    #[command(name = "dispatch.set", verbatim_doc_comment)]
+    DispatchSet {
+        /// The revision from dispatch.get.
+        revision: String,
+        /// Why the settings are being changed.
+        #[arg(long)]
+        reason: String,
+    },
+    /// List recent planner actions with their reasons and outcomes.
+    #[command(name = "planner.actions")]
+    PlannerActions,
     /// Read the project's plan and lane documents.
     #[command(name = "plan.get")]
     PlanGet { project: Option<String> },
@@ -327,6 +348,11 @@ impl Action {
             }
             A::PlannerClaim => return Ok((Method::POST, "/v1/planning/claim".into(), None)),
             A::LaneGet { .. } => return Err("use an authenticated report ticket".into()),
+            A::DispatchGet => return Ok((Method::GET, "/v1/settings/dispatch".into(), None)),
+            A::DispatchSet { revision, reason } => {
+                return dispatch_request(&revision, &reason, io::stdin().lock());
+            }
+            A::PlannerActions => return Ok((Method::GET, "/v1/planner/actions".into(), None)),
             A::ProjectArchive { project, reason } => (
                 Method::POST,
                 Some(project),
@@ -540,6 +566,21 @@ fn stdin_text_from(source: impl io::Read) -> Result<String> {
     Ok(String::from_utf8(read_with_limit(source, limit)?)?)
 }
 
+/// A planner's Dispatch change, with the fields to replace read from `source`.
+fn dispatch_request(
+    revision: &str,
+    reason: &str,
+    source: impl io::Read,
+) -> Result<(Method, String, Option<Value>)> {
+    let change: Map<String, Value> = serde_json::from_str(&stdin_text_from(source)?)
+        .map_err(|_| "dispatch.set reads a JSON object of Dispatch fields from stdin")?;
+    Ok((
+        Method::POST,
+        "/v1/planner/settings/dispatch".into(),
+        Some(json!({"revision": revision, "reason": reason, "change": change})),
+    ))
+}
+
 /// The tell request that answers a delivered message's reply handle.
 fn reply_request(handle: &str, text: &str) -> (Method, String, Option<Value>) {
     (
@@ -688,6 +729,52 @@ mod tests {
                     .is_err()
             );
         }
+    }
+
+    #[test]
+    fn dispatch_commands_read_the_revision_and_send_the_change() {
+        let request = |args: &[&str]| {
+            let parsed =
+                Cli::try_parse_from(std::iter::once("nucleus").chain(args.iter().copied()))
+                    .expect("dispatch command");
+            let Action::Planning(action) = parsed.action else {
+                panic!("expected a planning command");
+            };
+            action
+        };
+        for (args, path) in [
+            (["dispatch.get"], "/v1/settings/dispatch"),
+            (["planner.actions"], "/v1/planner/actions"),
+        ] {
+            let (method, requested, body) = request(&args).request().expect("read request");
+            assert_eq!(method, reqwest::Method::GET);
+            assert_eq!(requested, path);
+            assert_eq!(body, None);
+        }
+        let parsed = request(&["dispatch.set", "revision-1", "--reason", "Asked in chat"]);
+        let Planning::DispatchSet { revision, reason } = parsed else {
+            panic!("expected dispatch.set");
+        };
+        let send = |input: &str| {
+            super::dispatch_request(&revision, &reason, std::io::Cursor::new(input.to_owned()))
+        };
+        let (method, path, body) = send(r#"{"mode":"stopped","usageUntilMs":null}"#).unwrap();
+        assert_eq!(method, reqwest::Method::POST);
+        assert_eq!(path, "/v1/planner/settings/dispatch");
+        assert_eq!(
+            body.unwrap(),
+            serde_json::json!({
+                "revision": "revision-1", "reason": "Asked in chat",
+                "change": {"mode": "stopped", "usageUntilMs": null},
+            })
+        );
+        for input in ["", "stopped", "[]"] {
+            assert!(send(input).is_err(), "{input}");
+        }
+        assert!(Cli::try_parse_from(["nucleus", "dispatch.set", "revision-1"]).is_err());
+        assert!(
+            Cli::try_parse_from(["nucleus", "dispatch.set", "--reason", "No revision"]).is_err()
+        );
     }
 
     #[test]

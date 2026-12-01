@@ -19,6 +19,7 @@ mod inbox;
 mod native_inbox;
 mod numbers;
 mod pass;
+mod planner_action;
 mod planner_launch;
 mod planning;
 mod presentation;
@@ -200,6 +201,16 @@ pub enum ServiceError {
     ProjectArchivePlanner,
     #[error("a project archive or restore needs a reason of 1 to 4000 characters")]
     ProjectArchiveReason,
+    #[error(
+        "changing settings by command requires a verified planner thread attached to an active project; the operator uses Settings"
+    )]
+    PlannerActionAuthority,
+    #[error("a planner action needs a reason of 1 to 4000 characters")]
+    PlannerActionReason,
+    #[error(
+        "The change was saved, but its audit outcome could not be recorded. Run dispatch.get and planner.actions before retrying."
+    )]
+    PlannerActionUnrecorded(#[source] nucleus_store::StoreError),
     #[error("answering an operator decision requires the operator binding")]
     DecisionOperator,
     #[error("The question has not been delivered to a planner. Read Next after delivery.")]

@@ -3,7 +3,7 @@ use serde::Serialize;
 
 use crate::{ControllerScope, Service, ServiceError, State, now_ms};
 
-const MAX_REASON_CHARS: usize = 4000;
+pub(crate) const MAX_REASON_CHARS: usize = 4000;
 
 /// The result of a planner's archive or restore command.
 #[derive(Serialize)]

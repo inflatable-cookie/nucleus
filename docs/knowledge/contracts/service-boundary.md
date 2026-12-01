@@ -65,13 +65,40 @@ the first-use admission rule.
 
 ### Settings-only capacity writes (Tom, 2026-10-25)
 
-Capacity and usage level change through the operator's Settings. Domain
-writes require operator authority and carry versions. Preserve unrelated
+Capacity and usage level change through the operator's Settings, or a
+[planner action](#planner-actions). Settings domain writes require operator
+authority and carry versions. Preserve unrelated
 values when sending the next domain value. Provisioning and offline profile changes follow the
 [release contract](release.md). The mode that gates all dispatch is a Dispatch setting. A task hold is a
 separate recorded action. The engine reads Settings from the local snapshot.
 See the [Settings handlers](../../../engine/crates/nucleus-service/src/web/settings.rs)
 and [validated domains](../../../engine/crates/nucleus-store/src/settings_domains.rs).
+
+### Planner actions
+
+[Spec 070 ruling 78](../specs/070-small-engine.md#rulings) lets planners take
+operator actions on the operator's instruction. Dispatch settings are the first.
+
+An action needs a verified planner thread attached to an active project, and a
+reason of 1 to 4,000 characters after trimming. The actor is that thread, proved
+again while the change is made. Threads with no project can't take these actions
+([open question](../questions.md#may-a-planner-with-no-project-take-operator-actions)).
+
+The engine records the actor, action, target, requested change, reason and time
+as `pending` before the change, then `applied`, `refused` (nothing changed) or
+`uncertain` (published, durability unconfirmed). If the first write fails,
+nothing changes. If the second fails, the caller gets an error and the record
+stays `pending`. A request the settings already hold is done and records nothing.
+Unauthorized and malformed requests aren't recorded. Every controller can read
+the records, so they hold no secret.
+
+`nucleus dispatch.get` reads the revision and values. `dispatch.set REVISION
+--reason TEXT` replaces each field named in a JSON object on stdin, through the
+Settings revision check, validator and Stop effects. `planner.actions` lists the
+newest 100 records. See the
+[planner action](../../../engine/crates/nucleus-service/src/planner_action.rs),
+its [routes](../../../engine/crates/nucleus-service/src/web/planner_actions.rs)
+and the [stored record](../../../engine/crates/nucleus-store/src/planner_actions.rs).
 
 ### Local web board
 
