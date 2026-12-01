@@ -186,10 +186,9 @@ async fn closeout_releases_the_parent_hold_and_rechecks_reported_background_work
     };
     publish_shell(1, busy);
     assert!(service.active_parent_role(&row.task, checkout.path()));
-    {
-        let state = service.state.lock().await;
-        assert_eq!(service.acp_turn_view(&state, &row).unwrap(), (None, false));
-    }
+    let state = service.state.lock().await;
+    assert_eq!(service.acp_turn_view(&state, &row).unwrap(), (None, false));
+    drop(state);
     let (result, calls) = T3::count_pass_calls(Box::pin(service.reconcile_live_parent(&row))).await;
     result.unwrap();
     assert!(calls.is_empty());
