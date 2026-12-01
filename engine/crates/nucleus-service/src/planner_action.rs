@@ -15,7 +15,6 @@ use crate::{
 };
 
 const LISTED_ACTIONS: u32 = 100;
-pub(crate) const DISPATCH_ACTION: &str = "dispatch.set";
 
 /// A planner's proven authority for one action. It holds the state lock, so the
 /// proof still holds when the effect publishes.
@@ -103,7 +102,7 @@ impl Service {
         if replaced(&current.value, &change)? == current.value {
             delegation
                 .state
-                .settle_stop()
+                .deliver_stop()
                 .map_err(ServiceError::PlannerActionIncomplete)?;
             return Ok(DispatchChanged {
                 saved: current,
@@ -111,17 +110,18 @@ impl Service {
             });
         }
         let record =
-            delegation.begin(DISPATCH_ACTION, "dispatch", &Value::Object(change.clone()))?;
+            delegation.begin("dispatch.set", "dispatch", &Value::Object(change.clone()))?;
         let published = self
             .publish_dispatch(&mut delegation.state, revision, move |current| {
                 *current = replaced(current, &change)?;
                 Ok(())
             })
             .await;
-        // Only a confirmed save can become applied, and a new Stop only once it
-        // wakes the runs. No wake confirms an uncertain save.
+        let delivered = delegation.state.deliver_stop();
+        // The outcome is written once, from what this action itself did. A new
+        // Stop fails with its wake, and no wake confirms an uncertain save.
         let outcome = match &published {
-            Ok(published) if published.stopped => ActionOutcome::Incomplete,
+            Ok(published) if published.stopped && delivered.is_err() => ActionOutcome::Incomplete,
             Ok(_) => ActionOutcome::Applied,
             Err(error) if error.may_have_published() => ActionOutcome::Uncertain,
             Err(_) => ActionOutcome::Refused,
@@ -130,7 +130,6 @@ impl Service {
             .state
             .store
             .finish_planner_action(record, outcome);
-        let delivered = delegation.state.settle_stop();
         // A refusal explains itself even when its outcome stays pending.
         let published = published?;
         self.settings_changes.send_replace(());

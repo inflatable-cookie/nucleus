@@ -197,7 +197,7 @@ async fn a_planner_stop_wakes_held_runs() {
 }
 
 #[tokio::test]
-async fn a_stop_which_misses_its_runs_stays_incomplete_until_a_retry_delivers_it() {
+async fn a_stop_which_misses_its_runs_fails_until_a_retry_delivers_it() {
     let registry = registry().await;
     registry.enroll(PLANNER).await;
     hold_run(&registry).await;
@@ -220,7 +220,8 @@ async fn a_stop_which_misses_its_runs_stays_incomplete_until_a_retry_delivers_it
     assert_eq!(retry.status(), StatusCode::OK);
     assert_eq!(json_body(retry).await["changed"], false);
     assert!(run_is_woken(&registry).await);
-    assert_eq!(audit(&registry).await, [(stop, "applied".to_owned())]);
+    // The record keeps what happened when the action ran.
+    assert_eq!(audit(&registry).await, incomplete);
 }
 
 #[tokio::test]
@@ -240,39 +241,56 @@ async fn the_scheduler_delivers_an_owed_stop_including_after_a_restart() {
         }
 
         assert!(schedule(&registry).await);
-        let actions = json_body(get_as(&registry.api, ACTIONS, &BOARD_KEY).await).await;
-        assert_eq!(actions[0]["outcome"], "applied", "restart: {restart}");
         assert!(!registry.service.state.lock().await.stop_owed);
+        let actions = json_body(get_as(&registry.api, ACTIONS, &BOARD_KEY).await).await;
+        assert_eq!(actions[0]["outcome"], "incomplete", "restart: {restart}");
     }
 }
 
 #[tokio::test]
-async fn running_dispatch_again_supersedes_an_owed_stop() {
-    let registry = registry().await;
-    registry.enroll(PLANNER).await;
-    hold_run(&registry).await;
-    let before = read(&registry, SETTINGS).await;
-    rename_column(&registry, "run", "hidden_run");
-    let stop = json!({"mode": "stopped"});
-    assert_incomplete(change(&registry, PLANNER, &before["revision"], stop.clone()).await).await;
+async fn a_later_stop_never_completes_one_which_was_replaced() {
+    for restart in [false, true] {
+        let mut registry = registry().await;
+        registry.enroll(PLANNER).await;
+        hold_run(&registry).await;
+        let before = read(&registry, SETTINGS).await;
+        rename_column(&registry, "run", "hidden_run");
+        let stop = json!({"mode": "stopped"});
+        assert_incomplete(change(&registry, PLANNER, &before["revision"], stop.clone()).await)
+            .await;
+        let incomplete = [(stop, "incomplete".to_owned())];
 
-    // The operator's own writes keep working, and owe the same Stop.
-    let operator = async |mode: &str| {
-        let mut current = read(&registry, SETTINGS).await;
-        current["value"]["mode"] = json!(mode);
-        let body = json!({"revision": current["revision"], "value": current["value"]});
-        put_settings(&registry.api, SETTINGS, &BOARD_KEY, &body)
-            .await
-            .status()
-    };
-    assert_eq!(operator("running").await, StatusCode::OK);
-    assert_eq!(audit(&registry).await, [(stop, "superseded".to_owned())]);
-    assert_eq!(operator("stopped").await, StatusCode::SERVICE_UNAVAILABLE);
-    assert!(!run_is_woken(&registry).await);
-    rename_column(&registry, "hidden_run", "run");
-    assert!(schedule(&registry).await);
-    assert_eq!(audit(&registry).await[0].1, "superseded");
-    assert!(!registry.service.state.lock().await.stop_owed);
+        // Dispatch runs and stops again while no audit record can be rewritten.
+        fail_outcome_writes(&registry);
+        assert_eq!(set_mode(&registry, "running").await, StatusCode::OK);
+        // The operator's own writes keep working, and owe the new Stop.
+        assert_eq!(
+            set_mode(&registry, "stopped").await,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert!(!run_is_woken(&registry).await);
+        allow_outcome_writes(&registry);
+        rename_column(&registry, "hidden_run", "run");
+        if restart {
+            registry = registry.reopen();
+        }
+
+        assert!(schedule(&registry).await);
+        assert!(!registry.service.state.lock().await.stop_owed);
+        let actions = json_body(get_as(&registry.api, ACTIONS, &BOARD_KEY).await).await;
+        assert_eq!(actions.as_array().unwrap().len(), incomplete.len());
+        assert_eq!(actions[0]["outcome"], "incomplete", "restart: {restart}");
+    }
+}
+
+/// An operator's Settings write of the Dispatch mode.
+async fn set_mode(registry: &Registry, mode: &str) -> StatusCode {
+    let mut current = read(registry, SETTINGS).await;
+    current["value"]["mode"] = json!(mode);
+    let body = json!({"revision": current["revision"], "value": current["value"]});
+    put_settings(&registry.api, SETTINGS, &BOARD_KEY, &body)
+        .await
+        .status()
 }
 
 fn fail_outcome_writes(registry: &Registry) {

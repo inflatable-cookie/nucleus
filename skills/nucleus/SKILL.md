@@ -48,9 +48,9 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   `threadRetentionIntervalHours` and `plannerModel`. After a conflict, read
   again and check the change still applies. After any other failure or a lost
   answer, check `dispatch.get` and `nucleus planner.actions` before retrying. An
-  `incomplete` Stop is saved but hasn't reached every run. Nucleus keeps
-  retrying it. A `pending` or `uncertain` record stays that way; `dispatch.get`
-  shows what is stored.
+  `incomplete` Stop was saved but didn't reach every run at the time. Nucleus
+  keeps retrying; repeat the command to check it. Recorded outcomes never
+  change.
 - Send an approved brief on stdin to `nucleus task.add [PROJECT]`. For a sweep
   from a scratch thread, run `nucleus task.add PROJECT` with each project's brief.
   Direct admission through `task.add` or `admit` requires `queue.complexity` in the

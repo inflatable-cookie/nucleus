@@ -85,20 +85,19 @@ again while the change is made. Threads with no project can't take these actions
 ([open question](../questions.md#may-a-planner-with-no-project-take-operator-actions)).
 
 The engine records the actor, action, target, requested change, reason and time
-as `pending` before the change, then `applied`, `refused` (nothing changed),
-`uncertain` (published, durability unconfirmed) or `incomplete`. If the first
-write fails, nothing changes. If the second fails, the caller gets an error and
-the record stays `pending`. A request the settings already hold records nothing.
+as `pending` before the change. It then records one outcome: `applied`, `refused`
+(nothing changed), `uncertain` (published, durability unconfirmed) or
+`incomplete`. If the first write fails, nothing changes. If the second fails, the
+caller gets an error and the record stays `pending`. A recorded outcome never
+changes. A request the settings already hold records nothing.
 Unauthorized and malformed requests aren't recorded. Every controller can read
 the records, so they hold no secret.
 
 A saved Stop which can't wake every run is `incomplete`, and the caller gets an
-error. The scheduler and a repeated request retry the wake, and a repeat returns
-the error until it lands. A new process owes the wake again whenever the stored
-mode is `stopped`, whoever saved it. An `incomplete` record becomes `applied`
-when the wake lands, or `superseded` if Dispatch leaves `stopped` first. Other
-outcomes never change: a wake doesn't prove that an `uncertain` save is durable,
-or that a `pending` request was saved.
+error. The scheduler and a repeated request retry the wake until it lands or
+Dispatch leaves `stopped`, and a repeat returns the error until then. A new
+process owes the wake again whenever the stored mode is `stopped`, whoever saved
+it. Retries leave the record as it is: it describes the action when it ran.
 
 `nucleus dispatch.get` reads the revision and values. `dispatch.set REVISION
 --reason TEXT` replaces each field named in a JSON object on stdin, through the

@@ -213,7 +213,7 @@ pub enum ServiceError {
     )]
     PlannerActionUnrecorded(#[source] nucleus_store::StoreError),
     #[error(
-        "The change was saved, but Stop has not reached every run. Nucleus keeps retrying. Run planner.actions to check it."
+        "The change was saved, but Stop has not reached every run. Nucleus keeps retrying. Repeat the command to check it."
     )]
     PlannerActionIncomplete(#[source] nucleus_store::StoreError),
     #[error("answering an operator decision requires the operator binding")]
@@ -487,13 +487,11 @@ impl Service {
         }
         native_inbox::supersede_obsolete_decisions(&mut store, &runtime_settings)?;
         let allowance_clock = allowance::Clock::new(store.allowance_elapsed()?);
-        // A stored Stop owes its runs a wake in every new process, whoever saved
-        // it. A replaced Stop may still have records to settle.
+        // A stored Stop owes its runs a wake in every new process, whoever saved it.
         let stop_owed = runtime_settings
             .dispatch
             .as_ref()
-            .is_some_and(|dispatch| dispatch.mode == DispatchMode::Stopped)
-            || store.has_incomplete_planner_action(planner_action::DISPATCH_ACTION)?;
+            .is_some_and(|dispatch| dispatch.mode == DispatchMode::Stopped);
         host.use_held_shell();
         let github_accounts = Arc::new(github_accounts::GitHubAccounts::new(settings.clone()));
         Ok(Self {
@@ -1242,7 +1240,7 @@ impl Service {
         loop {
             let (ready, next, housekeeping, capacity_due) = {
                 let mut state = self.state.lock().await;
-                if let Err(error) = state.settle_stop() {
+                if let Err(error) = state.deliver_stop() {
                     *selection_failure = Some(error.into());
                 }
                 let now = Instant::now();
