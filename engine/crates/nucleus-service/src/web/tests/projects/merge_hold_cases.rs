@@ -163,3 +163,733 @@ async fn the_placing_planner_releases_its_own_hold_and_an_operator_hold_stays() 
     claim(&registry, "alpha-planner").await;
     assert_refused(&registry, "alpha-planner", "operator-held").await;
 }
+
+const ACTIONS: &str = "/v1/planner/actions";
+
+fn unheld_brief() -> &'static str {
+    "---\nqueue:\n  complexity: low\n---\nUse the synthetic repository."
+}
+
+async fn admit_operator_held(registry: &Registry, id: &str, reason: &str) {
+    registry
+        .service
+        .admit_to(
+            Some(ALPHA_REPO),
+            id.into(),
+            id.into(),
+            held_brief(reason),
+            &Authority::Operator {
+                actor: "fixture-operator".into(),
+            },
+        )
+        .await
+        .unwrap();
+}
+
+async fn next_as(registry: &Registry, actor: &str, id: &str) -> Value {
+    let path = format!("/v1/tasks/{id}/next");
+    let response = caller_request(&registry.api, Method::GET, &path, actor, Value::Null).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    json_body(response).await
+}
+
+async fn delegated_release(registry: &Registry, actor: &str, id: &str, body: Value) -> Response {
+    let path = format!("/v1/planner/tasks/{id}/merge-hold/release");
+    caller_request(&registry.api, Method::POST, &path, actor, body).await
+}
+
+async fn delegated_amend(registry: &Registry, actor: &str, id: &str, body: Value) -> Response {
+    let path = format!("/v1/planner/tasks/{id}/merge-hold/amend");
+    caller_request(&registry.api, Method::POST, &path, actor, body).await
+}
+
+async fn actions_as(registry: &Registry, actor: &str) -> Vec<Value> {
+    let response = caller_request(&registry.api, Method::GET, ACTIONS, actor, Value::Null).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    json_body(response).await.as_array().unwrap().clone()
+}
+
+fn database(registry: &Registry) -> rusqlite::Connection {
+    let root = registry.service.storage.database().path();
+    rusqlite::Connection::open(root.join("engine.sqlite")).unwrap()
+}
+
+#[tokio::test]
+async fn a_verified_planner_releases_an_operator_merge_hold_with_reason_and_audit() {
+    let registry = registry().await;
+    registry.enroll("alpha-planner").await;
+    registry.enroll("beta-planner").await;
+    admit_operator_held(&registry, "operator-held", "Operator check").await;
+
+    // Standard planner release remains refused for operator-owned merge holds.
+    assert_refused(&registry, "alpha-planner", "operator-held").await;
+
+    let before = next_as(&registry, "alpha-planner", "operator-held").await;
+    let version = before["version"].as_i64().unwrap();
+    let hold_id = before["mergeHold"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(before["mergeHold"]["by"], "operator");
+    assert_eq!(before["mergeHold"]["actor"], "fixture-operator");
+    assert_eq!(before["mergeHold"]["reason"], "Operator check");
+
+    let response = delegated_release(
+        &registry,
+        "alpha-planner",
+        "operator-held",
+        json!({
+            "version": version,
+            "holdId": hold_id,
+            "reason": "  Operator asked in chat \n",
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_body(response).await;
+    assert_eq!(body["changed"], true);
+    assert!(body["version"].as_i64().unwrap() > version);
+    assert_eq!(
+        registry
+            .service
+            .task("operator-held")
+            .await
+            .unwrap()
+            .task
+            .merge_hold(),
+        None
+    );
+
+    let recorded = actions_as(&registry, "alpha-planner").await;
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0]["actor"], "alpha-planner");
+    assert_eq!(recorded[0]["action"], "merge_hold.release");
+    assert_eq!(recorded[0]["target"], "operator-held");
+    assert_eq!(
+        recorded[0]["change"],
+        json!({"version": version, "holdId": hold_id})
+    );
+    assert_eq!(recorded[0]["reason"], "Operator asked in chat");
+    assert_eq!(recorded[0]["outcome"], "applied");
+    assert!(recorded[0]["atMs"].as_u64().unwrap() > 0);
+
+    // Exact retry returns changed: false and adds no second audit row.
+    let retry = delegated_release(
+        &registry,
+        "alpha-planner",
+        "operator-held",
+        json!({
+            "version": version,
+            "holdId": hold_id,
+            "reason": "Operator asked in chat",
+        }),
+    )
+    .await;
+    assert_eq!(retry.status(), StatusCode::OK);
+    assert_eq!(json_body(retry).await["changed"], false);
+    assert_eq!(actions_as(&registry, "alpha-planner").await.len(), 1);
+
+    // Cross-project verified planner can also release on operator instruction.
+    admit_operator_held(&registry, "cross-held", "Cross-project operator check").await;
+    let cross_next = next_as(&registry, "beta-planner", "cross-held").await;
+    let cross_version = cross_next["version"].as_i64().unwrap();
+    let cross_hold_id = cross_next["mergeHold"]["id"].as_str().unwrap().to_owned();
+    let cross = delegated_release(
+        &registry,
+        "beta-planner",
+        "cross-held",
+        json!({
+            "version": cross_version,
+            "holdId": cross_hold_id,
+            "reason": "Operator asked beta planner",
+        }),
+    )
+    .await;
+    assert_eq!(cross.status(), StatusCode::OK);
+    assert_eq!(json_body(cross).await["changed"], true);
+
+    // Audit and cleared hold survive restart.
+    let registry = registry.reopen();
+    let after_reopen = json_body(get_as(&registry.api, ACTIONS, &BOARD_KEY).await).await;
+    let rows = after_reopen.as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["actor"], "beta-planner");
+    assert_eq!(rows[0]["target"], "cross-held");
+    assert_eq!(rows[0]["outcome"], "applied");
+    assert_eq!(rows[1]["actor"], "alpha-planner");
+    assert_eq!(rows[1]["target"], "operator-held");
+    assert_eq!(rows[1]["outcome"], "applied");
+    assert_eq!(
+        registry
+            .service
+            .task("operator-held")
+            .await
+            .unwrap()
+            .task
+            .merge_hold(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn delegated_release_preserves_standard_task_hold_and_refuses_planner_owned_holds() {
+    let registry = registry().await;
+    registry.enroll("alpha-planner").await;
+    registry.enroll("beta-planner").await;
+    admit_operator_held(&registry, "both-holds", "Operator merge hold").await;
+
+    // Place a standard task hold on top of the operator merge hold.
+    let hold_resp = post_as(
+        &registry.api,
+        "/v1/tasks/both-holds/commands",
+        &BOARD_KEY,
+        &json!({"hold": "Pause dispatch"}),
+    )
+    .await;
+    assert_eq!(hold_resp.status(), StatusCode::OK);
+
+    let next = next_as(&registry, "alpha-planner", "both-holds").await;
+    assert_eq!(next["hold"]["reason"], "Pause dispatch");
+    assert_eq!(next["mergeHold"]["reason"], "Operator merge hold");
+    let version = next["version"].as_i64().unwrap();
+    let hold_id = next["mergeHold"]["id"].as_str().unwrap().to_owned();
+
+    let response = delegated_release(
+        &registry,
+        "alpha-planner",
+        "both-holds",
+        json!({
+            "version": version,
+            "holdId": hold_id,
+            "reason": "Lift merge hold only",
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let task = registry.service.task("both-holds").await.unwrap().task;
+    assert_eq!(task.merge_hold(), None);
+    assert_eq!(
+        task.hold().map(|h| h.reason.as_str()),
+        Some("Pause dispatch")
+    );
+
+    // Planner-owned merge hold must be refused by the delegated operator-hold route.
+    submit_held(&registry, "alpha-planner", "planner-held").await;
+    let planner_next = next_as(&registry, "beta-planner", "planner-held").await;
+    let planner_version = planner_next["version"].as_i64().unwrap();
+    let planner_hold_id = planner_next["mergeHold"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(planner_next["mergeHold"]["by"], "planner");
+
+    for actor in ["beta-planner", "alpha-planner"] {
+        let refused = delegated_release(
+            &registry,
+            actor,
+            "planner-held",
+            json!({
+                "version": planner_version,
+                "holdId": planner_hold_id,
+                "reason": "Should not bypass planner ownership",
+            }),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::CONFLICT);
+    }
+    assert!(
+        registry
+            .service
+            .task("planner-held")
+            .await
+            .unwrap()
+            .task
+            .merge_hold()
+            .is_some()
+    );
+    let recorded = actions_as(&registry, "alpha-planner").await;
+    assert_eq!(recorded.len(), 3);
+    assert_eq!(recorded[0]["outcome"], "refused");
+    assert_eq!(recorded[1]["outcome"], "refused");
+    assert_eq!(recorded[2]["outcome"], "applied");
+}
+
+#[tokio::test]
+async fn delegated_release_requires_reason_authority_version_and_hold_identity() {
+    let registry = registry().await;
+    registry.enroll("alpha-planner").await;
+    registry.enroll(SCRATCH_AGENT).await;
+    admit_operator_held(&registry, "guarded", "Operator check").await;
+
+    let next = next_as(&registry, "alpha-planner", "guarded").await;
+    let version = next["version"].as_i64().unwrap();
+    let hold_id = next["mergeHold"]["id"].as_str().unwrap().to_owned();
+
+    // Missing/blank/oversized reason and unknown fields are rejected without audit.
+    let too_long = "x".repeat(4001);
+    for (status, body) in [
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"version": version, "holdId": hold_id, "reason": "   "}),
+        ),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"version": version, "holdId": hold_id, "reason": too_long}),
+        ),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"version": version, "holdId": hold_id}),
+        ),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({
+                "version": version,
+                "holdId": hold_id,
+                "reason": "Spoofed actor",
+                "actor": "other-planner",
+            }),
+        ),
+    ] {
+        let response = delegated_release(&registry, "alpha-planner", "guarded", body).await;
+        assert_eq!(response.status(), status);
+    }
+
+    // Operator key (no planner thread) and scratch thread (no active project) are forbidden without audit.
+    let valid = json!({
+        "version": version,
+        "holdId": hold_id,
+        "reason": "Operator asked",
+    });
+    let operator_resp = post_as(
+        &registry.api,
+        "/v1/planner/tasks/guarded/merge-hold/release",
+        &BOARD_KEY,
+        &valid,
+    )
+    .await;
+    assert_eq!(operator_resp.status(), StatusCode::FORBIDDEN);
+    let scratch_resp = delegated_release(&registry, SCRATCH_AGENT, "guarded", valid.clone()).await;
+    assert_eq!(scratch_resp.status(), StatusCode::FORBIDDEN);
+    let unauth_resp = post_as(
+        &registry.api,
+        "/v1/planner/tasks/guarded/merge-hold/release",
+        &[99; 32],
+        &valid,
+    )
+    .await;
+    assert_eq!(unauth_resp.status(), StatusCode::UNAUTHORIZED);
+    assert!(actions_as(&registry, "alpha-planner").await.is_empty());
+
+    // Stale version and wrong hold identity are refused and audited as refused.
+    let stale_version = delegated_release(
+        &registry,
+        "alpha-planner",
+        "guarded",
+        json!({"version": version + 1, "holdId": hold_id, "reason": "Stale version"}),
+    )
+    .await;
+    assert_eq!(stale_version.status(), StatusCode::CONFLICT);
+    let wrong_hold = delegated_release(
+        &registry,
+        "alpha-planner",
+        "guarded",
+        json!({"version": version, "holdId": "mh_wrong", "reason": "Wrong hold"}),
+    )
+    .await;
+    assert_eq!(wrong_hold.status(), StatusCode::CONFLICT);
+
+    assert!(
+        registry
+            .service
+            .task("guarded")
+            .await
+            .unwrap()
+            .task
+            .merge_hold()
+            .is_some()
+    );
+    let recorded = actions_as(&registry, "alpha-planner").await;
+    assert_eq!(recorded.len(), 2);
+    assert_eq!(recorded[0]["outcome"], "refused");
+    assert_eq!(recorded[1]["outcome"], "refused");
+}
+
+#[tokio::test]
+async fn a_stale_proof_before_merge_hold_release_refuses_without_audit() {
+    let registry = registry().await;
+    registry.enroll("alpha-planner").await;
+    admit_operator_held(&registry, "stale-proof", "Operator check").await;
+    let next = next_as(&registry, "alpha-planner", "stale-proof").await;
+    let body = json!({
+        "version": next["version"],
+        "holdId": next["mergeHold"]["id"],
+        "reason": "Operator asked",
+    });
+
+    let request = delegated_release(&registry, "alpha-planner", "stale-proof", body);
+    tokio::pin!(request);
+    let held = registry.service.state.lock().await;
+    assert!(futures_util::poll!(&mut request).is_pending());
+    let withdraw = registry.service.state.lock();
+    tokio::pin!(withdraw);
+    assert!(futures_util::poll!(&mut withdraw).is_pending());
+    drop(held);
+    assert!(futures_util::poll!(&mut request).is_pending());
+    {
+        let mut state = withdraw.await;
+        state.enrolled_planners.clear();
+        registry.archived.store(true, Ordering::Relaxed);
+    }
+    let response = registry.inline_command("alpha-planner", request).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(
+        registry
+            .service
+            .task("stale-proof")
+            .await
+            .unwrap()
+            .task
+            .merge_hold()
+            .is_some()
+    );
+    let state = registry.service.state.lock().await;
+    assert!(state.store.planner_actions(10).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_merge_hold_release_is_never_reported_done_without_its_audit_record() {
+    let registry = registry().await;
+    registry.enroll("alpha-planner").await;
+    admit_operator_held(&registry, "audited", "Operator check").await;
+    let next = next_as(&registry, "alpha-planner", "audited").await;
+    let body = json!({
+        "version": next["version"],
+        "holdId": next["mergeHold"]["id"],
+        "reason": "Operator asked",
+    });
+
+    // If the pre-mutation audit write fails, nothing changes.
+    database(&registry)
+        .execute_batch(
+            "CREATE TRIGGER fail_intent BEFORE INSERT ON planner_actions
+             BEGIN SELECT RAISE(ABORT, 'injected intent failure'); END;",
+        )
+        .unwrap();
+    let failed_intent =
+        delegated_release(&registry, "alpha-planner", "audited", body.clone()).await;
+    assert_eq!(failed_intent.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        registry
+            .service
+            .task("audited")
+            .await
+            .unwrap()
+            .task
+            .merge_hold()
+            .is_some()
+    );
+    assert!(actions_as(&registry, "alpha-planner").await.is_empty());
+
+    // If the outcome write fails after mutation, caller gets 503 and pending row stays durable.
+    database(&registry)
+        .execute_batch(
+            "DROP TRIGGER fail_intent;
+             CREATE TRIGGER fail_outcome BEFORE UPDATE ON planner_actions
+             BEGIN SELECT RAISE(ABORT, 'injected outcome failure'); END;",
+        )
+        .unwrap();
+    let failed_outcome =
+        delegated_release(&registry, "alpha-planner", "audited", body.clone()).await;
+    assert_eq!(failed_outcome.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        json_body(failed_outcome).await["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("The change was saved, but its audit outcome could not be recorded.")
+    );
+    assert_eq!(
+        registry
+            .service
+            .task("audited")
+            .await
+            .unwrap()
+            .task
+            .merge_hold(),
+        None
+    );
+    let recorded = actions_as(&registry, "alpha-planner").await;
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0]["outcome"], "pending");
+
+    // Retrying while outcome writes still fail must NOT report 200 OK or add a duplicate row.
+    let still_failing =
+        delegated_release(&registry, "alpha-planner", "audited", body.clone()).await;
+    assert_eq!(still_failing.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let while_pending = actions_as(&registry, "alpha-planner").await;
+    assert_eq!(while_pending.len(), 1);
+    assert_eq!(while_pending[0]["outcome"], "pending");
+
+    // Once outcome writes recover, retry records `applied` on that exact record and returns 200.
+    database(&registry)
+        .execute_batch("DROP TRIGGER fail_outcome;")
+        .unwrap();
+    let retry = delegated_release(&registry, "alpha-planner", "audited", body).await;
+    assert_eq!(retry.status(), StatusCode::OK);
+    assert_eq!(json_body(retry).await["changed"], false);
+    let after_retry = actions_as(&registry, "alpha-planner").await;
+    assert_eq!(after_retry.len(), 1);
+    assert_eq!(after_retry[0]["outcome"], "applied");
+}
+
+#[tokio::test]
+async fn a_pre_mutation_interruption_never_claims_an_independent_operator_change() {
+    let registry = registry().await;
+    registry.enroll("alpha-planner").await;
+    // Pre-mutation interruption (pending intent with no linked task event) followed by an
+    // independent operator release must NOT be falsely attributed to the pending intent.
+    admit_operator_held(&registry, "interrupted", "Operator check").await;
+    let interrupted_next = next_as(&registry, "alpha-planner", "interrupted").await;
+    let interrupted_version = interrupted_next["version"].as_i64().unwrap();
+    let interrupted_hold_id = interrupted_next["mergeHold"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let pending_change = json!({
+        "version": interrupted_version,
+        "holdId": interrupted_hold_id,
+    });
+    {
+        let state = registry.service.state.lock().await;
+        state
+            .store
+            .begin_planner_action(&nucleus_store::PlannerActionIntent {
+                actor: "alpha-planner",
+                action: "merge_hold.release",
+                target: "interrupted",
+                change: &pending_change,
+                reason: "Interrupted before commit",
+                at_ms: now_ms(),
+            })
+            .unwrap();
+    }
+    let operator_release = post_as(
+        &registry.api,
+        "/v1/tasks/interrupted/commands",
+        &BOARD_KEY,
+        &json!("release"),
+    )
+    .await;
+    assert_eq!(operator_release.status(), StatusCode::OK);
+
+    let after_operator = delegated_release(
+        &registry,
+        "alpha-planner",
+        "interrupted",
+        json!({
+            "version": interrupted_version,
+            "holdId": interrupted_hold_id,
+            "reason": "Retry after pre-mutation crash",
+        }),
+    )
+    .await;
+    assert_eq!(after_operator.status(), StatusCode::CONFLICT);
+    let all_actions = actions_as(&registry, "alpha-planner").await;
+    let interrupted_actions: Vec<_> = all_actions
+        .iter()
+        .filter(|row| row["target"] == "interrupted")
+        .collect();
+    assert_eq!(interrupted_actions.len(), 2);
+    assert_eq!(interrupted_actions[0]["outcome"], "refused");
+    assert_eq!(interrupted_actions[1]["outcome"], "pending");
+}
+
+#[tokio::test]
+async fn a_verified_planner_amends_an_operator_merge_hold_with_reason_and_audit() {
+    let registry = registry().await;
+    registry.enroll("alpha-planner").await;
+    admit_operator_held(&registry, "amend-held", "Operator check").await;
+
+    let next = next_as(&registry, "alpha-planner", "amend-held").await;
+    let version = next["version"].as_i64().unwrap();
+    let hold_id = next["mergeHold"]["id"].as_str().unwrap().to_owned();
+
+    // Unchanged merge hold is refused and audited as refused.
+    let unchanged = delegated_amend(
+        &registry,
+        "alpha-planner",
+        "amend-held",
+        json!({
+            "version": version,
+            "holdId": hold_id,
+            "reason": "Did not change hold",
+            "brief": held_brief("Operator check"),
+        }),
+    )
+    .await;
+    assert_eq!(unchanged.status(), StatusCode::CONFLICT);
+
+    // Stale briefVersion is refused.
+    let stale_brief = delegated_amend(
+        &registry,
+        "alpha-planner",
+        "amend-held",
+        json!({
+            "version": version,
+            "holdId": hold_id,
+            "reason": "Remove hold",
+            "brief": unheld_brief(),
+            "briefVersion": 99,
+        }),
+    )
+    .await;
+    assert_eq!(stale_brief.status(), StatusCode::CONFLICT);
+
+    // Removing the operator-owned merge hold via delegated amendment succeeds and audits without brief text.
+    let removed = delegated_amend(
+        &registry,
+        "alpha-planner",
+        "amend-held",
+        json!({
+            "version": version,
+            "holdId": hold_id,
+            "reason": "Operator asked to remove brief hold",
+            "brief": unheld_brief(),
+            "briefVersion": 1,
+        }),
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    let body = json_body(removed).await;
+    assert_eq!(body["changed"], true);
+    assert_eq!(
+        registry
+            .service
+            .task("amend-held")
+            .await
+            .unwrap()
+            .task
+            .merge_hold(),
+        None
+    );
+
+    // Exact retry returns changed: false.
+    let retry = delegated_amend(
+        &registry,
+        "alpha-planner",
+        "amend-held",
+        json!({
+            "version": version,
+            "holdId": hold_id,
+            "reason": "Operator asked to remove brief hold",
+            "brief": unheld_brief(),
+            "briefVersion": 1,
+        }),
+    )
+    .await;
+    assert_eq!(retry.status(), StatusCode::OK);
+    assert_eq!(json_body(retry).await["changed"], false);
+
+    // Audit contains digest/version/holdId, never the brief text.
+    let recorded = actions_as(&registry, "alpha-planner").await;
+    assert_eq!(recorded.len(), 3);
+    assert_eq!(recorded[0]["action"], "merge_hold.amend");
+    assert_eq!(recorded[0]["outcome"], "applied");
+    assert!(recorded[0]["change"]["briefDigest"].is_string());
+    assert!(recorded[0]["change"].get("brief").is_none());
+    assert_eq!(recorded[1]["outcome"], "refused");
+    assert_eq!(recorded[2]["outcome"], "refused");
+
+    // Planner-owned merge hold cannot be amended through the delegated operator-hold route.
+    submit_held(&registry, "alpha-planner", "planner-amend").await;
+    let p_next = next_as(&registry, "alpha-planner", "planner-amend").await;
+    let p_refused = delegated_amend(
+        &registry,
+        "alpha-planner",
+        "planner-amend",
+        json!({
+            "version": p_next["version"],
+            "holdId": p_next["mergeHold"]["id"],
+            "reason": "Should not use delegated route for planner hold",
+            "brief": unheld_brief(),
+        }),
+    )
+    .await;
+    assert_eq!(p_refused.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn delegated_amend_replacement_preserves_operator_ownership() {
+    let registry = registry().await;
+    registry.enroll("alpha-planner").await;
+    claim(&registry, "alpha-planner").await;
+    admit_operator_held(&registry, "replace-held", "Initial operator check").await;
+
+    let before = next_as(&registry, "alpha-planner", "replace-held").await;
+    let version = before["version"].as_i64().unwrap();
+    let old_hold_id = before["mergeHold"]["id"].as_str().unwrap().to_owned();
+
+    // Replace the operator merge hold reason through the delegated amendment route.
+    let replaced = delegated_amend(
+        &registry,
+        "alpha-planner",
+        "replace-held",
+        json!({
+            "version": version,
+            "holdId": old_hold_id,
+            "reason": "Operator asked to narrow the merge hold reason",
+            "brief": held_brief("Updated operator check"),
+        }),
+    )
+    .await;
+    assert_eq!(replaced.status(), StatusCode::OK);
+    assert_eq!(json_body(replaced).await["changed"], true);
+
+    // The replacement hold stays operator-owned with a fresh hold identity, while
+    // the audit records the verified planner as the delegated actor.
+    let after = next_as(&registry, "alpha-planner", "replace-held").await;
+    assert_eq!(after["mergeHold"]["by"], "operator");
+    assert_eq!(after["mergeHold"]["actor"], "fixture-operator");
+    assert_eq!(after["mergeHold"]["reason"], "Updated operator check");
+    let new_hold_id = after["mergeHold"]["id"].as_str().unwrap().to_owned();
+    assert_ne!(new_hold_id, old_hold_id);
+
+    let recorded = actions_as(&registry, "alpha-planner").await;
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0]["actor"], "alpha-planner");
+    assert_eq!(recorded[0]["action"], "merge_hold.amend");
+    assert_eq!(recorded[0]["outcome"], "applied");
+
+    // Ordinary release and amendment by the acting / claimed planner remain refused!
+    assert_refused(&registry, "alpha-planner", "replace-held").await;
+
+    // Delegated release with the stale hold ID is refused; the new hold ID succeeds.
+    let stale_id = delegated_release(
+        &registry,
+        "alpha-planner",
+        "replace-held",
+        json!({
+            "version": after["version"],
+            "holdId": old_hold_id,
+            "reason": "Old hold id",
+        }),
+    )
+    .await;
+    assert_eq!(stale_id.status(), StatusCode::CONFLICT);
+
+    let lifted = delegated_release(
+        &registry,
+        "alpha-planner",
+        "replace-held",
+        json!({
+            "version": after["version"],
+            "holdId": new_hold_id,
+            "reason": "Operator later approved lifting the updated hold",
+        }),
+    )
+    .await;
+    assert_eq!(lifted.status(), StatusCode::OK);
+    assert_eq!(
+        registry
+            .service
+            .task("replace-held")
+            .await
+            .unwrap()
+            .task
+            .merge_hold(),
+        None
+    );
+}

@@ -354,6 +354,44 @@ pub struct Hold {
     pub since_ms: Option<u64>,
 }
 
+impl Hold {
+    /// Deterministic identity for this recorded hold instance.
+    #[must_use]
+    pub fn identity(&self) -> String {
+        let mut digest = Sha256::new();
+        digest.update(b"nucleus-merge-hold-v1\0");
+        match self.by {
+            Some(HoldBy::Operator) => digest.update(b"operator\0"),
+            Some(HoldBy::Planner) => digest.update(b"planner\0"),
+            None => digest.update(b"none\0"),
+        }
+        if let Some(actor) = &self.actor {
+            let len = u64::try_from(actor.len()).unwrap_or(u64::MAX);
+            digest.update([1]);
+            digest.update(len.to_be_bytes());
+            digest.update(actor.as_bytes());
+        } else {
+            digest.update([0]);
+        }
+        if let Some(since_ms) = self.since_ms {
+            digest.update([1]);
+            digest.update(since_ms.to_be_bytes());
+        } else {
+            digest.update([0]);
+        }
+        let len = u64::try_from(self.reason.len()).unwrap_or(u64::MAX);
+        digest.update(len.to_be_bytes());
+        digest.update(self.reason.as_bytes());
+        format!("mh_{}", hex::encode(digest.finalize()))
+    }
+
+    /// Whether this hold was placed by the operator.
+    #[must_use]
+    pub const fn is_operator_owned(&self) -> bool {
+        matches!(self.by, Some(HoldBy::Operator))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HoldBy {

@@ -78,7 +78,8 @@ and [validated domains](../../../engine/crates/nucleus-store/src/settings_domain
 
 [Spec 070 ruling 78](../specs/070-small-engine.md#rulings) lets planners take
 operator actions on the operator's instruction. This covers Dispatch, Hosts,
-Storage, Profiles and Projects settings, provider pauses, Inbox answers and
+Storage, Profiles and Projects settings, provider pauses, Inbox answers,
+operator-owned merge holds and
 [board session revocation](#local-web-board).
 
 An action needs a verified planner thread attached to an active project, and a
@@ -96,7 +97,10 @@ state returns `changed: false` before the revision check and records nothing
 (for Profiles, only when the revision also matches); after an unrecorded
 outcome on Dispatch, Hosts or Storage, a retry is therefore a no-op and the
 first audit row stays `pending` even though the change was saved.
-Unauthorized and malformed requests aren't recorded. Every controller can read
+Planner routes record a refusal when a recorded intent fails before making a
+change, for example at a stale Projects revision. The archive and restore
+events under ruling 75 record published flag changes. Unauthorized and
+malformed requests aren't recorded. Every controller can read
 the records, so keep credentials and other secrets out of action reasons.
 
 A saved Stop which can't wake every run is `incomplete`, and the caller gets an
@@ -158,6 +162,14 @@ Projects writes use the board's revision and publication fence. A request that
 already holds returns `changed: false` and leaves any earlier audit as recorded.
 The audit lists the affected fields and re-added origins for an update, and the
 destination for a move. It omits local paths, command text and native route data.
+
+`nucleus merge-hold.release REF --version N --hold-id ID --reason TEXT` releases
+an operator-owned merge hold matching the task version and `mergeHold.id` from
+`next`, leaving any standard task hold, planner-owned merge hold, review, merge
+and Dispatch gates untouched. `merge-hold.amend REF --version N --hold-id ID
+--reason TEXT [--brief-version V]` amends the brief from stdin to remove or
+replace that operator-owned merge hold through the same brief validation and PR
+head checks, keeping operator ownership on a replacement hold.
 
 `planner.actions` lists the newest 100 records. See the
 [planner action](../../../engine/crates/nucleus-service/src/planner_action.rs),

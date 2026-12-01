@@ -28,6 +28,18 @@ fn request(revision: &str, change: Value) -> Value {
     body
 }
 
+fn database(registry: &Registry) -> rusqlite::Connection {
+    rusqlite::Connection::open(
+        registry
+            .service
+            .storage
+            .database()
+            .path()
+            .join("engine.sqlite"),
+    )
+    .unwrap()
+}
+
 async fn applied(registry: &Registry, body: Value) -> Value {
     let response = send(registry, body).await;
     let status = response.status();
@@ -380,15 +392,7 @@ async fn registry_change_needs_an_intent_and_reports_a_failed_outcome_write() {
         &before.revision,
         json!({"action":"update", "project":alpha, "value":details}),
     );
-    let db = rusqlite::Connection::open(
-        registry
-            .service
-            .storage
-            .database()
-            .path()
-            .join("engine.sqlite"),
-    )
-    .unwrap();
+    let db = database(&registry);
     db.execute_batch(
         "CREATE TRIGGER fail_intent BEFORE INSERT ON planner_actions
         BEGIN SELECT RAISE(ABORT, 'injected intent failure'); END;",
@@ -419,6 +423,47 @@ async fn registry_change_needs_an_intent_and_reports_a_failed_outcome_write() {
     let audit = read(&registry, AUDIT).await;
     assert_eq!(audit.as_array().unwrap().len(), 1);
     assert_record(&audit[0], "project.update", &alpha, "pending");
+    let retry = send(&registry, body).await;
+    assert_eq!(retry.status(), StatusCode::OK);
+    assert_eq!(json_body(retry).await["changed"], false);
+    assert_eq!(read(&registry, AUDIT).await, audit);
+}
+
+#[tokio::test]
+async fn failed_archive_event_commit_records_uncertain_after_registry_publication() {
+    let (registry, alpha, _) = setup().await;
+    let before = removal_settings(&registry);
+    let mut details = before.value.projects[&alpha].clone();
+    details.archived = true;
+    let body = request(
+        &before.revision,
+        json!({"action":"update", "project":alpha, "value":details}),
+    );
+
+    // The foreign key fails at commit, after the registry file has published.
+    database(&registry)
+        .execute_batch(
+            "CREATE TABLE fixture_parent (id INTEGER PRIMARY KEY);
+            CREATE TABLE fixture_child (
+                parent_id INTEGER REFERENCES fixture_parent(id) DEFERRABLE INITIALLY DEFERRED
+            );
+            CREATE TRIGGER fail_archive_commit AFTER INSERT ON project_events
+            BEGIN INSERT INTO fixture_child (parent_id) VALUES (1); END;",
+        )
+        .unwrap();
+    let response = send(&registry, body.clone()).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    let projects = read(&registry, PROJECTS).await;
+    assert_eq!(
+        projects["settings"]["value"]["projects"][&alpha]["archived"],
+        true
+    );
+    assert!(projects["archives"].get(&alpha).is_none());
+    let audit = read(&registry, AUDIT).await;
+    assert_eq!(audit.as_array().unwrap().len(), 1);
+    assert_record(&audit[0], "project.update", &alpha, "uncertain");
+
     let retry = send(&registry, body).await;
     assert_eq!(retry.status(), StatusCode::OK);
     assert_eq!(json_body(retry).await["changed"], false);

@@ -2,21 +2,30 @@
 
 use axum::{
     Extension, Json, Router,
-    extract::{Path, State, rejection::JsonRejection},
+    extract::{Path, Request, State, rejection::JsonRejection},
     routing::{get, post},
 };
+use nucleus_core::Authority;
 use nucleus_store::{PlannerAction, planning::Decision};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Api, ApiError, ControllerScope, body};
+use super::{Api, ApiError, ControllerScope, Summary, TaskPath, body, brief_json, summary_after};
 use crate::{
     ServiceError,
     planner_action::{
-        DispatchChanged, InboxAnswerRequest, PauseChange, ProjectsChanged, ProjectsRequest,
-        SettingsChange, SettingsViewChanged,
+        DispatchChanged, InboxAnswerRequest, MergeHoldAmendRequest, MergeHoldReleaseRequest,
+        PauseChange, ProjectsChanged, ProjectsRequest, SettingsChange, SettingsViewChanged,
     },
 };
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MergeHoldChanged {
+    #[serde(flatten)]
+    summary: Summary,
+    changed: bool,
+}
 
 pub(super) fn routes() -> Router<Api> {
     Router::new()
@@ -31,6 +40,14 @@ pub(super) fn routes() -> Router<Api> {
         .route(
             "/v1/planner/board/revoke",
             get(board_revision).post(revoke_board),
+        )
+        .route(
+            "/v1/planner/tasks/{id}/merge-hold/release",
+            post(release_merge_hold),
+        )
+        .route(
+            "/v1/planner/tasks/{id}/merge-hold/amend",
+            post(amend_merge_hold),
         )
 }
 
@@ -166,4 +183,52 @@ async fn edit_projects(
             .await
             .map_err(|_| ServiceError::Input)??;
     Ok(Json(changed))
+}
+
+async fn release_merge_hold(
+    State(api): State<Api>,
+    Extension(authority): Extension<Authority>,
+    Extension(scope): Extension<ControllerScope>,
+    TaskPath(id): TaskPath,
+    input: Result<Json<MergeHoldReleaseRequest>, JsonRejection>,
+) -> Result<Json<MergeHoldChanged>, ApiError> {
+    let request = body(input)?;
+    let service = api.service.clone();
+    let task_scope = scope.clone();
+    let mutation = tokio::spawn(async move {
+        service
+            .release_operator_merge_hold_for_planner(&id, &task_scope, request)
+            .await
+    })
+    .await
+    .map_err(|_| ServiceError::Input)??;
+    let summary = summary_after(&api.service, &mutation.row, &scope, &authority).await?;
+    Ok(Json(MergeHoldChanged {
+        summary,
+        changed: mutation.changed,
+    }))
+}
+
+async fn amend_merge_hold(
+    State(api): State<Api>,
+    Extension(authority): Extension<Authority>,
+    Extension(scope): Extension<ControllerScope>,
+    TaskPath(id): TaskPath,
+    request: Request,
+) -> Result<Json<MergeHoldChanged>, ApiError> {
+    let input: MergeHoldAmendRequest = brief_json(request, &api).await?;
+    let service = api.service.clone();
+    let task_scope = scope.clone();
+    let mutation = tokio::spawn(async move {
+        service
+            .amend_operator_merge_hold_for_planner(&id, &task_scope, input)
+            .await
+    })
+    .await
+    .map_err(|_| ServiceError::Input)??;
+    let summary = summary_after(&api.service, &mutation.row, &scope, &authority).await?;
+    Ok(Json(MergeHoldChanged {
+        summary,
+        changed: mutation.changed,
+    }))
 }

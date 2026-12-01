@@ -319,6 +319,94 @@ fn a_brief_merge_hold_allows_work_and_review_then_requires_its_owner_to_release(
 }
 
 #[test]
+fn delegated_operator_merge_hold_release_and_amend_require_owner_and_identity() {
+    let brief = "---\nqueue:\n  complexity: low\n  mergeHold: true\n  mergeHoldReason: Operator check\n---\nPublish the reviewed candidate.";
+    let mut task = Task::new(task(Entry::Brief).identity().clone(), brief.into(), None);
+    let operator = Authority::Operator {
+        actor: "operator".into(),
+    };
+    task.set_brief_merge_hold(Some("Operator check"), &operator, false, 789)
+        .unwrap();
+    let hold_id = task.merge_hold().unwrap().identity();
+    assert!(hold_id.starts_with("mh_"));
+
+    // Wrong hold identity is refused.
+    assert_eq!(
+        task.release_operator_merge_hold("mh_wrong"),
+        Err(CommandError::MergeHoldIdentityMismatch)
+    );
+    assert_eq!(
+        task.set_delegated_brief_merge_hold("mh_wrong", None, 790),
+        Err(CommandError::MergeHoldIdentityMismatch)
+    );
+
+    // Delegated release leaves standard task hold intact.
+    let mut with_dispatch_hold = task.clone();
+    with_dispatch_hold
+        .command(
+            Command::Hold("Pause dispatch".into()),
+            &operator,
+            &observation(),
+        )
+        .unwrap();
+    with_dispatch_hold
+        .release_operator_merge_hold(&hold_id)
+        .unwrap();
+    assert_eq!(with_dispatch_hold.merge_hold(), None);
+    assert_eq!(
+        with_dispatch_hold.hold().map(|h| h.reason.as_str()),
+        Some("Pause dispatch")
+    );
+
+    // Delegated amendment preserves operator ownership and mints a new hold identity.
+    let mut amended = task.clone();
+    amended
+        .set_delegated_brief_merge_hold(&hold_id, Some("Updated operator reason"), 800)
+        .unwrap();
+    let next_hold = amended.merge_hold().unwrap();
+    assert_eq!(next_hold.by, Some(nucleus_core::HoldBy::Operator));
+    assert_eq!(next_hold.actor.as_deref(), Some("operator"));
+    assert_eq!(next_hold.reason, "Updated operator reason");
+    let next_hold_id = next_hold.identity();
+    assert_ne!(next_hold_id, hold_id);
+
+    // Ordinary planner release/amend on the replacement hold is still refused.
+    assert_eq!(
+        amended.command_as(Command::Release, &planner(), true, &observation()),
+        Err(CommandError::MergeHoldOwner)
+    );
+    assert_eq!(
+        amended.set_brief_merge_hold(None, &planner(), true, 801),
+        Err(CommandError::MergeHoldOwner)
+    );
+
+    // Planner-owned merge hold is refused by delegated operator-hold release/amend.
+    let mut planner_held = Task::new(task.identity().clone(), brief.into(), None);
+    planner_held
+        .set_brief_merge_hold(Some("Planner check"), &planner(), false, 802)
+        .unwrap();
+    let planner_hold_id = planner_held.merge_hold().unwrap().identity();
+    assert_eq!(
+        planner_held.release_operator_merge_hold(&planner_hold_id),
+        Err(CommandError::MergeHoldNotOperatorOwned)
+    );
+    assert_eq!(
+        planner_held.set_delegated_brief_merge_hold(&planner_hold_id, None, 803),
+        Err(CommandError::MergeHoldNotOperatorOwned)
+    );
+
+    // Cancelled (terminal) task refuses release.
+    let mut cancelled = task;
+    cancelled
+        .command(Command::Cancel, &operator, &observation())
+        .unwrap();
+    assert_eq!(
+        cancelled.release_operator_merge_hold(&hold_id),
+        Err(CommandError::MergeHoldTerminal)
+    );
+}
+
+#[test]
 fn approved_head_merges_and_only_a_published_clean_checkout_is_removed() {
     let mut task = ready_for_merge();
     assert_eq!(

@@ -143,6 +143,15 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   The task's planner or the operator lifts the hold with `nucleus release REF`.
   That is the planner who placed it or the task's responsible planner: its origin
   thread while routable, otherwise the project's claimed planner.
+  Only when the operator has asked for it, a verified planner in an active
+  project may release or amend an operator-owned merge hold using the current
+  `version` and `mergeHold.id` from `nucleus next REF`:
+  `nucleus merge-hold.release REF --version N --hold-id ID --reason TEXT` or
+  `nucleus merge-hold.amend REF --version N --hold-id ID --reason TEXT [--brief-version V]`
+  (reading the replacement brief from stdin). Standard task holds, planner-owned
+  merge holds, and review, merge and Dispatch gates stay unchanged; check
+  `nucleus next REF` and `nucleus planner.actions` after an uncertain failure
+  before retrying.
   Submission rejects unknown `queue` keys by name. An amendment may keep or
   remove an existing legacy key. Adding a key or changing its value requires
   a supported key.
