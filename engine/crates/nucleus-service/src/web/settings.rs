@@ -33,20 +33,12 @@ pub(super) async fn pause_group(
     let now = crate::now_ms();
     let pause = body(input)?;
     let mut state = api.service.state.lock().await;
-    if pause.until_ms <= now
-        || !state.settings.profiles.as_ref().is_some_and(|profiles| {
-            profiles
-                .profiles
-                .iter()
-                .any(|profile| profile.group.as_deref() == Some(group.as_str()))
-        })
-    {
+    if !state.can_record_pause(&group, pause.until_ms, now) {
         return Err(ApiError::Invalid);
     }
-    let until_ms = api
-        .service
-        .record_subscription_pause(&state, &group, pause.until_ms, now)?;
-    api.service.wake_settings_capacity(&mut state);
+    let until_ms =
+        api.service
+            .publish_subscription_pause(&mut state, &group, pause.until_ms, now)?;
     Ok(Json(json!({"group":group, "untilMs":until_ms})))
 }
 
@@ -59,18 +51,21 @@ pub(super) async fn clear_fallback_pause(
     require_operator(&authority)?;
     let pause = body(input)?;
     let mut state = api.service.state.lock().await;
-    if !state
-        .store
-        .clear_fallback_pause(&group, pause.until_ms)
-        .map_err(ServiceError::from)?
-    {
-        return Err(ApiError::Conflict(
-            "The estimated pause changed. Refresh Profiles.",
-        ));
-    }
-    api.service.profile_usage_changes.send_replace(());
-    api.service.wake_settings_capacity(&mut state);
+    api.service
+        .publish_fallback_clear(&mut state, &group, pause.until_ms)?;
     Ok(Json(json!({"ok":true})))
+}
+
+impl crate::State {
+    pub(crate) fn can_record_pause(&self, group: &str, until_ms: u64, now: u64) -> bool {
+        until_ms > now
+            && self.settings.profiles.as_ref().is_some_and(|profiles| {
+                profiles
+                    .profiles
+                    .iter()
+                    .any(|profile| profile.group.as_deref() == Some(group))
+            })
+    }
 }
 
 pub(crate) struct RuntimeSettings {
@@ -940,29 +935,65 @@ async fn save_profiles(
     value: Profiles,
 ) -> Result<Value, ApiError> {
     let mut state = service.state.lock().await;
-    match edit(&service.settings, revision, move |current| {
-        *current = value;
-        Ok(())
-    })
-    .await
-    {
-        Ok((saved, changed)) => {
-            if changed {
+    let (saved, _) = service
+        .publish_profiles(&mut state, revision, value)
+        .await?;
+    Ok(profiles_view(service, &saved))
+}
+
+impl Service {
+    pub(crate) async fn publish_profiles(
+        &self,
+        state: &mut crate::State,
+        revision: String,
+        value: Profiles,
+    ) -> Result<(SettingsSnapshot<Profiles>, bool), StorageError> {
+        let edited = edit(&self.settings, revision, move |current| {
+            *current = value;
+            Ok(())
+        })
+        .await;
+        match &edited {
+            Ok((saved, true)) => {
                 state.settings.profiles = Some(Arc::new(saved.value.clone()));
-                service.wake_settings_capacity(&mut state);
+                self.wake_settings_capacity(state);
             }
-            Ok(profiles_view(service, &saved))
-        }
-        Err(error) => {
-            if error.may_have_published() {
-                let profiles = read::<Profiles>(&service.settings)
+            Err(error) if error.may_have_published() => {
+                let profiles = read::<Profiles>(&self.settings)
                     .await
                     .map_or_else(|_| Profiles::default(), |saved| saved.value);
                 state.settings.profiles = Some(Arc::new(profiles));
-                service.wake_settings_capacity(&mut state);
+                self.wake_settings_capacity(state);
             }
-            Err(error.into())
+            _ => {}
         }
+        edited
+    }
+
+    pub(crate) fn publish_subscription_pause(
+        &self,
+        state: &mut crate::State,
+        group: &str,
+        until_ms: u64,
+        now: u64,
+    ) -> Result<Option<u64>, ServiceError> {
+        let deadline = self.record_subscription_pause(state, group, until_ms, now)?;
+        self.wake_settings_capacity(state);
+        Ok(deadline)
+    }
+
+    pub(crate) fn publish_fallback_clear(
+        &self,
+        state: &mut crate::State,
+        group: &str,
+        expected_until_ms: u64,
+    ) -> Result<(), ServiceError> {
+        if !state.store.clear_fallback_pause(group, expected_until_ms)? {
+            return Err(ServiceError::FallbackPauseChanged);
+        }
+        self.profile_usage_changes.send_replace(());
+        self.wake_settings_capacity(state);
+        Ok(())
     }
 }
 

@@ -335,7 +335,7 @@ async fn profile_catalog(State(api): State<Api>) -> Json<Value> {
     Json(api.service.host.board_catalog())
 }
 
-async fn profile_usage(State(api): State<Api>) -> Result<Json<Value>, ApiError> {
+pub(super) async fn profile_usage(State(api): State<Api>) -> Result<Json<Value>, ApiError> {
     let state = api.service.state.lock().await;
     let usage = state
         .store
