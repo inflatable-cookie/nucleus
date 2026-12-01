@@ -6,7 +6,7 @@ use axum::{
 };
 use nucleus_core::{Authority, Entry, Identity, Role, Task};
 use nucleus_store::{
-    DispatchMode, DispatchSettings, EngineSettings, Hosts, Profiles, ProjectAction,
+    ActionOutcome, DispatchMode, DispatchSettings, EngineSettings, Hosts, Profiles, ProjectAction,
     ProjectSettings, Projects, RepositorySettings, SettingsFile, SettingsSnapshot, SettingsValue,
     StorageError, StoreError, planning::ProjectRemoval,
 };
@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use tokio::{task, time::Instant};
 
 use super::{Api, ApiError, body};
-use crate::{Service, ServiceError};
+use crate::{Service, ServiceError, planner_action::DISPATCH_ACTION};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -856,7 +856,7 @@ async fn save_dispatch(
 pub(crate) struct DispatchPublication {
     pub(crate) saved: SettingsSnapshot<DispatchSettings>,
     pub(crate) changed: bool,
-    pub(crate) effects: Result<(), ServiceError>,
+    pub(crate) effects: Result<(), StoreError>,
 }
 
 impl Service {
@@ -887,8 +887,11 @@ impl Service {
                     }
                     state.refresh_allowance_clock();
                     self.title_wake.notify_one();
+                    state.stop_owed |= stopping;
+                    let settled = state.settle_stop();
+                    // Only the change which stops Dispatch fails with its wake.
                     if stopping {
-                        effects = wake_runs(state);
+                        effects = settled;
                     }
                     self.wake_settings_capacity(state);
                 }
@@ -915,6 +918,11 @@ impl Service {
                     }
                     state.refresh_allowance_clock();
                     self.title_wake.notify_one();
+                    state.stop_owed |=
+                        mode == Some(DispatchMode::Stopped) && prior != Some(DispatchMode::Stopped);
+                    if let Err(error) = state.settle_stop() {
+                        service_log!("Stop has not reached every run: {error}");
+                    }
                     self.wake_settings_capacity(state);
                 }
                 Err(error)
@@ -1027,15 +1035,39 @@ impl Service {
     }
 }
 
-/// A global stop reaches every task that holds a run on its next pass.
-fn wake_runs(state: &mut crate::State) -> Result<(), ServiceError> {
-    let now = Instant::now();
-    for id in state.store.run_ids()? {
-        state
-            .schedule
-            .wake(&id, now, crate::schedule::Priority::Wake);
+impl crate::State {
+    /// Deliver a Stop which is still owed to the runs, and settle the planner
+    /// actions waiting on it. It stays owed until both are done, so the
+    /// scheduler and a planner's repeat can try again.
+    pub(crate) fn settle_stop(&mut self) -> Result<(), StoreError> {
+        if !self.stop_owed {
+            return Ok(());
+        }
+        // An unreadable mode proves nothing, so the Stop stays owed.
+        let Some(mode) = self
+            .settings
+            .dispatch
+            .as_ref()
+            .map(|dispatch| dispatch.mode)
+        else {
+            return Ok(());
+        };
+        let outcome = if mode == DispatchMode::Stopped {
+            // A global stop reaches every task that holds a run on its next pass.
+            let now = Instant::now();
+            for id in self.store.run_ids()? {
+                self.schedule
+                    .wake(&id, now, crate::schedule::Priority::Wake);
+            }
+            ActionOutcome::Applied
+        } else {
+            ActionOutcome::Superseded
+        };
+        self.store
+            .settle_planner_actions(DISPATCH_ACTION, outcome)?;
+        self.stop_owed = false;
+        Ok(())
     }
-    Ok(())
 }
 
 #[cfg(test)]

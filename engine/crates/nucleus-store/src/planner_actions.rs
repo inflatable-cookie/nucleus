@@ -7,7 +7,8 @@ use crate::{Store, StoreError};
 pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS planner_actions (
     sequence INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL,
     action TEXT NOT NULL, target TEXT NOT NULL, change TEXT NOT NULL, reason TEXT NOT NULL,
-    outcome TEXT NOT NULL CHECK (outcome IN ('pending','applied','refused','uncertain'))
+    outcome TEXT NOT NULL CHECK (outcome IN
+        ('pending','applied','refused','uncertain','incomplete','superseded'))
 ) STRICT";
 
 /// What became of a planner's action.
@@ -21,10 +22,21 @@ pub enum ActionOutcome {
     Refused,
     /// The change was published, but storage could not confirm it is durable.
     Uncertain,
+    /// The change was saved, but an effect it owes is still being retried.
+    Incomplete,
+    /// A later change replaced this one before its owed effect completed.
+    Superseded,
 }
 
 impl ActionOutcome {
-    const ALL: [Self; 4] = [Self::Pending, Self::Applied, Self::Refused, Self::Uncertain];
+    const ALL: [Self; 6] = [
+        Self::Pending,
+        Self::Applied,
+        Self::Refused,
+        Self::Uncertain,
+        Self::Incomplete,
+        Self::Superseded,
+    ];
 
     const fn name(self) -> &'static str {
         match self {
@@ -32,6 +44,8 @@ impl ActionOutcome {
             Self::Applied => "applied",
             Self::Refused => "refused",
             Self::Uncertain => "uncertain",
+            Self::Incomplete => "incomplete",
+            Self::Superseded => "superseded",
         }
     }
 }
@@ -86,7 +100,8 @@ impl Store {
         Ok(self.connection.last_insert_rowid())
     }
 
-    /// Record the outcome of a pending action. A recorded outcome never changes.
+    /// Record the outcome of a pending action. Only an incomplete outcome
+    /// changes afterwards.
     ///
     /// # Errors
     /// Returns an error if the action is not pending or cannot be saved.
@@ -96,6 +111,34 @@ impl Store {
             params![id, outcome.name(), ActionOutcome::Pending.name()],
         )?;
         crate::one_row(changed)
+    }
+
+    /// Whether any record of this action still owes an effect.
+    ///
+    /// # Errors
+    /// Returns an error if the records cannot be read.
+    pub fn has_incomplete_planner_action(&self, action: &str) -> Result<bool, StoreError> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM planner_actions WHERE action = ?1 AND outcome = ?2)",
+            params![action, ActionOutcome::Incomplete.name()],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Give every incomplete record of this action its final outcome.
+    ///
+    /// # Errors
+    /// Returns an error if the records cannot be saved.
+    pub fn settle_planner_actions(
+        &self,
+        action: &str,
+        outcome: ActionOutcome,
+    ) -> Result<(), StoreError> {
+        self.connection.execute(
+            "UPDATE planner_actions SET outcome = ?3 WHERE action = ?1 AND outcome = ?2",
+            params![action, ActionOutcome::Incomplete.name(), outcome.name()],
+        )?;
+        Ok(())
     }
 
     /// Read the newest planner actions, newest first.

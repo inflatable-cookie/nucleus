@@ -15,6 +15,7 @@ use crate::{
 };
 
 const LISTED_ACTIONS: u32 = 100;
+pub(crate) const DISPATCH_ACTION: &str = "dispatch.set";
 
 /// A planner's proven authority for one action. It holds the state lock, so the
 /// proof still holds when the effect publishes.
@@ -86,7 +87,7 @@ impl Service {
     }
 
     /// Change Dispatch settings for a planner. A request the settings already
-    /// hold counts as done and records nothing.
+    /// hold records nothing, and is done once no Stop is still owed to the runs.
     pub(crate) async fn set_dispatch_for_planner(
         &self,
         scope: &ControllerScope,
@@ -100,13 +101,17 @@ impl Service {
         let mut delegation = self.delegation(scope, &reason).await?;
         let current = self.settings.read::<DispatchSettings>()?;
         if replaced(&current.value, &change)? == current.value {
+            delegation
+                .state
+                .settle_stop()
+                .map_err(ServiceError::PlannerActionIncomplete)?;
             return Ok(DispatchChanged {
                 saved: current,
                 changed: false,
             });
         }
         let record =
-            delegation.begin("dispatch.set", "dispatch", &Value::Object(change.clone()))?;
+            delegation.begin(DISPATCH_ACTION, "dispatch", &Value::Object(change.clone()))?;
         let published = self
             .publish_dispatch(&mut delegation.state, revision, move |current| {
                 *current = replaced(current, &change)?;
@@ -114,6 +119,7 @@ impl Service {
             })
             .await;
         let outcome = match &published {
+            Ok(published) if published.effects.is_err() => ActionOutcome::Incomplete,
             Ok(_) => ActionOutcome::Applied,
             Err(error) if error.may_have_published() => ActionOutcome::Uncertain,
             Err(_) => ActionOutcome::Refused,
@@ -126,7 +132,9 @@ impl Service {
         let published = published?;
         self.settings_changes.send_replace(());
         recorded.map_err(ServiceError::PlannerActionUnrecorded)?;
-        published.effects?;
+        published
+            .effects
+            .map_err(ServiceError::PlannerActionIncomplete)?;
         Ok(DispatchChanged {
             saved: published.saved,
             changed: published.changed,

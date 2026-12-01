@@ -211,6 +211,10 @@ pub enum ServiceError {
         "The change was saved, but its audit outcome could not be recorded. Run dispatch.get and planner.actions before retrying."
     )]
     PlannerActionUnrecorded(#[source] nucleus_store::StoreError),
+    #[error(
+        "The change was saved, but Stop has not reached every run. Nucleus keeps retrying. Run planner.actions to check it."
+    )]
+    PlannerActionIncomplete(#[source] nucleus_store::StoreError),
     #[error("answering an operator decision requires the operator binding")]
     DecisionOperator,
     #[error("The question has not been delivered to a planner. Read Next after delivery.")]
@@ -348,6 +352,8 @@ struct State {
     store: Store,
     allowance_clock: allowance::Clock,
     settings: web::RuntimeSettings,
+    /// A saved Stop has yet to wake every run.
+    stop_owed: bool,
     schedule: Schedule,
     last_pass_calls: HostCalls,
     scheduler_error: Option<&'static str>,
@@ -435,6 +441,10 @@ impl Service {
     ///
     /// # Errors
     /// Returns an error if service configuration or storage is invalid.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one constructor initializes every service field"
+    )]
     pub fn open_projects(
         profile: LockedProfile,
         acp_provider: String,
@@ -469,6 +479,7 @@ impl Service {
         }
         native_inbox::supersede_obsolete_decisions(&mut store, &runtime_settings)?;
         let allowance_clock = allowance::Clock::new(store.allowance_elapsed()?);
+        let stop_owed = store.has_incomplete_planner_action(planner_action::DISPATCH_ACTION)?;
         host.use_held_shell();
         let github_accounts = Arc::new(github_accounts::GitHubAccounts::new(settings.clone()));
         Ok(Self {
@@ -489,6 +500,7 @@ impl Service {
                 store,
                 allowance_clock,
                 settings: runtime_settings,
+                stop_owed,
                 schedule: Schedule::new(),
                 last_pass_calls: HostCalls::new(),
                 scheduler_error: None,
@@ -1189,6 +1201,9 @@ impl Service {
         loop {
             let (ready, next, housekeeping, capacity_due) = {
                 let mut state = self.state.lock().await;
+                if let Err(error) = state.settle_stop() {
+                    *selection_failure = Some(error.into());
+                }
                 let now = Instant::now();
                 let State {
                     store,

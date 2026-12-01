@@ -126,38 +126,151 @@ async fn a_planner_changes_every_dispatch_setting_with_an_audited_reason() {
     assert_eq!(operator, recorded);
 }
 
-#[tokio::test]
-async fn a_planner_stop_wakes_held_runs() {
-    let registry = registry().await;
-    registry.enroll(PLANNER).await;
+/// Store a task with a sent run which the scheduler won't look at for an hour.
+async fn hold_run(registry: &Registry) {
     let head: Head = "a".repeat(40).parse().unwrap();
     let (mut holder, _, _) = crate::tests::reservation("holder", Entry::Brief, &head);
     let instance = holder.run().unwrap().launch().instance.clone();
     holder.record_send(&instance, 1).unwrap();
-    let revision = read(&registry, SETTINGS).await["revision"].clone();
     let later = tokio::time::Instant::now() + Duration::from_hours(1);
-    {
-        let mut state = registry.service.state.lock().await;
-        state
-            .store
-            .create_with_facts(
-                &holder,
-                &event("fixture"),
-                nucleus_store::TaskAdmissionFacts::default(),
-            )
-            .unwrap();
-        state
-            .schedule
-            .wake("holder", later, crate::schedule::Priority::Refresh);
-    }
-    let response = change(&registry, PLANNER, &revision, json!({"mode": "stopped"})).await;
-    assert_eq!(response.status(), StatusCode::OK);
+    let mut state = registry.service.state.lock().await;
+    state
+        .store
+        .create_with_facts(
+            &holder,
+            &event("fixture"),
+            nucleus_store::TaskAdmissionFacts::default(),
+        )
+        .unwrap();
+    state
+        .schedule
+        .wake("holder", later, crate::schedule::Priority::Refresh);
+}
+
+async fn run_is_woken(registry: &Registry) -> bool {
     let state = registry.service.state.lock().await;
-    assert_eq!(
-        state.settings.dispatch.as_ref().unwrap().mode,
-        DispatchMode::Stopped
+    state.schedule.due("holder").expect("held run") <= tokio::time::Instant::now()
+}
+
+/// Rename the column a Stop reads to find its runs, so that read fails.
+fn rename_column(registry: &Registry, from: &str, to: &str) {
+    database(registry)
+        .execute_batch(&format!("ALTER TABLE tasks RENAME COLUMN {from} TO {to}"))
+        .unwrap();
+}
+
+async fn schedule(registry: &Registry) -> bool {
+    let mut failure = None;
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        registry.service.wait_due_task(&mut failure),
+    )
+    .await
+    .expect("a scheduler pass")
+    .is_ok()
+}
+
+async fn assert_incomplete(response: Response) {
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        json_body(response).await["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("The change was saved, but Stop has not reached every run.")
     );
-    assert!(state.schedule.due("holder").expect("stop wake") <= tokio::time::Instant::now());
+}
+
+#[tokio::test]
+async fn a_planner_stop_wakes_held_runs() {
+    let registry = registry().await;
+    registry.enroll(PLANNER).await;
+    hold_run(&registry).await;
+    let revision = read(&registry, SETTINGS).await["revision"].clone();
+    let stop = json!({"mode": "stopped"});
+    let response = change(&registry, PLANNER, &revision, stop.clone()).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(saved(&registry).mode, DispatchMode::Stopped);
+    assert!(run_is_woken(&registry).await);
+    assert_eq!(audit(&registry).await, [(stop, "applied".to_owned())]);
+}
+
+#[tokio::test]
+async fn a_stop_which_misses_its_runs_stays_incomplete_until_a_retry_delivers_it() {
+    let registry = registry().await;
+    registry.enroll(PLANNER).await;
+    hold_run(&registry).await;
+    let revision = read(&registry, SETTINGS).await["revision"].clone();
+    let stop = json!({"mode": "stopped"});
+    rename_column(&registry, "run", "hidden_run");
+    let incomplete = [(stop.clone(), "incomplete".to_owned())];
+
+    // The request and its repeat both fail while the runs can't be read.
+    for _ in 0..2 {
+        assert_incomplete(change(&registry, PLANNER, &revision, stop.clone()).await).await;
+        assert_eq!(saved(&registry).mode, DispatchMode::Stopped);
+        assert_eq!(published(&registry).await, Some(saved(&registry)));
+        assert!(!run_is_woken(&registry).await);
+        assert_eq!(audit(&registry).await, incomplete);
+    }
+
+    rename_column(&registry, "hidden_run", "run");
+    let retry = change(&registry, PLANNER, &revision, stop.clone()).await;
+    assert_eq!(retry.status(), StatusCode::OK);
+    assert_eq!(json_body(retry).await["changed"], false);
+    assert!(run_is_woken(&registry).await);
+    assert_eq!(audit(&registry).await, [(stop, "applied".to_owned())]);
+}
+
+#[tokio::test]
+async fn the_scheduler_delivers_an_owed_stop_including_after_a_restart() {
+    for restart in [false, true] {
+        let mut registry = registry().await;
+        registry.enroll(PLANNER).await;
+        hold_run(&registry).await;
+        let revision = read(&registry, SETTINGS).await["revision"].clone();
+        rename_column(&registry, "run", "hidden_run");
+        let stop = json!({"mode": "stopped"});
+        assert_incomplete(change(&registry, PLANNER, &revision, stop).await).await;
+        assert!(!schedule(&registry).await);
+        rename_column(&registry, "hidden_run", "run");
+        if restart {
+            registry = registry.reopen();
+        }
+
+        assert!(schedule(&registry).await);
+        let actions = json_body(get_as(&registry.api, ACTIONS, &BOARD_KEY).await).await;
+        assert_eq!(actions[0]["outcome"], "applied", "restart: {restart}");
+        assert!(!registry.service.state.lock().await.stop_owed);
+    }
+}
+
+#[tokio::test]
+async fn running_dispatch_again_supersedes_an_owed_stop() {
+    let registry = registry().await;
+    registry.enroll(PLANNER).await;
+    hold_run(&registry).await;
+    let before = read(&registry, SETTINGS).await;
+    rename_column(&registry, "run", "hidden_run");
+    let stop = json!({"mode": "stopped"});
+    assert_incomplete(change(&registry, PLANNER, &before["revision"], stop.clone()).await).await;
+
+    // The operator's own writes keep working, and owe the same Stop.
+    let operator = async |mode: &str| {
+        let mut current = read(&registry, SETTINGS).await;
+        current["value"]["mode"] = json!(mode);
+        let body = json!({"revision": current["revision"], "value": current["value"]});
+        put_settings(&registry.api, SETTINGS, &BOARD_KEY, &body)
+            .await
+            .status()
+    };
+    assert_eq!(operator("running").await, StatusCode::OK);
+    assert_eq!(audit(&registry).await, [(stop, "superseded".to_owned())]);
+    assert_eq!(operator("stopped").await, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!run_is_woken(&registry).await);
+    rename_column(&registry, "hidden_run", "run");
+    assert!(schedule(&registry).await);
+    assert_eq!(audit(&registry).await[0].1, "superseded");
+    assert!(!registry.service.state.lock().await.stop_owed);
 }
 
 #[tokio::test]

@@ -1160,7 +1160,8 @@ The board's Pause, Dispatch hold and Stop controls write the Dispatch domain's
 [planner's `dispatch.set`](../contracts/service-boundary.md#planner-actions)
 change. Stop writes `stopped` in one revisioned settings update. The scheduler reads it from the in-memory read model: `held` starts no
 task's first run, `paused` starts no run, and `stopped` also revokes each live
-run so the ordinary stop custody settles it. A gated launch waits as Capacity.
+run so the ordinary stop custody settles it. If the engine can't read its runs to
+wake them, the scheduler retries until it can. A gated launch waits as Capacity.
 Running again relaunches the work; no task carries a hold for it.
 
 The board theme follows the host's settings and published themes. The scheduler's
