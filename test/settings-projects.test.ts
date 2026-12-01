@@ -175,9 +175,14 @@ test('a refused archive or restore names its engine error on the project row, an
     return json({ error: `no route ${path}` }, 404);
   }) as typeof fetch;
   const adapter = createRustAdapter(createRustApi(fetcher));
+  // While set, the project list read waits here, so a test can observe the control before the refresh lands.
+  let holdRefresh: Promise<void> | null = null;
   const invoke = async (method: string, input: unknown) => {
     if (method === 'queue.ui-snapshot') return board;
-    if (method === 'project.settings') return settingsOf([row('nucleus', 'Nucleus', [repo('acme/nucleus')], { archived })]);
+    if (method === 'project.settings') {
+      await holdRefresh;
+      return settingsOf([row('nucleus', 'Nucleus', [repo('acme/nucleus')], { archived })]);
+    }
     if (method === 'backup.list') return { snapshots: [], localError: null };
     if (method === 'rust.project.archive') return adapter.rpc(rustProjectArchive, input as never);
     return {};
@@ -187,26 +192,38 @@ test('a refused archive or restore names its engine error on the project row, an
   openProjects(ui, 1024);
   await settle(() => Boolean(ui.query('Archive Nucleus')), 'archive button');
 
+  // The row's alert is text the screen reader reads: the operation and the engine's own message, with no label overriding them.
+  const alerts = () => ui.ofType('Text').filter(node => node.props.accessibilityRole === 'alert').map(textOf);
+
   refusals.push({ status: 409, error: 'the settings changed. Read them again before saving.' });
   ui.press('Archive Nucleus');
   await settle(() => ui.text().includes("Couldn't archive Nucleus: the settings changed. Read them again before saving."), 'refused archive');
-  assert.ok(ui.query('Nucleus archive refused'), 'the refusal is an alert on the row');
+  assert.deepEqual(alerts(), ["Couldn't archive Nucleus: the settings changed. Read them again before saving."], 'the refusal is the row alert');
   assert.equal(ui.get('Archive Nucleus').props.disabled, false, 'the control is enabled again after a refusal');
   assert.deepEqual(writes, [], 'nothing was written');
 
   ui.press('Archive Nucleus');
   await settle(() => Boolean(ui.query('Restore Nucleus')) && !ui.text().includes("Couldn't archive"), 'archive retry');
   assert.deepEqual(writes, [true], 'the retry archived the project');
-  assert.equal(ui.query('Nucleus archive refused'), undefined, 'a new attempt clears the old refusal');
+  assert.deepEqual(alerts(), [], 'a new attempt clears the old refusal');
 
   refusals.push({ status: 400, error: 'Nucleus discovers project routes from T3' });
   ui.press('Restore Nucleus');
-  await settle(() => ui.text().includes("Couldn't restore Nucleus: Nucleus discovers project routes from T3"), 'refused restore');
+  await settle(() => alerts().length === 1, 'refused restore');
+  assert.deepEqual(alerts(), ["Couldn't restore Nucleus: Nucleus discovers project routes from T3"], 'a refused restore names restore, not archive');
   assert.equal(ui.get('Restore Nucleus').props.disabled, false, 'restore is enabled again after a refusal');
   assert.equal(archived, true, 'the refused restore left the project archived');
 
+  // A successful restore keeps the control busy until the list has been read again.
+  let releaseRefresh!: () => void;
+  holdRefresh = new Promise<void>(resolve => { releaseRefresh = resolve; });
   ui.press('Restore Nucleus');
-  await settle(() => Boolean(ui.query('Archive Nucleus')) && !ui.text().includes("Couldn't restore"), 'restore retry');
-  assert.deepEqual(writes, [true, false], 'the retry restored the project');
+  await settle(() => writes.length === 2, 'restore write');
+  assert.deepEqual(alerts(), [], 'a new attempt clears the restore refusal');
+  await settle(() => ui.get('Restore Nucleus').props.disabled === true, 'control busy while the list is read');
+  releaseRefresh();
+  holdRefresh = null;
+  await settle(() => Boolean(ui.query('Archive Nucleus')) && ui.get('Archive Nucleus').props.disabled === false, 'refresh settles');
+  assert.deepEqual(writes, [true, false], 'the restore wrote once and the list shows Archive');
   done(ui);
 });

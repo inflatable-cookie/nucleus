@@ -220,7 +220,6 @@ function ProjectRow({
       {archiveFailure && (
         <Text
           accessibilityRole="alert"
-          accessibilityLabel={`${name} archive refused`}
           style={{
             color: r.danger,
             fontSize: type.metadata.fontSize,
@@ -237,8 +236,10 @@ function ProjectRow({
 
 /**
  * Rust engine (Spec 070 ruling 8): archive or restore one project. A refused
- * write reports its engine error on the row and leaves the button enabled, so
- * the same press is an intentional retry; the list is read again either way.
+ * write reports its engine error on the row, and the list is read again either
+ * way. The control stays disabled until that read settles, so the label and
+ * the next press reflect the server state; after a refusal, the same press is
+ * an intentional retry.
  */
 function ArchiveButton({
   c,
@@ -271,10 +272,10 @@ function ArchiveButton({
           .catch((error: unknown) => {
             onFailure(`Couldn't ${verb.toLowerCase()} ${name}: ${errorText(error)}`);
           })
-          .finally(() => {
-            changed();
-            setBusy(false);
-          });
+          .then(() => changed())
+          // The list shows its own read failure; this only keeps the chain from rejecting.
+          .catch(() => undefined)
+          .finally(() => setBusy(false));
       }}
     />
   );
