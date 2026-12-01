@@ -1,0 +1,1 @@
+Reporting an unchanged head after a change request or a check rerun now needs `"code_changed": false`, including after a review that found no code defect. Nucleus reads that field instead of guessing from the report summary, and the head still needs an approving review before it merges.

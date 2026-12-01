@@ -265,7 +265,7 @@ impl Prompt<'_> {
             let decision = match decision {
                 Review::Approve => "approve",
                 Review::Changes if *no_code_defect => {
-                    "changes, no code defect: you may report the unchanged head"
+                    "changes, no code defect: you may report the unchanged head with \"code_changed\":false"
                 }
                 Review::Changes => "changes",
             };
@@ -428,7 +428,7 @@ impl Prompt<'_> {
         match self.role {
             Role::Worker => {
                 if self.pr.is_some() {
-                    text.push_str("After a review requests changes, report a pushed head different from the reviewed head, unless the recorded review says no code defect. After a gating check failure, a bound continuation instruction says when the unchanged head may be reported. On other resumes that only add proof or correct the PR description, report the unchanged head and describe the update in the summary.\n");
+                    text.push_str("After a review requests changes or a gating check fails, report a new pushed head. If the revision needed no code change, report the unchanged head with \"code_changed\":false inside \"work\"; never send false after changing code. This includes a no-code-defect review and a check rerun, which a bound continuation instruction must allow. On other resumes that only add proof or correct the PR description, report the unchanged head and describe the update in the summary.\n");
                 }
                 let example = serde_json::json!({"work": {
                     "url": self.pr.map_or("https://github.com/OWNER/REPO/pull/NUMBER", |pr| &pr.url),
@@ -443,7 +443,7 @@ impl Prompt<'_> {
             }
             Role::Reviewer => {
                 text.push_str("Report the verdict and complete findings here. Nucleus publishes your summary on GitHub. Cite command results and omit local paths.\n");
-                text.push_str("Pending checks are not a finding: the merge gate waits for them and handles failures, so judge the code at this head. Set no_code_defect to true only when no finding needs a code change (a PR description or missing evidence, for example); the worker may then report the same head.\n");
+                text.push_str("Pending checks are not a finding: the merge gate waits for them and handles failures, so judge the code at this head. Set no_code_defect to true only when no finding needs a code change (a PR description or missing evidence, for example); the worker is then told no push is needed.\n");
                 // The launcher already requires an observed open PR for a review.
                 let head = self.pr.map_or("FULL_SHA", |pr| pr.head.as_str());
                 for (label, decision) in [

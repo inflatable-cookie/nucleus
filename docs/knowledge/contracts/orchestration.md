@@ -201,12 +201,21 @@ A readiness report comes from the current worker. On continuation or revision,
 keep the existing checkout, source custody and PR. The report may include a
 query or anchor on the recorded GitHub PR link. Nucleus uses the recorded URL
 and verifies the reported head with GitHub before review. After changes are
-requested, a work report must name a different pushed head, including when the
-update adds proof or corrects the PR description. The exception is a verdict
-marked `no_code_defect`: its reviewer found nothing to change in the code, so
-the worker may report the same head, which returns to exact-head review. The
-reviewer reads the current PR description and receives a fresh copy from the
-verified head when it fits. Report-only work delivers the bound lane artifact at
+requested, or when a check failure returns the task for a rerun, a work report
+must name a different pushed head unless it declares `"code_changed": false`
+([Spec 070 ruling 76](../specs/070-small-engine.md#rulings)). That includes a
+verdict marked `no_code_defect`, whose reviewer found nothing to change in the
+code. A declared same head returns to exact-head review. The reviewer reads the
+current PR description and receives a fresh copy from the verified head when it
+fits.
+
+The declaration is the optional boolean `work.code_changed`. Nucleus keeps
+`false`, `true` and omission apart in storage and on retries, and never infers it
+from the summary. `true` and omission can't answer with the same head. Nucleus
+refuses such a report, and one already stored asks for a revision instead.
+`false` doesn't lift the new-head requirement after a conflict, a moved base or a
+still-failing check, and never authorizes a merge. Report-only work delivers the
+bound lane artifact at
 the exact key, version and digest.
 Its planner accepts that version with `complete`. See
 [report-only milestone QA](milestone-qa.md) and
