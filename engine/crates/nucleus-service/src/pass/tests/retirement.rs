@@ -131,7 +131,7 @@ fn live_checkout_rows(binding: &Binding, task: &Task) -> Vec<Value> {
 }
 
 #[tokio::test]
-async fn closeout_offers_recheck_when_a_role_is_not_quiet_with_an_old_accepted_hold() {
+async fn closeout_releases_the_parent_hold_and_rechecks_reported_background_work() {
     let (_home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
     let head = service.fixture().start.clone();
     let id = "closing";
@@ -185,6 +185,14 @@ async fn closeout_offers_recheck_when_a_role_is_not_quiet_with_an_old_accepted_h
         }));
     };
     publish_shell(1, busy);
+    assert!(service.active_parent_role(&row.task, checkout.path()));
+    let state = service.state.lock().await;
+    assert_eq!(service.acp_turn_view(&state, &row).unwrap(), (None, false));
+    drop(state);
+    let (result, calls) = T3::count_pass_calls(Box::pin(service.reconcile_live_parent(&row))).await;
+    result.unwrap();
+    assert!(calls.is_empty());
+
     let result = service.advance(&row, &service.host.fixture_pass()).await;
     assert!(
         matches!(result, Err(ServiceError::CloseoutQuiet)),

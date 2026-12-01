@@ -212,7 +212,8 @@ pub(super) fn wants_parent_hold(
     now: u64,
 ) -> bool {
     let task = &row.task;
-    !task.phase().is_terminal()
+    task.phase() != Phase::Closing
+        && !task.phase().is_terminal()
         && task.hold().is_none()
         && task.operator_decline().is_none()
         && dispatch != DispatchMode::Stopped
