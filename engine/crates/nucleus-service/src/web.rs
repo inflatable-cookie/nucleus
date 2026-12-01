@@ -821,7 +821,6 @@ async fn detail(
         parent_hold,
         active_child,
         source: state.store.task_source(&id)?,
-        pull_request: task.pull_request().cloned(),
         verdict: task.verdict().cloned(),
         report: task.report_task().map(ReportView::from),
         critical_review_fallbacks: state.store.critical_review_fallbacks(&id)?,
@@ -1397,6 +1396,7 @@ struct Card {
     lifecycle: nucleus_core::acp::lifecycle::Lifecycle,
     question: Option<Question>,
     hold: Option<Hold>,
+    pull_request: Option<PullRequest>,
 }
 
 impl Summary {
@@ -1478,6 +1478,7 @@ impl Card {
             },
             question: None,
             hold: None,
+            pull_request: None,
         }
     }
 
@@ -1569,6 +1570,7 @@ impl Card {
             wait_detail,
             question: task.question().cloned(),
             hold: task.hold().or(merge_hold).cloned(),
+            pull_request: task.pull_request().cloned(),
         })
     }
 
@@ -1602,7 +1604,6 @@ struct Detail {
     active_child: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     source: Option<nucleus_store::planning::ItemSource>,
-    pull_request: Option<PullRequest>,
     verdict: Option<Verdict>,
     #[serde(skip_serializing_if = "Option::is_none")]
     report: Option<ReportView>,

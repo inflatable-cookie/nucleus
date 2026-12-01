@@ -469,6 +469,49 @@ test("the Done column and task detail accept a report without a lane or PR", asy
   assert.equal(groups.history[0]?.identity.id, "audit");
 });
 
+test("Rust list rows keep older PR-omitted rows, no-PR rows, and retained PRs readable", async () => {
+  const rows = [
+    {
+      ...task("merged", "done", "example#11"),
+      title: "Merged task",
+      lanes: ["delivery"],
+      pullRequest: { url: "https://github.com/example/board-fixture/pull/11", head },
+      lifecycle: { ...task("merged", "done").lifecycle, finishedAtMs: 30_000 },
+    },
+    {
+      ...task("report", "done", "example#10"),
+      title: "Report task",
+      lanes: ["delivery"],
+      pullRequest: null,
+      lifecycle: { ...task("report", "done").lifecycle, finishedAtMs: 20_000 },
+    },
+    {
+      ...task("legacy", "done", "example#9"),
+      title: "Legacy task",
+      lanes: ["delivery"],
+      lifecycle: { ...task("legacy", "done").lifecycle, finishedAtMs: 10_000 },
+    },
+    {
+      ...task("custom-url", "cancelled", "example#8"),
+      title: "Custom URL task",
+      lanes: ["delivery"],
+      pullRequest: { url: "https://example.invalid/custom/change", head },
+      lifecycle: { ...task("custom-url", "cancelled").lifecycle, finishedAtMs: 5_000 },
+    },
+  ];
+  const requested: string[] = [];
+  const transport = createRustBoardTransport(async (url) => {
+    requested.push(String(url));
+    return Response.json(rows);
+  });
+  const parsed = await transport.list(new AbortController().signal);
+  assert.deepEqual(requested, ["/api/engine/tasks"]);
+  assert.equal(parsed[0]?.pullRequest?.url, "https://github.com/example/board-fixture/pull/11");
+  assert.equal(parsed[1]?.pullRequest, null);
+  assert.equal(parsed[2]?.pullRequest, undefined);
+  assert.equal(parsed[3]?.pullRequest?.url, "https://example.invalid/custom/change");
+});
+
 async function eventually(
   check: () => boolean,
   message: string,
@@ -1231,6 +1274,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       };
     },
   };
+  let includeCancelledPr = false;
   let hostThemeAvailable = true;
   const fetcher: typeof fetch = async (input, init) => {
     const path = String(input);
@@ -1317,10 +1361,50 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       if (path === "/api/engine/tasks/board-task/next")
         return Response.json({ ...card, commands: [] });
       assert.equal(path, "/api/engine/tasks");
-      const completed = task("finished-task", "done", "board-fixture#79");
+      const completedPr = {
+        ...task("finished-pr", "done", "board-fixture#79"),
+        attention: "finished" as const,
+        title: "Completed PR fixture",
+        lanes: ["delivery"],
+        pullRequest: { url: "https://github.com/example/board-fixture/pull/79", head },
+      };
+      completedPr.lifecycle.finishedAtMs = now - 1_800_000;
+      const completedReport = {
+        ...task("finished-report", "done", "board-fixture#78"),
+        attention: "finished" as const,
+        title: "Completed report fixture",
+        lanes: ["delivery"],
+        pullRequest: null,
+      };
+      completedReport.lifecycle.finishedAtMs = now - 3_600_000;
+      const completed = task("finished-task", "done", "board-fixture#77");
       completed.attention = "finished";
-      completed.lifecycle.finishedAtMs = now - 3_600_000;
-      return Response.json([card, held, { ...completed, title: "Completed fixture", lanes: ["delivery"] }]);
+      completed.lifecycle.finishedAtMs = now - 7_200_000;
+      const cancelledPr = {
+        ...task("cancelled-pr", "cancelled", "board-fixture#82"),
+        attention: "finished" as const,
+        title: "Cancelled PR fixture",
+        lanes: ["delivery"],
+        pullRequest: { url: "https://github.com/example/board-fixture/pull/82", head },
+      };
+      cancelledPr.lifecycle.finishedAtMs = now - 900_000;
+      const customPr = {
+        ...task("custom-pr", "done", "board-fixture#76"),
+        attention: "finished" as const,
+        title: "Custom PR fixture",
+        lanes: ["delivery"],
+        pullRequest: { url: "https://example.invalid/custom/change", head },
+      };
+      customPr.lifecycle.finishedAtMs = now - 10_800_000;
+      return Response.json([
+        card,
+        held,
+        completedPr,
+        completedReport,
+        { ...completed, title: "Completed fixture", lanes: ["delivery"] },
+        customPr,
+        ...(includeCancelledPr ? [cancelledPr] : []),
+      ]);
     }
     if (path === "/api/engine/settings/projects/fixture/removal") {
       assert.ok(operator);
@@ -2180,10 +2264,39 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   await click("Back to board");
   await click("Planning, 1 open lanes");
   await eventually(() => text().includes("2 tasks live"), "Planning counts both unfinished tasks from the native list");
+  const beforeOpenLane = requests.length;
   await click("Open lane Delivery");
   await eventually(() => selector("Recently finished")?.textContent?.includes("Completed fixture") === true,
-    "the terminal card appears in its lane");
-  assert.match(selector("Recently finished")!.textContent!, /1 in total/);
+    "the terminal cards appear in their lane");
+  const finishedText = () => selector("Recently finished")!.textContent!;
+  assert.match(finishedText(), /4 in total/);
+  assert.match(finishedText(), /Completed PR fixture[^]*PR #79/);
+  assert.match(finishedText(), /Completed report fixture[^]*No pull request/);
+  assert.match(finishedText(), /Completed fixture[^]*No pull request/);
+  assert.match(finishedText(), /Custom PR fixture[^]*https:\/\/example\.invalid\/custom\/change/);
+  assert.ok(
+    finishedText().indexOf("Completed PR fixture") < finishedText().indexOf("Completed report fixture") &&
+    finishedText().indexOf("Completed report fixture") < finishedText().indexOf("Completed fixture") &&
+    finishedText().indexOf("Completed fixture") < finishedText().indexOf("Custom PR fixture"),
+    "recently finished outcomes keep descending finishedAt order",
+  );
+  assert.deepEqual(
+    requests.slice(beforeOpenLane).filter((path) => path.startsWith("/api/engine/tasks/")),
+    [],
+    "lane outcomes do not trigger per-task detail fetches",
+  );
+  includeCancelledPr = true;
+  emit("invalidate", { taskId: "cancelled-pr", version: 8 });
+  await eventually(() => finishedText().includes("Cancelled PR fixture"),
+    "list invalidation refreshes Recently finished with the updated outcome");
+  assert.match(finishedText(), /5 in total/);
+  assert.match(finishedText(), /Cancelled PR fixture[^]*Cancelled · PR #82/);
+  assert.ok(finishedText().indexOf("Cancelled PR fixture") < finishedText().indexOf("Completed PR fixture"));
+  assert.deepEqual(
+    requests.slice(beforeOpenLane).filter((path) => path.startsWith("/api/engine/tasks/")),
+    [],
+    "invalidated lane outcomes still make no per-task detail fetches",
+  );
   await click("Working, 1");
   await click("Projects, All projects");
   await click("Project actions for Fixture project");

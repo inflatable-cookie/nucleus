@@ -1013,11 +1013,19 @@ async fn run_mounted_task_board(
     address: std::net::SocketAddr,
     cookie: &str,
 ) -> std::process::Output {
+    run_mounted_board("test/support/mounted-rust-task.mjs", address, cookie).await
+}
+
+async fn run_mounted_board(
+    script: &str,
+    address: std::net::SocketAddr,
+    cookie: &str,
+) -> std::process::Output {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let mut child = tokio::process::Command::new("node");
     child
         .current_dir(root)
-        .arg("test/support/mounted-rust-task.mjs")
+        .arg(script)
         .env("BOARD_FIXTURE_ORIGIN", format!("http://{address}"))
         .env("BOARD_FIXTURE_COOKIE", cookie)
         .kill_on_drop(true);

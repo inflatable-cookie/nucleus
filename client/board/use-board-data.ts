@@ -97,6 +97,13 @@ function needsAttention(task: RustTask): boolean {
   return task.attention === "attention";
 }
 
+function pullRequestNumber(url: string | null | undefined): number | null {
+  const match = url?.match(/\/pull\/(\d+)(?:$|[/?#])/);
+  if (!match) return null;
+  const parsed = Number(match[1]);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
 /**
  * The Planning tab's reads: the projects it lists, the open lane, its document
  * and task page, and the lane's leads.
@@ -148,10 +155,11 @@ export function usePlanningData({
         for (const task of rows) {
           if (task.phase === "done" || task.phase === "cancelled") {
             const at = task.lifecycle.finishedAtMs;
+            const prUrl = task.pullRequest?.url ?? null;
             recentOutcomes.push({
               taskId: task.identity.id, title: task.title ?? task.reference ?? task.identity.reference,
               outcome: task.phase, finishedAt: at == null ? null : new Date(at).toISOString(),
-              prNumber: null, prUrl: null,
+              prNumber: pullRequestNumber(prUrl), prUrl,
             });
           } else {
             live.push(task);
