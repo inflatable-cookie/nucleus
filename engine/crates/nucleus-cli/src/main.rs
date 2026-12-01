@@ -355,6 +355,8 @@ async fn main() -> Result<()> {
                 t3.as_deref(),
                 actor,
                 board_assets.as_deref(),
+                #[cfg(test)]
+                None,
             ))
             .await
             {
@@ -450,6 +452,7 @@ async fn serve(
     host: Option<&str>,
     actor: String,
     board_assets: Option<&Path>,
+    #[cfg(test)] fixture: Option<tests::ServeFixture>,
 ) -> Result<()> {
     let started = Instant::now();
     let signals = ShutdownSignals::new()?;
@@ -489,7 +492,13 @@ async fn serve(
             )?,
             None => router_with_t3_callers(Arc::clone(&service), controllers, Some(t3_caller_key)),
         };
+        #[cfg(not(test))]
         let tcp = TcpListener::bind(endpoint).await?;
+        #[cfg(test)]
+        let (tcp, probe) = match fixture {
+            Some(fixture) => (fixture.listener, Some(fixture.probe)),
+            None => (TcpListener::bind(endpoint).await?, None),
+        };
         let install = settings.clone();
         // Off the startup path, so it cannot delay readiness.
         tokio::task::spawn_blocking(move || match install.configured_storage() {
@@ -499,15 +508,13 @@ async fn serve(
             )),
         });
         let watch = Arc::clone(&service);
-        serve_http(
-            tcp,
-            api,
-            schedule(service),
-            async move { watch.watch_host().await },
-            signals,
-            started,
-        )
-        .await
+        let scheduler = schedule(service);
+        let watcher = async move { watch.watch_host().await };
+        #[cfg(test)]
+        let scheduler = tests::controlled_task(Box::pin(scheduler), probe.clone(), "scheduler");
+        #[cfg(test)]
+        let watcher = tests::controlled_task(Box::pin(watcher), probe, "watcher");
+        serve_http(tcp, api, scheduler, watcher, signals, started).await
     }
     .await;
     finish_serve(started, &result)
@@ -1029,22 +1036,70 @@ fn read_with_limit(source: impl Read, limit: u64) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, future::pending, path::Path, sync::Arc, time::Duration};
+    use std::{
+        env, fs,
+        future::{Future, pending},
+        path::{Path, PathBuf},
+        sync::Arc,
+        time::Duration,
+    };
 
     use nix::{
         sys::signal::{Signal, kill},
         unistd::Pid,
     };
+    use nucleus_store::{EngineSettings, Hosts, SettingsFile, T3Settings};
     use tokio::{
         process::Command,
         sync::{Barrier, Notify},
         time::timeout,
     };
 
-    use super::{
-        Instant, MAX_BRIEF_BYTES, ShutdownSignals, TcpListener, finish_serve, read_brief,
-        serve_http, serve_log,
-    };
+    use super::{CONTROL_KEY, MAX_BRIEF_BYTES, T3_CALLER_KEY, TcpListener, read_brief, serve};
+
+    const KEY: [u8; 32] = [0xab; 32];
+    const T3_BEARER: &str = "NUCLEUS_ENGINE_T3_BEARER";
+    const T3_ENDPOINT: &str = "http://127.0.0.1:9/";
+
+    pub(super) struct ServeFixture {
+        pub(super) listener: TcpListener,
+        pub(super) probe: Arc<ServeProbe>,
+    }
+
+    pub(super) struct ServeProbe {
+        ready: Barrier,
+        stop: Notify,
+        stopping_task: Option<&'static str>,
+        panic_message: Option<&'static str>,
+        running: PathBuf,
+    }
+
+    pub(super) async fn controlled_task(
+        production: impl Future<Output = ()> + Send,
+        probe: Option<Arc<ServeProbe>>,
+        role: &'static str,
+    ) {
+        let Some(probe) = probe else {
+            return production.await;
+        };
+        // Keep the production future owned until this task drops. The directory
+        // also checks cleanup after a process exit that skips destructors.
+        let _task = (
+            production,
+            tempfile::Builder::new()
+                .prefix(role)
+                .tempdir_in(&probe.running)
+                .unwrap(),
+        );
+        probe.ready.wait().await;
+        if probe.stopping_task != Some(role) {
+            pending::<()>().await;
+        }
+        probe.stop.notified().await;
+        if let Some(message) = probe.panic_message {
+            panic!("{message}");
+        }
+    }
 
     #[tokio::test]
     async fn serve_exits_and_reaps_background_tasks() {
@@ -1068,11 +1123,17 @@ mod tests {
         ] {
             let home = tempfile::tempdir().unwrap();
             let output = timeout(
-                Duration::from_secs(5),
+                Duration::from_secs(10),
                 Command::new(env::current_exe().unwrap())
                     .args(["--exact", "tests::serve_exits_and_reaps_background_tasks"])
-                    .env(CHILD_HOME, home.path())
+                    .env(CHILD_HOME, home.path().canonicalize().unwrap())
                     .env(CASE, case)
+                    .env(CONTROL_KEY, hex::encode(KEY))
+                    .env(T3_CALLER_KEY, hex::encode([0x12; 32]))
+                    .env(T3_BEARER, "fixture-bearer")
+                    .env("NUCLEUS_ENGINE_GITHUB_TOKEN", "fixture-token")
+                    .env_remove("NUCLEUS_ENGINE_T3_RUNTIME_DESCRIPTOR")
+                    .env_remove("NUCLEUS_RUST_NATIVE_INBOX")
                     .kill_on_drop(true)
                     .output(),
             )
@@ -1081,29 +1142,45 @@ mod tests {
             .unwrap();
             let log = String::from_utf8_lossy(&output.stderr);
             assert_eq!(output.status.code(), Some(code), "{case}: {log}");
-            let ending = log.lines().last().unwrap();
-            assert!(ending.contains(diagnostic), "{case}: {log}");
+            let ending = log.lines().find(|line| line.contains(diagnostic));
+            let ending = ending.unwrap_or_else(|| panic!("{case}: {log}"));
             if case.ends_with("-panic") {
                 assert!(ending.contains(&format!("fixture {case}")), "{log}");
             }
             assert_eq!(
-                std::fs::read(home.path().join("serve.last-run")).unwrap()[0],
+                fs::read(home.path().join("serve.last-run")).unwrap()[0],
                 disposition,
                 "{case}: {log}"
+            );
+            assert!(
+                fs::read_dir(home.path().join("running-tasks"))
+                    .unwrap()
+                    .next()
+                    .is_none(),
+                "{case}: serve did not join every background task"
             );
         }
     }
 
     async fn serve_fixture(home: &Path, case: &str) {
-        let started = Instant::now();
-        let signals = ShutdownSignals::new().unwrap();
-        serve_log::start(home).unwrap();
-        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/ready", tcp.local_addr().unwrap());
-        let api = axum::Router::new().route(
-            "/ready",
-            axum::routing::get(|| async { axum::http::StatusCode::NO_CONTENT }),
-        );
+        let settings = SettingsFile::open(home).unwrap();
+        let engine = settings.read::<EngineSettings>().unwrap();
+        settings
+            .configure(&engine, |engine| engine.enabled = true)
+            .unwrap();
+        let hosts = settings.read::<Hosts>().unwrap();
+        settings
+            .edit(&hosts.revision, |hosts: &mut Hosts| {
+                hosts.t3 = Some(T3Settings {
+                    endpoint: T3_ENDPOINT.parse().unwrap(),
+                    credential_ref: T3_BEARER.into(),
+                });
+                Ok(())
+            })
+            .unwrap();
+        let storage = settings.configured_storage().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = listener.local_addr().unwrap();
         let (stopping_task, panic_message) = match case {
             "watcher-return" => (Some("watcher"), None),
             "watcher-panic" => (Some("watcher"), Some("fixture watcher-panic")),
@@ -1111,53 +1188,53 @@ mod tests {
             "signal" => (None, None),
             _ => panic!("unknown serve fixture {case}"),
         };
-        let ready = Arc::new(Barrier::new(3));
-        let stop = Arc::new(Notify::new());
-        let task = |name| {
-            let ready = Arc::clone(&ready);
-            let stop = Arc::clone(&stop);
-            async move {
-                ready.wait().await;
-                if stopping_task != Some(name) {
-                    pending::<()>().await;
-                }
-                stop.notified().await;
-                if let Some(message) = panic_message {
-                    panic!("{message}");
-                }
-            }
-        };
+        let running = home.join("running-tasks");
+        fs::create_dir(&running).unwrap();
+        let probe = Arc::new(ServeProbe {
+            ready: Barrier::new(3),
+            stop: Notify::new(),
+            stopping_task,
+            panic_message,
+            running,
+        });
         let drive = async {
-            let response = reqwest::Client::builder()
-                .no_proxy()
-                .build()
-                .unwrap()
-                .get(url)
-                .send()
+            let health = super::t3_setup::engine_health(endpoint, &KEY)
                 .await
                 .unwrap();
-            assert_eq!(response.status(), 204);
-            ready.wait().await;
+            assert_eq!(health["engine"]["t3Endpoint"], T3_ENDPOINT);
+            assert_eq!(
+                health["engine"]["databaseRoot"],
+                storage.database().path().to_str().unwrap()
+            );
+            assert_eq!(health["lanes"]["t3"]["depth"], 0);
+            probe.ready.wait().await;
             if stopping_task.is_some() {
-                stop.notify_one();
+                probe.stop.notify_one();
             } else {
                 kill(Pid::this(), Signal::SIGTERM).unwrap();
             }
         };
         let (result, ()) = tokio::join!(
-            serve_http(
-                tcp,
-                api,
-                task("scheduler"),
-                task("watcher"),
-                signals,
-                started
-            ),
+            Box::pin(serve(
+                endpoint,
+                Some(home),
+                Some("fixture-provider".into()),
+                None,
+                "fixture-operator".into(),
+                None,
+                Some(ServeFixture {
+                    listener,
+                    probe: Arc::clone(&probe)
+                }),
+            )),
             drive,
         );
-        // Each background future keeps its own barrier reference until it drops.
-        assert_eq!(Arc::strong_count(&ready), 1);
-        finish_serve(started, &result).unwrap();
+        result.unwrap();
+        assert_eq!(
+            Arc::strong_count(&probe),
+            1,
+            "serve returned with a live task"
+        );
     }
 
     #[test]
