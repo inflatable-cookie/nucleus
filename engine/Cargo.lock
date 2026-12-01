@@ -1661,6 +1661,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hex",
  "log",
+ "longhorn-config",
  "longhorn-core",
  "longhorn-credential-keyring",
  "longhorn-git-workspace",

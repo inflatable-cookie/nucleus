@@ -11,6 +11,7 @@ mod inbox;
 mod merge_attempt;
 mod numbers;
 mod parent_delivery;
+mod planner_actions;
 pub mod planning;
 mod project_events;
 mod review_publication;
@@ -43,6 +44,7 @@ pub use merge_attempt::{
     MERGE_RETRY_AUTHORIZED, MergeAnswer, MergeAttempts, MergeBinding, MergeBlock, MergeClaim,
 };
 pub use parent_delivery::{ParentDelivery, ParentResult};
+pub use planner_actions::{ActionOutcome, PlannerAction, PlannerActionIntent};
 pub use project_events::{ProjectAction, ProjectAudit, ProjectEvent};
 pub use review_publication::{ReviewIntent, ReviewPublication, ReviewPublicationOutcome};
 pub use settings::{
@@ -417,6 +419,7 @@ impl Store {
         )?;
         tx.execute(board_state::SCHEMA, [])?;
         tx.execute_batch(project_events::SCHEMA)?;
+        tx.execute(planner_actions::SCHEMA, [])?;
         Ok(())
     }
 

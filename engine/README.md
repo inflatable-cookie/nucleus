@@ -234,6 +234,10 @@ publish the local settings change and wake the scheduler.
 Capacity changes wake local waiters. GitHub's branch rules and the exact-head
 approval govern the merge.
 
+A verified project planner changes Dispatch on the operator's instruction with
+`nucleus dispatch.set`. See
+[planner actions](../docs/knowledge/contracts/service-boundary.md#planner-actions).
+
 The explicit `--t3` endpoint overrides the saved T3 connection for that run.
 Apply saved connection and storage changes on the next start.
 Storage reports the running process's active paths and the verified archive

@@ -842,56 +842,94 @@ async fn save_dispatch(
     value: DispatchSettings,
 ) -> Result<Value, ApiError> {
     let mut state = service.state.lock().await;
-    let prior = state
-        .settings
-        .dispatch
-        .as_ref()
-        .map(|dispatch| dispatch.mode);
-    let result = edit(&service.settings, revision, move |current| {
-        *current = value;
-        Ok(())
-    })
-    .await;
-    match result {
-        Ok((saved, changed)) => {
-            if changed {
-                let stopping = saved.value.mode == DispatchMode::Stopped
-                    && prior != Some(DispatchMode::Stopped);
-                state.settings.dispatch = Some(saved.value.clone());
-                if prior != Some(saved.value.mode) {
-                    state
-                        .schedule
-                        .dispatch_changed(saved.value.mode == DispatchMode::Running);
+    let published = service
+        .publish_dispatch(&mut state, revision, move |current| {
+            *current = value;
+            Ok(())
+        })
+        .await;
+    // A Stop is delivered even when storage couldn't confirm its save.
+    let delivered = state.deliver_stop();
+    let published = published?;
+    // Only the change which stops Dispatch fails with its wake.
+    if published.stopped {
+        delivered?;
+    }
+    Ok(json!(published.saved))
+}
+
+/// A saved Dispatch edit.
+pub(crate) struct DispatchPublication {
+    pub(crate) saved: SettingsSnapshot<DispatchSettings>,
+    pub(crate) changed: bool,
+    /// This edit stopped Dispatch.
+    pub(crate) stopped: bool,
+}
+
+impl Service {
+    /// Publish a Dispatch edit at a revision and apply it. A new Stop is left
+    /// owed: the caller holds the state lock and delivers it with
+    /// `deliver_stop`, whether or not the save was confirmed.
+    pub(crate) async fn publish_dispatch(
+        &self,
+        state: &mut crate::State,
+        revision: String,
+        patch: impl FnOnce(&mut DispatchSettings) -> Result<(), StorageError> + Send + 'static,
+    ) -> Result<DispatchPublication, StorageError> {
+        let prior = state
+            .settings
+            .dispatch
+            .as_ref()
+            .map(|dispatch| dispatch.mode);
+        let edited = edit(&self.settings, revision, patch).await;
+        #[cfg(test)]
+        let edited = self.fixture_unconfirmed_save(edited);
+        match edited {
+            Ok((saved, changed)) => {
+                let mut stopped = false;
+                if changed {
+                    stopped = saved.value.mode == DispatchMode::Stopped
+                        && prior != Some(DispatchMode::Stopped);
+                    state.settings.dispatch = Some(saved.value.clone());
+                    if prior != Some(saved.value.mode) {
+                        state
+                            .schedule
+                            .dispatch_changed(saved.value.mode == DispatchMode::Running);
+                    }
+                    state.refresh_allowance_clock();
+                    self.title_wake.notify_one();
+                    state.stop_owed |= stopped;
+                    self.wake_settings_capacity(state);
                 }
-                state.refresh_allowance_clock();
-                service.title_wake.notify_one();
-                if stopping {
-                    wake_runs(&mut state)?;
-                }
-                service.wake_settings_capacity(&mut state);
+                Ok(DispatchPublication {
+                    saved,
+                    changed,
+                    stopped,
+                })
             }
-            Ok(json!(saved))
-        }
-        Err(error) => {
-            if error.may_have_published() {
-                // Fall back to a read of the atomically replaced file before admitting more work.
-                let saved = read::<DispatchSettings>(&service.settings).await;
-                state.settings.dispatch = saved.ok().map(|snapshot| snapshot.value);
-                let mode = state
-                    .settings
-                    .dispatch
-                    .as_ref()
-                    .map(|dispatch| dispatch.mode);
-                if prior != mode {
-                    state
-                        .schedule
-                        .dispatch_changed(mode == Some(DispatchMode::Running));
+            Err(error) => {
+                if error.may_have_published() {
+                    // Fall back to a read of the atomically replaced file before admitting more work.
+                    let saved = read::<DispatchSettings>(&self.settings).await;
+                    state.settings.dispatch = saved.ok().map(|snapshot| snapshot.value);
+                    let mode = state
+                        .settings
+                        .dispatch
+                        .as_ref()
+                        .map(|dispatch| dispatch.mode);
+                    if prior != mode {
+                        state
+                            .schedule
+                            .dispatch_changed(mode == Some(DispatchMode::Running));
+                    }
+                    state.refresh_allowance_clock();
+                    self.title_wake.notify_one();
+                    state.stop_owed |=
+                        mode == Some(DispatchMode::Stopped) && prior != Some(DispatchMode::Stopped);
+                    self.wake_settings_capacity(state);
                 }
-                state.refresh_allowance_clock();
-                service.title_wake.notify_one();
-                service.wake_settings_capacity(&mut state);
+                Err(error)
             }
-            Err(error.into())
         }
     }
 }
@@ -1000,15 +1038,59 @@ impl Service {
     }
 }
 
-/// A global stop reaches every task that holds a run on its next pass.
-fn wake_runs(state: &mut crate::State) -> Result<(), ServiceError> {
-    let now = Instant::now();
-    for id in state.store.run_ids()? {
-        state
-            .schedule
-            .wake(&id, now, crate::schedule::Priority::Wake);
+impl crate::State {
+    /// Deliver a Stop which is still owed to the runs. It stays owed until every
+    /// run is woken, so the scheduler and a planner's repeat can try again.
+    pub(crate) fn deliver_stop(&mut self) -> Result<(), StoreError> {
+        if !self.stop_owed {
+            return Ok(());
+        }
+        // An unreadable mode proves nothing, so the Stop stays owed.
+        let Some(mode) = self
+            .settings
+            .dispatch
+            .as_ref()
+            .map(|dispatch| dispatch.mode)
+        else {
+            return Ok(());
+        };
+        // A later change which left Stopped owes no wake.
+        if mode == DispatchMode::Stopped {
+            // A global stop reaches every task that holds a run on its next pass.
+            let now = Instant::now();
+            for id in self.store.run_ids()? {
+                self.schedule
+                    .wake(&id, now, crate::schedule::Priority::Wake);
+            }
+        }
+        self.stop_owed = false;
+        Ok(())
     }
-    Ok(())
+}
+
+#[cfg(test)]
+impl Service {
+    /// Fail a saved edit the way Longhorn does when it replaced the file but
+    /// couldn't sync its directory.
+    fn fixture_unconfirmed_save<T>(
+        &self,
+        edited: Result<T, StorageError>,
+    ) -> Result<T, StorageError> {
+        use longhorn_config::{MutationError, PublicationFailure, PublicationStage};
+        let unconfirmed = self
+            .unconfirmed_dispatch_saves
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if edited.is_err() || !unconfirmed {
+            return edited;
+        }
+        Err(MutationError::Publication(PublicationFailure {
+            stage: PublicationStage::SyncDirectory,
+            path: "dispatch.json".into(),
+            published: true,
+            detail: "synthetic sync failure".into(),
+        })
+        .into())
+    }
 }
 
 #[cfg(test)]
