@@ -142,6 +142,14 @@ estimate only if its source and exact deadline still match. The clear leaves
 any pause in `pausedGroups` in effect. A repeat after a clear returns a
 conflict. Deadlines use Unix milliseconds.
 
+`nucleus merge-hold.release REF --version N --hold-id ID --reason TEXT` releases
+an operator-owned merge hold matching the task version and `mergeHold.id` from
+`next`, leaving any standard task hold, planner-owned merge hold, review, merge
+and Dispatch gates untouched. `merge-hold.amend REF --version N --hold-id ID
+--reason TEXT [--brief-version V]` amends the brief from stdin to remove or
+replace that operator-owned merge hold through the same brief validation and PR
+head checks, keeping operator ownership on a replacement hold.
+
 `planner.actions` lists the newest 100 records. See the
 [planner action](../../../engine/crates/nucleus-service/src/planner_action.rs),
 its [routes](../../../engine/crates/nucleus-service/src/web/planner_actions.rs)

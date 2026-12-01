@@ -108,6 +108,26 @@ impl Store {
         crate::one_row(changed)
     }
 
+    /// Whether a planner action with the exact action, target and change has
+    /// already been recorded as applied or pending (outcome unrecorded).
+    ///
+    /// # Errors
+    /// Returns an error if the records cannot be read.
+    pub fn has_planner_action_intent(
+        &self,
+        action: &str,
+        target: &str,
+        change: &Value,
+    ) -> Result<bool, StoreError> {
+        let mut query = self.connection.prepare_cached(
+            "SELECT 1 FROM planner_actions
+             WHERE action = ?1 AND target = ?2 AND change = ?3
+               AND outcome IN ('applied', 'pending')
+             LIMIT 1",
+        )?;
+        Ok(query.exists(params![action, target, change.to_string()])?)
+    }
+
     /// Read the newest planner actions, newest first.
     ///
     /// # Errors

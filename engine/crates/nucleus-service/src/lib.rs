@@ -216,6 +216,8 @@ pub enum ServiceError {
         "The change was saved, but Stop has not reached every run. Nucleus keeps retrying. Repeat the command to check it."
     )]
     PlannerActionIncomplete(#[source] nucleus_store::StoreError),
+    #[error("amendment does not change or remove the operator-owned merge hold; use nucleus amend")]
+    MergeHoldUnchanged,
     #[error("answering an operator decision requires the operator binding")]
     DecisionOperator,
     #[error("The question has not been delivered to a planner. Read Next after delivery.")]
