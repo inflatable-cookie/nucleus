@@ -16,10 +16,23 @@ pub const USAGE_APPROVE: &str = "approve";
 const PROCESS_DECISION: &str = "closeout-process-";
 
 impl Decision {
-    /// A decision an older engine raised about a process holding a checkout.
+    /// Why this engine closes an open decision that an older engine raised.
     #[must_use]
-    pub fn is_process_custody(&self) -> bool {
-        self.author == "Nucleus" && self.task.is_none() && self.id.starts_with(PROCESS_DECISION)
+    pub fn obsolete(&self) -> Option<&'static str> {
+        if self.withdrawn || self.answer.is_some() {
+            None
+        } else if self
+            .task
+            .as_ref()
+            .is_some_and(|task| task.kind == DecisionKind::AuthorModels)
+        {
+            Some("author models no longer needed")
+        } else {
+            (self.author == "Nucleus"
+                && self.task.is_none()
+                && self.id.starts_with(PROCESS_DECISION))
+            .then_some("Checkout retirement now follows Dispatch, T3, and Git.")
+        }
     }
 }
 
@@ -151,11 +164,11 @@ impl Store {
         Ok(decision)
     }
 
-    /// Close an open process decision from an older engine and record why.
+    /// Close an open obsolete decision and record why.
     ///
     /// # Errors
     /// Returns an error if the decision or its history cannot be saved.
-    pub fn supersede_process_decision(
+    pub fn supersede_obsolete_decision(
         &mut self,
         project: &str,
         id: &str,
@@ -165,9 +178,9 @@ impl Store {
         let Some(mut decision) = read::<Decision>(&tx, DecisionRecord, project, id)? else {
             return Ok(false);
         };
-        if !decision.is_process_custody() || decision.withdrawn || decision.answer.is_some() {
+        let Some(note) = decision.obsolete() else {
             return Ok(false);
-        }
+        };
         decision.withdrawn = true;
         save(
             &tx,
@@ -181,10 +194,7 @@ impl Store {
         tx.execute(
             "UPDATE planning_history SET snapshot = json_set(snapshot, '$.note', ?1)
              WHERE sequence = ?2",
-            params![
-                "Checkout retirement now follows Dispatch, T3, and Git.",
-                tx.last_insert_rowid()
-            ],
+            params![note, tx.last_insert_rowid()],
         )?;
         tx.commit()?;
         Ok(true)
@@ -420,9 +430,8 @@ fn require_task_question(
                 && row.task.operator_decline().is_none()
         }
         DecisionKind::UsagePermission => !row.task.phase().is_terminal(),
-        DecisionKind::AuthorModels => {
-            row.version == target.task_version && row.task.can_declare_author_models()
-        }
+        // Retired by Spec 070 ruling 74; stored records stay readable.
+        DecisionKind::AuthorModels => false,
     }) {
         Ok(())
     } else {

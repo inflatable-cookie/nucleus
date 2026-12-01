@@ -94,8 +94,9 @@ cannot be steered to a stronger model (nucleus#033, 2026-09-27).
 
 [Spec 070 ruling 64](070-small-engine.md#rulings) governs model choice at dispatch.
 A required worker and reviewer can name the same model or profile. A worker
-`profileRequests` entry takes precedence over a legacy preference. Review
-entry still needs a concrete external author declaration.
+`profileRequests` entry takes precedence over a legacy preference. A review
+entry needs no external author declaration
+([ruling 74](070-small-engine.md#rulings)).
 
 ## Capability ratings and task complexity (Tom, 2026-10-12)
 

@@ -159,8 +159,6 @@ pub enum ServiceError {
     Input,
     #[error("Could not verify the pull request base. {0}.")]
     ReviewBase(#[source] ForgeError),
-    #[error("author models require the operator or a planner relaying the operator’s exact words")]
-    AuthorDeclarationOperator,
     #[error("{0}")]
     AuthorDeclaration(&'static str),
     #[error("queue.complexity is required: very_low, low, medium, high or very_high")]
@@ -425,7 +423,7 @@ impl Service {
         {
             runtime_settings.projects = Some(store.clean_removed_projects(&settings)?.value);
         }
-        native_inbox::supersede_process_decisions(&mut store, &runtime_settings)?;
+        native_inbox::supersede_obsolete_decisions(&mut store, &runtime_settings)?;
         let allowance_clock = allowance::Clock::new(store.allowance_elapsed()?);
         host.use_held_shell();
         let github_accounts = Arc::new(github_accounts::GitHubAccounts::new(settings.clone()));
@@ -631,11 +629,6 @@ impl Service {
         if let Err(error) = &result
             && let Some((wait, WaitDetail::Profile { detail, .. })) = profiles::refusal(error)
         {
-            if wait == WaitReason::AuthorModels
-                && row.task.identity().entry == nucleus_core::Entry::ReviewEntry
-            {
-                return Ok(Some(Ok(Action::Wait(wait))));
-            }
             let text = format!("{} is waiting to launch. {detail}", row.reference());
             let notice = self
                 .advance_planner_notice(&row, report_only::PlannerNotice::Profile, &text)
@@ -2293,10 +2286,6 @@ fn task_wait(
             (Some(Wait::ForgeUnknown), None)
         }
         Err(ServiceError::InboxUnavailable { .. }) => (Some(Wait::Question), None),
-        Ok(Action::Wait(Wait::AuthorModels)) => observation(
-            Wait::AuthorModels,
-            "Declare models on the board, or a planner can run nucleus declare-author-models REF FILE --relayed QUOTE with the operator’s exact words. GitHub must confirm the recorded head. If the head changed, cancel the review in the Inbox and submit the current head.",
-        ),
         Ok(Action::Wait(Wait::DispatchPaused)) => {
             observation(Wait::DispatchPaused, "Waiting for Dispatch to resume.")
         }

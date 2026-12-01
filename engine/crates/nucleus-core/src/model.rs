@@ -861,7 +861,7 @@ pub(crate) struct WorkContinuation {
     pub(crate) checks_may_rerun: bool,
 }
 
-/// Operator-supplied evidence of the models that contributed to an external PR.
+/// Attested evidence of the models that contributed to an external PR.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AuthorDeclaration {
@@ -1074,7 +1074,7 @@ impl Task {
         }
     }
 
-    /// Bind the operator's declaration to this review entry's original PR head.
+    /// Bind an author declaration to this review entry's original PR head.
     #[must_use]
     pub fn with_author_declaration(mut self, declaration: AuthorDeclaration) -> Option<Self> {
         if !self.can_declare_author_models() || !declaration.is_valid() {
@@ -1096,7 +1096,7 @@ impl Task {
         }
     }
 
-    /// An operator can attest the original head before this review entry launches.
+    /// Author models can be recorded once, before this review entry launches.
     #[must_use]
     pub fn can_declare_author_models(&self) -> bool {
         self.identity.entry == Entry::ReviewEntry
@@ -1106,6 +1106,13 @@ impl Task {
             && self.question.is_none()
             && self.threads.launch_sequence == 0
             && self.threads.review_author.is_none()
+    }
+
+    pub(crate) fn known_author_models(&self) -> &[String] {
+        self.threads
+            .review_author
+            .as_ref()
+            .map_or(&[], |author| author.declaration.models.as_slice())
     }
 
     /// Return the external author evidence when the task head has known provenance.

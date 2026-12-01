@@ -1,16 +1,11 @@
 use std::{
     collections::BTreeMap,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, atomic::Ordering},
     time::Instant,
 };
 
 use axum::{
     Json, Router,
-    http::StatusCode,
-    response::IntoResponse,
     routing::{get, post},
 };
 use nucleus_core::{
@@ -248,136 +243,136 @@ async fn review_entry_routes_attested_authors_through_review_and_first_revision(
 }
 
 #[tokio::test]
-async fn a_moved_review_head_keeps_the_author_models_decision() {
-    assert_author_models_decision_with_forge_problem(false).await;
+async fn an_undeclared_review_entry_launches_with_the_shared_model_notice() {
+    // Commits that name no model, and a commit list GitHub cannot serve.
+    for message in [
+        Some("Fix the greeting\n\nCo-Authored-By: Cursor <cursoragent@cursor.com>"),
+        None,
+    ] {
+        let review = launch_undeclared_review(
+            message,
+            json!({"profiles": [
+                {"name":"Only", "selection":{"id":"overlap", "provider":"codex", "model":"claude-opus-5-5", "capability":"mechanical"}}
+            ]}),
+        )
+        .await;
+        let notice = "Review may share claude-opus-5-5 with the author: author models unknown";
+        let task = &review.row.task;
+        assert!(task.review_author().is_none());
+        assert!(task.run().unwrap().launch().input.contains(notice));
+        let state = review.service.state.lock().await;
+        let recorded = state.store.last_shared_model(&task.identity().id).unwrap();
+        assert_eq!(recorded.as_deref(), Some(notice));
+        assert!(crate::native_inbox::pending(&state).unwrap().is_empty());
+        assert!(state.store.next_tell().unwrap().is_none());
+    }
 }
 
 #[tokio::test]
-async fn a_forge_error_keeps_the_author_models_decision() {
-    assert_author_models_decision_with_forge_problem(true).await;
+async fn commit_trailers_name_the_authors_of_an_undeclared_review_entry() {
+    let review = launch_undeclared_review(
+        Some("Fix the greeting\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"),
+        json!({"profiles": [
+            {"name":"Author", "selection":{"id":"author", "provider":"codex", "model":"claude-opus-5-5", "capability":"mechanical"}},
+            {"name":"Different", "selection":{"id":"overlap", "provider":"codex", "model":"gpt-6.2-sol", "capability":"mechanical"}}
+        ]}),
+    )
+    .await;
+    let author = review.row.task.review_author().unwrap();
+    assert_eq!(author.models, ["anthropic/claude-opus-5-5"]);
+    assert_eq!(author.github_author, "fixture-author");
+    assert_eq!(author.attested_by, "commit trailers");
+    let launch = review.row.task.run().unwrap().launch();
+    assert!(
+        launch
+            .input
+            .contains("Declared author models: anthropic/claude-opus-5-5")
+    );
+    assert!(!launch.input.contains("Review may share"));
+    let history = review
+        .service
+        .history(&review.row.task.identity().id, None, 20)
+        .await
+        .unwrap();
+    let reserved = history
+        .iter()
+        .find(|event| event.content.kind == "run_reserved")
+        .unwrap();
+    let detail: Value = serde_json::from_str(&reserved.content.detail).unwrap();
+    assert_eq!(
+        detail["authorModels"],
+        json!({"source": "trailers", "models": ["anthropic/claude-opus-5-5"]})
+    );
 }
 
-async fn assert_author_models_decision_with_forge_problem(outage: bool) {
-    let (_home, mut service) = fixture(nucleus_forge::GitHub::new("fixture").unwrap());
+struct UndeclaredReview {
+    _home: tempfile::TempDir,
+    service: Arc<Service>,
+    row: TaskRow,
+    servers: [tokio::task::JoinHandle<()>; 2],
+}
+
+impl Drop for UndeclaredReview {
+    fn drop(&mut self) {
+        for server in &self.servers {
+            server.abort();
+        }
+    }
+}
+
+/// Admit a review entry with no declaration and send its first reviewer on
+/// the `overlap` profile. `message` is the head commit GitHub lists, if any.
+async fn launch_undeclared_review(message: Option<&str>, profiles: Value) -> UndeclaredReview {
+    let (home, mut service) = fixture(nucleus_forge::GitHub::new("fixture").unwrap());
     let pr = PullRequest {
         url: format!("https://github.com/{REPOSITORY}/pull/1"),
         head: service.fixture().start,
     };
-    let moved: nucleus_core::Head = "f".repeat(40).parse().unwrap();
-    let changed = Arc::new(AtomicBool::new(false));
-    let initial = forge_pull(&pr.head);
-    let revised = forge_pull(&moved);
-    let checks = forge_checks(&moved);
-    let (forge, server) = serve_forge(
-        Router::new()
-            .route(
-                &format!("/repos/{REPOSITORY}/pulls/1"),
-                get({
-                    let changed = Arc::clone(&changed);
-                    move || async move {
-                        if !changed.load(Ordering::Relaxed) {
-                            Json(initial).into_response()
-                        } else if outage {
-                            StatusCode::SERVICE_UNAVAILABLE.into_response()
-                        } else {
-                            Json(revised).into_response()
-                        }
-                    }
-                }),
-            )
-            .route("/graphql", post(move || async { Json(checks) })),
-    )
-    .await;
-    service.forge = forge;
-    let service = Arc::new(service);
-    let id = "unattested-review";
-    let row = admit_review_entry(&service, id, &pr, None).await.unwrap();
-    changed.store(true, Ordering::Relaxed);
-    for _ in 0..2 {
-        wake(&service, &[id]).await;
-        assert!(matches!(
-            pass(&service).await[0].result,
-            Ok(Action::Wait(WaitReason::AuthorModels))
-        ));
-    }
-    assert_eq!(service.task(id).await.unwrap(), row);
-    let decision = {
-        let state = service.state.lock().await;
-        if outage {
-            assert!(!service.forge_backoff().is_zero());
-        } else {
-            assert!(matches!(state.command_observation(&row).forge,
-                Observed::Known(Forge::Open { pr, .. }) if pr.head == moved));
-        }
-        let mut pending = crate::native_inbox::pending(&state).unwrap();
-        assert_eq!(pending.len(), 1);
-        pending.pop().unwrap()
-    };
-    assert_eq!(decision.task.as_ref().unwrap().task_id, id);
-    let operator = Authority::Operator {
-        actor: "operator".into(),
-    };
-    let next = read_next(&service, id, &operator).await;
-    assert_eq!(next["wait"], "author_models");
-    assert!(
-        next["waitDetail"]
-            .as_str()
-            .unwrap()
-            .contains("recorded head")
-    );
-    assert!(
-        service
-            .history(id, None, 20)
-            .await
-            .unwrap()
-            .iter()
-            .all(|record| { record.content.kind != "profile_notice_intent" })
-    );
-    if !outage {
-        let result = service
-            .declare_author_models(
-                id,
-                crate::tests::author_declaration(),
-                None,
-                &operator,
-                None,
-                &crate::ControllerScope::default(),
-            )
-            .await;
-        assert!(matches!(result, Err(ServiceError::AuthorDeclaration(_))));
-    }
-    cancel_author_models_decision(&service, id, &decision, &operator).await;
-    server.abort();
-}
-
-async fn cancel_author_models_decision(
-    service: &Service,
-    id: &str,
-    decision: &nucleus_store::planning::Decision,
-    operator: &Authority,
-) {
-    service
-        .answer_decision(
-            &decision.project_id,
-            &decision.id,
-            nucleus_store::planning::DecisionAnswerInput {
-                option_id: "cancel".into(),
-                answer: None,
-                note: None,
-                based_on_option_id: None,
-            },
-            operator,
+    let pull = forge_pull(&pr.head);
+    let checks = forge_checks(&pr.head);
+    let mut app = Router::new()
+        .route(
+            &format!("/repos/{REPOSITORY}/pulls/1"),
+            get(move || async { Json(pull) }),
         )
+        .route("/graphql", post(move || async { Json(checks) }));
+    if let Some(message) = message {
+        let commits = json!([{"sha": pr.head, "commit": {"message": message}}]);
+        app = app.route(
+            &format!("/repos/{REPOSITORY}/pulls/1/commits"),
+            get(move || async { Json(commits) }),
+        );
+    }
+    let (forge, forge_server) = serve_forge(app).await;
+    service.forge = forge;
+    let native = Arc::new(Mutex::new(NativeRuns::default()));
+    let root = service.fixture().checkout;
+    let (host, native_server) = crate::tests::native_fixture(move |request| {
+        let mut reply = native_response(request, &root, &mut native.lock().unwrap());
+        if request["tag"] == "server.getConfig" {
+            let models = reply["exit"]["value"]["providers"][0]["models"]
+                .as_array_mut()
+                .unwrap();
+            models.push(json!({"slug": "claude-opus-5-5"}));
+            models.push(json!({"slug": "gpt-6.2-sol"}));
+        }
+        reply
+    })
+    .await;
+    service.host = host;
+    service.state.lock().await.settings.profiles =
+        Some(Arc::new(serde_json::from_value(profiles).unwrap()));
+    let service = Arc::new(service);
+    let row = admit_review_entry(&service, "undeclared-review", &pr, None)
         .await
         .unwrap();
-    assert!(matches!(
-        pass(service).await[0].result,
-        Ok(Action::Advance(Phase::Cancelled))
-    ));
-    assert_eq!(
-        service.task(id).await.unwrap().task.phase(),
-        Phase::Cancelled
-    );
+    let row = send_review_entry_role(&service, &row, Role::Reviewer).await;
+    UndeclaredReview {
+        _home: home,
+        service,
+        row,
+        servers: [forge_server, native_server],
+    }
 }
 
 async fn assert_review_entry_launches_on(base: &str) {
@@ -480,79 +475,12 @@ async fn admit_attested_fixture(service: &Arc<Service>, id: &str, pr: &PullReque
         ..declaration.clone()
     };
     assert!(matches!(
-        admit_review_entry(service, "wrong-author", pr, Some(mismatch.clone())).await,
+        admit_review_entry(service, "wrong-author", pr, Some(mismatch)).await,
         Err(ServiceError::AuthorDeclaration(_))
     ));
-    let missing = admit_review_entry(service, id, pr, None).await.unwrap();
-    for _ in 0..2 {
-        wake(service, &[id]).await;
-        assert!(matches!(
-            pass(service).await[0].result,
-            Ok(Action::Wait(WaitReason::AuthorModels))
-        ));
-    }
-    assert_eq!(service.task(id).await.unwrap(), missing);
-    let authority = Authority::Operator {
-        actor: "operator".into(),
-    };
-    let next = read_next(service, id, &authority).await;
-    assert_eq!(next["wait"], "author_models");
-    assert!(
-        next["waitDetail"]
-            .as_str()
-            .unwrap()
-            .contains("declare-author-models")
-    );
-    assert!(next["commands"].as_array().unwrap().iter().any(|command| {
-        command["name"] == "declare_author_models" && command["preflight"] == "ready"
-    }));
-    let list = read_task_api(service, "/v1/tasks", &authority).await;
-    assert_eq!(list[0]["stateLabel"], "Reviewing · author models needed");
-    let pending = {
-        let state = service.state.lock().await;
-        crate::native_inbox::pending(&state).unwrap()
-    };
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].task.as_ref().unwrap().task_id, id);
-    assert!(pending[0].input.question.contains("declare-author-models"));
-
-    assert!(matches!(
-        service
-            .declare_author_models(
-                id,
-                declaration.clone(),
-                None,
-                &Authority::Planner {
-                    actor: "fixture".into()
-                },
-                None,
-                &crate::ControllerScope::default()
-            )
-            .await,
-        Err(ServiceError::AuthorDeclarationOperator)
-    ));
-    let path = format!("/v1/tasks/{id}/commands");
-    let declare = |declaration| {
-        task_api_response(
-            service,
-            &path,
-            &authority,
-            Some(json!({"declareAuthorModels":declaration})),
-        )
-    };
-    assert_eq!(
-        declare(mismatch).await.status(),
-        axum::http::StatusCode::BAD_REQUEST
-    );
-    assert_eq!(
-        declare(declaration.clone()).await.status(),
-        axum::http::StatusCode::OK
-    );
-    {
-        let state = service.state.lock().await;
-        assert!(crate::native_inbox::pending(&state).unwrap().is_empty());
-    }
-    let row = service.task(id).await.unwrap();
+    let row = admit_review_entry(service, id, pr, Some(declaration.clone()))
+        .await
+        .unwrap();
     assert_eq!(row.task.review_author(), Some(&declaration));
     assert_eq!(row.task.pull_request(), Some(pr));
     assert!(row.task.threads().get(Role::Worker).is_none());

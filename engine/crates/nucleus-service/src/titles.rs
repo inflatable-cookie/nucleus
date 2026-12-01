@@ -168,9 +168,7 @@ pub(super) fn task_state_label(
     }
     match (wait, detail) {
         (Some(WaitReason::Capacity), Some(WaitDetail::SlotCap(label))) => return label.clone(),
-        (Some(wait), Some(WaitDetail::Profile { label, .. }))
-            if wait.is_profile_wait() || wait == WaitReason::AuthorModels =>
-        {
+        (Some(wait), Some(WaitDetail::Profile { label, .. })) if wait.is_profile_wait() => {
             return label.clone();
         }
         _ => {}
@@ -285,7 +283,6 @@ fn wait_label(task: &Task, wait: Option<WaitReason>) -> Option<&'static str> {
         Some(WaitReason::Starting) if live_role(task) => "starting",
         Some(WaitReason::Starting | WaitReason::HostUnknown) => "T3",
         Some(WaitReason::Question) => "planner",
-        Some(WaitReason::AuthorModels) => "author models needed",
         Some(WaitReason::RequiredProfileUnavailable | WaitReason::NoEligibleProfile) => {
             "profile unavailable"
         }

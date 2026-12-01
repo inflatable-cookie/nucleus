@@ -4,7 +4,7 @@ use std::{
 };
 
 use nucleus_core::{
-    Action, Entry, Observation, Role, Run, Task, WaitReason,
+    Action, Observation, Role, Run, Task, WaitReason,
     profiles::{
         BriefPolicy, Candidate, LaunchPolicy, ProfileLaunch, ProfileLaunchError, RotationCounts,
         UsageLevel, decide_profile_launch, decide_weighted_launch, pending_complexity_reselection,
@@ -100,9 +100,6 @@ impl Service {
         role: Role,
         host: &impl TaskHost,
     ) -> Result<LaunchSelection, ServiceError> {
-        if task.identity().entry == Entry::ReviewEntry && task.review_author().is_none() {
-            return Err(ProfileLaunchError::OpaqueAuthor.into());
-        }
         {
             let state = self.state.lock().await;
             let mode = state
@@ -116,12 +113,6 @@ impl Service {
             if state.settings.profiles.is_none() {
                 return Err(ServiceError::ProfileConfiguration);
             }
-        }
-        if role == Role::Reviewer
-            && task.identity().entry == Entry::Brief
-            && task.threads().profile(Role::Worker).is_none()
-        {
-            return Err(ProfileLaunchError::OpaqueAuthor.into());
         }
         let catalog = host.profile_catalog().await?;
         let mut state = self.state.lock().await;
@@ -344,11 +335,6 @@ pub(super) fn refusal(error: &ServiceError) -> Option<(WaitReason, WaitDetail)> 
             WaitReason::NoEligibleProfile,
             "Profiles needed".into(),
             "Set up Profiles before this task can start.".into(),
-        ),
-        ServiceError::Profile(ProfileLaunchError::OpaqueAuthor) => (
-            WaitReason::AuthorModels,
-            "Author models unknown".into(),
-            "The author models for this task's current head could not be verified.".into(),
         ),
         _ => return None,
     };

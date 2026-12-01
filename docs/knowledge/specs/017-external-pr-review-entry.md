@@ -49,8 +49,9 @@ closeout protections are unchanged.
 ## Outcome and boundaries
 
 - The first task agent is the canonical reviewer, with authenticated
-  reporting credentials. Require concrete external author models before
-  launching any agent. Reviewer selection follows [Spec 070 ruling 64](070-small-engine.md#rulings).
+  reporting credentials. Missing external author models never hold its launch
+  ([Spec 070 ruling 74](070-small-engine.md#rulings)). Reviewer selection
+  follows [ruling 64](070-small-engine.md#rulings).
 - Acceptance and execution are separate. An active or uncertain source writer -
   the origin author finishing the turn that produced the PR, in the selected
   workspace or elsewhere, or another thread mid-turn in that workspace - never
@@ -394,42 +395,40 @@ the prohibition on creating a workspace concerns the imported task workspace.
 
 ## Independence and first revision worker
 
-Operator attestation is the external author evidence boundary. A GitHub username,
-Grok Bot or Cursor cloud alone does not establish the author models. Require the
-complete declared model set and its provenance. Normalize aliases for model
-comparison. An unresolved alias or unbounded author set refuses as
-`author_identity_unverified`, before spending an agent run.
+Author models only steer reviewer selection, so they never need the operator
+and never hold a launch ([Spec 070 ruling 74](070-small-engine.md#rulings)).
+Nucleus takes them from the first of these sources:
 
-Selection prefers a reviewer whose model differs from the declared external
-author models and the models recorded for subsequent revisions. Required
-requests and shared-model notices follow [Spec 070 ruling 64](070-small-engine.md#rulings).
-Prompts identify imported provenance, and reviews use the usual exact-head
-and reporting requirements. An agent that contributed to the work cannot
-review it.
+1. The planner submitting the review entry supplies a declaration:
+   `nucleus task.add --review PR_URL HEAD --author-declaration FILE`, or
+   `authorDeclaration` in the planning API. Nucleus stores it as that planner
+   thread's attestation. An operator may supply one the same way.
+2. While the entry is unlaunched, a planner that can see it, or the operator,
+   runs `nucleus declare-author-models REF FILE`. A planner may add
+   `--relayed "EXACT QUOTE"` to record the operator's words instead.
+3. At the first reviewer launch of an entry with no declaration, Nucleus reads
+   `Co-Authored-By:` trailers from the PR's commits up to the recorded head.
+   Only names that identify one versioned Claude, GPT or Gemini model count.
+   The record and the launch event name trailers as the source. A failed read
+   counts as no models.
 
-Models are concrete provider/model names. Nucleus compares the final part
+The declaration object has `models`, `githubAuthor`, `authoringSystem`,
+`attestedBy` and `provenance`. Nucleus sets `attestedBy` for a planner.
+Declarations require an open PR at the recorded head, the matching GitHub login
+and concrete provider/model names. Nucleus compares the final part
 case-insensitively and refuses opaque names such as `provider/unknown`.
 
-For the Rust engine, an operator-authorized admission may provide an
-`authorDeclaration` JSON object. With operator authority, `nucleus task.add
---review PR_URL HEAD --author-declaration FILE` supplies the same object.
-The object has `models`, `githubAuthor`,
-`authoringSystem`, `attestedBy` and `provenance`. Admission verifies the open PR's
-head and GitHub login, then stores the declaration on the task. The first
-review uses that head. An authenticated worker report can establish a revised
-head, and future reviews compare both the external and Nucleus author models.
-A head without either source of evidence cannot start a role.
+With no models from any source, the reviewer launches on the best usable
+profile and Nucleus records the shared-model notice, saying the author models
+are unknown. Open author-models decisions from older engines close at upgrade
+as no longer needed.
 
-An unlaunched review entry without a declaration waits for author models and
-raises an operator decision in the Inbox even if GitHub is unavailable or the
-head has changed. The operator declares models on the board; GitHub supplies the
-author and the recorded head is shown. A planner may record the operator’s chat
-declaration with `nucleus declare-author-models REF FILE --relayed "EXACT QUOTE"`.
-Nucleus records the exact quote and relaying thread as the operator’s attestation.
-Both paths use the admission checks, record the declaration and wake the task.
-The Inbox decision closes without notifying the relaying planner; another asking
-thread still receives a notice. The operator can also keep waiting or cancel.
-If the head changed, cancel and submit a review entry for the new head.
+Selection prefers a reviewer whose model differs from every known author model,
+external or recorded for a Nucleus revision. A declared author stays one after
+the head moves. Required requests and shared-model notices follow
+[ruling 64](070-small-engine.md#rulings). Prompts identify imported provenance,
+and reviews use the usual exact-head and reporting requirements. An agent that
+contributed to the work cannot review it.
 
 On authenticated `changes_required` for the current reviewer and head, wait
 for the reviewer to release the run. Select a revision worker through the
@@ -901,7 +900,8 @@ a compatible reader, never deletion of imported tasks or a live-database rewrite
 | Complete unowned external PR | One task, one existing workspace/branch/PR, first agent is reviewer; no worker completion or initial worker. |
 | Missing workspace, wrong repository, fork, detached/base branch, dirty checkout, local-only commit, closed/merged/draft PR | Refuse before task binding/agent intent with bounded facts; preserve all external work. |
 | Planning missing, ambiguous, altered, unpublished or not an ancestor of head | Refuse; no hook bypass or detached planning exception. |
-| Missing/opaque author models or mismatched GitHub author | Refuse before any agent; concrete attestation stays labelled external evidence. |
+| Opaque declared models or mismatched GitHub author | Refuse the declaration; stored attestation stays labelled external evidence. |
+| No author models from a declaration or commit trailers | Launch the reviewer and record the shared-model notice. |
 | Same key repeated, lost receipt, crash at binding | Same durable operation/task; no duplicate owner or agent. |
 | Different keys race for branch, PR or workspace; race with ordinary task submission | At most one binds; loser cannot dispatch. |
 | Head/base changes during preview or validation | Preview grants no authority; binding refuses stale supplied proof. |

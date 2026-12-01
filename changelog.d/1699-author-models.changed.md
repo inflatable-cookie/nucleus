@@ -1,0 +1,1 @@
+Review entries no longer wait for author models or ask the operator for them. Planners declare them on their own authority at submission or before launch, Nucleus otherwise reads them from commit co-author trailers, and with neither the review launches with a shared-model notice. The author-models Inbox card is gone, and open ones close at upgrade.
