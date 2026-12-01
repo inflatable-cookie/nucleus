@@ -615,6 +615,60 @@ async fn report_only_ticket_revision_and_historical_owner_acceptance() {
 }
 
 #[tokio::test]
+async fn report_completion_frees_the_task_while_github_checks_for_an_open_pr() {
+    let fixture = ReportFixture::new().await;
+    fixture.admit().await;
+    let turn = fixture.reserve().await;
+    let artifact = fixture.write(&turn, 1, "qualification").await["artifact"].clone();
+    let report = ReportTurn::report(&artifact, &fixture.head);
+    let ready = fixture.deliver(&turn, &report).await;
+    fixture.observe_worker(&fixture.idle_worker());
+    let complete = |version| {
+        json!({"complete":{
+            "version":version, "artifact":artifact, "reason":"Qualification reviewed",
+        }})
+    };
+
+    // The worker's shell can change without a task write.
+    let mut busy = fixture.idle_worker();
+    busy["pendingRuntimeRequest"] = json!({"kind":"permission"});
+    let refused = fixture
+        .pr_gate
+        .race(fixture.command(complete(ready.version)), async {
+            fixture.observe_worker(&busy);
+        })
+        .await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    assert_eq!(fixture.service.task(TASK).await.unwrap(), ready);
+    fixture.observe_worker(&fixture.idle_worker());
+
+    let stale = fixture
+        .pr_gate
+        .race(fixture.command(complete(ready.version)), async {
+            let hold = json!({"hold":"Check one more slice"});
+            assert_eq!(fixture.command(hold).await.status(), StatusCode::OK);
+        })
+        .await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    let held = fixture.service.task(TASK).await.unwrap();
+    assert_eq!(held.task.phase(), Phase::ReportReady);
+    assert!(held.task.hold().is_some());
+    assert!(held.task.report_task().unwrap().acceptance.is_none());
+
+    assert_eq!(
+        fixture.command(json!("release")).await.status(),
+        StatusCode::OK
+    );
+    let released = fixture.service.task(TASK).await.unwrap();
+    let done = fixture
+        .pr_gate
+        .race(fixture.command(complete(released.version)), async {})
+        .await;
+    assert_eq!(done.status(), StatusCode::OK);
+    assert_eq!(json_body(done).await["phase"], "done");
+}
+
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "one archive lifecycle checks each retention gate"
@@ -963,6 +1017,7 @@ struct ReportFixture {
     published: Arc<Mutex<Option<Head>>>,
     task_branch: Arc<Mutex<Option<Head>>>,
     open_pr: Arc<AtomicBool>,
+    pr_gate: Arc<ForgeGate>,
     notices: Arc<Mutex<NoticeFixture>>,
     checkout: std::path::PathBuf,
     forge: tokio::task::JoinHandle<()>,
@@ -1014,6 +1069,8 @@ impl ReportFixture {
         let origin = Arc::clone(&published);
         let branch = Arc::clone(&published);
         let prs = Arc::clone(&open_pr);
+        let pr_gate = Arc::new(ForgeGate::default());
+        let gate = Arc::clone(&pr_gate);
         let closed_head = head.clone();
         let (forge, forge_server) = serve_forge(Router::new()
             .route(&format!("/repos/{REPOSITORY}/branches/main"), get(move || async move {
@@ -1039,6 +1096,7 @@ impl ReportFixture {
             .route("/graphql", post(move |Json(request): Json<Value>| async move {
                 assert_eq!(request["variables"]["head"], format!("ns-{TASK}"));
                 assert!(request["query"].as_str().expect("query").contains("headRefName:$head,states:OPEN"));
+                gate.pass().await;
                 Json(json!({"data":{"repository":{"pullRequests":{"totalCount":u8::from(prs.load(Ordering::Relaxed))}}}}))
             }))
         ).await;
@@ -1129,6 +1187,7 @@ impl ReportFixture {
             published,
             task_branch,
             open_pr,
+            pr_gate,
             notices,
             checkout,
             forge: forge_server,

@@ -57,14 +57,14 @@ use diagnostics::StateMutex;
 use longhorn_redact::{RedactionRules, Redactor};
 use nucleus_core::{
     Action, Authority, Command, CommandError, Forge, Observation, Observed, OperatorDecline, Phase,
-    QueuePriority, Report, Role, Task, WaitReason, Workspace,
+    QueuePriority, Report, ReportAcceptance, Role, Task, WaitReason, Workspace,
     profiles::{SlotBlock, Slots},
 };
 use nucleus_forge::{Branches, ForgeError, GitHub};
 use nucleus_hosts::{HostCalls, HostError, RunActivity, T3, T3_RETRY_DELAY, ThreadHint};
 use nucleus_store::{
     DispatchMode, EngineStorage, Event, EventDraft, LockedProfile, MERGE_RETRY_AUTHORIZED,
-    SettingsFile, StorageDirectory, StorageError, Store, StoreError, TaskRow,
+    MergeAttempts, SettingsFile, StorageDirectory, StorageError, Store, StoreError, TaskRow,
 };
 use nucleus_work::{Checkout, WorkError, Worktrees, checkout_path};
 use schedule::{DueTask, PASS_BATCH, Priority, Schedule};
@@ -363,6 +363,30 @@ struct TrackedThread {
     seen: Option<ThreadHint>,
     role: bool,
     due: bool,
+}
+
+/// One authenticated command, rechecked under each fence it takes.
+struct CommandCall<'a> {
+    id: &'a str,
+    authority: &'a Authority,
+    command: Command,
+    brief_version: Option<u64>,
+    session: Option<&'a acp::WriteAccess>,
+    scope: &'a ControllerScope,
+}
+
+/// What a command reads from GitHub while its task fence is free.
+enum Proof {
+    /// The PR head, with the merge record as it stood before the read.
+    Head(Option<MergeAttempts>, Observed<Forge>),
+    /// No open PR on the report task's branch.
+    NoOpenPull(Branches),
+}
+
+enum Fenced {
+    Committed(TaskRow),
+    /// Read this proof for exactly this row, then take the fence again.
+    Prove(TaskRow, Proof),
 }
 
 enum Preflight {
@@ -1467,7 +1491,7 @@ impl Service {
     }
 
     /// Apply an authenticated command using the pass's observation for this
-    /// row revision, reading missing head evidence before returning.
+    /// row revision, reading missing remote proof before returning.
     ///
     /// # Errors
     /// Returns an error if the task, authorization gate or store refuses it.
@@ -1650,85 +1674,121 @@ impl Service {
         if let Command::Done { reason } = command {
             return Box::pin(self.done(id, &reason, authority, session, scope)).await;
         }
+        let call = CommandCall {
+            id,
+            authority,
+            command,
+            brief_version,
+            session,
+            scope,
+        };
+        let mut proved = None;
+        loop {
+            match Box::pin(self.fenced_command(&call, proved.as_ref())).await? {
+                Fenced::Committed(row) => return Ok(row),
+                Fenced::Prove(row, mut proof) => {
+                    Box::pin(self.prove_command(&row.task, &mut proof)).await?;
+                    proved = Some((row, proof));
+                }
+            }
+        }
+    }
+
+    /// Read GitHub without the task fence, so same-task writes can proceed.
+    async fn prove_command(&self, task: &Task, proof: &mut Proof) -> Result<(), ServiceError> {
+        match proof {
+            Proof::Head(_, forge) => {
+                *forge = Observed::Known(
+                    tokio::time::timeout(Duration::from_secs(10), self.command_forge(task))
+                        .await
+                        .map_err(|_| ServiceError::CommandForgeTimeout)??,
+                );
+            }
+            Proof::NoOpenPull(branches) => {
+                if self.forge.has_open_branch_pr(branches).await? {
+                    return Err(ServiceError::ReportOpenPullRequest);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Decide a command on the current row under its task fence. Commit it, or
+    /// name the proof still to be read. A proof for an older row is discarded.
+    async fn fenced_command(
+        &self,
+        call: &CommandCall<'_>,
+        proved: Option<&(TaskRow, Proof)>,
+    ) -> Result<Fenced, ServiceError> {
+        let &CommandCall {
+            id,
+            authority,
+            ref command,
+            brief_version,
+            session,
+            scope,
+        } = call;
         let local_planner_answer = matches!(
-            (&command, authority),
+            (command, authority),
             (Command::Answer(_), Authority::Planner { .. })
         );
         let _fence = self
             .command_fence(id, session.is_some() || local_planner_answer)
             .await?;
         self.storage.database().verify()?;
-        let caller = self.caller(id, &command, authority, session, scope).await?;
+        let caller = self.caller(id, command, authority, session, scope).await?;
         let mut state = self.state.lock().await;
         let prior = self.command_row(&state, id, scope, session)?;
+        if proved.is_some_and(|(row, _)| *row != prior) {
+            return Err(StoreError::StaleTask.into());
+        }
         if self.uses_operator_inbox()
             && prior.task.operator_question().is_some()
-            && matches!(&command, Command::Answer(_))
+            && matches!(command, Command::Answer(_))
         {
             return Err(ServiceError::AnswerInInbox);
         }
-        check_amendment(&prior.task, &command, brief_version)?;
-        let command_event = command_event(&prior.task, &command);
+        check_amendment(&prior.task, command, brief_version)?;
         let amendment = matches!(command, Command::Amend(_));
         let explicit_move = matches!(command, Command::Move(_) | Command::MoveWork { .. });
-        let returned = matches!(command, Command::MoveWork { .. })
-            .then(|| {
-                prior
-                    .task
-                    .report_task()
-                    .and_then(|report| report.delivery.as_ref())
-            })
-            .flatten();
         let mut observation = state.command_observation(&prior);
-        let mut task = if let Some(task) = self.prepare_command(
+        if let Some((_, Proof::Head(merges, read))) = proved {
+            // A merge write, or a different pass observation, outdates the read.
+            if state.store.merge_attempts(id)? != *merges
+                || observation.forge != Observed::Unknown && observation.forge != *read
+            {
+                return Err(StoreError::StaleTask.into());
+            }
+            observation.forge = read.clone();
+        }
+        let Some(mut task) = self.prepare_command(
             &mut state,
             &prior.task,
             caller,
             &observation,
             command.clone(),
-        )? {
-            task
-        } else {
+        )?
+        else {
+            if proved.is_some() {
+                return Err(ServiceError::CommandHeadUnconfirmed);
+            }
+            let proof = Proof::Head(state.store.merge_attempts(id)?, Observed::Unknown);
             drop(state);
-            observation.forge = Observed::Known(
-                tokio::time::timeout(
-                    Duration::from_secs(10),
-                    Box::pin(self.command_forge(&prior.task)),
-                )
-                .await
-                .map_err(|_| ServiceError::CommandForgeTimeout)??,
-            );
-            state = self.state.lock().await;
-            if self.command_row(&state, id, scope, session)?.version != prior.version {
+            return Ok(Fenced::Prove(prior, proof));
+        };
+        if let Some(acceptance) = newly_accepted(&prior.task, &task) {
+            if prior.version != acceptance.version {
                 return Err(StoreError::StaleTask.into());
             }
-            self.prepare_command(&mut state, &prior.task, caller, &observation, command)?
-                .ok_or(ServiceError::CommandHeadUnconfirmed)?
-        };
-        let mut audit = event(command_event);
-        if let Some(acceptance) = task
-            .report_task()
-            .and_then(|report| report.acceptance.as_ref())
-            && prior.task.phase() != Phase::Done
-            && task.phase() == Phase::Done
-        {
-            state = self
-                .fence_report_completion(state, &prior, acceptance, authority, session, scope)
-                .await?;
-            audit = event("report_only_completed");
-            audit.detail = serde_json::json!({ "acceptance": acceptance }).to_string();
-        } else if let Some(delivery) = returned {
-            audit = event("report_returned_to_work");
-            audit.detail = serde_json::json!({
-                "artifact": delivery.artifact, "summary": delivery.summary,
-                "instruction": task.report_task().and_then(|report| report.instruction.as_deref()),
-            })
-            .to_string();
-        } else if prior.task.phase() != task.phase()
-            && matches!(task.phase(), Phase::Closing | Phase::Done)
-        {
-            presentation::note_merge(&mut audit, &observation.forge);
+            state.verify_report_artifact(&prior.task, &acceptance.artifact, false)?;
+            if !matches!(proved, Some((_, Proof::NoOpenPull(_)))) {
+                drop(state);
+                let branches = self.report_completion_branches(&prior.task).await?;
+                return Ok(Fenced::Prove(prior, Proof::NoOpenPull(branches)));
+            }
+            self.require_idle_report_worker(&state, &prior.task)?;
         }
+        let audit = command_audit(command, &prior.task, &task, &observation.forge);
         let version = if amendment {
             self.commit_amendment(&mut state, &prior, &mut task, audit, scope, caller)?
         } else if explicit_move || prior.task != task {
@@ -1736,11 +1796,11 @@ impl Service {
         } else {
             prior.version
         };
-        Ok(TaskRow {
+        Ok(Fenced::Committed(TaskRow {
             task,
             version,
             number: prior.number,
-        })
+        }))
     }
 
     /// Accept an idempotent report only for the current unrevoked run.
@@ -2189,6 +2249,41 @@ fn command_event(task: &Task, command: &Command) -> &'static str {
         Command::Answer(nucleus_core::Answer::Extend) => "allowance_extended",
         _ => "command",
     }
+}
+
+/// The report acceptance this command records as it completes the task.
+fn newly_accepted<'a>(prior: &Task, task: &'a Task) -> Option<&'a ReportAcceptance> {
+    task.report_task()
+        .and_then(|report| report.acceptance.as_ref())
+        .filter(|_| prior.phase() != Phase::Done && task.phase() == Phase::Done)
+}
+
+fn command_audit(
+    command: &Command,
+    prior: &Task,
+    task: &Task,
+    forge: &Observed<Forge>,
+) -> EventDraft {
+    let returned = prior
+        .report_task()
+        .and_then(|report| report.delivery.as_ref())
+        .filter(|_| matches!(command, Command::MoveWork { .. }));
+    let mut audit = event(command_event(prior, command));
+    if let Some(acceptance) = newly_accepted(prior, task) {
+        audit = event("report_only_completed");
+        audit.detail = serde_json::json!({ "acceptance": acceptance }).to_string();
+    } else if let Some(delivery) = returned {
+        audit = event("report_returned_to_work");
+        audit.detail = serde_json::json!({
+            "artifact": delivery.artifact, "summary": delivery.summary,
+            "instruction": task.report_task().and_then(|report| report.instruction.as_deref()),
+        })
+        .to_string();
+    } else if prior.phase() != task.phase() && matches!(task.phase(), Phase::Closing | Phase::Done)
+    {
+        presentation::note_merge(&mut audit, forge);
+    }
+    audit
 }
 
 fn check_amendment(
