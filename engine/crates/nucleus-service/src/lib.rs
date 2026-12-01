@@ -95,6 +95,10 @@ pub enum ServiceError {
     CheckoutRetained(String),
     #[error("T3 has yet to show that all task threads are idle")]
     CloseoutQuiet,
+    #[error(
+        "Thread {0} still shows background work after Nucleus stopped it. Check the process, then use `move done`"
+    )]
+    CloseoutLeftover(String),
     #[error("T3 parent message was not sent: {reason}")]
     ParentNotSent {
         reason: String,
@@ -1381,7 +1385,10 @@ impl Service {
             if state.schedule.recover_workspace(id, now, row.task.phase()) {
                 wait = Some(WaitReason::WorkspaceBlocked);
                 detail = Some(WaitDetail::Blocked(workspace_cause(result)));
-                if let Err(error @ ServiceError::CloseoutQuiet) = result {
+                if let Err(
+                    error @ (ServiceError::CloseoutQuiet | ServiceError::CloseoutLeftover(_)),
+                ) = result
+                {
                     let mut audit = event("closeout_quiet_blocked");
                     audit.detail =
                         serde_json::json!({"version": row.version, "reason": error.to_string()})
@@ -2390,6 +2397,7 @@ fn workspace_cause(result: &Result<Action, ServiceError>) -> String {
         Err(error @ ServiceError::CloseoutQuiet) => {
             return format!("{error}. Check the task threads, then use Recheck.");
         }
+        Err(error @ ServiceError::CloseoutLeftover(_)) => return format!("{error}."),
         Err(ServiceError::Workspace(WorkError::Git {
             source: GitFailure::NotWorktree { .. },
             ..
@@ -2466,6 +2474,10 @@ fn task_wait(
         Err(ServiceError::Workspace(WorkError::Storage(_))) => {
             observation(Wait::WorkspaceUnknown, VOLUME_WAIT)
         }
+        Err(error @ ServiceError::CloseoutLeftover(_)) => (
+            Some(Wait::WorkspaceUnknown),
+            Some(WaitDetail::Blocked(format!("{error}."))),
+        ),
         Err(ServiceError::CloseoutQuiet) => observation(
             Wait::WorkspaceUnknown,
             "Waiting for T3 to show all task threads are idle.",

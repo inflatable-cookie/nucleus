@@ -1391,6 +1391,20 @@ impl Store {
         Ok(receipts.collect::<Result<_, _>>()?)
     }
 
+    /// The (thread, run) pairs closeout has already stopped for this task.
+    ///
+    /// # Errors
+    /// Returns an error if the journal cannot be read.
+    pub fn role_leftover_stops(&self, id: &str) -> Result<Vec<(String, String)>, StoreError> {
+        let mut query = self.connection.prepare_cached(
+            "SELECT json_extract(detail, '$.thread'), json_extract(detail, '$.run') FROM events
+             WHERE task_id = ?1 AND kind = 'role_leftover_stop'
+               AND json_valid(detail) ORDER BY sequence",
+        )?;
+        let rows = query.query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Read the latest shared-model notice from the reservation audit.
     ///
     /// # Errors

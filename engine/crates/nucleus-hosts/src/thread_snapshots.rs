@@ -37,6 +37,12 @@ impl ThreadRead<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Leftover {
+    pub(crate) request: bool,
+    pub(crate) background: bool,
+}
+
 pub(crate) struct ShellCustody<'a>(pub &'a Value);
 
 impl<'a> ShellCustody<'a> {
@@ -78,6 +84,27 @@ impl<'a> ShellCustody<'a> {
         } else {
             RowChildren::Unknown
         }
+    }
+
+    /// What a role thread's row still carries after its run ended.
+    pub(crate) fn leftover(&self) -> Option<Leftover> {
+        let row = self.0;
+        let ended = row.get("activeRunId").is_some_and(Value::is_null)
+            && matches!(
+                row["status"].as_str(),
+                Some("completed" | "failed" | "interrupted" | "cancelled" | "rolled_back")
+            );
+        let request = !row["pendingRuntimeRequest"].is_null();
+        let background = self.background() == Some(true);
+        (ended && (request || background)).then_some(Leftover {
+            request,
+            background,
+        })
+    }
+
+    /// The run a recorded stop was keyed to.
+    pub(crate) fn run(&self) -> &str {
+        self.0["latestRunId"].as_str().unwrap_or_default()
     }
 
     pub(crate) fn activity(&self) -> RowChildren {

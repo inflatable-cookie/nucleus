@@ -17,7 +17,7 @@ use nucleus_forge::{Branches, ForgeError, MergeAttempt, MergeWrite, PullTarget};
 use nucleus_hosts::{
     Binding, ControlDispatch, DoneArchive, FrozenParentWrite, HoldCheckpoint, HostError,
     LaunchRequest, NoticeAuthorization, ParentRun, ParentShell, ParentTurn, QuietCheckout,
-    SendOutcome, StopProgress, T3, TaskHost, launch_diagnostic,
+    RoleStop, SendOutcome, StopProgress, T3, TaskHost, launch_diagnostic,
 };
 use nucleus_store::{
     CriticalReviewFallback, DispatchMode, MergeAnswer, MergeBinding, MergeBlock, MergeClaim,
@@ -2559,7 +2559,12 @@ impl Service {
             if self.dispatch_mode().await != DispatchMode::Running {
                 return Ok(());
             }
-            let Ok(quiet) = self.host.prepare_quiet_checkout(binding, task).await else {
+            let stopped = self.role_stops(id).await?;
+            let Ok(quiet) = self
+                .host
+                .prepare_quiet_checkout(binding, task, &stopped)
+                .await
+            else {
                 return Ok(());
             };
             let mut state = self.state.lock().await;
@@ -2726,6 +2731,77 @@ impl Service {
             .await
     }
 
+    async fn role_stops(&self, id: &str) -> Result<Vec<RoleStop>, ServiceError> {
+        let stops = self.state.lock().await.store.role_leftover_stops(id)?;
+        Ok(stops
+            .into_iter()
+            .map(|(thread, run)| RoleStop { thread, run })
+            .collect())
+    }
+
+    /// After a merge, stop each ended role thread that still carries background work or an
+    /// open request, once per thread and run. Returns the stops recorded before this pass.
+    async fn stop_role_leftovers(
+        &self,
+        host: &impl TaskHost,
+        task: &Task,
+        binding: &Binding,
+        checkout: &Checkout<'_>,
+        merged: bool,
+    ) -> Result<Vec<RoleStop>, ServiceError> {
+        let id = &task.identity().id;
+        let stopped = self.role_stops(id).await?;
+        if !merged || self.dispatch_mode().await != DispatchMode::Running {
+            return Ok(stopped);
+        }
+        for left in self.host.role_leftovers(binding, task, &stopped) {
+            let target = DispatchTarget::Run {
+                frozen: left.dispatch.binding(),
+                checkout,
+                launch: false,
+            };
+            let Some(_permit) = self.dispatch_gate(task, target).await? else {
+                break;
+            };
+            let mut intent = event("role_leftover_stop");
+            intent.detail =
+                serde_json::json!({"thread":left.stop.thread, "run":left.stop.run}).to_string();
+            let claimed = self
+                .state
+                .lock()
+                .await
+                .store
+                .claim_task_effect(id, &intent, false)?;
+            if claimed.is_none() {
+                continue;
+            }
+            // The intent is recorded first, so an unknown outcome is never retried.
+            let outcome = host
+                .write_control(left.dispatch)
+                .await
+                .map_or_else(|error| error.to_string(), |()| "sent".into());
+            let detail = serde_json::json!({"thread":left.stop.thread, "outcome":outcome});
+            self.record_process_result(id, "role_leftover_stop_result", &detail.to_string())
+                .await;
+        }
+        Ok(stopped)
+    }
+
+    fn closeout_wait(
+        &self,
+        error: ServiceError,
+        task: &Task,
+        binding: &Binding,
+        stopped: &[RoleStop],
+    ) -> ServiceError {
+        if matches!(error, ServiceError::Host(HostError::RowChildBusy))
+            && let Some(thread) = self.host.surviving_background(binding, task, stopped)
+        {
+            return ServiceError::CloseoutLeftover(thread);
+        }
+        closeout_quiet_wait(error)
+    }
+
     async fn retire_guarded_if_idle(
         &self,
         task: &Task,
@@ -2736,7 +2812,11 @@ impl Service {
         if self.dispatch_mode().await != DispatchMode::Running {
             return Ok(Retirement::Deferred);
         }
-        let quiet = self.host.prepare_quiet_checkout(binding, task).await?;
+        let stopped = self.role_stops(&task.identity().id).await?;
+        let quiet = self
+            .host
+            .prepare_quiet_checkout(binding, task, &stopped)
+            .await?;
         let state = self.state.clone();
         let identity = task.identity().clone();
         let (outcome, host_error) = self
@@ -2798,6 +2878,7 @@ impl Service {
         let task = &row.task;
         let forge = capture_forge(self, self.forge.observe(target).await)?;
         self.verify_external_merge(task, target, &forge).await?;
+        let merged = matches!(forge, Forge::Merged { .. });
         let mut observed = Observation {
             host: Observed::Unknown,
             forge: Observed::Known(forge),
@@ -2814,12 +2895,15 @@ impl Service {
             if self.checkout_binding(task.identity(), &route, checkout)? != *binding {
                 return Err(HostError::Binding.into());
             }
+            let stopped = self
+                .stop_role_leftovers(host, task, binding, checkout, merged)
+                .await?;
             self.sweep_terminal_processes(host, task, binding, checkout)
                 .await;
             if self
                 .retire_if_idle(task, binding, checkout, Some(head))
                 .await
-                .map_err(closeout_quiet_wait)?
+                .map_err(|error| self.closeout_wait(error, task, binding, &stopped))?
                 == Retirement::Deferred
             {
                 return Ok(Action::Wait(WaitReason::Stopping));
@@ -2838,10 +2922,13 @@ impl Service {
             if self.checkout_binding(task.identity(), &route, checkout)? != *binding {
                 return Err(HostError::Binding.into());
             }
+            let stopped = self
+                .stop_role_leftovers(host, task, binding, checkout, merged)
+                .await?;
             if self
                 .retire_if_idle(task, binding, checkout, None)
                 .await
-                .map_err(closeout_quiet_wait)?
+                .map_err(|error| self.closeout_wait(error, task, binding, &stopped))?
                 == Retirement::Deferred
             {
                 return Ok(Action::Wait(WaitReason::Stopping));

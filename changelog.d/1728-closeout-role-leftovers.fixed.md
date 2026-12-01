@@ -1,0 +1,1 @@
+Closeout after a merge stops a finished worker or reviewer thread that still shows background work or an open request, once, and no longer waits on the open request. A background entry that survives the stop keeps the wait and names the thread.

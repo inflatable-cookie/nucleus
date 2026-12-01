@@ -7,13 +7,15 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    Binding, HostError, RowChildren, T3,
+    Binding, ControlDispatch, HostError, RowChildren, T3,
     launch::Method,
     message_id,
     projection::Projection,
     rpc::{Read, Reply, Rpc, ShellRevision, ThreadFence, closed_row},
     task_row::{DeliverySnooze, SnoozeUpdate, timestamp_ms},
-    thread_snapshots::{ShellCustody, ThreadRead, ThreadSnapshots, belongs_to, row_activity},
+    thread_snapshots::{
+        Leftover, ShellCustody, ThreadRead, ThreadSnapshots, belongs_to, row_activity,
+    },
 };
 
 /// Evidence for the exact active turn and root node that can parent a child.
@@ -411,6 +413,28 @@ pub fn parent_thread(checkout: &Path) -> String {
     format!("thread:{}", session_id(checkout))
 }
 
+/// A recorded Nucleus stop of a role thread, keyed to the run it followed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoleStop {
+    pub thread: String,
+    pub run: String,
+}
+
+impl RoleStop {
+    fn of(row: &Value) -> Self {
+        Self {
+            thread: row["id"].as_str().unwrap_or_default().into(),
+            run: ShellCustody(row).run().into(),
+        }
+    }
+}
+
+/// A role thread that ended its run but still shows a leftover, with the one stop to send.
+pub struct RoleLeftover {
+    pub stop: RoleStop,
+    pub dispatch: ControlDispatch,
+}
+
 /// Closeout evidence that can be checked while a blocking checkout call mutates the disk.
 pub struct QuietCheckout {
     rpc: Arc<Rpc>,
@@ -419,6 +443,7 @@ pub struct QuietCheckout {
     threads: Vec<String>,
     missing: Vec<String>,
     revision: ShellRevision,
+    stopped: Vec<RoleStop>,
 }
 
 impl QuietCheckout {
@@ -429,7 +454,13 @@ impl QuietCheckout {
     pub fn with_quiet_shell<T>(&self, mutate: impl FnOnce() -> T) -> Result<T, HostError> {
         self.rpc.with_shell(|shell| {
             let shell = shell.ok_or(HostError::Uncertain)?;
-            check_live_threads(shell, &self.binding, &self.parent, &self.threads)?;
+            check_live_threads(
+                shell,
+                &self.binding,
+                &self.parent,
+                &self.threads,
+                &self.stopped,
+            )?;
             if self.rpc.shell_revision(Some(shell)) != self.revision
                 || self
                     .threads
@@ -443,8 +474,23 @@ impl QuietCheckout {
     }
 }
 
-fn check_quiet_thread(binding: &Binding, row: &Value) -> Result<(), HostError> {
-    if !row["deletedAt"].is_string() && row_activity(row) != RowChildren::Quiet {
+// A recorded stop leaves an open request, which a stop cannot answer, no longer blocking.
+fn request_cleared(row: &Value, stopped: &[RoleStop]) -> bool {
+    let custody = ShellCustody(row);
+    custody.background() == Some(false)
+        && custody.leftover().is_some_and(|left| left.request)
+        && stopped.contains(&RoleStop::of(row))
+}
+
+fn check_quiet_thread(
+    binding: &Binding,
+    row: &Value,
+    stopped: &[RoleStop],
+) -> Result<(), HostError> {
+    if !row["deletedAt"].is_string()
+        && row_activity(row) != RowChildren::Quiet
+        && !request_cleared(row, stopped)
+    {
         return Err(HostError::RowChildBusy);
     }
     if !binding.matches_shell_row(row) {
@@ -458,6 +504,7 @@ fn check_live_threads(
     binding: &Binding,
     parent: &str,
     threads: &[impl AsRef<str>],
+    stopped: &[RoleStop],
 ) -> Result<(), HostError> {
     for id in threads
         .iter()
@@ -465,7 +512,7 @@ fn check_live_threads(
         .chain(shell.children(parent))
     {
         if let Some(row) = shell.marker(id) {
-            check_quiet_thread(binding, &row)?;
+            check_quiet_thread(binding, &row, stopped)?;
         }
     }
     Ok(())
@@ -485,9 +532,71 @@ impl T3 {
                 let row = shell
                     .and_then(|shell| shell.marker(thread))
                     .ok_or(HostError::Uncertain)?;
-                check_quiet_thread(binding, &row)?;
+                check_quiet_thread(binding, &row, &[])?;
             }
             Ok(())
+        })
+    }
+
+    /// Role threads whose run ended but whose shell row still carries background work or an
+    /// open request, and that have no recorded stop. Reads only the held shell.
+    #[must_use]
+    pub fn role_leftovers(
+        &self,
+        binding: &Binding,
+        task: &Task,
+        stopped: &[RoleStop],
+    ) -> Vec<RoleLeftover> {
+        self.role_rows(binding, task, |row, _| {
+            let stop = RoleStop::of(row);
+            (!stopped.contains(&stop)).then(|| RoleLeftover {
+                dispatch: ControlDispatch {
+                    binding: binding.clone(),
+                    unarchive_fence: None,
+                    payload: json!({
+                        "type":"thread.stop", "threadId":stop.thread,
+                        "commandId":format!("{}-leftover-stop-{}", stop.thread, stop.run),
+                        "reason":"Closeout after merge",
+                    }),
+                },
+                stop,
+            })
+        })
+    }
+
+    /// A role thread that still shows background work after its recorded stop.
+    #[must_use]
+    pub fn surviving_background(
+        &self,
+        binding: &Binding,
+        task: &Task,
+        stopped: &[RoleStop],
+    ) -> Option<String> {
+        self.role_rows(binding, task, |row, left| {
+            (left.background && stopped.contains(&RoleStop::of(row)))
+                .then(|| RoleStop::of(row).thread)
+        })
+        .into_iter()
+        .next()
+    }
+
+    fn role_rows<T>(
+        &self,
+        binding: &Binding,
+        task: &Task,
+        mut pick: impl FnMut(&Value, Leftover) -> Option<T>,
+    ) -> Vec<T> {
+        self.rpc.with_shell(|shell| {
+            [Role::Worker, Role::Reviewer]
+                .into_iter()
+                .filter_map(|role| task.threads().get(role))
+                .filter_map(|thread| shell?.marker(thread))
+                .filter(|row| !closed_row(row) && binding.matches_shell_row(row))
+                .filter_map(|row| {
+                    let left = ShellCustody(&row).leftover()?;
+                    pick(&row, left)
+                })
+                .collect()
         })
     }
 
@@ -499,6 +608,7 @@ impl T3 {
         &self,
         binding: &Binding,
         task: &Task,
+        stopped: &[RoleStop],
     ) -> Result<QuietCheckout, HostError> {
         let parent = parent_thread(Path::new(&binding.worktree_path));
         let threads: Vec<_> = [Role::Reviewer, Role::Worker]
@@ -509,7 +619,7 @@ impl T3 {
             .collect();
         let (revision, missing) = self.rpc.with_shell(|shell| {
             let shell = shell.ok_or(HostError::Uncertain)?;
-            check_live_threads(shell, binding, &parent, &threads)?;
+            check_live_threads(shell, binding, &parent, &threads, stopped)?;
             let missing = threads
                 .iter()
                 .filter(|id| shell.marker(id).is_none())
@@ -532,7 +642,7 @@ impl T3 {
             if row["archivedAt"].is_null() && row["deletedAt"].is_null() {
                 return Err(HostError::Protocol);
             }
-            check_quiet_thread(binding, row)?;
+            check_quiet_thread(binding, row, stopped)?;
         }
         for id in &missing {
             if !rows.iter().any(|row| row["id"] == id.as_str()) {
@@ -549,6 +659,7 @@ impl T3 {
             threads,
             missing,
             revision,
+            stopped: stopped.to_vec(),
         };
         guard.with_quiet_shell(|| ())?;
         Ok(guard)
