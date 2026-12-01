@@ -7,11 +7,11 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    Binding, ControlDispatch, HostError, RowChildren, T3,
+    Binding, ControlDispatch, HostError, RowChildren, SendOutcome, T3,
     launch::Method,
     message_id,
     projection::Projection,
-    rpc::{Read, Reply, Rpc, ShellRevision, ThreadFence, closed_row},
+    rpc::{CallError, Read, Reply, Rpc, ShellRevision, ThreadFence, closed_row},
     task_row::{DeliverySnooze, SnoozeUpdate, timestamp_ms},
     thread_snapshots::{
         Leftover, ShellCustody, ThreadRead, ThreadSnapshots, belongs_to, row_activity,
@@ -572,6 +572,44 @@ impl T3 {
             .fence
             .as_ref()
             .is_some_and(|fence| self.rpc.same_thread(thread, fence))
+    }
+
+    /// Send a fenced stop. `NotSent` means nothing reached T3, for example because the
+    /// thread row changed first, so the same stop may be planned and sent again.
+    ///
+    /// # Errors
+    /// Returns an error when T3 may have received the stop and the outcome is unknown.
+    pub async fn write_stop(&self, dispatch: ControlDispatch) -> Result<SendOutcome, HostError> {
+        let thread = dispatch.payload["threadId"]
+            .as_str()
+            .ok_or(HostError::Binding)?
+            .to_owned();
+        let fence = dispatch.fence;
+        let check = || {
+            let unchanged = fence
+                .as_ref()
+                .is_some_and(|fence| self.rpc.same_thread(&thread, fence));
+            if unchanged {
+                Ok(true)
+            } else {
+                Err(HostError::Uncertain)
+            }
+        };
+        match self
+            .rpc
+            .call_write(
+                "orchestration.dispatchCommand",
+                dispatch.payload,
+                Read::One,
+                check,
+            )
+            .await
+        {
+            Ok(Reply::Value(_)) => Ok(SendOutcome::Sent),
+            Ok(Reply::Failure(_)) => Err(HostError::Uncertain),
+            Err(CallError::NotSent(error)) => Ok(SendOutcome::NotSent(error)),
+            Err(CallError::Unknown(error)) => Err(error),
+        }
     }
 
     /// A role thread that still shows background work after its recorded stop.

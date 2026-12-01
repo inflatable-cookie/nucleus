@@ -873,9 +873,7 @@ async fn a_stop_is_not_sent_when_the_thread_starts_a_new_turn_before_dispatch() 
         .unwrap();
     // The dispatch gate waits on this lock while the thread starts a new turn.
     let projects = closeout.service.project_writes.write().await;
-    let host = closeout.service.host.fixture_pass();
     let stop = closeout.service.stop_role_leftovers(
-        &host,
         &closeout.row.task,
         &closeout.binding,
         &checkout,
@@ -896,6 +894,58 @@ async fn a_stop_is_not_sent_when_the_thread_starts_a_new_turn_before_dispatch() 
     let id = &closeout.row.task.identity().id;
     let state = closeout.service.state.lock().await;
     assert!(state.store.role_leftover_stops(id).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_stop_refused_before_the_wire_is_planned_again_and_sent_once() {
+    for (leftover, background) in [
+        (background_leftover as fn(&mut Value), true),
+        (request_leftover, false),
+    ] {
+        let closeout = MergedCloseout::new("closing").await;
+        let id = closeout.row.task.identity().id.clone();
+        closeout.publish(1, leftover);
+        let stopped = closeout.service.role_stops(&id).await.unwrap();
+        let mut planned =
+            closeout
+                .service
+                .host
+                .role_leftovers(&closeout.binding, &closeout.row.task, &stopped);
+        assert_eq!(planned.len(), 1);
+        // The row changes after the stop is planned and before it is written. It keeps the
+        // same latest run and the same leftover.
+        closeout.publish(2, |worker| {
+            leftover(worker);
+            worker["updatedAt"] = json!("2026-12-01T12:00:00Z");
+        });
+        closeout
+            .service
+            .send_leftover_stop(&id, planned.remove(0))
+            .await
+            .unwrap();
+        assert!(closeout.stops().is_empty());
+        let state = closeout.service.state.lock().await;
+        assert!(state.store.role_leftover_stops(&id).unwrap().is_empty());
+        drop(state);
+        // A later pass plans a fresh stop for the same run and sends it once.
+        let result = closeout.advance().await;
+        assert_eq!(closeout.stops().len(), 1, "{result:?}");
+        if background {
+            assert!(
+                matches!(result, Err(ServiceError::CloseoutQuiet)),
+                "{result:?}"
+            );
+            closeout.publish(3, background_leftover);
+            let result = closeout.advance().await;
+            assert!(
+                matches!(result, Err(ServiceError::CloseoutLeftover(_))),
+                "{result:?}"
+            );
+        } else {
+            assert!(matches!(result, Ok(Action::Close { .. })), "{result:?}");
+        }
+        assert_eq!(closeout.stops().len(), 1);
+    }
 }
 
 #[tokio::test]
@@ -1020,13 +1070,7 @@ async fn an_unmerged_task_with_the_same_leftovers_still_waits() {
             .unwrap();
         let stopped = closeout
             .service
-            .stop_role_leftovers(
-                &closeout.service.host.fixture_pass(),
-                &closeout.row.task,
-                &closeout.binding,
-                &checkout,
-                false,
-            )
+            .stop_role_leftovers(&closeout.row.task, &closeout.binding, &checkout, false)
             .await
             .unwrap();
         assert!(stopped.is_empty());
