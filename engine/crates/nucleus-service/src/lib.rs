@@ -308,9 +308,9 @@ pub struct Service {
     title_wake: Notify,
     enrollment_wake: Notify,
     housekeeping_wake: Notify,
-    /// Report saved Dispatch edits as not confirmed durable.
+    /// Report saved settings edits as not confirmed durable.
     #[cfg(test)]
-    unconfirmed_dispatch_saves: std::sync::atomic::AtomicBool,
+    unconfirmed_settings_saves: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     prune_test_gate: std::sync::atomic::AtomicBool,
     #[cfg(test)]
@@ -549,7 +549,7 @@ impl Service {
             enrollment_wake: Notify::new(),
             housekeeping_wake: Notify::new(),
             #[cfg(test)]
-            unconfirmed_dispatch_saves: std::sync::atomic::AtomicBool::default(),
+            unconfirmed_settings_saves: std::sync::atomic::AtomicBool::default(),
             #[cfg(test)]
             prune_test_gate: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]

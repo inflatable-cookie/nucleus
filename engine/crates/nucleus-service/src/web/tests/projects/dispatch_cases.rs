@@ -325,7 +325,7 @@ async fn a_repeat_delivers_a_stop_without_proving_a_lost_or_uncertain_outcome() 
         let stop = json!({"mode": "stopped"});
         registry
             .service
-            .unconfirmed_dispatch_saves
+            .unconfirmed_settings_saves
             .store(unconfirmed, Ordering::Relaxed);
         rename_column(&registry, "run", "hidden_run");
         if lost {
@@ -367,7 +367,7 @@ async fn a_wake_never_confirms_an_unconfirmed_save() {
     let revision = read(&registry, SETTINGS).await["revision"].clone();
     registry
         .service
-        .unconfirmed_dispatch_saves
+        .unconfirmed_settings_saves
         .store(true, Ordering::Relaxed);
     let stop = json!({"mode": "stopped"});
     let response = change(&registry, PLANNER, &revision, stop.clone()).await;
@@ -394,7 +394,7 @@ async fn an_operator_stop_is_owed_again_after_a_restart() {
         let body = json!({"revision": current["revision"], "value": current["value"]});
         registry
             .service
-            .unconfirmed_dispatch_saves
+            .unconfirmed_settings_saves
             .store(unconfirmed, Ordering::Relaxed);
         rename_column(&registry, "run", "hidden_run");
         let response = put_settings(&registry.api, SETTINGS, &BOARD_KEY, &body).await;

@@ -12,13 +12,17 @@ use serde_json::{Value, json};
 use super::{Api, ApiError, ControllerScope, body};
 use crate::{
     ServiceError,
-    planner_action::{DispatchChanged, InboxAnswerRequest, PauseChange, SettingsChange},
+    planner_action::{
+        DispatchChanged, InboxAnswerRequest, PauseChange, SettingsChange, SettingsViewChanged,
+    },
 };
 
 pub(super) fn routes() -> Router<Api> {
     Router::new()
         .route("/v1/planner/actions", get(actions))
         .route("/v1/planner/settings/dispatch", post(set_dispatch))
+        .route("/v1/planner/settings/hosts", post(set_hosts))
+        .route("/v1/planner/settings/storage", post(set_storage))
         .route("/v1/planner/decisions/{id}/answer", post(answer_inbox))
         .route("/v1/planner/settings/profiles", post(set_profiles))
         .route("/v1/planner/settings/profiles/pauses", post(change_pause))
@@ -89,6 +93,34 @@ async fn set_dispatch(
     // Finish the change and its record even if the HTTP client disconnects.
     let changed =
         tokio::spawn(async move { api.service.set_dispatch_for_planner(&scope, request).await })
+            .await
+            .map_err(|_| ServiceError::Input)??;
+    Ok(Json(changed))
+}
+
+async fn set_hosts(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    input: Result<Json<SettingsChange>, JsonRejection>,
+) -> Result<Json<SettingsViewChanged>, ApiError> {
+    let request = body(input)?;
+    // Finish the change and its record even if the HTTP client disconnects.
+    let changed =
+        tokio::spawn(async move { api.service.set_hosts_for_planner(&scope, request).await })
+            .await
+            .map_err(|_| ServiceError::Input)??;
+    Ok(Json(changed))
+}
+
+async fn set_storage(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    input: Result<Json<SettingsChange>, JsonRejection>,
+) -> Result<Json<SettingsViewChanged>, ApiError> {
+    let request = body(input)?;
+    // Finish the change and its record even if the HTTP client disconnects.
+    let changed =
+        tokio::spawn(async move { api.service.set_storage_for_planner(&scope, request).await })
             .await
             .map_err(|_| ServiceError::Input)??;
     Ok(Json(changed))

@@ -51,7 +51,7 @@ mod github_accounts;
 mod inbox;
 mod planner_actions;
 mod planning;
-mod settings;
+pub(crate) mod settings;
 mod task_list;
 pub(crate) use board::Board;
 pub use board::{router_with_board, router_with_board_and_t3_callers};

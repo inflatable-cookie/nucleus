@@ -4,6 +4,8 @@ mod archive_cases;
 mod dispatch_cases;
 #[path = "projects/enrollment_cases.rs"]
 mod enrollment_cases;
+#[path = "projects/hosts_storage_cases.rs"]
+mod hosts_storage_cases;
 #[path = "projects/merge_hold_cases.rs"]
 mod merge_hold_cases;
 #[path = "projects/planning_cases.rs"]

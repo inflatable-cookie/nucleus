@@ -14,8 +14,8 @@ rights.
 
 ## Who may write host-wide settings?
 
-The Rust Settings API checks operator authority, and planners change Dispatch
-through a [planner action](contracts/service-boundary.md#planner-actions). See the
+The Rust Settings API checks operator authority, and planners change Dispatch,
+Hosts and Storage through a [planner action](contracts/service-boundary.md#planner-actions). See the
 [current Settings and capacity boundary](contracts/service-boundary.md#settings-only-capacity-writes-tom-2026-10-25).
 
 The TypeScript ruling limited `queue.capacity` writes to the operator

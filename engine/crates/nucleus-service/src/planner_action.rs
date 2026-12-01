@@ -3,16 +3,20 @@
 //! effect and its outcome after it.
 
 use nucleus_store::{
-    ActionOutcome, DispatchSettings, PlannerAction, PlannerActionIntent, Profiles,
-    SettingsSnapshot, SettingsValue, StorageError, StoreError,
+    ActionOutcome, DispatchSettings, EngineSettings, Hosts, PlannerAction, PlannerActionIntent,
+    Profiles, SettingsSnapshot, SettingsValue, StorageError, StoreError,
     planning::{Decision, DecisionAnswerInput, DecisionAnswerOrigin},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    ControllerScope, Service, ServiceError, diagnostics::StateGuard, now_ms,
-    planning::DecisionAnswerSource, project_archive::MAX_REASON_CHARS,
+    ControllerScope, Service, ServiceError,
+    diagnostics::StateGuard,
+    now_ms,
+    planning::DecisionAnswerSource,
+    project_archive::MAX_REASON_CHARS,
+    web::settings::{host_view_with_status, storage_fields, storage_view},
 };
 
 const LISTED_ACTIONS: u32 = 100;
@@ -47,6 +51,25 @@ impl Delegation<'_> {
             .store
             .finish_planner_action(record, outcome)
             .map_err(ServiceError::PlannerActionUnrecorded)
+    }
+
+    fn finish_settings<S>(
+        &self,
+        record: i64,
+        published: Result<(SettingsSnapshot<S>, bool), StorageError>,
+        notify: impl FnOnce(),
+    ) -> Result<(SettingsSnapshot<S>, bool), ServiceError> {
+        let outcome = match &published {
+            Ok(_) => ActionOutcome::Applied,
+            Err(error) if error.may_have_published() => ActionOutcome::Uncertain,
+            Err(_) => ActionOutcome::Refused,
+        };
+        let recorded = self.finish(record, outcome);
+        // A refusal explains itself even when its outcome stays pending.
+        let saved = published?;
+        notify();
+        recorded?;
+        Ok(saved)
     }
 }
 
@@ -87,6 +110,14 @@ enum PauseAction {
 pub(crate) struct DispatchChanged {
     #[serde(flatten)]
     saved: SettingsSnapshot<DispatchSettings>,
+    /// False when the settings already held every requested value.
+    changed: bool,
+}
+
+#[derive(Serialize)]
+pub(crate) struct SettingsViewChanged {
+    #[serde(flatten)]
+    view: Value,
     /// False when the settings already held every requested value.
     changed: bool,
 }
@@ -325,6 +356,82 @@ impl Service {
         Ok(changed)
     }
 
+    /// Change Hosts settings for a planner. A request the settings already hold
+    /// records nothing. Changes are staged for the next start; active host info
+    /// stays unchanged.
+    pub(crate) async fn set_hosts_for_planner(
+        &self,
+        scope: &ControllerScope,
+        request: SettingsChange,
+    ) -> Result<SettingsViewChanged, ServiceError> {
+        let SettingsChange {
+            revision,
+            reason,
+            change,
+        } = request;
+        let delegation = self.delegation(scope, &reason).await?;
+        let current = self.settings.read::<Hosts>()?;
+        if replaced_hosts(&current.value, &change)? == current.value {
+            let status = delegation.state.settings.host;
+            return Ok(SettingsViewChanged {
+                view: host_view_with_status(self, &current, status),
+                changed: false,
+            });
+        }
+        let record = delegation.begin("hosts.set", "hosts", &Value::Object(change.clone()))?;
+        let published = self
+            .edit_settings::<Hosts>(revision, move |current| {
+                *current = replaced_hosts(current, &change)?;
+                Ok(())
+            })
+            .await;
+        let (saved, changed) = delegation.finish_settings(record, published, || {
+            self.settings_changes.send_replace(());
+        })?;
+        let status = delegation.state.settings.host;
+        Ok(SettingsViewChanged {
+            view: host_view_with_status(self, &saved, status),
+            changed,
+        })
+    }
+
+    /// Change Storage settings for a planner. A request the settings already
+    /// hold records nothing. Changes are staged for the next start; active
+    /// placement and pinned roots stay unchanged.
+    pub(crate) async fn set_storage_for_planner(
+        &self,
+        scope: &ControllerScope,
+        request: SettingsChange,
+    ) -> Result<SettingsViewChanged, ServiceError> {
+        let SettingsChange {
+            revision,
+            reason,
+            change,
+        } = request;
+        let delegation = self.delegation(scope, &reason).await?;
+        let current = self.settings.read::<EngineSettings>()?;
+        if replaced_storage(&current.value, &change)? == current.value {
+            return Ok(SettingsViewChanged {
+                view: storage_view(self, &current),
+                changed: false,
+            });
+        }
+        let record = delegation.begin("storage.set", "storage", &Value::Object(change.clone()))?;
+        let published = self
+            .edit_settings::<EngineSettings>(revision, move |current| {
+                *current = replaced_storage(current, &change)?;
+                Ok(())
+            })
+            .await;
+        let (saved, changed) = delegation.finish_settings(record, published, || {
+            self.storage_changes.send_replace(());
+        })?;
+        Ok(SettingsViewChanged {
+            view: storage_view(self, &saved),
+            changed,
+        })
+    }
+
     pub(crate) async fn recent_planner_actions(&self) -> Result<Vec<PlannerAction>, ServiceError> {
         Ok(self
             .state
@@ -341,8 +448,15 @@ fn replaced<S: SettingsValue>(
     current: &S,
     change: &Map<String, Value>,
 ) -> Result<S, StorageError> {
-    let mut fields =
-        serde_json::to_value(current).map_err(|_| StorageError::SettingsUnavailable)?;
+    let fields = serde_json::to_value(current).map_err(|_| StorageError::SettingsUnavailable)?;
+    replaced_fields(fields, change, domain)
+}
+
+fn replaced_fields<S: DeserializeOwned>(
+    mut fields: Value,
+    change: &Map<String, Value>,
+    domain: &str,
+) -> Result<S, StorageError> {
     for (name, value) in change {
         fields
             .get_mut(name)
@@ -351,5 +465,49 @@ fn replaced<S: SettingsValue>(
             })?
             .clone_from(value);
     }
-    serde_json::from_value(fields).map_err(|error| StorageError::InvalidSettings(error.to_string()))
+    serde_json::from_value(fields)
+        .map_err(|_| StorageError::InvalidSettings(format!("invalid {domain} settings value")))
+}
+
+fn replaced_hosts(current: &Hosts, change: &Map<String, Value>) -> Result<Hosts, StorageError> {
+    let proposed: Hosts = replaced("Hosts", current, change)?;
+    reject_host_secrets(&proposed)?;
+    Ok(proposed)
+}
+
+/// Reject embedded URL credentials, queries, fragments or non-key credential
+/// references before recording an audit intent readable by every controller.
+fn reject_host_secrets(hosts: &Hosts) -> Result<(), StorageError> {
+    if let Some(t3) = &hosts.t3 {
+        let endpoint = &t3.endpoint;
+        if !endpoint.username().is_empty()
+            || endpoint.password().is_some()
+            || endpoint.query().is_some()
+            || endpoint.fragment().is_some()
+        {
+            return Err(StorageError::InvalidSettings(
+                "T3 requires a loopback HTTP endpoint without credentials, a path or a query"
+                    .into(),
+            ));
+        }
+        let reference = t3.credential_ref.as_bytes();
+        let valid_key = reference.len() <= 128
+            && reference.first().is_some_and(u8::is_ascii_uppercase)
+            && reference
+                .iter()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'_');
+        if !valid_key {
+            return Err(StorageError::InvalidSettings(
+                "supply a credential environment key".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn replaced_storage(
+    current: &EngineSettings,
+    change: &Map<String, Value>,
+) -> Result<EngineSettings, StorageError> {
+    replaced_fields(storage_fields(current), change, "Storage")
 }

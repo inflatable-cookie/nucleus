@@ -66,6 +66,41 @@ pub(super) enum Action {
         #[arg(long)]
         reason: String,
     },
+    /// Read the Hosts settings, active endpoint and the revision that hosts.set needs.
+    #[command(name = "hosts.get")]
+    HostsGet,
+    /// Change Hosts settings. Use only on the operator's instruction.
+    ///
+    /// Reads a JSON object from stdin naming the fields to replace: t3 (null or
+    /// {"endpoint", "credentialRef"}). The endpoint must be a loopback HTTP or
+    /// HTTPS URL without credentials, a path or a query; credentialRef must be
+    /// an environment variable key, never a secret value.
+    #[command(name = "hosts.set", verbatim_doc_comment)]
+    HostsSet {
+        /// The revision from hosts.get (settings.revision).
+        revision: String,
+        /// Why the settings are being changed.
+        #[arg(long)]
+        reason: String,
+    },
+    /// Read the Storage settings, active roots and the revision that storage.set needs.
+    #[command(name = "storage.get")]
+    StorageGet,
+    /// Change Storage settings. Use only on the operator's instruction.
+    ///
+    /// Reads a JSON object from stdin naming the fields to replace: enabled,
+    /// placement ("internal" or "barge"), workRoot, scratchRoot, buildsRoot,
+    /// logRoot and retention ({"keepNewest", "maxAgeDays"}). Each named field is
+    /// replaced whole. Changes are staged for the next start; active roots stay
+    /// pinned until then.
+    #[command(name = "storage.set", verbatim_doc_comment)]
+    StorageSet {
+        /// The revision from storage.get (settings.revision).
+        revision: String,
+        /// Why the settings are being changed.
+        #[arg(long)]
+        reason: String,
+    },
     /// Read the board pairing revision that board.revoke needs.
     #[command(name = "board.revoke-preview")]
     BoardRevokePreview,
@@ -406,6 +441,14 @@ impl Action {
             A::DispatchGet => return Ok((Method::GET, "/v1/settings/dispatch".into(), None)),
             A::DispatchSet { revision, reason } => {
                 return settings_request("dispatch", &revision, &reason, io::stdin().lock());
+            }
+            A::HostsGet => return Ok((Method::GET, "/v1/settings/hosts".into(), None)),
+            A::HostsSet { revision, reason } => {
+                return settings_request("hosts", &revision, &reason, io::stdin().lock());
+            }
+            A::StorageGet => return Ok((Method::GET, "/v1/settings/storage".into(), None)),
+            A::StorageSet { revision, reason } => {
+                return settings_request("storage", &revision, &reason, io::stdin().lock());
             }
             A::ProfilesGet => return Ok((Method::GET, "/v1/settings/profiles".into(), None)),
             A::ProfilesSet { revision, reason } => {
@@ -902,6 +945,8 @@ mod tests {
         };
         for (args, path) in [
             (["dispatch.get"], "/v1/settings/dispatch"),
+            (["hosts.get"], "/v1/settings/hosts"),
+            (["storage.get"], "/v1/settings/storage"),
             (["planner.actions"], "/v1/planner/actions"),
         ] {
             let (method, requested, body) = request(&args).request().expect("read request");
@@ -928,9 +973,52 @@ mod tests {
         for input in ["", "stopped", "[]"] {
             assert!(send(input).is_err(), "{input}");
         }
-        assert!(Cli::try_parse_from(["nucleus", "dispatch.set", "revision-1"]).is_err());
-        assert!(
-            Cli::try_parse_from(["nucleus", "dispatch.set", "--reason", "No revision"]).is_err()
+        for verb in ["dispatch.set", "hosts.set", "storage.set"] {
+            assert!(Cli::try_parse_from(["nucleus", verb, "revision-1"]).is_err());
+            assert!(Cli::try_parse_from(["nucleus", verb, "--reason", "No revision"]).is_err());
+        }
+        let parsed = request(&["hosts.set", "rev-h", "--reason", "Move T3 port"]);
+        let Planning::HostsSet { revision, reason } = parsed else {
+            panic!("expected hosts.set");
+        };
+        let (method, path, body) = super::settings_request(
+            "hosts",
+            &revision,
+            &reason,
+            br#"{"t3":{"endpoint":"http://127.0.0.1:4100","credentialRef":"T3_SYNTHETIC_KEY"}}"#
+                .as_slice(),
+        )
+        .unwrap();
+        assert_eq!(method, reqwest::Method::POST);
+        assert_eq!(path, "/v1/planner/settings/hosts");
+        assert_eq!(
+            body.unwrap(),
+            serde_json::json!({
+                "revision": "rev-h",
+                "reason": "Move T3 port",
+                "change": {"t3": {"endpoint": "http://127.0.0.1:4100", "credentialRef": "T3_SYNTHETIC_KEY"}},
+            })
+        );
+        let parsed = request(&["storage.set", "rev-s", "--reason", "Tune retention"]);
+        let Planning::StorageSet { revision, reason } = parsed else {
+            panic!("expected storage.set");
+        };
+        let (method, path, body) = super::settings_request(
+            "storage",
+            &revision,
+            &reason,
+            br#"{"retention":{"keepNewest":5,"maxAgeDays":30}}"#.as_slice(),
+        )
+        .unwrap();
+        assert_eq!(method, reqwest::Method::POST);
+        assert_eq!(path, "/v1/planner/settings/storage");
+        assert_eq!(
+            body.unwrap(),
+            serde_json::json!({
+                "revision": "rev-s",
+                "reason": "Tune retention",
+                "change": {"retention": {"keepNewest": 5, "maxAgeDays": 30}},
+            })
         );
     }
 
