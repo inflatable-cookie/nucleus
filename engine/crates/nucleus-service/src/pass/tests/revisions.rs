@@ -66,6 +66,73 @@ async fn after_changes(
 }
 
 #[tokio::test]
+async fn a_declared_unchanged_head_is_stored_and_returns_to_exact_head_review() {
+    let (_home, mut service) = fixture(GitHub::new("unused-fixture").unwrap());
+    let native = serve_native(&mut service).await;
+    let head = service.fixture().start.clone();
+    let (forge, server) = revision_forge(Arc::new(std::sync::Mutex::new(head.clone()))).await;
+    service.forge = forge;
+    let service = Arc::new(service);
+    let worktrees = service.worktrees();
+    let project = service.fixture();
+    let checkout = worktrees
+        .checkout(&project.checkout, &project.repository, "revision")
+        .unwrap();
+    checkout.allocate(&head).unwrap();
+    let (row, mut observation) = after_changes(&service, &head, false).await;
+    let row = resume_worker(&service, &row, &checkout, &mut observation).await;
+    let input = &row.task.run().unwrap().launch().input;
+    assert!(input.contains("code_changed"), "{input}");
+    let (api, binding) = bound_report(&service, &row).await;
+    let omitted = json!({"work": {
+        "url": row.task.pull_request().unwrap().url, "head": head,
+        "summary": "Published the requested code fix.",
+    }});
+    let declared = |code_changed: bool| {
+        let mut payload = omitted.clone();
+        payload["work"]["code_changed"] = json!(code_changed);
+        payload
+    };
+    for refused in [&omitted, &declared(true)] {
+        assert_refusal(
+            &api,
+            &binding,
+            refused,
+            StatusCode::CONFLICT,
+            "requires a new head",
+        )
+        .await;
+    }
+    for _ in 0..2 {
+        let response = post_revision(&api, &binding, &declared(false)).await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    }
+    for conflicting in [&omitted, &declared(true)] {
+        assert_eq!(
+            post_revision(&api, &binding, conflicting).await.status(),
+            StatusCode::CONFLICT
+        );
+    }
+    let row = service.task("revision").await.unwrap();
+    let stored = serde_json::to_value(&row.task).unwrap();
+    assert_eq!(stored["run"]["report"]["work"]["code_changed"], false);
+    observation.host = Observed::Known(Host::Current {
+        instance: binding.instance.clone(),
+        state: RunState::Ended,
+    });
+    observation.workspace = Observed::Known(Workspace::Clean(head.clone()));
+    observation.forge = Observed::Known(service.read_forge(&row.task, &checkout).await.unwrap().0);
+    let action = decide(&row.task, &observation);
+    assert_eq!(action, Action::Advance(Phase::Reviewing));
+    service.apply(&row, &observation, action).await.unwrap();
+    let row = service.task("revision").await.unwrap();
+    assert!(row.task.question().is_none());
+    assert_reviewer_launch(&service, &row, &checkout, observation, &head).await;
+    server.abort();
+    native.abort();
+}
+
+#[tokio::test]
 async fn new_head_revision_returns_to_review_at_the_new_head() {
     let (_home, mut service) = fixture(GitHub::new("unused-fixture").unwrap());
     let native = serve_native(&mut service).await;

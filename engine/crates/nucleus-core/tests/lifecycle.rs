@@ -117,6 +117,27 @@ fn report(task: &mut Task, bearer: &CallbackCredential, value: Report) {
         .expect("record report");
 }
 
+/// The serialized worker callback, with prose that claims a code change.
+fn work_wire(digit: char, code_changed: Option<bool>) -> serde_json::Value {
+    let mut wire = serde_json::json!({"work": {
+        "url": pr(digit).url, "head": sha(digit),
+        "summary": "Published the requested code fix.",
+    }});
+    if let Some(code_changed) = code_changed {
+        wire["work"]["code_changed"] = code_changed.into();
+    }
+    wire
+}
+
+fn declared_work(digit: char, code_changed: Option<bool>) -> Report {
+    serde_json::from_value(work_wire(digit, code_changed)).expect("work callback")
+}
+
+/// Round-trip the task through its stored form.
+fn restored(task: &Task) -> Task {
+    serde_json::from_value(serde_json::to_value(task).expect("store task")).expect("restore task")
+}
+
 fn planner() -> Authority {
     Authority::Planner {
         actor: "fixture-planner".into(),
@@ -1353,17 +1374,17 @@ fn confirmed_merge_recovery_continues_the_worker_and_requires_a_published_revisi
             "worker",
             "frozen continuation",
         );
-        let same = {
+        for code_changed in [None, Some(false), Some(true)] {
             let mut same = task.clone();
-            report(&mut same, &credential, Report::Work(pr('a').into()));
+            report(&mut same, &credential, declared_work('a', code_changed));
             let ended = host(&same, blocked.clone(), RunState::Ended);
             assert_eq!(
                 same.reconcile(&ended),
-                Action::Ask(Question::Repair(Repair::RevisionHasSameHead))
+                Action::Ask(Question::Repair(Repair::RevisionHasSameHead)),
+                "{code_changed:?}"
             );
-            same
-        };
-        assert_eq!(decide(&same, &blocked), Action::Wait(WaitReason::Question));
+            assert_eq!(decide(&same, &blocked), Action::Wait(WaitReason::Question));
+        }
 
         let fresh = open('b', CheckState::Ready);
         report(&mut task, &credential, Report::Work(pr('b').into()));
@@ -1403,12 +1424,19 @@ fn only_a_check_failure_return_takes_the_unchanged_head_back_to_review() {
         let mut task: Task = serde_json::from_value(serde_json::to_value(&task).unwrap()).unwrap();
         let idle = retained(blocked, "worker", RetainedThread::Queueable);
         let bearer = start(&mut task, &idle, Role::Worker, "worker", "rerun");
-        let work = serde_json::from_value(serde_json::json!({"work": {
-            "url": pr('a').url, "head": sha('a'),
-            "summary": "Head unchanged. Reran the flaky job.",
-        }}))
-        .unwrap();
-        report(&mut task, &bearer, work);
+        let mut claimed = task.clone();
+        report(&mut claimed, &bearer, declared_work('a', Some(true)));
+        let ended = host(&claimed, open('a', current.clone()), RunState::Ended);
+        let action = claimed.reconcile(&ended);
+        if expected == Action::Advance(Phase::Reviewing) {
+            assert!(
+                matches!(action, Action::Ask(Question::Work { .. })),
+                "{action:?}"
+            );
+        } else {
+            assert_eq!(action, expected, "{returned:?} {current:?}");
+        }
+        report(&mut task, &bearer, declared_work('a', None));
         let ended = host(&task, open('a', current.clone()), RunState::Ended);
         assert_eq!(task.reconcile(&ended), expected, "{returned:?} {current:?}");
         if task.phase() == Phase::Reviewing {
@@ -1426,53 +1454,142 @@ fn only_a_check_failure_return_takes_the_unchanged_head_back_to_review() {
     }
 }
 
-#[test]
-fn a_change_request_citing_no_code_defect_accepts_the_unchanged_head() {
-    for no_code_defect in [false, true] {
-        let (mut task, obs) = working();
-        let bearer = start(&mut task, &obs, Role::Worker, "worker", "work-1");
-        report(&mut task, &bearer, Report::Work(pr('a').into()));
-        let review = open('a', CheckState::Pending);
-        assert_eq!(task.reconcile(&review), Action::Advance(Phase::Reviewing));
-        let bearer = start(&mut task, &review, Role::Reviewer, "reviewer", "review-1");
-        let mut wire = serde_json::json!({"review": {
-            "head": sha('a'), "decision": "changes",
-            "summary": "Correct the PR description", "finding_titles": ["Description"],
-        }});
-        if no_code_defect {
-            wire["review"]["no_code_defect"] = true.into();
-        }
-        report(&mut task, &bearer, serde_json::from_value(wire).unwrap());
-        assert_eq!(task.reconcile(&review), Action::Advance(Phase::Working));
-        // A verdict stored without the field still requires a new head.
-        let stored = serde_json::to_value(task.verdict()).unwrap();
-        assert_eq!(
-            stored["reviewed"].get("no_code_defect").is_some(),
-            no_code_defect
-        );
-        let worker = retained(review.clone(), "worker", RetainedThread::Queueable);
-        let bearer = start(&mut task, &worker, Role::Worker, "worker", "work-2");
-        let unchanged = Report::Work(pr('a').into());
-        let result = task.record_report(&instance(&task), bearer.as_bytes(), unchanged);
-        if !no_code_defect {
-            assert_eq!(result, Err(CommandError::RevisionHeadUnchanged));
-            continue;
-        }
-        result.unwrap();
-        let ended = host(&task, review.clone(), RunState::Ended);
-        assert_eq!(task.reconcile(&ended), Action::Advance(Phase::Reviewing));
-        assert_eq!(
-            decide(
-                &task,
-                &retained(review, "reviewer", RetainedThread::Queueable)
-            ),
-            Action::Launch {
-                role: Role::Reviewer,
-                via: Launch::Continue {
-                    thread: "reviewer".into()
-                }
+/// A reviewed head with changes requested, and its resumed worker.
+fn revising(no_code_defect: bool) -> (Task, CallbackCredential, Observation) {
+    let (mut task, obs) = working();
+    let bearer = start(&mut task, &obs, Role::Worker, "worker", "work-1");
+    report(&mut task, &bearer, Report::Work(pr('a').into()));
+    let review = open('a', CheckState::Pending);
+    assert_eq!(task.reconcile(&review), Action::Advance(Phase::Reviewing));
+    let bearer = start(&mut task, &review, Role::Reviewer, "reviewer", "review-1");
+    let mut wire = serde_json::json!({"review": {
+        "head": sha('a'), "decision": "changes",
+        "summary": "Correct the PR description", "finding_titles": ["Description"],
+    }});
+    if no_code_defect {
+        wire["review"]["no_code_defect"] = true.into();
+    }
+    report(&mut task, &bearer, serde_json::from_value(wire).unwrap());
+    assert_eq!(task.reconcile(&review), Action::Advance(Phase::Working));
+    // A verdict stored without the field still requires a new head.
+    let stored = serde_json::to_value(task.verdict()).unwrap();
+    assert_eq!(
+        stored["reviewed"].get("no_code_defect").is_some(),
+        no_code_defect
+    );
+    let worker = retained(review.clone(), "worker", RetainedThread::Queueable);
+    let bearer = start(&mut task, &worker, Role::Worker, "worker", "work-2");
+    (restored(&task), bearer, review)
+}
+
+fn assert_exact_head_review_before_merge(task: &mut Task, review: &Observation) {
+    assert_eq!(task.phase(), Phase::Reviewing);
+    assert!(task.same_head_revision_summary().is_some());
+    assert_eq!(
+        task.command(Command::Move(Phase::Merging), &planner(), review),
+        Err(CommandError::MergeAuthorityRequired)
+    );
+    assert_eq!(
+        decide(
+            task,
+            &retained(review.clone(), "reviewer", RetainedThread::Queueable)
+        ),
+        Action::Launch {
+            role: Role::Reviewer,
+            via: Launch::Continue {
+                thread: "reviewer".into()
             }
+        }
+    );
+}
+
+#[test]
+fn only_declared_false_answers_a_change_request_at_the_same_head() {
+    for code_changed in [None, Some(true)] {
+        let (mut task, bearer, _) = revising(false);
+        let instance = instance(&task);
+        assert_eq!(
+            task.record_report(
+                &instance,
+                bearer.as_bytes(),
+                declared_work('a', code_changed)
+            ),
+            Err(CommandError::RevisionHeadUnchanged),
+            "{code_changed:?}"
         );
+        assert!(task.run().unwrap().report().is_none());
+        // A changed head needs no particular declaration.
+        report(&mut task, &bearer, declared_work('b', code_changed));
+        let fresh = open('b', CheckState::Pending);
+        let ended = host(&task, fresh, RunState::Ended);
+        assert_eq!(task.reconcile(&ended), Action::Advance(Phase::Reviewing));
+    }
+
+    let (mut task, bearer, review) = revising(false);
+    let instance = instance(&task);
+    report(&mut task, &bearer, declared_work('a', Some(false)));
+    let stored = serde_json::to_value(&task).unwrap();
+    assert_eq!(stored["run"]["report"]["work"]["code_changed"], false);
+    let mut task = restored(&task);
+    assert_eq!(
+        task.record_report(
+            &instance,
+            bearer.as_bytes(),
+            declared_work('a', Some(false))
+        ),
+        Ok(())
+    );
+    for changed in [None, Some(true)] {
+        assert_eq!(
+            task.record_report(&instance, bearer.as_bytes(), declared_work('a', changed)),
+            Err(CommandError::ReportAlreadyReceived),
+            "{changed:?}"
+        );
+    }
+    // The declaration doesn't stand in for the forge's view of the PR.
+    for (forge, expected) in [
+        (observation(), Action::Wait(WaitReason::ForgeUnknown)),
+        (
+            open('b', CheckState::Ready),
+            Action::Ask(Question::Repair(Repair::PullRequestUnavailable)),
+        ),
+    ] {
+        assert_eq!(
+            decide(&task, &host(&task, forge, RunState::Ended)),
+            expected
+        );
+    }
+    let ended = host(&task, review.clone(), RunState::Ended);
+    assert_eq!(task.reconcile(&ended), Action::Advance(Phase::Reviewing));
+    assert_exact_head_review_before_merge(&mut task, &review);
+}
+
+#[test]
+fn stored_declarations_decide_the_no_code_defect_exception() {
+    // Older engines stored no field for omitted or false, and `true` as itself.
+    for code_changed in [None, Some(false), Some(true)] {
+        let (mut task, bearer, review) = revising(true);
+        report(&mut task, &bearer, declared_work('a', code_changed));
+        let stored = serde_json::to_value(&task).unwrap();
+        assert_eq!(
+            stored["run"]["report"]["work"].get("code_changed"),
+            code_changed.map(serde_json::Value::from).as_ref()
+        );
+        let mut task = restored(&task);
+        assert_eq!(
+            task.run().unwrap().report(),
+            Some(&declared_work('a', code_changed))
+        );
+        let ended = host(&task, review.clone(), RunState::Ended);
+        if code_changed == Some(true) {
+            assert!(matches!(
+                task.reconcile(&ended),
+                Action::Ask(Question::Work { prompt, .. }) if prompt.contains("reported code changes")
+            ));
+        } else {
+            assert_eq!(task.reconcile(&ended), Action::Advance(Phase::Reviewing));
+            assert_exact_head_review_before_merge(&mut task, &review);
+        }
     }
 }
 

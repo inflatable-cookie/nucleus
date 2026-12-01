@@ -385,9 +385,10 @@ pub struct WorkReport {
     pub pull_request: PullRequest,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
-    /// An explicit claim that the revision changed published code.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub code_changed: bool,
+    /// The worker's declaration about published code. Only an explicit `false`
+    /// lets the same head answer a change request. Omission declares nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_changed: Option<bool>,
 }
 
 impl From<PullRequest> for WorkReport {
@@ -395,167 +396,9 @@ impl From<PullRequest> for WorkReport {
         Self {
             pull_request,
             summary: None,
-            code_changed: false,
+            code_changed: None,
         }
     }
-}
-
-impl WorkReport {
-    pub(crate) fn claims_code_change(&self) -> bool {
-        self.code_changed
-            || self.summary.as_ref().is_some_and(|summary| {
-                summary
-                    .to_ascii_lowercase()
-                    .split(['.', ';', '\n', '!', '?'])
-                    .any(claims_code_change)
-            })
-    }
-}
-
-fn claims_code_change(sentence: &str) -> bool {
-    let mut bare_predicate = true;
-    for clause in sentence.split(" and ") {
-        let mut words = report_words(clause);
-        let first = words.next();
-        if !bare_predicate
-            && !matches!(first, Some("i" | "we" | "i've" | "we've"))
-            && !matches!(words.next(), Some("a" | "an" | "the"))
-        {
-            continue;
-        }
-        if clause_claims_code_change(clause) {
-            return true;
-        }
-        // A modifier can contain coordinated nouns, as in "from the
-        // original and updated code". Allow bare predicates after a
-        // complete main clause such as "Added proof and changed code".
-        bare_predicate = !report_words(clause).any(modifier_start)
-            && (first.is_some_and(change_verb)
-                || matches!(
-                    report_words(clause).last(),
-                    Some(
-                        "coverage"
-                            | "description"
-                            | "evidence"
-                            | "output"
-                            | "proof"
-                            | "results"
-                            | "tests"
-                    )
-                ));
-    }
-    false
-}
-
-fn report_words(statement: &str) -> impl Iterator<Item = &str> {
-    statement
-        .split_whitespace()
-        .map(|word| word.trim_matches(|character: char| !character.is_ascii_alphanumeric()))
-}
-
-// Require an affirmative action on source. A source word can also qualify
-// evidence, as in "code coverage results" or "parser test output".
-fn clause_claims_code_change(statement: &str) -> bool {
-    let mut words = report_words(statement);
-    let first = words.find(|word| {
-        !matches!(
-            *word,
-            "" | "i" | "we" | "i've" | "we've" | "the" | "have" | "has" | "had" | "now"
-        )
-    });
-    let source = |word| {
-        matches!(
-            word,
-            "code"
-                | "source"
-                | "implementation"
-                | "commit"
-                | "commits"
-                | "bug"
-                | "bugfix"
-                | "function"
-                | "handler"
-                | "patch"
-                | "parser"
-                | "diff"
-                | "logic"
-        )
-    };
-    let Some(first) = first else { return false };
-    if source(first) {
-        return words
-            .find(|word| {
-                !source(word)
-                    && !matches!(
-                        *word,
-                        "fix" | "changes" | "was" | "were" | "has" | "have" | "been"
-                    )
-            })
-            .is_some_and(change_verb);
-    }
-    if !change_verb(first) {
-        return false;
-    }
-    let object = words.take_while(|word| !modifier_start(word));
-    let mut modifier = "";
-    let mut noun = "";
-    for word in object {
-        if matches!(word, "no" | "not" | "unchanged" | "unmodified") {
-            return false;
-        }
-        modifier = noun;
-        noun = word;
-    }
-    source(noun) || (matches!(noun, "fix" | "change" | "changes") && source(modifier))
-}
-
-fn change_verb(word: &str) -> bool {
-    matches!(
-        word,
-        "added"
-            | "changed"
-            | "committed"
-            | "fixed"
-            | "implemented"
-            | "made"
-            | "modified"
-            | "patched"
-            | "published"
-            | "pushed"
-            | "refactored"
-            | "removed"
-            | "rewrote"
-            | "shipped"
-            | "updated"
-    )
-}
-
-fn modifier_start(word: &str) -> bool {
-    matches!(
-        word,
-        "about"
-            | "after"
-            | "against"
-            | "between"
-            | "by"
-            | "comparing"
-            | "covering"
-            | "explaining"
-            | "for"
-            | "from"
-            | "in"
-            | "including"
-            | "of"
-            | "showing"
-            | "that"
-            | "to"
-            | "using"
-            | "where"
-            | "which"
-            | "with"
-            | "without"
-            | "verifying"
-    )
 }
 
 /// An exact version and digest of a durable lane document.
@@ -1398,8 +1241,11 @@ impl Task {
         matches!(&self.verdict, Some(Verdict::Reviewed { head, decision: Review::Changes, .. }) if head == target)
     }
 
-    pub(crate) fn new_head_required_after_review(&self, target: &Head) -> bool {
-        matches!(&self.verdict, Some(Verdict::Reviewed { head, decision: Review::Changes, no_code_defect: false, .. }) if head == target)
+    /// Whether this report is refused because it answers a change request at
+    /// the reviewed head without saying why no new head is needed.
+    pub(crate) fn new_head_required_after_review(&self, work: &WorkReport) -> bool {
+        work.code_changed != Some(false)
+            && matches!(&self.verdict, Some(Verdict::Reviewed { head, decision: Review::Changes, no_code_defect: false, .. }) if *head == work.pull_request.head)
     }
 
     /// Whether a work report at this head answers a change request or check failure.
@@ -1422,58 +1268,6 @@ impl Task {
             self.attempts = 0;
             self.pr = Some(pr.clone());
             self.threads.same_head_revision_summary = None;
-        }
-    }
-}
-
-#[cfg(test)]
-mod work_report_tests {
-    use super::*;
-
-    #[test]
-    fn ordinary_summaries_distinguish_code_claims_from_evidence() {
-        for (summary, expected) in [
-            ("Published the requested code fix.", true),
-            ("We pushed a new commit.", true),
-            ("Fixed the parser bug.", true),
-            ("I have fixed the parser.", true),
-            ("I've now changed the code.", true),
-            ("The implementation was updated.", true),
-            ("The code fix has been published.", true),
-            ("Added proof and changed the code.", true),
-            ("Head unchanged. Added proof and changed code.", true),
-            ("Collected proof and fixed parser.", true),
-            ("Added code coverage results and fixed the parser.", true),
-            ("Published proof of the requested code fix.", false),
-            (
-                "Head unchanged. Added code coverage results for the scoped tests.",
-                false,
-            ),
-            ("Added parser test output.", false),
-            ("Added evidence from the original and updated code.", false),
-            ("Compared original and updated code.", false),
-            (
-                "Added proof comparing the original and updated code.",
-                false,
-            ),
-            ("Added proof showing the changed code.", false),
-            (
-                "Updated the PR description to explain the code change.",
-                false,
-            ),
-            ("Added test output for the code change.", false),
-            ("Updated the code example in the PR description.", false),
-            ("The code was not changed.", false),
-            ("I have not fixed the parser.", false),
-            ("Published the unchanged code.", false),
-        ] {
-            let report: WorkReport = serde_json::from_value(serde_json::json!({
-                "url": "https://github.com/example/fixture/pull/1",
-                "head": "a".repeat(40),
-                "summary": summary,
-            }))
-            .expect("ordinary work report");
-            assert_eq!(report.claims_code_change(), expected, "{summary}");
         }
     }
 }

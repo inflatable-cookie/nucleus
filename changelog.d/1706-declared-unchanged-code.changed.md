@@ -1,0 +1,1 @@
+Workers can answer a review at the same head by reporting `"code_changed": false`. Nucleus reads that field instead of guessing from the report summary, and the head still needs an approving review before it merges.

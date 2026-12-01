@@ -424,7 +424,7 @@ fn settled(
                     {
                         Signal::Question(Question::Repair(Repair::RevisionHasSameHead))
                     }
-                    _ if task.revisits_head(&pr.head) && reported.claims_code_change() => {
+                    _ if task.revisits_head(&pr.head) && reported.code_changed == Some(true) => {
                         Signal::Question(Question::Work {
                             prompt: "The worker reported code changes, but the PR is still at the previously reviewed head.".into(),
                             options: Vec::new(),

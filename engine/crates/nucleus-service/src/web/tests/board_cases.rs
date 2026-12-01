@@ -697,7 +697,7 @@ async fn mounted_lane_recently_finished_projects_retained_pr_and_no_pr_outcomes(
             11,
             Report::Work(nucleus_core::WorkReport {
                 pull_request: pr.clone(),
-                code_changed: false,
+                code_changed: None,
                 summary: Some("Implemented PR fixture".into()),
             }),
         ),

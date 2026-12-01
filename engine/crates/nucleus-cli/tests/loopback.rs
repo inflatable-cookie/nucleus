@@ -37,7 +37,7 @@ fn report_ticket(endpoint: SocketAddr) -> tempfile::NamedTempFile {
     ticket
 }
 
-async fn start_report(ticket: &FilePath) -> Child {
+async fn start_report(ticket: &FilePath, report: &str) -> Child {
     let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_nucleus"))
         .args(["report", "--ticket"])
         .arg(ticket)
@@ -51,7 +51,7 @@ async fn start_report(ticket: &FilePath) -> Child {
         .stdin
         .take()
         .expect("report stdin")
-        .write_all(REPORT.as_bytes())
+        .write_all(report.as_bytes())
         .await
         .expect("write and close report stdin");
     child
@@ -63,7 +63,7 @@ async fn report_waits_for_the_ticket_endpoint() {
     let endpoint = reservation.local_addr().expect("local address");
     drop(reservation);
     let ticket = report_ticket(endpoint);
-    let mut child = start_report(ticket.path()).await;
+    let mut child = start_report(ticket.path(), REPORT).await;
     tokio::time::sleep(Duration::from_millis(750)).await;
     assert!(child.try_wait().expect("CLI status").is_none());
 
@@ -98,6 +98,45 @@ async fn report_waits_for_the_ticket_endpoint() {
 }
 
 #[tokio::test]
+async fn report_sends_the_code_change_declaration_as_written() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("loopback");
+    let ticket = report_ticket(listener.local_addr().expect("local address"));
+    let (sent_tx, mut sent_rx) = tokio::sync::mpsc::unbounded_channel();
+    let app = Router::new().route(
+        REPORT_PATH,
+        post(move |Json(body): Json<serde_json::Value>| {
+            let sent_tx = sent_tx.clone();
+            async move {
+                sent_tx.send(body).expect("observe report");
+                StatusCode::NO_CONTENT
+            }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    for declaration in [Some(false), Some(true), None] {
+        let mut report = json!({"work": {
+            "url": "https://github.com/example/fixture/pull/1",
+            "head": "a".repeat(40),
+        }});
+        if let Some(code_changed) = declaration {
+            report["work"]["code_changed"] = json!(code_changed);
+        }
+        let child = start_report(ticket.path(), &report.to_string()).await;
+        let output = timeout(Duration::from_secs(5), child.wait_with_output())
+            .await
+            .expect("report completed")
+            .expect("CLI output");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(sent_rx.try_recv().expect("sent report"), report);
+    }
+    server.abort();
+}
+
+#[tokio::test]
 async fn report_refusal_is_final_and_redacts_the_bearer() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("loopback");
     let ticket = report_ticket(listener.local_addr().expect("local address"));
@@ -115,7 +154,7 @@ async fn report_refusal_is_final_and_redacts_the_bearer() {
     let server = tokio::spawn(async move { axum::serve(listener, app).await });
     let output = timeout(
         Duration::from_secs(5),
-        start_report(ticket.path()).await.wait_with_output(),
+        start_report(ticket.path(), REPORT).await.wait_with_output(),
     )
     .await
     .expect("refusal completed without waiting to retry")
@@ -256,7 +295,7 @@ async fn report_ticket_parse_failure_does_not_print_the_credential() {
     });
     file.write_all(ticket.to_string().as_bytes())
         .expect("malformed ticket");
-    let output = start_report(file.path())
+    let output = start_report(file.path(), REPORT)
         .await
         .wait_with_output()
         .await
