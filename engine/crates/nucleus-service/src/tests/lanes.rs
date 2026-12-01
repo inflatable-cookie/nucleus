@@ -119,10 +119,16 @@ impl Fixture {
     fn start(&mut self) {
         let scheduler = Arc::clone(&self.service).run_scheduler(|pass| {
             for outcome in pass.expect("scheduler pass") {
-                eprintln!("DBG {:?} {} {:?}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap(), outcome.task, outcome.result);
+                if let Err(error) = outcome.result {
+                    eprintln!("{}: {error}", outcome.task);
+                }
             }
         });
         self.running.push(tokio::spawn(scheduler));
+        self.enroll_planners();
+    }
+
+    fn enroll_planners(&mut self) {
         let service = Arc::clone(&self.service);
         self.running
             .push(tokio::spawn(
@@ -439,6 +445,7 @@ async fn a_held_observation_leaves_others_moving_and_discards_its_late_result() 
 #[tokio::test]
 async fn a_send_checked_before_the_last_slot_filled_does_not_take_it() {
     let mut fixture = fixture_service("never", 0).await;
+    fixture.enroll_planners();
     fixture.service.state.lock().await.settings.dispatch = Some(one_slot());
     fixture.admit(SLOW, false).await;
     // Single passes stop at the reservation, before its send.
