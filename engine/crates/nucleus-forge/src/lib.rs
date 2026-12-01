@@ -83,6 +83,8 @@ pub enum ForgeError {
     Oversize,
     #[error("GitHub deferred requests until {until:?}")]
     Deferred { until: SystemTime },
+    #[error("The GitHub write was withheld before it was sent")]
+    Withheld,
     #[error("GitHub request failed ({kind})", kind = http_failure(.0))]
     Http(#[from] reqwest::Error),
     #[error("GitHub returned HTTP {0}")]
@@ -113,6 +115,7 @@ pub enum MergeWrite {
     Refused { status: StatusCode },
     Unknown,
     Deferred { until: SystemTime },
+    Withheld,
 }
 
 #[derive(Debug)]
@@ -647,7 +650,7 @@ impl GitHub {
             .client
             .post(format!("{}/graphql", self.origin))
             .json(&json!({"query":query, "variables":variables}));
-        self.request(request, false, |status, bytes, deadline| {
+        self.request(request, NOT_A_WRITE, |status, bytes, deadline| {
             require_success(status)?;
             let graph: GraphReply = decode_json(bytes)?;
             if secondary_limit(bytes) {
@@ -777,6 +780,8 @@ impl GitHub {
 
     /// Recheck the merge decision against fresh GitHub facts, submit its exact
     /// SHA once, then read back. Any later attempt starts with a new read.
+    /// `admit` is awaited after every wait, immediately before the PUT leaves;
+    /// `false` withholds it.
     ///
     /// # Errors
     /// Returns an error if the preflight cannot verify the target. After a PUT,
@@ -786,6 +791,7 @@ impl GitHub {
         task: &Task,
         target: &PullTarget,
         require_up_to_date_base: bool,
+        admit: impl Future<Output = bool>,
     ) -> Result<MergeAttempt, ForgeError> {
         if !target
             .branches
@@ -844,14 +850,12 @@ impl GitHub {
             .client
             .put(url)
             .json(&json!({ "sha": head, "merge_method": "merge" }));
-        let write = classify_write(self.write(request).await);
-        if let MergeWrite::Deferred { until } = write {
-            return Ok(MergeAttempt {
-                write,
-                observed: Err(ForgeError::Deferred { until }),
-            });
-        }
-        let observed = self.merge_readback(target, &head, &base, &write).await;
+        let write = classify_write(self.write(request, admit).await);
+        let observed = match write {
+            MergeWrite::Deferred { until } => Err(ForgeError::Deferred { until }),
+            MergeWrite::Withheld => Err(ForgeError::Withheld),
+            _ => self.merge_readback(target, &head, &base, &write).await,
+        };
         Ok(MergeAttempt { write, observed })
     }
 
@@ -901,6 +905,7 @@ fn classify_write(reply: Result<(StatusCode, Vec<u8>), ForgeError>) -> MergeWrit
             _ => MergeWrite::Unknown,
         },
         Err(ForgeError::Deferred { until }) => MergeWrite::Deferred { until },
+        Err(ForgeError::Withheld) => MergeWrite::Withheld,
         Err(ForgeError::Status(StatusCode::CONFLICT)) => MergeWrite::HeadMismatch,
         Err(ForgeError::Status(status))
             if !status.is_server_error() && status != StatusCode::REQUEST_TIMEOUT =>
@@ -936,6 +941,8 @@ fn deadline_hint(headers: &HeaderMap, now: SystemTime) -> Option<SystemTime> {
 
 type SharedAccount = Arc<Mutex<Account>>;
 
+const NOT_A_WRITE: Option<std::future::Ready<bool>> = None;
+
 #[derive(Default)]
 struct Account {
     until: Option<SystemTime>,
@@ -952,25 +959,31 @@ struct Representation {
 
 impl GitHub {
     async fn get<T: DeserializeOwned>(&self, url: impl IntoUrl) -> Result<T, ForgeError> {
-        self.request(self.client.get(url), false, |status, bytes, _| {
+        self.request(self.client.get(url), NOT_A_WRITE, |status, bytes, _| {
             require_success(status)?;
             decode_json(bytes)
         })
         .await
     }
 
-    async fn write(&self, request: RequestBuilder) -> Result<(StatusCode, Vec<u8>), ForgeError> {
-        self.request(request, true, |status, bytes, _| {
+    async fn write(
+        &self,
+        request: RequestBuilder,
+        admit: impl Future<Output = bool>,
+    ) -> Result<(StatusCode, Vec<u8>), ForgeError> {
+        self.request(request, Some(admit), |status, bytes, _| {
             require_success(status)?;
             Ok((status, bytes.to_vec()))
         })
         .await
     }
 
+    /// Serialize one account's traffic. `write` marks a paced write and holds
+    /// its admission.
     async fn request<T>(
         &self,
         request: RequestBuilder,
-        write: bool,
+        write: Option<impl Future<Output = bool>>,
         parse: impl FnOnce(StatusCode, &[u8], SystemTime) -> Result<T, ForgeError>,
     ) -> Result<T, ForgeError> {
         let mut request = request.header(AUTHORIZATION, self.auth.clone()).build()?;
@@ -980,11 +993,10 @@ impl GitHub {
         {
             return Err(ForgeError::Deferred { until });
         }
-        if write {
-            if let Some(next) = state.next_write {
-                tokio::time::sleep_until(next).await;
-            }
-            state.next_write = Some(tokio::time::Instant::now() + Duration::from_secs(1));
+        if write.is_some()
+            && let Some(next) = state.next_write
+        {
+            tokio::time::sleep_until(next).await;
         }
         let url = request.url().clone();
         let get = request.method() == reqwest::Method::GET;
@@ -1001,9 +1013,17 @@ impl GitHub {
                 .headers_mut()
                 .insert(IF_NONE_MATCH, state.reads[index].tag.clone());
         }
+        let written = write.is_some();
+        // The last await before egress, so nothing queues behind the decision.
+        if let Some(admit) = write {
+            if !admit.await {
+                return Err(ForgeError::Withheld);
+            }
+            state.next_write = Some(tokio::time::Instant::now() + Duration::from_secs(1));
+        }
         let response = self.client.execute(request).await?;
         let reply = state.receive(response).await;
-        if write {
+        if written {
             state.next_write = Some(tokio::time::Instant::now() + Duration::from_secs(1));
         }
         let Reply {

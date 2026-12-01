@@ -20,6 +20,11 @@ fn sha(digit: char) -> Head {
     digit.to_string().repeat(40).parse().expect("fixture SHA")
 }
 
+/// An admission which lets the write leave.
+fn admitted() -> std::future::Ready<bool> {
+    std::future::ready(true)
+}
+
 fn branches() -> Branches {
     Branches::new("example/fixture", "main", "ns-task-1").expect("valid fixture branches")
 }
@@ -239,7 +244,7 @@ async fn a_lost_merge_reply_reconciles_the_same_pr_without_resubmission() {
     let task = task_with_approval();
     for write in [MergeWrite::Unknown, MergeWrite::Skipped] {
         let attempt = forge
-            .merge(&task, &target, false)
+            .merge(&task, &target, false, admitted())
             .await
             .expect("read back merge");
         assert_eq!(attempt.write, write);
@@ -349,7 +354,9 @@ async fn open_pull_without_a_rest_merge_commit_observes_only_the_selected_checks
     response["data"]["repository"]["pullRequest"]["statusCheckRollup"] = json!({"state":"SUCCESS"});
     let (forge, calls) = server(vec![Some(open), Some(response)]);
     assert!(matches!(
-        forge.merge(&task_with_approval(), &target, false).await,
+        forge
+            .merge(&task_with_approval(), &target, false, admitted())
+            .await,
         Err(ForgeError::Incomplete)
     ));
     assert!(
@@ -380,7 +387,7 @@ async fn a_missing_rest_merge_commit_uses_the_exact_graphql_merge() {
     let task = task_with_approval();
     for write in [MergeWrite::Unknown, MergeWrite::Skipped] {
         let attempt = forge
-            .merge(&task, &target, false)
+            .merge(&task, &target, false, admitted())
             .await
             .expect("confirm merge");
         assert_eq!(attempt.write, write);
@@ -450,6 +457,7 @@ async fn a_new_head_or_unfinished_checks_do_not_send_a_merge() {
                 &task_with_approval(),
                 &branches().target(PR_URL).expect("target"),
                 false,
+                admitted(),
             )
             .await
             .expect("observe without merging");
@@ -497,7 +505,7 @@ async fn write_outcomes_survive_stale_or_unreadable_readback() {
         }
         let (forge, calls) = scripted(responses);
         let attempt = forge
-            .merge(&task_with_approval(), &target, false)
+            .merge(&task_with_approval(), &target, false, admitted())
             .await
             .expect("keep write outcome");
         assert_eq!(attempt.write, expected);
@@ -561,7 +569,7 @@ async fn a_rate_limited_put_returns_the_deadline_without_readback() {
         }));
         let (forge, calls) = scripted(responses);
         let attempt = forge
-            .merge(&task_with_approval(), &target, false)
+            .merge(&task_with_approval(), &target, false, admitted())
             .await
             .expect("deferral");
         let MergeWrite::Deferred { until } = attempt.write else {
@@ -599,7 +607,7 @@ async fn a_secondary_limit_body_defers_even_when_primary_requests_remain() {
         }));
         let (forge, calls) = scripted(responses);
         let attempt = forge
-            .merge(&task_with_approval(), &target, false)
+            .merge(&task_with_approval(), &target, false, admitted())
             .await
             .expect("secondary deferral");
         let MergeWrite::Deferred { until } = attempt.write else {
@@ -629,7 +637,7 @@ async fn a_graphql_rate_error_uses_the_reset_before_interpreting_partial_data() 
             }),
         ]);
         assert!(
-            matches!(forge.merge(&task_with_approval(), &target, false).await,
+            matches!(forge.merge(&task_with_approval(), &target, false, admitted()).await,
             Err(ForgeError::Deferred { until }) if until == UNIX_EPOCH + Duration::from_secs(2_000_000_000))
         );
         assert_eq!(calls.join().expect("no further calls").len(), 2);
@@ -674,7 +682,9 @@ async fn a_retargeted_base_is_checked_before_and_after_the_put() {
         Some(retargeted),
     ]);
     assert!(matches!(
-        forge.merge(&task_with_approval(), &target, false).await,
+        forge
+            .merge(&task_with_approval(), &target, false, admitted())
+            .await,
         Err(ForgeError::BaseChanged)
     ));
     assert_eq!(calls.join().expect("HTTP requests").len(), 3);
@@ -688,7 +698,7 @@ async fn a_retargeted_base_is_checked_before_and_after_the_put() {
     ]);
     let (forge, calls) = scripted(responses);
     let attempt = forge
-        .merge(&task_with_approval(), &target, false)
+        .merge(&task_with_approval(), &target, false, admitted())
         .await
         .expect("write and readback");
     assert_eq!(attempt.write, MergeWrite::Merged { commit: sha('f') });
@@ -779,7 +789,7 @@ async fn merge_gate_blocks_github_required_failure_and_allows_non_required_failu
     });
     let (forge, calls) = server(vec![Some(pull('a', false)), Some(required_failed)]);
     let attempt = forge
-        .merge(&task_with_approval(), &target, false)
+        .merge(&task_with_approval(), &target, false, admitted())
         .await
         .expect("observe blocked merge");
     assert_eq!(attempt.write, MergeWrite::Skipped);
@@ -820,7 +830,7 @@ async fn merge_gate_blocks_github_required_failure_and_allows_non_required_failu
         Some(pull('a', true)),
     ]);
     let attempt = forge
-        .merge(&task_with_approval(), &target, false)
+        .merge(&task_with_approval(), &target, false, admitted())
         .await
         .expect("merge with non-required failure");
     assert_eq!(attempt.write, MergeWrite::Merged { commit: sha('f') });
@@ -872,7 +882,7 @@ async fn fallback_merge_gate_blocks_failing_and_waits_on_pending_checks() {
         });
         let (forge, calls) = server(vec![Some(pull('a', false)), Some(response)]);
         let attempt = forge
-            .merge(&task_with_approval(), &target, false)
+            .merge(&task_with_approval(), &target, false, admitted())
             .await
             .expect("observe blocked fallback merge");
         assert_eq!(attempt.write, MergeWrite::Skipped);
@@ -915,7 +925,7 @@ async fn fallback_merge_gate_blocks_failing_and_waits_on_pending_checks() {
         });
         let (forge, calls) = server(vec![Some(pull('a', false)), Some(response)]);
         let attempt = forge
-            .merge(&task_with_approval(), &target, false)
+            .merge(&task_with_approval(), &target, false, admitted())
             .await
             .expect("observe pending fallback merge");
         assert_eq!(attempt.write, MergeWrite::Skipped);
@@ -974,7 +984,7 @@ async fn fallback_merge_gate_merges_passing_skipped_or_absent_checks_and_holds_i
             Some(pull('a', true)),
         ]);
         let attempt = forge
-            .merge(&task_with_approval(), &target, false)
+            .merge(&task_with_approval(), &target, false, admitted())
             .await
             .expect("merge with passing/skipped or absent checks");
         assert_eq!(attempt.write, MergeWrite::Merged { commit: sha('f') });
@@ -996,7 +1006,7 @@ async fn fallback_merge_gate_merges_passing_skipped_or_absent_checks_and_holds_i
     });
     let (forge, calls) = server(vec![Some(pull('a', false)), Some(incomplete)]);
     let attempt = forge
-        .merge(&task_with_approval(), &target, false)
+        .merge(&task_with_approval(), &target, false, admitted())
         .await
         .expect("incomplete fallback stays unknown");
     assert_eq!(attempt.write, MergeWrite::Skipped);
@@ -1148,6 +1158,7 @@ async fn merge_checks_read_the_required_context_on_the_second_page() {
             &task_with_approval(),
             &branches().target(PR_URL).unwrap(),
             false,
+            admitted(),
         )
         .await
         .expect("merge");
@@ -1256,7 +1267,7 @@ async fn a_missing_review_decision_stops_before_another_page_or_merge_put() {
         }
         let (forge, calls) = server(pages);
         assert!(matches!(
-            forge.merge(&task, &target, false).await,
+            forge.merge(&task, &target, false, admitted()).await,
             Err(ForgeError::Incomplete)
         ));
         if paged {
@@ -1288,7 +1299,12 @@ async fn a_base_sha_change_during_preflight_skips_the_merge_write() {
         Some(moved),
     ]);
     let attempt = forge
-        .merge(&task, &branches().target(PR_URL).unwrap(), false)
+        .merge(
+            &task,
+            &branches().target(PR_URL).unwrap(),
+            false,
+            admitted(),
+        )
         .await
         .expect("merge preflight");
     assert_eq!(attempt.write, MergeWrite::Skipped);
@@ -1334,7 +1350,7 @@ async fn a_refused_put_uses_positive_same_head_rebase_evidence_from_readback() {
         let (forge, calls) = scripted(responses);
         let target = branches().target(PR_URL).unwrap();
         let attempt = forge
-            .merge(&task_with_approval(), &target, false)
+            .merge(&task_with_approval(), &target, false, admitted())
             .await
             .unwrap();
         assert!(
@@ -1384,6 +1400,31 @@ async fn a_review_inventory_with_a_missing_body_is_incomplete() {
 }
 
 #[tokio::test]
+async fn a_paced_write_asks_for_admission_after_its_wait() {
+    let (forge, calls) = server(vec![Some(formal_review(7, 42, 'a', "APPROVED", "Done"))]);
+    let target = branches().target(PR_URL).expect("fixture target");
+    let binding = ReviewBinding {
+        author: 42.try_into().unwrap(),
+        pull_author: 11.try_into().unwrap(),
+        head: &sha('a'),
+        decision: Review::Approve,
+    };
+    let started = std::time::Instant::now();
+    let first = forge
+        .submit_review(&target, &binding, "Done", admitted())
+        .await;
+    assert!(matches!(first, ReviewWrite::Verified(_)));
+    let second = forge
+        .submit_review(&target, &binding, "Done", async {
+            assert!(started.elapsed() >= Duration::from_secs(1));
+            false
+        })
+        .await;
+    assert!(matches!(second, ReviewWrite::Withheld));
+    assert_eq!(calls.join().expect("one POST").len(), 1);
+}
+
+#[tokio::test]
 async fn reviewer_posts_once_and_operator_reconciles_the_lost_response() {
     let marker = "<!-- nucleus-review:test -->";
     let body = format!("Changes needed\n\n{marker}");
@@ -1413,7 +1454,9 @@ async fn reviewer_posts_once_and_operator_reconciles_the_lost_response() {
         .await
         .unwrap();
     assert!(matches!(
-        reviewer.submit_review(&target, &binding, &body).await,
+        reviewer
+            .submit_review(&target, &binding, &body, admitted())
+            .await,
         ReviewWrite::Unknown(_)
     ));
     let recovered = operator
@@ -1570,8 +1613,14 @@ async fn account_deadlines_and_write_spacing_follow_identity_across_bearers() {
         .await
         .unwrap();
     let (first, second) = tokio::join!(
-        operator.write(operator.client.put(format!("{}/merge", operator.origin))),
-        reviewer.write(reviewer.client.post(format!("{}/reviews", reviewer.origin))),
+        operator.write(
+            operator.client.put(format!("{}/merge", operator.origin)),
+            admitted()
+        ),
+        reviewer.write(
+            reviewer.client.post(format!("{}/reviews", reviewer.origin)),
+            admitted()
+        ),
     );
     first.unwrap();
     second.unwrap();

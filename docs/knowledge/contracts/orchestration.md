@@ -258,6 +258,14 @@ worker rebases, runs the check, reports its result and pushes a new head for
 fresh exact-head review. Nucleus runs no pre-merge process and holds no merge
 turn ([Spec 070 ruling 13](../specs/070-small-engine.md#rulings)).
 
+Dispatch Stop withholds the merge PUT and the review POST
+([Spec 070 ruling 60](../specs/070-small-engine.md#rulings)). Nucleus reads the
+mode after its preflight reads, account wait and write pacing, immediately before
+the request leaves, and holds no engine lock while sending. A Stop acknowledged
+before that read suppresses the write until the mode permits it; pause and hold
+do not. A write already admitted keeps its ordinary readback and unknown-delivery
+handling.
+
 A result that might have merged is reconciled
 by observing the actual PR and merge commit before any further effect. Keep the
 observed head, merge commit and reason with the task's outcome. See
