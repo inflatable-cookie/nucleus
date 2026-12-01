@@ -45,7 +45,11 @@ import {
   useInboxBoard,
   usePipelineState,
 } from "./board/inbox-list";
-import { InboxMenu, type BoardView } from "./board/inbox-menu";
+import {
+  InboxMenu,
+  initialBoardView,
+  type BoardView,
+} from "./board/inbox-menu";
 import {
   ProjectsOverview,
   projectOverviewColumns,
@@ -152,7 +156,12 @@ export function MainSurface({
   const changeLaneStatus = useRpc(api.laneStatus);
   const readPlan = useRpc(api.planGet);
   const queryClient = useQueryClient();
-  const [view, setView] = useState<BoardView>("needs");
+  const [view, setView] = useState<BoardView>(() =>
+    initialBoardView({
+      projectsAvailable: Boolean(rustBoard),
+      standalone: Boolean(workspaceBoard),
+    }),
+  );
   const [menuOpen, setMenuOpen] = useState(false);
   // The reads still key on the two data shapes: Planning's, and the card lists'.
   const tab: BoardTab = view === "planning" ? "planning" : "queue";

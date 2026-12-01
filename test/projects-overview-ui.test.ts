@@ -278,6 +278,84 @@ test("columns follow the project select's order and leave archived projects out"
   );
 });
 
+test("empty projects hide only after all four tab reads load", async () => {
+  const inputs = await boardInputs();
+  const { projectOverviewColumns } = await import(
+    "../client/board/projects-overview"
+  );
+  const emptyProject = inputs.projects.find(({ name }) => name === "Acowtancy");
+  assert.ok(emptyProject, "fixture includes an empty project");
+  const emptyKey = emptyProject.key;
+  const baseColumns = projectOverviewColumns(inputs);
+  assert.ok(!baseColumns.some(({ project }) => project.key === emptyKey));
+
+  const papercut = {
+    ...inputs.leads.find(({ id }) => id === "n-cut-1")!,
+    project: emptyKey,
+    id: "only-papercut",
+    title: "Only papercut",
+  };
+  const papercutColumns = projectOverviewColumns({
+    ...inputs,
+    leads: [...inputs.leads, papercut],
+  });
+  assert.ok(
+    papercutColumns.some(
+      ({ project, papercuts }) =>
+        project.key === emptyKey &&
+        papercuts?.some(({ id }) => id === papercut.id),
+    ),
+  );
+
+  const emptyRepository = { path: "/fixture/empty-project", origin: null };
+  const queuedBase = inputs.tasks.find(({ phase }) => phase === "queued")!;
+  const queued = {
+    ...queuedBase,
+    identity: {
+      ...queuedBase.identity,
+      repository: emptyRepository.path,
+      id: "only-queued",
+    },
+    title: "Only queued task",
+  };
+  const queuedColumns = projectOverviewColumns({
+    ...inputs,
+    projects: inputs.projects.map((project) =>
+      project.key === emptyKey
+        ? {
+            ...project,
+            repositories: [emptyRepository],
+            primary: emptyRepository,
+          }
+        : project,
+    ),
+    tasks: [...inputs.tasks, queued],
+  });
+  assert.ok(
+    queuedColumns.some(
+      ({ project, queue }) =>
+        project.key === emptyKey &&
+        queue?.some(({ identity }) => identity.id === queued.identity.id),
+    ),
+  );
+
+  const loadingColumns = projectOverviewColumns({
+    ...inputs,
+    leads: undefined,
+    tasks: undefined,
+  });
+  assert.ok(
+    loadingColumns.some(
+      ({ project, active, leads, papercuts, queue }) =>
+        project.key === emptyKey &&
+        active === undefined &&
+        leads === undefined &&
+        papercuts === undefined &&
+        queue === undefined,
+    ),
+  );
+});
+
 test("the header has no help tip and shows Leads, Papercuts, Queue and Active as tabs, with Active selected", async () => {
   const inputs = await boardInputs();
   const { ui } = await mountOverview(inputs);

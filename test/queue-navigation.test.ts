@@ -156,3 +156,19 @@ test("open-task predicate keeps terminal tasks with either origin error", async 
   assert.equal(isOpenTask({ phase: "done", originError: "unavailable" }), true);
   assert.equal(isOpenTask({ phase: "queued" }), true);
 });
+
+test("the board starts on Projects only when that view is available on the full board", async () => {
+  const { initialBoardView } = await import("../client/board/inbox-menu");
+  assert.equal(
+    initialBoardView({ projectsAvailable: true, standalone: false }),
+    "projects",
+  );
+  assert.equal(
+    initialBoardView({ projectsAvailable: true, standalone: true }),
+    "needs",
+  );
+  assert.equal(
+    initialBoardView({ projectsAvailable: false, standalone: false }),
+    "needs",
+  );
+});

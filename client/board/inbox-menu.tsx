@@ -21,6 +21,17 @@ export type InboxMenuCounts = Record<InboxView, number>;
 /** Projects (nucleus#1666) is a Rust-board view with no count. */
 export type BoardView = InboxView | RustExtraView | "projects";
 
+/** Projects is the initial view only on the full Rust board. */
+export function initialBoardView({
+  projectsAvailable,
+  standalone,
+}: {
+  projectsAvailable: boolean;
+  standalone: boolean;
+}): BoardView {
+  return projectsAvailable && !standalone ? "projects" : "needs";
+}
+
 /**
  * One menu entry (nucleus#1528): the same sidebar hover as a list row — a dimmed
  * background on hover and keyboard focus, the selected surface when selected.

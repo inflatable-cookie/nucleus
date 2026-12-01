@@ -112,17 +112,21 @@ export function projectOverviewColumns({
     const own = tasks?.filter(({ identity }) =>
       projectHasRepository(project, identity.repository, identity.repository),
     );
-    return [
-      {
-        project,
-        active: own
-          ?.filter((task) => activeStages.includes(rustTaskColumn(task)))
-          .sort(compareRustTasks),
-        leads: triage?.leads,
-        papercuts: triage?.papercuts,
-        queue: own && groupRustTasks(own).queue,
-      },
-    ];
+    const column = {
+      project,
+      active: own
+        ?.filter((task) => activeStages.includes(rustTaskColumn(task)))
+        .sort(compareRustTasks),
+      leads: triage?.leads,
+      papercuts: triage?.papercuts,
+      queue: own && groupRustTasks(own).queue,
+    };
+    const empty =
+      column.active?.length === 0 &&
+      column.leads?.length === 0 &&
+      column.papercuts?.length === 0 &&
+      column.queue?.length === 0;
+    return empty ? [] : [column];
   });
 }
 
@@ -208,7 +212,7 @@ export function ProjectsOverview({
           Loading projects…
         </Text>
       ) : columns.length === 0 ? (
-        <Text style={{ ...muted(c), padding: space.md }}>No projects yet.</Text>
+        <Text style={{ ...muted(c), padding: space.md }}>Nothing to show.</Text>
       ) : (
         <ScrollView
           horizontal
