@@ -21,6 +21,7 @@ use crate::{
     ServiceError,
     diagnostics::StateGuard,
     planning::{ItemPromotion, TaskAdmission, new_id, stamp},
+    project_archive::ProjectArchived,
 };
 
 // A JSON string can use six bytes to escape one input byte.
@@ -32,7 +33,17 @@ fn changed_item<T: Serialize>(api: &Api, item: T, author_label: String) -> Respo
     Json(LabeledItem { item, author_label }).into_response()
 }
 
-/// The planning state for the request's project and the project it resolves to.
+/// The state for reading the request's project, which may be archived.
+async fn reading_in<'a>(
+    api: &'a Api,
+    project: Option<&str>,
+    scope: &ControllerScope,
+) -> Result<(StateGuard<'a>, String), ApiError> {
+    Ok(api.service.planning_read_in_scope(project, scope).await?)
+}
+
+/// The planning state for changing the request's active project, and the
+/// project it resolves to.
 async fn planning_in<'a>(
     api: &'a Api,
     project: Option<&str>,
@@ -48,9 +59,17 @@ pub(super) fn routes() -> Router<Api> {
             post(add_task).layer(DefaultBodyLimit::max(PLANNING_BODY_LIMIT)),
         )
         .route("/v1/planning/items/{id}/promote", post(promote))
-        .nest("/v1/planning/{project}", project_routes())
+        .nest("/v1/planning/{project}", controller_project_routes())
         // A separate prefix keeps unqualified record paths out of the project namespace.
-        .nest("/v1/planning-current", project_routes())
+        .nest("/v1/planning-current", controller_project_routes())
+}
+
+/// The board archives through its operator-only settings write, so only the
+/// controller API mounts the planner's archive commands.
+fn controller_project_routes() -> Router<Api> {
+    project_routes()
+        .route("/archive", post(archive_project))
+        .route("/restore", post(restore_project))
 }
 
 /// GET and PUT are bound to one run and its one durable delivery lane.
@@ -173,6 +192,48 @@ impl FromRequestParts<Api> for ProjectSelector {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArchiveReason {
+    reason: String,
+}
+
+async fn archive_project(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    input: Result<Json<ArchiveReason>, JsonRejection>,
+) -> Result<Json<ProjectArchived>, ApiError> {
+    set_archived(api, scope, project, true, body(input)?).await
+}
+
+async fn restore_project(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    input: Result<Json<ArchiveReason>, JsonRejection>,
+) -> Result<Json<ProjectArchived>, ApiError> {
+    set_archived(api, scope, project, false, body(input)?).await
+}
+
+async fn set_archived(
+    api: Api,
+    scope: ControllerScope,
+    project: Option<String>,
+    archived: bool,
+    ArchiveReason { reason }: ArchiveReason,
+) -> Result<Json<ProjectArchived>, ApiError> {
+    // Finish publishing the local read model even if the HTTP client disconnects.
+    let saved = tokio::spawn(async move {
+        api.service
+            .set_project_archived(&scope, project.as_deref(), archived, &reason)
+            .await
+    })
+    .await
+    .map_err(|_| ServiceError::Input)??;
+    Ok(Json(saved))
+}
+
+#[derive(Deserialize)]
 struct LanePath {
     key: String,
 }
@@ -202,7 +263,7 @@ async fn plan(
     Extension(scope): Extension<ControllerScope>,
     ProjectSelector { project }: ProjectSelector,
 ) -> Result<Json<PlanView>, ApiError> {
-    let (state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    let (state, project) = reading_in(&api, project.as_deref(), &scope).await?;
     let plan = state.store.plan(&project)?;
     let idle = !plan.lanes.iter().any(|entry| entry.horizon == Horizon::Now);
     let documents = state.store.lanes(&project)?;
@@ -278,7 +339,7 @@ async fn items(
     session: Option<Extension<super::board::BrowserSession>>,
     ProjectSelector { project }: ProjectSelector,
 ) -> Result<Response, ApiError> {
-    let (state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    let (state, project) = reading_in(&api, project.as_deref(), &scope).await?;
     let store = &state.store;
     if session.is_some() {
         let projects = state.settings.projects.as_ref();
@@ -723,7 +784,7 @@ async fn decisions(
     ProjectSelector { project }: ProjectSelector,
     Query(query): Query<DecisionQuery>,
 ) -> Result<Json<Vec<LabeledItem<Decision>>>, ApiError> {
-    let (state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    let (state, project) = reading_in(&api, project.as_deref(), &scope).await?;
     Ok(Json(
         state
             .store
@@ -791,7 +852,7 @@ async fn history(
     ProjectSelector { project }: ProjectSelector,
     Path(HistoryPath { kind, id }): Path<HistoryPath>,
 ) -> Result<Response, ApiError> {
-    let (state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    let (state, project) = reading_in(&api, project.as_deref(), &scope).await?;
     let history = state.store.planning_history(&project, kind, &id)?;
     let projects = state.settings.projects.as_ref();
     let history: Vec<BoardHistory> = history

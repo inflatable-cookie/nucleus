@@ -108,7 +108,19 @@ impl State {
 }
 
 impl Service {
+    /// The state for changing an active project's planning records.
     pub(crate) async fn planning_state_in_scope(
+        &self,
+        selector: Option<&str>,
+        scope: &ControllerScope,
+    ) -> Result<(StateGuard<'_>, String), ServiceError> {
+        let (state, project) = self.planning_read_in_scope(selector, scope).await?;
+        state.settings.require_active_project(&project)?;
+        Ok((state, project))
+    }
+
+    /// The state for reading a project's planning records, archived or not.
+    pub(crate) async fn planning_read_in_scope(
         &self,
         selector: Option<&str>,
         scope: &ControllerScope,
@@ -121,7 +133,7 @@ impl Service {
         {
             return Err(ServiceError::PlannerAuthorityRefused);
         }
-        let project = state.planning_project(scope, selector)?.to_owned();
+        let project = state.selected_project(scope, selector)?.to_owned();
         Ok((state, project))
     }
 

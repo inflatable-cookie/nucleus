@@ -11,6 +11,7 @@ mod inbox;
 mod numbers;
 mod parent_delivery;
 pub mod planning;
+mod project_events;
 mod review_publication;
 mod settings;
 mod settings_domains;
@@ -38,6 +39,7 @@ pub use dependencies::{
 };
 pub use github_accounts::{GITHUB_HOST, GitHubAccount, GitHubAccountSettings};
 pub use parent_delivery::{ParentDelivery, ParentResult};
+pub use project_events::{ProjectAction, ProjectAudit, ProjectEvent};
 pub use review_publication::{ReviewIntent, ReviewPublication, ReviewPublicationOutcome};
 pub use settings::{
     Backups, BargePaths, EngineSettings, EngineStorage, LockedProfile, RetentionSettings,
@@ -406,6 +408,7 @@ impl Store {
         ) STRICT;",
         )?;
         tx.execute(board_state::SCHEMA, [])?;
+        tx.execute_batch(project_events::SCHEMA)?;
         Ok(())
     }
 

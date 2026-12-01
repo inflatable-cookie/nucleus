@@ -154,19 +154,28 @@ impl State {
         candidates
     }
 
+    /// The named project, or the calling planner's own. It may be archived.
+    pub(super) fn selected_project<'a>(
+        &'a self,
+        scope: &ControllerScope,
+        selector: Option<&str>,
+    ) -> Result<&'a str, ServiceError> {
+        match selector {
+            Some(name) => self.settings.resolve_planning_project(name),
+            None => scope
+                .actor()
+                .and_then(|actor| self.live_planner_project(actor))
+                .ok_or(ServiceError::ProjectRequired),
+        }
+    }
+
     /// The named project, or the calling planner's own. It must be active.
     pub(super) fn planning_project<'a>(
         &'a self,
         scope: &ControllerScope,
         selector: Option<&str>,
     ) -> Result<&'a str, ServiceError> {
-        let id = match selector {
-            Some(name) => self.settings.resolve_planning_project(name)?,
-            None => scope
-                .actor()
-                .and_then(|actor| self.live_planner_project(actor))
-                .ok_or(ServiceError::ProjectRequired)?,
-        };
+        let id = self.selected_project(scope, selector)?;
         self.settings.require_active_project(id)?;
         Ok(id)
     }

@@ -1768,6 +1768,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
         | ServiceError::TellInput
         | ServiceError::TellAmbiguousProject(_)
         | ServiceError::TellArchivedProject(_)
+        | ServiceError::ProjectArchiveReason
         | ServiceError::ReportInput(_)
         | ServiceError::ComplexityRequired
         | ServiceError::BriefTooLarge { .. }
@@ -1793,6 +1794,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
         | ServiceError::UnboundCheckout { planner: true, .. }
         | ServiceError::PlannerEnrollmentRefused(_)
         | ServiceError::PlannerAuthorityRefused
+        | ServiceError::ProjectArchivePlanner
         | ServiceError::DoneAuthority
         | ServiceError::AnswerInInbox
         | ServiceError::DecisionOperator => StatusCode::FORBIDDEN,

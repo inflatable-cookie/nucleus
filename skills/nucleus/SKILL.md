@@ -28,6 +28,14 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   if it is stale, already done or no longer wanted; otherwise write or update
   the brief and dispatch it (`nucleus item.edit [PROJECT] ID TITLE` on stdin,
   then `nucleus item.promote [PROJECT] ID [--complexity LEVEL]`).
+- Only when the user has asked for it, archive or restore a project with
+  `nucleus project.archive PROJECT --reason TEXT` or
+  `nucleus project.restore PROJECT --reason TEXT`, naming its key or name.
+  Archiving hides the project and keeps its planning and task history.
+  `plan.get`, `item.list` and `decision.list` still read it by name; planning
+  changes and new work are refused until it's restored. A thread in the archived project loses
+  planner access, so another project's planner or the operator restores it.
+  Removal and other project settings stay with the operator.
 - Send an approved brief on stdin to `nucleus task.add [PROJECT]`. For a sweep
   from a scratch thread, run `nucleus task.add PROJECT` with each project's brief.
   Direct admission through `task.add` or `admit` requires `queue.complexity` in the
