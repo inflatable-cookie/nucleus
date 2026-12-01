@@ -139,10 +139,11 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   when Next offers it. Use `promote REF --version N` or `demote REF --version N`
   on a queued or capacity-waiting task to move it between Promoted and Normal order. The task's planner answers its work and
   retry questions and approves allowance extensions by default, including
-  beyond twice the original allowance. The planner uses `complete` to accept
-  the exact report version and lane artifact. The operator owns review-entry
-  acceptance without an exact-head approving review, and the question about a
-  merge GitHub never answered.
+  beyond twice the original allowance. Any verified planner may use `complete`
+  to accept the exact report version and lane artifact on the operator's
+  instruction ([Spec 070 ruling 78](../../docs/knowledge/specs/070-small-engine.md#rulings)).
+  The operator owns review-entry acceptance without an exact-head approving
+  review, and the question about a merge GitHub never answered.
 - Ask the operator with `decision.add [PROJECT] QUESTION --option id=label`
   and repeat `--option` for each choice. Keep the context, consequences and
   recommendation with the question. `decision.list --pending` reads open

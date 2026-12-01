@@ -110,7 +110,24 @@ product or test regression at that SHA, naming the SHA, the slice and the log.
 ## Report
 
 Report `report_ready` with `artifact: {key, version, digest}` for the lane
-document version holding the record. The planner accepts it with `complete`.
+document version holding the record. Any verified planner may accept that exact
+artifact with `complete` on the operator's instruction
+([Spec 070 ruling 78](../specs/070-small-engine.md#rulings)). The command
+requires the current task version, exact artifact and a reason. The CLI sends
+`complete: {version, artifact: {key, version, digest}, reason}`; the stored
+acceptance records the accepting authority and reason. This lane
+acceptance stays separate from ordinary-work `done` under
+[Spec 070 ruling 71](../specs/070-small-engine.md#rulings).
+
+```sh
+nucleus complete REF \
+  --version TASK_VERSION \
+  --lane LANE_KEY \
+  --artifact-version ARTIFACT_VERSION \
+  --digest DIGEST \
+  --reason 'Accepted on the operator’s instruction'
+```
+
 To request more work, pass the task reference, the phase `work` and an instruction.
 
 ```sh

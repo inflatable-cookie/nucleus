@@ -217,7 +217,10 @@ refuses such a report, and one already stored asks for a revision instead.
 still-failing check, and never authorizes a merge. Report-only work delivers the
 bound lane artifact at
 the exact key, version and digest.
-Its planner accepts that version with `complete`. See
+Any verified planner may accept that exact artifact with `complete` on the
+operator's instruction ([Spec 070 ruling 78](../specs/070-small-engine.md#rulings)).
+Ordinary-work `done` remains the separate closeout path under
+[Spec 070 ruling 71](../specs/070-small-engine.md#rulings). See
 [report-only milestone QA](milestone-qa.md) and
 [report verification](../../../engine/crates/nucleus-core/src/command.rs).
 
