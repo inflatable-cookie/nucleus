@@ -128,6 +128,8 @@ pub enum HostError {
     ParentBinding(&'static str),
     #[error("T3 could not confirm the task turn ({0})")]
     ParentObservation(&'static str),
+    #[error("the current task state no longer authorizes the parent send")]
+    ParentNotAuthorized,
     #[error("T3 cannot confirm report completion: {0}")]
     ReportObservation(&'static str),
     #[error("the retained role thread binding changed before the send")]

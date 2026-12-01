@@ -459,10 +459,20 @@ export function PullRequestCard({
 
 type ActivityEntry = { key: string; at: number; text: string; detail: string | null; detailHint?: string; tone: TimelineTone };
 
+const recoveryEvents = new Map<string, { text: string; tone: TimelineTone }>([
+  ["parent_delivery_superseded", { text: "Replaced an obsolete task turn", tone: "muted" }],
+  ["parent_delivery_blocked", { text: "Task turn needs attention", tone: "warning" }],
+  ["closeout_quiet_blocked", { text: "Closeout needs the task threads to be idle", tone: "warning" }],
+]);
+
 /** History as milestones, newest first. Records the board cannot present are skipped. */
 export function activityEntries(pages: readonly RustHistoryPage[]): ActivityEntry[] {
   const entries: ActivityEntry[] = [];
   for (const { sequence, content, presentation } of pages.flat()) {
+    const recovery = content.kind && recoveryEvents.get(content.kind);
+    if (recovery) {
+      entries.push({ ...recovery, key: `${sequence}:recovery`, at: content.at, detail: null });
+    }
     const reviewed = presentation.some(
       (record) => record.kind === "run_reported" && record.outcome?.kind === "review",
     );

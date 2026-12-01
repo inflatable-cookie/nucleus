@@ -163,16 +163,24 @@ fn next_parent_hold(
 }
 
 fn parent_hold_write(
+    row: &TaskRow,
     binding: &Binding,
     provider: &str,
-    title: &str,
     prompt: &str,
     shell: ParentShell,
     prior: Option<&ParentDelivery>,
     preparing_launch: bool,
 ) -> Result<Option<nucleus_hosts::ParentWrite>, ServiceError> {
-    let frozen = prior.map(crate::acp::frozen_parent).transpose()?;
-    let checkpoint = frozen.as_ref().and_then(FrozenParentWrite::checkpoint);
+    let stored = prior.map(StoredParent::read).transpose()?;
+    let obsolete = prior.zip(stored.as_ref()).is_some_and(|(record, stored)| {
+        record.result == ParentResult::Pending
+            && stored.obsolete_ready_hold(record.version == row.version, prompt, preparing_launch)
+    });
+    let checkpoint = stored
+        .as_ref()
+        .filter(|_| !obsolete)
+        .map(StoredParent::write)
+        .and_then(FrozenParentWrite::checkpoint);
     let empty = ParentTurn::default();
     let turn = match &shell {
         ParentShell::Listed(turn) => turn,
@@ -185,15 +193,16 @@ fn parent_hold_write(
         short_turns,
         preparing_launch,
     };
-    let (replace, checkpoint) = match next_parent_hold(turn, prior, checkpoint, now)? {
-        HoldAction::Wait => return Ok(None),
-        HoldAction::Replay => (false, checkpoint.cloned().unwrap_or_else(|| planned(0))),
-        HoldAction::Replace(short_turns) => (true, planned(short_turns)),
-    };
+    let (replace, checkpoint) =
+        match next_parent_hold(turn, prior.filter(|_| !obsolete), checkpoint, now)? {
+            HoldAction::Wait => return Ok(None),
+            HoldAction::Replay => (false, checkpoint.cloned().unwrap_or_else(|| planned(0))),
+            HoldAction::Replace(short_turns) => (true, planned(short_turns)),
+        };
     Ok(T3::prepare_parent_hold(
         binding,
         provider,
-        title,
+        &row.task.identity().reference,
         prompt,
         shell,
         prior.map(|record| (record.command.as_str(), replace)),
@@ -1453,7 +1462,8 @@ impl Service {
                     .await?
                 {
                     ParentRecovery::Settled(parent) => Ok(parent),
-                    ParentRecovery::Replace(write) => {
+                    ParentRecovery::Replace(mut write) => {
+                        write.set_hold_label(&prompt);
                         self.send_run_parent(row, checkout, *write, Some(prior), true)
                             .await?;
                         Ok(None)
@@ -1499,9 +1509,9 @@ impl Service {
             }
         }
         if let Some(write) = parent_hold_write(
+            row,
             binding,
             provider,
-            &task.identity().reference,
             &prompt,
             shell,
             prior.as_ref(),
@@ -2508,7 +2518,8 @@ impl Service {
                 .await;
             if self
                 .retire_if_idle(task, binding, checkout, Some(head))
-                .await?
+                .await
+                .map_err(closeout_quiet_wait)?
                 == Retirement::Deferred
             {
                 return Ok(Action::Wait(WaitReason::Stopping));
@@ -2528,7 +2539,12 @@ impl Service {
             if self.checkout_binding(task.identity(), &route, checkout)? != *binding {
                 return Err(HostError::Binding.into());
             }
-            if self.retire_if_idle(task, binding, checkout, None).await? == Retirement::Deferred {
+            if self
+                .retire_if_idle(task, binding, checkout, None)
+                .await
+                .map_err(closeout_quiet_wait)?
+                == Retirement::Deferred
+            {
                 return Ok(Action::Wait(WaitReason::Stopping));
             }
         }
@@ -2730,6 +2746,13 @@ fn replay_policy(head: Option<&Head>, observation: &Observation) -> Option<bool>
     let clean_at_head =
         matches!(&observation.workspace, Observed::Known(Workspace::Clean(clean)) if clean == head);
     (open_at_head && clean_at_head).then_some(false)
+}
+
+fn closeout_quiet_wait(error: ServiceError) -> ServiceError {
+    match error {
+        ServiceError::Host(HostError::RowChildBusy) => ServiceError::CloseoutQuiet,
+        error => error,
+    }
 }
 
 fn checkout_retirement_wait(error: ServiceError) -> ServiceError {

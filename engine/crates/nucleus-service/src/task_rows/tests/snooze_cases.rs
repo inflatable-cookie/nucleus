@@ -504,6 +504,107 @@ async fn prepare_reviewer_parent(fixture: &Fixture, row: &TaskRow) -> Result<Act
 }
 
 #[tokio::test]
+async fn an_old_worker_parent_delivery_replans_for_review_after_restart() {
+    use nucleus_core::{Observation, PullRequest, Workspace};
+
+    for (stage, version_bumped) in [("ready", false), ("ready", true), ("observing", false)] {
+        let head = "1".repeat(40).parse().unwrap();
+        let (mut task, credential, _) = reservation(ID, Entry::Brief, &head);
+        let instance = task.run().unwrap().launch().instance.clone();
+        task.record_send(&instance, 1).unwrap();
+        let mut fixture = Fixture::new(&task).await;
+        fixture.native.lock().unwrap().live_holds = true;
+        fixture.publish_shell();
+        let old = fixture.prepare_hold("Starting revisions", None);
+        let command = old.command_id().unwrap().to_owned();
+        let mut wire = serde_json::to_value(old.freeze()).unwrap();
+        let sent_at = now_ms().saturating_sub(5 * 60 * 60_000);
+        wire["stage"] = json!(stage);
+        wire["checkpoint"]["preparing_launch"] = json!(false);
+        wire["checkpoint"]["recorded_at_ms"] = json!(sent_at);
+        let worker = {
+            let mut state = fixture.service.state.lock().await;
+            state
+                .store
+                .create_with_facts(&task, &event("fixture"), TaskAdmissionFacts::default())
+                .unwrap();
+            let row = fixture.service.lookup(&state, ID).unwrap();
+            let record = nucleus_store::ParentDelivery {
+                version: row.version,
+                command: command.clone(),
+                wire: wire.to_string(),
+                due_ms: crate::acp::ms(sent_at),
+                result: nucleus_store::ParentResult::Pending,
+            };
+            assert!(state.store.freeze_parent_delivery(ID, &record).unwrap());
+            row
+        };
+        let pr = PullRequest {
+            url: format!("https://github.com/{REPOSITORY}/pull/1"),
+            head: head.clone(),
+        };
+        task.record_report(
+            &instance,
+            credential.as_bytes(),
+            Report::Work(pr.clone().into()),
+        )
+        .unwrap();
+        assert_eq!(
+            task.reconcile(&Observation {
+                host: Observed::Known(Host::Current {
+                    instance,
+                    state: RunState::Ended
+                }),
+                forge: Observed::Known(Forge::Open {
+                    pr,
+                    checks: CheckState::Ready
+                }),
+                workspace: Observed::Known(Workspace::Clean(head)),
+            }),
+            Action::Advance(Phase::Reviewing)
+        );
+        let reviewer = fixture
+            .service
+            .save(&worker, task, &event("phase_reconciled"))
+            .await
+            .unwrap();
+        assert!(reviewer.task.run().is_none());
+        if version_bumped {
+            // An older retry could have already written the latest task version.
+            let mut state = fixture.service.state.lock().await;
+            let prior = state.store.current_parent_hold(ID).unwrap().unwrap();
+            let next = nucleus_store::ParentDelivery {
+                version: reviewer.version,
+                command: prior.command.clone(),
+                wire: prior.wire.clone(),
+                ..prior
+            };
+            state
+                .store
+                .update_parent_delivery(ID, reviewer.version, &prior, &next, None)
+                .unwrap();
+        }
+
+        fixture.restart();
+        fixture.publish_shell();
+        prepare_reviewer_parent(&fixture, &reviewer).await.unwrap();
+        let accepted = fixture.parent_record(&reviewer).await;
+        assert_eq!(accepted.result, nucleus_store::ParentResult::Accepted);
+        assert_ne!(accepted.command, command);
+        let write = crate::acp::frozen_parent(&accepted).unwrap();
+        assert_eq!(write.hold_label(), Some("Starting reviewer round 1"));
+        assert!(write.checkpoint().unwrap().preparing_launch);
+        assert_eq!(fixture.commands(), ["message.dispatch"]);
+        let history = fixture.service.history(ID, None, 20).await.unwrap();
+        assert!(
+            history
+                .iter()
+                .any(|event| event.content.kind == "parent_delivery_superseded")
+        );
+    }
+}
+
+#[tokio::test]
 async fn recheck_replaces_an_old_hold_for_a_snoozed_idle_reviewer_parent() {
     recheck_parent_after_old_hold(false).await;
 }

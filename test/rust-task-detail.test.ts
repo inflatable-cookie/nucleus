@@ -465,6 +465,9 @@ test("every history record kind renders, and an unknown one is skipped", async (
         { kind: "run_routing", instance: "w1", providerInstance: "codex-fixture", provider: "codex", model: "fixture-worker-model" },
         { kind: "run_started", instance: "w1", role: "worker", purpose: "Fixture", reviewHead: null, model: "fixture-worker-model", round: 2 },
       ] },
+      { sequence: 2, content: { ...at(8), kind: "closeout_quiet_blocked" }, presentation: [] },
+      { sequence: 1, content: { ...at(9), kind: "parent_delivery_superseded" }, presentation: [] },
+      { sequence: 0, content: { ...at(10), kind: "parent_delivery_blocked" }, presentation: [] },
     ],
   });
   await waitFor(() => Boolean(ui.query("More activity")), 5000, "history renders");
@@ -472,6 +475,7 @@ test("every history record kind renders, and an unknown one is skipped", async (
   for (const text of [
     "Done", "Merged", "External merge accepted", "Approved", "Run could not finish", "Tests failed",
     "Report delivered", "Pull request opened", "Question asked", "Worker started round 2",
+    "Closeout needs the task threads to be idle", "Replaced an obsolete task turn", "Task turn needs attention",
   ]) assert.match(ui.text(), new RegExp(text));
   assert.equal(ui.text().match(/Approved/g)?.length, 1, "a review outcome and its verdict show once");
   assert.doesNotMatch(ui.text(), /invalid response|future_|codex-fixture/);
