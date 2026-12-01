@@ -200,6 +200,14 @@ impl FrozenParentWrite {
         }
     }
 
+    /// The role label before the command-specific ACP prompt marker.
+    #[must_use]
+    pub fn hold_label(&self) -> Option<&str> {
+        let prompt = self.prompt()?;
+        let marker = hold_marker(self.command_id()?);
+        Some(prompt.strip_suffix(&marker).unwrap_or(prompt))
+    }
+
     /// Advance to a fresh ID once the prior message is known absent.
     pub fn replace_command(&mut self, parent_created: bool) -> Option<String> {
         let previous = self.command_id()?;
@@ -258,6 +266,19 @@ impl ParentWrite {
     #[must_use]
     pub const fn binding(&self) -> &Binding {
         &self.wire.binding
+    }
+
+    /// Set the current role label on a newly planned hold.
+    pub fn set_hold_label(&mut self, label: &str) {
+        let Some(command) = self.wire.command_id() else {
+            return;
+        };
+        let text = json!(format!("{label}{}", hold_marker(command)));
+        if self.creates_thread() {
+            self.wire.payload["initialMessage"]["text"] = text;
+        } else {
+            self.wire.payload["text"] = text;
+        }
     }
 
     #[must_use]

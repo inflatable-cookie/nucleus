@@ -131,6 +131,151 @@ fn live_checkout_rows(binding: &Binding, task: &Task) -> Vec<Value> {
 }
 
 #[tokio::test]
+async fn closeout_offers_recheck_when_a_role_is_not_quiet_with_an_old_accepted_hold() {
+    let (_home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let head = service.fixture().start.clone();
+    let id = "closing";
+    let (mut task, mut observation) = code_task_at_merge(id, &head);
+    let (forge, _forge) = merged_closeout_forge(&head).await;
+    service.forge = forge;
+    let (host, _archive) = empty_archive_fixture(2).await;
+    service.host = host;
+    let work = service.worktrees();
+    let checkout = work
+        .checkout(&service.fixture().checkout, REPOSITORY, id)
+        .unwrap();
+    checkout.allocate(&head).unwrap();
+    let route = service.project_for(task.identity()).await.unwrap();
+    let binding = route.binding(&checkout).unwrap();
+    observation.forge = Observed::Known(Forge::Merged {
+        pr: task.pull_request().unwrap().clone(),
+        commit: head,
+    });
+    assert_eq!(
+        task.reconcile(&observation),
+        Action::Advance(Phase::Closing)
+    );
+    let row = {
+        let mut state = service.state.lock().await;
+        state
+            .store
+            .create_with_facts(
+                &task,
+                &event("fixture"),
+                nucleus_store::TaskAdmissionFacts::default(),
+            )
+            .unwrap();
+        let row = service.lookup(&state, id).unwrap();
+        seed_old_accepted_hold(&state.store, &row, &binding);
+        state.schedule.recover_workspace(
+            id,
+            tokio::time::Instant::now() - nucleus_hosts::T3_RETRY_DELAY,
+            Phase::Closing,
+        );
+        row
+    };
+    let quiet = live_checkout_rows(&binding, &row.task);
+    let mut busy = quiet.clone();
+    busy.iter_mut()
+        .find(|thread| thread["id"] == task.threads().get(Role::Worker).unwrap())
+        .unwrap()["pendingBackgroundTasks"] = json!([{"kind":"command","taskId":"unfinished"}]);
+    let publish_shell = |sequence, threads| {
+        service.host.fixture_held_shell(&json!({
+            "kind":"snapshot", "snapshot":{"snapshotSequence":sequence,"projects":[],"threads":threads}
+        }));
+    };
+    publish_shell(1, busy);
+    let result = service.advance(&row, &service.host.fixture_pass()).await;
+    assert!(
+        matches!(result, Err(ServiceError::CloseoutQuiet)),
+        "{result:?}"
+    );
+    service
+        .schedule_result(&row, &result, crate::schedule::Priority::Effect)
+        .await
+        .unwrap();
+    {
+        let state = service.state.lock().await;
+        assert_eq!(state.wait_reason(id), Some(WaitReason::WorkspaceBlocked));
+        assert!(state.schedule.due(id).is_none());
+        assert!(
+            state
+                .store
+                .history(id, None, 10)
+                .unwrap()
+                .iter()
+                .any(|event| event.content.kind == "closeout_quiet_blocked")
+        );
+    }
+    assert!(checkout.path().exists());
+
+    publish_shell(2, quiet);
+    service
+        .recheck(
+            id,
+            row.version,
+            &Authority::Operator {
+                actor: "fixture".into(),
+            },
+            None,
+            &crate::ControllerScope::default(),
+        )
+        .await
+        .unwrap();
+    let result = service.advance(&row, &service.host.fixture_pass()).await;
+    assert!(matches!(result, Ok(Action::Close { .. })), "{result:?}");
+    assert_eq!(service.task(id).await.unwrap().task.phase(), Phase::Done);
+    assert!(!checkout.path().exists());
+}
+
+async fn merged_closeout_forge(head: &Head) -> (GitHub, tokio::task::JoinHandle<()>) {
+    let mut pull = forge_pull(head);
+    pull["head"]["ref"] = json!("ns-closing");
+    pull["state"] = json!("closed");
+    pull["merged"] = json!(true);
+    pull["merge_commit_sha"] = json!(head);
+    serve_forge(Router::new().route(
+        &format!("/repos/{REPOSITORY}/pulls/1"),
+        get(move || async move { Json(pull) }),
+    ))
+    .await
+}
+
+fn seed_old_accepted_hold(store: &nucleus_store::Store, row: &TaskRow, binding: &Binding) {
+    use nucleus_store::{ParentDelivery, ParentResult};
+
+    let write = T3::prepare_parent_hold(
+        binding,
+        "fixture",
+        "Fixture",
+        "Starting work",
+        ParentShell::Listed(ParentTurn::default()),
+        None,
+        HoldCheckpoint {
+            after_run: None,
+            recorded_at_ms: now_ms().saturating_sub(2 * 60 * 60_000),
+            short_turns: 1,
+            preparing_launch: false,
+        },
+    )
+    .unwrap();
+    let mut wire = serde_json::to_value(write.freeze()).unwrap();
+    wire["stage"] = json!("observing");
+    let delivery = ParentDelivery {
+        version: row.version,
+        command: write.command_id().unwrap().to_owned(),
+        wire: wire.to_string(),
+        due_ms: 0,
+        result: ParentResult::Pending,
+    };
+    let id = &row.task.identity().id;
+    assert!(store.freeze_parent_delivery(id, &delivery).unwrap());
+    store
+        .finish_parent_delivery(id, row.version, &delivery, ParentResult::Accepted, 0)
+        .unwrap();
+}
+
+#[tokio::test]
 async fn an_archived_descendant_blocks_sweep_and_retirement_with_all_bound_rows_visible() {
     let (home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
     let (row, _) = settled_cleanup_task(&service, home.path(), false).await;

@@ -90,6 +90,8 @@ pub enum ServiceError {
     /// A checkout stays until its changes, publication, roles or Dispatch move.
     #[error("{0}")]
     CheckoutRetained(String),
+    #[error("T3 has yet to show that all task threads are idle")]
+    CloseoutQuiet,
     #[error("T3 parent message was not sent: {reason}")]
     ParentNotSent {
         reason: String,
@@ -1259,6 +1261,13 @@ impl Service {
             if state.schedule.recover_workspace(id, now, row.task.phase()) {
                 wait = Some(WaitReason::WorkspaceBlocked);
                 detail = Some(WaitDetail::Blocked(workspace_cause(result)));
+                if let Err(error @ ServiceError::CloseoutQuiet) = result {
+                    let mut audit = event("closeout_quiet_blocked");
+                    audit.detail =
+                        serde_json::json!({"version": row.version, "reason": error.to_string()})
+                            .to_string();
+                    state.store.claim_task_effect(id, &audit, false)?;
+                }
             }
         } else {
             state.schedule.reset_workspace(id);
@@ -2180,6 +2189,9 @@ pub fn check_brief_size(bytes: usize) -> Result<(), ServiceError> {
 fn workspace_cause(result: &Result<Action, ServiceError>) -> String {
     use longhorn_git_workspace::GitFailure;
     let cause = match result {
+        Err(error @ ServiceError::CloseoutQuiet) => {
+            return format!("{error}. Check the task threads, then use Recheck.");
+        }
         Err(ServiceError::Workspace(WorkError::Git {
             source: GitFailure::NotWorktree { .. },
             ..
@@ -2256,6 +2268,10 @@ fn task_wait(
         Err(ServiceError::Workspace(WorkError::Storage(_))) => {
             observation(Wait::WorkspaceUnknown, VOLUME_WAIT)
         }
+        Err(ServiceError::CloseoutQuiet) => observation(
+            Wait::WorkspaceUnknown,
+            "Waiting for T3 to show all task threads are idle.",
+        ),
         Err(ServiceError::Workspace(_)) => (Some(Wait::WorkspaceUnknown), None),
         Err(ServiceError::ReviewPublication(error)) => {
             let (wait, detail) = error.wait();

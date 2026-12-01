@@ -116,8 +116,28 @@ impl StoredParent {
         Ok(serde_json::from_str(&record.wire)?)
     }
 
+    pub(super) const fn write(&self) -> &FrozenParentWrite {
+        &self.write
+    }
+
     pub(super) fn unresolved(&self) -> bool {
         self.stage != ParentStage::Ready
+    }
+
+    pub(super) fn obsolete_ready_hold(
+        &self,
+        current_version: bool,
+        label: &str,
+        preparing: bool,
+    ) -> bool {
+        self.stage == ParentStage::Ready
+            && (!current_version
+                || self.write.hold_label() != Some(label)
+                || preparing
+                    && !self
+                        .write
+                        .checkpoint()
+                        .is_some_and(|checkpoint| checkpoint.preparing_launch))
     }
 
     fn blocked_error(&self) -> ServiceError {
@@ -179,8 +199,9 @@ pub(super) fn recheck_parent_delivery(state: &mut State, row: &TaskRow) -> Resul
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn frozen_parent(record: &ParentDelivery) -> Result<FrozenParentWrite, StoreError> {
-    Ok(serde_json::from_str(&record.wire)?)
+    Ok(StoredParent::read(record)?.write)
 }
 
 pub(super) fn wants_parent_hold(
@@ -349,7 +370,8 @@ impl Service {
                 return Err(HostError::Binding.into());
             }
         }
-        self.send_parent_attempt(row, write, existing, false).await
+        let prior = prior.filter(|record| record.result == ParentResult::Pending);
+        self.send_parent_attempt(row, write, prior, false).await
     }
 
     pub(super) async fn send_parent_attempt(
@@ -399,6 +421,9 @@ impl Service {
                     )
                     .await?)
             }
+            Err(ParentSendError::NotSent(error @ HostError::ParentNotAuthorized)) => Err(self
+                .block_parent_delivery(row, &record, &record, stored, error)
+                .await?),
             Err(error @ (ParentSendError::Rejected | ParentSendError::InitialMessageRejected))
                 if !replaced =>
             {
@@ -494,7 +519,11 @@ impl Service {
                 journal
                     .authorize(update, |state| {
                         let dispatch = state.dispatch_mode();
-                        if !self.lookup(state, id).is_ok_and(|fresh| fresh == *row)
+                        let fresh = self.lookup(state, id).map_err(|error| match error {
+                            ServiceError::Missing => HostError::ParentNotAuthorized,
+                            _ => HostError::Uncertain,
+                        })?;
+                        if fresh != *row
                             || dispatch == DispatchMode::Stopped
                             || starts_turn
                                 && !wants_parent_hold(
@@ -505,9 +534,7 @@ impl Service {
                                     crate::now_ms(),
                                 )
                         {
-                            return Err(HostError::ParentObservation(
-                                "the current task state no longer authorizes the send",
-                            ));
+                            return Err(HostError::ParentNotAuthorized);
                         }
                         Ok(())
                     })
@@ -552,9 +579,32 @@ impl Service {
         let mut state = self.state.lock().await;
         // Recovery still needs the original if the process stops before the send guard.
         if let Some(prior) = prior {
+            let superseded = if replaced {
+                stored
+                    .predecessors
+                    .last()
+                    .and_then(FrozenParentWrite::hold_label)
+                    != stored.write.hold_label()
+            } else if prior.command != record.command {
+                if StoredParent::read(prior)?.unresolved() {
+                    return Err(StoreError::StaleTask.into());
+                }
+                true
+            } else {
+                false
+            };
+            let audit = superseded.then(|| {
+                let mut audit = crate::event("parent_delivery_superseded");
+                audit.detail = serde_json::json!({
+                    "command": prior.command, "replacement": record.command,
+                    "version": prior.version, "currentVersion": row.version,
+                })
+                .to_string();
+                audit
+            });
             state
                 .store
-                .update_parent_delivery(id, row.version, prior, &record, None)?;
+                .update_parent_delivery(id, row.version, prior, &record, audit.as_ref())?;
         } else if !state.store.freeze_parent_delivery(id, &record)? {
             return Err(StoreError::StaleTask.into());
         }

@@ -374,7 +374,7 @@ const historyPresentation = z.array(z.unknown()).transform((records) =>
 const history = z.array(
   z.object({
     sequence: revision,
-    content: z.object({ at: timestamp }),
+    content: z.object({ at: timestamp, kind: z.string().optional() }),
     presentation: historyPresentation,
   }),
 );
