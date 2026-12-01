@@ -604,13 +604,13 @@ async fn assert_workspace_limit(registry: &Registry, tasks: [&Task; 2]) {
     let route = service.project_for(identity).await.expect("same project");
     assert!(
         !service
-            .workspace_capacity(identity, &route, 1, Default::default())
+            .workspace_capacity(identity, &route, 1, BTreeSet::new())
             .await
             .expect("two in flight")
     );
     assert!(
         service
-            .workspace_capacity(identity, &route, 2, Default::default())
+            .workspace_capacity(identity, &route, 2, BTreeSet::new())
             .await
             .expect("room under four")
     );
@@ -630,7 +630,7 @@ async fn assert_workspace_limit(registry: &Registry, tasks: [&Task; 2]) {
     ));
     assert!(
         service
-            .workspace_capacity(identity, &route, 1, Default::default())
+            .workspace_capacity(identity, &route, 1, BTreeSet::new())
             .await
             .expect("retiring an owned checkout frees workspace capacity")
     );

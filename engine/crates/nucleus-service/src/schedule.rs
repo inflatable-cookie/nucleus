@@ -20,8 +20,8 @@ type Ready<'a> = Option<(Priority, &'a str)>;
 const SCAN_PAGE: u32 = 32;
 pub(crate) const PASS_BATCH: usize = 8;
 /// Passes which run at once. Each advances one task at a time, so slow work
-/// holds only its own lane.
-pub(crate) const LANES: usize = 4;
+/// holds only its own pass.
+pub(crate) const CONCURRENT_PASSES: usize = 4;
 const SCAN_INTERVAL: Duration = Duration::from_mins(1);
 pub(crate) const LIVE_CHECK: Duration = Duration::from_secs(45);
 pub(crate) const RETRY: Duration = Duration::from_secs(3);
@@ -643,7 +643,7 @@ impl Service {
         // Start a fresh pass before observing the same task again.
         (!visited.contains(&id)).then(|| {
             let task = state.schedule.take(priority, id);
-            // One wake reaches one lane. Pass it on for any other due task.
+            // One wake reaches one idle pass. Hand it on for any other due task.
             self.wake.notify_one();
             task
         })

@@ -984,7 +984,7 @@ impl Service {
     /// A brief task starts from the fetched published base, which must hold
     /// every landed prerequisite. The registered checkout's local branch can be
     /// behind it. `None` while another fetch has the repository: waiting here
-    /// would hold a scheduler lane on another task's work.
+    /// would hold this pass on another task's work.
     async fn published_start(
         &self,
         identity: &nucleus_core::Identity,
@@ -1947,7 +1947,7 @@ impl Service {
             if !run.revoked() && state.prepared_pause(run)?.is_some() {
                 return Ok(SendAttempt::Deferred);
             }
-            // This commit takes the slot, and another lane may have taken it.
+            // This commit takes the slot, and another pass may have taken it.
             if !run.revoked()
                 && run.last_send_at_ms().is_none()
                 && let Some((wait, _)) = self.launch_wait_in(&state, task, false)?

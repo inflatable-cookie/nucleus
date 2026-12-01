@@ -780,7 +780,13 @@ async fn another_passes_send_renews_a_census_and_a_pass_own_send_bars_it() {
 
     sender.mark_sent();
     assert!(!Arc::ptr_eq(&census(&waiting), &waiting.evidence));
-    assert!(waiting.for_task(&task, None).process_inventory().await.is_ok());
+    assert!(
+        waiting
+            .for_task(&task, None)
+            .process_inventory()
+            .await
+            .is_ok()
+    );
     assert!(matches!(
         sender.for_task(&task, None).process_inventory().await,
         Err(HostError::Uncertain)

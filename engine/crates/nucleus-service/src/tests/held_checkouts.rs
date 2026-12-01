@@ -1,4 +1,5 @@
-//! One task's slow checkout work leaves planner requests and other tasks moving.
+//! One task's slow checkout work leaves planner requests and other tasks moving
+//! (Spec 070, Pass and persistence).
 //! Each case holds a real Git command at a barrier while the normal scheduler
 //! and API keep running.
 
@@ -130,10 +131,9 @@ impl Fixture {
 
     fn enroll_planners(&mut self) {
         let service = Arc::clone(&self.service);
-        self.running
-            .push(tokio::spawn(
-                async move { service.watch_enrollments().await },
-            ));
+        self.running.push(tokio::spawn(
+            async move { service.watch_enrollments().await },
+        ));
     }
 
     fn entered(&self) -> usize {
@@ -202,7 +202,12 @@ impl Fixture {
     }
 
     /// Let the fake host start parent turns until `done` holds.
-    async fn drive(&self, id: &str, what: &str, done: impl Fn(&TaskRow, Option<WaitReason>) -> bool) {
+    async fn drive(
+        &self,
+        id: &str,
+        what: &str,
+        done: impl Fn(&TaskRow, Option<WaitReason>) -> bool,
+    ) {
         let driven = tokio::time::timeout(DEADLINE, async {
             loop {
                 let row = self.row(id).await;
@@ -225,7 +230,10 @@ impl Fixture {
         .await;
         if driven.is_err() {
             let wait = self.service.state.lock().await.wait_reason(id);
-            panic!("{id} did not reach {what}: {wait:?} {:?}", self.row(id).await.task);
+            panic!(
+                "{id} did not reach {what}: {wait:?} {:?}",
+                self.row(id).await.task
+            );
         }
     }
 
@@ -249,7 +257,7 @@ impl Fixture {
         let state = self.service.state.lock().await;
         assert!(
             state.schedule.due(id).is_some(),
-            "no lane may take a task another is advancing"
+            "no pass may take a task another is advancing"
         );
         assert_eq!(state.store.row(id).unwrap().unwrap(), before);
     }
@@ -424,7 +432,10 @@ async fn a_held_observation_leaves_others_moving_and_discards_its_late_result() 
         .drive(SLOW, "the hold", |_, wait| wait == Some(WaitReason::Hold))
         .await;
     let after = fixture.row(SLOW).await;
-    assert_eq!(after.task, held.task, "the late observation changed nothing");
+    assert_eq!(
+        after.task, held.task,
+        "the late observation changed nothing"
+    );
     assert_eq!(after.task.phase(), Phase::Queued);
 
     fixture
@@ -494,7 +505,11 @@ async fn a_send_checked_before_the_last_slot_filled_does_not_take_it() {
         .lock()
         .await
         .store
-        .create_with_facts(&other, &event("fixture"), Default::default())
+        .create_with_facts(
+            &other,
+            &event("fixture"),
+            nucleus_store::TaskAdmissionFacts::default(),
+        )
         .unwrap();
     fixture.gate.release();
     let result = checking.await.unwrap();
@@ -503,6 +518,26 @@ async fn a_send_checked_before_the_last_slot_filled_does_not_take_it() {
         "{result:?}"
     );
     assert_eq!(fixture.row(SLOW).await, row, "no send was recorded");
+}
+
+#[tokio::test]
+async fn a_slot_freed_during_an_advance_is_retried_at_once() {
+    let fixture = fixture_service("never", 0).await;
+    fixture.admit(SLOW, false).await;
+    let row = fixture.row(SLOW).await;
+    // The advance saw no free slot. One is free when it publishes that result.
+    fixture
+        .service
+        .schedule_result(
+            &row,
+            &Ok(Action::Wait(WaitReason::Capacity)),
+            Priority::Decision,
+        )
+        .await
+        .unwrap();
+    let state = fixture.service.state.lock().await;
+    let due = state.schedule.due(SLOW).expect("a retry");
+    assert!(due <= Instant::now() + crate::schedule::RETRY);
 }
 
 #[tokio::test]
@@ -520,7 +555,11 @@ async fn an_allocation_in_progress_counts_toward_the_workspace_budget() {
             .lock()
             .await
             .store
-            .create_with_facts(&task, &event("fixture"), Default::default())
+            .create_with_facts(
+                &task,
+                &event("fixture"),
+                nucleus_store::TaskAdmissionFacts::default(),
+            )
             .unwrap();
     }
     git(

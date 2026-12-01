@@ -112,13 +112,12 @@ async fn interrupted_retirement(interruption: Interruption) {
                 Interruption::DispatchStop | Interruption::RouteChange,
                 Ok(Retirement::Deferred)
             ) | (
-                    Interruption::RoleStart,
-                    Err(ServiceError::Host(HostError::RowChildBusy))
-                )
-                | (
-                    Interruption::ArchiveChange,
-                    Err(ServiceError::Host(HostError::Uncertain))
-                )
+                Interruption::RoleStart,
+                Err(ServiceError::Host(HostError::RowChildBusy))
+            ) | (
+                Interruption::ArchiveChange,
+                Err(ServiceError::Host(HostError::Uncertain))
+            )
         ),
         "{result:?}"
     );

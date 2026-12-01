@@ -411,7 +411,8 @@ what that leaves behind. See
 [provider helpers](../../../engine/crates/nucleus-hosts/src/process/orphans/helpers.rs).
 For a retained Done code checkout, read the merged PR again and match its
 head to the task’s recorded head. An unavailable read leaves the checkout in
-place. The task and project fences span removal. Clean worktrees and checkouts
+place. The task fence spans removal, and each destructive step rechecks
+Dispatch and the task’s project route. Clean worktrees and checkouts
 with only unstaged deletions of files at that exact published head retire by
 atomically renaming the directory into same-volume trash under the work root,
 then removing the Git worktree registration. The trash is recoverable for at

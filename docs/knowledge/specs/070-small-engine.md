@@ -1042,6 +1042,24 @@ validation selectors are documented in [AGENTS.md](../../../AGENTS.md).
 
 ## Pass and persistence
 
+Up to four passes run at once, each advancing one due task at a time. A task
+being advanced is not taken again: wakes it receives wait until that advance
+ends. Slow Git, filesystem, host or forge work on one task therefore holds one
+pass, while the others advance other tasks. Four slow tasks at once still delay
+the rest. Commands on the busy task wait for its task fence.
+
+A task whose launch is in progress holds no slot, so another waiting task can
+take a free slot first. The commit which records a send rechecks Dispatch and
+the slot limits. A checkout being allocated counts toward its project's
+workspace budget. Each registered repository has one fetch at a time, and a
+start which finds a fetch running waits for a later pass.
+
+The project fence runs from a project check to the write it admits. Checkout
+allocation, observation and removal never hold it, so planner verification and
+admission don't wait for them. A project change made during an allocation
+discards that result, and the task keeps the checkout for a later pass. Each
+destructive removal step rechecks Dispatch and the project route.
+
 Adapter reads run outside the store lock. A pass applies its observations under the task's version fence; host activity also checks the run instance. A stale observation is discarded and wakes the current task. Store changes and audit events commit together, including send intent before a native write. Effects and commands take their per-task fence after preflight.
 
 Host request failures defer reads for 15 seconds, doubling up to four minutes. Scheduler retry deadlines and displayed waits stay in memory; durable task rows hold task state, while parent-delivery receipts and deadlines are persisted separately. A free slot allows a launch, and waiting for a slot does not spend an attempt.

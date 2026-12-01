@@ -565,16 +565,16 @@ impl Service {
         .await
     }
 
-    /// Run the scheduler's lanes and report each pass. It returns only when a
-    /// lane stops, which no pass result causes.
+    /// Run the scheduler's concurrent passes and report each result. It
+    /// returns only if one stops, which no result causes.
     pub async fn run_scheduler(
         self: Arc<Self>,
         report: impl Fn(Result<Vec<PassOutcome>, ServiceError>) + Clone + Send + 'static,
     ) {
-        let mut lanes = JoinSet::new();
-        for _ in 0..schedule::LANES {
+        let mut passes = JoinSet::new();
+        for _ in 0..schedule::CONCURRENT_PASSES {
             let (service, report) = (Arc::clone(&self), report.clone());
-            lanes.spawn(async move {
+            passes.spawn(async move {
                 loop {
                     let pass = service.pass().await;
                     let failed = pass.is_err();
@@ -585,7 +585,7 @@ impl Service {
                 }
             });
         }
-        lanes.join_next().await;
+        passes.join_next().await;
     }
 
     /// Wait for due scheduler work and process one bounded batch. Passes may
@@ -649,7 +649,7 @@ impl Service {
                     task.priority,
                 );
             }
-            // Release the task, then let an idle lane see any wake it received.
+            // Release the task, then let an idle pass see any wake it received.
             drop(task.claim);
             self.wake.notify_one();
             if let Some(result) = advanced? {
@@ -1311,11 +1311,14 @@ impl Service {
             }
             return Ok(());
         }
+        // Another pass can free the slot while this one still reports it taken.
+        let mut freed = false;
         if wait == Some(WaitReason::Capacity) {
             let recovery = current.task.run().is_some_and(nucleus_core::Run::revoked);
-            let (current_wait, current_detail) = self
-                .launch_wait_in(&state, &current.task, recovery)?
-                .unwrap_or((WaitReason::Starting, None));
+            let current_wait = self.launch_wait_in(&state, &current.task, recovery)?;
+            freed = current_wait.is_none();
+            let (current_wait, current_detail) =
+                current_wait.unwrap_or((WaitReason::Starting, None));
             (wait, detail) = (Some(current_wait), current_detail);
         }
         if wait == Some(WaitReason::Capacity)
@@ -1390,7 +1393,11 @@ impl Service {
                 wait,
                 Some(WaitReason::ForgeUnknown | WaitReason::ForgeBaseChanged)
             );
-            let (mut delay, priority) = schedule::retry(wait);
+            let (mut delay, priority) = if freed {
+                (schedule::RETRY, Priority::Effect)
+            } else {
+                schedule::retry(wait)
+            };
             if matches!(&detail, Some(WaitDetail::Observation(_)))
                 && wait == Some(WaitReason::HostUnknown)
                 && row
