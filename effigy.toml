@@ -42,7 +42,9 @@ run = [
   { task = "qa:northstar:readme" },
   { task = "qa:northstar:docs-front-door" },
 ]
-visibility = "internal"
+visibility = "public"
+description = "Checks project orientation, knowledge and release documentation"
+group = "docs"
 
 # Cheap orientation for `effigy doctor`. Full board is `effigy qa`.
 # Never alias health to qa (or any aggregate that expands into the full suite).
