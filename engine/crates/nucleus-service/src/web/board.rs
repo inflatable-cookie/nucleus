@@ -27,6 +27,7 @@ use axum::{
 };
 use futures_util::{Stream, StreamExt, stream};
 use nucleus_core::Authority;
+use nucleus_store::ActionOutcome;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -79,7 +80,11 @@ pub fn router_with_board_and_t3_callers(
     let board = Board {
         html: fs::read(assets.join("index.html"))?.into(),
         app: fs::read(assets.join("app.js"))?.into(),
+        epoch: hex::encode(
+            random_key().map_err(|_| io::Error::other("board revision unavailable"))?,
+        ),
         grants: Arc::new(Mutex::new(Grants {
+            revision: 0,
             links: HashMap::new(),
             code: None,
             sessions: SessionStore::open(service.storage.database().clone(), now_ms())?,
@@ -97,11 +102,13 @@ pub fn router_with_board_and_t3_callers(
 pub(crate) struct Board {
     html: Bytes,
     app: Bytes,
+    epoch: String,
     grants: Arc<Mutex<Grants>>,
     revocations: watch::Sender<()>,
 }
 
 struct Grants {
+    revision: u64,
     links: HashMap<[u8; 32], Grant>,
     code: Option<PairCode>,
     sessions: SessionStore,
@@ -170,7 +177,57 @@ impl Board {
                 expires: now + LINK_TTL,
             },
         );
+        grants.revision += 1;
         Ok(format!("http://{endpoint}/#token={}", hex::encode(key)))
+    }
+
+    fn revision(&self, grants: &Grants) -> String {
+        format!("{}-{}", self.epoch, grants.revision)
+    }
+
+    pub(super) fn revocation_revision(&self) -> Result<String, ApiError> {
+        let grants = self.grants.lock().map_err(|_| ApiError::BoardUnavailable)?;
+        Ok(self.revision(&grants))
+    }
+
+    pub(super) async fn revoke_for_planner(
+        &self,
+        service: &Service,
+        scope: &ControllerScope,
+        revision: &str,
+        reason: &str,
+    ) -> Result<usize, ApiError> {
+        let delegation = service.delegation(scope, reason).await?;
+        let mut grants = self.grants.lock().map_err(|_| ApiError::BoardUnavailable)?;
+        if revision != self.revision(&grants) {
+            return Err(ApiError::Conflict(
+                "Board pairings changed. Read board.revoke-preview and check planner.actions before retrying.",
+            ));
+        }
+        let record = delegation.begin("board.revoke", "board", &json!({"revision": revision}))?;
+        let revoked = self.revoke_locked(&mut grants);
+        let outcome = match &revoked {
+            Ok(_) => ActionOutcome::Applied,
+            Err(ApiError::BoardRevocationUncertain) => ActionOutcome::Uncertain,
+            Err(_) => ActionOutcome::Refused,
+        };
+        let recorded = delegation.finish(record, outcome);
+        let revoked = revoked?;
+        recorded?;
+        Ok(revoked)
+    }
+
+    fn revoke_locked(&self, grants: &mut Grants) -> Result<usize, ApiError> {
+        let (revoked, synced) = grants
+            .sessions
+            .revoke(now_ms())
+            .map_err(|_| ApiError::BoardUnavailable)?;
+        let pending = grants.links.len() + usize::from(grants.code.take().is_some());
+        grants.links.clear();
+        grants.revision += 1;
+        self.revocations.send_replace(());
+        synced.map_err(|_| ApiError::BoardRevocationUncertain)?;
+        Ok(revoked + pending)
     }
 
     pub(super) fn routes(self, api: &Api) -> Router<Api> {
@@ -342,6 +399,7 @@ async fn create_pair_code(
     Extension(board): Extension<Board>,
     Extension(authority): Extension<Authority>,
     Extension(scope): Extension<ControllerScope>,
+    Extension(session): Extension<BrowserSession>,
 ) -> Result<Json<Value>, ApiError> {
     let mut raw = [0; 8];
     getrandom::fill(&mut raw).map_err(|_| ApiError::BoardUnavailable)?;
@@ -356,6 +414,11 @@ async fn create_pair_code(
         .grants
         .lock()
         .map_err(|_| ApiError::BoardUnavailable)?;
+    // Authentication and issuance take the lock separately. A session revoked
+    // in between must not leave a new code behind.
+    if session.revoked.has_changed().unwrap_or(true) || session.expires <= Instant::now() {
+        return Err(ApiError::Unauthorized);
+    }
     grants.code = Some(PairCode {
         digest: code_digest(&chars),
         authority,
@@ -363,6 +426,7 @@ async fn create_pair_code(
         expires: Instant::now() + CODE_TTL,
         attempts: 0,
     });
+    grants.revision += 1;
     Ok(Json(json!({ "code": code, "expiresAtMs": expires_at_ms })))
 }
 
@@ -400,6 +464,7 @@ async fn redeem_pair_code(
         return Err(ApiError::Unauthorized);
     }
     let entry = grants.code.take().expect("checked open pair code");
+    grants.revision += 1;
     issue_session(&board, &mut grants, entry.authority, entry.scope)
 }
 
@@ -419,6 +484,7 @@ async fn pair(
         .remove(&link)
         .filter(|grant| grant.expires > now)
         .ok_or(ApiError::Unauthorized)?;
+    grants.revision += 1;
     issue_session(&board, &mut grants, grant.authority, grant.scope)
 }
 
@@ -474,14 +540,7 @@ async fn revoke(
         .grants
         .lock()
         .map_err(|_| ApiError::BoardUnavailable)?;
-    let revoked = grants
-        .sessions
-        .revoke(now_ms())
-        .map_err(|_| ApiError::BoardUnavailable)?;
-    let links = grants.links.len() + usize::from(grants.code.take().is_some());
-    grants.links.clear();
-    board.revocations.send_replace(());
-    Ok(Json(json!({"revoked": revoked + links})))
+    Ok(Json(json!({"revoked": board.revoke_locked(&mut grants)?})))
 }
 
 async fn authorize_browser(

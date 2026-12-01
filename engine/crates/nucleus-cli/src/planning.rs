@@ -66,6 +66,18 @@ pub(super) enum Action {
         #[arg(long)]
         reason: String,
     },
+    /// Read the board pairing revision that board.revoke needs.
+    #[command(name = "board.revoke-preview")]
+    BoardRevokePreview,
+    /// Revoke all board sessions, pending links and codes. Use only on the operator's instruction.
+    #[command(name = "board.revoke")]
+    BoardRevoke {
+        /// The revision from board.revoke-preview.
+        revision: String,
+        /// The operator's reason for disconnecting every paired device.
+        #[arg(long)]
+        reason: String,
+    },
     /// List recent planner actions with their reasons and outcomes.
     #[command(name = "planner.actions")]
     PlannerActions,
@@ -351,6 +363,16 @@ impl Action {
             A::DispatchGet => return Ok((Method::GET, "/v1/settings/dispatch".into(), None)),
             A::DispatchSet { revision, reason } => {
                 return dispatch_request(&revision, &reason, io::stdin().lock());
+            }
+            A::BoardRevokePreview => {
+                return Ok((Method::GET, "/v1/planner/board/revoke".into(), None));
+            }
+            A::BoardRevoke { revision, reason } => {
+                return Ok((
+                    Method::POST,
+                    "/v1/planner/board/revoke".into(),
+                    Some(json!({"revision": revision, "reason": reason})),
+                ));
             }
             A::PlannerActions => return Ok((Method::GET, "/v1/planner/actions".into(), None)),
             A::ProjectArchive { project, reason } => (
@@ -775,6 +797,31 @@ mod tests {
         assert!(
             Cli::try_parse_from(["nucleus", "dispatch.set", "--reason", "No revision"]).is_err()
         );
+    }
+
+    #[test]
+    fn board_revocation_cli_sends_the_revision_and_reason() {
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from(std::iter::once("nucleus").chain(args.iter().copied()))
+        };
+        for (args, method, expected_body) in [
+            (&["board.revoke-preview"][..], reqwest::Method::GET, None),
+            (
+                &["board.revoke", "rev-1", "--reason", "Operator asked"],
+                reqwest::Method::POST,
+                Some(serde_json::json!({"revision": "rev-1", "reason": "Operator asked"})),
+            ),
+        ] {
+            let Action::Planning(action) = parse(args).unwrap().action else {
+                panic!("expected a planning command");
+            };
+            assert_eq!(
+                action.request().unwrap(),
+                (method, "/v1/planner/board/revoke".into(), expected_body)
+            );
+        }
+        assert!(parse(&["board.revoke", "rev-1"]).is_err());
+        assert!(parse(&["board.revoke", "--reason", "Operator asked"]).is_err());
     }
 
     #[test]
