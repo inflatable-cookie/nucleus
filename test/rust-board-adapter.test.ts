@@ -3074,34 +3074,3 @@ test("reassigning the final repository leaves its source project and lanes reada
     "Roadmap",
   );
 });
-
-test("author-models decisions map to the paired declaration command", async () => {
-  const fake = engine();
-  const writes: unknown[] = [];
-  const fetcher: typeof fetch = async (url, init) => {
-    const path = String(url);
-    if (path.endsWith("/tasks/review-1/author-models"))
-      return Response.json({ githubAuthor: "octocat", head: "a".repeat(40) });
-    if (path.endsWith("/tasks/review-1/commands")) {
-      writes.push(JSON.parse(String(init?.body)));
-      return Response.json({ status: "pending", version: 2 });
-    }
-    const response = await fake.fetcher(url, init);
-    if (!path.includes("/planning/lantern/decisions")) return response;
-    const rows = await response.json();
-    return Response.json(rows.map((row: Record<string, unknown>) => ({
-      ...row, task: { taskId: "review-1", taskVersion: 1, kind: "author_models" },
-    })));
-  };
-  const adapter = createRustAdapter(createRustApi(fetcher));
-  const decision = await adapter.rpc(api.decisionGet, { id: "d-lantern", project: "lantern" });
-  assert.equal(decision.authorModelsTask, "review-1");
-  assert.deepEqual(await adapter.rpc(api.decisionAuthorModelsGet, { task: "review-1" }), {
-    githubAuthor: "octocat", head: "a".repeat(40),
-  });
-  await adapter.rpc(api.decisionAuthorModelsDeclare, { task: "review-1", githubAuthor: "octocat", models: ["openai/model"] });
-  assert.deepEqual(writes, [{ declareAuthorModels: {
-    githubAuthor: "octocat", models: ["openai/model"], authoringSystem: "External author",
-    attestedBy: "operator (board)", provenance: "Declared by the operator on the board.",
-  } }]);
-});

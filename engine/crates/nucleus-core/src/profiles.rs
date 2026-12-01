@@ -3,6 +3,7 @@
 mod brief;
 mod launch;
 mod slots;
+mod trailers;
 
 use std::cmp::Ordering;
 
@@ -15,6 +16,7 @@ pub use launch::{
     pending_complexity_reselection,
 };
 pub use slots::{SlotBlock, Slots, TaskWeight};
+pub use trailers::trailer_models;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

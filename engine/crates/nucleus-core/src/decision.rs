@@ -165,7 +165,6 @@ pub enum WaitReason {
     DispatchPaused,
     ProjectArchived,
     WorkspaceCapacity,
-    AuthorModels,
     RequiredProfileUnavailable,
     NoEligibleProfile,
     ProfilePaused,

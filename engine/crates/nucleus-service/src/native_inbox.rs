@@ -13,7 +13,7 @@ use std::{
 };
 
 use nucleus_core::{
-    Action, Authority, Command, WaitReason,
+    Action, Authority, WaitReason,
     acp::{InboxAnswer, InboxChoice, InboxForm, InboxSnapshot, inbox_field},
 };
 use nucleus_hosts::{HostError, INBOX_THREAD, InboxStep, InboxTarget, T3_RETRY_DELAY};
@@ -375,42 +375,6 @@ impl Service {
         .await
     }
 
-    pub(super) async fn author_models_decision(
-        &self,
-        row: &TaskRow,
-    ) -> Result<Action, ServiceError> {
-        let _fence = self.effect(row).await?;
-        let mut state = self.state.lock().await;
-        let target = task_target(row, DecisionKind::AuthorModels);
-        let decision = self.ensure_task_decision(&mut state, row, target, || {
-            let reference = row.reference();
-            let id = &row.task.identity().id;
-            DecisionInput {
-                question: format!(
-                    "{reference} needs the pull request author's models. Declare them on the board, or a planner can record the operator's chat declaration with nucleus declare-author-models {id} FILE --relayed QUOTE. If the head changed, cancel this review and submit the current head."
-                ),
-                options: vec![
-                    DecisionOption { id: "wait".into(), label: "Keep waiting for a declaration".into() },
-                    DecisionOption { id: "cancel".into(), label: "Cancel the review".into() },
-                ],
-            }
-        })?;
-        if let Some(answer) = decision
-            .answer
-            .filter(|answer| answer.input.option_id == "cancel")
-        {
-            let authority = Authority::Operator {
-                actor: answer.author,
-            };
-            let observation = state.command_observation(row);
-            let mut updated = row.task.clone();
-            updated.command(Command::Cancel, &authority, &observation)?;
-            self.commit(&mut state, row, &updated, &crate::event("cancelled"), None)?;
-            return Ok(Action::Advance(updated.phase()));
-        }
-        Ok(Action::Wait(WaitReason::AuthorModels))
-    }
-
     fn ensure_task_decision(
         &self,
         state: &mut State,
@@ -431,13 +395,10 @@ impl Service {
     }
 
     pub(super) fn retire_native_decision(&self, state: &mut State, row: &TaskRow) {
-        let target = if row.task.can_declare_author_models() {
-            task_target(row, DecisionKind::AuthorModels)
-        } else if self.native_inbox.is_some() && row.task.operator_question().is_some() {
-            task_target(row, DecisionKind::Question)
-        } else {
+        if self.native_inbox.is_none() || row.task.operator_question().is_none() {
             return;
-        };
+        }
+        let target = task_target(row, DecisionKind::Question);
         let Ok(route) = self.resolve_project(state, row.task.identity()) else {
             return;
         };
@@ -453,15 +414,16 @@ impl Service {
     }
 }
 
-// Close decisions left by engines that used process custody as a closeout gate.
-pub(super) fn supersede_process_decisions(
+// Close open decisions that an older engine raised and nothing waits for now.
+pub(super) fn supersede_obsolete_decisions(
     store: &mut nucleus_store::Store,
     settings: &crate::web::RuntimeSettings,
 ) -> Result<(), StoreError> {
     for project in settings.planning_projects() {
-        for decision in store.decisions(project, true)? {
-            if decision.is_process_custody() {
-                store.supersede_process_decision(project, &decision.id, engine_stamp())?;
+        // The pending view omits task decisions whose task has since changed.
+        for decision in store.decisions(project, false)? {
+            if decision.obsolete().is_some() {
+                store.supersede_obsolete_decision(project, &decision.id, engine_stamp())?;
             }
         }
     }

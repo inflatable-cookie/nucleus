@@ -1,1 +1,1 @@
-Launch waits now name the full slot pool or explain which profile cannot start. Missing author models on an unlaunched review entry appear in the operator Inbox and can be supplied with `nucleus declare-author-models`. Cancelled tasks free their slot immediately, even during native cleanup.
+Launch waits now name the full slot pool or explain which profile cannot start. Cancelled tasks free their slot immediately, even during native cleanup.

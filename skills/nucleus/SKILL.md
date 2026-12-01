@@ -80,12 +80,15 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   a supported key.
 
   For review entry, use `--review PR_URL HEAD` with the exact full head.
-  Admission also accepts `--author-declaration FILE` with operator authority.
-  For an unlaunched review entry, the operator declares models on the Inbox
-  card. A planner may record the operator’s chat declaration with
-  `nucleus declare-author-models REF FILE --relayed "<his exact words>"`.
-  The JSON object contains `models`, `githubAuthor`, `authoringSystem`,
-  `attestedBy` and `provenance`. Choose the repository explicitly when required.
+  Declare the author models yourself at submission with
+  `--author-declaration FILE`. Never ask the operator for them or to confirm
+  them. While the entry is unlaunched, you may declare later with
+  `nucleus declare-author-models REF FILE`; `--relayed "<his exact words>"`
+  optionally quotes what the operator already said. The JSON object contains
+  `models` (concrete `provider/model` names), `githubAuthor`, `authoringSystem`,
+  `attestedBy` and `provenance`; Nucleus records you as the attester. Without a
+  declaration, Nucleus reads commit co-author trailers, and the review launches
+  either way. Choose the repository explicitly when required.
   For audits and assessments, add `reportOnly: true` under `queue` alongside
   `complexity`. A lane is optional. Without a lane the worker sends its
   findings as text, the task finishes as Done, and the findings reach the

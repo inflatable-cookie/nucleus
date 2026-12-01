@@ -104,7 +104,6 @@ export const decisionViewSchema = storedDecisionSchema.extend({
     decisionAnswerSchema,
   ]).nullable().default(null),
   gate: z.boolean().optional(),
-  authorModelsTask: z.string().optional(),
   projectName: z.string().optional(),
   stale: z.boolean(), projectKey: z.string().nullable().default(null),
   askerLabel: z.string().min(1).max(240),

@@ -1139,16 +1139,17 @@ fn reviewer_frontier_request_respects_model_preference_and_role_bounds() {
 }
 
 #[test]
-fn review_entry_prefers_a_different_model_and_requires_known_authors() {
+fn review_entry_prefers_a_different_model_from_every_known_author() {
     let entry = task("Review this pull request.", Entry::ReviewEntry);
     let author = profile("author", Mechanical);
     let reviewer = profile("reviewer", Mechanical);
     let observation = open('a');
     let pool = [candidate(&author), candidate(&reviewer)];
-    assert!(matches!(
-        select(&entry, &observation, Normal, &pool),
-        Err(ProfileLaunchError::OpaqueAuthor)
-    ));
+    let unknown = pick(&entry, &observation, Normal, &pool[..1]);
+    assert_eq!(
+        unknown.shared_model(),
+        Some("Review may share model-author with the author: author models unknown")
+    );
     let mut declaration = nucleus_core::AuthorDeclaration {
         models: vec!["vendor/unknown".into()],
         github_author: "fixture-author".into(),
@@ -1189,14 +1190,13 @@ fn review_entry_prefers_a_different_model_and_requires_known_authors() {
     let moved = open('b');
     let mut entry = entry;
     assert_eq!(entry.reconcile(&moved), Action::Advance(Phase::Reviewing));
-    assert!(matches!(
-        select(&entry, &moved, Normal, &pool),
-        Err(ProfileLaunchError::OpaqueAuthor)
-    ));
+    // The declared author is still an author after an external head move.
+    assert!(entry.review_author().is_none());
+    assert_eq!(pick(&entry, &moved, Normal, &pool).profile(), &reviewer);
 }
 
 #[test]
-fn a_reviewer_needs_the_retained_worker_model_to_be_known() {
+fn an_unknown_retained_worker_model_launches_the_reviewer_with_a_notice() {
     let author = Profile {
         model: "vendor/unknown".into(),
         ..profile("author", Mechanical)
@@ -1204,10 +1204,36 @@ fn a_reviewer_needs_the_retained_worker_model_to_be_known() {
     let reviewer = profile("reviewer", Mechanical);
     let mut task = working("Add a greeting.");
     finish_worker(&mut task, &author);
-    assert!(matches!(
-        select(&task, &open('a'), Normal, &[candidate(&reviewer)]),
-        Err(ProfileLaunchError::OpaqueAuthor)
-    ));
+    let pool = [candidate(&reviewer)];
+    assert_eq!(
+        pick(&task, &open('a'), Normal, &pool).shared_model(),
+        Some("Review may share model-reviewer with the worker: worker model unknown")
+    );
+}
+
+#[test]
+fn commit_trailers_name_only_concrete_versioned_models() {
+    let messages = [
+        "Fix it\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\
+         Co-authored-by: Claude Opus 4.6 (1M context) <noreply@anthropic.com>",
+        "Add it\n\nCo-Authored-By: GPT-6.1 Terra <noreply@openai.com>\n\
+         Co-Authored-By: Gemini 4 Neon <noreply@google.com>\n\
+         Co-Authored-By: claude-opus-5-5 <noreply@anthropic.com>",
+        "Name no model\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n\
+         Co-Authored-By: GPT Terra <noreply@openai.com>\n\
+         Co-Authored-By: Cursor <cursoragent@cursor.com>\n\
+         Co-Authored-By: Claude Smith 2nd <claude@example.invalid>\n\
+         Signed-off-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+    ];
+    assert_eq!(
+        nucleus_core::profiles::trailer_models(messages),
+        [
+            "anthropic/claude-opus-4-6",
+            "anthropic/claude-opus-5-5",
+            "google/gemini-4-neon",
+            "openai/gpt-6.1-terra",
+        ]
+    );
 }
 
 #[test]

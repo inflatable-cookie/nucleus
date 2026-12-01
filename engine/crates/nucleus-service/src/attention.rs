@@ -29,7 +29,6 @@ fn waiting_for_operator_input(wait: Option<WaitReason>) -> bool {
             WaitReason::Permission
                 | WaitReason::Input
                 | WaitReason::UsagePermission
-                | WaitReason::AuthorModels
                 | WaitReason::ExternalMergeBlocked
                 | WaitReason::ReviewPublicationBlocked
                 | WaitReason::WorkspaceBlocked

@@ -121,7 +121,6 @@ pub enum ProfileLaunchError {
     Brief(BriefPolicyError),
     RequiredProfileUnavailable { role: Role, id: String },
     NoEligibleProfile { role: Role, demand: Capability },
-    OpaqueAuthor,
     SequenceExhausted,
 }
 
@@ -135,7 +134,6 @@ impl fmt::Display for ProfileLaunchError {
             Self::NoEligibleProfile { role, demand } => {
                 write!(f, "no eligible {role:?} profile for {demand:?} demand")
             }
-            Self::OpaqueAuthor => f.write_str("the author's model is unknown"),
             Self::SequenceExhausted => f.write_str("the launch sequence cannot be incremented"),
         }
     }
@@ -238,7 +236,7 @@ fn select_launch(
     let complexity = brief.complexity.unwrap_or_default();
     let reselect = reselection_target(task, role, &brief, policy.usage);
     let demand = demand(task, observation, role, &brief, policy.usage, reselect);
-    let other_models = other_role_models(task, role)?;
+    let other_models = other_role_models(task, role);
     let overlaps = |profile: &Profile| {
         model_key(&profile.model).is_some_and(|model| other_models.contains(&model))
     };
@@ -282,8 +280,8 @@ fn select_launch(
             role,
             demand: demand.target,
         })?;
-    let shared_model = overlaps(&profile)
-        .then(|| shared_model_notice(task, role, &profile.model, required, continuing_author));
+    let overlap = (overlaps(&profile), required, continuing_author);
+    let shared_model = model_notice(task, role, &profile.model, overlap);
     let via = match (&previous, task.threads().profile(role)) {
         _ if task.threads().missing_report_from().is_some() => Launch::Create,
         _ if reselect.is_some() && reason.is_none() => Launch::Create,
@@ -346,13 +344,16 @@ fn eligible_request<'a>(
     Ok(candidate)
 }
 
-fn shared_model_notice(
+/// The launch notice for a model shared with the other role, or one that cannot be checked.
+fn model_notice(
     task: &Task,
     role: Role,
     model: &str,
-    required: bool,
-    continuation: bool,
-) -> String {
+    (shared, required, continuation): (bool, bool, bool),
+) -> Option<String> {
+    if !shared {
+        return unknown_model_notice(task, role, model);
+    }
     let (subject, other, label) = match role {
         Role::Worker => ("Worker", "reviewer", "worker"),
         Role::Reviewer if task.identity().entry == Entry::ReviewEntry => {
@@ -367,7 +368,9 @@ fn shared_model_notice(
     } else {
         format!("no other usable {label}")
     };
-    format!("{subject} shares {model} with the {other}: {cause}")
+    Some(format!(
+        "{subject} shares {model} with the {other}: {cause}"
+    ))
 }
 
 fn critical_fallback(task: &Task, selected: &Profile) -> Option<String> {
@@ -388,10 +391,9 @@ fn instructed_worker(
     {
         return Ok(None);
     }
-    let retained = task
-        .threads()
-        .profile(role)
-        .ok_or(ProfileLaunchError::OpaqueAuthor)?;
+    let Some(retained) = task.threads().profile(role) else {
+        return Ok(None);
+    };
     let candidate = policy.candidates.iter().copied().find(|candidate| {
         candidate.profile.id == retained.id
             && candidate.profile.provider == retained.provider
@@ -619,39 +621,49 @@ fn retain_or_rotate<'a>(
     })
 }
 
-fn other_role_models(task: &Task, role: Role) -> Result<Vec<String>, ProfileLaunchError> {
+fn other_role_models(task: &Task, role: Role) -> Vec<String> {
     let threads = task.threads();
-    let authors = if task.identity().entry == Entry::ReviewEntry {
-        task.review_author()
-            .ok_or(ProfileLaunchError::OpaqueAuthor)?
-            .models
-            .as_slice()
-    } else {
-        &[]
-    };
     match role {
-        Role::Worker => Ok(threads
+        Role::Worker => threads
             .profile(Role::Reviewer)
             .and_then(|profile| model_key(&profile.model))
             .into_iter()
-            .collect()),
-        Role::Reviewer => {
-            let retained = threads
-                .profile(Role::Worker)
-                .map(|profile| profile.model.as_str());
-            if threads.get(Role::Worker).is_some() && retained.is_none() {
-                return Err(ProfileLaunchError::OpaqueAuthor);
-            }
-            let mut models = authors
-                .iter()
-                .map(String::as_str)
-                .chain(retained)
-                .map(|model| model_key(model).ok_or(ProfileLaunchError::OpaqueAuthor))
-                .collect::<Result<Vec<_>, _>>()?;
-            models.extend(threads.earlier_worker_models.iter().cloned());
-            Ok(models)
-        }
+            .collect(),
+        // A declared author stays an author after the head moves.
+        Role::Reviewer => task
+            .known_author_models()
+            .iter()
+            .map(String::as_str)
+            .chain(
+                threads
+                    .profile(Role::Worker)
+                    .map(|profile| profile.model.as_str()),
+            )
+            .filter_map(model_key)
+            .chain(threads.earlier_worker_models.iter().cloned())
+            .collect(),
     }
+}
+
+/// A reviewer whose independence cannot be checked launches with a notice.
+fn unknown_model_notice(task: &Task, role: Role, model: &str) -> Option<String> {
+    if role != Role::Reviewer {
+        return None;
+    }
+    let review_entry = task.identity().entry == Entry::ReviewEntry;
+    let worker = task.threads().profile(Role::Worker);
+    let cause = if review_entry && task.known_author_models().is_empty() {
+        "author: author models unknown"
+    } else if (!review_entry || task.threads().get(Role::Worker).is_some())
+        && worker
+            .and_then(|profile| model_key(&profile.model))
+            .is_none()
+    {
+        "worker: worker model unknown"
+    } else {
+        return None;
+    };
+    Some(format!("Review may share {model} with the {cause}"))
 }
 
 pub(crate) fn model_key(model: &str) -> Option<String> {

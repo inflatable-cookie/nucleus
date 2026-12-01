@@ -170,9 +170,6 @@ impl Service {
             ));
         }
         drop(state);
-        if input.author_declaration.is_some() && !matches!(caller, Authority::Operator { .. }) {
-            return Err(ServiceError::AuthorDeclarationOperator);
-        }
         if let Some(pr) = &input.review {
             identity.base = self
                 .review_entry_base(&identity.repository, &pr.url)
@@ -186,7 +183,12 @@ impl Service {
                 identity,
                 brief: input.brief,
                 review: input.review,
-                author_declaration: input.author_declaration,
+                author_declaration: input.author_declaration.map(|mut declaration| {
+                    if let Authority::Planner { actor } = caller {
+                        declaration.attested_by = format!("planner {actor}");
+                    }
+                    declaration
+                }),
                 planning_commit: input.planning_commit,
                 policy,
                 lane,
@@ -460,8 +462,9 @@ impl Service {
         self.check_forge_ready()?;
         if !self
             .forge
-            .matches_review_author(&target, &pr.head, author.github_author.trim())
+            .review_entry_author(&target, &pr.head)
             .await?
+            .is_some_and(|login| login.eq_ignore_ascii_case(author.github_author.trim()))
         {
             return Err(ServiceError::AuthorDeclaration(
                 "the declared author and head must match the open GitHub pull request",
@@ -481,14 +484,18 @@ impl Service {
     ) -> Result<TaskRow, ServiceError> {
         let relay = match (authority, relayed) {
             (Authority::Operator { .. }, None) => None,
+            (Authority::Planner { actor }, None) if scope.actor() == Some(actor) => {
+                declaration.attested_by = format!("planner {actor}");
+                None
+            }
             (Authority::Planner { actor }, Some(quote)) if scope.actor() == Some(actor) => {
                 if quote.trim().is_empty() || quote.encode_utf16().count() > 48_000 {
                     return Err(ServiceError::Input);
                 }
                 declaration.attested_by = format!("operator, relayed by planner {actor} from chat");
-                Some((actor.as_str(), quote))
+                Some((declaration.attested_by.clone(), quote))
             }
-            _ => return Err(ServiceError::AuthorDeclarationOperator),
+            _ => return Err(ServiceError::PlannerAuthorityRefused),
         };
         let _fence = self.command_fence(id, session.is_some()).await?;
         self.storage.database().verify()?;
@@ -500,67 +507,13 @@ impl Service {
         let mut updated = self
             .attest_review_entry(row.task.clone(), Some(declaration))
             .await?;
-        if let Some((thread, quote)) = &relay {
-            updated.record_author_relay(
-                format!("operator, relayed by planner {thread} from chat"),
-                quote.clone(),
-            );
+        let mut audit = event("author_models_declared");
+        if let Some((author, quote)) = relay {
+            audit.detail = serde_json::json!({"author": author, "relayed": quote}).to_string();
+            updated.record_author_relay(author, quote);
         }
         let mut state = self.state.lock().await;
-        let project = self
-            .resolve_project(&state, row.task.identity())?
-            .project_id;
-        let target = crate::native_inbox::task_target(&row, DecisionKind::AuthorModels);
-        if state
-            .store
-            .task_decision(&project, &target)?
-            .is_some_and(|decision| {
-                decision
-                    .answer
-                    .is_some_and(|answer| answer.input.option_id == "cancel")
-            })
-        {
-            return Err(ServiceError::AuthorDeclaration(
-                "the operator chose to cancel this review in the Inbox",
-            ));
-        }
-        let mut audit = event("author_models_declared");
-        if let Some((thread, quote)) = &relay {
-            audit.detail = serde_json::json!({"author": format!("operator, relayed by planner {thread} from chat"), "relayed": quote}).to_string();
-        }
-        let asking = row.task.identity().origin_thread.as_deref();
-        let recording = relay.as_ref().map(|(thread, _)| *thread);
-        let version = if let Some(thread) = asking.filter(|thread| Some(*thread) != recording) {
-            let key = new_id("decision")?;
-            let tell_id = new_id("tell")?;
-            let text = format!("Author models were declared for {}.", row.reference());
-            let tell = TellSubmission {
-                key: &key,
-                sender: "Nucleus",
-                direct: Some(thread),
-                from_project: &project,
-                text: &text,
-                recorded_at: audit.at,
-                no_live_planners: &[],
-            };
-            let audit = crate::presentation::decorate(&row.task, &updated, &audit, &state.store);
-            let allowance = state.allowance_transition(&row.task, &updated, &audit.kind);
-            let (wait, changed) = state.task_wait_transition(&row.task, &updated)?;
-            let version = state.store.save_accounted_with_notice(
-                &row,
-                &updated,
-                &audit,
-                allowance,
-                changed,
-                (&project, &tell, &tell_id),
-            )?;
-            state.apply_task_wait(&updated, wait, changed);
-            self.task_committed(&mut state, &row, &updated, &audit, version);
-            self.tell_wake.notify_one();
-            version
-        } else {
-            self.commit(&mut state, &row, &updated, &audit, None)?
-        };
+        let version = self.commit(&mut state, &row, &updated, &audit, None)?;
         Ok(TaskRow {
             task: updated,
             version,

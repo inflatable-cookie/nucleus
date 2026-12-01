@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     ops::ControlFlow,
     path::{Path, PathBuf},
     sync::atomic::Ordering,
@@ -7,9 +8,9 @@ use std::{
 
 use longhorn_redact::{RedactionRules, Redactor};
 use nucleus_core::{
-    Action, CallbackCredential, CheckState, CloseWorkspace, Forge, Head, Host, Launch,
-    LaunchInputs, Observation, Observed, Phase, Report, Role, Run, RunState, Task, Verdict,
-    WaitReason, Workspace, decide,
+    Action, AuthorDeclaration, CallbackCredential, CheckState, CloseWorkspace, Forge, Head, Host,
+    Launch, LaunchInputs, Observation, Observed, Phase, Report, Role, Run, RunState, Task, Verdict,
+    WaitReason, Workspace, decide, profiles::trailer_models,
 };
 use nucleus_forge::{Branches, ForgeError, MergeWrite, PullTarget};
 use nucleus_hosts::{
@@ -587,12 +588,6 @@ impl Service {
             && self.dependencies_blocked(row).await?
         {
             return Ok(Action::Wait(WaitReason::Prerequisite));
-        }
-        if task.can_declare_author_models()
-            && task.hold().is_none()
-            && !matches!(forge, Observed::Known(Forge::Merged { .. }))
-        {
-            return self.author_models_decision(row).await;
         }
         let binding = route.binding(&checkout)?;
         let workspace = self.observe_checkout(&checkout).await;
@@ -1195,7 +1190,8 @@ impl Service {
         if self.dependencies_blocked(row).await? {
             return Ok(Action::Wait(WaitReason::Prerequisite));
         }
-        let task = &row.task;
+        let authored = self.with_trailer_authors(row).await;
+        let task = &authored.task;
         let identity = task.identity();
         let route = self.project_for(identity).await?;
         let selected = match self.select_launch(task, &observation, role, host).await? {
@@ -1233,7 +1229,7 @@ impl Service {
         let (lanes, dependencies) = self.prompt_context(row, &route).await?;
         let description = self.revision_description(task, checkout, role, pr).await;
         let assignment = Prompt {
-            row,
+            row: &authored,
             role,
             via: &via,
             replaced_thread: selected.intent.replaced_thread(),
@@ -1281,6 +1277,57 @@ impl Service {
         let prompt = (lanes, assignment.size);
         self.persist_reservation(row, &updated, credential, &selected, (via, prompt))
             .await
+    }
+
+    /// An unlaunched review entry with no declaration takes its authors from
+    /// commit trailers. A failed read never holds the launch.
+    async fn with_trailer_authors<'row>(&self, row: &'row TaskRow) -> Cow<'row, TaskRow> {
+        if !row.task.can_declare_author_models() {
+            return Cow::Borrowed(row);
+        }
+        match self.read_trailer_authors(&row.task).await {
+            Ok(Some(task)) => Cow::Owned(TaskRow {
+                task,
+                ..row.clone()
+            }),
+            Ok(None) => Cow::Borrowed(row),
+            Err(error) => {
+                service_log!(
+                    "{}: commit trailers unread: {error}",
+                    row.task.identity().id
+                );
+                Cow::Borrowed(row)
+            }
+        }
+    }
+
+    async fn read_trailer_authors(&self, task: &Task) -> Result<Option<Task>, ServiceError> {
+        let pr = task.pull_request().ok_or(ServiceError::Input)?;
+        let identity = task.identity();
+        let target =
+            Branches::for_review_entry(&identity.repository, &identity.base)?.target(&pr.url)?;
+        self.check_forge_ready()?;
+        let messages = capture_forge(
+            self,
+            self.forge.review_entry_messages(&target, &pr.head).await,
+        )?;
+        let models = trailer_models(messages.iter().flatten().map(String::as_str));
+        if models.is_empty() {
+            return Ok(None);
+        }
+        let author = capture_forge(
+            self,
+            self.forge.review_entry_author(&target, &pr.head).await,
+        )?;
+        Ok(author.and_then(|github_author| {
+            task.clone().with_author_declaration(AuthorDeclaration {
+                models,
+                github_author,
+                authoring_system: "commit trailers".into(),
+                attested_by: "commit trailers".into(),
+                provenance: format!("Co-Authored-By commit trailers up to {}", pr.head),
+            })
+        }))
     }
 
     async fn reserve_report_reminder(
@@ -1634,6 +1681,15 @@ impl Service {
         let mut detail = serde_json::Map::new();
         if !pins.is_empty() {
             detail.insert("laneDocumentPins".into(), serde_json::json!(pins));
+        }
+        // Only commit trailers add an author record while reserving a launch.
+        if row.task.review_author().is_none()
+            && let Some(author) = updated.review_author()
+        {
+            detail.insert(
+                "authorModels".into(),
+                serde_json::json!({"source": "trailers", "models": author.models}),
+            );
         }
         let intent = &selected.intent;
         if let Some(ceiling) = intent.step_up_from() {
@@ -1992,9 +2048,8 @@ impl Service {
                             .filter(|&superseded| !superseded || run.revoked())
                     } else {
                         if identity.entry == nucleus_core::Entry::ReviewEntry
-                            && (task.review_author().is_none()
-                                || !matches!(self.read_forge(task, checkout).await?.0,
-                                    Forge::Open { pr, .. } if task.pull_request() == Some(&pr)))
+                            && !matches!(self.read_forge(task, checkout).await?.0,
+                                Forge::Open { pr, .. } if task.pull_request() == Some(&pr))
                         {
                             return Ok(None);
                         }

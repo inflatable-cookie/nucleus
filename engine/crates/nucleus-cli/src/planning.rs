@@ -160,7 +160,7 @@ pub(super) enum Action {
         /// Review an existing GitHub PR at its expected head.
         #[arg(long, num_args = 2, value_names = ["PR_URL", "HEAD"])]
         review: Vec<String>,
-        /// Read the operator's external author declaration as JSON.
+        /// Read the external author declaration as JSON.
         #[arg(long, requires = "review", value_name = "FILE")]
         author_declaration: Option<PathBuf>,
         /// Match this exact published integration tip at report-only admission.

@@ -64,7 +64,7 @@ async fn legacy_process_decisions_are_closed_as_superseded_without_a_census() {
         .unwrap();
     assert!(recorded.answer.is_some());
     for _ in 0..2 {
-        supersede_process_decisions(store, settings).unwrap();
+        supersede_obsolete_decisions(store, settings).unwrap();
     }
     let history = store
         .planning_history(
@@ -99,6 +99,82 @@ async fn legacy_process_decisions_are_closed_as_superseded_without_a_census() {
             .unwrap()
             .withdrawn
     );
+}
+
+#[tokio::test]
+async fn an_upgrade_closes_open_author_models_decisions() {
+    let (_home, service) = fixture(GitHub::new("fixture").unwrap());
+    // The record an older engine stored while a review entry waited for models.
+    let record = |task: &str, version: i64| {
+        json!({
+            "id": format!("author-models-{task}-{version}"),
+            "projectId": "fixture-product",
+            "question": format!("{task} needs the pull request author's models."),
+            "options": [
+                {"id": "wait", "label": "Keep waiting for a declaration"},
+                {"id": "cancel", "label": "Cancel the review"},
+            ],
+            "author": "Nucleus",
+            "createdAtMs": 10,
+            "answer": null,
+            "task": {"taskId": task, "taskVersion": version, "kind": "author_models"},
+        })
+    };
+    let (task, _, _) = crate::tests::reservation(
+        "waiting-review",
+        nucleus_core::Entry::ReviewEntry,
+        &service.fixture().start,
+    );
+    let mut state = service.state.lock().await;
+    state
+        .store
+        .create_with_facts(
+            &task,
+            &crate::event("admitted"),
+            nucleus_store::TaskAdmissionFacts::default(),
+        )
+        .unwrap();
+    let db = rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
+        .unwrap();
+    // One current wait, and one left behind by a task that has since changed.
+    let records = [record("waiting-review", 1), record("moved-review", 4)];
+    for record in &records {
+        db.execute(
+            "INSERT INTO planning_decisions (project, id, snapshot) VALUES (?1, ?2, ?3)",
+            [
+                "fixture-product",
+                record["id"].as_str().unwrap(),
+                &record.to_string(),
+            ],
+        )
+        .unwrap();
+    }
+    assert_eq!(pending(&state).unwrap().len(), 1);
+    let State {
+        store, settings, ..
+    } = &mut *state;
+    for _ in 0..2 {
+        supersede_obsolete_decisions(store, settings).unwrap();
+    }
+    for record in &records {
+        let id = record["id"].as_str().unwrap();
+        let closed = store.decision("fixture-product", id).unwrap().unwrap();
+        assert!(closed.withdrawn && closed.answer.is_none());
+        let history = store
+            .planning_history(
+                "fixture-product",
+                nucleus_store::planning::RecordKind::Decision,
+                id,
+            )
+            .unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].action, "supersede");
+        assert_eq!(
+            history[0].snapshot["note"],
+            "author models no longer needed"
+        );
+    }
+    assert!(pending(&state).unwrap().is_empty());
 }
 
 #[tokio::test]

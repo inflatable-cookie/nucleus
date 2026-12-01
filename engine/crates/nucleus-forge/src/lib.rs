@@ -699,24 +699,43 @@ impl GitHub {
         .flatten())
     }
 
-    /// Verify the declared GitHub author against the exact open PR head.
+    /// Read the pull request's commit messages up to the recorded head, or
+    /// nothing when the pull request no longer lists that head.
     ///
     /// # Errors
-    /// Returns an error if GitHub cannot verify the pull request identity.
-    pub async fn matches_review_author(
+    /// Returns an error if GitHub cannot list the commits.
+    pub async fn review_entry_messages(
         &self,
         target: &PullTarget,
         head: &Head,
-        login: &str,
-    ) -> Result<bool, ForgeError> {
-        let pull = self.pull(target).await?;
-        Ok(pull.state == PullState::Open
-            && !pull.merged
-            && pull.head.sha == *head
-            && target.branches.repository.matches_ref(&pull.head)
-            && pull
-                .user
-                .is_some_and(|user| user.login.eq_ignore_ascii_case(login)))
+    ) -> Result<Option<Vec<String>>, ForgeError> {
+        #[derive(Deserialize)]
+        struct Listed {
+            sha: Head,
+            commit: Message,
+        }
+        #[derive(Deserialize)]
+        struct Message {
+            message: String,
+        }
+        let path = target.branches.repository.pull_path(target.number);
+        let mut messages = Vec::new();
+        // GitHub lists at most 250 commits of a pull request, oldest first.
+        for page in 1..=3 {
+            let url = format!("{}/{path}/commits?per_page=100&page={page}", self.origin);
+            let batch: Vec<Listed> = self.get(url).await?;
+            let last = batch.len() < 100;
+            for listed in batch {
+                messages.push(listed.commit.message);
+                if listed.sha == *head {
+                    return Ok(Some(messages));
+                }
+            }
+            if last {
+                break;
+            }
+        }
+        Ok(None)
     }
 
     async fn pull(&self, target: &PullTarget) -> Result<Pull, ForgeError> {

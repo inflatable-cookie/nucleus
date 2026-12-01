@@ -250,7 +250,6 @@ fn routes(
         .route("/v1/tasks", get(list).post(admit))
         .route("/v1/tasks/{id}/acp", post(bind_acp))
         .route("/v1/tasks/{id}/next", get(next))
-        .route("/v1/tasks/{id}/author-models", get(author_models))
         .route("/v1/health", get(settings::health))
         .route("/v1/settings", get(settings::all))
         .merge(github_accounts::routes("/v1/settings/github-accounts"))
@@ -870,10 +869,7 @@ async fn next(
             phase: None,
         });
     }
-    if may_command
-        && matches!(authority, Authority::Operator { .. })
-        && row.task.can_declare_author_models()
-    {
+    if may_command && row.task.can_declare_author_models() {
         view.commands.push(CommandView {
             name: "declare_author_models",
             preflight: CommandReadiness::Ready,
@@ -1081,44 +1077,6 @@ fn command_options(
             phase: None,
         }))
         .collect()
-}
-
-async fn author_models(
-    State(api): State<Api>,
-    Path(id): Path<String>,
-    Extension(authority): Extension<Authority>,
-    Extension(scope): Extension<ControllerScope>,
-) -> Result<Json<Value>, ApiError> {
-    if !matches!(authority, Authority::Operator { .. }) {
-        return Err(ServiceError::AuthorDeclarationOperator.into());
-    }
-    let row = {
-        let state = api.service.state.lock().await;
-        api.service.command_row(&state, &id, &scope, None)?
-    };
-    if !row.task.can_declare_author_models() {
-        return Err(
-            ServiceError::AuthorDeclaration("This review cannot accept author models.").into(),
-        );
-    }
-    let pr = row.task.pull_request().ok_or(ServiceError::Input)?;
-    let identity = row.task.identity();
-    let target = nucleus_forge::Branches::for_review_entry(&identity.repository, &identity.base)
-        .and_then(|branches| branches.target(&pr.url))
-        .map_err(ServiceError::from)?;
-    api.service
-        .check_forge_ready()
-        .map_err(ServiceError::from)?;
-    let author = api
-        .service
-        .forge
-        .review_entry_author(&target, &pr.head)
-        .await
-        .map_err(ServiceError::from)?
-        .ok_or(ServiceError::AuthorDeclaration(
-            "The open pull request must match the recorded head and have a GitHub author.",
-        ))?;
-    Ok(Json(json!({"githubAuthor": author, "head": pr.head})))
 }
 
 #[derive(Deserialize)]
@@ -1831,8 +1789,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
             | nucleus_store::StorageError::Layout
             | nucleus_store::StorageError::ConfinedDirectory(_),
         ) => StatusCode::BAD_REQUEST,
-        ServiceError::AuthorDeclarationOperator
-        | ServiceError::WatchAgentRequired
+        ServiceError::WatchAgentRequired
         | ServiceError::UnboundCheckout { planner: true, .. }
         | ServiceError::PlannerEnrollmentRefused(_)
         | ServiceError::PlannerAuthorityRefused

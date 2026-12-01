@@ -427,7 +427,6 @@ export type RustCommand =
   | { recheck: number }
   | { set_dependencies: { version: number; depends_on: string[] } }
   | { promote: number }
-  | { declareAuthorModels: { models: string[]; githubAuthor: string; authoringSystem: string; attestedBy: string; provenance: string } }
   | { demote: number }
   | { hold: string }
   | { done: { reason: string } }

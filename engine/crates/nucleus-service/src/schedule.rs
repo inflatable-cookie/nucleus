@@ -158,7 +158,6 @@ pub(crate) const fn retry(wait: Option<WaitReason>) -> (Duration, Priority) {
             | WaitReason::DispatchPaused
             | WaitReason::ProjectArchived
             | WaitReason::WorkspaceCapacity
-            | WaitReason::AuthorModels
             | WaitReason::RequiredProfileUnavailable
             | WaitReason::NoEligibleProfile
             | WaitReason::ProfilePaused,
