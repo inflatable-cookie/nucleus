@@ -1,7 +1,14 @@
 # 028 — Store backups
 
-Current stores use schema 58. Schema 50 evolves atomically after a native
-SQLite admission check and a pre-migration backup; schema 49 and older are
+**Scope:** The material before [Rust engine capture](#rust-engine-capture)
+preserves the retired TypeScript store's implementation and decisions. It is
+historical, including the schema-58 rules and `workRoot`/pinned-volume
+placement; it does not define the live Rust engine's scheduled archive root.
+For current placement, see [Rust engine capture](#rust-engine-capture) and the
+[restore runbook](../operations/restore.md).
+
+The retired TypeScript store reached schema 58. Schema 50 evolved atomically
+after a native SQLite admission check and a pre-migration backup; schema 49 and older are
 refused with the schema 50 minimum named, and require an older build. Unsupported
 and unversioned stores refuse before application schema or data writes, chmod,
 backup, or cleanup. SQLite may create or update its normal coordination files
@@ -46,12 +53,12 @@ documents, plans, projects and settings. It had no backup of its own. Time
 Machine copies the live database and its write-ahead log at different moments, so a
 restore is not guaranteed consistent, and its disk is only occasionally connected.
 
-## Snapshots
+## Snapshots (retired TypeScript store)
 
 - **Consistent:** the service writes each snapshot with SQLite `VACUUM INTO` into
-  the backup directory (see [Where backups live](#where-backups-live)). That is a
-  transactionally consistent copy made without pausing Nucleus or holding the
-  executor.
+  the backup directory (see [historical TypeScript
+  placement](#historical-typescript-placement)). That is a transactionally
+  consistent copy made without pausing Nucleus or holding the executor.
 - **When:** every 6 hours, before every schema migration, and on demand
   (`backup.now`). The schedule is due against the newest verified snapshot, not
   the service's lifetime: a cheap check (it only lists the backups directory) runs
@@ -87,7 +94,10 @@ restore is not guaranteed consistent, and its disk is only occasionally connecte
   snapshot health.
   Time Machine is a separate concern.
 
-## Where backups live
+## Historical TypeScript placement
+
+These placement rules describe the retired TypeScript runtime only. The live
+Rust engine uses the path resolution below.
 
 The `workRoot` setting owns the backup location (Tom, 2026-11-10;
 [service boundary](../contracts/service-boundary.md#process-and-data-ownership)).
@@ -197,9 +207,9 @@ revision below.
 The 6-hourly cadence, the 24/14/8 rotation, the hard link between a day's
 verified snapshot and its daily and weekly entries, and the snapshot's
 consistency (one `VACUUM INTO` from the live store) are unchanged. (That
-revision still wrote a second, off-machine set; [Where backups
-live](#where-backups-live) supersedes that and keeps the same counts in the one
-directory.)
+revision still wrote a second, off-machine set; [historical TypeScript
+placement](#historical-typescript-placement) supersedes that and keeps the same
+counts in the one directory.)
 
 ## Revision: lighter backups and a compacting store (2026-10-25)
 
@@ -417,7 +427,7 @@ operator's pause state and every stored record, contract 010 host-run history
 included, are untouched: the digest covers them and the window never reads or
 writes the pause key.
 
-## Restore
+## Historical TypeScript restore flow
 
 `docs/knowledge/operations/restore.md` is the runbook. The plugin is disabled so
 the service stops. The current file set is moved aside, never deleted. A verified
@@ -426,7 +436,7 @@ Nothing writes to the live database while the service runs. The store's one-shot
 conversion and the bounded freed-page maintenance have their own runbook:
 [operations/store-compaction.md](../operations/store-compaction.md).
 
-## Acceptance oracle
+## Acceptance oracle (retired TypeScript store)
 
 | # | Scenario | Required result |
 | --- | --- | --- |
@@ -452,10 +462,13 @@ conversion and the bounded freed-page maintenance have their own runbook:
 
 ## Rust engine capture
 
-The live engine resolves Barge’s archives class for the `nucleus-backups`
-project. Settings → Storage shows the archive location and any capture or volume
-failure. An isolated engine profile uses its own backup directory. Schema
-upgrades still take their separate verified copy.
+`EngineStorage::scheduled_directory` resolves scheduled capture placement. The
+default live home (`~/.nucleus/engine`) uses Barge’s `archives` class for the
+`nucleus-backups` project; an isolated engine profile uses its own configured
+backup directory. This resolution does not use `workRoot` or infer a backup
+path from worktree records. Settings → Storage shows the archive location and
+any capture or volume failure. Schema upgrades still take their separate
+verified copy in the configured backup directory.
 
 Scheduled captures use SQLite’s online backup API, check database identity and
 integrity, and compare the decompressed SHA-256 with the verified database.

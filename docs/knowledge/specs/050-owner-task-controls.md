@@ -19,32 +19,55 @@ Tom, after a day of stalls: "the queue should have the tools to control state di
 
 Gates serve normal operation. No gate, fence, stale record or uncertain effect may leave a task with no verb that moves it: an owner or planner can settle or override it with a recorded reason.
 
-### When something is stuck
+### Earlier operator command reference (historical)
 
-Read `next` for ordinary progress. The live project planner, Nucleus planner
-and operator can still use `move` with `force: true` and a reason. A planner
-may also be a past participant on the task. Use the explicit commands below to
-release a run or clear a stuck effect. A forced move records the blockers it settles and releases the merge turn; stop releases the turn on unfinished work (use `turn.release` to free a terminal or fenced holder). A forced move to review may bind an unbound PR supplied as `prNumber` after verifying its task branch, base and canonical repository; a different bound number is refused. The resulting head still needs independent review. A blocked or errored revision's verified PR is identity only and leaves its block unresolved. `next`, the stop and the coordinator snapshot show the latest author report. A forced move to work, or an ordinary move to work, returns the retained author with the owner's instruction. Force to merge still uses GitHub's exact-head guard. When no applied
-verdict exists at that head, only explicit operator source acceptance can replace
-review: include the qualification and, for a relay, the recorded operator note. A
-responsible planner or the operator board can accept an observed external
-merge with the `unreviewed_merge` warning on `closeout.now` ([Tom’s
-2026-11-23 ruling](067-explicit-resolution.md#external-merge-source-acceptance)). After that verified
-merge, sync and closeout use the merge commit: no later step requires an open PR
-or an applied verdict, and a merge with none is recorded on the task. A forced move attempts to observe and stop
-participants before releasing them. If observation or cancellation is uncertain,
-the move records that uncertainty and the owner’s reason and proceeds; a turn
-may still be running. New participant identities remain subject to their gates.
+The command forms in this section record an earlier control model and are
+superseded as operator instructions. Use `nucleus next REF` to see the
+currently available task actions, `nucleus <command> --help` for installed
+syntax, and the [Nucleus skill](../../../skills/nucleus/SKILL.md) for the
+supported workflow.
+
+In the earlier model, `next` showed ordinary progress. The live project planner,
+Nucleus planner and operator could use `move` with `force: true` and a reason; a
+planner could also be a past participant on the task. The proposal listed
+explicit commands to release a run or clear a stuck effect. A forced move would
+record the blockers it settled and release the merge turn; stop would release
+the turn on unfinished work (with `turn.release` for a terminal or fenced
+holder). A forced move to review could bind an unbound PR supplied as
+`prNumber` after verifying its task branch, base and canonical repository; a
+different bound number would be refused. The resulting head still needed
+independent review. A blocked or errored revision's verified PR was identity
+only and left its block unresolved. `next`, the stop and the coordinator
+snapshot showed the latest author report. A forced move to work, or an ordinary
+move to work, returned the retained author with the owner's instruction. Force
+to merge kept GitHub's exact-head guard. When no applied verdict existed at that
+head, only explicit operator source acceptance could replace review: it needed
+the qualification and, for a relay, the recorded operator note. A responsible
+planner or the operator board could accept an observed external merge with the
+`unreviewed_merge` warning on `closeout.now` ([Tom’s 2026-11-23
+ruling](067-explicit-resolution.md#external-merge-source-acceptance)). After
+that verified merge, sync and closeout used the merge commit: no later step
+required an open PR or an applied verdict, and a merge with none was recorded
+on the task. A forced move attempted to observe and stop participants before
+releasing them. If observation or cancellation was uncertain, the move recorded
+that uncertainty and the owner's reason and proceeded; a turn could still be
+running. New participant identities remained subject to their gates.
 
 Nucleus trusts local processes: the caller and its board or planner source are
 recorded policy claims, not cryptographic identity. A local process can claim
 another identity. Callback authentication remains separate and unchanged.
 
 
-## Explicit resolution
+## Explicit resolution (historical command reference)
 
-[Spec 067](067-explicit-resolution.md) defines the explicit command contract.
-Send `run.start`, `run.release`, `record.clear`, `phase.set`, `message.send`,
+This section preserves the earlier Spec 050 command proposal and decision
+record. Its `queue.task` actions and `nucleus <command> -` forms are
+superseded as operator instructions. Use `nucleus next REF` for currently
+available task actions and the [Nucleus skill](../../../skills/nucleus/SKILL.md)
+for supported command syntax. [Spec 067](067-explicit-resolution.md) retains
+the approved explicit-resolution design and rationale.
+
+The historical proposal sent `run.start`, `run.release`, `record.clear`, `phase.set`, `message.send`,
 `turn.take`, `turn.release`, `merge.now` or `closeout.now` as `action` on
 `queue.task`, or run `nucleus <command> -` with JSON on stdin. Each call carries
 `taskId` or `reference`, the task `version`, a `reason` and optional `accept`

@@ -1,0 +1,1 @@
+Clarify live Rust backup placement versus the retired TypeScript `workRoot` rules, mark superseded Spec 050 command forms as historical, and document the limited watcher-status response from `nucleus next`.

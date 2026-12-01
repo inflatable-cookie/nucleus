@@ -126,6 +126,10 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   completion notice when a task you did not dispatch (such as a dependency or a
   task in another project) reaches Done or Cancelled, and `unwatch REF` to stop.
   Watching a finished task returns its outcome at once without subscribing;
+  cross-project or non-planner T3 callers who cannot read project-scoped `next`
+  receive watcher-only status instead: `{reference, title, phase, watchers:
+  {count, watching}}`. It includes no wait detail or owner commands; use
+  `watch` or `unwatch` to manage your own subscription.
   `next REF` shows the watcher count and whether you are watching. `move`, `answer`, `cancel`, `amend`,
   `hold` and `release` act on the task. After a repair, use `recheck REF --version N`
   when Next offers it. Use `promote REF --version N` or `demote REF --version N`
