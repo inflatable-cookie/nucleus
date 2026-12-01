@@ -97,7 +97,7 @@ Later decisions carry their own attribution.
    - removal. Tom, 2026-11-24, after the port had left only the archived toggle: "Yeah, let's get removal back in, as per your spec". The planner's proposal he accepted:
      - The board's project selector offers Archive and Remove. Its saved filter binds to project identity across registry changes. A saved filter in the old slug format asks the operator to choose the project again or clear the selection. The board and Settings accept project names up to the registry limit of 240 UTF-8 bytes. Project names use regular-weight card title text, with full foreground on hovered, focused, checked or open rows (Tom, 2026-11-24). The Rust board applies Spec 026’s two-item, three-day activity rule using work timestamps and linked planning items. Housekeeping events leave the last work timestamp unchanged.
      - Archive hides the project from the selector and refreshes the board's planning counts.
-       Restore in Settings → Projects reverses it. Both actions write the same archived flag.
+       Restore in Settings → Projects reverses it. Both actions write the same archived flag. A refused archive or restore shows the engine's error on that project's row, and its button stays enabled, so pressing it again is the retry.
        Verified planners can write it by command under ruling 75.
      - Remove ports the TypeScript removal dialog. It previews blockers, refuses while tasks are open or offers to cancel them, then deletes the project and its planning records.
      - Finished task history stays readable by repository, but nothing new routes to the removed project.

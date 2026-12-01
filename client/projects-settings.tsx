@@ -140,6 +140,7 @@ function ProjectRow({
 }) {
   const r = roles(c);
   const name = entry.project.name;
+  const [archiveFailure, setArchiveFailure] = useState<string | null>(null);
   const label = `${name}${entry.problems.length ? `, ${entry.problems.join(", ")}` : ""}`;
   const face = (
     <>
@@ -168,56 +169,90 @@ function ProjectRow({
   return (
     <View
       style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: space.sm,
         paddingHorizontal: space.sm,
         borderBottomWidth: 1,
         borderBottomColor: r.hairline,
       }}
     >
-      {onOpen ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={label}
-          accessibilityHint="Opens the project"
-          onPress={onOpen}
-          style={faceStyle}
-        >
-          {face}
-        </Pressable>
-      ) : (
-        <View accessibilityLabel={label} style={faceStyle}>
-          {face}
-        </View>
-      )}
-      {archive && <ArchiveButton c={c} entry={entry} name={name} changed={archive} />}
-      {/* A fixed slot, so status words line up whether or not a row has a problem. */}
-      <View style={{ width: 20, alignItems: "center" }}>
-        {entry.problems.length > 0 && (
-          <ProblemIcon
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: space.sm,
+        }}
+      >
+        {onOpen ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            accessibilityHint="Opens the project"
+            onPress={onOpen}
+            style={faceStyle}
+          >
+            {face}
+          </Pressable>
+        ) : (
+          <View accessibilityLabel={label} style={faceStyle}>
+            {face}
+          </View>
+        )}
+        {archive && (
+          <ArchiveButton
             c={c}
+            entry={entry}
             name={name}
-            problems={entry.problems}
-            color={r.warning}
+            changed={archive}
+            onFailure={setArchiveFailure}
           />
         )}
+        {/* A fixed slot, so status words line up whether or not a row has a problem. */}
+        <View style={{ width: 20, alignItems: "center" }}>
+          {entry.problems.length > 0 && (
+            <ProblemIcon
+              c={c}
+              name={name}
+              problems={entry.problems}
+              color={r.warning}
+            />
+          )}
+        </View>
       </View>
+      {archiveFailure && (
+        <Text
+          accessibilityRole="alert"
+          accessibilityLabel={`${name} archive refused`}
+          style={{
+            color: r.danger,
+            fontSize: type.metadata.fontSize,
+            lineHeight: type.metadata.lineHeight,
+            paddingBottom: space.xs,
+          }}
+        >
+          {archiveFailure}
+        </Text>
+      )}
     </View>
   );
 }
 
-/** Rust engine (Spec 070 ruling 8): archive or restore one project. */
+/**
+ * Rust engine (Spec 070 ruling 8): archive or restore one project. A refused
+ * write reports its engine error on the row and leaves the button enabled, so
+ * the same press is an intentional retry; the list is read again either way.
+ */
 function ArchiveButton({
   c,
   entry,
   name,
   changed,
+  onFailure,
 }: {
   c: Colors;
   entry: ProjectSettingsRow;
   name: string;
   changed: () => unknown;
+  /** The refusal's text, or null when a new attempt starts. */
+  onFailure: (text: string | null) => void;
 }) {
   const archiveProject = useArchiveProject();
   const [busy, setBusy] = useState(false);
@@ -231,9 +266,15 @@ function ArchiveButton({
       disabled={busy}
       onPress={() => {
         setBusy(true);
+        onFailure(null);
         void archiveProject(entry.project.key, !entry.archived)
-          .then(changed)
-          .finally(() => setBusy(false));
+          .catch((error: unknown) => {
+            onFailure(`Couldn't ${verb.toLowerCase()} ${name}: ${errorText(error)}`);
+          })
+          .finally(() => {
+            changed();
+            setBusy(false);
+          });
       }}
     />
   );
