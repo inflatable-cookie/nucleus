@@ -5,7 +5,8 @@
 use nucleus_core::{Authority, Command, Observed, profiles::BriefPolicy};
 use nucleus_store::{
     ActionOutcome, DispatchSettings, EngineSettings, Hosts, PlannerAction, PlannerActionIntent,
-    Profiles, SettingsSnapshot, SettingsValue, StorageError, StoreError, TaskRow,
+    Profiles, ProjectSettings, Projects, SettingsSnapshot, SettingsValue, StorageError, StoreError,
+    TaskRow,
     planning::{Decision, DecisionAnswerInput, DecisionAnswerOrigin},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -18,7 +19,10 @@ use crate::{
     event, now_ms,
     planning::DecisionAnswerSource,
     project_archive::MAX_REASON_CHARS,
-    web::settings::{host_view_with_status, storage_fields, storage_view},
+    web::{
+        clear_claim, edit_registered_project, move_repository,
+        settings::{host_view_with_status, storage_fields, storage_view},
+    },
 };
 
 const LISTED_ACTIONS: u32 = 100;
@@ -227,6 +231,25 @@ fn validate_delegation_input<'a>(
 }
 
 impl Service {
+    /// Prove authority under the same lock that will publish the change.
+    fn prove_delegation<'a>(
+        &self,
+        mut state: StateGuard<'a>,
+        actor: &'a str,
+        reason: &'a str,
+    ) -> Result<Delegation<'a>, ServiceError> {
+        self.require_controller(&mut state, actor)?;
+        if state.live_planner_project(actor).is_none() {
+            return Err(ServiceError::PlannerActionAuthority);
+        }
+        self.storage.database().verify()?;
+        Ok(Delegation {
+            state,
+            actor,
+            reason,
+        })
+    }
+
     /// Prove that the caller is a verified planner thread of an active project
     /// and that it gave a reason.
     pub(crate) async fn delegation<'a>(
@@ -235,22 +258,11 @@ impl Service {
         reason: &'a str,
     ) -> Result<Delegation<'a>, ServiceError> {
         let (actor, reason) = validate_delegation_input(scope, reason)?;
-        let state = scope
+        scope
             .with_enrollment(|| async {
-                let mut state = self.state.lock().await;
-                self.require_controller(&mut state, actor)?;
-                if state.live_planner_project(actor).is_none() {
-                    return Err(ServiceError::PlannerActionAuthority);
-                }
-                Ok(state)
+                self.prove_delegation(self.state.lock().await, actor, reason)
             })
-            .await?;
-        self.storage.database().verify()?;
-        Ok(Delegation {
-            state,
-            actor,
-            reason,
-        })
+            .await
     }
 
     /// Change Dispatch settings for a planner. A request the settings already
@@ -776,6 +788,189 @@ impl Service {
             .await
             .store
             .planner_actions(LISTED_ACTIONS)?)
+    }
+}
+
+/// One targeted edit at a Projects revision the planner has read.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ProjectsRequest {
+    revision: String,
+    reason: String,
+    change: ProjectEdit,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]
+enum ProjectEdit {
+    Update {
+        project: String,
+        value: ProjectSettings,
+    },
+    Reassign {
+        origin: String,
+        #[serde(rename = "toProject")]
+        to_project: String,
+    },
+    ClearPlanner {
+        project: String,
+    },
+}
+
+impl ProjectEdit {
+    fn intent<'a>(
+        &'a self,
+        current: &'a Projects,
+    ) -> Result<(&'static str, &'a str, Value), ServiceError> {
+        Ok(match self {
+            Self::Update { project, value } if Projects::valid_id(project) => {
+                let prior = current.projects.get(project);
+                let mut fields = Vec::new();
+                if prior.is_none_or(|old| old.name != value.name) {
+                    fields.push("name");
+                }
+                if prior.is_none_or(|old| old.archived != value.archived) {
+                    fields.push("archived");
+                }
+                if prior
+                    .is_none_or(|old| old.require_up_to_date_base != value.require_up_to_date_base)
+                {
+                    fields.push("requireUpToDateBase");
+                }
+                if prior.is_none_or(|old| old.pre_merge_check != value.pre_merge_check) {
+                    fields.push("preMergeCheck");
+                }
+                let origins: Vec<_> = value
+                    .repositories
+                    .iter()
+                    .filter(|repo| current.removed_origin(&repo.origin))
+                    .map(|repo| &repo.origin)
+                    .collect();
+                // Settings can carry local paths and command arguments. Audit only field names and registered origins.
+                (
+                    "project.update",
+                    project,
+                    json!({"fields": fields, "registerOrigins": origins}),
+                )
+            }
+            Self::Reassign { origin, to_project } if Projects::valid_id(to_project) => {
+                let origin = current
+                    .projects
+                    .values()
+                    .flat_map(|project| &project.repositories)
+                    .find(|repo| repo.origin.eq_ignore_ascii_case(origin))
+                    .ok_or_else(|| {
+                        StorageError::InvalidSettings(
+                            "the repository is not assigned to a project".into(),
+                        )
+                    })?;
+                (
+                    "project.reassign",
+                    &origin.origin,
+                    json!({"toProject": to_project}),
+                )
+            }
+            Self::ClearPlanner { project } if Projects::valid_id(project) => {
+                ("project.clear-planner", project, json!({}))
+            }
+            _ => return Err(ServiceError::Input),
+        })
+    }
+
+    fn apply(self, current: &mut Projects) -> Result<(), StorageError> {
+        match self {
+            Self::Update { project, value } => {
+                if !current.projects.contains_key(&project)
+                    && !value.claimed_planner_threads.is_empty()
+                {
+                    return Err(StorageError::InvalidSettings(
+                        "Nucleus records planner claim history".into(),
+                    ));
+                }
+                edit_registered_project(current, project, value)
+            }
+            Self::Reassign { origin, to_project } => move_repository(current, &origin, &to_project),
+            Self::ClearPlanner { project } => clear_claim(current, &project),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct ProjectsChanged {
+    revision: String,
+    changed: bool,
+}
+
+impl Service {
+    pub(crate) async fn edit_projects_for_planner(
+        &self,
+        scope: &ControllerScope,
+        request: ProjectsRequest,
+    ) -> Result<ProjectsChanged, ServiceError> {
+        let ProjectsRequest {
+            revision,
+            reason,
+            change,
+        } = request;
+        let (actor, reason) = validate_delegation_input(scope, &reason)?;
+        let (_writes, mut delegation) = scope
+            .with_enrollment(|| async {
+                let writes = self.project_writes.write().await;
+                let delegation = self.prove_delegation(self.state.lock().await, actor, reason)?;
+                Ok((writes, delegation))
+            })
+            .await?;
+        let current = self.settings.read::<Projects>()?;
+        let (action, target, details) = change.intent(&current.value)?;
+        let target = target.to_owned();
+        let mut proposed = current.value.clone();
+        let edit = change.apply(&mut proposed);
+        if edit.is_ok() && proposed == current.value {
+            return Ok(ProjectsChanged {
+                revision: current.revision,
+                changed: false,
+            });
+        }
+
+        let record = delegation.begin(action, &target, &details)?;
+        let published = if revision == current.revision {
+            self.publish_projects(
+                &mut delegation.state,
+                &revision,
+                actor,
+                reason,
+                |projects| {
+                    edit?;
+                    *projects = proposed;
+                    Ok(())
+                },
+            )
+        } else {
+            Err(StorageError::SettingsConflict.into())
+        };
+        let outcome = match &published {
+            Ok(_) => ActionOutcome::Applied,
+            Err(ServiceError::Settings(error)) if error.may_have_published() => {
+                ActionOutcome::Uncertain
+            }
+            // The registry file and the archive-event transaction publish separately.
+            Err(ServiceError::Store(StoreError::Sqlite(_)))
+                if !self
+                    .settings
+                    .read::<Projects>()
+                    .is_ok_and(|saved| saved.revision == current.revision) =>
+            {
+                ActionOutcome::Uncertain
+            }
+            Err(_) => ActionOutcome::Refused,
+        };
+        let recorded = delegation.finish(record, outcome);
+        let (saved, changed) = published?;
+        recorded?;
+        Ok(ProjectsChanged {
+            revision: saved.revision,
+            changed,
+        })
     }
 }
 

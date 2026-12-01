@@ -554,18 +554,7 @@ pub(super) async fn clear_planner(
     let service = api.service;
     let saved = task::spawn(async move {
         save_projects(&service, &actor, revision, move |projects| {
-            let entry = projects
-                .projects
-                .get_mut(&project)
-                .ok_or(StorageError::SettingsConflict)?;
-            if let Some(claim) = entry.planner_claim.take() {
-                for thread in [Some(claim.thread), claim.replaced].into_iter().flatten() {
-                    if !entry.claimed_planner_threads.contains(&thread) {
-                        entry.claimed_planner_threads.push(thread);
-                    }
-                }
-            }
-            Ok(())
+            clear_claim(projects, &project)
         })
         .await
     })
@@ -705,8 +694,6 @@ fn removal_error(error: StoreError) -> ApiError {
 }
 
 fn edit_project_details(current: &mut Projects, value: Projects) -> Result<(), StorageError> {
-    let changed_route =
-        || StorageError::InvalidSettings("Nucleus discovers project routes from T3".into());
     if !current
         .projects
         .keys()
@@ -714,65 +701,76 @@ fn edit_project_details(current: &mut Projects, value: Projects) -> Result<(), S
     {
         return Err(changed_route());
     }
-    for (id, mut edits) in value.projects {
-        let known = current.projects.get(&id);
-        let existing = known.map_or(0, |project| project.repositories.len());
-        if edits.repositories.len() < existing || (known.is_none() && edits.repositories.is_empty())
-        {
-            return Err(changed_route());
-        }
-        for repo in &edits.repositories[existing..] {
-            if !current.removed_origin(&repo.origin)
-                || repo.host_project.is_some()
-                || repo.host_project_title.is_some()
-                || !repo.planner_threads.is_empty()
-            {
-                return Err(changed_route());
-            }
-            current.restore_origin(&repo.origin)?;
-        }
-        if let Some(project) = current.projects.get_mut(&id) {
-            if edits.planner_claim.is_some() && edits.planner_claim != project.planner_claim {
-                return Err(changed_route());
-            }
-            if !edits.claimed_planner_threads.is_empty()
-                && edits.claimed_planner_threads != project.claimed_planner_threads
-            {
-                return Err(changed_route());
-            }
-            project.name = edits.name;
-            project.archived = edits.archived;
-            project.require_up_to_date_base = edits.require_up_to_date_base;
-            project.pre_merge_check = edits.pre_merge_check;
-            for (repo, edit) in project
-                .repositories
-                .iter_mut()
-                .zip(edits.repositories.drain(..existing))
-            {
-                if (repo.origin.as_str(), &repo.path, repo.base.as_str())
-                    != (edit.origin.as_str(), &edit.path, edit.base.as_str())
-                    || edit
-                        .host_project
-                        .as_ref()
-                        .is_some_and(|id| Some(id) != repo.host_project.as_ref())
-                    || !edit.planner_threads.is_empty()
-                        && edit.planner_threads != repo.planner_threads
-                {
-                    return Err(changed_route());
-                }
-            }
-            project.repositories.extend(edits.repositories);
-        } else {
-            if edits.planner_claim.is_some() {
-                return Err(changed_route());
-            }
-            current.projects.insert(id, edits);
-        }
+    for (id, edits) in value.projects {
+        edit_registered_project(current, id, edits)?;
     }
     Ok(())
 }
 
-fn move_repository(
+fn changed_route() -> StorageError {
+    StorageError::InvalidSettings("Nucleus discovers project routes from T3".into())
+}
+
+pub(crate) fn edit_registered_project(
+    current: &mut Projects,
+    id: String,
+    mut edits: ProjectSettings,
+) -> Result<(), StorageError> {
+    let known = current.projects.get(&id);
+    let existing = known.map_or(0, |project| project.repositories.len());
+    if edits.repositories.len() < existing || (known.is_none() && edits.repositories.is_empty()) {
+        return Err(changed_route());
+    }
+    for repo in &edits.repositories[existing..] {
+        if !current.removed_origin(&repo.origin)
+            || repo.host_project.is_some()
+            || repo.host_project_title.is_some()
+            || !repo.planner_threads.is_empty()
+        {
+            return Err(changed_route());
+        }
+        current.restore_origin(&repo.origin)?;
+    }
+    if let Some(project) = current.projects.get_mut(&id) {
+        if edits.planner_claim.is_some() && edits.planner_claim != project.planner_claim {
+            return Err(changed_route());
+        }
+        if !edits.claimed_planner_threads.is_empty()
+            && edits.claimed_planner_threads != project.claimed_planner_threads
+        {
+            return Err(changed_route());
+        }
+        project.name = edits.name;
+        project.archived = edits.archived;
+        project.require_up_to_date_base = edits.require_up_to_date_base;
+        project.pre_merge_check = edits.pre_merge_check;
+        for (repo, edit) in project
+            .repositories
+            .iter_mut()
+            .zip(edits.repositories.drain(..existing))
+        {
+            if (repo.origin.as_str(), &repo.path, repo.base.as_str())
+                != (edit.origin.as_str(), &edit.path, edit.base.as_str())
+                || edit
+                    .host_project
+                    .as_ref()
+                    .is_some_and(|id| Some(id) != repo.host_project.as_ref())
+                || !edit.planner_threads.is_empty() && edit.planner_threads != repo.planner_threads
+            {
+                return Err(changed_route());
+            }
+        }
+        project.repositories.extend(edits.repositories);
+    } else {
+        if edits.planner_claim.is_some() {
+            return Err(changed_route());
+        }
+        current.projects.insert(id, edits);
+    }
+    Ok(())
+}
+
+pub(crate) fn move_repository(
     projects: &mut Projects,
     origin: &str,
     destination: &str,
@@ -809,6 +807,21 @@ fn move_repository(
     Err(StorageError::InvalidSettings(
         "the repository is not assigned to a project".into(),
     ))
+}
+
+pub(crate) fn clear_claim(projects: &mut Projects, project: &str) -> Result<(), StorageError> {
+    let entry = projects
+        .projects
+        .get_mut(project)
+        .ok_or(StorageError::SettingsConflict)?;
+    if let Some(claim) = entry.planner_claim.take() {
+        for thread in [Some(claim.thread), claim.replaced].into_iter().flatten() {
+            if !entry.claimed_planner_threads.contains(&thread) {
+                entry.claimed_planner_threads.push(thread);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn require_operator(authority: &Authority) -> Result<&str, ApiError> {

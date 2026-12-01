@@ -35,7 +35,23 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   `plan.get`, `item.list` and `decision.list` still read it by name; planning
   changes and new work are refused until it's restored. A thread in the archived project loses
   planner access, so another project's planner or the operator restores it.
-  Removal and other project settings stay with the operator.
+- Only on the operator's instruction, use `nucleus projects.get` to read the
+  project IDs and `settings.revision`, then run one of these commands from a
+  verified planner thread in an active project.
+  - `nucleus project.update PROJECT REVISION --reason TEXT` reads one complete
+    entry from `settings.value.projects` on stdin. Keep the existing repository
+    entries in order. To re-register an explicitly removed origin, append its
+    `origin`, absolute `path` and `base`. T3 verifies it on first contact.
+  - `nucleus project.reassign ORIGIN DESTINATION REVISION --reason TEXT` moves
+    a registered `owner/repo` to an active project by ID.
+  - `nucleus project.clear-planner PROJECT REVISION --reason TEXT` clears the
+    project's message preference by ID and keeps its claim history.
+
+  Use `--help` for arguments. On a conflict, read `projects.get` again and
+  check whether the instruction still applies. On another failure or a lost
+  answer, check `projects.get` and `nucleus planner.actions` before retrying.
+  Use a reason that is safe for other controllers to read. Project removal
+  uses the operator's confirmation flow.
 - Only when the user has asked for it, change Dispatch settings from a planner
   thread in an active project. Read the revision and values with
   `nucleus dispatch.get`, then pipe a JSON object naming only the fields to
