@@ -176,7 +176,8 @@ pub enum StopProgress {
 pub struct ControlDispatch {
     binding: Binding,
     payload: Value,
-    unarchive_fence: Option<ThreadFence>,
+    /// The write goes out only while the thread's shell row is still this one.
+    fence: Option<ThreadFence>,
 }
 
 impl ControlDispatch {
@@ -216,7 +217,7 @@ impl ReplayAuthorization {
     pub fn unarchive(&self) -> Option<ControlDispatch> {
         self.unarchive_fence.as_ref().map(|fence| ControlDispatch {
             binding: self.wire.binding.clone(),
-            unarchive_fence: Some(fence.clone()),
+            fence: Some(fence.clone()),
             payload: json!({
                 "type":"thread.unarchive", "commandId":format!("{}-unarchive", self.instance), "threadId":self.thread,
             }),
@@ -1276,7 +1277,7 @@ impl TaskHost for T3Pass<'_> {
                 Read::One,
                 || {
                     if dispatch
-                        .unarchive_fence
+                        .fence
                         .as_ref()
                         .is_some_and(|fence| !self.host.rpc.same_thread(&thread, fence))
                     {
@@ -1382,7 +1383,7 @@ impl TaskHost for T3Pass<'_> {
         {
             return Ok(StopProgress::Write(ControlDispatch {
                 binding: wire.binding,
-                unarchive_fence: None,
+                fence: None,
                 payload: json!({
                     "type": command, "commandId": format!("{}-{command}", launch.instance),
                     "threadId": launch.thread, "runId": target,
@@ -1473,7 +1474,7 @@ fn archive_command(run: &Run, wire: &Wire) -> StopProgress {
     let launch = run.launch();
     StopProgress::Write(ControlDispatch {
         binding: wire.binding.clone(),
-        unarchive_fence: None,
+        fence: None,
         payload: json!({
             "type":"thread.archive", "commandId":format!("{}-archive", launch.instance), "threadId":launch.thread,
         }),

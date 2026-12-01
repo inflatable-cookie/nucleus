@@ -547,12 +547,12 @@ impl T3 {
         task: &Task,
         stopped: &[RoleStop],
     ) -> Vec<RoleLeftover> {
-        self.role_rows(binding, task, |row, _| {
+        self.role_rows(binding, task, |row, _, fence| {
             let stop = RoleStop::of(row);
             (!stopped.contains(&stop)).then(|| RoleLeftover {
                 dispatch: ControlDispatch {
                     binding: binding.clone(),
-                    unarchive_fence: None,
+                    fence: Some(fence),
                     payload: json!({
                         "type":"thread.stop", "threadId":stop.thread,
                         "commandId":format!("{}-leftover-stop-{}", stop.thread, stop.run),
@@ -564,6 +564,16 @@ impl T3 {
         })
     }
 
+    /// Whether the thread's shell row is still the one this stop was planned from.
+    #[must_use]
+    pub fn stop_is_current(&self, dispatch: &ControlDispatch) -> bool {
+        let thread = dispatch.payload["threadId"].as_str().unwrap_or_default();
+        dispatch
+            .fence
+            .as_ref()
+            .is_some_and(|fence| self.rpc.same_thread(thread, fence))
+    }
+
     /// A role thread that still shows background work after its recorded stop.
     #[must_use]
     pub fn surviving_background(
@@ -572,7 +582,7 @@ impl T3 {
         task: &Task,
         stopped: &[RoleStop],
     ) -> Option<String> {
-        self.role_rows(binding, task, |row, left| {
+        self.role_rows(binding, task, |row, left, _| {
             (left.background && stopped.contains(&RoleStop::of(row)))
                 .then(|| RoleStop::of(row).thread)
         })
@@ -584,7 +594,7 @@ impl T3 {
         &self,
         binding: &Binding,
         task: &Task,
-        mut pick: impl FnMut(&Value, Leftover) -> Option<T>,
+        mut pick: impl FnMut(&Value, Leftover, ThreadFence) -> Option<T>,
     ) -> Vec<T> {
         self.rpc.with_shell(|shell| {
             [Role::Worker, Role::Reviewer]
@@ -594,7 +604,8 @@ impl T3 {
                 .filter(|row| !closed_row(row) && binding.matches_shell_row(row))
                 .filter_map(|row| {
                     let left = ShellCustody(&row).leftover()?;
-                    pick(&row, left)
+                    let id = row["id"].as_str()?;
+                    pick(&row, left, self.rpc.fence_at(id, shell))
                 })
                 .collect()
         })

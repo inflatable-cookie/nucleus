@@ -2763,6 +2763,11 @@ impl Service {
             let Some(_permit) = self.dispatch_gate(task, target).await? else {
                 break;
             };
+            // The gate may have waited. A thread that changed since it was read, for example
+            // by starting a new turn, is read again on the next pass and never stopped here.
+            if !self.host.stop_is_current(&left.dispatch) {
+                continue;
+            }
             let mut intent = event("role_leftover_stop");
             intent.detail =
                 serde_json::json!({"thread":left.stop.thread, "run":left.stop.run}).to_string();
@@ -2775,7 +2780,8 @@ impl Service {
             if claimed.is_none() {
                 continue;
             }
-            // The intent is recorded first, so an unknown outcome is never retried.
+            // The intent is recorded first, so an unknown outcome is never retried. The write
+            // itself rechecks the thread row under the same fence.
             let outcome = host
                 .write_control(left.dispatch)
                 .await
