@@ -5,6 +5,13 @@ Owner: Nucleus maintainers
 Created: 2026-10-13
 Governing refs: [vision](../vision.md), [orchestration contract](../contracts/orchestration.md)
 
+> **Historical command reference.** Spec 050 preserves the owner-control design
+> and its decisions. The command forms and imperative procedures recorded here,
+> including `queue.task` actions and their TypeScript payloads, are historical;
+> they are not the current operator interface. For supported controls, see
+> [Spec 070 commands](070-small-engine.md#commands), `nucleus next REF`,
+> `nucleus <command> --help`, and the [Nucleus skill](../../../skills/nucleus/SKILL.md).
+
 ## Purpose
 
 Let a project's Chatterbox steer its own tasks with a few plain verbs, so a stuck
@@ -69,9 +76,9 @@ the approved explicit-resolution design and rationale.
 
 The historical proposal sent `run.start`, `run.release`, `record.clear`, `phase.set`, `message.send`,
 `turn.take`, `turn.release`, `merge.now` or `closeout.now` as `action` on
-`queue.task`, or run `nucleus <command> -` with JSON on stdin. Each call carries
+`queue.task`, or ran `nucleus <command> -` with JSON on stdin. Each call carried
 `taskId` or `reference`, the task `version`, a `reason` and optional `accept`
-listing the warning IDs. The updated task includes `explicitResolution` with the
+listing the warning IDs. The updated task included `explicitResolution` with the
 result, warnings and what the scheduler does next.
 
 `run.start` takes `role` (`worker`, `reviewer` or `coordinator`), optional
@@ -302,7 +309,7 @@ The retained external-merge acceptance (`move to=closeout` with a
 qualification) keeps its exact recorded task, run and project identity proofs;
 it accepts an observed merge, not a routine transition or a rewritten record.
 
-## Verbs
+## Verbs (historical command model)
 
 All take `taskId`, optional `expectedVersion` (refused only when given and
 stale) and `reason`. The CLI fills `caller` from the calling thread’s Nucleus ticket or host identity and refuses a
@@ -464,7 +471,7 @@ released reviewer run carrying that review's own event), so a `blocked` or
 `ready_to_merge` review at the older head does not fence the continuation. An
 existing stuck task recovers with an ordinary `restart role=worker`.
 
-## Delivery
+## Delivery (historical implementation record)
 
 1. Delete the retired declared-stage execution code and its five actions. (Delivered 2026-10-13: the execution, repair and five stage-control actions are gone; historical stage records stay readable.)
 2. `next` and the shared verb registry, caller identity and `owner_control`
@@ -778,7 +785,7 @@ Approved by Tom on 2026-10-14 ("Go for it"). Phase 1 added the verbs over the ol
 4. **Delete the old machinery.** Incident and episode bookkeeping, reconcile-and-continue (Spec 049), answered carry, mechanical carry, superseded-incident closure, legacy checkpoint continuation, and their tests. (Delivered 2026-10-14: `server/reconcile-continue.ts`, `shared/reconcile-continue.ts`, `server/mechanical-review-carry.ts` and the legacy checkpoint-proof machinery in `core/review/review-continuation.ts` are deleted with their tests; the `Recovery` pass keeps only what the reconciler uses — coordinator-dispatch routing, observed settlement of finished recovery runs, the typed coordinatorAction handler, and escalations — and a pending accepted report without a coordinator owner verb is recorded as not applied. `assess_recovery`, `apply_recovery`, `preserve_mechanical_review`, `close_superseded_reviewer_incident`, the answered-carry tuple, the mechanical carry and its reviewer-input receipt prompts are gone; author escalation no longer waits on stale incident or recovery-episode records. Historical incidents, recovery episodes, carries, proofs and checkpoint records stay readable, and the store keeps their columns. Specs 014, 039 (partly), 044, 047, 048 and 049 moved to `specs/retired/`.)
 5. **Remove the narrow actions.** The superseded `queue.task` actions become aliases of the verbs for one release, then go. Northstar is warned first. The skill and orchestration contract are rewritten around the verbs. (Delivered 2026-10-14: every superseded narrow action is a thin alias that reaches its verb, records one `owner_control` event naming the verb with the deprecated action beside it, and returns a deprecation note; `skills/northstar-queue/SKILL.md` and the orchestration contract's task-control rules are rewritten around `next` and the verbs. No action was removed in this step: every remaining narrow action either maps to a verb or keeps its own action because no verb expresses it, so nothing met the `no verb equivalent and no remaining use` condition. The alias window is one release; full removal follows after Northstar is warned.) Deleted 2026-10-15 on Tom's instruction ("delete the aliases now"), with Northstar warned first and no alias call recorded since step 5. The 20 superseded actions, their dispatch branches, the engine methods only they reached, their input fields, the deprecation notes and the alias table are gone. Two alias handlers no verb reached became `retry_effect` effects (`workspace_archive.<id>` for a rebind-displaced workspace before any intent, `adoption_handover`); the latter was deleted 2026-11-06 with worker adoption. `set_routing` and `exclude_worker` stay as kept controls. Later on 2026-10-15 (Tom: "go with your recommendation") four focused verbs folded into the owner verbs: `resume_worker` and `retry_validation` into `restart`, `revise` into `move to=work` and `rereview` into `move to=review`. `move to=work` without an `instruction` keeps the pending instruction or the review findings; `move to=review` preflights a requested reviewer profile; `restart role=worker` re-arms a pre-PR continuation parked behind a released prerequisite wait; `move to=work` and the worker `restart` shapes refuse an open prerequisite wait and clear a released one; `restart` replays validation for a settled pre-dispatch task in any parked phase with only released recovery history; and the owner-revision `move to=review` settles an inert pending recovery scaffold and any stale incident instead of refusing them. Historical-reviewer reuse (`retainedReviewerRunId`), the stopped-reviewer `revise` shape (`stoppedReviewerRunId`), inert-scaffold reconciliation (`reconcileInertRecovery`) and the held owner-revision reopen went with them. `retry_resolution`, `continue_review` and `resolve_escalation` stay. The named-agent `coordinator` action was deleted 2026-11-06 (Tom, map D30); `route role=coordinator` assigns.
 
-## Recovering a disposition workspace step
+## Recovering a disposition workspace step (historical case record)
 
 A cancel or supersede disposition that stopped at its workspace proof or archive
 is listed by `next` as `disposition_workspace.<workspaceId>`, with the recorded
@@ -865,7 +872,7 @@ original preserve disposition, reports and terminal result stay unchanged, and
 unknown delivery observes the same record rather than granting a new one.
 
 
-## Publication failure and held author return
+## Publication failure and held author return (historical case record)
 
 `next` names an unpublished review's actual verdict, including `changes_required`.
 `retry_effect review_publication.<runId>` reconciles that original authenticated

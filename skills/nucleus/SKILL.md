@@ -126,10 +126,14 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   completion notice when a task you did not dispatch (such as a dependency or a
   task in another project) reaches Done or Cancelled, and `unwatch REF` to stop.
   Watching a finished task returns its outcome at once without subscribing;
-  cross-project or non-planner T3 callers who cannot read project-scoped `next`
-  receive watcher-only status instead: `{reference, title, phase, watchers:
-  {count, watching}}`. It includes no wait detail or owner commands; use
-  `watch` or `unwatch` to manage your own subscription.
+  `next` has two watcher-only paths. A run ticket (`--ticket`,
+  `NUCLEUS_TICKET` or `NUCLEUS_CONTINUATION_TICKET`) reads watcher status
+  directly. With a T3 caller, it tries project-scoped `next` first and falls
+  back to watcher status only when that request returns HTTP 400, 401, 403 or
+  404. A verified cross-project planner can still receive task commands when
+  authorized. Watcher-only status is `{reference, title, phase, watchers:
+  {count, watching}}`; it includes no wait detail or owner commands. Use `watch`
+  or `unwatch` to manage your own subscription.
   `next REF` shows the watcher count and whether you are watching. `move`, `answer`, `cancel`, `amend`,
   `hold` and `release` act on the task. After a repair, use `recheck REF --version N`
   when Next offers it. Use `promote REF --version N` or `demote REF --version N`
