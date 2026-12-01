@@ -13,7 +13,8 @@ use super::{Api, ApiError, ControllerScope, body};
 use crate::{
     ServiceError,
     planner_action::{
-        DispatchChanged, InboxAnswerRequest, PauseChange, SettingsChange, SettingsViewChanged,
+        DispatchChanged, InboxAnswerRequest, PauseChange, ProjectsChanged, ProjectsRequest,
+        SettingsChange, SettingsViewChanged,
     },
 };
 
@@ -23,6 +24,7 @@ pub(super) fn routes() -> Router<Api> {
         .route("/v1/planner/settings/dispatch", post(set_dispatch))
         .route("/v1/planner/settings/hosts", post(set_hosts))
         .route("/v1/planner/settings/storage", post(set_storage))
+        .route("/v1/planner/settings/projects", post(edit_projects))
         .route("/v1/planner/decisions/{id}/answer", post(answer_inbox))
         .route("/v1/planner/settings/profiles", post(set_profiles))
         .route("/v1/planner/settings/profiles/pauses", post(change_pause))
@@ -150,4 +152,18 @@ async fn change_pause(
             .await
             .map_err(|_| ServiceError::Input)??,
     ))
+}
+
+async fn edit_projects(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    input: Result<Json<ProjectsRequest>, JsonRejection>,
+) -> Result<Json<ProjectsChanged>, ApiError> {
+    let request = body(input)?;
+    // Keep publication and its audit together even if the client disconnects.
+    let changed =
+        tokio::spawn(async move { api.service.edit_projects_for_planner(&scope, request).await })
+            .await
+            .map_err(|_| ServiceError::Input)??;
+    Ok(Json(changed))
 }

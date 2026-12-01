@@ -48,6 +48,48 @@ pub(super) enum Action {
         #[arg(long)]
         reason: String,
     },
+    /// Read the project registry and the revision needed to edit it.
+    #[command(name = "projects.get")]
+    ProjectsGet,
+    /// Update one project registration. Use only on the operator's instruction.
+    ///
+    /// Read one project object from stdin, in the shape of an entry from
+    /// projects.get. Keep the existing repositories in order. To re-register
+    /// a removed origin, append its origin, path and base without T3 bindings.
+    #[command(name = "project.update", verbatim_doc_comment)]
+    ProjectUpdate {
+        /// Stable project ID, as shown by projects.get.
+        project: String,
+        /// The revision from projects.get.
+        revision: String,
+        /// Why the operator asked for the update.
+        #[arg(long)]
+        reason: String,
+    },
+    /// Move a registered repository to an active project on the operator's instruction.
+    #[command(name = "project.reassign")]
+    ProjectReassign {
+        /// Registered GitHub origin (owner/repo).
+        origin: String,
+        /// Destination project ID from projects.get.
+        to_project: String,
+        /// The revision from projects.get.
+        revision: String,
+        /// Why the operator asked for the move.
+        #[arg(long)]
+        reason: String,
+    },
+    /// Clear a project's planner claim on the operator's instruction.
+    #[command(name = "project.clear-planner")]
+    ProjectClearPlanner {
+        /// Stable project ID, as shown by projects.get.
+        project: String,
+        /// The revision from projects.get.
+        revision: String,
+        /// Why the operator asked to clear the claim.
+        #[arg(long)]
+        reason: String,
+    },
     /// Read the Dispatch settings and the revision that dispatch.set needs.
     #[command(name = "dispatch.get")]
     DispatchGet,
@@ -485,6 +527,41 @@ impl Action {
                 ));
             }
             A::PlannerActions => return Ok((Method::GET, "/v1/planner/actions".into(), None)),
+            A::ProjectsGet => return Ok((Method::GET, "/v1/settings/projects".into(), None)),
+            A::ProjectUpdate {
+                project,
+                revision,
+                reason,
+            } => {
+                return project_update_request(&project, &revision, &reason, io::stdin().lock());
+            }
+            A::ProjectReassign {
+                origin,
+                to_project,
+                revision,
+                reason,
+            } => {
+                return Ok(project_edit_request(
+                    &revision,
+                    &reason,
+                    &json!({
+                        "action": "reassign", "origin": origin, "toProject": to_project,
+                    }),
+                ));
+            }
+            A::ProjectClearPlanner {
+                project,
+                revision,
+                reason,
+            } => {
+                return Ok(project_edit_request(
+                    &revision,
+                    &reason,
+                    &json!({
+                        "action": "clear-planner", "project": project,
+                    }),
+                ));
+            }
             A::ProjectArchive { project, reason } => (
                 Method::POST,
                 Some(project),
@@ -738,6 +815,35 @@ fn pause_request(
         Method::POST,
         "/v1/planner/settings/profiles/pauses".into(),
         Some(json!({"action": action, "group": group, "untilMs": until_ms, "reason": reason})),
+    )
+}
+
+fn project_update_request(
+    project: &str,
+    revision: &str,
+    reason: &str,
+    source: impl io::Read,
+) -> Result<(Method, String, Option<Value>)> {
+    let value: nucleus_store::ProjectSettings = serde_json::from_str(&stdin_text_from(source)?)
+        .map_err(|_| "project.update reads one JSON project registration from stdin")?;
+    Ok(project_edit_request(
+        revision,
+        reason,
+        &json!({
+            "action": "update", "project": project, "value": value,
+        }),
+    ))
+}
+
+fn project_edit_request(
+    revision: &str,
+    reason: &str,
+    change: &Value,
+) -> (Method, String, Option<Value>) {
+    (
+        Method::POST,
+        "/v1/planner/settings/projects".into(),
+        Some(json!({"revision": revision, "reason": reason, "change": change})),
     )
 }
 
@@ -1109,6 +1215,94 @@ mod tests {
             assert!(Cli::try_parse_from(["nucleus", command, "team / monthly", "60000"]).is_err());
         }
         assert!(Cli::try_parse_from(["nucleus", "profiles.set", "revision-1"]).is_err());
+    }
+
+    #[test]
+    fn project_edit_commands_use_the_delegated_endpoint() {
+        let parse = |args: &[&str]| {
+            let parsed =
+                Cli::try_parse_from(std::iter::once("nucleus").chain(args.iter().copied()))
+                    .expect("project command");
+            let Action::Planning(action) = parsed.action else {
+                panic!("expected a planning command");
+            };
+            action
+        };
+        let (method, path, body) = parse(&["projects.get"]).request().unwrap();
+        assert_eq!(method, reqwest::Method::GET);
+        assert_eq!(path, "/v1/settings/projects");
+        assert!(body.is_none());
+
+        let check = |(method, path, body), change| {
+            assert_eq!(method, reqwest::Method::POST);
+            assert_eq!(path, "/v1/planner/settings/projects");
+            assert_eq!(
+                body,
+                Some(
+                    serde_json::json!({"revision":"revision-1","reason":"Asked in chat","change":change})
+                )
+            );
+        };
+        let mut cases = [
+            (
+                vec![
+                    "project.reassign",
+                    "example/repo",
+                    "project-a",
+                    "revision-1",
+                ],
+                serde_json::json!({"action":"reassign","origin":"example/repo","toProject":"project-a"}),
+            ),
+            (
+                vec!["project.clear-planner", "project-a", "revision-1"],
+                serde_json::json!({"action":"clear-planner","project":"project-a"}),
+            ),
+        ];
+        for (args, change) in &mut cases {
+            assert!(
+                Cli::try_parse_from(std::iter::once("nucleus").chain(args.iter().copied()))
+                    .is_err()
+            );
+            args.extend(["--reason", "Asked in chat"]);
+            check(parse(args).request().unwrap(), change.clone());
+        }
+        assert!(
+            Cli::try_parse_from(["nucleus", "project.update", "project-a", "revision-1"]).is_err()
+        );
+        let Planning::ProjectUpdate {
+            project,
+            revision,
+            reason,
+        } = parse(&[
+            "project.update",
+            "project-a",
+            "revision-1",
+            "--reason",
+            "Asked in chat",
+        ])
+        else {
+            panic!("expected project.update");
+        };
+        let value = serde_json::json!({"name":"Renamed","archived":false,"repositories":[]});
+        check(
+            super::project_update_request(
+                &project,
+                &revision,
+                &reason,
+                value.to_string().as_bytes(),
+            )
+            .unwrap(),
+            serde_json::json!({"action":"update","project":"project-a","value":value}),
+        );
+        assert!(
+            super::project_update_request(
+                &project,
+                &revision,
+                &reason,
+                br#"{"projects":{}}"#.as_slice()
+            )
+            .is_err()
+        );
     }
 
     #[test]

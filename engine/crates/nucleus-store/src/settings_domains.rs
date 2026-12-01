@@ -339,6 +339,12 @@ pub struct RemovedRepository {
 }
 
 impl Projects {
+    /// Whether an ID has the form accepted by the project registry.
+    #[must_use]
+    pub fn valid_id(id: &str) -> bool {
+        key(id)
+    }
+
     #[must_use]
     pub fn removed_origin(&self, origin: &str) -> bool {
         let origin = origin.to_ascii_lowercase();
@@ -381,7 +387,7 @@ impl SettingsValue for Projects {
         let mut planners = std::collections::BTreeSet::new();
         for (id, project) in &self.projects {
             check(
-                key(id)
+                Self::valid_id(id)
                     && text(&project.name)
                     && project
                         .claimed_planner_threads

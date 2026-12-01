@@ -56,6 +56,7 @@ mod task_list;
 pub(crate) use board::Board;
 pub use board::{router_with_board, router_with_board_and_t3_callers};
 pub(crate) use settings::{CachedHost, RuntimeSettings};
+pub(crate) use settings::{clear_claim, edit_registered_project, move_repository};
 use task_list::{ListCard, list};
 
 const DEFAULT_BODY_LIMIT: usize = 64 * 1024;

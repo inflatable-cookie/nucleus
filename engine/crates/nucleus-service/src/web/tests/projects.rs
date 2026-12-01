@@ -12,6 +12,8 @@ mod merge_hold_cases;
 mod planning_cases;
 #[path = "projects/profile_action_cases.rs"]
 mod profile_action_cases;
+#[path = "projects/registration_cases.rs"]
+mod registration_cases;
 #[path = "projects/removal_cases.rs"]
 mod removal_cases;
 #[path = "projects/routing_cases.rs"]
