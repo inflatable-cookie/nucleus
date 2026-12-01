@@ -14,7 +14,9 @@
 Build the board with `effigy engine:board-build -- <output-dir>`. To verify a
 change in imports, inspect the inputs of that shipped entrypoint. Use
 `effigy check` for TypeScript and publication and the committed
-`effigy test:affected --run` for its affected tests.
+`effigy test:affected --run` for its affected tests. The run reads its selection
+from `--head` but executes the checkout, so it refuses unless `--head` names the
+checkout's HEAD and no tracked file differs from it, staged or unstaged.
 
 ## Import and compatibility rules
 

@@ -1,0 +1,1 @@
+`effigy test:affected --run` now refuses to run unless the selected `--head` is the checkout's HEAD and no tracked file differs from it. Before, a run could select tests from one commit's graph and then execute another commit's test files, so its result did not describe the commit it named. Read-only selection for any ref is unchanged.

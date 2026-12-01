@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isGraphNode, isTestFile, resolveLocal, selectAffected } from '../scripts/test-affected.mjs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { committedRunProblem, isGraphNode, isTestFile, resolveLocal, selectAffected } from '../scripts/test-affected.mjs';
 
 /** A fixture tree: each path maps to its text; every path exists at the ref. */
 function tree(files: Record<string, string>) {
@@ -274,4 +279,142 @@ test('the nearest bundled entry names the reason, and a test is selected once', 
   const result = selectAffected({ changed: ['client/child.tsx'], files, sources });
   assert.deepEqual(selected(result), ['test/both.test.ts']);
   assert.deepEqual(result.tests[0]?.reasons, ['bundles client/leaf.tsx → client/child.tsx']);
+});
+
+// The committed-head gate reads real repositories: the selector's own git, in a
+// fresh temporary directory per fixture, with a synthetic identity.
+
+const selector = fileURLToPath(new URL('../scripts/test-affected.mjs', import.meta.url));
+
+/** The environment with the caller's git repository pointers removed, so a fixture never reads this checkout. */
+function fixtureEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_INDEX_FILE;
+  return env;
+}
+
+function git(dir: string, ...args: string[]): string {
+  const result = spawnSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, encoding: 'utf8', env: fixtureEnv() });
+  if (result.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${result.stderr}`);
+  return result.stdout.trim();
+}
+
+function commit(dir: string, message: string, files: Record<string, string>): string {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', message);
+  return git(dir, 'rev-parse', 'HEAD');
+}
+
+/**
+ * Three revisions of one repository. `test/a.test.ts` has the same path at every
+ * revision but different contents: it imports `core/x` at `base` and `old`, and not
+ * at `head`, which the checkout is at. Each revision lists it as an active test.
+ */
+function withHistory(check: (repo: { dir: string; base: string; old: string; head: string }) => void) {
+  const dir = mkdtempSync(join(tmpdir(), 'test-affected-run-'));
+  try {
+    git(dir, 'init', '-q', '-b', 'main');
+    const base = commit(dir, 'base', {
+      'core/x.ts': 'export const x = 1;\n',
+      'test/a.test.ts': "import { x } from '../core/x';\n",
+      'docs/notes.md': '# Notes\n',
+      'scripts/active-tests.json': '["test/a.test.ts"]\n',
+    });
+    const old = commit(dir, 'old', { 'core/x.ts': 'export const x = 2;\n' });
+    const head = commit(dir, 'head', { 'test/a.test.ts': 'export {};\n' });
+    check({ dir, base, old, head });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function runSelector(dir: string, args: string[]) {
+  const result = spawnSync(process.execPath, [selector, ...args], { cwd: dir, encoding: 'utf8', env: fixtureEnv() });
+  return { status: result.status, out: result.stdout, err: result.stderr };
+}
+
+test('committedRunProblem refuses a head that is not the checkout, though the test path is the same at both', () => {
+  withHistory(({ dir, old }) => {
+    assert.match(committedRunProblem(old, { cwd: dir }) ?? '', /check out [0-9a-f]+ first/);
+  });
+});
+
+test('committedRunProblem accepts every ref that names the checkout HEAD', () => {
+  withHistory(({ dir, head }) => {
+    for (const ref of ['HEAD', 'main', 'refs/heads/main', head, head.slice(0, 10)]) {
+      assert.equal(committedRunProblem(ref, { cwd: dir }), null, ref);
+    }
+  });
+});
+
+test('committedRunProblem refuses staged and unstaged tracked edits, and ignores untracked files', () => {
+  withHistory(({ dir }) => {
+    writeFileSync(join(dir, 'core/x.ts'), 'export const x = 3;\n');
+    assert.match(committedRunProblem('HEAD', { cwd: dir }) ?? '', /tracked files differ/);
+    git(dir, 'add', 'core/x.ts');
+    assert.match(committedRunProblem('HEAD', { cwd: dir }) ?? '', /tracked files differ/);
+    git(dir, 'reset', '-q', '--hard');
+    writeFileSync(join(dir, 'scratch.txt'), 'untracked\n');
+    assert.equal(committedRunProblem('HEAD', { cwd: dir }), null);
+  });
+});
+
+test('committedRunProblem refuses a ref that names no commit', () => {
+  withHistory(({ dir }) => {
+    assert.match(committedRunProblem('no-such-ref', { cwd: dir }) ?? '', /does not name a commit/);
+  });
+});
+
+test('the read-only selection reads an arbitrary ref and still warns about uncommitted changes', () => {
+  withHistory(({ dir, base, old }) => {
+    writeFileSync(join(dir, 'docs/notes.md'), '# Notes, edited\n');
+    const result = runSelector(dir, [base, `--head=${old}`]);
+    assert.equal(result.status, 0, result.err);
+    assert.match(result.out, /test\/a\.test\.ts  ← test\/a\.test\.ts → core\/x\.ts/);
+    assert.match(result.out, /uncommitted changes are not selected/);
+  });
+});
+
+test('the selection reads the graph at --head, so the same test path selects differently per revision', () => {
+  withHistory(({ dir, base, old }) => {
+    const atOld = runSelector(dir, [base, '--paths=core/x.ts', `--head=${old}`]);
+    assert.equal(atOld.status, 0, atOld.err);
+    assert.match(atOld.out, /test\/a\.test\.ts  ← test\/a\.test\.ts → core\/x\.ts/);
+    const atCheckout = runSelector(dir, [base, '--paths=core/x.ts']);
+    assert.equal(atCheckout.status, 0, atCheckout.err);
+    assert.match(atCheckout.out, /0 test file\(s\) affected/);
+  });
+});
+
+test('--run refuses a head that is not the checkout before it selects or runs anything', () => {
+  withHistory(({ dir, base, old }) => {
+    const result = runSelector(dir, [base, '--run', `--head=${old}`]);
+    assert.equal(result.status, 2);
+    assert.match(result.err, /refusing --run: /);
+    assert.equal(result.out, '');
+  });
+});
+
+test('--run refuses tracked edits even when --paths replaces the diff', () => {
+  withHistory(({ dir, base }) => {
+    writeFileSync(join(dir, 'docs/notes.md'), '# Notes, edited\n');
+    const result = runSelector(dir, [base, '--run', '--paths=docs/notes.md']);
+    assert.equal(result.status, 2);
+    assert.match(result.err, /tracked files differ/);
+  });
+});
+
+test('--run on a clean checkout at the head reports an empty selection and runs nothing', () => {
+  withHistory(({ dir, base }) => {
+    const result = runSelector(dir, [base, '--run', '--paths=docs/notes.md']);
+    assert.equal(result.status, 0, result.err);
+    assert.match(result.out, /0 test file\(s\) affected/);
+    assert.doesNotMatch(result.out, /tracked files differ|refusing/);
+  });
 });
