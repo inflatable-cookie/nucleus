@@ -45,6 +45,7 @@ async function mountBoard(
     ...base, identity: { ...base.identity, id: outcome.taskId, reference: `roadmap#${100 + index}`, repository: "fixture/roadmap" },
     title: outcome.title, number: 100 + index, reference: `roadmap#${100 + index}`, lanes: outcome.lanes,
     phase: outcome.outcome, attention: "finished", stateLabel: outcome.outcome,
+    pullRequest: outcome.prNumber === null ? null : { url: `https://github.com/fixture/roadmap/pull/${outcome.prNumber}`, head: "a".repeat(40) },
     lifecycle: { ...base.lifecycle, finishedAtMs: Date.parse(outcome.finishedAt) },
   })))));
   const ui = mount(

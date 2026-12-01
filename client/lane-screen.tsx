@@ -7,10 +7,8 @@ import type {
   LaneView,
   Project,
   ProjectPlan,
-  TaskSummary,
 } from "../shared/contracts";
 import { formatLocalDateTime } from "../shared/date-time";
-import { phaseStateLabel } from "../shared/task-state";
 import { decisionAge } from "../shared/pipeline-board";
 import { lanePlaces } from "../shared/lane-finder";
 import {
@@ -39,8 +37,6 @@ import {
 import {
   BoardCard,
   BoardCardVariantContext,
-  phaseTone,
-  rowPhaseWords,
   type CardKind,
 } from "./board/cards";
 import { Pill } from "./planning-roadmap";
@@ -56,9 +52,6 @@ export type LaneDocumentRead = {
 export type LaneListRead<T> = {
   items?: T[];
   error?: string;
-  total?: number;
-  offset?: number;
-  nextOffset?: number | null;
 };
 /**
  * Unsaved document text. It lives above the screen so it survives leaving the Planning tab. `base` is the
@@ -247,12 +240,8 @@ export function LaneScreen({
   readVersion,
   tasks,
   leads,
-  onOpenTask,
   onOpenLead,
   onRetryLeads,
-  onLoadMoreTasks,
-  onLoadPreviousTasks,
-  onRetryTasks,
   onSelectProject,
   onSetStatus,
   c,
@@ -273,14 +262,10 @@ export function LaneScreen({
   onSaveDocument: (input: { version: number; text: string }) => Promise<void>;
   onRetryDocument: () => void;
   readVersion: (version: number) => Promise<LaneDocumentVersion | null>;
-  tasks: LaneListRead<TaskSummary> & { rows?: React.ReactNode };
+  tasks: { total?: number; error?: boolean; rows?: React.ReactNode };
   leads: LaneListRead<BoardLead>;
-  onOpenTask: (id: string) => void;
   onOpenLead: (lead: BoardLead) => void;
   onRetryLeads?: () => void;
-  onLoadMoreTasks?: (offset: number) => void;
-  onLoadPreviousTasks?: () => void;
-  onRetryTasks?: () => void;
   onSelectProject?: (key: string) => void;
   onSetStatus?: (status: "active" | "done" | "abandoned", note?: string) => void;
   c: Colors;
@@ -402,7 +387,6 @@ export function LaneScreen({
 
   const liveTotal = liveTaskCount(lane);
   const attention = laneAttention(lane);
-  const workTotal = tasks.total ?? liveTotal;
   const leadItems = leads.items?.filter((lead) => !isPapercut(lead));
   const cutItems = leads.items?.filter(isPapercut);
   const leadRead = { items: leadItems, error: leads.error };
@@ -435,115 +419,25 @@ export function LaneScreen({
     borderRadius: radius.panel,
     backgroundColor: fill,
   } as const;
-  const pager = (
-    <>
-      {(tasks.offset ?? 0) > 0 && onLoadPreviousTasks && (
-        <View style={row}>
-          <Button
-            small
-            c={c}
-            text="Previous tasks"
-            label="Load previous page of lane tasks"
-            onPress={onLoadPreviousTasks}
-          />
-          {tasks.nextOffset != null && onLoadMoreTasks && (
-            <Button
-              small
-              c={c}
-              text="Next tasks"
-              label="Load next page of lane tasks"
-              onPress={() => onLoadMoreTasks(tasks.nextOffset!)}
-            />
-          )}
-        </View>
-      )}
-      {(tasks.offset ?? 0) === 0 &&
-        tasks.nextOffset != null &&
-        onLoadMoreTasks && (
-          <View style={row}>
-            <Button
-              small
-              c={c}
-              text="Next tasks"
-              label="Load next page of lane tasks"
-              onPress={() => onLoadMoreTasks(tasks.nextOffset!)}
-            />
-          </View>
-        )}
-    </>
-  );
-
   const inFlight = (
     <View accessibilityLabel="In flight" style={{ gap: space.xs }}>
       {sectionTitle(
         "In flight",
-        <Text style={meta}>
-          {workTotal} {workTotal === 1 ? "task" : "tasks"}
-        </Text>,
-      )}
-      {tasks.error && (
-        <View accessibilityRole="alert" style={{ gap: space.xxs }}>
-          <Text style={{ ...text, color: r.warning }}>
-            {tasks.items
-              ? `Showing the last work page. It may be out of date: ${tasks.error}`
-              : `Couldn’t load work: ${tasks.error}`}
+        tasks.total === undefined ? undefined : (
+          <Text style={meta}>
+            {tasks.total} {tasks.total === 1 ? "task" : "tasks"}
           </Text>
-          {onRetryTasks && (
-            <View style={row}>
-              <Button
-                small
-                c={c}
-                text="Retry"
-                label="Retry loading lane tasks"
-                onPress={onRetryTasks}
-              />
-            </View>
-          )}
-        </View>
+        ),
       )}
-      {tasks.rows === undefined && tasks.items === undefined && !tasks.error && (
-        <Text style={meta}>Loading work…</Text>
-      )}
-      {tasks.items && workTotal > tasks.items.length && (
-        <Text style={meta}>
-          Showing {tasks.items.length ? (tasks.offset ?? 0) + 1 : 0}–
-          {(tasks.offset ?? 0) + tasks.items.length} of {workTotal} live tasks.
-        </Text>
-      )}
+      {tasks.rows === undefined && <Text style={meta}>Loading work…</Text>}
       <BoardCardVariantContext.Provider value="row">
-        <View style={{ marginHorizontal: -space.xs }}>
-          {tasks.rows ?? tasks.items?.map((task) => {
-            const signal = task.held
-              ? `Held${task.hold?.reason ? ` · ${task.hold.reason}` : ""}`
-              : (task.waitState?.nextAction ??
-                (task.waitState ? `Waiting · ${task.waitState.owner}` : null));
-            return (
-              <BoardCard
-                key={task.id}
-                label={`Open task ${task.title}, ${phaseStateLabel(task)}${signal ? `, ${signal}` : ""}`}
-                onPress={() => onOpenTask(task.id)}
-                selected={false}
-                kind="task"
-                meta={task.reference ?? null}
-                title={task.title}
-                status={{
-                  tone: phaseTone(task),
-                  state: rowPhaseWords(task),
-                  // The inbox row's detail: the wait or hold, else the latest report, else the stored reason.
-                  detail: signal ?? (task.headline || task.reason || null),
-                }}
-                c={c}
-              />
-            );
-          })}
-        </View>
+        <View style={{ marginHorizontal: -space.xs }}>{tasks.rows}</View>
       </BoardCardVariantContext.Provider>
-      {(tasks.total === 0 || tasks.items?.length === 0) && workTotal === 0 && (
+      {tasks.total === 0 && !tasks.error && (
         <View style={{ ...box, alignItems: "center" }}>
           <Text style={meta}>No tasks running in this lane</Text>
         </View>
       )}
-      {pager}
     </View>
   );
 

@@ -1,5 +1,4 @@
 import {
-  laneTaskPage,
   laneViewSchema,
   leadBoard,
   planGet,
@@ -241,15 +240,6 @@ export function planningFixture() {
           laneViews: plan.project === projectNames.roadmap ? lanes : [],
         }));
       if (method === "lead.board") return leadReplies;
-      if (method === "lane.task-page") {
-        const { lane, offset, limit } = laneTaskPage.input.parse(input);
-        const matching = tasks.filter(({ lanes }) => lanes.includes(lane));
-        return laneTaskPage.output.parse({
-          tasks: matching.slice(offset, offset + limit),
-          total: matching.length,
-          nextOffset: offset + limit < matching.length ? offset + limit : null,
-        });
-      }
       if (method === "lane.document.get") return null;
       if (method === "plan.get") {
         const { version } = planGet.input.parse(input);
