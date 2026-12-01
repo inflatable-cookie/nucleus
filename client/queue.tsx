@@ -28,7 +28,11 @@ import {
   matchesRepository,
   scopeContains,
 } from "../shared/project-scope";
-import { isOpenTask, type SettingsTarget } from "../shared/queue-navigation";
+import {
+  initialBoardView,
+  isOpenTask,
+  type SettingsTarget,
+} from "../shared/queue-navigation";
 import {
   inboxLayout,
   inboxListWidth,
@@ -45,11 +49,7 @@ import {
   useInboxBoard,
   usePipelineState,
 } from "./board/inbox-list";
-import {
-  InboxMenu,
-  initialBoardView,
-  type BoardView,
-} from "./board/inbox-menu";
+import { InboxMenu, type BoardView } from "./board/inbox-menu";
 import {
   ProjectsOverview,
   projectOverviewColumns,
@@ -157,10 +157,7 @@ export function MainSurface({
   const readPlan = useRpc(api.planGet);
   const queryClient = useQueryClient();
   const [view, setView] = useState<BoardView>(() =>
-    initialBoardView({
-      projectsAvailable: Boolean(rustBoard),
-      standalone: Boolean(workspaceBoard),
-    }),
+    initialBoardView(Boolean(rustBoard), Boolean(workspaceBoard)),
   );
   const [menuOpen, setMenuOpen] = useState(false);
   // The reads still key on the two data shapes: Planning's, and the card lists'.

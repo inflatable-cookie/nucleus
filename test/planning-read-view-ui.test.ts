@@ -244,6 +244,7 @@ test("1616 mounted: board pane dividers appear at wide widths and disappear when
   const { ui, waitFor } = board;
   try {
     await waitFor("Nucleus navigation");
+    ui.press(/^Needs you/);
     const panel = ui.ofType("View").find(
       (node) =>
         typeof node.props.onLayout === "function" &&
