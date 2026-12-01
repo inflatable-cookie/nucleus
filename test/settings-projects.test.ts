@@ -144,3 +144,86 @@ test('loading, empty, failure with Retry, and a stale list that keeps its rows',
 
 
 });
+
+test('a refused archive or restore names its engine error on the project row, and the same button retries it', async () => {
+  const { createRustAdapter } = await import('../client/web/rust-adapter');
+  const { createRustApi } = await import('../client/web/rust-api');
+  const { rustProjectArchive } = await import('../client/rust-contracts');
+  // The engine's wire shapes: a settings read is `{settings:{value,revision,configured}, resolvedPlanners}`,
+  // and a refused write is `{error: "<message>"}` with its status (settings.rs, web.rs `ApiError`).
+  const refusals: Array<{ status: number; error: string }> = [];
+  const writes: boolean[] = [];
+  let revision = 1;
+  let archived = false;
+  const view = () => ({
+    settings: { value: { projects: { nucleus: { name: 'Nucleus', archived, repositories: [{ origin: 'acme/nucleus', path: '/workspace/user/Dev/nucleus', base: 'main' }] } } }, revision: String(revision), configured: true },
+    resolvedPlanners: {},
+  });
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).replace('/api/engine', '');
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (path === '/settings/projects' && init?.method === 'PUT') {
+      const refusal = refusals.shift();
+      if (refusal) return json({ error: refusal.error }, refusal.status);
+      const value = (JSON.parse(String(init.body)) as { value: { projects: { nucleus: { archived: boolean } } } }).value;
+      writes.push(value.projects.nucleus.archived);
+      archived = value.projects.nucleus.archived;
+      revision++;
+      return json(view());
+    }
+    if (path === '/settings/projects') return json(view());
+    return json({ error: `no route ${path}` }, 404);
+  }) as typeof fetch;
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  // While set, the project list read waits here, so a test can observe the control before the refresh lands.
+  let holdRefresh: Promise<void> | null = null;
+  const invoke = async (method: string, input: unknown) => {
+    if (method === 'queue.ui-snapshot') return board;
+    if (method === 'project.settings') {
+      await holdRefresh;
+      return settingsOf([row('nucleus', 'Nucleus', [repo('acme/nucleus')], { archived })]);
+    }
+    if (method === 'backup.list') return { snapshots: [], localError: null };
+    if (method === 'rust.project.archive') return adapter.rpc(rustProjectArchive, input as never);
+    return {};
+  };
+  const ui = await screen(1024, invoke);
+  await settle(() => ui.text().includes('Usage level'), 'limits');
+  openProjects(ui, 1024);
+  await settle(() => Boolean(ui.query('Archive Nucleus')), 'archive button');
+
+  // The row's alert is text the screen reader reads: the operation and the engine's own message, with no label overriding them.
+  const alerts = () => ui.ofType('Text').filter(node => node.props.accessibilityRole === 'alert').map(textOf);
+
+  refusals.push({ status: 409, error: 'the settings changed. Read them again before saving.' });
+  ui.press('Archive Nucleus');
+  await settle(() => ui.text().includes("Couldn't archive Nucleus: the settings changed. Read them again before saving."), 'refused archive');
+  assert.deepEqual(alerts(), ["Couldn't archive Nucleus: the settings changed. Read them again before saving."], 'the refusal is the row alert');
+  assert.equal(ui.get('Archive Nucleus').props.disabled, false, 'the control is enabled again after a refusal');
+  assert.deepEqual(writes, [], 'nothing was written');
+
+  ui.press('Archive Nucleus');
+  await settle(() => Boolean(ui.query('Restore Nucleus')) && !ui.text().includes("Couldn't archive"), 'archive retry');
+  assert.deepEqual(writes, [true], 'the retry archived the project');
+  assert.deepEqual(alerts(), [], 'a new attempt clears the old refusal');
+
+  refusals.push({ status: 400, error: 'Nucleus discovers project routes from T3' });
+  ui.press('Restore Nucleus');
+  await settle(() => alerts().length === 1, 'refused restore');
+  assert.deepEqual(alerts(), ["Couldn't restore Nucleus: Nucleus discovers project routes from T3"], 'a refused restore names restore, not archive');
+  assert.equal(ui.get('Restore Nucleus').props.disabled, false, 'restore is enabled again after a refusal');
+  assert.equal(archived, true, 'the refused restore left the project archived');
+
+  // A successful restore keeps the control busy until the list has been read again.
+  let releaseRefresh!: () => void;
+  holdRefresh = new Promise<void>(resolve => { releaseRefresh = resolve; });
+  ui.press('Restore Nucleus');
+  await settle(() => writes.length === 2, 'restore write');
+  assert.deepEqual(alerts(), [], 'a new attempt clears the restore refusal');
+  await settle(() => ui.get('Restore Nucleus').props.disabled === true, 'control busy while the list is read');
+  releaseRefresh();
+  holdRefresh = null;
+  await settle(() => Boolean(ui.query('Archive Nucleus')) && ui.get('Archive Nucleus').props.disabled === false, 'refresh settles');
+  assert.deepEqual(writes, [true, false], 'the restore wrote once and the list shows Archive');
+  done(ui);
+});
