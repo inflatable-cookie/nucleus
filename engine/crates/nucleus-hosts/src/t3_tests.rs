@@ -1,4 +1,4 @@
-use std::{fs::Permissions, os::unix::fs::PermissionsExt, path::Path};
+use std::{fs::Permissions, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
 
 use crate::{
     Binding, Dispatch, HostError, PruneOutcome, RoleProfile, RunRequest, SendOutcome, SnoozeUpdate,
@@ -766,6 +766,31 @@ fn missing_thread(thread: &str) -> Response {
         "_tag":"OrchestrationV2GetThreadProjectionError","threadId":thread,
         "cause":{"name":"ProjectionStoreThreadNotFoundError","message": format!("No orchestration projection exists for thread {thread}.")},
     }}]))
+}
+
+#[tokio::test]
+async fn another_passes_send_renews_a_census_and_a_pass_own_send_bars_it() {
+    let checkout = checkout_fixture();
+    let client = T3::new("http://127.0.0.1:9", "unused-fixture-key").expect("client");
+    let (task, _, _) = reserve_with_parent(binding(checkout.path()), Entry::Brief, None);
+    let waiting = client.pass(checkout.path());
+    let sender = client.pass(checkout.path());
+    let census = |pass: &T3Pass<'_>| Arc::clone(&pass.for_task(&task, None).evidence);
+    assert!(Arc::ptr_eq(&census(&waiting), &waiting.evidence));
+
+    sender.mark_sent();
+    assert!(!Arc::ptr_eq(&census(&waiting), &waiting.evidence));
+    assert!(
+        waiting
+            .for_task(&task, None)
+            .process_inventory()
+            .await
+            .is_ok()
+    );
+    assert!(matches!(
+        sender.for_task(&task, None).process_inventory().await,
+        Err(HostError::Uncertain)
+    ));
 }
 
 #[tokio::test]

@@ -36,7 +36,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -388,6 +388,8 @@ pub struct T3 {
     fixture_quiet_processes: bool,
     rpc: Arc<Rpc>,
     runtime_descriptor: Option<PathBuf>,
+    /// Run sends which may have started processes, across every pass.
+    sends: Arc<AtomicU64>,
 }
 
 /// Exact T3 reads share a single bounded process inventory within each pass.
@@ -404,6 +406,8 @@ struct PassEvidence {
     profiles: OnceCell<Result<Arc<ProfileCatalog>, HostError>>,
     processes: OnceCell<Result<Inventory, HostError>>,
     sent: AtomicBool,
+    /// The send count when this evidence was begun.
+    sends: u64,
 }
 
 #[cfg(test)]
@@ -507,6 +511,7 @@ impl T3 {
             fixture_quiet_processes: false,
             rpc: Arc::new(Rpc::new(endpoint, bearer)?),
             runtime_descriptor: None,
+            sends: Arc::default(),
         })
     }
 
@@ -544,7 +549,10 @@ impl T3 {
         }
         T3Pass {
             host: self,
-            evidence: Arc::new(PassEvidence::default()),
+            evidence: Arc::new(PassEvidence {
+                sends: self.sends.load(Ordering::Acquire),
+                ..PassEvidence::default()
+            }),
             scratch: Some(scratch),
             run_scratch: None,
             role_threads: [None, None],
@@ -880,12 +888,32 @@ impl T3Pass<'_> {
     pub fn for_task(&self, task: &Task, run_scratch: Option<PathBuf>) -> Self {
         Self {
             host: self.host,
-            evidence: Arc::clone(&self.evidence),
+            evidence: self.current_evidence(),
             scratch: self.scratch,
             run_scratch,
             role_threads: [Role::Worker, Role::Reviewer]
                 .map(|role| task.threads().get(role).map(str::to_owned)),
         }
+    }
+
+    /// The pass's shared evidence for its next task. Passes run beside each
+    /// other, and another may have sent this task's run since this one began,
+    /// so a census begun before any such send is taken again. A pass's own
+    /// send still bars its later census.
+    fn current_evidence(&self) -> Arc<PassEvidence> {
+        let sends = self.host.sends.load(Ordering::Acquire);
+        // Only a fixture pass has no scratch, and its census is given.
+        if sends == self.evidence.sends
+            || self.scratch.is_none()
+            || self.evidence.sent.load(Ordering::Acquire)
+        {
+            return Arc::clone(&self.evidence);
+        }
+        Arc::new(PassEvidence {
+            profiles: self.evidence.profiles.clone(),
+            sends,
+            ..PassEvidence::default()
+        })
     }
 
     async fn quiet(
@@ -925,6 +953,11 @@ impl T3Pass<'_> {
             .await
             .map_err(process::coverage_error)?;
         Ok(inventory.writer(checkout, scratch, &runtime)?.is_none())
+    }
+
+    fn mark_sent(&self) {
+        self.evidence.sent.store(true, Ordering::Release);
+        self.host.sends.fetch_add(1, Ordering::AcqRel);
     }
 
     async fn process_inventory(&self) -> Result<&Inventory, HostError> {
@@ -1306,16 +1339,16 @@ impl TaskHost for T3Pass<'_> {
         match reply {
             Err(CallError::NotSent(error)) => Ok(SendOutcome::NotSent(error)),
             Err(CallError::Unknown(error)) => {
-                self.evidence.sent.store(true, Ordering::Release);
+                self.mark_sent();
                 Err(error)
             }
             Ok(Reply::Failure(_)) if refused => Ok(SendOutcome::Rejected),
             Ok(Reply::Value(_)) => {
-                self.evidence.sent.store(true, Ordering::Release);
+                self.mark_sent();
                 Ok(SendOutcome::Sent)
             }
             Ok(Reply::Failure(_)) => {
-                self.evidence.sent.store(true, Ordering::Release);
+                self.mark_sent();
                 Err(HostError::Uncertain)
             }
         }

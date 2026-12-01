@@ -2,6 +2,12 @@
 //! (Spec 070 ruling 61). This is housekeeping beside closeout: one attempt per
 //! merge, and the next merge catches up after a failure or a restart.
 
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex as StdMutex, PoisonError},
+};
+
 use longhorn_redact::{RedactionRules, Redactor};
 use nucleus_core::{Head, Identity};
 use nucleus_store::StorageError;
@@ -14,8 +20,8 @@ pub(crate) struct Merges {
     landed: mpsc::UnboundedSender<(Identity, Head)>,
     /// One consumer, so updates never overlap and run in the order they landed.
     due: Mutex<mpsc::UnboundedReceiver<(Identity, Head)>>,
-    /// Held for each fetch into a registered repository.
-    pub(crate) fetching: Mutex<()>,
+    /// One turn per registered repository, held for each fetch into it.
+    fetching: StdMutex<BTreeMap<PathBuf, Arc<Mutex<()>>>>,
 }
 
 impl Default for Merges {
@@ -24,12 +30,17 @@ impl Default for Merges {
         Self {
             landed,
             due: Mutex::new(due),
-            fetching: Mutex::default(),
+            fetching: StdMutex::default(),
         }
     }
 }
 
 impl Merges {
+    pub(crate) fn fetch_turn(&self, repository: &Path) -> Arc<Mutex<()>> {
+        let mut turns = self.fetching.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(turns.entry(repository.into()).or_default())
+    }
+
     pub(crate) fn landed(&self, task: Identity, commit: Head) {
         // The receiver lives as long as this sender.
         let _ = self.landed.send((task, commit));
@@ -90,8 +101,11 @@ impl Service {
         let worktrees = self.worktrees();
         let checkout = worktrees.registered(&route.checkout, &task.repository, &task.id)?;
         let base = task.base.clone();
+        let turn = self.merges.fetch_turn(checkout.repository());
         let published = self
-            .fetch_registered(&checkout, move |checkout| checkout.fetch_base(&base))
+            .fetch_registered(&checkout, turn.lock_owned().await, move |checkout| {
+                checkout.fetch_base(&base)
+            })
             .await?;
         let base = task.base.clone();
         let update = checkout.job(

@@ -599,8 +599,8 @@ async fn serve_http(
 }
 
 async fn schedule(service: Arc<Service>) {
-    loop {
-        match service.pass().await {
+    service
+        .run_scheduler(|pass| match pass {
             Ok(outcomes) => {
                 for outcome in outcomes {
                     if let Err(error) = outcome.result
@@ -610,12 +610,9 @@ async fn schedule(service: Arc<Service>) {
                     }
                 }
             }
-            Err(error) => {
-                serve_log::line(format_args!("{error}"));
-                time::sleep(Duration::from_secs(3)).await;
-            }
-        }
-    }
+            Err(error) => serve_log::line(format_args!("{error}")),
+        })
+        .await;
 }
 
 async fn report(path: &Path) -> Result<()> {
