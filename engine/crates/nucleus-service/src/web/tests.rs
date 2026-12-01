@@ -197,6 +197,43 @@ async fn reject_foreign_addresses(api: &Router, worker_path: &str, key: &[u8; 32
     );
 }
 
+/// Holds one armed forge response until the test has finished its own writes.
+#[derive(Default)]
+struct ForgeGate {
+    armed: AtomicBool,
+    arrived: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
+impl ForgeGate {
+    async fn pass(&self) {
+        if self.armed.swap(false, Ordering::SeqCst) {
+            self.arrived.notify_one();
+            self.release.notified().await;
+        }
+    }
+
+    /// Run `during` while `command` waits on its forge read, then answer it.
+    /// `during` must finish well before the command's ten-second read deadline.
+    async fn race(
+        &self,
+        command: impl Future<Output = Response>,
+        during: impl Future<Output = ()>,
+    ) -> Response {
+        self.armed.store(true, Ordering::SeqCst);
+        tokio::pin!(command);
+        tokio::select! {
+            () = self.arrived.notified() => {}
+            response = &mut command => panic!("no forge read: {}", response.status()),
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(5), during)
+            .await
+            .expect("same-task work proceeds during the forge read");
+        self.release.notify_one();
+        command.await
+    }
+}
+
 fn changed_open_head(head: &nucleus_core::Head) -> Observed<Forge> {
     Observed::Known(Forge::Open {
         pr: PullRequest {

@@ -1,8 +1,8 @@
 //! Admission, lane authority and closeout for report-only tasks.
 
 use nucleus_core::{
-    Action, Authority, CommandError, Head, Identity, Phase, ReportAcceptance, ReportArtifact, Role,
-    Task, WaitReason, Workspace,
+    Action, Authority, CommandError, Head, Identity, Phase, ReportArtifact, Role, Task, WaitReason,
+    Workspace,
 };
 use nucleus_forge::{Branches, ForgeError};
 use nucleus_hosts::{HostError, NoticeOutcome, NoticeState, T3};
@@ -15,13 +15,7 @@ use nucleus_work::{Checkout, WorkError};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::{
-    ControllerScope, Service, ServiceError, State,
-    acp::{self, WriteAccess},
-    diagnostics::StateGuard,
-    event, now_ms,
-    volume::Limit,
-};
+use crate::{ControllerScope, Service, ServiceError, State, event, now_ms, volume::Limit};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -367,53 +361,31 @@ impl Service {
         Ok(lane)
     }
 
-    pub(super) async fn fence_report_completion<'a>(
-        &'a self,
-        state: StateGuard<'a>,
-        prior: &TaskRow,
-        acceptance: &ReportAcceptance,
-        authority: &Authority,
-        session: Option<&WriteAccess>,
-        scope: &ControllerScope,
-    ) -> Result<StateGuard<'a>, ServiceError> {
-        if prior.version != acceptance.version {
-            return Err(StoreError::StaleTask.into());
-        }
-        state.verify_report_artifact(&prior.task, &acceptance.artifact, false)?;
-        drop(state);
-        Box::pin(self.verify_report_completion(&prior.task)).await?;
-        let state = self.state.lock().await;
-        let id = &prior.task.identity().id;
-        if self.lookup(&state, id)? != *prior {
-            return Err(StoreError::StaleTask.into());
-        }
-        scope.task(&state, prior.task.identity())?;
-        state.command_authority(authority)?;
-        if let Some(session) = session
-            && acp::writer_controller(&state, id, &session.credential) != Some(session.controller)
-        {
-            return Err(ServiceError::AcpUnauthorized);
-        }
-        state.verify_report_artifact(&prior.task, &acceptance.artifact, false)?;
-        if state.store.dependency_blocked(id)? {
-            return Err(ServiceError::DependencyEdit(
-                "this task has unfinished prerequisites",
-            ));
-        }
-        Ok(state)
-    }
-
-    async fn verify_report_completion(&self, task: &Task) -> Result<(), ServiceError> {
+    /// The task branch report completion asks GitHub about, on a verified route.
+    pub(super) async fn report_completion_branches(
+        &self,
+        task: &Task,
+    ) -> Result<Branches, ServiceError> {
         let identity = task.identity();
         let route = self.project_for(identity).await?;
         let worktrees = self.worktrees();
         let checkout = worktrees.registered(&route.checkout, &identity.repository, &identity.id)?;
-        let binding = self.checkout_binding(identity, &route, &checkout)?;
         let branches = report_branches(identity, &checkout)?;
         self.verify_route(identity, &route).await?;
-        if self.forge.has_open_branch_pr(&branches).await? {
-            return Err(ServiceError::ReportOpenPullRequest);
-        }
+        Ok(branches)
+    }
+
+    /// Recheck the retained worker in the held shell as report completion commits.
+    pub(super) fn require_idle_report_worker(
+        &self,
+        state: &State,
+        task: &Task,
+    ) -> Result<(), ServiceError> {
+        let identity = task.identity();
+        let route = self.resolve_project(state, identity)?;
+        let worktrees = self.worktrees();
+        let checkout = worktrees.registered(&route.checkout, &identity.repository, &identity.id)?;
+        let binding = self.checkout_binding(identity, &route, &checkout)?;
         let thread = task
             .threads()
             .get(Role::Worker)

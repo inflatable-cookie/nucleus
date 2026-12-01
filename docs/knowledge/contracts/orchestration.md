@@ -49,6 +49,12 @@ external evidence at the effect boundary. See [attention](../../../engine/crates
 [task rows](../../../engine/crates/nucleus-service/src/task_rows.rs) and
 [command decisions](../../../engine/crates/nucleus-core/src/command.rs).
 
+A lifecycle command that needs a PR head, or report completion's open-PR check,
+reads GitHub with the task fence free ([Spec 070](../specs/070-small-engine.md#pass-and-persistence)).
+It then retakes the fence and rechecks the row, caller, dependencies and
+eligibility, plus the report artifact and idle worker for completion. A changed
+row, merge record or observed head refuses the command as stale.
+
 ## Identity and authentication
 
 ### Submission and instruction source

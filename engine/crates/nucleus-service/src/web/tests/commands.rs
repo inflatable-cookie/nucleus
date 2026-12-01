@@ -1324,6 +1324,98 @@ async fn an_unanswered_forge_read_refuses_the_command_at_its_deadline() {
 }
 
 #[tokio::test]
+async fn a_blocked_head_read_frees_the_task_and_cannot_commit_stale_evidence() {
+    for winner in ["task write", "merge write", "pass observation"] {
+        let (_home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
+        let head = service.fixture().start.clone();
+        let gate = Arc::new(ForgeGate::default());
+        let (pull, checks) = (forge_pull(&head), crate::tests::forge_checks(&head));
+        let forge_gate = Arc::clone(&gate);
+        let (forge, server) = serve_forge(
+            Router::new()
+                .route(
+                    &format!("/repos/{REPOSITORY}/pulls/1"),
+                    get(move || async move {
+                        forge_gate.pass().await;
+                        Json(pull)
+                    }),
+                )
+                .route(
+                    "/graphql",
+                    axum::routing::post(move || async move { Json(checks) }),
+                ),
+        )
+        .await;
+        service.forge = forge;
+        seed_review_work_question(&service, &head).await;
+        let prior = service.task("reviewer").await.unwrap();
+        let service = Arc::new(service);
+        let api = router(
+            Arc::clone(&service),
+            [Controller {
+                credential: BOARD_KEY,
+                authority: Authority::Operator {
+                    actor: "fixture".into(),
+                },
+            }],
+        );
+        let path = "/v1/tasks/reviewer/commands";
+        let amend = json!({"amend":"Revised assignment"});
+        let refused = gate
+            .race(post_as(&api, path, &BOARD_KEY, &amend), async {
+                match winner {
+                    "task write" => {
+                        let hold = json!({"hold":"Wait for the fixture"});
+                        assert_eq!(
+                            post_json(&api, path, &BOARD_KEY, &hold).await,
+                            StatusCode::OK
+                        );
+                    }
+                    "merge write" => {
+                        let binding = nucleus_store::MergeBinding {
+                            pull_url: PR.into(),
+                            head: head.clone(),
+                            base: head.clone(),
+                        };
+                        let mut state = service.state.lock().await;
+                        state
+                            .store
+                            .claim_merge_attempt("reviewer", binding, crate::now_ms())
+                            .unwrap();
+                    }
+                    _ => service
+                        .observe_commands(&prior, &changed_open_head(&head))
+                        .await
+                        .unwrap(),
+                }
+            })
+            .await;
+        assert_eq!(refused.status(), StatusCode::CONFLICT, "{winner}");
+        let current = service.task("reviewer").await.unwrap();
+        assert_eq!(current.task.brief(), prior.task.brief(), "{winner}");
+        if winner == "task write" {
+            assert!(current.task.hold().is_some());
+        } else {
+            assert_eq!(current, prior, "{winner}");
+        }
+        if winner == "pass observation" {
+            service
+                .observe_commands(&prior, &Observed::Unknown)
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            post_json(&api, path, &BOARD_KEY, &amend).await,
+            StatusCode::OK,
+            "{winner}"
+        );
+        let revised = service.task("reviewer").await.unwrap();
+        assert!(revised.task.brief().text.contains("Revised assignment"));
+        server.abort();
+    }
+}
+
+#[tokio::test]
 async fn a_planner_declares_author_models_at_admission_and_later() {
     use axum::{Json, routing::get};
     let (_home, mut service, _planner_host) =
