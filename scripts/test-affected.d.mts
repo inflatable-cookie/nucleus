@@ -22,3 +22,4 @@ export function readRepository(base: string, head: string, paths?: string[] | nu
   sources: Map<string, string>;
   testFiles: string[];
 };
+export function committedRunProblem(head: string, options?: { cwd?: string }): string | null;
