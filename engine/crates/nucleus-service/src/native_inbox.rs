@@ -37,7 +37,7 @@ use self::commands::InboxReply;
 const INBOX_DIRECTORY: &str = "acp-inbox";
 const ENGINE: &str = "Nucleus";
 const ACCEPT: &str = "accept";
-const DECLINE: &str = "decline";
+pub(super) const DECLINE: &str = "decline";
 
 pub(super) struct NativeInbox {
     credential: [u8; 32],
@@ -391,18 +391,7 @@ impl Service {
         let Some(answer) = decision.answer else {
             return Ok(waiting);
         };
-        // Only an acceptance records this reason.
-        let reason = answer
-            .relayed
-            .or_else(|| answer.input.note.filter(|note| !note.trim().is_empty()))
-            .unwrap_or_else(|| "Accept merge in Nucleus Inbox".into());
-        self.apply_operator_answer(
-            row,
-            answer.author,
-            reason,
-            answer.input.option_id == DECLINE,
-        )
-        .await
+        self.apply_operator_answer(row, answer).await
     }
 
     fn ensure_task_decision(

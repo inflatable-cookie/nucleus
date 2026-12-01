@@ -294,6 +294,8 @@ pub(crate) struct OpenQuestion {
     pub(crate) delivery: Option<QuestionDelivery>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) operator_decline: Option<OperatorDecline>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) operator_decline_planner: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1125,6 +1127,7 @@ impl Task {
             question: Question::Allowance { used_ms, limit_ms },
             delivery: None,
             operator_decline: None,
+            operator_decline_planner: None,
         });
         true
     }
@@ -1180,6 +1183,7 @@ impl Task {
             question: Question::Repair(repair),
             delivery: None,
             operator_decline: None,
+            operator_decline_planner: None,
         });
         true
     }
@@ -1189,8 +1193,17 @@ impl Task {
         self.question.as_ref()?.operator_decline
     }
 
+    #[must_use]
+    pub fn operator_decline_planner(&self) -> Option<&str> {
+        self.question.as_ref()?.operator_decline_planner.as_deref()
+    }
+
     /// Record a decline on the currently open operator question.
-    pub fn decline_operator_question(&mut self, head: &Head) -> bool {
+    pub fn decline_operator_question(
+        &mut self,
+        head: &Head,
+        instructed_planner: Option<String>,
+    ) -> bool {
         if self.operator_question() != Some(head) || self.operator_decline().is_some() {
             return false;
         }
@@ -1198,6 +1211,7 @@ impl Task {
             return false;
         };
         open.operator_decline = Some(OperatorDecline::NoticePending);
+        open.operator_decline_planner = instructed_planner;
         open.delivery = None;
         true
     }

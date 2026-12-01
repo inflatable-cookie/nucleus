@@ -1362,7 +1362,7 @@ mod tests {
                         note: None,
                     },
                     stamp("operator", 1),
-                    None,
+                    nucleus_store::planning::DecisionAnswerOrigin::Direct,
                     None,
                 )
                 .unwrap();

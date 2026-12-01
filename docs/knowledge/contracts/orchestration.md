@@ -327,6 +327,12 @@ receipt commit and the open readback). **Send merge again** allows a new round.
 **Leave unmerged** parks the task and tells its planner once. A merge made on
 GitHub closes the question.
 
+On the operator's instruction, a verified planner may record either answer
+through the [planner decision route](service-boundary.md#planner-actions).
+The scheduler applies it only to the bound question, with the same PR still
+open at the bound head and the corresponding unresolved merge attempt still
+on record. Retry authorizes a new round through the usual merge gates.
+
 ### Manual merges of Nucleus PRs
 
 Before merging a Nucleus PR by hand, fetch `origin/main` and merge its tip with
@@ -339,7 +345,8 @@ exact head. If the base moved, rebuild the merge result and repeat the checks.
 ### Owner acceptance
 
 The responsible planner can explicitly accept an observed external merge for
-an ordinary brief. A review-entry acceptance belongs to the operator. Record
+an ordinary brief. A review-entry acceptance belongs to the operator, who may
+instruct a verified planner to answer its Inbox decision. Record
 the exact observed head and reason. The affected PR remains the task's PR.
 See [Spec 070 hard gates](../specs/070-small-engine.md#hard-gates).
 
@@ -348,7 +355,9 @@ See [Spec 070 hard gates](../specs/070-small-engine.md#hard-gates).
 An operator acceptance is tied to the exact observed head and recorded actor.
 Native Inbox forms currently record an unattested response because T3 cannot
 attest the responder. Workers and reviewers leave operator forms to the
-operator. An operator's decline parks the task and notifies its planner once. Keep decisions
+operator. A planner who is instructed to answer uses the audited command. The
+scheduler still requires the observed external merge at the bound head. A
+decline parks the task and notifies its planner once. Keep decisions
 that grant lifecycle authority in the recorded action. See the
 [native Inbox owner](../../../engine/crates/nucleus-service/src/native_inbox.rs)
 and [Spec 070 rulings 26 and 27](../specs/070-small-engine.md#rulings).

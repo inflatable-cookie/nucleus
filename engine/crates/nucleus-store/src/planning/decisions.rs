@@ -3,8 +3,9 @@ use std::collections::BTreeSet;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::{
-    Decision, DecisionAnswer, DecisionAnswerInput, DecisionInput, DecisionKind, DecisionOption,
-    DecisionRecord, DecisionTarget, WriteAt, decode, insert, list, read, required, save, valid_key,
+    Decision, DecisionAnswer, DecisionAnswerInput, DecisionAnswerOrigin, DecisionInput,
+    DecisionKind, DecisionOption, DecisionRecord, DecisionTarget, WriteAt, decode, insert, list,
+    read, required, save, valid_key,
 };
 use crate::{Store, StoreError, TellSubmission, load};
 
@@ -16,6 +17,43 @@ pub const USAGE_APPROVE: &str = "approve";
 const PROCESS_DECISION: &str = "closeout-process-";
 
 impl Decision {
+    /// Check the answer's shape and whether this source can answer the decision.
+    ///
+    /// # Errors
+    /// Returns an error for a closed decision, invalid text or unknown option.
+    pub fn validate_answer(
+        &self,
+        input: &DecisionAnswerInput,
+        origin: &DecisionAnswerOrigin,
+    ) -> Result<(), StoreError> {
+        if self.withdrawn
+            || (self.answer.is_some()
+                && (self.task.is_some() || !matches!(origin, DecisionAnswerOrigin::Direct)))
+            || (matches!(origin, DecisionAnswerOrigin::Instructed) && self.obsolete().is_some())
+        {
+            return Err(StoreError::PlanningConflict);
+        }
+        let valid_option = |id: &str| self.input.options.iter().any(|option| option.id == id);
+        let free_text = input.answer.as_deref().map(str::trim);
+        let valid = match free_text {
+            Some(text) => {
+                !text.is_empty()
+                    && text.encode_utf16().count() <= 48_000
+                    && input.option_id.is_empty()
+                    && self.task.is_none()
+                    && input.based_on_option_id.as_deref().is_none_or(valid_option)
+            }
+            None => valid_option(&input.option_id) && input.based_on_option_id.is_none(),
+        };
+        if !valid
+            || matches!(origin, DecisionAnswerOrigin::Relayed(quote)
+                if quote.trim().is_empty() || quote.encode_utf16().count() > 48_000)
+        {
+            return Err(StoreError::PlanningInput);
+        }
+        Ok(())
+    }
+
     /// Why this engine closes an open decision that an older engine raised.
     #[must_use]
     pub fn obsolete(&self) -> Option<&'static str> {
@@ -210,35 +248,12 @@ impl Store {
         id: &str,
         input: DecisionAnswerInput,
         stamp: WriteAt<'_>,
-        relayed: Option<String>,
+        origin: DecisionAnswerOrigin,
         notice: Option<(&TellSubmission<'_>, &str)>,
     ) -> Result<(Decision, bool), StoreError> {
         let tx = self.planning_write()?;
         let mut decision: Decision = required(&tx, DecisionRecord, project, id)?;
-        if decision.withdrawn
-            || (decision.answer.is_some() && (decision.task.is_some() || relayed.is_some()))
-        {
-            return Err(StoreError::PlanningConflict);
-        }
-        let valid_option = |id: &str| decision.input.options.iter().any(|option| option.id == id);
-        let free_text = input.answer.as_deref().map(str::trim);
-        let valid = match free_text {
-            Some(text) => {
-                !text.is_empty()
-                    && text.encode_utf16().count() <= 48_000
-                    && input.option_id.is_empty()
-                    && decision.task.is_none()
-                    && input.based_on_option_id.as_deref().is_none_or(valid_option)
-            }
-            None => valid_option(&input.option_id) && input.based_on_option_id.is_none(),
-        };
-        if !valid
-            || relayed.as_ref().is_some_and(|quote| {
-                quote.trim().is_empty() || quote.encode_utf16().count() > 48_000
-            })
-        {
-            return Err(StoreError::PlanningInput);
-        }
+        decision.validate_answer(&input, &origin)?;
         if let Some(target) = &decision.task {
             require_task_question(&tx, target)?;
         }
@@ -253,7 +268,11 @@ impl Store {
             input,
             author: stamp.actor.into(),
             answered_at_ms: stamp.at_ms,
-            relayed,
+            on_operator_instruction: matches!(origin, DecisionAnswerOrigin::Instructed),
+            relayed: match origin {
+                DecisionAnswerOrigin::Relayed(quote) => Some(quote),
+                _ => None,
+            },
         });
         save(&tx, DecisionRecord, project, id, "answer", &decision, stamp)?;
         let queued = if !same_answer && let Some((tell, tell_id)) = notice {

@@ -1,7 +1,7 @@
 use nucleus_store::planning::{
-    Decision, DecisionAnswerInput, DecisionInput, DecisionKind, DecisionOption, DecisionTarget,
-    Horizon, Item, ItemContent, ItemDisposition, ItemKind, ItemSource, ItemState, LaneDocument,
-    Plan, PlanLane, PromotionCheck, RecordKind, WriteAt,
+    Decision, DecisionAnswerInput, DecisionAnswerOrigin, DecisionInput, DecisionKind,
+    DecisionOption, DecisionTarget, Horizon, Item, ItemContent, ItemDisposition, ItemKind,
+    ItemSource, ItemState, LaneDocument, Plan, PlanLane, PromotionCheck, RecordKind, WriteAt,
 };
 
 use super::*;
@@ -40,7 +40,14 @@ fn answer_decision(
     input: DecisionAnswerInput,
     stamp: WriteAt<'_>,
 ) -> Result<Decision, StoreError> {
-    let (decision, _) = store.answer_decision_with_notice(project, id, input, stamp, None, None)?;
+    let (decision, _) = store.answer_decision_with_notice(
+        project,
+        id,
+        input,
+        stamp,
+        DecisionAnswerOrigin::Direct,
+        None,
+    )?;
     Ok(decision)
 }
 

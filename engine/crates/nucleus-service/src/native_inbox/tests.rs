@@ -6,7 +6,10 @@ use std::sync::{
 use axum::http::Method;
 use nucleus_forge::GitHub;
 use nucleus_hosts::InboxStatus;
-use nucleus_store::{DispatchSettings, ProjectSettings, Projects, planning::USAGE_APPROVE};
+use nucleus_store::{
+    DispatchSettings, ProjectSettings, Projects,
+    planning::{DecisionAnswerOrigin, USAGE_APPROVE},
+};
 use serde_json::{Value, json};
 
 use super::*;
@@ -14,6 +17,8 @@ use crate::{
     tests::{fixture, native_fixture},
     web::tests::{browser_request, json_body, pair_board_link},
 };
+
+mod delegated;
 
 const LEGACY: &str = "thread:legacy-fixture";
 const PROJECT: &str = "project:nucleus-rust-inbox";
@@ -60,7 +65,14 @@ async fn legacy_process_decisions_are_closed_as_superseded_without_a_census() {
         note: None,
     };
     let (recorded, _) = store
-        .answer_decision_with_notice(project, answered, answer, engine_stamp(), None, None)
+        .answer_decision_with_notice(
+            project,
+            answered,
+            answer,
+            engine_stamp(),
+            DecisionAnswerOrigin::Direct,
+            None,
+        )
         .unwrap();
     assert!(recorded.answer.is_some());
     for _ in 0..2 {

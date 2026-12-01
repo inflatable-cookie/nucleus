@@ -1,0 +1,1 @@
+Verified planners can record Inbox decisions on the operator's instruction, including Low usage permission, external merge acceptance, and whether to retry an unresolved merge. Nucleus records the planner and reason in the action audit.

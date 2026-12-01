@@ -95,27 +95,8 @@ impl Service {
             };
             let question = row.task.question().ok_or(ServiceError::Input)?;
             let command = format!("task-{}-question-{}", row.task.identity().id, row.version);
-            let text = if row.task.operator_decline().is_some()
-                && matches!(
-                    question,
-                    Question::Repair(nucleus_core::Repair::MergeReceiptContradicted)
-                ) {
-                format!(
-                    "The operator chose not to resend the merge whose receipt conflicted with readback for {}. Move or cancel the task.",
-                    row.reference()
-                )
-            } else if row.task.operator_decline().is_some()
-                && crate::inbox::asks_to_merge(&row.task)
-            {
-                format!(
-                    "The operator chose not to resend the unanswered merge for {}. Move or cancel the task.",
-                    row.reference()
-                )
-            } else if row.task.operator_decline().is_some() {
-                format!(
-                    "The operator declined to accept the external merge for {}. Move or cancel the task.",
-                    row.reference()
-                )
+            let text = if row.task.operator_decline().is_some() {
+                decline_notice(row, question)
             } else {
                 notice_text(
                     row.reference().as_ref(),
@@ -254,6 +235,26 @@ impl Service {
         }
         Ok(None)
     }
+}
+
+fn decline_notice(row: &TaskRow, question: &Question) -> String {
+    let decliner = row.task.operator_decline_planner().map_or_else(
+        || "The operator".into(),
+        |thread| format!("Planner {thread}, acting on the operator's instruction,"),
+    );
+    let decision = match question {
+        Question::Repair(nucleus_core::Repair::MergeReceiptContradicted) => {
+            "chose not to resend the merge whose receipt conflicted with readback"
+        }
+        Question::Repair(nucleus_core::Repair::MergeUnanswered) => {
+            "chose not to resend the unanswered merge"
+        }
+        _ => "declined to accept the external merge",
+    };
+    format!(
+        "{decliner} {decision} for {}. Move or cancel the task.",
+        row.reference()
+    )
 }
 
 fn notice_text(reference: &str, question: &Question, limit: Option<&str>) -> String {

@@ -214,6 +214,15 @@ pub struct DecisionAnswer {
     /// The operator's verbatim chat message when the asking planner records it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relayed: Option<String>,
+    /// The verified planner named by `author` answered on the operator's instruction.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_operator_instruction: bool,
+}
+
+pub enum DecisionAnswerOrigin {
+    Direct,
+    Relayed(String),
+    Instructed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

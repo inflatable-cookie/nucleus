@@ -13,6 +13,14 @@ use crate::{
     tests::{REGISTERED_PROJECT, fixture, native_fixture},
 };
 
+fn operator_answer(option_id: &str) -> DecisionAnswer {
+    serde_json::from_value(json!({
+        "optionId": option_id, "author": "operator", "answeredAtMs": 1,
+        "note": "Checked the merge."
+    }))
+    .unwrap()
+}
+
 async fn seed(service: &Service, id: &str) -> (TaskRow, Observed<Forge>) {
     let head = service.fixture().start.clone();
     let pr = PullRequest {
@@ -63,7 +71,7 @@ async fn acceptance_waits_for_evidence_of_the_exact_external_merge() {
             service.observe_commands(&row, &forge).await.unwrap();
         }
         service
-            .apply_operator_answer(&row, "operator".into(), "Checked the merge.".into(), false)
+            .apply_operator_answer(&row, operator_answer("accept"))
             .await
             .unwrap();
         let current = service.task("accepted").await.unwrap();
@@ -152,7 +160,7 @@ async fn decline_delivers_one_planner_notice_and_parks_without_a_due_time() {
     }
     service.observe_commands(&row, &forge).await.unwrap();
     service
-        .apply_operator_answer(&row, "operator".into(), String::new(), true)
+        .apply_operator_answer(&row, operator_answer("decline"))
         .await
         .unwrap();
     let declined = service.task("declined").await.unwrap();
