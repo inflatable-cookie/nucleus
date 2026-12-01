@@ -436,6 +436,79 @@ async fn assert_next_slot(service: &Service, expected: &str) {
 }
 
 #[tokio::test]
+async fn an_unreadable_possibly_sent_run_keeps_all_its_slots() {
+    let (_home, service) = project_slots(2).await;
+    store_slot_task(
+        &service,
+        (REPOSITORY, "sent", "heavy"),
+        QueuePriority::Normal,
+    )
+    .await;
+    occupy_worker_slot(&service, "sent").await;
+    let database =
+        rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
+            .expect("fixture database");
+    assert_eq!(
+        database
+            .execute(
+                "UPDATE tasks SET brief = json_set(brief, '$.text', 42) WHERE id = 'sent'",
+                [],
+            )
+            .unwrap(),
+        1
+    );
+    store_slot_task(
+        &service,
+        (SECOND_REPO, "heavy", "heavy"),
+        QueuePriority::Normal,
+    )
+    .await;
+    store_slot_task(
+        &service,
+        (SECOND_REPO, "normal", "normal"),
+        QueuePriority::Normal,
+    )
+    .await;
+    store_slot_task(
+        &service,
+        (SIBLING_REPO, "sibling", "normal"),
+        QueuePriority::Normal,
+    )
+    .await;
+
+    let mut state = service.state.lock().await;
+    assert!(matches!(
+        state.store.row("sent"),
+        Err(nucleus_store::StoreError::UnreadableTask(_))
+    ));
+    let dispatch = state.settings.dispatch.as_mut().unwrap();
+    dispatch.heavy_slots = 1;
+    dispatch.project_default_slots = 1;
+    for (id, expected) in [
+        ("heavy", WAITING_HEAVY),
+        ("sibling", "Waiting for a project slot (1/1)"),
+    ] {
+        let row = state.store.row(id).unwrap().unwrap();
+        assert!(matches!(
+            service.launch_wait_in(&state, &row.task, false).unwrap(),
+            Some((WaitReason::Capacity, Some(crate::WaitDetail::SlotCap(label)))) if label == expected
+        ));
+    }
+    assert_eq!(
+        service.capacity_candidate(&state, |_| Some(())),
+        Some(((), "normal")),
+        "normal work in another project can use the spare slot"
+    );
+    state.settings.dispatch.as_mut().unwrap().total_slots = 1;
+    let normal = state.store.row("normal").unwrap().unwrap();
+    assert!(matches!(
+        service.launch_wait_in(&state, &normal.task, false).unwrap(),
+        Some((WaitReason::Capacity, Some(crate::WaitDetail::SlotCap(label)))) if label == "Waiting for a total slot (1/1)"
+    ));
+    assert!(service.capacity_candidate(&state, |_| Some(())).is_none());
+}
+
+#[tokio::test]
 async fn a_project_with_no_runs_takes_the_freed_slot_ahead_of_a_project_with_three() {
     let (_home, service) = project_slots(4).await;
     for id in ["running-a", "running-b", "running-c", "blocker"] {

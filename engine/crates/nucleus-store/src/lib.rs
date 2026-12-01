@@ -195,11 +195,14 @@ pub struct TaskList {
     pub unreadable: Vec<UnreadableTask>,
 }
 
-fn declared_weight(brief: Option<&str>) -> TaskWeight {
-    brief
-        .and_then(|brief| BriefPolicy::parse(brief).ok())
-        .map(|policy| policy.weight())
-        .unwrap_or_default()
+fn declared_weight(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<TaskWeight>> {
+    // The SQL projection yields NULL for an absent or non-string brief text.
+    let text = row.get_ref(column)?.as_str().ok();
+    Ok(text.map(|brief| {
+        BriefPolicy::parse(brief)
+            .map(|policy| policy.weight())
+            .unwrap_or_default()
+    }))
 }
 
 fn read_seed(row: &Row<'_>) -> rusqlite::Result<TaskSeed> {
@@ -207,12 +210,13 @@ fn read_seed(row: &Row<'_>) -> rusqlite::Result<TaskSeed> {
         "promoted" => QueuePriority::Promoted,
         _ => QueuePriority::Normal,
     };
+    let weight = declared_weight(row, 4)?;
     Ok(TaskSeed {
         id: row.get(0)?,
-        admission_order: row.get(1)?,
+        admission_order: row.get::<_, Option<i64>>(1)?.filter(|_| weight.is_some()),
         closeout: row.get(2)?,
         queue_priority: priority,
-        weight: declared_weight(row.get::<_, Option<String>>(4)?.as_deref()),
+        weight: weight.unwrap_or_default(),
     })
 }
 
@@ -221,14 +225,14 @@ fn read_seed(row: &Row<'_>) -> rusqlite::Result<TaskSeed> {
 pub struct TaskSeed {
     /// The durable task ID.
     pub id: String,
-    /// The capacity queue ordinal for tasks awaiting a slot. The paged scan
-    /// reports it only before the first role.
+    /// The capacity queue ordinal for tasks awaiting a slot with readable brief
+    /// text. The paged scan reports it only before the first role.
     pub admission_order: Option<i64>,
     /// Whether the task is closing or settling terminal work.
     pub closeout: bool,
     /// Queue dispatch order for capacity waiters.
     pub queue_priority: QueuePriority,
-    /// The slot weight of a task awaiting its first role.
+    /// The slot weight used when the seed has an admission ordinal.
     pub weight: TaskWeight,
 }
 
@@ -561,6 +565,7 @@ impl Store {
                AND json_extract(t.threads, '$.worker') IS NULL AND json_extract(t.threads, '$.reviewer') IS NULL
                THEN due.admitted END, t.phase IN ('closing', 'done', 'cancelled'), t.queue_priority,
                CASE WHEN t.phase IN ('queued', 'working') AND t.run IS NULL
+                 AND json_type(t.brief, '$.text') = 'text'
                THEN json_extract(t.brief, '$.text') END
              FROM due JOIN tasks t ON t.id = due.id ORDER BY due.admitted",
         )?;
@@ -569,13 +574,15 @@ impl Store {
     }
 
     /// Every task whose next send needs a launch slot, whatever its role. A
-    /// restart ranks all of them before it assigns a slot to any one.
+    /// restart ranks those with readable brief text before assigning a slot.
     ///
     /// # Errors
     /// Returns an error if the database cannot read the tasks.
     pub fn slot_candidates(&self) -> Result<Vec<TaskSeed>, StoreError> {
         let mut query = self.connection.prepare_cached(
-            "SELECT id, rowid, 0, queue_priority, json_extract(brief, '$.text') FROM tasks
+            "SELECT id, rowid, 0, queue_priority,
+                 CASE WHEN json_type(brief, '$.text') = 'text' THEN json_extract(brief, '$.text') END
+             FROM tasks
              WHERE phase IN ('queued', 'working', 'reviewing') AND hold IS NULL AND question IS NULL
                AND (run IS NULL OR json_extract(run, '$.last_send_at_ms') IS NULL)
              ORDER BY rowid",
@@ -607,19 +614,19 @@ impl Store {
     }
 
     /// Count other tasks whose possibly sent run holds a launch slot, including
-    /// how many are heavy.
+    /// how many are heavy. An occupied slot with unknown weight counts as heavy.
     /// # Errors
     /// Returns an error if row custody cannot be read.
     pub fn occupied_slots(&self, except: &str) -> Result<Slots, StoreError> {
         let mut query = self.connection.prepare_cached(
-            "SELECT json_extract(brief, '$.text') FROM tasks
+            "SELECT CASE WHEN json_type(brief, '$.text') = 'text' THEN json_extract(brief, '$.text') END FROM tasks
              WHERE id <> ?1 AND phase NOT IN ('done', 'cancelled')
              AND json_extract(run, '$.last_send_at_ms') IS NOT NULL",
         )?;
         let mut rows = query.query([except])?;
         let mut occupied = Slots::default();
         while let Some(row) = rows.next()? {
-            occupied.add(declared_weight(row.get::<_, Option<String>>(0)?.as_deref()));
+            occupied.add(declared_weight(row, 0)?.unwrap_or(TaskWeight::Heavy));
         }
         Ok(occupied)
     }
