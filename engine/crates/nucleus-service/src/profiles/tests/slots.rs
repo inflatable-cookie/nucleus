@@ -717,7 +717,7 @@ async fn a_restarted_backlog_ranks_repeated_picks_with_four_reads_each() {
     {
         assert_next_slot(&service, expected).await;
         let state = service.state.lock().await;
-        // Occupancy, origins, the winning task row and its prerequisite gate.
+        // At Normal usage: occupancy, origins, the winning row and its prerequisite gate.
         assert_eq!(state.schedule.ranking_reads.get(), 4 * (index + 1));
         drop(state);
         occupy_worker_slot(&service, expected).await;
@@ -810,7 +810,7 @@ async fn an_unreadable_waiter_is_skipped_but_a_failed_gate_fails_the_pass() {
         );
         assert!(
             state.schedule.due("closed").is_none(),
-            "closeout ran despite the failed rank"
+            "closeout should still run after a failed rank"
         );
         assert!(state.schedule.due("healthy").unwrap() <= tokio::time::Instant::now());
         assert!(state.last_pass_calls.is_empty());

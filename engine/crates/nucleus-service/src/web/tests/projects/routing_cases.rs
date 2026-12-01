@@ -123,6 +123,101 @@ async fn archived_origin_notices_prefer_the_project_claim_with_warm_or_cold_enro
 }
 
 #[tokio::test]
+async fn a_failed_slot_rank_still_sends_an_independent_report_notice() {
+    let registry = TaskNotice::Report.fixture().await;
+    let service = &registry.service;
+    let notice = service.task("notice").await.unwrap();
+    let project = &notice.task.report_task().unwrap().project;
+    let id = "slot-waiter";
+    let mut identity = notice.task.identity().clone();
+    identity.id = id.into();
+    identity.reference = id.into();
+    identity.origin_thread = None;
+    let waiter = Task::new(
+        identity,
+        "---\nqueue: {complexity: high}\n---\nSynthetic brief".into(),
+        None,
+    );
+    {
+        let mut state = service.state.lock().await;
+        state
+            .settings
+            .dispatch
+            .get_or_insert_with(Default::default)
+            .usage = nucleus_core::profiles::UsageLevel::Low;
+        let crate::State {
+            store,
+            schedule,
+            capacity_waiters,
+            ..
+        } = &mut *state;
+        store
+            .create_with_facts(
+                &waiter,
+                &event("fixture"),
+                nucleus_store::TaskAdmissionFacts {
+                    usage_permission: Some(nucleus_store::planning::UsagePermission {
+                        project,
+                        complexity: "high",
+                        at_ms: crate::now_ms(),
+                    }),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let now = schedule.next();
+        schedule.seed(store, now, capacity_waiters).unwrap();
+        assert_eq!(capacity_waiters.len(), 1);
+        assert!(capacity_waiters.iter().any(|key| key.3 == id));
+        // The waiter leads the due queue, so the notice needs the independent-work path.
+        schedule.wake(id, now, crate::Priority::Wake);
+        schedule.park("notice");
+        schedule.wake("notice", now, crate::Priority::Decision);
+    }
+    let database =
+        rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
+            .unwrap();
+    assert_eq!(
+        database
+            .execute(
+                "UPDATE planning_decisions SET snapshot = json_set(snapshot, '$.question', 42)
+             WHERE id = 'usage-permission-slot-waiter'",
+                [],
+            )
+            .unwrap(),
+        1
+    );
+
+    assert!(matches!(
+        service.pass().await,
+        Err(ServiceError::Store(nucleus_store::StoreError::Sqlite(
+            rusqlite::Error::FromSqlConversionFailure(..)
+        )))
+    ));
+    assert!(!TaskNotice::Report.pending(service).await);
+    {
+        let state = service.state.lock().await;
+        assert!(state.schedule.due(id).unwrap() <= tokio::time::Instant::now());
+        let row = state.store.row(id).unwrap().unwrap();
+        assert_eq!(row.version, 1);
+        assert_eq!(row.task, waiter);
+    }
+    let native = registry.notices.lock().unwrap();
+    let [send] = native.sends.as_slice() else {
+        panic!("expected exactly one report notice");
+    };
+    assert_eq!(send["threadId"], "alpha-planner");
+    assert_eq!(send["accepted"], true);
+    assert!(
+        send["text"]
+            .as_str()
+            .unwrap()
+            .contains("Synthetic qualification passed")
+    );
+    assert!(native.launches.is_empty());
+}
+
+#[tokio::test]
 async fn task_notice_delivery_stays_spent_across_restart() {
     for kind in [
         TaskNotice::Report,
