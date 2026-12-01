@@ -191,8 +191,11 @@ review evidence in the PR without exposing credentials or local paths.
 Observe the remote branch or PR before retrying an uncertain write. Recheck the
 clean checkout and the real open non-draft PR at the exact pushed head before
 reporting `work`. After a review requests changes, report a pushed head different
-from the reviewed head. On other resumes that only add proof or correct the PR
-description, report the unchanged head and describe the update in the summary.
+from the reviewed head, unless the recorded review says no code defect. After a
+gating check failure that your diff did not cause, rerun the checks and report
+the unchanged head once none is failing. On other resumes that only add proof or
+correct the PR description, report the unchanged head. Describe every unchanged
+head's update in the summary.
 If sent a read-only identity check, report the observed identity
 from that branch and PR. Push finished authorized work before reporting a blocker
 when possible. Nucleus owns review routing, merge and cleanup.
@@ -212,8 +215,10 @@ the assigned exact head using the pinned checkout, public PR and comments,
 author evidence and recorded earlier verdicts.
 Read the named inputs yourself, inspect the diff and run the covering checks.
 On re-review, read the current PR description from the forge, even if the head
-is unchanged. Verify each claimed fix and reconsider affected subjects. Required
-proof must be sufficient for approval. Treat live-store counts as planner
+is unchanged. Verify each claimed fix and reconsider affected subjects. Pending
+checks are not a finding: the merge gate handles them, so judge the code at the
+head. Set `no_code_defect` on a `changes` report only when no finding needs a
+code change. Required proof must be sufficient for approval. Treat live-store counts as planner
 evidence and name any remaining planner check.
 
 Keep the pinned checkout clean and leave tracked files, branch and PR unchanged.

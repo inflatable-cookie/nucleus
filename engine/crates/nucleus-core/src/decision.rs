@@ -1,4 +1,6 @@
-use crate::model::{Head, Phase, PullRequest, Question, Repair, Report, Review, Role, Task};
+use crate::model::{
+    Head, Phase, PullRequest, Question, Repair, Report, Review, Role, Task, WorkContinuation,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Observed<T> {
@@ -408,20 +410,28 @@ fn settled(
         }),
         Some(Report::Work(reported)) => match &observation.forge {
             Observed::Unknown => Signal::Wait(WaitReason::ForgeUnknown),
-            Observed::Known(Forge::Open { pr, .. }) if *pr == reported.pull_request => {
-                if task
+            Observed::Known(Forge::Open { pr, checks }) if *pr == reported.pull_request => {
+                let unchanged = task
                     .work_continuation
                     .as_ref()
-                    .is_some_and(|work| work.require_new_head_from.as_ref() == Some(&pr.head))
-                {
-                    Signal::Question(Question::Repair(Repair::RevisionHasSameHead))
-                } else if task.changes_requested_at(&pr.head) && reported.claims_code_change() {
-                    Signal::Question(Question::Work {
-                        prompt: "The worker reported code changes, but the PR is still at the previously reviewed head.".into(),
-                        options: Vec::new(),
-                    })
-                } else {
-                    Signal::WorkerReported
+                    .filter(|work| work.require_new_head_from.as_ref() == Some(&pr.head));
+                match unchanged {
+                    Some(work) if work.checks_may_rerun && *checks == CheckState::Unknown => {
+                        Signal::Wait(WaitReason::ForgeUnknown)
+                    }
+                    Some(work)
+                        if !(work.checks_may_rerun
+                            && matches!(checks, CheckState::Pending | CheckState::Ready)) =>
+                    {
+                        Signal::Question(Question::Repair(Repair::RevisionHasSameHead))
+                    }
+                    _ if task.revisits_head(&pr.head) && reported.claims_code_change() => {
+                        Signal::Question(Question::Work {
+                            prompt: "The worker reported code changes, but the PR is still at the previously reviewed head.".into(),
+                            options: Vec::new(),
+                        })
+                    }
+                    _ => Signal::WorkerReported,
                 }
             }
             Observed::Known(_) => {
@@ -603,7 +613,7 @@ impl Observation {
         &self,
         task: &Task,
         pre_merge_check: Option<&str>,
-    ) -> Option<(&Head, String)> {
+    ) -> Option<WorkContinuation> {
         let (head, checks) = self.recoverable_merge(task)?;
         let base = &task.identity.base;
         let instruction = match checks {
@@ -619,14 +629,15 @@ impl Observation {
                 ),
             },
             CheckState::FailedRequired(names) => format!(
-                "Checks that gate the merge failed at {head}: {names:?}. Inspect those failures, fix the task branch, run the relevant checks, and push the new head to the same PR branch."
+                "Checks that gate the merge failed at {head}: {names:?}. Inspect those failures. If the diff caused them, fix the task branch, run the relevant checks, and push the new head to the same PR branch. If they are a flake the diff did not cause, rerun the failed checks, then report the unchanged head once none is failing and name the rerun in the summary."
             ),
             _ => return None,
         };
-        Some((
-            head,
-            format!("{instruction} Report the published head for fresh review."),
-        ))
+        Some(WorkContinuation {
+            instruction: format!("{instruction} Report the published head for fresh review."),
+            require_new_head_from: Some(head.clone()),
+            checks_may_rerun: matches!(checks, CheckState::FailedRequired(_)),
+        })
     }
 }
 

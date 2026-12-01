@@ -842,7 +842,8 @@ impl Service {
         };
         match target {
             Some(target) => {
-                let observed = if task.phase() == Phase::Merging && task.verdict().is_some() {
+                let merge_gate = task.phase() == Phase::Merging && task.verdict().is_some();
+                let observed = if merge_gate || task.awaits_check_rerun() {
                     self.forge.observe_for_merge(&target).await
                 } else {
                     self.forge.observe(&target).await

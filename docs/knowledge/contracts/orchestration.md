@@ -202,10 +202,12 @@ keep the existing checkout, source custody and PR. The report may include a
 query or anchor on the recorded GitHub PR link. Nucleus uses the recorded URL
 and verifies the reported head with GitHub before review. After changes are
 requested, a work report must name a different pushed head, including when the
-update adds proof or corrects the PR description. The reviewer reads the current
-PR description and receives a fresh copy from the verified head when it fits.
-Report-only work delivers the bound lane artifact at the exact key, version and
-digest.
+update adds proof or corrects the PR description. The exception is a verdict
+marked `no_code_defect`: its reviewer found nothing to change in the code, so
+the worker may report the same head, which returns to exact-head review. The
+reviewer reads the current PR description and receives a fresh copy from the
+verified head when it fits. Report-only work delivers the bound lane artifact at
+the exact key, version and digest.
 Its planner accepts that version with `complete`. See
 [report-only milestone QA](milestone-qa.md) and
 [report verification](../../../engine/crates/nucleus-core/src/command.rs).
@@ -218,7 +220,9 @@ reviewer returns approving or change-requested findings through its bound
 report route. A different head needs a fresh view and verdict. A changes
 verdict can authorize a worker revision and a profile climb only once for the
 matching review. Retained evidence helps the next review. A missing result or
-incomplete review creates no approval. See the [Nucleus reviewer protocol](../../../skills/nucleus/SKILL.md#reviewer)
+incomplete review creates no approval. Pending checks are not a finding,
+because the merge gate handles them. A changes verdict whose findings all leave
+the code as it is sets `no_code_defect`. See the [Nucleus reviewer protocol](../../../skills/nucleus/SKILL.md#reviewer)
 and [review decisions](../../../engine/crates/nucleus-core/src/decision.rs).
 
 ### Mechanical integration without repeated content review

@@ -291,6 +291,7 @@ async fn record_report(service: &Service, decision: Review) -> String {
                 } else {
                     Vec::new()
                 },
+                no_code_defect: false,
             },
         )
         .await
@@ -804,6 +805,7 @@ async fn changed_review_authority_invalidates_publication_wait_with_same_label()
                     decision,
                     summary: "Synthetic summary".into(),
                     finding_titles: Vec::new(),
+                    no_code_defect: false,
                 },
             )
             .await

@@ -336,6 +336,7 @@ fn report_outcome(task: &Task, report: &Report) -> Outcome {
             decision,
             summary,
             finding_titles,
+            ..
         } => Outcome::Review {
             decision: *decision,
             summary: one_line(summary, 240),

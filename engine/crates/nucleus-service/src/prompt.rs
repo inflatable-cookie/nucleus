@@ -259,10 +259,14 @@ impl Prompt<'_> {
                 head,
                 decision,
                 summary,
+                no_code_defect,
             }) = task.verdict()
         {
             let decision = match decision {
                 Review::Approve => "approve",
+                Review::Changes if *no_code_defect => {
+                    "changes, no code defect: you may report the unchanged head"
+                }
                 Review::Changes => "changes",
             };
             let _ = writeln!(
@@ -424,7 +428,7 @@ impl Prompt<'_> {
         match self.role {
             Role::Worker => {
                 if self.pr.is_some() {
-                    text.push_str("After a review requests changes, report a pushed head different from the reviewed head. On other resumes that only add proof or correct the PR description, report the unchanged head and describe the update in the summary.\n");
+                    text.push_str("After a review requests changes, report a pushed head different from the reviewed head, unless the recorded review says no code defect. After a gating check failure, a bound continuation instruction says when the unchanged head may be reported. On other resumes that only add proof or correct the PR description, report the unchanged head and describe the update in the summary.\n");
                 }
                 let example = serde_json::json!({"work": {
                     "url": self.pr.map_or("https://github.com/OWNER/REPO/pull/NUMBER", |pr| &pr.url),
@@ -439,16 +443,20 @@ impl Prompt<'_> {
             }
             Role::Reviewer => {
                 text.push_str("Report the verdict and complete findings here. Nucleus publishes your summary on GitHub. Cite command results and omit local paths.\n");
+                text.push_str("Pending checks are not a finding: the merge gate waits for them and handles failures, so judge the code at this head. Set no_code_defect to true only when no finding needs a code change (a PR description or missing evidence, for example); the worker may then report the same head.\n");
                 // The launcher already requires an observed open PR for a review.
                 let head = self.pr.map_or("FULL_SHA", |pr| pr.head.as_str());
                 for (label, decision) in [
                     ("Approve", Review::Approve),
                     ("Request changes", Review::Changes),
                 ] {
-                    let example = serde_json::json!({"review": {
+                    let mut example = serde_json::json!({"review": {
                         "head": head, "decision": decision, "summary": "FULL_FINDINGS",
                         "finding_titles": if decision == Review::Changes { vec!["SHORT_TITLE_FOR_EACH_FINDING"] } else { vec![] },
                     }});
+                    if decision == Review::Changes {
+                        example["review"]["no_code_defect"] = false.into();
+                    }
                     let _ = writeln!(text, "{label}: {example}");
                 }
             }

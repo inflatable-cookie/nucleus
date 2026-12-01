@@ -146,6 +146,7 @@ fn approve_candidate(mut task: Task, head: &Head) -> Task {
                 decision: Review::Approve,
                 summary: "Reviewed the candidate".into(),
                 finding_titles: Vec::new(),
+                no_code_defect: false,
             },
             Phase::Merging,
         ),
