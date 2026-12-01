@@ -5,6 +5,13 @@ Owner: Nucleus maintainers
 Created: 2026-10-13
 Governing refs: [vision](../vision.md), [orchestration contract](../contracts/orchestration.md)
 
+> **Historical command reference.** Spec 050 preserves the owner-control design
+> and its decisions. The command forms and imperative procedures recorded here,
+> including `queue.task` actions and their TypeScript payloads, are historical;
+> they are not the current operator interface. For supported controls, see
+> [Spec 070 commands](070-small-engine.md#commands), `nucleus next REF`,
+> `nucleus <command> --help`, and the [Nucleus skill](../../../skills/nucleus/SKILL.md).
+
 ## Purpose
 
 Let a project's Chatterbox steer its own tasks with a few plain verbs, so a stuck
@@ -19,36 +26,59 @@ Tom, after a day of stalls: "the queue should have the tools to control state di
 
 Gates serve normal operation. No gate, fence, stale record or uncertain effect may leave a task with no verb that moves it: an owner or planner can settle or override it with a recorded reason.
 
-### When something is stuck
+### Earlier operator command reference (historical)
 
-Read `next` for ordinary progress. The live project planner, Nucleus planner
-and operator can still use `move` with `force: true` and a reason. A planner
-may also be a past participant on the task. Use the explicit commands below to
-release a run or clear a stuck effect. A forced move records the blockers it settles and releases the merge turn; stop releases the turn on unfinished work (use `turn.release` to free a terminal or fenced holder). A forced move to review may bind an unbound PR supplied as `prNumber` after verifying its task branch, base and canonical repository; a different bound number is refused. The resulting head still needs independent review. A blocked or errored revision's verified PR is identity only and leaves its block unresolved. `next`, the stop and the coordinator snapshot show the latest author report. A forced move to work, or an ordinary move to work, returns the retained author with the owner's instruction. Force to merge still uses GitHub's exact-head guard. When no applied
-verdict exists at that head, only explicit operator source acceptance can replace
-review: include the qualification and, for a relay, the recorded operator note. A
-responsible planner or the operator board can accept an observed external
-merge with the `unreviewed_merge` warning on `closeout.now` ([Tom’s
-2026-11-23 ruling](067-explicit-resolution.md#external-merge-source-acceptance)). After that verified
-merge, sync and closeout use the merge commit: no later step requires an open PR
-or an applied verdict, and a merge with none is recorded on the task. A forced move attempts to observe and stop
-participants before releasing them. If observation or cancellation is uncertain,
-the move records that uncertainty and the owner’s reason and proceeds; a turn
-may still be running. New participant identities remain subject to their gates.
+The command forms in this section record an earlier control model and are
+superseded as operator instructions. Use `nucleus next REF` to see the
+currently available task actions, `nucleus <command> --help` for installed
+syntax, and the [Nucleus skill](../../../skills/nucleus/SKILL.md) for the
+supported workflow.
+
+In the earlier model, `next` showed ordinary progress. The live project planner,
+Nucleus planner and operator could use `move` with `force: true` and a reason; a
+planner could also be a past participant on the task. The proposal listed
+explicit commands to release a run or clear a stuck effect. A forced move would
+record the blockers it settled and release the merge turn; stop would release
+the turn on unfinished work (with `turn.release` for a terminal or fenced
+holder). A forced move to review could bind an unbound PR supplied as
+`prNumber` after verifying its task branch, base and canonical repository; a
+different bound number would be refused. The resulting head still needed
+independent review. A blocked or errored revision's verified PR was identity
+only and left its block unresolved. `next`, the stop and the coordinator
+snapshot showed the latest author report. A forced move to work, or an ordinary
+move to work, returned the retained author with the owner's instruction. Force
+to merge kept GitHub's exact-head guard. When no applied verdict existed at that
+head, only explicit operator source acceptance could replace review: it needed
+the qualification and, for a relay, the recorded operator note. A responsible
+planner or the operator board could accept an observed external merge with the
+`unreviewed_merge` warning on `closeout.now` ([Tom’s 2026-11-23
+ruling](067-explicit-resolution.md#external-merge-source-acceptance)). After
+that verified merge, sync and closeout used the merge commit: no later step
+required an open PR or an applied verdict, and a merge with none was recorded
+on the task. A forced move attempted to observe and stop participants before
+releasing them. If observation or cancellation was uncertain, the move recorded
+that uncertainty and the owner's reason and proceeded; a turn could still be
+running. New participant identities remained subject to their gates.
 
 Nucleus trusts local processes: the caller and its board or planner source are
 recorded policy claims, not cryptographic identity. A local process can claim
 another identity. Callback authentication remains separate and unchanged.
 
 
-## Explicit resolution
+## Explicit resolution (historical command reference)
 
-[Spec 067](067-explicit-resolution.md) defines the explicit command contract.
-Send `run.start`, `run.release`, `record.clear`, `phase.set`, `message.send`,
+This section preserves the earlier Spec 050 command proposal and decision
+record. Its `queue.task` actions and `nucleus <command> -` forms are
+superseded as operator instructions. Use `nucleus next REF` for currently
+available task actions and the [Nucleus skill](../../../skills/nucleus/SKILL.md)
+for supported command syntax. [Spec 067](067-explicit-resolution.md) retains
+the approved explicit-resolution design and rationale.
+
+The historical proposal sent `run.start`, `run.release`, `record.clear`, `phase.set`, `message.send`,
 `turn.take`, `turn.release`, `merge.now` or `closeout.now` as `action` on
-`queue.task`, or run `nucleus <command> -` with JSON on stdin. Each call carries
+`queue.task`, or ran `nucleus <command> -` with JSON on stdin. Each call carried
 `taskId` or `reference`, the task `version`, a `reason` and optional `accept`
-listing the warning IDs. The updated task includes `explicitResolution` with the
+listing the warning IDs. The updated task included `explicitResolution` with the
 result, warnings and what the scheduler does next.
 
 `run.start` takes `role` (`worker`, `reviewer` or `coordinator`), optional
@@ -279,7 +309,7 @@ The retained external-merge acceptance (`move to=closeout` with a
 qualification) keeps its exact recorded task, run and project identity proofs;
 it accepts an observed merge, not a routine transition or a rewritten record.
 
-## Verbs
+## Verbs (historical command model)
 
 All take `taskId`, optional `expectedVersion` (refused only when given and
 stale) and `reason`. The CLI fills `caller` from the calling thread’s Nucleus ticket or host identity and refuses a
@@ -441,7 +471,7 @@ released reviewer run carrying that review's own event), so a `blocked` or
 `ready_to_merge` review at the older head does not fence the continuation. An
 existing stuck task recovers with an ordinary `restart role=worker`.
 
-## Delivery
+## Delivery (historical implementation record)
 
 1. Delete the retired declared-stage execution code and its five actions. (Delivered 2026-10-13: the execution, repair and five stage-control actions are gone; historical stage records stay readable.)
 2. `next` and the shared verb registry, caller identity and `owner_control`
@@ -755,7 +785,7 @@ Approved by Tom on 2026-10-14 ("Go for it"). Phase 1 added the verbs over the ol
 4. **Delete the old machinery.** Incident and episode bookkeeping, reconcile-and-continue (Spec 049), answered carry, mechanical carry, superseded-incident closure, legacy checkpoint continuation, and their tests. (Delivered 2026-10-14: `server/reconcile-continue.ts`, `shared/reconcile-continue.ts`, `server/mechanical-review-carry.ts` and the legacy checkpoint-proof machinery in `core/review/review-continuation.ts` are deleted with their tests; the `Recovery` pass keeps only what the reconciler uses — coordinator-dispatch routing, observed settlement of finished recovery runs, the typed coordinatorAction handler, and escalations — and a pending accepted report without a coordinator owner verb is recorded as not applied. `assess_recovery`, `apply_recovery`, `preserve_mechanical_review`, `close_superseded_reviewer_incident`, the answered-carry tuple, the mechanical carry and its reviewer-input receipt prompts are gone; author escalation no longer waits on stale incident or recovery-episode records. Historical incidents, recovery episodes, carries, proofs and checkpoint records stay readable, and the store keeps their columns. Specs 014, 039 (partly), 044, 047, 048 and 049 moved to `specs/retired/`.)
 5. **Remove the narrow actions.** The superseded `queue.task` actions become aliases of the verbs for one release, then go. Northstar is warned first. The skill and orchestration contract are rewritten around the verbs. (Delivered 2026-10-14: every superseded narrow action is a thin alias that reaches its verb, records one `owner_control` event naming the verb with the deprecated action beside it, and returns a deprecation note; `skills/northstar-queue/SKILL.md` and the orchestration contract's task-control rules are rewritten around `next` and the verbs. No action was removed in this step: every remaining narrow action either maps to a verb or keeps its own action because no verb expresses it, so nothing met the `no verb equivalent and no remaining use` condition. The alias window is one release; full removal follows after Northstar is warned.) Deleted 2026-10-15 on Tom's instruction ("delete the aliases now"), with Northstar warned first and no alias call recorded since step 5. The 20 superseded actions, their dispatch branches, the engine methods only they reached, their input fields, the deprecation notes and the alias table are gone. Two alias handlers no verb reached became `retry_effect` effects (`workspace_archive.<id>` for a rebind-displaced workspace before any intent, `adoption_handover`); the latter was deleted 2026-11-06 with worker adoption. `set_routing` and `exclude_worker` stay as kept controls. Later on 2026-10-15 (Tom: "go with your recommendation") four focused verbs folded into the owner verbs: `resume_worker` and `retry_validation` into `restart`, `revise` into `move to=work` and `rereview` into `move to=review`. `move to=work` without an `instruction` keeps the pending instruction or the review findings; `move to=review` preflights a requested reviewer profile; `restart role=worker` re-arms a pre-PR continuation parked behind a released prerequisite wait; `move to=work` and the worker `restart` shapes refuse an open prerequisite wait and clear a released one; `restart` replays validation for a settled pre-dispatch task in any parked phase with only released recovery history; and the owner-revision `move to=review` settles an inert pending recovery scaffold and any stale incident instead of refusing them. Historical-reviewer reuse (`retainedReviewerRunId`), the stopped-reviewer `revise` shape (`stoppedReviewerRunId`), inert-scaffold reconciliation (`reconcileInertRecovery`) and the held owner-revision reopen went with them. `retry_resolution`, `continue_review` and `resolve_escalation` stay. The named-agent `coordinator` action was deleted 2026-11-06 (Tom, map D30); `route role=coordinator` assigns.
 
-## Recovering a disposition workspace step
+## Recovering a disposition workspace step (historical case record)
 
 A cancel or supersede disposition that stopped at its workspace proof or archive
 is listed by `next` as `disposition_workspace.<workspaceId>`, with the recorded
@@ -842,7 +872,7 @@ original preserve disposition, reports and terminal result stay unchanged, and
 unknown delivery observes the same record rather than granting a new one.
 
 
-## Publication failure and held author return
+## Publication failure and held author return (historical case record)
 
 `next` names an unpublished review's actual verdict, including `changes_required`.
 `retry_effect review_publication.<runId>` reconciles that original authenticated
