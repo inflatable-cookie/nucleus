@@ -14,7 +14,6 @@ use nucleus_store::{
     },
 };
 use serde::Deserialize;
-use tokio::sync::RwLockReadGuard;
 
 use crate::diagnostics::StateGuard;
 use crate::enrollment::PlanningRepository;
@@ -142,11 +141,10 @@ impl Service {
         scope: &ControllerScope,
         project: Option<&str>,
         repository: Option<&str>,
-    ) -> Result<(RwLockReadGuard<'_, ()>, StateGuard<'_>, PlanningRepository), ServiceError> {
-        let projects = self.project_writes.read().await;
+    ) -> Result<(StateGuard<'_>, PlanningRepository), ServiceError> {
         let mut state = self.state.lock().await;
         let route = self.planning_repository(&mut state, scope, project, repository)?;
-        Ok((projects, state, route))
+        Ok((state, route))
     }
 
     pub(crate) async fn add_planned_task(
@@ -158,7 +156,7 @@ impl Service {
     ) -> Result<TaskRow, ServiceError> {
         let policy = check_brief(&input.brief)?;
         self.storage.database().verify()?;
-        let (_projects, state, route) = self
+        let (state, route) = self
             .admission_route(scope, project, input.repository.as_deref())
             .await?;
         let id = match input.id {
@@ -288,7 +286,7 @@ impl Service {
             version,
         } = request;
         self.storage.database().verify()?;
-        let (_projects, state, route) = self.admission_route(scope, project, repository).await?;
+        let (state, route) = self.admission_route(scope, project, repository).await?;
         let item = state
             .store
             .item(&route.project_id, id)?

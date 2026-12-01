@@ -70,6 +70,7 @@ use nucleus_work::{Checkout, WorkError, Worktrees, checkout_path};
 use schedule::{DueTask, PASS_BATCH, Priority, Schedule};
 use tokio::{
     sync::{Mutex, Notify, OwnedMutexGuard, RwLock, broadcast, mpsc, watch},
+    task::JoinSet,
     time::Instant,
 };
 
@@ -271,8 +272,12 @@ pub struct Service {
     callback: SocketAddr,
     report_command: PathBuf,
     state: Arc<StateMutex>,
+    /// Held shared only from a project check to the write it admits, never
+    /// across checkout work: a waiting writer holds back every later reader.
     project_writes: RwLock<()>,
-    pass_lock: Mutex<()>,
+    /// Tasks whose checkout is being allocated. Each counts toward its
+    /// project's workspace budget before its directory exists.
+    allocations: schedule::Claims,
     merges: checkout_update::Merges,
     watch_lock: Mutex<()>,
     changes: broadcast::Sender<TaskChange>,
@@ -498,7 +503,7 @@ impl Service {
                 held_calls: BTreeMap::new(),
             })),
             project_writes: RwLock::new(()),
-            pass_lock: Mutex::new(()),
+            allocations: schedule::Claims::default(),
             merges: checkout_update::Merges::default(),
             watch_lock: Mutex::new(()),
             changes: broadcast::Sender::new(64),
@@ -560,7 +565,31 @@ impl Service {
         .await
     }
 
-    /// Wait for due scheduler work and process one bounded batch.
+    /// Run the scheduler's lanes and report each pass. It returns only when a
+    /// lane stops, which no pass result causes.
+    pub async fn run_scheduler(
+        self: Arc<Self>,
+        report: impl Fn(Result<Vec<PassOutcome>, ServiceError>) + Clone + Send + 'static,
+    ) {
+        let mut lanes = JoinSet::new();
+        for _ in 0..schedule::LANES {
+            let (service, report) = (Arc::clone(&self), report.clone());
+            lanes.spawn(async move {
+                loop {
+                    let pass = service.pass().await;
+                    let failed = pass.is_err();
+                    report(pass);
+                    if failed {
+                        tokio::time::sleep(schedule::RETRY).await;
+                    }
+                }
+            });
+        }
+        lanes.join_next().await;
+    }
+
+    /// Wait for due scheduler work and process one bounded batch. Passes may
+    /// run beside each other; none takes a task another is advancing.
     ///
     /// # Errors
     /// Returns an error if the engine cannot verify its volume or read its rows.
@@ -573,7 +602,6 @@ impl Service {
         &self,
         host: &nucleus_hosts::T3Pass<'_>,
     ) -> Result<Vec<PassOutcome>, ServiceError> {
-        let _cycle = self.pass_lock.lock().await;
         let (result, calls) = Box::pin(T3::count_pass_calls(self.run_batch(host))).await;
         let mut state = self.state.lock().await;
         state.last_pass_calls = calls;
@@ -613,20 +641,22 @@ impl Service {
                 break;
             };
             visited.insert(task.id.clone());
-            match self.run_due_task(&task, host).await {
-                Ok(Some(result)) => results.push(PassOutcome {
+            let advanced = self.run_due_task(&task, host).await;
+            if advanced.is_err() {
+                self.state.lock().await.schedule.wake(
+                    &task.id,
+                    Instant::now() + schedule::RETRY,
+                    task.priority,
+                );
+            }
+            // Release the task, then let an idle lane see any wake it received.
+            drop(task.claim);
+            self.wake.notify_one();
+            if let Some(result) = advanced? {
+                results.push(PassOutcome {
                     task: task.id,
                     result,
-                }),
-                Ok(None) => {}
-                Err(error) => {
-                    self.state.lock().await.schedule.wake(
-                        &task.id,
-                        Instant::now() + schedule::RETRY,
-                        task.priority,
-                    );
-                    return Err(error);
-                }
+                });
             }
         }
         selection_failure.map_or(Ok(results), Err)

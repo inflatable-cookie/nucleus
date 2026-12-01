@@ -27,9 +27,15 @@ async fn retirement_refuses_an_archive_change_after_admission() {
     interrupted_retirement(Interruption::ArchiveChange).await;
 }
 
+#[tokio::test]
+async fn retirement_refuses_a_project_route_change_after_admission() {
+    interrupted_retirement(Interruption::RouteChange).await;
+}
+
 #[derive(Clone, Copy)]
 enum Interruption {
     DispatchStop,
+    RouteChange,
     RoleStart,
     ArchiveChange,
 }
@@ -78,6 +84,7 @@ async fn interrupted_retirement(interruption: Interruption) {
                         mode: DispatchMode::Stopped,
                         ..Default::default()
                     }),
+                Interruption::RouteChange => service.state.lock().await.settings.projects = None,
                 Interruption::RoleStart => {
                     let mut worker = roles.iter().find(|thread| thread["id"] == "worker").unwrap().clone();
                     worker["status"] = json!("running");
@@ -101,8 +108,10 @@ async fn interrupted_retirement(interruption: Interruption) {
     assert!(
         matches!(
             (interruption, &result),
-            (Interruption::DispatchStop, Ok(Retirement::Deferred))
-                | (
+            (
+                Interruption::DispatchStop | Interruption::RouteChange,
+                Ok(Retirement::Deferred)
+            ) | (
                     Interruption::RoleStart,
                     Err(ServiceError::Host(HostError::RowChildBusy))
                 )
