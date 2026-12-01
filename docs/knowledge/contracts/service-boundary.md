@@ -131,6 +131,12 @@ shutdown. Startup resumes from recorded state and current observations. See
 [engine startup](../../../engine/crates/nucleus-cli/src/ensure.rs) and
 [ACP lifecycle](../../../engine/crates/nucleus-service/src/acp.rs).
 
+The daemon supervises the scheduler and host watcher alongside HTTP serving.
+An unexpected return or panic from either task ends serving, cancels and joins
+the sibling task, and logs the failed task before the process exits with an
+error. A normal shutdown signal cancels and joins both tasks and records a
+clean exit.
+
 The engine owns its durable database, settings, backups and credentials.
 Storage defaults to the internal drive. Worktrees, scratch and builds may use
 operator-configured roots or Barge resource classes. A missing required volume
