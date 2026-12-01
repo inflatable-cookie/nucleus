@@ -256,16 +256,27 @@ with no reported checks merges).
 
 A project may opt in to **Up-to-date base** in Settings → Projects, optionally
 naming a single-line **Pre-merge check** command
-([Spec 070 ruling 70](../specs/070-small-engine.md#rulings)). Before the merge
-write, Nucleus compares the approved head against the current base tip through
-GitHub's compare endpoint (at most once per merge attempt; projects that have
-not opted in make no extra call). If the head does not contain the base tip
-(`behind` or `diverged`), Nucleus skips the merge write and takes the existing
-base-moved recovery path, returning the task to its worker with the rebase
-instruction—and naming the project's pre-merge check when configured—so the
-worker rebases, runs the check, reports its result and pushes a new head for
-fresh exact-head review. Nucleus runs no pre-merge process and holds no merge
-turn ([Spec 070 ruling 13](../specs/070-small-engine.md#rulings)).
+([Spec 070 ruling 70](../specs/070-small-engine.md#rulings)). In the final
+target check below, Nucleus compares the approved head against the current base
+tip through GitHub's compare endpoint (at most once per merge attempt; projects
+that have not opted in make no extra call). If the head does not contain the
+base tip (`behind` or `diverged`), Nucleus skips the merge write and takes the
+existing base-moved recovery path, returning the task to its worker with the
+rebase instruction—and naming the project's pre-merge check when configured—so
+the worker rebases, runs the check, reports its result and pushes a new head
+for fresh exact-head review. Nucleus runs no pre-merge process and holds no
+merge turn ([Spec 070 ruling 13](../specs/070-small-engine.md#rulings)).
+
+For the final target check, after its preflight the merge write waits for the
+GitHub account and write pacing. It then keeps that account turn while it reads
+the PR again, makes the opted-in comparison (a cached proof is reused), reads
+Dispatch, records the attempt and sends the PUT. A changed head, base tip or
+base branch seen by that read sends nothing and records no attempt.
+
+GitHub's merge PUT guards only the head SHA. A base push or retarget after the
+final read, before GitHub handles the PUT, isn't refused remotely, and Nucleus
+promises no atomic base comparison. The readback verifies the base branch
+afterwards.
 
 Dispatch Stop withholds the merge PUT and the review POST
 ([Spec 070 ruling 60](../specs/070-small-engine.md#rulings)). Nucleus reads the

@@ -373,6 +373,51 @@ async fn no_other_readback_of_a_lost_merge_sends_it_again() {
 }
 
 #[tokio::test]
+async fn a_change_seen_at_the_final_read_sends_and_records_nothing() {
+    for case in ["base", "head", "branch", "stop"] {
+        let (remote, _home, service, server) = approved(&[]).await;
+        // The pass observation and the preflight read the PR before this one.
+        remote.hold_nth("pull", 3);
+        let change = async {
+            remote.held.notified().await;
+            let change = match case {
+                "base" => ("/base/sha", json!("e".repeat(40))),
+                "head" => ("/head/sha", json!("e".repeat(40))),
+                "branch" => ("/base/ref", json!("release")),
+                _ => {
+                    let dispatch = nucleus_store::DispatchSettings {
+                        mode: DispatchMode::Stopped,
+                        ..Default::default()
+                    };
+                    service.state.lock().await.settings.dispatch = Some(dispatch);
+                    remote.release.notify_one();
+                    return;
+                }
+            };
+            remote.pull_changes.lock().unwrap().push(change);
+            remote.release.notify_one();
+        };
+        let (result, ()) = tokio::join!(advance(&service), change);
+        match case {
+            // A review entry has no worker to take the new base.
+            "base" => assert_eq!(
+                result.unwrap(),
+                Action::Ask(Question::Repair(Repair::MergeBlocked))
+            ),
+            "head" => assert_eq!(result.unwrap(), Action::Advance(Phase::Reviewing)),
+            "branch" => assert!(matches!(
+                result,
+                Err(ServiceError::Forge(ForgeError::BaseChanged))
+            )),
+            _ => assert_eq!(result.unwrap(), Action::Wait(WaitReason::DispatchPaused)),
+        }
+        assert_eq!(sent(&remote), 0, "{case}");
+        assert_eq!(recorded(&service).await, None, "{case}");
+        server.abort();
+    }
+}
+
+#[tokio::test]
 async fn an_answered_merge_write_does_not_count_as_unanswered() {
     for (reply, earlier) in [
         (MergeReply::Answer(StatusCode::METHOD_NOT_ALLOWED), false),
