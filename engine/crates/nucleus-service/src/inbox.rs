@@ -1,5 +1,5 @@
-use nucleus_core::{Action, Answer, Authority, Command, WaitReason};
-use nucleus_store::TaskRow;
+use nucleus_core::{Action, Answer, Authority, Command, Question, Repair, Task, WaitReason};
+use nucleus_store::{MERGE_RETRY_AUTHORIZED, TaskRow};
 
 use crate::{Preflight, Service, ServiceError, event};
 
@@ -14,6 +14,14 @@ pub(super) fn reference(row: &TaskRow) -> String {
         .chars()
         .take(120)
         .collect()
+}
+
+/// Whether the open question asks the operator about an unanswered merge.
+pub(super) fn asks_to_merge(task: &Task) -> bool {
+    matches!(
+        task.question(),
+        Some(Question::Repair(Repair::MergeUnanswered))
+    )
 }
 
 impl Service {
@@ -56,18 +64,28 @@ impl Service {
         }
         let observation = state.command_observation(&current);
         let mut updated = current.task.clone();
-        let command = Command::Answer(Answer::Accept {
-            head: head.clone(),
-            // Decline uses the same exact-head preflight and discards the prospective acceptance.
-            reason: if declined {
-                "Check the declined head".into()
-            } else {
-                reason
-            },
-        });
         let authority = Authority::Operator { actor };
+        let unanswered_merge = asks_to_merge(&current.task);
+        let command = if unanswered_merge {
+            Answer::Retry
+        } else {
+            Answer::Accept {
+                head: head.clone(),
+                // Decline uses the same exact-head preflight and discards the prospective acceptance.
+                reason: if declined {
+                    "Check the declined head".into()
+                } else {
+                    reason
+                },
+            }
+        };
         if !matches!(
-            state.preflight(&mut updated, (&authority, false), &observation, command)?,
+            state.preflight(
+                &mut updated,
+                (&authority, false),
+                &observation,
+                Command::Answer(command)
+            )?,
             Preflight::Ready
         ) {
             return Ok(waiting);
@@ -84,6 +102,8 @@ impl Service {
             &updated,
             &event(if declined {
                 "operator_declined"
+            } else if unanswered_merge {
+                MERGE_RETRY_AUTHORIZED
             } else {
                 "operator_accepted"
             }),

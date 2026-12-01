@@ -9,17 +9,18 @@ use std::{
 use longhorn_redact::{RedactionRules, Redactor};
 use nucleus_core::{
     Action, AuthorDeclaration, CallbackCredential, CheckState, CloseWorkspace, Forge, Head, Host,
-    Launch, LaunchInputs, Observation, Observed, Phase, Report, Role, Run, RunState, Task, Verdict,
-    WaitReason, Workspace, decide, profiles::trailer_models,
+    Launch, LaunchInputs, Observation, Observed, Phase, Question, Repair, Report, Role, Run,
+    RunState, Task, Verdict, WaitReason, Workspace, decide, profiles::trailer_models,
 };
-use nucleus_forge::{Branches, ForgeError, MergeWrite, PullTarget};
+use nucleus_forge::{Branches, ForgeError, MergeAttempt, MergeWrite, PullTarget};
 use nucleus_hosts::{
     Binding, ControlDispatch, DoneArchive, FrozenParentWrite, HoldCheckpoint, HostError,
     LaunchRequest, NoticeAuthorization, ParentRun, ParentShell, ParentTurn, QuietCheckout,
     SendOutcome, StopProgress, T3, TaskHost, launch_diagnostic,
 };
 use nucleus_store::{
-    CriticalReviewFallback, DispatchMode, ParentDelivery, ParentResult, StoreError, TaskRow,
+    CriticalReviewFallback, DispatchMode, MergeBinding, MergeBlock, MergeClaim, ParentDelivery,
+    ParentResult, StoreError, TaskRow,
 };
 use nucleus_work::{Checkout, Retirement, TerminalWorkspace, WorkError};
 use tokio::sync::RwLockReadGuard;
@@ -36,6 +37,12 @@ use crate::{
 };
 
 const MAX_FORGE_RETRY: Duration = Duration::from_mins(4);
+
+enum MergeSend {
+    Sent(MergeAttempt),
+    /// An earlier unanswered attempt bars this one.
+    Blocked(MergeBlock),
+}
 
 fn write_prompt_artifacts(
     root: &nucleus_store::StorageDirectory,
@@ -2216,12 +2223,13 @@ impl Service {
         if self.dispatch_mode().await == DispatchMode::Stopped {
             return Ok(Action::Wait(WaitReason::DispatchPaused));
         }
-        let up_to_date = route.require_up_to_date_base;
-        let attempt = self
-            .forge
-            .merge(task, target, up_to_date, self.admits_forge_write())
-            .await
-            .inspect_err(|error| record_forge_failure(self, error))?;
+        let attempt = match self.send_merge(row, target, &route, head).await? {
+            MergeSend::Sent(attempt) => attempt,
+            MergeSend::Blocked(MergeBlock::NotDue) => {
+                return Ok(Action::Wait(WaitReason::ForgeUnknown));
+            }
+            MergeSend::Blocked(block) => return self.hand_over_merge(row, head, block).await,
+        };
         if attempt.write == MergeWrite::Withheld {
             return Ok(Action::Wait(WaitReason::DispatchPaused));
         }
@@ -2285,6 +2293,117 @@ impl Service {
             return Ok(Action::Wait(WaitReason::ForgeUnknown));
         }
         self.apply(row, &observation, next).await
+    }
+
+    /// Send the approved merge unless an earlier lost response bars it. The
+    /// attempt is recorded before the PUT leaves and stays unanswered until
+    /// GitHub answers it.
+    async fn send_merge(
+        &self,
+        row: &TaskRow,
+        target: &PullTarget,
+        route: &ProjectRoute,
+        head: &Head,
+    ) -> Result<MergeSend, ServiceError> {
+        let task = &row.task;
+        let id = &task.identity().id;
+        let url = &task.pull_request().ok_or(ServiceError::Input)?.url;
+        let earlier = self.state.lock().await.store.merge_attempts(id)?;
+        if let Some(block) =
+            earlier.and_then(|earlier| earlier.block(url, head, None, self.merge_now()))
+        {
+            return Ok(MergeSend::Blocked(block));
+        }
+        let mut claim = None;
+        let slot = &mut claim;
+        let up_to_date = route.require_up_to_date_base;
+        let attempt = self
+            .forge
+            .merge(task, target, up_to_date, |base| async move {
+                let binding = MergeBinding {
+                    pull_url: url.clone(),
+                    head: head.clone(),
+                    base,
+                };
+                matches!(
+                    slot.insert(self.claim_merge(id, binding).await),
+                    Ok(Some(MergeClaim::Claimed(_)))
+                )
+            })
+            .await
+            .inspect_err(|error| record_forge_failure(self, error))?;
+        match claim.transpose()?.flatten() {
+            Some(MergeClaim::Blocked(block)) => return Ok(MergeSend::Blocked(block)),
+            Some(MergeClaim::Claimed(claimed)) => {
+                let refused = match attempt.write {
+                    MergeWrite::Refused { .. } | MergeWrite::HeadMismatch => Some(true),
+                    MergeWrite::Deferred { .. } => Some(false),
+                    _ => None,
+                };
+                if let Some(refused) = refused {
+                    let at = self.merge_now();
+                    self.state
+                        .lock()
+                        .await
+                        .store
+                        .answer_merge_attempt(id, &claimed, refused, at)?;
+                }
+            }
+            None => {}
+        }
+        Ok(MergeSend::Sent(attempt))
+    }
+
+    /// The last check before the merge PUT leaves: Dispatch permits it, and the
+    /// attempt is on record. `None` means Dispatch is Stopped.
+    async fn claim_merge(
+        &self,
+        task: &str,
+        binding: MergeBinding,
+    ) -> Result<Option<MergeClaim>, ServiceError> {
+        let mut state = self.state.lock().await;
+        if state.dispatch_mode() == DispatchMode::Stopped {
+            return Ok(None);
+        }
+        self.storage.database().verify()?;
+        let at = self.merge_now();
+        Ok(Some(state.store.claim_merge_attempt(task, binding, at)?))
+    }
+
+    async fn hand_over_merge(
+        &self,
+        row: &TaskRow,
+        head: &Head,
+        block: MergeBlock,
+    ) -> Result<Action, ServiceError> {
+        let mut updated = row.task.clone();
+        if !updated.ask_operator_to_merge(head) {
+            return Ok(Action::Wait(WaitReason::ForgeUnknown));
+        }
+        let mut audit = event("question_asked");
+        let reason = if block == MergeBlock::BaseMoved {
+            "The base moved after a merge response was lost."
+        } else {
+            "Three merge attempts went unanswered."
+        };
+        audit.detail = serde_json::json!({ "reason": reason }).to_string();
+        self.save(row, updated, &audit).await?;
+        Ok(Action::Ask(Question::Repair(Repair::MergeUnanswered)))
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(clippy::unused_self, reason = "tests advance the clock per service")
+    )]
+    fn merge_now(&self) -> u64 {
+        #[cfg(test)]
+        {
+            let time = self.merge_time.load(Ordering::Relaxed);
+            if time != 0 {
+                return time;
+            }
+        }
+        now_ms()
     }
 
     async fn retirement_roots(

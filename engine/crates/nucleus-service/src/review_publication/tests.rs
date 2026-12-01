@@ -1,5 +1,6 @@
 use crate::tests::registry_fixture;
 use std::{
+    collections::VecDeque,
     future::{Future, poll_fn},
     sync::{
         Arc, Mutex,
@@ -27,6 +28,9 @@ use crate::{
     github_accounts::GitHubAccounts,
     tests::{REPOSITORY, forge_checks, forge_pull, reservation},
 };
+
+mod lost_merge;
+use lost_merge::MergeReply;
 
 const TASK: &str = "reviewer";
 const OPERATOR: &str = "Bearer fixture-token";
@@ -58,6 +62,11 @@ struct ForgeFixture {
     reads: AtomicUsize,
     traffic: Mutex<Vec<&'static str>>,
     merges: Mutex<Vec<Value>>,
+    /// Replies to the next merge PUTs. Later ones are refused.
+    merge_replies: Mutex<VecDeque<MergeReply>>,
+    /// JSON pointers and values written over the PR REST reply.
+    pull_changes: Mutex<Vec<(&'static str, Value)>>,
+    pull_unreadable: AtomicBool,
     hold: Mutex<Option<(&'static str, usize)>>,
     held: Notify,
     release: Notify,
@@ -80,10 +89,25 @@ impl ForgeFixture {
             reads: AtomicUsize::new(0),
             traffic: Mutex::default(),
             merges: Mutex::default(),
+            merge_replies: Mutex::default(),
+            pull_changes: Mutex::default(),
+            pull_unreadable: AtomicBool::new(false),
             hold: Mutex::default(),
             held: Notify::new(),
             release: Notify::new(),
         })
+    }
+
+    /// Apply the test's changes to the PR, and keep the checks reply on the
+    /// same head and base.
+    fn changed(&self, mut pull: Value, mut checks: Value) -> (Value, Value) {
+        for (pointer, value) in self.pull_changes.lock().unwrap().iter() {
+            *pull.pointer_mut(pointer).unwrap() = value.clone();
+        }
+        let graph = &mut checks["data"]["repository"]["pullRequest"];
+        graph["headRefOid"] = pull["head"]["sha"].clone();
+        graph["baseRefOid"] = pull["base"]["sha"].clone();
+        (pull, checks)
     }
 
     /// Stall the nth request to `route` from now until the test releases it.
@@ -223,6 +247,7 @@ async fn create_service(
     let mut pull = forge_pull(&head);
     pull["user"] = json!({"id": remote.author, "login": "author"});
     let checks = forge_checks(&head);
+    let graph = (pull.clone(), checks.clone());
     let pr_path = format!("/repos/{REPOSITORY}/pulls/1");
     let router = Router::new()
         .route(
@@ -244,22 +269,27 @@ async fn create_service(
                 move |State(remote): State<Arc<ForgeFixture>>, headers: HeaderMap| async move {
                     assert_eq!(bearer(&headers), OPERATOR);
                     remote.arrive("pull").await;
-                    let mut pull = pull;
+                    if remote.pull_unreadable.load(Ordering::Relaxed) {
+                        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                    }
+                    let (mut pull, _) = remote.changed(pull, checks);
                     if remote.merged.load(Ordering::Relaxed) {
                         pull["merged"] = true.into();
                         pull["state"] = "closed".into();
                         pull["merge_commit_sha"] = "f".repeat(40).into();
                     }
-                    Json(pull)
+                    Json(pull).into_response()
                 },
             ),
         )
         .route(
             "/graphql",
-            post(move |headers: HeaderMap| async move {
-                assert_eq!(bearer(&headers), OPERATOR);
-                Json(checks)
-            }),
+            post(
+                move |State(remote): State<Arc<ForgeFixture>>, headers: HeaderMap| async move {
+                    assert_eq!(bearer(&headers), OPERATOR);
+                    Json(remote.changed(graph.0, graph.1).1)
+                },
+            ),
         )
         .route(
             &format!("{pr_path}/reviews"),
@@ -271,7 +301,8 @@ async fn create_service(
             put(
                 |State(remote): State<Arc<ForgeFixture>>, Json(input): Json<Value>| async move {
                     remote.merges.lock().unwrap().push(input);
-                    StatusCode::FORBIDDEN
+                    let reply = remote.merge_replies.lock().unwrap().pop_front();
+                    lost_merge::reply(&remote, reply)
                 },
             ),
         )
@@ -817,6 +848,9 @@ async fn stop_before_egress(write: &str, queued: bool) {
     });
     assert_eq!(result.unwrap(), Action::Wait(waiting));
     assert_eq!(sent(), 0, "{write}, queued: {queued}");
+    // A withheld merge was never sent, so there is no attempt on record.
+    let attempts = service.state.lock().await.store.merge_attempts(TASK);
+    assert_eq!(attempts.unwrap(), None);
     // Paused drains admitted work, so it permits the write again.
     set_dispatch(&api, if queued { "paused" } else { "running" }).await;
     let resumed = advance(&service).await;

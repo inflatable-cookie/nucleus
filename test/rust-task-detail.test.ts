@@ -379,6 +379,27 @@ test("a repair question is a block with Answer and no Recheck, as the engine off
   });
 });
 
+test("an unanswered merge offers one resend, and only when the engine offers an answer", async () => {
+  for (const offered of [true, false]) {
+    const id = offered ? "resend" : "resend-inbox";
+    const { ui } = await open(id, {
+      phase: "merging", stateLabel: "Merging · Tom", attention: "attention", wait: "question",
+      question: { repair: "merge_unanswered" },
+      steps: mergeSteps(), cards: mergeCards(),
+      pullRequest: { url: prUrl, head },
+      verdict: { reviewed: { head, decision: "approve", summary: "Drops the endpoint." } },
+      commands: offered ? [...baseCommands, { name: "answer", preflight: "ready" }] : baseCommands,
+    });
+    assert.match(ui.text(), /GitHub never answered the merge\./);
+    assert.ok(!ui.query("Open answer"), "there is no guidance to write");
+    assert.equal(Boolean(ui.query("Send merge again")), offered);
+    if (!offered) continue;
+    ui.press("Send merge again");
+    await waitFor(() => posts.some(({ path }) => path === "/tasks/resend/commands"), 5000, "resend posted");
+    assert.deepEqual(posts.find(({ path }) => path === "/tasks/resend/commands")?.command, { answer: "retry" });
+  }
+});
+
 test("queued on a prerequisite: the prerequisites, Promoted, and Cancel asks first", async () => {
   const { ui } = await open("queued", {
     phase: "queued", stateLabel: "Queued · prerequisite", attention: "waiting", wait: "prerequisite",

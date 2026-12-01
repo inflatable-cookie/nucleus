@@ -63,8 +63,8 @@ use nucleus_core::{
 use nucleus_forge::{Branches, ForgeError, GitHub};
 use nucleus_hosts::{HostCalls, HostError, RunActivity, T3, T3_RETRY_DELAY, ThreadHint};
 use nucleus_store::{
-    DispatchMode, EngineStorage, Event, EventDraft, LockedProfile, SettingsFile, StorageDirectory,
-    StorageError, Store, StoreError, TaskRow,
+    DispatchMode, EngineStorage, Event, EventDraft, LockedProfile, MERGE_RETRY_AUTHORIZED,
+    SettingsFile, StorageDirectory, StorageError, Store, StoreError, TaskRow,
 };
 use nucleus_work::{Checkout, WorkError, Worktrees, checkout_path};
 use schedule::{DueTask, PASS_BATCH, Priority, Schedule};
@@ -301,6 +301,8 @@ pub struct Service {
     tell_wake: Notify,
     #[cfg(test)]
     visibility_time: AtomicU64,
+    #[cfg(test)]
+    merge_time: AtomicU64,
     forge_until: AtomicU64,
     forge_retry_secs: AtomicU64,
     // Keep the exclusive OS lock for the service lifetime.
@@ -500,6 +502,8 @@ impl Service {
             tell_wake: Notify::new(),
             #[cfg(test)]
             visibility_time: AtomicU64::new(0),
+            #[cfg(test)]
+            merge_time: AtomicU64::new(0),
             forge_until: AtomicU64::new(0),
             forge_retry_secs: AtomicU64::new(0),
             _profile: lock,
@@ -1645,7 +1649,7 @@ impl Service {
             return Err(ServiceError::AnswerInInbox);
         }
         check_amendment(&prior.task, &command, brief_version)?;
-        let command_event = command_event(&command);
+        let command_event = command_event(&prior.task, &command);
         let amendment = matches!(command, Command::Amend(_));
         let explicit_move = matches!(command, Command::Move(_) | Command::MoveWork { .. });
         let returned = matches!(command, Command::MoveWork { .. })
@@ -2158,8 +2162,11 @@ impl Service {
     }
 }
 
-const fn command_event(command: &Command) -> &'static str {
+fn command_event(task: &Task, command: &Command) -> &'static str {
     match command {
+        Command::Answer(nucleus_core::Answer::Retry) if inbox::asks_to_merge(task) => {
+            MERGE_RETRY_AUTHORIZED
+        }
         Command::Answer(nucleus_core::Answer::Extend) => "allowance_extended",
         _ => "command",
     }

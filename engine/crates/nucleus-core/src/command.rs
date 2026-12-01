@@ -49,8 +49,8 @@ impl Question {
     #[must_use]
     pub const fn answer_form(&self) -> &'static str {
         match self {
+            Self::Repair(Repair::MergeUnanswered) | Self::Retry { .. } => "retry",
             Self::Work { .. } | Self::Repair(_) => "work TEXT",
-            Self::Retry { .. } => "retry",
             Self::Allowance { .. } => "extend",
             Self::Accept { .. } => "accept HEAD REASON",
         }
@@ -106,7 +106,7 @@ impl fmt::Display for CommandError {
             Self::DoneRoleRunning => "a task role has not settled",
             Self::DoneMergeInProgress => "the task is merging or closing a merge",
             Self::DoneReasonRequired => "done requires a nonblank reason",
-            Self::OperatorRequired => "the operator must accept the head of a review entry",
+            Self::OperatorRequired => "only the operator can give this answer",
             Self::BriefVersionsExhausted => "the brief version cannot be incremented",
             Self::LaunchSequenceExhausted => "the launch sequence cannot be incremented",
             Self::LaunchNoLongerApplies => {
@@ -1103,6 +1103,15 @@ impl Task {
             Ok(())
         };
         match (&question.question, answer) {
+            (Question::Repair(Repair::MergeUnanswered), answer) => {
+                if !matches!(authority, Authority::Operator { .. }) {
+                    return Err(CommandError::OperatorRequired);
+                }
+                if answer != Answer::Retry {
+                    return Err(CommandError::ExpectedAnswer("retry"));
+                }
+                check_question_head()?;
+            }
             (Question::Repair(Repair::MergeBlocked), Answer::Work(instruction)) => {
                 check_question_head()?;
                 self.move_work(&instruction)?;

@@ -141,7 +141,8 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   retry questions and approves allowance extensions by default, including
   beyond twice the original allowance. The planner uses `complete` to accept
   the exact report version and lane artifact. The operator owns review-entry
-  acceptance without an exact-head approving review.
+  acceptance without an exact-head approving review, and the question about a
+  merge GitHub never answered.
 - Ask the operator with `decision.add [PROJECT] QUESTION --option id=label`
   and repeat `--option` for each choice. Keep the context, consequences and
   recommendation with the question. `decision.list --pending` reads open

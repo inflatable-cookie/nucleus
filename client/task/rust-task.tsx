@@ -686,7 +686,8 @@ function AttentionPanel({
   const r = roles(c);
   const [help, setHelp] = useState(false);
   const color = toneColor(attention.tone, c);
-  const direct = question && ("retry" in question || "allowance" in question);
+  const resend = question && "repair" in question && question.repair === "merge_unanswered";
+  const direct = question && ("retry" in question || "allowance" in question || resend);
   const formOpen = attention.answerOpen || panel === "answer";
   return (
     <View
@@ -732,9 +733,9 @@ function AttentionPanel({
             c={c}
             small
             selected
-            text={"retry" in question ? "Try again" : "Extend allowance"}
+            text={resend ? "Send merge again" : "retry" in question ? "Try again" : "Extend allowance"}
             disabled={busy}
-            onPress={() => onAnswer({ answer: "retry" in question ? "retry" : "extend" })}
+            onPress={() => onAnswer({ answer: "allowance" in question ? "extend" : "retry" })}
           />
         )}
         {question && canAnswer && !direct && !formOpen && (

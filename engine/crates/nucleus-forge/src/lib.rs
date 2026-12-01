@@ -780,18 +780,18 @@ impl GitHub {
 
     /// Recheck the merge decision against fresh GitHub facts, submit its exact
     /// SHA once, then read back. Any later attempt starts with a new read.
-    /// `admit` is awaited after every wait, immediately before the PUT leaves;
-    /// `false` withholds it.
+    /// `admit` receives the base tip just read and is awaited after every wait,
+    /// immediately before the PUT leaves; `false` withholds it.
     ///
     /// # Errors
     /// Returns an error if the preflight cannot verify the target. After a PUT,
     /// the write outcome and subsequent observation are returned separately.
-    pub async fn merge(
+    pub async fn merge<Admission: Future<Output = bool>>(
         &self,
         task: &Task,
         target: &PullTarget,
         require_up_to_date_base: bool,
-        admit: impl Future<Output = bool>,
+        admit: impl FnOnce(Head) -> Admission,
     ) -> Result<MergeAttempt, ForgeError> {
         if !target
             .branches
@@ -850,7 +850,8 @@ impl GitHub {
             .client
             .put(url)
             .json(&json!({ "sha": head, "merge_method": "merge" }));
-        let write = classify_write(self.write(request, admit).await);
+        let admission = async { admit(base.clone()).await };
+        let write = classify_write(self.write(request, admission).await);
         let observed = match write {
             MergeWrite::Deferred { until } => Err(ForgeError::Deferred { until }),
             MergeWrite::Withheld => Err(ForgeError::Withheld),

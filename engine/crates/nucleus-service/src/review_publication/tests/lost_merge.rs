@@ -1,0 +1,373 @@
+//! Spec 070 ruling 77: a merge whose response was lost.
+
+use nucleus_core::{CommandError, OperatorDecline, Phase, Repair};
+use nucleus_store::{MergeAttempts, planning::DecisionAnswerInput};
+
+use super::*;
+use crate::planning::DecisionAnswerSource;
+
+const START: u64 = 1_900_000_000_000;
+
+#[derive(Clone, Copy)]
+pub(super) enum MergeReply {
+    /// The response is lost and GitHub did not merge.
+    Lost,
+    /// The response is lost after GitHub merged.
+    LostAfterMerging,
+    Answer(StatusCode),
+    RateLimited,
+}
+
+pub(super) fn reply(remote: &ForgeFixture, reply: Option<MergeReply>) -> axum::response::Response {
+    match reply {
+        Some(MergeReply::Lost) => StatusCode::BAD_GATEWAY.into_response(),
+        Some(MergeReply::LostAfterMerging) => {
+            remote.merged.store(true, Ordering::Relaxed);
+            StatusCode::BAD_GATEWAY.into_response()
+        }
+        Some(MergeReply::Answer(status)) => status.into_response(),
+        Some(MergeReply::RateLimited) => {
+            (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "1")]).into_response()
+        }
+        None => StatusCode::FORBIDDEN.into_response(),
+    }
+}
+
+/// A published approval waiting to merge, with the clock at [`START`].
+async fn approved(
+    replies: &[MergeReply],
+) -> (
+    Arc<ForgeFixture>,
+    tempfile::TempDir,
+    Service,
+    JoinHandle<()>,
+) {
+    let remote = ForgeFixture::new(10, Delivery::Saved);
+    remote.merge_replies.lock().unwrap().extend(replies);
+    let (home, service, server) = create_service(&remote).await;
+    record_report(&service, Review::Approve).await;
+    assert_eq!(
+        advance(&service).await.unwrap(),
+        Action::Advance(Phase::Merging)
+    );
+    at(&service, 0);
+    (remote, home, service, server)
+}
+
+fn at(service: &Service, elapsed_ms: u64) {
+    service
+        .merge_time
+        .store(START + elapsed_ms, Ordering::Relaxed);
+}
+
+fn restarted(service: Service, remote: &ForgeFixture, elapsed_ms: u64) -> Service {
+    let service = restart_service(service, remote);
+    at(&service, elapsed_ms);
+    service
+}
+
+fn sent(remote: &ForgeFixture) -> usize {
+    remote.merges.lock().unwrap().len()
+}
+
+async fn recorded(service: &Service) -> Option<MergeAttempts> {
+    service
+        .state
+        .lock()
+        .await
+        .store
+        .merge_attempts(TASK)
+        .unwrap()
+}
+
+async fn unanswered(service: &Service) -> Option<u8> {
+    recorded(service).await.map(|attempts| attempts.unanswered)
+}
+
+fn operator() -> nucleus_core::Authority {
+    nucleus_core::Authority::Operator {
+        actor: "fixture".into(),
+    }
+}
+
+const WAITING: Action = Action::Wait(WaitReason::ForgeUnknown);
+const HANDED_OVER: Action = Action::Ask(Question::Repair(Repair::MergeUnanswered));
+
+/// Spend all three attempts across restarts and reach the operator.
+async fn exhaust(mut service: Service, remote: &ForgeFixture) -> Service {
+    for attempt in 1..=3 {
+        let due = u64::from(attempt - 1) * 60_000;
+        if attempt > 1 {
+            at(&service, due - 1);
+            assert_eq!(advance(&service).await.unwrap(), WAITING);
+            assert_eq!(sent(remote), usize::from(attempt) - 1);
+            at(&service, due);
+        }
+        // Two wakes of the same due task send once.
+        let row = service.task(TASK).await.unwrap();
+        let host = service.host.fixture_pass();
+        let (first, second) = tokio::join!(
+            Box::pin(service.advance(&row, &host)),
+            Box::pin(service.advance(&row, &host))
+        );
+        assert_eq!(first.unwrap(), WAITING);
+        assert_eq!(second.unwrap(), WAITING);
+        drop(host);
+        assert_eq!(sent(remote), usize::from(attempt));
+        assert_eq!(unanswered(&service).await, Some(attempt));
+        service = restarted(service, remote, due);
+        assert_eq!(advance(&service).await.unwrap(), WAITING);
+        assert_eq!(sent(remote), usize::from(attempt));
+    }
+    at(&service, 179_999);
+    assert_eq!(advance(&service).await.unwrap(), WAITING);
+    at(&service, 180_000);
+    assert_eq!(advance(&service).await.unwrap(), HANDED_OVER);
+    let mut service = restarted(service, remote, 600_000);
+    for _ in 0..2 {
+        assert_eq!(
+            advance(&service).await.unwrap(),
+            Action::Wait(WaitReason::Question)
+        );
+        service = restarted(service, remote, 900_000);
+    }
+    assert_eq!(sent(remote), 3);
+    service
+}
+
+#[tokio::test]
+async fn an_unanswered_merge_is_resent_a_minute_apart_then_handed_to_the_operator() {
+    let (remote, _home, service, server) = approved(&[MergeReply::Lost; 3]).await;
+    let service = exhaust(service, &remote).await;
+    let head = service.fixture().start.clone();
+    for body in remote.merges.lock().unwrap().iter() {
+        assert_eq!(*body, json!({"sha": head, "merge_method": "merge"}));
+    }
+    let stored: String =
+        rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
+            .unwrap()
+            .query_row(
+                "SELECT detail FROM events WHERE task_id = ?1 AND kind = 'merge_attempt'
+             ORDER BY sequence DESC LIMIT 1",
+                [TASK],
+                |row| row.get(0),
+            )
+            .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&stored).unwrap(),
+        json!({
+            "pullUrl": forge_pull(&head)["html_url"], "head": head, "base": head,
+            "unanswered": 3, "lastAttemptMs": START + 120_000,
+        })
+    );
+    let row = service.task(TASK).await.unwrap();
+    assert_eq!(row.task.operator_question(), Some(&head));
+    let planner = nucleus_core::Authority::Planner {
+        actor: "planner".into(),
+    };
+    let retry = nucleus_core::Command::Answer(nucleus_core::Answer::Retry);
+    assert!(matches!(
+        service.command(TASK, &planner, retry.clone()).await,
+        Err(ServiceError::Core(CommandError::OperatorRequired))
+    ));
+    service.command(TASK, &operator(), retry).await.unwrap();
+    assert_eq!(recorded(&service).await, None);
+    // The operator's answer permits one more write, which GitHub refuses.
+    assert_eq!(
+        advance(&service).await.unwrap(),
+        Action::Ask(Question::Repair(Repair::MergeBlocked))
+    );
+    assert_eq!((sent(&remote), unanswered(&service).await), (4, Some(0)));
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_merge_made_on_github_closes_the_operator_question_without_another_send() {
+    let (remote, _home, service, server) = approved(&[MergeReply::Lost; 3]).await;
+    let service = exhaust(service, &remote).await;
+    remote.merged.store(true, Ordering::Relaxed);
+    assert_eq!(
+        advance(&service).await.unwrap(),
+        Action::Advance(Phase::Merging)
+    );
+    assert_eq!(
+        advance(&service).await.unwrap(),
+        Action::Advance(Phase::Closing)
+    );
+    assert!(service.task(TASK).await.unwrap().task.question().is_none());
+    assert_eq!(sent(&remote), 3);
+    server.abort();
+}
+
+#[tokio::test]
+async fn the_inbox_answer_resends_or_leaves_the_merge_with_the_planner() {
+    for (option, resent) in [("accept", true), ("decline", false)] {
+        let (remote, _home, service, server) = approved(&[MergeReply::Lost; 4]).await;
+        let service = exhaust(service, &remote).await;
+        let row = service.task(TASK).await.unwrap();
+        // The pass reads the PR, which the answer is checked against.
+        advance(&service).await.unwrap();
+        service.native_task_decision(&row).await.unwrap();
+        {
+            let mut state = service.state.lock().await;
+            let project = state
+                .settings
+                .planning_projects()
+                .next()
+                .unwrap()
+                .to_owned();
+            let decision = state.store.decisions(&project, true).unwrap().remove(0);
+            assert!(decision.input.question.contains("never answered the merge"));
+            assert_eq!(
+                decision
+                    .input
+                    .options
+                    .iter()
+                    .map(|option| option.label.as_str())
+                    .collect::<Vec<_>>(),
+                ["Send merge again", "Leave unmerged"]
+            );
+            service
+                .record_decision_answer(
+                    &mut state,
+                    &project,
+                    &decision.id,
+                    DecisionAnswerInput {
+                        option_id: option.into(),
+                        answer: None,
+                        based_on_option_id: None,
+                        note: None,
+                    },
+                    DecisionAnswerSource::Operator(&operator()),
+                )
+                .unwrap();
+        }
+        service.native_task_decision(&row).await.unwrap();
+        let service = restarted(service, &remote, 900_000);
+        let task = service.task(TASK).await.unwrap().task;
+        if resent {
+            assert!(task.question().is_none());
+            assert_eq!(advance(&service).await.unwrap(), WAITING);
+            assert_eq!((sent(&remote), unanswered(&service).await), (4, Some(1)));
+        } else {
+            assert_eq!(
+                task.operator_decline(),
+                Some(OperatorDecline::NoticePending)
+            );
+            assert_eq!(
+                advance(&service).await.unwrap(),
+                Action::Wait(WaitReason::Question)
+            );
+            assert_eq!((sent(&remote), unanswered(&service).await), (3, Some(3)));
+        }
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn a_confirmed_readback_completes_a_lost_merge_without_another_send() {
+    for immediately in [true, false] {
+        let reply = if immediately {
+            MergeReply::LostAfterMerging
+        } else {
+            MergeReply::Lost
+        };
+        let (remote, _home, mut service, server) = approved(&[reply]).await;
+        if !immediately {
+            assert_eq!(advance(&service).await.unwrap(), WAITING);
+            service = restarted(service, &remote, 1);
+            remote.merged.store(true, Ordering::Relaxed);
+        }
+        assert_eq!(
+            advance(&service).await.unwrap(),
+            Action::Advance(Phase::Closing)
+        );
+        assert_eq!(sent(&remote), 1);
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn no_other_readback_of_a_lost_merge_sends_it_again() {
+    let moved = "e".repeat(40);
+    for case in ["base", "head", "closed", "branch", "unreadable"] {
+        let (remote, _home, service, server) = approved(&[MergeReply::Lost]).await;
+        assert_eq!(advance(&service).await.unwrap(), WAITING);
+        match case {
+            "base" => remote
+                .pull_changes
+                .lock()
+                .unwrap()
+                .push(("/base/sha", json!(moved))),
+            "head" => remote
+                .pull_changes
+                .lock()
+                .unwrap()
+                .push(("/head/sha", json!(moved))),
+            "closed" => remote
+                .pull_changes
+                .lock()
+                .unwrap()
+                .push(("/state", json!("closed"))),
+            "branch" => remote
+                .pull_changes
+                .lock()
+                .unwrap()
+                .push(("/base/ref", json!("release"))),
+            _ => remote.pull_unreadable.store(true, Ordering::Relaxed),
+        }
+        let mut service = restarted(service, &remote, 59_999);
+        if case == "base" {
+            // Inside the minute nothing is decided.
+            assert_eq!(advance(&service).await.unwrap(), WAITING);
+        }
+        at(&service, 60_000);
+        let result = advance(&service).await;
+        match case {
+            "base" => assert_eq!(result.unwrap(), HANDED_OVER),
+            "head" => assert_eq!(result.unwrap(), Action::Advance(Phase::Reviewing)),
+            "closed" => assert_eq!(
+                result.unwrap(),
+                Action::Ask(Question::Repair(Repair::PullRequestUnavailable))
+            ),
+            "branch" => assert!(matches!(
+                result,
+                Err(ServiceError::Forge(ForgeError::BaseChanged))
+            )),
+            _ => assert!(matches!(result, Err(ServiceError::Forge(_)))),
+        }
+        service = restarted(service, &remote, 120_000);
+        let _ = advance(&service).await;
+        assert_eq!(sent(&remote), 1, "{case}");
+        assert_eq!(unanswered(&service).await, Some(1), "{case}");
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn an_answered_merge_write_does_not_count_as_unanswered() {
+    for (reply, earlier) in [
+        (MergeReply::Answer(StatusCode::METHOD_NOT_ALLOWED), false),
+        (MergeReply::Answer(StatusCode::CONFLICT), false),
+        (MergeReply::RateLimited, false),
+        (MergeReply::Answer(StatusCode::METHOD_NOT_ALLOWED), true),
+        (MergeReply::RateLimited, true),
+    ] {
+        let replies = if earlier {
+            vec![MergeReply::Lost, reply]
+        } else {
+            vec![reply]
+        };
+        let (remote, _home, service, server) = approved(&replies).await;
+        if earlier {
+            assert_eq!(advance(&service).await.unwrap(), WAITING);
+            at(&service, 60_000);
+        }
+        let _ = advance(&service).await;
+        assert_eq!(sent(&remote), replies.len());
+        // A rate limit says nothing about the earlier lost write.
+        let expected = u8::from(earlier && matches!(reply, MergeReply::RateLimited));
+        assert_eq!(unanswered(&service).await, Some(expected));
+        server.abort();
+    }
+}

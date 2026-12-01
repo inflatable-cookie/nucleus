@@ -335,6 +335,8 @@ pub enum Repair {
     RevisionHasSameHead,
     MergeBlocked,
     MergeUnconfirmed,
+    /// A lost merge response bars another send. The operator answers.
+    MergeUnanswered,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1002,8 +1004,14 @@ impl TryFrom<StoredTask> for Task {
         }
         if stored.question.as_ref().is_some_and(|open| {
             open.operator_decline.is_some()
-                && (stored.identity.entry != Entry::ReviewEntry
-                    || !matches!(&open.question, Question::Accept { head } if open.head.as_ref() == Some(head)))
+                && match &open.question {
+                    Question::Accept { head } => {
+                        stored.identity.entry != Entry::ReviewEntry
+                            || open.head.as_ref() != Some(head)
+                    }
+                    Question::Repair(Repair::MergeUnanswered) => open.head.is_none(),
+                    _ => true,
+                }
         }) {
             return Err("stored operator decline does not match its acceptance question".into());
         }
@@ -1289,12 +1297,33 @@ impl Task {
         self.threads.launch_sequence > 0
     }
 
+    /// The head of an open question which only the operator answers.
     #[must_use]
     pub fn operator_question(&self) -> Option<&Head> {
-        match self.question()? {
+        let open = self.question.as_ref()?;
+        match &open.question {
             Question::Accept { head } if self.identity.entry == Entry::ReviewEntry => Some(head),
+            Question::Repair(Repair::MergeUnanswered) => open.head.as_ref(),
             _ => None,
         }
+    }
+
+    /// Hand the operator an approved merge whose lost response bars another send.
+    pub fn ask_operator_to_merge(&mut self, head: &Head) -> bool {
+        if self.phase != Phase::Merging
+            || self.run.is_some()
+            || self.question.is_some()
+            || self.pr.as_ref().is_none_or(|pr| pr.head != *head)
+        {
+            return false;
+        }
+        self.question = Some(OpenQuestion {
+            head: Some(head.clone()),
+            question: Question::Repair(Repair::MergeUnanswered),
+            delivery: None,
+            operator_decline: None,
+        });
+        true
     }
 
     #[must_use]
