@@ -33,7 +33,17 @@ fn changed_item<T: Serialize>(api: &Api, item: T, author_label: String) -> Respo
     Json(LabeledItem { item, author_label }).into_response()
 }
 
-/// The planning state for the request's project and the project it resolves to.
+/// The state for reading the request's project, which may be archived.
+async fn reading_in<'a>(
+    api: &'a Api,
+    project: Option<&str>,
+    scope: &ControllerScope,
+) -> Result<(StateGuard<'a>, String), ApiError> {
+    Ok(api.service.planning_read_in_scope(project, scope).await?)
+}
+
+/// The planning state for changing the request's active project, and the
+/// project it resolves to.
 async fn planning_in<'a>(
     api: &'a Api,
     project: Option<&str>,
@@ -253,7 +263,7 @@ async fn plan(
     Extension(scope): Extension<ControllerScope>,
     ProjectSelector { project }: ProjectSelector,
 ) -> Result<Json<PlanView>, ApiError> {
-    let (state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    let (state, project) = reading_in(&api, project.as_deref(), &scope).await?;
     let plan = state.store.plan(&project)?;
     let idle = !plan.lanes.iter().any(|entry| entry.horizon == Horizon::Now);
     let documents = state.store.lanes(&project)?;
@@ -329,7 +339,7 @@ async fn items(
     session: Option<Extension<super::board::BrowserSession>>,
     ProjectSelector { project }: ProjectSelector,
 ) -> Result<Response, ApiError> {
-    let (state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    let (state, project) = reading_in(&api, project.as_deref(), &scope).await?;
     let store = &state.store;
     if session.is_some() {
         let projects = state.settings.projects.as_ref();
@@ -774,7 +784,7 @@ async fn decisions(
     ProjectSelector { project }: ProjectSelector,
     Query(query): Query<DecisionQuery>,
 ) -> Result<Json<Vec<LabeledItem<Decision>>>, ApiError> {
-    let (state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    let (state, project) = reading_in(&api, project.as_deref(), &scope).await?;
     Ok(Json(
         state
             .store
@@ -842,7 +852,7 @@ async fn history(
     ProjectSelector { project }: ProjectSelector,
     Path(HistoryPath { kind, id }): Path<HistoryPath>,
 ) -> Result<Response, ApiError> {
-    let (state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    let (state, project) = reading_in(&api, project.as_deref(), &scope).await?;
     let history = state.store.planning_history(&project, kind, &id)?;
     let projects = state.settings.projects.as_ref();
     let history: Vec<BoardHistory> = history

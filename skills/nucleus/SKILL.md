@@ -31,8 +31,9 @@ intent. Dispatch, scope changes and outward actions require their own authority.
 - Only when the user has asked for it, archive or restore a project with
   `nucleus project.archive PROJECT --reason TEXT` or
   `nucleus project.restore PROJECT --reason TEXT`, naming its key or name.
-  Archiving hides the project and keeps its planning and task history. Planning
-  commands refuse it until it's restored. A thread in the archived project loses
+  Archiving hides the project and keeps its planning and task history.
+  `plan.get`, `item.list` and `decision.list` still read it by name; planning
+  changes and new work are refused until it's restored. A thread in the archived project loses
   planner access, so another project's planner or the operator restores it.
   Removal and other project settings stay with the operator.
 - Send an approved brief on stdin to `nucleus task.add [PROJECT]`. For a sweep

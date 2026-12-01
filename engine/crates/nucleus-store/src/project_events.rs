@@ -39,8 +39,9 @@ pub struct ProjectAudit<'a> {
 
 impl Store {
     /// Publish a Projects registry edit with an event for each archived flag it changes.
-    /// Events are written before publication and commit with it, including when the
-    /// file may have been replaced before a durability error.
+    /// Events are written before publication, so a failed event write publishes nothing.
+    /// They commit after it, including when the file may have been replaced before a
+    /// durability error. A commit that fails then leaves the change without its event.
     ///
     /// # Errors
     /// Returns an error if the edit is stale or invalid, or either store cannot save it.

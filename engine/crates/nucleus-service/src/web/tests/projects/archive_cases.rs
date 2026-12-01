@@ -1,6 +1,6 @@
 use super::*;
 
-use nucleus_store::{ProjectAction, ProjectEvent, Projects, planning::Lane};
+use nucleus_store::{ProjectAction, ProjectEvent, Projects};
 
 const BOARD_PROJECTS: &str = "/api/engine/settings/projects";
 
@@ -44,15 +44,112 @@ fn is_archived(registry: &Registry, project: &str) -> bool {
         .archived
 }
 
-async fn planning(registry: &Registry, actor: &str, project: &str) -> [Value; 2] {
+async fn read_planning(registry: &Registry, actor: &str, path: &str) -> Value {
+    let response = caller_request(&registry.api, Method::GET, path, actor, Value::Null).await;
+    assert_eq!(response.status(), StatusCode::OK, "{path}");
+    json_body(response).await
+}
+
+/// Every planning read of a project: its plan, items, decisions and record history.
+async fn planning(registry: &Registry, actor: &str, project: &str) -> Vec<Value> {
+    let root = format!("/v1/planning/{project}");
     let mut read = Vec::new();
-    for collection in ["plan", "items"] {
-        let path = format!("/v1/planning/{project}/{collection}");
-        let response = caller_request(&registry.api, Method::GET, &path, actor, Value::Null).await;
+    for path in ["plan", "items", "decisions", "history/lane/kept"] {
+        read.push(read_planning(registry, actor, &format!("{root}/{path}")).await);
+    }
+    for (kind, list) in [("item", 1), ("decision", 2)] {
+        let id = read[list][0]["id"].as_str().expect("record ID");
+        let path = format!("{root}/history/{kind}/{id}");
+        let history = read_planning(registry, actor, &path).await;
+        assert!(!history.as_array().unwrap().is_empty(), "{path}");
+        read.push(history);
+    }
+    assert_eq!(read[0]["documents"][0]["document"], "## Steps");
+    assert_eq!(read[1].as_array().unwrap().len(), 2);
+    read
+}
+
+/// The paired board's reads of the same records.
+async fn board_planning(board: &Router, cookie: &str, project: &str) -> Vec<Value> {
+    let mut read = Vec::new();
+    for path in ["plan", "items", "decisions", "history/lane/kept"] {
+        let path = format!("/api/engine/planning/{project}/{path}");
+        let response = browser_request(board, Method::GET, &path, Some(cookie), None).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
         read.push(json_body(response).await);
     }
-    read.try_into().unwrap()
+    read
+}
+
+/// An archived project takes no planning change.
+async fn assert_planning_writes_refused(registry: &Registry, project: &str, read: &[Value]) {
+    let lead = read[1]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "lead")
+        .and_then(|item| item["id"].as_str())
+        .expect("lead ID");
+    let decision = read[2][0]["id"].as_str().expect("decision ID");
+    let item = json!({"title":"Changed", "body":"Changed", "lanes":[]});
+    for (method, path, body) in [
+        (
+            Method::PUT,
+            "lanes/kept".to_owned(),
+            json!({"version":1, "title":"Lane", "aim":"Changed", "document":""}),
+        ),
+        (
+            Method::POST,
+            "lanes/kept/status".to_owned(),
+            json!({"status":"done", "note":"Changed"}),
+        ),
+        (
+            Method::PUT,
+            "plan".to_owned(),
+            json!({"version":1, "lanes":[]}),
+        ),
+        (
+            Method::POST,
+            "items".to_owned(),
+            json!({"kind":"lead", "title":"New", "body":"New", "lanes":[]}),
+        ),
+        (Method::PUT, format!("items/{lead}"), item),
+        (
+            Method::POST,
+            format!("items/{lead}/park"),
+            json!({"reason":"Changed", "revisitAt":null}),
+        ),
+        (
+            Method::POST,
+            format!("items/{lead}/promote"),
+            json!({"complexity":"low"}),
+        ),
+        (
+            Method::POST,
+            "decisions".to_owned(),
+            question("Another question?"),
+        ),
+        (
+            Method::POST,
+            format!("decisions/{decision}/answer"),
+            json!({"optionId":"yes", "relayed":"Yes"}),
+        ),
+    ] {
+        let path = format!("/v1/planning/{project}/{path}");
+        let response = caller_request(&registry.api, method, &path, "alpha-planner", body).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+        assert_eq!(
+            json_body(response).await["error"],
+            ServiceError::TellArchivedProject(project.into()).to_string(),
+            "{path}"
+        );
+    }
+}
+
+fn question(text: &str) -> Value {
+    json!({"question": text, "options": [
+        {"id":"yes", "label":"Yes"}, {"id":"no", "label":"No"}
+    ]})
 }
 
 async fn seed_planning(registry: &Registry, actor: &str, project: &str) {
@@ -73,6 +170,7 @@ async fn seed_planning(registry: &Registry, actor: &str, project: &str) {
             "items",
             json!({"kind":"papercut", "title":"Papercut", "body":"Rough", "lanes":[]}),
         ),
+        (Method::POST, "decisions", question("Keep it?")),
     ] {
         let path = format!("/v1/planning/{project}/{path}");
         let response = caller_request(&registry.api, method, &path, actor, body).await;
@@ -96,18 +194,6 @@ async fn assert_settings_record(registry: &Registry, project: &str, shown: &Valu
     );
 }
 
-/// Archiving keeps the plan, lanes, items and task history.
-async fn assert_planning_retained(registry: &Registry, project: &str, lanes: &[Lane]) {
-    {
-        let state = registry.service.state.lock().await;
-        assert_eq!(state.store.plan(project).unwrap().version, 1);
-        assert_eq!(state.store.lanes(project).unwrap(), lanes);
-        assert_eq!(state.store.items(project).unwrap().len(), 2);
-    }
-    let history = get_as(&registry.api, "/v1/tasks/beta-task/history", &BOARD_KEY).await;
-    assert_eq!(history.status(), StatusCode::OK);
-}
-
 #[tokio::test]
 async fn a_planner_archives_and_restores_a_project_without_losing_its_planning() {
     let registry = registry().await;
@@ -117,14 +203,6 @@ async fn a_planner_archives_and_restores_a_project_without_losing_its_planning()
     seed_planning(&registry, "beta-planner", &beta).await;
     registry.task("beta-planner", "beta-task").await;
     let before = planning(&registry, "alpha-planner", &beta).await;
-    let lanes = registry
-        .service
-        .state
-        .lock()
-        .await
-        .store
-        .lanes(&beta)
-        .unwrap();
     let name = registry
         .service
         .settings
@@ -141,6 +219,7 @@ async fn a_planner_archives_and_restores_a_project_without_losing_its_planning()
             browser_request(&board, Method::GET, BOARD_PROJECTS, Some(&operator), None).await;
         json_body(response).await
     };
+    let board_before = board_planning(&board, &operator, &beta).await;
     let mut changes = registry.service.project_changes.subscribe();
 
     let archive = format!("/v1/planning/{beta}/archive");
@@ -163,7 +242,19 @@ async fn a_planner_archives_and_restores_a_project_without_losing_its_planning()
     assert_eq!(shown["actor"], "alpha-planner");
     assert_eq!(shown["reason"], "Asked in chat");
     assert_settings_record(&registry, &beta, shown).await;
-    assert_planning_retained(&registry, &beta, &lanes).await;
+
+    // The archived project's planning and task history stay readable.
+    assert_eq!(planning(&registry, "alpha-planner", &beta).await, before);
+    assert_eq!(board_planning(&board, &operator, &beta).await, board_before);
+    let by_name = format!("/v1/planning-current/items?project={name}");
+    assert_eq!(
+        read_planning(&registry, "alpha-planner", &by_name).await,
+        before[1]
+    );
+    let history = get_as(&registry.api, "/v1/tasks/beta-task/history", &BOARD_KEY).await;
+    assert_eq!(history.status(), StatusCode::OK);
+    assert_planning_writes_refused(&registry, &beta, &before).await;
+    assert_eq!(planning(&registry, "alpha-planner", &beta).await, before);
 
     // A repeat, here by display name, is done and records nothing.
     let by_name = format!("/v1/planning-current/archive?project={name}");
