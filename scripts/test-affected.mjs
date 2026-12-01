@@ -336,7 +336,7 @@ function main(argv) {
   for (const { file, reasons } of tests) console.log(`  ${file}  ← ${reasons[0]}`);
   console.log(`test:affected: ${tests.length} test file(s) affected`);
   if (deferred.length) console.log(`test:affected: ${deferred.length} more file(s) are past the ${MAX_AFFECTED}-file cap and deferred to milestone QA; this is not a finding`);
-  if (serial.length) console.log(`test:affected: wall-clock cases in ${serial.length} selected file(s) require explicit test:timing runs`);
+  if (serial.length) console.log(`test:affected: wall-clock cases in ${serial.length} selected file(s) require explicit npm run test:timing calls`);
   if (unmapped.length) console.log(`test:affected: not in the import graph, so no test is selected for: ${unmapped.join(', ')}`);
   if (!run || !tests.length) return 0;
   const result = spawnSync('npm', ['test', '--', ...tests.map(test => test.file)], { stdio: 'inherit' });
