@@ -487,6 +487,11 @@ Later decisions carry their own attribution.
     retained role returns to Queued if capacity closes before reservation.
     When both are due, Closing and terminal housekeeping alternate with
     ordinary scheduler work. Capacity ordering applies on the ordinary turns.
+    A ready effect outside the launch queue takes precedence over a capacity
+    wake. The scheduler ranks from current occupancy and repository facts for
+    each slot pick, then checks full task state and gates in rank order.
+    A ranking read failure surfaces as a scheduler storage error and defers
+    slot selection for the pass. Independent work and closeout can still run.
     Startup and paged scans keep the identity of a task whose stored brief text
     is unreadable so ordinary task handling can surface its error. That task
     stays out of the launch ranking. A recorded possible send still counts

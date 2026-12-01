@@ -622,8 +622,32 @@ impl Store {
     /// # Errors
     /// Returns an error if row custody cannot be read.
     pub fn occupied_slots(&self, except: &str) -> Result<Slots, StoreError> {
+        self.read_occupied_slots(except, |_| Ok(()))
+    }
+
+    /// Read total, heavy and per-repository occupancy for one scheduler pick.
+    ///
+    /// # Errors
+    /// Returns an error if row custody cannot be read.
+    pub fn slot_occupancy(&self) -> Result<(Slots, BTreeMap<String, u32>), StoreError> {
+        let mut repositories = BTreeMap::new();
+        let slots = self.read_occupied_slots("", |row| {
+            let origin = row.get::<_, String>(1)?.to_ascii_lowercase();
+            let count = repositories.entry(origin).or_insert(0_u32);
+            *count = count.saturating_add(1);
+            Ok(())
+        })?;
+        Ok((slots, repositories))
+    }
+
+    fn read_occupied_slots(
+        &self,
+        except: &str,
+        mut visit: impl FnMut(&Row<'_>) -> rusqlite::Result<()>,
+    ) -> Result<Slots, StoreError> {
         let mut query = self.connection.prepare_cached(
-            "SELECT CASE WHEN json_type(brief, '$.text') = 'text' THEN json_extract(brief, '$.text') END FROM tasks
+            "SELECT CASE WHEN json_type(brief, '$.text') = 'text' THEN json_extract(brief, '$.text') END,
+                    repository FROM tasks
              WHERE id <> ?1 AND phase NOT IN ('done', 'cancelled')
              AND json_extract(run, '$.last_send_at_ms') IS NOT NULL",
         )?;
@@ -631,8 +655,25 @@ impl Store {
         let mut occupied = Slots::default();
         while let Some(row) = rows.next()? {
             occupied.add(declared_weight(row, 0)?.unwrap_or(TaskWeight::Heavy));
+            visit(row)?;
         }
         Ok(occupied)
+    }
+
+    /// Read the origins used to rank waiters before decoding task state.
+    ///
+    /// # Errors
+    /// Returns an error if the database cannot read the origins.
+    pub fn slot_origins(&self, ids: &[&str]) -> Result<BTreeMap<String, String>, StoreError> {
+        let ids = serde_json::to_string(ids)?;
+        let mut query = self.connection.prepare_cached(
+            "SELECT t.id, t.repository FROM json_each(?1) ids JOIN tasks t ON t.id = ids.value
+             WHERE t.phase IN ('queued', 'working', 'reviewing')
+               AND t.hold IS NULL AND t.question IS NULL
+               AND (t.run IS NULL OR json_extract(t.run, '$.last_send_at_ms') IS NULL)",
+        )?;
+        let origins = query.query_map([ids], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(origins.collect::<Result<_, _>>()?)
     }
 
     /// Count other held slots among the repositories in one project.

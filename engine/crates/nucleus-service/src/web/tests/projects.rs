@@ -1269,10 +1269,11 @@ async fn verify_promoted_wakeup_skips_full_project(registry: &Registry, head: &H
         let now = tokio::time::Instant::now();
         let mut state = registry.service.state.lock().await;
         state.schedule.park("beta-run");
-        assert!(state.schedule.due("beta-promoted-mid").unwrap() <= now);
+        assert!(state.schedule.capacity_due(now));
         for id in [
             "alpha-promoted",
             "beta-normal-old",
+            "beta-promoted-mid",
             "beta-promoted-new",
             "beta-promoted-held",
             "beta-promoted-parked",

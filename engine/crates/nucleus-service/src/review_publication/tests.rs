@@ -922,7 +922,8 @@ async fn throttled_resubmission_waits_for_the_server_deadline_after_restart() {
                 .take_ready(
                     &mut state,
                     tokio::time::Instant::now(),
-                    &std::collections::BTreeSet::new()
+                    &std::collections::BTreeSet::new(),
+                    &mut None,
                 )
                 .is_some()
         );

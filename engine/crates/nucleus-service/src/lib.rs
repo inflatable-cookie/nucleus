@@ -536,7 +536,7 @@ impl Service {
         .await
     }
 
-    /// Wait for a due task and process one bounded batch.
+    /// Wait for due scheduler work and process one bounded batch.
     ///
     /// # Errors
     /// Returns an error if the engine cannot verify its volume or read its rows.
@@ -568,13 +568,22 @@ impl Service {
         host: &nucleus_hosts::T3Pass<'_>,
     ) -> Result<Vec<PassOutcome>, ServiceError> {
         self.storage.database().verify()?;
-        let mut first = Some(self.wait_due_task().await?);
+        let mut selection_failure = None;
+        let Some(first) = self.wait_due_task(&mut selection_failure).await? else {
+            return Ok(Vec::new());
+        };
+        let mut first = Some(first);
         let mut results = Vec::with_capacity(PASS_BATCH);
         let mut visited = BTreeSet::new();
         for _ in 0..PASS_BATCH {
             let next = match first.take() {
                 Some(first) => Some(first),
-                None => self.take_ready(&mut *self.state.lock().await, Instant::now(), &visited),
+                None => self.take_ready(
+                    &mut *self.state.lock().await,
+                    Instant::now(),
+                    &visited,
+                    &mut selection_failure,
+                ),
             };
             let Some(task) = next else {
                 break;
@@ -596,7 +605,7 @@ impl Service {
                 }
             }
         }
-        Ok(results)
+        selection_failure.map_or(Ok(results), Err)
     }
 
     async fn run_due_task(
@@ -1138,9 +1147,12 @@ impl Service {
         }
     }
 
-    async fn wait_due_task(&self) -> Result<DueTask, ServiceError> {
+    async fn wait_due_task(
+        &self,
+        selection_failure: &mut Option<ServiceError>,
+    ) -> Result<Option<DueTask>, ServiceError> {
         loop {
-            let (ready, next, housekeeping) = {
+            let (ready, next, housekeeping, capacity_due) = {
                 let mut state = self.state.lock().await;
                 let now = Instant::now();
                 let State {
@@ -1155,20 +1167,27 @@ impl Service {
                     allowance_clock.checkpoint(store, now)?;
                 }
                 let housekeeping = schedule.seed(store, now, capacity_waiters)?;
+                let capacity_due = schedule.capacity_due(now);
                 let ready = if housekeeping {
                     None
                 } else {
-                    self.take_ready(&mut state, now, &BTreeSet::new())
+                    self.take_ready(&mut state, now, &BTreeSet::new(), selection_failure)
                 };
-                (ready, state.schedule.next(), housekeeping)
+                (ready, state.schedule.next(), housekeeping, capacity_due)
             };
             if housekeeping {
                 self.housekeeping_wake.notify_one();
                 self.trash_wake.notify_one();
                 continue;
             }
-            if let Some(ready) = ready {
+            if ready.is_some() {
                 return Ok(ready);
+            }
+            if let Some(error) = selection_failure.take() {
+                return Err(error);
+            }
+            if capacity_due {
+                return Ok(None);
             }
             tokio::select! {
                 () = self.wake.notified() => {},
@@ -1393,7 +1412,7 @@ impl Service {
         let prior_wait = state.wait_reason(id);
         let changed = state.observe_wait_detail(&row.task, wait, detail)?;
         if (owner_action || prior_wait == Some(WaitReason::Capacity)) && prior_wait != wait {
-            self.wake_capacity(&mut state, now);
+            state.wake_capacity(now);
             self.wake.notify_one();
         }
         self.desire_title(&mut state, &row.task, row.number);
@@ -2035,13 +2054,13 @@ impl Service {
         state.forge_requested.remove(id);
         state.activity.remove(id);
         let reweighed = prior.task.brief() != task.brief() && prior.task.weight() != task.weight();
-        if occupied_slot(&prior.task) != occupied_slot(task) || (occupied_slot(task) && reweighed) {
-            self.wake_capacity(state, Instant::now());
-        }
         if (prior.task.queue_priority() != task.queue_priority() || reweighed)
             && state.remove_capacity_waiter(id)
         {
             let _ = state.enqueue_capacity(task);
+        }
+        if occupied_slot(&prior.task) != occupied_slot(task) || (occupied_slot(task) && reweighed) {
+            state.wake_capacity(Instant::now());
         }
         if task.run().is_none()
             && task.hold().is_none()
@@ -2533,6 +2552,12 @@ impl State {
         self.capacity_waiters.len() != before
     }
 
+    fn wake_capacity(&mut self, now: Instant) {
+        if !self.capacity_waiters.is_empty() {
+            self.schedule.wake_capacity(now);
+        }
+    }
+
     fn set_wait(&mut self, id: &str, reason: Option<WaitReason>) -> bool {
         if !reason.is_some_and(WaitReason::is_profile_wait) {
             self.group_waits.remove(id);
@@ -2654,92 +2679,6 @@ fn occupied_slot(task: &Task) -> bool {
 }
 
 impl Service {
-    fn take_ready(
-        &self,
-        state: &mut State,
-        now: Instant,
-        visited: &BTreeSet<String>,
-    ) -> Option<DueTask> {
-        let (priority, id) = state.schedule.pick_ready(now, visited, |priority, id| {
-            // Capacity wakes should compete with other ready waiters. Keep
-            // precedence for effects which do not need a slot.
-            let effect_only = priority == Priority::Effect
-                && !state
-                    .capacity_waiters
-                    .iter()
-                    .any(|(_, _, _, waiting)| waiting == id);
-            let ready = |candidate: &str, effect_only: bool| {
-                state
-                    .schedule
-                    .capacity_ready(candidate, now)
-                    .filter(|ready| !effect_only || *ready == Priority::Effect)
-            };
-            self.capacity_candidate(state, |id| ready(id, effect_only))
-                .or_else(|| {
-                    // When no due waiter fits, keep the order for wait rechecks.
-                    state.capacity_waiters.iter().find_map(|(_, _, _, id)| {
-                        ready(id, priority == Priority::Effect).map(|ready| (ready, id.as_str()))
-                    })
-                })
-        })?;
-        Some(state.schedule.take(priority, id))
-    }
-
-    fn capacity_candidate<'a, T>(
-        &self,
-        state: &'a State,
-        eligible: impl Fn(&str) -> Option<T>,
-    ) -> Option<(T, &'a str)> {
-        let mut candidates = state
-            .capacity_waiters
-            .iter()
-            .filter_map(|waiter| eligible(&waiter.3).map(|ready| (waiter, ready)))
-            .peekable();
-        candidates.peek()?;
-        let limits = slot_limits(state);
-        let occupied = state.store.occupied_slots("").ok()?;
-        if occupied.total >= limits.total {
-            return None;
-        }
-        let mut project_counts = BTreeMap::new();
-        candidates
-            .filter_map(|(&(weight, priority, admission, ref id), ready)| {
-                let task = state.store.row(id).ok().flatten()?.task;
-                if occupied_slot(&task)
-                    || limits.blocks(occupied, task.weight()).is_some()
-                    || !state.dispatch_mode().allows_launch(task.first_launch())
-                    || task.hold().is_some()
-                    || task.question().is_some()
-                    || state.store.dependency_blocked(id).unwrap_or(true)
-                    || state.has_open_usage_decision(&task).unwrap_or(true)
-                {
-                    return None;
-                }
-                let project = self.resolve_project(state, task.identity()).ok()?;
-                let limit = project.slots?;
-                let running = (*project_counts.entry(project.project_id).or_insert_with(|| {
-                    state
-                        .store
-                        .occupied_project_slots("", &project.repositories)
-                        .ok()
-                }))?;
-                (running < limit).then_some(((priority, running, weight, admission, id), ready))
-            })
-            .min_by_key(|(rank, _)| *rank)
-            .map(|((_, _, _, _, id), ready)| (ready, id.as_str()))
-    }
-
-    fn wake_capacity(&self, state: &mut State, now: Instant) {
-        let candidate = self
-            .capacity_candidate(state, |_| Some(()))
-            .map(|((), id)| id.to_owned());
-        if let Some(id) = candidate
-            && !state.schedule.effect_ready(&id, now)
-        {
-            state.schedule.wake(&id, now, Priority::Effect);
-        }
-    }
-
     fn track(&self, state: &mut State, task: &Task) {
         let id = &task.identity().id;
         if !active(task) {
