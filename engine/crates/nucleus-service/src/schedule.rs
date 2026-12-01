@@ -6,13 +6,15 @@ use std::{
 
 use nucleus_core::{Phase, QueuePriority, WaitReason};
 use nucleus_hosts::T3_RETRY_DELAY;
-use nucleus_store::Store;
+use nucleus_store::{Store, StoreError};
 use tokio::time::Instant;
 
-use crate::ServiceError;
+use crate::{Service, ServiceError, State, occupied_slot, slot_limits};
 
 /// Stable waiter keys. Live project usage is added when selecting a run.
 pub(crate) type CapacityWaiters = BTreeSet<(Reverse<bool>, QueuePriority, i64, String)>;
+
+type Ready<'a> = Option<(Priority, &'a str)>;
 
 const SCAN_PAGE: u32 = 32;
 pub(crate) const PASS_BATCH: usize = 8;
@@ -177,6 +179,9 @@ pub(crate) struct Schedule {
     archive_cursor: Option<String>,
     resume: Option<Resume>,
     served_closeout: bool,
+    capacity_wake: Option<Instant>,
+    #[cfg(test)]
+    pub(crate) ranking_reads: std::cell::Cell<usize>,
     /// Whether this process has ranked every stored capacity waiter.
     restored: bool,
 }
@@ -203,6 +208,9 @@ impl Schedule {
             archive_cursor: None,
             resume: None,
             served_closeout: false,
+            capacity_wake: None,
+            #[cfg(test)]
+            ranking_reads: std::cell::Cell::new(0),
             restored: false,
         }
     }
@@ -229,6 +237,14 @@ impl Schedule {
 
     pub(crate) fn park(&mut self, id: &str) {
         self.tasks.insert(id.into(), Pending::default());
+    }
+
+    pub(super) fn wake_capacity(&mut self, now: Instant) {
+        self.capacity_wake.get_or_insert(now);
+    }
+
+    pub(super) fn capacity_due(&self, now: Instant) -> bool {
+        self.capacity_wake.is_some_and(|due| due <= now)
     }
 
     pub(crate) fn recover_workspace(&mut self, id: &str, now: Instant, phase: Phase) -> bool {
@@ -366,44 +382,42 @@ impl Schedule {
         Ok(housekeeping)
     }
 
-    pub(crate) fn pick_ready<'a>(
+    fn ready<'a>(
         &'a self,
         now: Instant,
-        visited: &BTreeSet<String>,
-        prefer_capacity: impl FnOnce(Priority, &str) -> Option<(Priority, &'a str)>,
-    ) -> Option<(Priority, String)> {
+        waiters: &BTreeSet<&str>,
+        independent_only: bool,
+    ) -> (Ready<'a>, Ready<'a>) {
         let mut closeout = None;
         let mut ordinary = None;
         for (id, pending) in &self.tasks {
-            if let Some(ready) = pending.ready(now) {
-                let best = if ready.0 == Priority::Closeout {
-                    &mut closeout
-                } else {
-                    &mut ordinary
-                };
-                let candidate = (ready, id);
-                if best.is_none_or(|prior| candidate < prior) {
-                    *best = Some(candidate);
-                }
+            let Some((priority, due)) = pending.ready(now) else {
+                continue;
+            };
+            let waiter = waiters.contains(id.as_str());
+            let best = if priority == Priority::Closeout {
+                &mut closeout
+            } else if independent_only && waiter {
+                continue;
+            } else {
+                &mut ordinary
+            };
+            // An effect that can run without competing for a slot goes first.
+            let candidate = (
+                priority,
+                priority == Priority::Effect && waiter,
+                due,
+                id.as_str(),
+            );
+            if best.is_none_or(|prior| candidate < prior) {
+                *best = Some(candidate);
             }
         }
-        // Give closeout and ordinary work turns while both are ready.
-        let ((priority, _), id) = if self.served_closeout {
-            ordinary.or(closeout)?
-        } else {
-            closeout.or(ordinary)?
-        };
-        let (priority, id) = if priority == Priority::Closeout {
-            (priority, id.as_str())
-        } else {
-            prefer_capacity(priority, id).unwrap_or((priority, id))
-        };
-        // Start a fresh pass instead of observing the same task again with the
-        // census shared by this pass. Lower priority work stays in the queue.
-        (!visited.contains(id)).then(|| (priority, id.to_owned()))
+        let ready = |(priority, _, _, id)| (priority, id);
+        (closeout.map(ready), ordinary.map(ready))
     }
 
-    pub(crate) fn capacity_ready(&self, id: &str, now: Instant) -> Option<Priority> {
+    fn capacity_ready(&self, id: &str, now: Instant) -> Option<Priority> {
         let (priority, _) = self.tasks.get(id)?.ready(now)?;
         (priority != Priority::Closeout).then_some(priority)
     }
@@ -431,14 +445,28 @@ impl Schedule {
         visited: &BTreeSet<String>,
         waiting: impl IntoIterator<Item = &'a str>,
     ) -> Option<DueTask> {
-        let (priority, id) = self.pick_ready(now, visited, |priority, _| {
-            waiting.into_iter().find_map(|id| {
-                let candidate = self.capacity_ready(id, now)?;
-                (priority != Priority::Effect || candidate == Priority::Effect)
-                    .then_some((candidate, id))
-            })
-        })?;
-        Some(self.take(priority, id))
+        let (closeout, ordinary) = self.ready(now, &BTreeSet::new(), false);
+        let (priority, id) = if self.served_closeout {
+            ordinary.or(closeout)?
+        } else {
+            closeout.or(ordinary)?
+        };
+        let (priority, id) = if priority == Priority::Closeout {
+            (priority, id)
+        } else {
+            waiting
+                .into_iter()
+                .find_map(|id| {
+                    let candidate = self.capacity_ready(id, now)?;
+                    (priority != Priority::Effect || candidate == Priority::Effect)
+                        .then_some((candidate, id))
+                })
+                .unwrap_or((priority, id))
+        };
+        if visited.contains(id) {
+            return None;
+        }
+        Some(self.take(priority, id.to_owned()))
     }
 
     pub(crate) fn first_service(&mut self, task: &DueTask) -> Option<FirstService> {
@@ -458,6 +486,7 @@ impl Schedule {
         self.tasks
             .values()
             .filter_map(Pending::due)
+            .chain(self.capacity_wake)
             .min()
             .map_or(self.scan_at, |due| due.min(self.scan_at))
     }
@@ -470,11 +499,175 @@ impl Schedule {
         self.tasks.get(id).and_then(Pending::due)
     }
 
-    pub(crate) fn effect_ready(&self, id: &str, now: Instant) -> bool {
-        self.tasks
-            .get(id)
-            .and_then(|pending| pending.deadlines[Priority::Effect as usize])
-            .is_some_and(|due| due <= now)
+    fn can_wake_capacity(&self, id: &str, now: Instant) -> bool {
+        if !self.capacity_due(now)
+            || self
+                .tasks
+                .get(id)
+                .and_then(|pending| pending.ready(now))
+                .is_some_and(|(priority, _)| priority == Priority::Closeout)
+        {
+            return false;
+        }
+        match self.workspace.get(id) {
+            Some(Recovery::CheckAt(after) | Recovery::Volume { after, .. }) => *after <= now,
+            Some(Recovery::Blocked) => false,
+            None => true,
+        }
+    }
+}
+
+impl Service {
+    pub(super) fn take_ready(
+        &self,
+        state: &mut State,
+        now: Instant,
+        visited: &BTreeSet<String>,
+        failure: &mut Option<ServiceError>,
+    ) -> Option<DueTask> {
+        let waiters = state
+            .capacity_waiters
+            .iter()
+            .map(|key| key.3.as_str())
+            .collect();
+        let schedule = &state.schedule;
+        let (closeout, ordinary) = schedule.ready(now, &waiters, failure.is_some());
+        let mut wake_checked = false;
+        let mut wake_candidate = false;
+        let chosen = if closeout.is_some() && !schedule.served_closeout {
+            closeout
+        } else if failure.is_some()
+            || ordinary
+                .is_some_and(|(priority, id)| priority == Priority::Effect && !waiters.contains(id))
+        {
+            ordinary.or(closeout)
+        } else {
+            let ready = |id: &str| schedule.capacity_ready(id, now);
+            let candidate = self.capacity_candidate(state, |id| {
+                if schedule.can_wake_capacity(id, now) {
+                    Some(Priority::Effect)
+                } else {
+                    ready(id)
+                }
+            });
+            match candidate {
+                Ok(candidate) => {
+                    wake_checked = schedule.capacity_due(now);
+                    wake_candidate = wake_checked && candidate.is_some();
+                    candidate
+                        .or_else(|| {
+                            // Recheck the wait even when no candidate fits this pick.
+                            let effect =
+                                ordinary.is_some_and(|(priority, _)| priority == Priority::Effect);
+                            state.capacity_waiters.iter().find_map(|(_, _, _, id)| {
+                                ready(id)
+                                    .filter(|priority| !effect || *priority == Priority::Effect)
+                                    .map(|priority| (priority, id.as_str()))
+                            })
+                        })
+                        .or(ordinary)
+                        .or(closeout)
+                }
+                Err(error) => {
+                    *failure = Some(error);
+                    // Stop ranking for this pass. Closeout and independent work can
+                    // still proceed while the failed decision waits for a retry.
+                    let (_, independent) = schedule.ready(now, &waiters, true);
+                    independent.or(closeout)
+                }
+            }
+        };
+        let chosen = chosen.map(|(priority, id)| (priority, id.to_owned()));
+        if wake_checked {
+            state.schedule.capacity_wake = None;
+        }
+        if wake_candidate && let Some((Priority::Effect, id)) = &chosen {
+            state.schedule.wake(id, now, Priority::Effect);
+        }
+        let (priority, id) = chosen?;
+        // Start a fresh pass before observing the same task again.
+        (!visited.contains(&id)).then(|| state.schedule.take(priority, id))
+    }
+
+    pub(super) fn capacity_candidate<'a, T>(
+        &self,
+        state: &'a State,
+        eligible: impl Fn(&str) -> Option<T>,
+    ) -> Result<Option<(T, &'a str)>, ServiceError> {
+        let candidates: Vec<_> = state
+            .capacity_waiters
+            .iter()
+            .filter_map(|waiter| eligible(&waiter.3).map(|ready| (waiter, ready)))
+            .collect();
+        if candidates.is_empty() {
+            return Ok(None);
+        }
+        let limits = slot_limits(state);
+        #[cfg(test)]
+        state.schedule.ranking_reads.update(|reads| reads + 1);
+        let (occupied, repositories) = state.store.slot_occupancy()?;
+        if occupied.total >= limits.total {
+            return Ok(None);
+        }
+        let ids: Vec<_> = candidates.iter().map(|(key, _)| key.3.as_str()).collect();
+        #[cfg(test)]
+        state.schedule.ranking_reads.update(|reads| reads + 1);
+        let origins = state.store.slot_origins(&ids)?;
+        let mut projects = BTreeMap::new();
+        let mut ranked: Vec<_> = candidates
+            .into_iter()
+            .filter_map(|(key, ready)| {
+                let (weight, priority, admission, id) = key;
+                if weight.0 && occupied.heavy >= limits.heavy {
+                    return None;
+                }
+                let (project_id, project, repository) =
+                    state.settings.project_for_origin(origins.get(id)?)?;
+                if project.archived || repository.host_project.is_none() {
+                    return None;
+                }
+                let running = *projects.entry(project_id).or_insert_with(|| {
+                    project
+                        .repositories
+                        .iter()
+                        .filter_map(|repo| repositories.get(&repo.origin.to_ascii_lowercase()))
+                        .copied()
+                        .fold(0_u32, u32::saturating_add)
+                });
+                (running < state.settings.project_slots(project_id))
+                    .then_some(((priority, running, weight, admission, id), ready))
+            })
+            .collect();
+        ranked.sort_unstable_by_key(|(rank, _)| *rank);
+        // Read full task state and its gates only as far as the first eligible rank.
+        for ((_, _, _, _, id), ready) in ranked {
+            #[cfg(test)]
+            state.schedule.ranking_reads.update(|reads| reads + 1);
+            let task = match state.store.row(id) {
+                Ok(Some(row)) => row.task,
+                Ok(None) | Err(StoreError::UnreadableTask(_)) => continue,
+                Err(error) => return Err(error.into()),
+            };
+            if !matches!(
+                task.phase(),
+                Phase::Queued | Phase::Working | Phase::Reviewing
+            ) || occupied_slot(&task)
+                || limits.blocks(occupied, task.weight()).is_some()
+                || !state.dispatch_mode().allows_launch(task.first_launch())
+                || task.hold().is_some()
+                || task.question().is_some()
+                || self.task_scope(task.identity()).is_err()
+                || state.settings.project_for_task(task.identity()).is_none()
+            {
+                continue;
+            }
+            #[cfg(test)]
+            state.schedule.ranking_reads.update(|reads| reads + 1);
+            if !state.store.dependency_blocked(id)? && !state.has_open_usage_decision(&task)? {
+                return Ok(Some((ready, id)));
+            }
+        }
+        Ok(None)
     }
 }
 

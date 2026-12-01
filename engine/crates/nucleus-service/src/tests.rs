@@ -1083,10 +1083,23 @@ async fn a_cancelled_run_wakes_the_oldest_slot_waiter_before_native_cleanup() {
         revoked.task.run().is_some(),
         "native cleanup still owns the run"
     );
-    let state = service.state.lock().await;
+    let mut state = service.state.lock().await;
     let now = Instant::now();
-    assert!(state.schedule.effect_ready("z-first", now));
-    assert!(!state.schedule.effect_ready("a-second", now));
+    let closeout = service
+        .take_ready(&mut state, now, &BTreeSet::new(), &mut None)
+        .unwrap();
+    assert_eq!(
+        (closeout.id.as_str(), closeout.priority),
+        ("holder", Priority::Closeout)
+    );
+    let capacity = service
+        .take_ready(&mut state, now, &BTreeSet::new(), &mut None)
+        .unwrap();
+    assert_eq!(
+        (capacity.id.as_str(), capacity.priority),
+        ("z-first", Priority::Effect)
+    );
+    assert!(state.schedule.due("a-second").unwrap() > now);
 }
 
 pub(super) fn verified_native_fixture(host: T3, root: &std::path::Path) -> T3 {
@@ -1293,7 +1306,7 @@ async fn run_workspace_recheck(
             nucleus_hosts::T3_RETRY_DELAY,
         );
         service
-            .take_ready(&mut state, due, &BTreeSet::new())
+            .take_ready(&mut state, due, &BTreeSet::new(), &mut None)
             .expect("workspace recheck is ready at its deadline")
     };
     assert_eq!(recovery.id, task);

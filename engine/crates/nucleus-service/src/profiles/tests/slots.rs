@@ -430,7 +430,12 @@ async fn finish_slot_task(service: &Service, id: &str) {
 async fn assert_next_slot(service: &Service, expected: &str) {
     let mut state = service.state.lock().await;
     let due = service
-        .take_ready(&mut state, tokio::time::Instant::now(), &BTreeSet::new())
+        .take_ready(
+            &mut state,
+            tokio::time::Instant::now(),
+            &BTreeSet::new(),
+            &mut None,
+        )
         .unwrap();
     assert_eq!(due.id, expected);
 }
@@ -495,7 +500,7 @@ async fn an_unreadable_possibly_sent_run_keeps_all_its_slots() {
         ));
     }
     assert_eq!(
-        service.capacity_candidate(&state, |_| Some(())),
+        service.capacity_candidate(&state, |_| Some(())).unwrap(),
         Some(((), "normal")),
         "normal work in another project can use the spare slot"
     );
@@ -505,7 +510,12 @@ async fn an_unreadable_possibly_sent_run_keeps_all_its_slots() {
         service.launch_wait_in(&state, &normal.task, false).unwrap(),
         Some((WaitReason::Capacity, Some(crate::WaitDetail::SlotCap(label)))) if label == "Waiting for a total slot (1/1)"
     ));
-    assert!(service.capacity_candidate(&state, |_| Some(())).is_none());
+    assert!(
+        service
+            .capacity_candidate(&state, |_| Some(()))
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -632,9 +642,190 @@ async fn a_burst_of_free_slots_gives_each_waiting_project_one_run() {
     let mut state = service.state.lock().await;
     assert!(
         service
-            .take_ready(&mut state, tokio::time::Instant::now(), &BTreeSet::new())
+            .take_ready(
+                &mut state,
+                tokio::time::Instant::now(),
+                &BTreeSet::new(),
+                &mut None
+            )
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn a_restarted_backlog_ranks_repeated_picks_with_four_reads_each() {
+    let (_home, service) = project_slots(6).await;
+    store_slot_task(
+        &service,
+        (SIBLING_REPO, "busy", "normal"),
+        QueuePriority::Normal,
+    )
+    .await;
+    occupy_worker_slot(&service, "busy").await;
+    for (repo, id, weight, priority) in [
+        (REPOSITORY, "a-promoted", "normal", QueuePriority::Promoted),
+        (SECOND_REPO, "b-heavy", "heavy", QueuePriority::Normal),
+        (THIRD_REPO, "c-heavy", "heavy", QueuePriority::Normal),
+        (THIRD_REPO, "c-normal", "normal", QueuePriority::Normal),
+    ] {
+        store_slot_task(&service, (repo, id, weight), priority).await;
+    }
+    for i in 0..24 {
+        for (label, repo) in [("a", REPOSITORY), ("b", SECOND_REPO), ("c", THIRD_REPO)] {
+            let id = format!("backlog-{label}-{i:02}");
+            store_slot_task(&service, (repo, &id, "normal"), QueuePriority::Normal).await;
+        }
+    }
+    {
+        let mut state = service.state.lock().await;
+        state.schedule = crate::Schedule::new();
+        state.capacity_waiters.clear();
+        let dispatch = state.settings.dispatch.as_mut().unwrap();
+        dispatch.heavy_slots = 1;
+        dispatch.project_default_slots = 2;
+        let crate::State {
+            store,
+            schedule,
+            capacity_waiters,
+            ..
+        } = &mut *state;
+        let now = schedule.next();
+        schedule.seed(store, now, capacity_waiters).unwrap();
+        assert_eq!(capacity_waiters.len(), 76);
+        schedule.park("busy");
+        // A real effect is ready even though a slot waiter has an older effect deadline.
+        schedule.wake("a-promoted", now, crate::Priority::Effect);
+        let later = now + std::time::Duration::from_millis(1);
+        schedule.wake("busy", later, crate::Priority::Effect);
+        state.wake_capacity(now);
+        state.wake_capacity(later);
+        let mut failure = None;
+        let effect = service
+            .take_ready(&mut state, later, &BTreeSet::new(), &mut failure)
+            .unwrap();
+        assert_eq!(
+            (effect.id.as_str(), effect.priority),
+            ("busy", crate::Priority::Effect)
+        );
+        assert!(failure.is_none());
+        assert_eq!(state.schedule.ranking_reads.get(), 0);
+    }
+
+    for (index, expected) in ["a-promoted", "b-heavy", "c-normal", "backlog-b-00"]
+        .into_iter()
+        .enumerate()
+    {
+        assert_next_slot(&service, expected).await;
+        let state = service.state.lock().await;
+        // At Normal usage: occupancy, origins, the winning row and its prerequisite gate.
+        assert_eq!(state.schedule.ranking_reads.get(), 4 * (index + 1));
+        drop(state);
+        occupy_worker_slot(&service, expected).await;
+    }
+}
+
+#[tokio::test]
+async fn an_unreadable_waiter_is_skipped_but_a_failed_gate_fails_the_pass() {
+    let (_home, service) = project_slots(2).await;
+    store_slot_task(
+        &service,
+        (REPOSITORY, "unreadable", "heavy"),
+        QueuePriority::Promoted,
+    )
+    .await;
+    store_slot_task(
+        &service,
+        (SECOND_REPO, "healthy", "normal"),
+        QueuePriority::Normal,
+    )
+    .await;
+    store_slot_task(
+        &service,
+        (REPOSITORY, "closed", "normal"),
+        QueuePriority::Normal,
+    )
+    .await;
+    finish_slot_task(&service, "closed").await;
+
+    let database =
+        rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
+            .unwrap();
+    database
+        .execute(
+            "UPDATE tasks SET brief = json_set(brief, '$.text', 42) WHERE id = 'unreadable'",
+            [],
+        )
+        .unwrap();
+    {
+        let mut state = service.state.lock().await;
+        let crate::State {
+            store,
+            schedule,
+            capacity_waiters,
+            ..
+        } = &mut *state;
+        let now = schedule.next();
+        schedule.seed(store, now, capacity_waiters).unwrap();
+        assert!(matches!(
+            store.row("unreadable"),
+            Err(nucleus_store::StoreError::UnreadableTask(_))
+        ));
+        // The waiter was enqueued before its row became unreadable.
+        assert!(capacity_waiters.iter().any(|key| key.3 == "unreadable"));
+        assert_eq!(
+            service.capacity_candidate(&state, |_| Some(())).unwrap(),
+            Some(((), "healthy"))
+        );
+
+        state
+            .schedule
+            .wake("healthy", now, crate::Priority::Decision);
+        state
+            .schedule
+            .wake("closed", now, crate::Priority::Closeout);
+        state
+            .schedule
+            .take(crate::Priority::Closeout, "closed".into());
+        state
+            .schedule
+            .wake("closed", now, crate::Priority::Closeout);
+    }
+    database
+        .execute(
+            "ALTER TABLE task_dependencies RENAME TO unavailable_dependencies",
+            [],
+        )
+        .unwrap();
+
+    let result = service.pass().await;
+    assert!(matches!(
+        result,
+        Err(ServiceError::Store(nucleus_store::StoreError::Sqlite(_)))
+    ));
+    {
+        let state = service.state.lock().await;
+        assert_eq!(
+            state.scheduler_error,
+            Some("could not read or update scheduler storage")
+        );
+        assert!(
+            state.schedule.due("closed").is_none(),
+            "closeout should still run after a failed rank"
+        );
+        assert!(state.schedule.due("healthy").unwrap() <= tokio::time::Instant::now());
+        assert!(state.last_pass_calls.is_empty());
+        let healthy = state.store.row("healthy").unwrap().unwrap();
+        assert_eq!(healthy.task.phase(), Phase::Queued);
+        assert!(healthy.task.run().is_none());
+    }
+
+    database
+        .execute(
+            "ALTER TABLE unavailable_dependencies RENAME TO task_dependencies",
+            [],
+        )
+        .unwrap();
+    assert_next_slot(&service, "healthy").await;
 }
 
 #[tokio::test]
