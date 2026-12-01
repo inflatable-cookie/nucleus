@@ -1338,6 +1338,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
         ...task("board-task", taskPhase, "board-fixture#80"),
         number: 80,
         title: "Standalone task",
+        lanes: ["delivery"],
         lifecycle: { ...task("board-task", taskPhase).lifecycle, admittedAtMs: taskPhase === "queued" ? now - 4 * 60_000 : now - 12 * 60_000 },
         stateLabel: taskPhase === "queued" ? "Waiting for capacity" : workerRunning ? "Working" : "Working*",
         stateSinceMs: taskPhase === "queued" ? null : now - 12 * 60_000,
@@ -2268,6 +2269,10 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   await click("Open lane Delivery");
   await eventually(() => selector("Recently finished")?.textContent?.includes("Completed fixture") === true,
     "the terminal cards appear in their lane");
+  const flight = selector("In flight")!.textContent!;
+  assert.match(flight, /1 task/);
+  assert.match(flight, /Standalone task/);
+  assert.doesNotMatch(flight, /Held task/, "tasks outside this lane stay out of its list");
   const finishedText = () => selector("Recently finished")!.textContent!;
   assert.match(finishedText(), /4 in total/);
   assert.match(finishedText(), /Completed PR fixture[^]*PR #79/);

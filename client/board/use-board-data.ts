@@ -106,7 +106,7 @@ function pullRequestNumber(url: string | null | undefined): number | null {
 
 /**
  * The Planning tab's reads: the projects it lists, the open lane, its document
- * and task page, and the lane's leads.
+ * and task list, and the lane's leads.
  */
 export function usePlanningData({
   scope,
@@ -124,7 +124,6 @@ export function usePlanningData({
   onLeaveLane: () => void;
 }) {
   const fetchLaneDocument = useRpc(api.laneDocumentGet);
-  const fetchLaneTaskPage = useRpc(api.laneTaskPage);
   const { planQuery, boardLeads } = records;
   const { lanes, members, taskCounts } = useMemo(() => {
     const members = new Map<api.LaneView, RustTask[]>();
@@ -174,7 +173,6 @@ export function usePlanningData({
     });
     return { lanes, members, taskCounts };
   }, [planQuery.data, state?.lanes, state?.projects, rustTasks]);
-  const [laneTaskOffset, setLaneTaskOffset] = useState(0);
   // A lane opened from Planning keeps the project context it was found in (#866): the
   // search reaches past the chosen project, so the open lane stays in scope.
   const [planningPin, setPlanningPin] = useState("");
@@ -224,20 +222,6 @@ export function usePlanningData({
     refetchInterval: false,
     staleTime: Infinity,
   });
-  useEffect(() => setLaneTaskOffset(0), [planningLaneProject, planningLane]);
-  const laneTasksQuery = useQuery({
-    queryKey: ["nucleus", "lane-tasks", planningLaneProject, planningLane, laneTaskOffset],
-    queryFn: () =>
-      fetchLaneTaskPage({
-        lane: planningLane!,
-        offset: laneTaskOffset,
-        limit: 25,
-      }),
-    // The Rust engine serves lane tasks from its own task list; this TypeScript page is never read.
-    enabled: false,
-    refetchInterval: false,
-    staleTime: Infinity,
-  });
   // The open lane's leads and papercuts come from every project that lists the lane, whatever the
   // chooser shows, so the lane screen's counts are the lane's own (#867). A lane no project lists falls
   // back to the projects in scope, as it did before (#866).
@@ -267,9 +251,6 @@ export function usePlanningData({
     setPlanningStep,
     setPlanningPin,
     documentQuery,
-    laneTasksQuery,
-    laneTaskOffset,
-    setLaneTaskOffset,
     planningLaneRecord,
     taskCounts,
     rustLaneTasks: planningLaneRecord && members.get(planningLaneRecord),

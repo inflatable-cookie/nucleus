@@ -19,7 +19,6 @@ import { useProjectSelectorActions } from "./project-selector-actions";
 import { ProjectManagementView } from "./project-management-view";
 import { useQueryClient } from "@tanstack/react-query";
 import * as api from "../shared/contracts";
-import type { TaskSummary } from "../shared/contracts";
 import { hiddenQueuedByProject } from "../shared/queued-more";
 import { planSaveInput } from "../shared/planning-tab";
 import {
@@ -306,9 +305,6 @@ export function MainSurface({
     setPlanningStep,
     setPlanningPin,
     documentQuery,
-    laneTasksQuery,
-    laneTaskOffset,
-    setLaneTaskOffset,
     planningLaneRecord,
     rustLaneTasks,
     taskCounts,
@@ -822,36 +818,16 @@ export function MainSurface({
                           version,
                         })
                       }
-                      tasks={
-                        rustBoard
-                          ? {
-                              total: rustLaneTasks?.length,
-                              rows: (
-                                <RustListRows
-                                  c={c}
-                                  view="working"
-                                  rust={{
-                                    ...rustListProps,
-                                    tasks: rustLaneTasks,
-                                  }}
-                                />
-                              ),
-                            }
-                          : {
-                              items: laneTasksQuery.data?.tasks,
-                              error: laneTasksQuery.error
-                                ? planMessage(laneTasksQuery.error)
-                                : undefined,
-                              total: laneTasksQuery.data?.total,
-                              offset: laneTaskOffset,
-                              nextOffset: laneTasksQuery.data?.nextOffset,
-                            }
-                      }
-                      onLoadMoreTasks={(offset) => setLaneTaskOffset(offset)}
-                      onLoadPreviousTasks={() =>
-                        setLaneTaskOffset(Math.max(0, laneTaskOffset - 25))
-                      }
-                      onRetryTasks={() => void laneTasksQuery.refetch()}
+                      tasks={{
+                        total: rustLaneTasks?.length,
+                        rows: rustBoard ? (
+                          <RustListRows
+                            c={c}
+                            view="working"
+                            rust={{ ...rustListProps, tasks: rustLaneTasks }}
+                          />
+                        ) : undefined,
+                      }}
                       leads={{
                         items: leadsQuery.data
                           ? boardLeads.filter((lead) => laneCards.has(lead))
@@ -861,7 +837,6 @@ export function MainSurface({
                           : undefined,
                       }}
                       onRetryLeads={() => void leadsQuery.refetch()}
-                      onOpenTask={selectRustTask}
                       onOpenLead={(lead) => {
                         if (isPapercut(lead))
                           selectPapercut(lead.id, lead.projectKey);

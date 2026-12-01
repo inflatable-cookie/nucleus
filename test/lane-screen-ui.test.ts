@@ -8,7 +8,6 @@ import type {
   LaneDocumentVersion,
   LaneView,
   Project,
-  TaskSummary,
 } from "../shared/contracts";
 import type {
   LaneDocumentRead,
@@ -51,21 +50,6 @@ const latest = version(
 );
 const earlier = version(2, "# Alpha\n\nAn earlier wording.");
 
-const work = (
-  id: string,
-  title: string,
-  phase: string = "working",
-): TaskSummary =>
-  ({
-    id,
-    title,
-    phase,
-    held: false,
-    lanes: ["alpha-lane"],
-    reason: "",
-    repoPath: "/alpha",
-    version: 1,
-  }) as unknown as TaskSummary;
 const lead = (
   id: string,
   title: string,
@@ -90,11 +74,8 @@ type Over = {
   busy?: boolean;
   doc?: LaneDocumentRead;
   draft?: LaneDraft | null;
-  tasks?: LaneListRead<TaskSummary>;
+  tasks?: { total?: number; rows?: React.ReactNode };
   leads?: LaneListRead<BoardLead>;
-  onLoadMoreTasks?: (offset: number) => void;
-  onLoadPreviousTasks?: () => void;
-  onRetryTasks?: () => void;
   onSaveDocument?: (input: { version: number; text: string }) => Promise<void>;
   readVersion?: (version: number) => Promise<LaneDocumentVersion | null>;
 };
@@ -137,12 +118,8 @@ async function mountLane(over: Over = {}) {
           log.reads.push(number);
           return number === 2 ? earlier : number === 3 ? latest : null;
         }),
-      tasks: props.tasks ?? { items: [] },
-      onLoadMoreTasks: props.onLoadMoreTasks,
-      onLoadPreviousTasks: props.onLoadPreviousTasks,
-      onRetryTasks: props.onRetryTasks,
+      tasks: props.tasks ?? { total: 0 },
       leads: props.leads ?? { items: [] },
-      onOpenTask: (id: string) => log.opened.push(`task:${id}`),
       onOpenLead: (item: BoardLead) => log.opened.push(`lead:${item.id}`),
       onRetryLeads: () => {},
       onSelectProject: () => {},
@@ -364,98 +341,18 @@ test("a draft from before the tab was left opens in the editor, and Edit never r
   );
 });
 
-test("work counts come from the lane, and a partial list says how many it shows", async () => {
-  const held = {
-    ...work("t1", "Build it"),
-    held: true,
-    hold: { owner: "Tom", reason: "Awaiting the source decision" },
-  } as unknown as TaskSummary;
-  const { ui, log } = await mountLane({
-    lane: { ...lane, liveByPhase: { working: 2 } } as LaneView,
-    tasks: { items: [held] },
-  });
-  assert.match(ui.text(), /In flight\s*2\s*tasks/);
-  assert.match(ui.text(), /Showing 1–1 of 2 live tasks/);
-  assert.match(
-    ui.query(/^Open task Build it/).props.accessibilityLabel,
-    /Held · Awaiting the source decision/,
-  );
-  assert.match(ui.text(), /Build it\s*Working/);
-  assert.doesNotMatch(ui.text(), /Awaiting the source decision/);
-  ui.press(/^Open task Build it/);
-  assert.deepEqual(log.opened, ["task:t1"]);
-});
-
-test("lane work pages through queued tasks beyond the board overflow with the server total", async () => {
-  let requested = -1;
-  const { ui } = await mountLane({
-    lane: { ...lane, liveByPhase: { queued: 30 } } as LaneView,
-    tasks: {
-      items: Array.from({ length: 25 }, (_, i) => work(`t${i}`, `Task ${i}`)),
-      total: 30,
-      offset: 0,
-      nextOffset: 25,
-    },
-    onLoadMoreTasks: (offset) => {
-      requested = offset;
-    },
-  });
-  assert.match(ui.text(), /Showing 1–25 of 30 live tasks/);
-  assert.equal(
-    ui.all("Load next page of lane tasks").length,
-    1,
-    "next follows the list",
-  );
-  ui.all("Load next page of lane tasks")[0].props.onPress();
-  assert.equal(requested, 25);
-  let returned = false;
-  const pageTwo = await mountLane({
-    lane: { ...lane, liveByPhase: { queued: 30 } } as LaneView,
-    tasks: {
-      items: Array.from({ length: 5 }, (_, i) =>
-        work(`t${i + 25}`, `Task ${i + 25}`),
-      ),
-      total: 30,
-      offset: 25,
-      nextOffset: null,
-    },
-    onLoadPreviousTasks: () => {
-      returned = true;
-    },
-  });
-  assert.match(pageTwo.ui.text(), /Showing 26–30 of 30 live tasks/);
-  assert.equal(
-    pageTwo.ui.all("Load previous page of lane tasks").length,
-    1,
-    "previous follows the list",
-  );
-  pageTwo.ui.all("Load previous page of lane tasks")[0].props.onPress();
-  assert.equal(returned, true);
-});
-
-test("work loading is not an empty list, and a failed work read says it may be out of date", async () => {
+test("work loading and empty states remain distinct", async () => {
   const loading = await mountLane({ tasks: {} });
   assert.match(loading.ui.text(), /Loading work…/);
   assert.doesNotMatch(loading.ui.text(), /No tasks running in this lane/);
 
   const empty = await mountLane({
     lane: { ...lane, liveByPhase: {}, terminalCount: 0 } as LaneView,
-    tasks: { items: [] },
+    tasks: { total: 0 },
   });
   assert.match(empty.ui.text(), /No tasks running in this lane/);
   assert.match(empty.ui.text(), /0\s*in total/);
   assert.match(empty.ui.text(), /Nothing finished yet\./);
-
-  let retried = false;
-  const failed = await mountLane({
-    tasks: { error: "timeout" },
-    onRetryTasks: () => {
-      retried = true;
-    },
-  });
-  assert.match(failed.ui.text(), /Couldn’t load work: timeout/);
-  failed.ui.press("Retry loading lane tasks");
-  assert.equal(retried, true);
 });
 
 test("leads and papercuts split the lane's open records, and each opens its record", async () => {
@@ -616,9 +513,8 @@ test("the header names the horizon, open state and other plans; Mark done asks f
       onSaveDocument: async () => {},
       onRetryDocument: () => {},
       readVersion: async () => null,
-      tasks: { items: [] },
+      tasks: { total: 0 },
       leads: { items: [] },
-      onOpenTask: () => {},
       onOpenLead: () => {},
       onSetStatus: (next: string) => status.push(next),
       onSelectProject: (key: string) => status.push(`show:${key}`),
@@ -681,9 +577,8 @@ test("the header names the horizon, open state and other plans; Mark done asks f
       onSaveDocument: async () => {},
       onRetryDocument: () => {},
       readVersion: async () => null,
-      tasks: { items: [] },
+      tasks: { total: 0 },
       leads: { items: [] },
-      onOpenTask: () => {},
       onOpenLead: () => {},
       onSetStatus: (next: string) => closedStatus.push(next),
       c,
