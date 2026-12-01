@@ -262,7 +262,7 @@ export function LaneScreen({
   onSaveDocument: (input: { version: number; text: string }) => Promise<void>;
   onRetryDocument: () => void;
   readVersion: (version: number) => Promise<LaneDocumentVersion | null>;
-  tasks: { total?: number; rows?: React.ReactNode };
+  tasks: { total?: number; error?: boolean; rows?: React.ReactNode };
   leads: LaneListRead<BoardLead>;
   onOpenLead: (lead: BoardLead) => void;
   onRetryLeads?: () => void;
@@ -387,7 +387,6 @@ export function LaneScreen({
 
   const liveTotal = liveTaskCount(lane);
   const attention = laneAttention(lane);
-  const workTotal = tasks.total ?? liveTotal;
   const leadItems = leads.items?.filter((lead) => !isPapercut(lead));
   const cutItems = leads.items?.filter(isPapercut);
   const leadRead = { items: leadItems, error: leads.error };
@@ -424,15 +423,17 @@ export function LaneScreen({
     <View accessibilityLabel="In flight" style={{ gap: space.xs }}>
       {sectionTitle(
         "In flight",
-        <Text style={meta}>
-          {workTotal} {workTotal === 1 ? "task" : "tasks"}
-        </Text>,
+        tasks.total === undefined ? undefined : (
+          <Text style={meta}>
+            {tasks.total} {tasks.total === 1 ? "task" : "tasks"}
+          </Text>
+        ),
       )}
       {tasks.rows === undefined && <Text style={meta}>Loading work…</Text>}
       <BoardCardVariantContext.Provider value="row">
         <View style={{ marginHorizontal: -space.xs }}>{tasks.rows}</View>
       </BoardCardVariantContext.Provider>
-      {tasks.total === 0 && (
+      {tasks.total === 0 && !tasks.error && (
         <View style={{ ...box, alignItems: "center" }}>
           <Text style={meta}>No tasks running in this lane</Text>
         </View>

@@ -74,7 +74,7 @@ type Over = {
   busy?: boolean;
   doc?: LaneDocumentRead;
   draft?: LaneDraft | null;
-  tasks?: { total?: number; rows?: React.ReactNode };
+  tasks?: { total?: number; error?: boolean; rows?: React.ReactNode };
   leads?: LaneListRead<BoardLead>;
   onSaveDocument?: (input: { version: number; text: string }) => Promise<void>;
   readVersion?: (version: number) => Promise<LaneDocumentVersion | null>;
@@ -341,14 +341,37 @@ test("a draft from before the tab was left opens in the editor, and Edit never r
   );
 });
 
-test("work loading and empty states remain distinct", async () => {
-  const loading = await mountLane({ tasks: {} });
-  assert.match(loading.ui.text(), /Loading work…/);
-  assert.doesNotMatch(loading.ui.text(), /No tasks running in this lane/);
+test("engine work loading, failure and empty states remain distinct", async () => {
+  const { RustListRows } = await import("../client/board/inbox-list");
+  let retried = false;
+  const rust = {
+    tasks: undefined,
+    error: null,
+    retry: () => { retried = true; },
+    selected: null,
+    onSelect: () => {},
+    project: () => ({ name: "Alpha", badge: null }),
+  };
+  const loading = await mountLane({
+    tasks: { rows: h(RustListRows, { c, view: "working", rust }) },
+  });
+  assert.match(loading.ui.text(), /Loading engine tasks…/);
+  assert.doesNotMatch(loading.ui.text(), /No tasks running in this lane|1 task/);
+
+  const failed = await mountLane({
+    tasks: {
+      total: 0,
+      error: true,
+      rows: h(RustListRows, { c, view: "working", rust: { ...rust, tasks: [], error: new Error("timeout") } }),
+    },
+  });
+  assert.doesNotMatch(failed.ui.text(), /No tasks running in this lane/);
+  failed.ui.press("Retry loading engine tasks");
+  assert.equal(retried, true);
 
   const empty = await mountLane({
     lane: { ...lane, liveByPhase: {}, terminalCount: 0 } as LaneView,
-    tasks: { total: 0 },
+    tasks: { total: 0, rows: h(RustListRows, { c, view: "working", rust: { ...rust, tasks: [] } }) },
   });
   assert.match(empty.ui.text(), /No tasks running in this lane/);
   assert.match(empty.ui.text(), /0\s*in total/);

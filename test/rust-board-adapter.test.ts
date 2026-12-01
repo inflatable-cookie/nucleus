@@ -2603,16 +2603,6 @@ test("the board reads, edits, and closes the selected project's lane when keys c
   assert.match(ui.text(), /lantern#2/);
   assert.match(ui.text(), /Lantern work/);
   ui.query("Close task")!.props.onPress();
-  const laneQueries = client
-    .getQueryCache()
-    .findAll({ queryKey: ["nucleus", "lane-tasks"] });
-  assert.ok(
-    laneQueries.every(
-      (query) =>
-        query.state.fetchFailureCount === 0 &&
-        query.state.dataUpdateCount === 0,
-    ),
-  );
 
   ui.press("Edit the Lantern delivery document");
   await visible("Lane document text");

@@ -1275,6 +1275,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     },
   };
   let includeCancelledPr = false;
+  let failTaskList = false;
   let hostThemeAvailable = true;
   const fetcher: typeof fetch = async (input, init) => {
     const path = String(input);
@@ -1362,6 +1363,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       if (path === "/api/engine/tasks/board-task/next")
         return Response.json({ ...card, commands: [] });
       assert.equal(path, "/api/engine/tasks");
+      if (failTaskList) return new Response("Fixture task read failed", { status: 503 });
       const completedPr = {
         ...task("finished-pr", "done", "board-fixture#79"),
         attention: "finished" as const,
@@ -2290,6 +2292,15 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     [],
     "lane outcomes do not trigger per-task detail fetches",
   );
+  failTaskList = true;
+  emit("invalidate", { taskId: "board-task", version: 8 });
+  await eventually(() => Boolean(selector("Retry loading engine tasks")),
+    "a failed refresh is visible in the lane work section");
+  assert.ok(selector("In flight")!.contains(selector("Retry loading engine tasks")));
+  assert.match(selector("In flight")!.textContent!, /Standalone task/);
+  failTaskList = false;
+  await click("Retry loading engine tasks");
+  await eventually(() => !selector("Retry loading engine tasks"), "retry clears the failed read");
   includeCancelledPr = true;
   emit("invalidate", { taskId: "cancelled-pr", version: 8 });
   await eventually(() => finishedText().includes("Cancelled PR fixture"),

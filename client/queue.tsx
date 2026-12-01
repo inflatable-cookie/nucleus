@@ -768,13 +768,7 @@ export function MainSurface({
                   readPlan({ project, version })
                 }
                 lanePanel={(laneContext) =>
-                  rustBoard && !rustTasks.data ? (
-                    <RustListRows
-                      c={c}
-                      view="working"
-                      rust={{ ...rustListProps, tasks: undefined }}
-                    />
-                  ) : planningLaneRecord && planningLaneRef ? (
+                  planningLaneRecord && planningLaneRef ? (
                     <LaneScreen
                       key={JSON.stringify([
                         planningLaneRef.project,
@@ -820,6 +814,7 @@ export function MainSurface({
                       }
                       tasks={{
                         total: rustLaneTasks?.length,
+                        error: Boolean(rustTasks.error),
                         rows: rustBoard ? (
                           <RustListRows
                             c={c}
