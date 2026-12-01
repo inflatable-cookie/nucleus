@@ -1539,6 +1539,308 @@ async fn board_pair_code_pairs_device_with_issuer_authority_and_revokes() {
     );
 }
 
+const PLANNER_REVOKE: &str = "/v1/planner/board/revoke";
+const PLANNER_ACTIONS: &str = "/v1/planner/actions";
+
+async fn revoke_revision(api: &Router) -> Value {
+    let response = get_as(api, PLANNER_REVOKE, &PLANNER_KEY).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    json_body(response).await["revision"].clone()
+}
+
+async fn assert_board_session(api: &Router, cookie: &str, status: StatusCode) {
+    let session =
+        browser_request(api, Method::GET, "/api/engine/session", Some(cookie), None).await;
+    assert_eq!(session.status(), status);
+}
+
+#[tokio::test]
+async fn planner_board_revocation_clears_pairings_and_audits_once() {
+    use std::time::Duration;
+
+    let (_home, service, api, _planner_host) = board_pair_fixture().await;
+    let operator = pair_board(&api, &BOARD_KEY).await;
+    let planner = pair_board(&api, &PLANNER_KEY).await;
+    let before_code = revoke_revision(&api).await;
+    let code = issue_pair_code(&api, &planner).await;
+    let link = json_body(post_as(&api, "/v1/board/link", &BOARD_KEY, &json!({})).await).await;
+    let pending_token = link["url"]
+        .as_str()
+        .unwrap()
+        .split_once("#token=")
+        .unwrap()
+        .1;
+    let mut events = browser_request(
+        &api,
+        Method::GET,
+        "/api/engine/events",
+        Some(&operator),
+        None,
+    )
+    .await
+    .into_body()
+    .into_data_stream();
+    assert_event(&mut events, &["event: refresh"]).await;
+
+    let revoke = |revision| json!({"revision": revision, "reason": "  Operator asked to disconnect every device.  "});
+    let stale = post_as(&api, PLANNER_REVOKE, &PLANNER_KEY, &revoke(before_code)).await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json_body(get_as(&api, PLANNER_ACTIONS, &BOARD_KEY).await).await,
+        json!([])
+    );
+
+    let revision = revoke_revision(&api).await;
+    let request = revoke(revision.clone());
+    let first_at = now_ms();
+    let (first, second) = tokio::join!(
+        post_as(&api, PLANNER_REVOKE, &PLANNER_KEY, &request),
+        post_as(&api, PLANNER_REVOKE, &PLANNER_KEY, &request),
+    );
+    let (applied, replay) = if first.status() == StatusCode::OK {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(applied.status(), StatusCode::OK);
+    assert_eq!(json_body(applied).await, json!({"revoked": 4}));
+    assert_eq!(replay.status(), StatusCode::CONFLICT);
+    for cookie in [&operator, &planner] {
+        assert_board_session(&api, cookie, StatusCode::UNAUTHORIZED).await;
+    }
+    assert_eq!(
+        redeem_code(&api, &code).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let pair = Request::post("/api/engine/pair")
+        .header(HOST, LOCAL_HOST)
+        .header("x-nucleus-board", "1")
+        .header(AUTHORIZATION, format!("Bearer {pending_token}"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        api.clone().oneshot(pair).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), events.next())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let file = service.storage.database().path().join("web-sessions.json");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&std::fs::read(file).unwrap()).unwrap(),
+        json!({})
+    );
+
+    let new_device = pair_board(&api, &BOARD_KEY).await;
+    assert_eq!(
+        post_as(&api, PLANNER_REVOKE, &PLANNER_KEY, &request)
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_board_session(&api, &new_device, StatusCode::OK).await;
+    let audit = json_body(get_as(&api, PLANNER_ACTIONS, &BOARD_KEY).await).await;
+    let [record] = audit.as_array().unwrap().as_slice() else {
+        panic!("one revocation record")
+    };
+    assert!(record["id"].as_i64().unwrap() > 0);
+    assert!(record["atMs"].as_u64().unwrap() >= first_at);
+    assert_eq!(
+        record,
+        &json!({
+            "id": record["id"], "atMs": record["atMs"], "actor": "planner",
+            "action": "board.revoke", "target": "board", "change": {"revision": revision},
+            "reason": "Operator asked to disconnect every device.", "outcome": "applied",
+        })
+    );
+}
+
+#[tokio::test]
+async fn planner_board_revocation_requires_a_trusted_caller_and_reason() {
+    let (_home, _service, api, _planner_host) = board_pair_fixture().await;
+    let cookie = pair_board(&api, &PLANNER_KEY).await;
+    let revision = revoke_revision(&api).await;
+    let valid = json!({"revision": revision, "reason": "Operator instruction"});
+    for (key, expected) in [
+        (&BOARD_KEY, StatusCode::FORBIDDEN),
+        (&[1; 32], StatusCode::UNAUTHORIZED),
+    ] {
+        assert_eq!(
+            post_as(&api, PLANNER_REVOKE, key, &valid).await.status(),
+            expected
+        );
+    }
+    assert_eq!(
+        browser_request(
+            &api,
+            Method::POST,
+            PLANNER_REVOKE,
+            Some(&cookie),
+            Some(&valid)
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    for invalid in [
+        json!({"revision": revision}),
+        json!({"revision": revision, "reason": " \t\n "}),
+        json!({"revision": revision, "reason": "é".repeat(4001)}),
+        json!({"revision": revision, "reason": "Operator instruction", "actor": "injected"}),
+    ] {
+        assert_eq!(
+            post_as(&api, PLANNER_REVOKE, &PLANNER_KEY, &invalid)
+                .await
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert_eq!(revoke_revision(&api).await, revision);
+    assert_eq!(
+        json_body(get_as(&api, PLANNER_ACTIONS, &BOARD_KEY).await).await,
+        json!([])
+    );
+    assert_board_session(&api, &cookie, StatusCode::OK).await;
+}
+
+#[tokio::test]
+async fn planner_board_revocation_rechecks_proof_after_admission() {
+    use std::time::Duration;
+
+    let (_home, service, api, _planner_host) = board_pair_fixture().await;
+    let cookie = pair_board(&api, &BOARD_KEY).await;
+    let revision = revoke_revision(&api).await;
+    let payload = json!({"revision": revision, "reason": "Operator instruction"});
+    let (admitted, entered_body) = tokio::sync::oneshot::channel();
+    let (resume, wait) = tokio::sync::oneshot::channel();
+    let body = Body::from_stream(futures_util::stream::once(async move {
+        admitted.send(()).unwrap();
+        wait.await.unwrap();
+        Ok::<_, std::convert::Infallible>(payload.to_string())
+    }));
+    let request = Request::post(PLANNER_REVOKE)
+        .header(HOST, LOCAL_HOST)
+        .header(
+            AUTHORIZATION,
+            format!("Bearer {}", hex::encode(PLANNER_KEY)),
+        )
+        .header("x-nucleus-t3-caller", "planner")
+        .header("content-type", "application/json")
+        .body(body)
+        .unwrap();
+    let reply = tokio::spawn(api.clone().oneshot(request));
+    tokio::time::timeout(Duration::from_secs(1), entered_body)
+        .await
+        .unwrap()
+        .unwrap();
+    let archived = json!({
+        "kind": "thread.updated", "sequence": 17,
+        "thread": {"id": "planner", "projectId": "local-fixture", "archivedAt": "2026-11-23T18:10:00Z"},
+    });
+    service.host.fixture_shell_delta(&archived);
+    service
+        .wake_from_host(nucleus_hosts::ThreadHint::fixture(&archived).unwrap())
+        .await;
+    resume.send(()).unwrap();
+    assert_eq!(
+        reply.await.unwrap().unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        json_body(get_as(&api, PLANNER_ACTIONS, &BOARD_KEY).await).await,
+        json!([])
+    );
+    assert_board_session(&api, &cookie, StatusCode::OK).await;
+}
+
+#[tokio::test]
+async fn planner_board_revocation_requires_both_audit_writes() {
+    let (_home, service, api, _planner_host) = board_pair_fixture().await;
+    let cookie = pair_board(&api, &BOARD_KEY).await;
+    let directory = service.storage.database().path();
+    let database = rusqlite::Connection::open(directory.join("engine.sqlite")).unwrap();
+    let file = directory.join("web-sessions.json");
+    let request =
+        json!({"revision": revoke_revision(&api).await, "reason": "Operator instruction"});
+
+    database
+        .execute_batch(
+            "CREATE TRIGGER fail_intent BEFORE INSERT ON planner_actions
+         BEGIN SELECT RAISE(ABORT, 'injected intent failure'); END;",
+        )
+        .unwrap();
+    let first = post_as(&api, PLANNER_REVOKE, &PLANNER_KEY, &request).await;
+    assert_eq!(first.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        json_body(get_as(&api, PLANNER_ACTIONS, &BOARD_KEY).await).await,
+        json!([])
+    );
+    assert_board_session(&api, &cookie, StatusCode::OK).await;
+
+    database.execute_batch("DROP TRIGGER fail_intent;").unwrap();
+    let original = file.with_extension("backup");
+    std::fs::rename(&file, &original).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let refused = post_as(&api, PLANNER_REVOKE, &PLANNER_KEY, &request).await;
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::rename(original, &file).unwrap();
+    assert_board_session(&api, &cookie, StatusCode::OK).await;
+
+    database
+        .execute_batch(
+            "CREATE TRIGGER fail_outcome BEFORE UPDATE ON planner_actions
+         BEGIN SELECT RAISE(ABORT, 'injected outcome failure'); END;",
+        )
+        .unwrap();
+    let response = post_as(&api, PLANNER_REVOKE, &PLANNER_KEY, &request).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        json_body(response).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("audit outcome could not be recorded")
+    );
+    assert_board_session(&api, &cookie, StatusCode::UNAUTHORIZED).await;
+    assert_eq!(
+        post_as(&api, PLANNER_REVOKE, &PLANNER_KEY, &request)
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let audit = json_body(get_as(&api, PLANNER_ACTIONS, &BOARD_KEY).await).await;
+    let [write_failed, refused] = audit.as_array().unwrap().as_slice() else {
+        panic!("two revocation records")
+    };
+    assert_eq!(write_failed["outcome"], "pending");
+    assert_eq!(refused["outcome"], "refused");
+}
+
+#[tokio::test]
+async fn revoked_session_cannot_finish_issuing_a_pair_code() {
+    let (_home, service, api, _planner_host) = board_pair_fixture().await;
+    let cookie = pair_board(&api, &PLANNER_KEY).await;
+    let code = browser_request(
+        &api,
+        Method::POST,
+        "/api/engine/pair/code",
+        Some(&cookie),
+        None,
+    );
+    tokio::pin!(code);
+    // The browser middleware has read the session and is waiting to recheck
+    // its planner proof. An operator revocation can run while that lock is held.
+    let held = service.state.lock().await;
+    assert!(futures_util::poll!(&mut code).is_pending());
+    let revoked = post_as(&api, "/v1/board/revoke", &BOARD_KEY, &json!({})).await;
+    assert_eq!(revoked.status(), StatusCode::OK);
+    drop(held);
+    assert_eq!(code.await.status(), StatusCode::UNAUTHORIZED);
+}
+
 #[tokio::test]
 async fn board_pair_code_burns_after_five_wrong_attempts_and_expires() {
     let (_home, service, api, _planner_host) = board_pair_fixture().await;

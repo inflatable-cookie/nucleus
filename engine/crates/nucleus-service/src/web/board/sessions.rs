@@ -140,14 +140,22 @@ impl SessionStore {
         Ok(Some((session, refresh)))
     }
 
-    pub fn revoke(&mut self, now: u64) -> io::Result<usize> {
-        self.prune(now);
-        let revoked = self.entries.len();
-        self.commit(BTreeMap::new(), true)?;
-        Ok(revoked)
+    /// Separate refusal to publish from failure to sync the published revocation.
+    pub fn revoke(&mut self, now: u64) -> io::Result<(usize, io::Result<()>)> {
+        let revoked = self.entries.values().filter(|s| s.expires_at > now).count();
+        let directory = self.publish(BTreeMap::new(), true)?;
+        Ok((revoked, directory.sync_all()))
     }
 
     fn commit(&mut self, entries: BTreeMap<String, Session>, sync: bool) -> io::Result<()> {
+        let directory = self.publish(entries, sync)?;
+        if sync {
+            directory.sync_all()?;
+        }
+        Ok(())
+    }
+
+    fn publish(&mut self, entries: BTreeMap<String, Session>, sync: bool) -> io::Result<File> {
         self.directory.verify().map_err(io::Error::other)?;
         let root = self.directory.path();
         let directory = File::open(root)?;
@@ -160,10 +168,7 @@ impl SessionStore {
             .persist(root.join(FILE))
             .map_err(|error| error.error)?;
         self.entries = entries;
-        if sync {
-            directory.sync_all()?;
-        }
-        Ok(())
+        Ok(directory)
     }
 }
 
