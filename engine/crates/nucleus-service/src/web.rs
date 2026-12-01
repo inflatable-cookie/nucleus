@@ -999,7 +999,10 @@ fn command_options(
         && !(inbox_enabled && task.operator_question().is_some())
     {
         let answer = match question {
-            Question::Retry { .. } | Question::Repair(Repair::MergeUnanswered) => Answer::Retry,
+            Question::Retry { .. }
+            | Question::Repair(Repair::MergeUnanswered | Repair::MergeReceiptContradicted) => {
+                Answer::Retry
+            }
             Question::Work { .. } | Question::Repair(_) => Answer::Work("Continue work".into()),
             Question::Allowance { .. } => Answer::Extend,
             Question::Accept { head } => Answer::Accept {

@@ -1,0 +1,1 @@
+Store a positive GitHub merge receipt (merged with its merge commit) with the task before later passes run so stale or unavailable readbacks never trigger a second merge PUT for the same head, and raise an operator decision with both pieces of evidence if readback keeps contradicting the receipt past the verification window.

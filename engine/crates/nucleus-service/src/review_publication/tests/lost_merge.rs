@@ -7,6 +7,7 @@ use super::*;
 use crate::planning::DecisionAnswerSource;
 
 const START: u64 = 1_900_000_000_000;
+const RECEIPT_SHA: &str = "ffffffffffffffffffffffffffffffffffffffff";
 
 #[derive(Clone, Copy)]
 pub(super) enum MergeReply {
@@ -14,6 +15,10 @@ pub(super) enum MergeReply {
     Lost,
     /// The response is lost after GitHub merged.
     LostAfterMerging,
+    /// GitHub answered 200 OK with a positive merge receipt and readback confirms it.
+    MergedReceipt,
+    /// GitHub answered 200 OK with a positive merge receipt, while readback stays open.
+    MergedReceiptStale,
     Answer(StatusCode),
     RateLimited,
 }
@@ -25,6 +30,27 @@ pub(super) fn reply(remote: &ForgeFixture, reply: Option<MergeReply>) -> axum::r
             remote.merged.store(true, Ordering::Relaxed);
             StatusCode::BAD_GATEWAY.into_response()
         }
+        Some(MergeReply::MergedReceipt) => {
+            remote.merged.store(true, Ordering::Relaxed);
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "merged": true,
+                    "sha": RECEIPT_SHA,
+                    "message": "Pull Request successfully merged",
+                })),
+            )
+                .into_response()
+        }
+        Some(MergeReply::MergedReceiptStale) => (
+            StatusCode::OK,
+            Json(json!({
+                "merged": true,
+                "sha": RECEIPT_SHA,
+                "message": "Pull Request successfully merged",
+            })),
+        )
+            .into_response(),
         Some(MergeReply::Answer(status)) => status.into_response(),
         Some(MergeReply::RateLimited) => {
             (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "1")]).into_response()
@@ -92,6 +118,8 @@ fn operator() -> nucleus_core::Authority {
 
 const WAITING: Action = Action::Wait(WaitReason::ForgeUnknown);
 const HANDED_OVER: Action = Action::Ask(Question::Repair(Repair::MergeUnanswered));
+const RECEIPT_CONTRADICTED: Action =
+    Action::Ask(Question::Repair(Repair::MergeReceiptContradicted));
 
 /// Spend all three attempts across restarts and reach the operator.
 async fn exhaust(mut service: Service, remote: &ForgeFixture) -> Service {
@@ -370,4 +398,153 @@ async fn an_answered_merge_write_does_not_count_as_unanswered() {
         assert_eq!(unanswered(&service).await, Some(expected));
         server.abort();
     }
+}
+
+#[tokio::test]
+async fn a_positive_merge_receipt_followed_by_a_confirming_readback_completes() {
+    for immediately in [true, false] {
+        let reply = if immediately {
+            MergeReply::MergedReceipt
+        } else {
+            MergeReply::MergedReceiptStale
+        };
+        let (remote, _home, mut service, server) = approved(&[reply]).await;
+        if !immediately {
+            assert_eq!(advance(&service).await.unwrap(), WAITING);
+            assert_eq!(sent(&remote), 1);
+            let stored = recorded(&service).await.unwrap();
+            assert_eq!(stored.unanswered, 0);
+            assert_eq!(
+                stored.receipt.as_ref().map(nucleus_core::Head::as_str),
+                Some(RECEIPT_SHA)
+            );
+            service = restarted(service, &remote, 30_000);
+            // Still stale inside the verification window: no second PUT.
+            assert_eq!(advance(&service).await.unwrap(), WAITING);
+            assert_eq!(sent(&remote), 1);
+            remote.merged.store(true, Ordering::Relaxed);
+        }
+        assert_eq!(
+            advance(&service).await.unwrap(),
+            Action::Advance(Phase::Closing)
+        );
+        assert_eq!(sent(&remote), 1);
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn a_positive_merge_receipt_contradicted_past_the_window_asks_the_operator_without_writing() {
+    let (remote, _home, service, server) = approved(&[MergeReply::MergedReceiptStale]).await;
+    let head = service.fixture().start.clone();
+    assert_eq!(advance(&service).await.unwrap(), WAITING);
+    assert_eq!(sent(&remote), 1);
+
+    // Receipt is durably stored with the task before any later pass runs.
+    let stored: String =
+        rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
+            .unwrap()
+            .query_row(
+                "SELECT detail FROM events WHERE task_id = ?1 AND kind = 'merge_attempt'
+             ORDER BY sequence DESC LIMIT 1",
+                [TASK],
+                |row| row.get(0),
+            )
+            .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&stored).unwrap(),
+        json!({
+            "pullUrl": forge_pull(&head)["html_url"],
+            "head": head,
+            "base": head,
+            "unanswered": 0,
+            "lastAttemptMs": START,
+            "receipt": RECEIPT_SHA,
+        })
+    );
+
+    // Inside the verification window after a restart: still waits, no second PUT.
+    let service = restarted(service, &remote, 59_999);
+    assert_eq!(advance(&service).await.unwrap(), WAITING);
+    assert_eq!(sent(&remote), 1);
+
+    // Past the verification window: hands over to the operator with both pieces of evidence and no write.
+    at(&service, 60_000);
+    assert_eq!(advance(&service).await.unwrap(), RECEIPT_CONTRADICTED);
+    assert_eq!(sent(&remote), 1);
+
+    let asked_detail: String =
+        rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
+            .unwrap()
+            .query_row(
+                "SELECT detail FROM events WHERE task_id = ?1 AND kind = 'question_asked'
+             ORDER BY sequence DESC LIMIT 1",
+                [TASK],
+                |row| row.get(0),
+            )
+            .unwrap();
+    let asked_detail: Value = serde_json::from_str(&asked_detail).unwrap();
+    assert_eq!(asked_detail["receiptCommit"], json!(RECEIPT_SHA));
+    assert_eq!(asked_detail["observedHead"], json!(head));
+    assert_eq!(asked_detail["observedState"], json!("open"));
+
+    // Subsequent passes across restarts never write again on their own.
+    let service = restarted(service, &remote, 600_000);
+    assert_eq!(
+        advance(&service).await.unwrap(),
+        Action::Wait(WaitReason::Question)
+    );
+    assert_eq!(sent(&remote), 1);
+
+    // Inbox decision carries both the receipt commit and the open PR head.
+    let row = service.task(TASK).await.unwrap();
+    assert_eq!(row.task.operator_question(), Some(&head));
+    service.native_task_decision(&row).await.unwrap();
+    {
+        let state = service.state.lock().await;
+        let project = state
+            .settings
+            .planning_projects()
+            .next()
+            .unwrap()
+            .to_owned();
+        let decision = state.store.decisions(&project, true).unwrap().remove(0);
+        assert!(decision.input.question.contains(RECEIPT_SHA));
+        assert!(decision.input.question.contains(head.as_str()));
+        assert!(decision.input.question.contains("open"));
+        assert_eq!(
+            decision
+                .input
+                .options
+                .iter()
+                .map(|option| option.label.as_str())
+                .collect::<Vec<_>>(),
+            ["Send merge again", "Leave unmerged"]
+        );
+    }
+
+    // Only the operator can answer; a planner is refused.
+    let planner = nucleus_core::Authority::Planner {
+        actor: "planner".into(),
+    };
+    let retry = nucleus_core::Command::Answer(nucleus_core::Answer::Retry);
+    assert!(matches!(
+        service.command(TASK, &planner, retry).await,
+        Err(ServiceError::Core(CommandError::OperatorRequired))
+    ));
+    assert_eq!(sent(&remote), 1);
+
+    // If GitHub later confirms the merge, the question closes without another PUT.
+    remote.merged.store(true, Ordering::Relaxed);
+    assert_eq!(
+        advance(&service).await.unwrap(),
+        Action::Advance(Phase::Merging)
+    );
+    assert_eq!(
+        advance(&service).await.unwrap(),
+        Action::Advance(Phase::Closing)
+    );
+    assert!(service.task(TASK).await.unwrap().task.question().is_none());
+    assert_eq!(sent(&remote), 1);
+    server.abort();
 }

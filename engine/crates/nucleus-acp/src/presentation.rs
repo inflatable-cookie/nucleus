@@ -375,6 +375,9 @@ fn question_summary(question: &Question) -> String {
             Repair::MergeBlocked => "GitHub is blocking the merge.",
             Repair::MergeUnconfirmed => "GitHub has not confirmed the merge.",
             Repair::MergeUnanswered => "GitHub never answered the merge.",
+            Repair::MergeReceiptContradicted => {
+                "GitHub returned a merge receipt, but the pull request still reads as open."
+            }
         }
         .into(),
     }

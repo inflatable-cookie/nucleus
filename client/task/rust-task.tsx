@@ -686,7 +686,11 @@ function AttentionPanel({
   const r = roles(c);
   const [help, setHelp] = useState(false);
   const color = toneColor(attention.tone, c);
-  const resend = question && "repair" in question && question.repair === "merge_unanswered";
+  const resend =
+    question &&
+    "repair" in question &&
+    (question.repair === "merge_unanswered" ||
+      question.repair === "merge_receipt_contradicted");
   const direct = question && ("retry" in question || "allowance" in question || resend);
   const formOpen = attention.answerOpen || panel === "answer";
   return (

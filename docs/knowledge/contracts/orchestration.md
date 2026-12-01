@@ -286,21 +286,26 @@ observed head, merge commit and reason with the task's outcome. See
 Nucleus records each merge attempt before the PUT leaves: the task, PR, head and
 base tip, the count of unanswered attempts and the last attempt time. A write
 withheld before sending records nothing. A refusal or head mismatch clears the
-count. A rate-limit reply removes only its own attempt. Any other unconfirmed
-result stays unanswered, including after a restart
+count. A rate-limit reply removes only its own attempt. A positive merge receipt
+(merged, with its merge commit) clears the unanswered count, records the merge
+commit before any later pass runs, and bars further merge PUTs for that PR and
+head. Any other unconfirmed result stays unanswered, including after a restart
 ([Spec 070 ruling 77](../specs/070-small-engine.md#rulings),
 [attempt record](../../../engine/crates/nucleus-store/src/merge_attempt.rs)).
 
 Each later pass reads the PR first, and a confirmed merge completes the task.
-Another PUT needs the PR open at the recorded head and base, every merge gate
-passing, and 60 seconds since the last attempt. A new head starts afresh after
-its own review. A closed PR or changed base branch follows its usual handling
-without a send.
+Another PUT needs no positive receipt on record, the PR open at the recorded
+head and base, every merge gate passing, and 60 seconds since the last attempt.
+A new head starts afresh after its own review. A closed PR or changed base
+branch follows its usual handling without a send.
 
-The operator gets an Inbox question after three unanswered attempts, or when the
+The operator gets an Inbox question after three unanswered attempts, when the
 base tip has moved since an unanswered one and nothing else sends the task back
-to work. **Send merge again** allows a new round. **Leave unmerged** parks the
-task and tells its planner once. A merge made on GitHub closes the question.
+to work, or when readback keeps showing the PR open at the same head past the
+60-second verification window after a positive merge receipt (with both the
+receipt commit and the open readback). **Send merge again** allows a new round.
+**Leave unmerged** parks the task and tells its planner once. A merge made on
+GitHub closes the question.
 
 ### Manual merges of Nucleus PRs
 

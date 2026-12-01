@@ -49,7 +49,8 @@ impl Question {
     #[must_use]
     pub const fn answer_form(&self) -> &'static str {
         match self {
-            Self::Repair(Repair::MergeUnanswered) | Self::Retry { .. } => "retry",
+            Self::Repair(Repair::MergeUnanswered | Repair::MergeReceiptContradicted)
+            | Self::Retry { .. } => "retry",
             Self::Work { .. } | Self::Repair(_) => "work TEXT",
             Self::Allowance { .. } => "extend",
             Self::Accept { .. } => "accept HEAD REASON",
@@ -1103,7 +1104,10 @@ impl Task {
             Ok(())
         };
         match (&question.question, answer) {
-            (Question::Repair(Repair::MergeUnanswered), answer) => {
+            (
+                Question::Repair(Repair::MergeUnanswered | Repair::MergeReceiptContradicted),
+                answer,
+            ) => {
                 if !matches!(authority, Authority::Operator { .. }) {
                     return Err(CommandError::OperatorRequired);
                 }

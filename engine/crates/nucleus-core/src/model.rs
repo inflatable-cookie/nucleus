@@ -337,6 +337,8 @@ pub enum Repair {
     MergeUnconfirmed,
     /// A lost merge response bars another send. The operator answers.
     MergeUnanswered,
+    /// GitHub returned a merge receipt, but readback still shows the PR open.
+    MergeReceiptContradicted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -852,7 +854,9 @@ impl TryFrom<StoredTask> for Task {
                         stored.identity.entry != Entry::ReviewEntry
                             || open.head.as_ref() != Some(head)
                     }
-                    Question::Repair(Repair::MergeUnanswered) => open.head.is_none(),
+                    Question::Repair(
+                        Repair::MergeUnanswered | Repair::MergeReceiptContradicted,
+                    ) => open.head.is_none(),
                     _ => true,
                 }
         }) {
@@ -1146,13 +1150,24 @@ impl Task {
         let open = self.question.as_ref()?;
         match &open.question {
             Question::Accept { head } if self.identity.entry == Entry::ReviewEntry => Some(head),
-            Question::Repair(Repair::MergeUnanswered) => open.head.as_ref(),
+            Question::Repair(Repair::MergeUnanswered | Repair::MergeReceiptContradicted) => {
+                open.head.as_ref()
+            }
             _ => None,
         }
     }
 
     /// Hand the operator an approved merge whose lost response bars another send.
     pub fn ask_operator_to_merge(&mut self, head: &Head) -> bool {
+        self.ask_operator_merge(head, Repair::MergeUnanswered)
+    }
+
+    /// Hand the operator an approved merge whose positive receipt is contradicted by readback.
+    pub fn ask_operator_about_merge_receipt(&mut self, head: &Head) -> bool {
+        self.ask_operator_merge(head, Repair::MergeReceiptContradicted)
+    }
+
+    fn ask_operator_merge(&mut self, head: &Head, repair: Repair) -> bool {
         if self.phase != Phase::Merging
             || self.run.is_some()
             || self.question.is_some()
@@ -1162,7 +1177,7 @@ impl Task {
         }
         self.question = Some(OpenQuestion {
             head: Some(head.clone()),
-            question: Question::Repair(Repair::MergeUnanswered),
+            question: Question::Repair(repair),
             delivery: None,
             operator_decline: None,
         });

@@ -400,6 +400,29 @@ test("an unanswered merge offers one resend, and only when the engine offers an 
   }
 });
 
+test("a contradicted merge receipt shows the conflict and offers one resend when offered", async () => {
+  const { ui } = await open("receipt-contradicted", {
+    phase: "merging", stateLabel: "Merging · Tom", attention: "attention", wait: "question",
+    question: { repair: "merge_receipt_contradicted" },
+    steps: mergeSteps(), cards: mergeCards(),
+    pullRequest: { url: prUrl, head },
+    verdict: { reviewed: { head, decision: "approve", summary: "Drops the endpoint." } },
+    commands: [...baseCommands, { name: "answer", preflight: "ready" }],
+  });
+  assert.match(ui.text(), /GitHub returned a merge receipt, but the pull request still reads as open\./);
+  assert.ok(!ui.query("Open answer"), "there is no guidance to write");
+  ui.press("Send merge again");
+  await waitFor(
+    () => posts.some(({ path }) => path === "/tasks/receipt-contradicted/commands"),
+    5000,
+    "resend posted",
+  );
+  assert.deepEqual(
+    posts.find(({ path }) => path === "/tasks/receipt-contradicted/commands")?.command,
+    { answer: "retry" },
+  );
+});
+
 test("queued on a prerequisite: the prerequisites, Promoted, and Cancel asks first", async () => {
   const { ui } = await open("queued", {
     phase: "queued", stateLabel: "Queued · prerequisite", attention: "waiting", wait: "prerequisite",
