@@ -236,21 +236,24 @@ pub(super) enum Action {
         #[arg(long = "option", required = true, value_parser = decision_option)]
         options: Vec<DecisionOption>,
     },
-    /// Answer an operator decision.
+    /// Answer an Inbox decision on the operator's instruction, or relay their exact words.
     #[command(name = "decision.answer")]
     DecisionAnswer {
         project: String,
         id: String,
         #[arg(required_unless_present = "answer")]
         option_id: Option<String>,
-        /// Free-text answer to an ordinary decision when relaying from chat.
-        #[arg(long, conflicts_with = "option_id", requires = "relayed")]
+        /// Free-text answer to an ordinary decision. Task decisions need an exact option ID.
+        #[arg(long, conflicts_with = "option_id", requires = "answer_source")]
         answer: Option<String>,
         #[arg(long)]
         note: Option<String>,
         /// The operator's exact words in the asking planner's chat.
-        #[arg(long)]
+        #[arg(long, group = "answer_source")]
         relayed: Option<String>,
+        /// Why the operator instructed you to record this answer. Use only on their instruction.
+        #[arg(long, group = "answer_source", conflicts_with = "note")]
+        reason: Option<String>,
     },
 }
 
@@ -537,14 +540,28 @@ impl Action {
                 answer,
                 note,
                 relayed,
-            } => (
-                Method::POST,
-                Some(project),
-                format!("decisions/{}/answer", segment(&id)?),
-                Some(
-                    json!({ "optionId": option_id.unwrap_or_default(), "answer": answer, "note": note, "relayed": relayed }),
-                ),
-            ),
+                reason,
+            } => {
+                let id = segment(&id)?;
+                let option_id = option_id.unwrap_or_default();
+                if let Some(reason) = reason {
+                    return Ok((
+                        Method::POST,
+                        format!("/v1/planner/decisions/{id}/answer"),
+                        Some(json!({"project": project, "reason": reason, "answer": {
+                            "optionId": option_id, "answer": answer,
+                        }})),
+                    ));
+                }
+                (
+                    Method::POST,
+                    Some(project),
+                    format!("decisions/{id}/answer"),
+                    Some(
+                        json!({"optionId": option_id, "answer": answer, "note": note, "relayed": relayed}),
+                    ),
+                )
+            }
         };
         Ok((method, planning_path(project.as_deref(), &path)?, body))
     }
@@ -712,6 +729,45 @@ mod tests {
                     "optionId": option, "answer": answer, "note": null, "relayed": quote
                 })
             );
+        }
+    }
+
+    #[test]
+    fn instructed_answer_uses_the_planner_route() {
+        let base = ["nucleus", "decision.answer", "Fixture Project", "d-test"];
+        for (args, option, answer) in [
+            (vec!["approve"], "approve", None),
+            (vec!["--answer", "After checks"], "", Some("After checks")),
+        ] {
+            let argv = base
+                .into_iter()
+                .chain(args)
+                .chain(["--reason", "As requested"]);
+            let Action::Planning(action) = Cli::try_parse_from(argv).unwrap().action else {
+                panic!("expected a planning command");
+            };
+            let (method, path, body) = action.request().unwrap();
+            assert_eq!(method, reqwest::Method::POST);
+            assert_eq!(path, "/v1/planner/decisions/d-test/answer");
+            assert_eq!(
+                body.unwrap(),
+                serde_json::json!({
+                    "project": "Fixture Project", "reason": "As requested",
+                    "answer": {"optionId": option, "answer": answer},
+                })
+            );
+        }
+        for invalid in [
+            vec!["--answer", "After checks"],
+            vec![
+                "approve",
+                "--reason",
+                "As requested",
+                "--relayed",
+                "Go ahead",
+            ],
+        ] {
+            assert!(Cli::try_parse_from(base.into_iter().chain(invalid)).is_err());
         }
     }
 

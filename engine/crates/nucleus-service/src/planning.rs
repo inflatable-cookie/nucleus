@@ -8,9 +8,9 @@ use nucleus_forge::Branches;
 use nucleus_store::{
     EventDraft, StoreError, TaskAdmissionFacts, TaskRow, TellSubmission,
     planning::{
-        Decision, DecisionAnswerInput, DecisionInput, DecisionKind, Item, ItemKind, ItemSource,
-        ItemState, ItemWithTimes, PromotionCheck, USAGE_APPROVE, UsagePermission, WriteAt,
-        valid_key,
+        Decision, DecisionAnswerInput, DecisionAnswerOrigin, DecisionInput, DecisionKind, Item,
+        ItemKind, ItemSource, ItemState, ItemWithTimes, PromotionCheck, USAGE_APPROVE,
+        UsagePermission, WriteAt, valid_key,
     },
 };
 use serde::Deserialize;
@@ -59,6 +59,7 @@ enum AdmissionSource<'a> {
 pub(super) enum DecisionAnswerSource<'a> {
     Operator(&'a Authority),
     Relayed { thread: &'a str, quote: String },
+    Instructed { thread: &'a str },
 }
 
 impl AdmissionSource<'_> {
@@ -657,8 +658,10 @@ impl Service {
             .transpose()?
             .flatten();
         let relay_author;
-        let (stamp, relayed, recording_thread) = match source {
-            DecisionAnswerSource::Operator(caller) => (stamp(caller), None, None),
+        let (stamp, origin, recording_thread) = match source {
+            DecisionAnswerSource::Operator(caller) => {
+                (stamp(caller), DecisionAnswerOrigin::Direct, None)
+            }
             DecisionAnswerSource::Relayed { thread, quote }
                 if asking_thread.as_deref() == Some(thread) =>
             {
@@ -668,29 +671,35 @@ impl Service {
                         actor: &relay_author,
                         at_ms: now_ms(),
                     },
-                    Some(quote),
+                    DecisionAnswerOrigin::Relayed(quote),
                     Some(thread),
                 )
             }
             DecisionAnswerSource::Relayed { .. } => return Err(ServiceError::DecisionOperator),
+            DecisionAnswerSource::Instructed { thread } => (
+                WriteAt {
+                    actor: thread,
+                    at_ms: now_ms(),
+                },
+                DecisionAnswerOrigin::Instructed,
+                Some(thread),
+            ),
         };
-        if let Some(decision) = &prior
-            && let Some(target) = decision.task.as_ref()
-            && target.kind == DecisionKind::UsagePermission
-        {
-            let row = self.lookup(state, &target.task_id)?;
-            if self
-                .reconcile_usage_permission(state, &row.task, decision.clone())?
-                .is_none()
-            {
-                return Err(StoreError::PlanningConflict.into());
-            }
+        if let Some(decision) = &prior {
+            self.require_current_usage_permission(state, decision)?;
         }
         let notice = if let Some(decision) = &prior
             && let Some(thread) =
                 asking_thread.filter(|thread| Some(thread.as_str()) != recording_thread)
         {
-            let text = decision_answer_text(decision, &input, stamp.at_ms);
+            let mut text = decision_answer_text(decision, &input, stamp.at_ms);
+            if matches!(origin, DecisionAnswerOrigin::Instructed) {
+                let _ = write!(
+                    text,
+                    "\nRecorded by planner {} on the operator's instruction.",
+                    stamp.actor
+                );
+            }
             let key = new_id("decision")?;
             let tell_id = new_id("tell")?;
             let recorded_at = i64::try_from(stamp.at_ms).unwrap_or(i64::MAX);
@@ -719,7 +728,7 @@ impl Service {
                 id,
                 input,
                 stamp,
-                relayed,
+                origin,
                 submission.as_ref().zip(
                     notice
                         .as_ref()
@@ -740,6 +749,25 @@ impl Service {
         }
         self.decision_changed();
         Ok(decision)
+    }
+
+    fn require_current_usage_permission(
+        &self,
+        state: &mut State,
+        decision: &Decision,
+    ) -> Result<(), ServiceError> {
+        if let Some(target) = decision.task.as_ref()
+            && target.kind == DecisionKind::UsagePermission
+        {
+            let row = self.lookup(state, &target.task_id)?;
+            if self
+                .reconcile_usage_permission(state, &row.task, decision.clone())?
+                .is_none()
+            {
+                return Err(StoreError::PlanningConflict.into());
+            }
+        }
+        Ok(())
     }
 
     fn decision_asking_thread(

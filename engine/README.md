@@ -339,7 +339,8 @@ issuing a one-use link. The ACP reply uses the plain board URL.
 
 ### Agent notes
 
-Agents must not answer Inbox requests or operator decisions. If Tom answers a
-decision in chat, its asking planner may record his exact words with
-`decision.answer ... --relayed` under [Spec 070 ruling 67](../docs/knowledge/specs/070-small-engine.md#rulings).
-Tom answers Inbox requests directly.
+On the operator's instruction, a verified planner can answer an Inbox decision
+with the [audited decision command](../docs/knowledge/contracts/service-boundary.md#planner-actions).
+If Tom answers in the asking planner's chat, that planner may record his exact
+words with `decision.answer ... --relayed` under
+[Spec 070 ruling 67](../docs/knowledge/specs/070-small-engine.md#rulings).

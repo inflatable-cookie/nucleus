@@ -5,13 +5,14 @@
 use nucleus_store::{
     ActionOutcome, DispatchSettings, PlannerAction, PlannerActionIntent, SettingsSnapshot,
     StorageError, StoreError,
+    planning::{Decision, DecisionAnswerInput, DecisionAnswerOrigin},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::{
     ControllerScope, Service, ServiceError, diagnostics::StateGuard, now_ms,
-    project_archive::MAX_REASON_CHARS,
+    planning::DecisionAnswerSource, project_archive::MAX_REASON_CHARS,
 };
 
 const LISTED_ACTIONS: u32 = 100;
@@ -56,6 +57,14 @@ pub(crate) struct DispatchRequest {
     revision: String,
     reason: String,
     change: Map<String, Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct InboxAnswerRequest {
+    project: String,
+    reason: String,
+    answer: DecisionAnswerInput,
 }
 
 #[derive(Serialize)]
@@ -150,6 +159,60 @@ impl Service {
             saved: published.saved,
             changed: published.changed,
         })
+    }
+
+    /// Record an answer against the same decision the Inbox shows. The audit
+    /// covers recording the answer. The scheduler owns any bound task effect.
+    pub(crate) async fn answer_inbox_for_planner(
+        &self,
+        scope: &ControllerScope,
+        id: &str,
+        InboxAnswerRequest {
+            project,
+            reason,
+            mut answer,
+        }: InboxAnswerRequest,
+    ) -> Result<Decision, ServiceError> {
+        let mut delegation = self.delegation(scope, &reason).await?;
+        let project = delegation
+            .state
+            .planning_project(scope, Some(&project))?
+            .to_owned();
+        let prior = delegation
+            .state
+            .store
+            .decision(&project, id)?
+            .ok_or(StoreError::PlanningMissing)?;
+        if answer.note.is_some() {
+            return Err(StoreError::PlanningInput.into());
+        }
+        prior.validate_answer(&answer, &DecisionAnswerOrigin::Instructed)?;
+        answer.note = Some(delegation.reason.to_owned());
+        let record = delegation.begin(
+            "decision.answer",
+            &format!("{project}/{id}"),
+            &json!({"optionId": answer.option_id, "task": prior.task}),
+        )?;
+        let answered = self.record_decision_answer(
+            &mut delegation.state,
+            &project,
+            id,
+            answer,
+            DecisionAnswerSource::Instructed {
+                thread: delegation.actor,
+            },
+        );
+        let recorded = delegation.finish(
+            record,
+            if answered.is_ok() {
+                ActionOutcome::Applied
+            } else {
+                ActionOutcome::Refused
+            },
+        );
+        let answered = answered?;
+        recorded?;
+        Ok(answered)
     }
 
     pub(crate) async fn recent_planner_actions(&self) -> Result<Vec<PlannerAction>, ServiceError> {

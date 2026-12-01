@@ -1,7 +1,10 @@
-use nucleus_core::{Action, Answer, Authority, Command, Question, Repair, Task, WaitReason};
-use nucleus_store::{MERGE_RETRY_AUTHORIZED, TaskRow};
+use nucleus_core::{
+    Action, Answer, Authority, Command, Forge, Observed, Question, Repair, Task, WaitReason,
+};
+use nucleus_store::{MERGE_RETRY_AUTHORIZED, TaskRow, planning::DecisionAnswer};
+use serde_json::json;
 
-use crate::{Preflight, Service, ServiceError, event};
+use crate::{Preflight, Service, ServiceError, State, event, native_inbox::DECLINE};
 
 #[cfg(test)]
 mod tests;
@@ -24,6 +27,37 @@ pub(super) fn asks_to_merge(task: &Task) -> bool {
             Repair::MergeUnanswered | Repair::MergeReceiptContradicted
         ))
     )
+}
+
+fn has_answer_custody(
+    state: &State,
+    task: &Task,
+    forge: &Observed<Forge>,
+) -> Result<bool, ServiceError> {
+    match (task.question(), forge) {
+        (Some(Question::Accept { .. }), Observed::Known(Forge::Merged { pr, .. })) => {
+            Ok(task.pull_request() == Some(pr))
+        }
+        (Some(Question::Repair(repair)), Observed::Known(Forge::Open { pr, .. }))
+            if task.pull_request() == Some(pr) =>
+        {
+            Ok(state
+                .store
+                .merge_attempts(&task.identity().id)?
+                .is_some_and(|attempt| {
+                    attempt.binding.pull_url == pr.url
+                        && attempt.binding.head == pr.head
+                        && match repair {
+                            Repair::MergeReceiptContradicted => attempt.receipt.is_some(),
+                            Repair::MergeUnanswered => {
+                                attempt.unanswered > 0 && attempt.receipt.is_none()
+                            }
+                            _ => false,
+                        }
+                }))
+        }
+        _ => Ok(false),
+    }
 }
 
 impl Service {
@@ -50,9 +84,7 @@ impl Service {
     pub(super) async fn apply_operator_answer(
         &self,
         row: &TaskRow,
-        actor: String,
-        reason: String,
-        declined: bool,
+        answer: DecisionAnswer,
     ) -> Result<Action, ServiceError> {
         let waiting = Action::Wait(WaitReason::Question);
         let Some(head) = row.task.operator_question() else {
@@ -65,9 +97,21 @@ impl Service {
             return Ok(waiting);
         }
         let observation = state.command_observation(&current);
-        let mut updated = current.task.clone();
-        let authority = Authority::Operator { actor };
         let unanswered_merge = asks_to_merge(&current.task);
+        let instructed = answer
+            .on_operator_instruction
+            .then_some(answer.author.as_str());
+        if instructed.is_some() && !has_answer_custody(&state, &current.task, &observation.forge)? {
+            return Ok(waiting);
+        }
+        let mut updated = current.task.clone();
+        let authority = Authority::Operator {
+            actor: instructed.map_or_else(
+                || answer.author.clone(),
+                |thread| format!("planner {thread} on the operator's instruction"),
+            ),
+        };
+        let declined = answer.input.option_id == DECLINE;
         let command = if unanswered_merge {
             Answer::Retry
         } else {
@@ -77,7 +121,10 @@ impl Service {
                 reason: if declined {
                     "Check the declined head".into()
                 } else {
-                    reason
+                    answer
+                        .relayed
+                        .or_else(|| answer.input.note.filter(|note| !note.trim().is_empty()))
+                        .unwrap_or_else(|| "Accept merge in Nucleus Inbox".into())
                 },
             }
         };
@@ -94,23 +141,25 @@ impl Service {
         }
         if declined {
             updated = current.task.clone();
-            if !updated.decline_operator_question(head) {
+            if !updated.decline_operator_question(head, instructed.map(str::to_owned)) {
                 return Ok(waiting);
             }
         }
-        self.commit(
-            &mut state,
-            row,
-            &updated,
-            &event(if declined {
-                "operator_declined"
-            } else if unanswered_merge {
-                MERGE_RETRY_AUTHORIZED
-            } else {
-                "operator_accepted"
-            }),
-            None,
-        )?;
+        let mut audit = event(if declined {
+            "operator_declined"
+        } else if unanswered_merge {
+            MERGE_RETRY_AUTHORIZED
+        } else {
+            "operator_accepted"
+        });
+        if let Some(actor) = instructed {
+            audit.detail = json!({
+                "actor": actor, "head": head, "optionId": answer.input.option_id,
+                "onOperatorInstruction": true,
+            })
+            .to_string();
+        }
+        self.commit(&mut state, row, &updated, &audit, None)?;
         Ok(waiting)
     }
 }

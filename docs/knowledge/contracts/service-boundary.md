@@ -77,8 +77,8 @@ and [validated domains](../../../engine/crates/nucleus-store/src/settings_domain
 ### Planner actions
 
 [Spec 070 ruling 78](../specs/070-small-engine.md#rulings) lets planners take
-operator actions on the operator's instruction. This covers Dispatch settings
-and [board session revocation](#local-web-board).
+operator actions on the operator's instruction. This covers Dispatch settings,
+Inbox answers, and [board session revocation](#local-web-board).
 
 An action needs a verified planner thread attached to an active project, and a
 reason of 1 to 4,000 characters after trimming. The actor is that thread, proved
@@ -92,7 +92,7 @@ as `pending` before the change. It then records one outcome: `applied`, `refused
 caller gets an error and the record stays `pending`. A recorded outcome never
 changes. A request the settings already hold records nothing.
 Unauthorized and malformed requests aren't recorded. Every controller can read
-the records, so they hold no secret.
+the records, so keep credentials and other secrets out of action reasons.
 
 A saved Stop which can't wake every run is `incomplete`, and the caller gets an
 error. The scheduler and a repeated request retry the wake until it lands or
@@ -102,8 +102,22 @@ it. Retries leave the record as it is: it describes the action when it ran.
 
 `nucleus dispatch.get` reads the revision and values. `dispatch.set REVISION
 --reason TEXT` replaces each field named in a JSON object on stdin, through the
-Settings revision check, validator and Stop effects. `planner.actions` lists the
-newest 100 records. See the
+Settings revision check, validator and Stop effects.
+
+`nucleus decision.answer PROJECT ID OPTION --reason TEXT` records an answer to
+an open Inbox decision. Ordinary decisions also accept `--answer TEXT` in place
+of `OPTION`. Read the decision ID and exact option from `decision.list --pending`.
+The planner route records the verified thread as the answer's author and passes
+the reason into the decision. An already answered or withdrawn decision returns
+a conflict. After a lost response or an audit error, read the decision and its
+audit before taking further action. The asking planner's notice names who
+recorded the answer, and a planner answering its own decision receives no echo.
+The answer to a task gate grants only the authority bound to that decision. An
+`applied` audit means the answer was recorded. With the native Inbox enabled,
+merge questions are available as task decisions. See the [merge and closeout
+contract](orchestration.md#merge-and-closeout) for when an answer takes effect.
+
+`planner.actions` lists the newest 100 records. See the
 [planner action](../../../engine/crates/nucleus-service/src/planner_action.rs),
 its [routes](../../../engine/crates/nucleus-service/src/web/planner_actions.rs)
 and the [stored record](../../../engine/crates/nucleus-store/src/planner_actions.rs).

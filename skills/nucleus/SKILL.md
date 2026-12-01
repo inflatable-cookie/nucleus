@@ -164,11 +164,19 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   to accept the exact report version and lane artifact on the operator's
   instruction ([Spec 070 ruling 78](../../docs/knowledge/specs/070-small-engine.md#rulings)).
   The operator owns review-entry acceptance without an exact-head approving
-  review, and the question about a merge GitHub never answered.
+  review, and the question about a merge GitHub never answered. On the operator's
+  instruction, a verified planner may answer these Inbox decisions as below.
 - Ask the operator with `decision.add [PROJECT] QUESTION --option id=label`
   and repeat `--option` for each choice. Keep the context, consequences and
   recommendation with the question. `decision.list --pending` reads open
   decisions. Inbox requests and operator decisions belong to the operator.
+  When the operator instructs you to answer an Inbox decision, use
+  `decision.answer PROJECT ID OPTION --reason TEXT` with the ID and exact option
+  from `decision.list --pending`. This includes Low usage permission,
+  review-entry external merge acceptance, and retry or decline for an unresolved
+  merge. Ordinary decisions also accept `--answer TEXT` in place of `OPTION`.
+  Your verified planner thread and reason appear in `planner.actions`. If the
+  response is lost or the audit fails, read the decision and audit before acting.
   If Tom answers a decision you raised in chat, use
   `decision.answer PROJECT ID OPTION --relayed "<his exact words>"`.
   Record only what he said. For a gate decision on a task you dispatched,

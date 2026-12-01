@@ -179,6 +179,7 @@ impl Task {
                     question: question.clone(),
                     delivery: None,
                     operator_decline: None,
+                    operator_decline_planner: None,
                 });
             }
             Action::Launch { .. }
