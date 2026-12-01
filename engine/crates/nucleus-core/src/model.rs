@@ -238,6 +238,8 @@ pub enum Verdict {
         head: Head,
         decision: Review,
         summary: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_code_defect: bool,
     },
     Accepted {
         head: Head,
@@ -366,6 +368,9 @@ pub enum Report {
         summary: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         finding_titles: Vec<String>,
+        /// No finding needs a code change, so the worker may answer at this head.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_code_defect: bool,
     },
     Question {
         prompt: String,
@@ -851,6 +856,9 @@ impl Threads {
 pub(crate) struct WorkContinuation {
     pub(crate) instruction: String,
     pub(crate) require_new_head_from: Option<Head>,
+    /// A check failure can be a flake: that head may return once no gating check fails.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) checks_may_rerun: bool,
 }
 
 /// Operator-supplied evidence of the models that contributed to an external PR.
@@ -1142,6 +1150,17 @@ impl Task {
             .map(|work| work.instruction.as_str())
     }
 
+    /// Whether the worker may be rerunning failed checks, so the forge read
+    /// needs the merge gate's view of them.
+    #[must_use]
+    pub fn awaits_check_rerun(&self) -> bool {
+        self.phase == Phase::Working
+            && self
+                .work_continuation
+                .as_ref()
+                .is_some_and(|work| work.checks_may_rerun)
+    }
+
     /// The worker's report for the current same-head review round.
     #[must_use]
     pub fn same_head_revision_summary(&self) -> Option<&str> {
@@ -1370,6 +1389,18 @@ impl Task {
 
     pub(crate) fn changes_requested_at(&self, target: &Head) -> bool {
         matches!(&self.verdict, Some(Verdict::Reviewed { head, decision: Review::Changes, .. }) if head == target)
+    }
+
+    pub(crate) fn new_head_required_after_review(&self, target: &Head) -> bool {
+        matches!(&self.verdict, Some(Verdict::Reviewed { head, decision: Review::Changes, no_code_defect: false, .. }) if head == target)
+    }
+
+    /// Whether a work report at this head answers a change request or check failure.
+    pub(crate) fn revisits_head(&self, target: &Head) -> bool {
+        self.changes_requested_at(target)
+            || self.work_continuation.as_ref().is_some_and(|work| {
+                work.checks_may_rerun && work.require_new_head_from.as_ref() == Some(target)
+            })
     }
 
     pub(crate) fn observe_pr(&mut self, pr: &PullRequest) {

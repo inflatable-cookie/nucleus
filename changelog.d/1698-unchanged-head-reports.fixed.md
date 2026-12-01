@@ -1,0 +1,1 @@
+Workers can report an unchanged head after a review that found no code defect, or after rerunning a flaky check that blocked the merge. The head goes back to exact-head review. Reviewers are told that pending checks are not a finding.

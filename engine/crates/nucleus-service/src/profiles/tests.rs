@@ -637,6 +637,7 @@ async fn settle_review_entry_fixture(
                 decision: Review::Changes,
                 summary: "Fix the spelling.".into(),
                 finding_titles: vec![],
+                no_code_defect: false,
             },
         )
         .await
@@ -1381,6 +1382,7 @@ fn retained_role_task(
             decision: Review::Changes,
             summary: "Fix the spelling.".into(),
             finding_titles: vec![],
+            no_code_defect: false,
         },
         Phase::Working,
     );

@@ -503,6 +503,7 @@ async fn reviewer_rounds_follow_applied_verdicts_across_launches() {
             decision: Review::Changes,
             summary: "Add a regression".into(),
             finding_titles: Vec::new(),
+            no_code_defect: false,
         },
     )
     .expect("stage verdict");

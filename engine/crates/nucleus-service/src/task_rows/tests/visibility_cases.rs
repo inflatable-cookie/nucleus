@@ -113,6 +113,7 @@ fn planner_question_task(head: &nucleus_core::Head) -> (Task, String, nucleus_co
             decision: Review::Approve,
             summary: "Approve the exact head".into(),
             finding_titles: Vec::new(),
+            no_code_defect: false,
         },
     )
     .unwrap();

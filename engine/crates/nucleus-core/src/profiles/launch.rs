@@ -499,6 +499,7 @@ pub(crate) fn applied_changes<'a>(task: &'a Task, observation: &Observation) -> 
                 head,
                 decision: Review::Changes,
                 summary,
+                ..
             }),
             Observed::Known(Forge::Open { pr, .. }),
         ) if task.pull_request() == Some(pr) && head == &pr.head => Some(summary),

@@ -678,6 +678,7 @@ async fn instant_parent_fixture() -> (Fixture, TaskRow) {
                 decision: Review::Approve,
                 summary: "Fixture reviewer approved.".into(),
                 finding_titles: Vec::new(),
+                no_code_defect: false,
             },
         )
         .await

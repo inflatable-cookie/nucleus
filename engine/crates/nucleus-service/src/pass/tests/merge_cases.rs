@@ -85,6 +85,7 @@ async fn conflict_continues_the_bound_worker_once_across_a_lost_reply_and_restar
             decision: Review::Approve,
             summary: "Approved the original head".into(),
             finding_titles: vec![],
+            no_code_defect: false,
         },
         Phase::Merging,
         reviewer_wire,
@@ -453,6 +454,7 @@ async fn merge_writes_wait_until_the_forge_confirms_the_next_fact() {
                 decision: Review::Approve,
                 summary: "Approved exact head".into(),
                 finding_titles: Vec::new(),
+                no_code_defect: false,
             },
         )
         .expect("report");

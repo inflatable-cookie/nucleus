@@ -30,7 +30,11 @@ async fn revision_forge(
     serve_forge(router).await
 }
 
-async fn after_changes(service: &Service, head: &Head) -> (TaskRow, Observation) {
+async fn after_changes(
+    service: &Service,
+    head: &Head,
+    no_code_defect: bool,
+) -> (TaskRow, Observation) {
     let (mut task, key, mut observation) = reserved_reviewer("revision", head);
     let instance = task.run().unwrap().launch().instance.clone();
     task.record_send(&instance, 1).unwrap();
@@ -41,18 +45,13 @@ async fn after_changes(service: &Service, head: &Head) -> (TaskRow, Observation)
         .store
         .create_with_facts(&task, &event("fixture"), TaskAdmissionFacts::default())
         .unwrap();
+    let review = serde_json::from_value(json!({"review": {
+        "head": head, "decision": "changes", "finding_titles": ["Outstanding finding"],
+        "summary": "Address the outstanding review finding", "no_code_defect": no_code_defect,
+    }}))
+    .unwrap();
     service
-        .report(
-            "revision",
-            &instance,
-            key.as_bytes(),
-            Report::Review {
-                head: head.clone(),
-                decision: Review::Changes,
-                summary: "Address the outstanding review finding".into(),
-                finding_titles: Vec::new(),
-            },
-        )
+        .report("revision", &instance, key.as_bytes(), review)
         .await
         .unwrap();
     observation.host = Observed::Known(Host::Current {
@@ -69,46 +68,20 @@ async fn after_changes(service: &Service, head: &Head) -> (TaskRow, Observation)
 #[tokio::test]
 async fn new_head_revision_returns_to_review_at_the_new_head() {
     let (_home, mut service) = fixture(GitHub::new("unused-fixture").unwrap());
-    let root = service.fixture().checkout.clone();
-    let runs = Arc::new(std::sync::Mutex::new(
-        crate::profiles::tests::NativeRuns::default(),
-    ));
-    let (host, native) = native_fixture(move |request| {
-        crate::profiles::tests::native_response(request, &root, &mut runs.lock().unwrap())
-    })
-    .await;
-    service.host = host;
-    crate::profiles::tests::publish_parent_shell(&service).await;
+    let native = serve_native(&mut service).await;
     let reviewed_head = &service.fixture().start;
     let pushed_head = Arc::new(std::sync::Mutex::new(reviewed_head.clone()));
     let (forge, server) = revision_forge(Arc::clone(&pushed_head)).await;
     service.forge = forge;
     let service = Arc::new(service);
-    let (row, mut observation) = after_changes(&service, reviewed_head).await;
+    let (row, mut observation) = after_changes(&service, reviewed_head, false).await;
     let worktrees = service.worktrees();
     let project = service.fixture();
     let checkout = worktrees
         .checkout(&project.checkout, &project.repository, "revision")
         .unwrap();
     checkout.allocate(reviewed_head).unwrap();
-    let host = service.host.fixture_pass();
-    observation.host = Observed::Known(Host::Retained {
-        thread: "thread:revision".into(),
-        state: RetainedThread::Queueable,
-    });
-    let Action::Launch { role, .. } = decide(&row.task, &observation) else {
-        panic!("expected the retained worker to resume");
-    };
-    let first = Box::pin(service.reserve(&row, &checkout, observation.clone(), role, &host))
-        .await
-        .unwrap();
-    if first == Action::Wait(WaitReason::Starting) {
-        crate::profiles::tests::publish_parent_shell(&service).await;
-        Box::pin(service.reserve(&row, &checkout, observation.clone(), role, &host))
-            .await
-            .unwrap();
-    }
-    let row = service.task("revision").await.unwrap();
+    let row = resume_worker(&service, &row, &checkout, &mut observation).await;
     std::fs::write(
         checkout.path().join("fix.rs"),
         "const FIXED: bool = true;\n",
@@ -148,16 +121,62 @@ async fn new_head_revision_returns_to_review_at_the_new_head() {
     native.abort();
 }
 
-async fn report_revision(service: &Arc<Service>, row: &TaskRow, pr: &PullRequest) -> String {
+async fn serve_native(service: &mut Service) -> tokio::task::JoinHandle<()> {
+    let root = service.fixture().checkout.clone();
+    let runs = Arc::new(std::sync::Mutex::new(
+        crate::profiles::tests::NativeRuns::default(),
+    ));
+    let (host, native) = native_fixture(move |request| {
+        crate::profiles::tests::native_response(request, &root, &mut runs.lock().unwrap())
+    })
+    .await;
+    service.host = host;
+    crate::profiles::tests::publish_parent_shell(service).await;
+    native
+}
+
+async fn resume_worker(
+    service: &Service,
+    row: &TaskRow,
+    checkout: &Checkout<'_>,
+    observation: &mut Observation,
+) -> TaskRow {
+    let host = service.host.fixture_pass();
+    observation.host = Observed::Known(Host::Retained {
+        thread: "thread:revision".into(),
+        state: RetainedThread::Queueable,
+    });
+    let Action::Launch { role, .. } = decide(&row.task, observation) else {
+        panic!("expected the retained worker to resume");
+    };
+    let first = Box::pin(service.reserve(row, checkout, observation.clone(), role, &host))
+        .await
+        .unwrap();
+    if first == Action::Wait(WaitReason::Starting) {
+        crate::profiles::tests::publish_parent_shell(service).await;
+        Box::pin(service.reserve(row, checkout, observation.clone(), role, &host))
+            .await
+            .unwrap();
+    }
+    service.task("revision").await.unwrap()
+}
+
+/// Record the send and open the run's real report route with its ticket.
+async fn bound_report(service: &Arc<Service>, row: &TaskRow) -> (Router, ticket::ReportTicket) {
     let instance = row.task.run().unwrap().launch().instance.clone();
     let mut sent = row.task.clone();
     sent.record_send(&instance, now_ms()).unwrap();
     service.save(row, sent, &event("host_send")).await.unwrap();
-    let binding: ticket::ReportTicket = serde_json::from_slice(
+    let binding = serde_json::from_slice(
         &std::fs::read(ticket::path(service.storage.scratch(), &instance)).unwrap(),
     )
     .unwrap();
-    let api = crate::router(Arc::clone(service), []);
+    (crate::router(Arc::clone(service), []), binding)
+}
+
+async fn report_revision(service: &Arc<Service>, row: &TaskRow, pr: &PullRequest) -> String {
+    let instance = row.task.run().unwrap().launch().instance.clone();
+    let (api, binding) = bound_report(service, row).await;
     let old_head = &row.task.pull_request().unwrap().head;
     let mut unchanged = json!({"work": {"url": pr.url, "head": old_head}});
     for summary in [
@@ -304,4 +323,208 @@ async fn assert_reviewer_launch(
         .expect("reviewer prompt");
     assert!(prompt.contains(&format!("PR head: {head}")));
     assert!(prompt.contains("Read the current PR description from the forge"));
+}
+
+#[derive(Debug, Clone, Copy)]
+enum SameHead {
+    DescriptionOnly,
+    CheckFlake,
+}
+
+/// A required check fails, then passes on rerun beside a failing optional check.
+/// Only the merge gate's named read can tell that nothing gating still fails.
+async fn flake_forge(head: &Head, rerun: Arc<AtomicBool>) -> (GitHub, tokio::task::JoinHandle<()>) {
+    let mut pull = forge_pull(head);
+    pull["head"]["ref"] = json!("ns-revision");
+    let checks = forge_checks(head);
+    let router = Router::new()
+        .route(
+            &format!("/repos/{REPOSITORY}/pulls/1"),
+            get(move || async move { Json(pull) }),
+        )
+        .route(
+            "/graphql",
+            post(move |Json(query): Json<serde_json::Value>| async move {
+                let mut reply = checks;
+                let required = if rerun.load(Ordering::Relaxed) {
+                    "SUCCESS"
+                } else {
+                    "FAILURE"
+                };
+                let check = |name, conclusion, required| {
+                    json!({"__typename":"CheckRun", "name":name, "conclusion":conclusion, "isRequired":required})
+                };
+                let pull = &mut reply["data"]["repository"]["pullRequest"];
+                pull["mergeStateStatus"] = json!("UNSTABLE");
+                pull["statusCheckRollup"] = json!({"state": "FAILURE"});
+                if query["variables"]["namedChecks"] == true {
+                    pull["statusCheckRollup"]["contexts"] = json!({
+                        "pageInfo": {"hasNextPage": false, "endCursor": null},
+                        "nodes": [check("test", required, true), check("optional", "FAILURE", false)],
+                    });
+                }
+                Json(reply)
+            }),
+        );
+    serve_forge(router).await
+}
+
+/// An approved task whose roles hold real profiles and a replayable reviewer wire.
+fn profiled_at_merge(
+    service: &Service,
+    checkout: &Checkout<'_>,
+    head: &Head,
+) -> (Task, Observation) {
+    let identity = reserved_reviewer("revision", head).0.identity().clone();
+    let mut task = Task::new(
+        identity,
+        "---\ncomplexity: normal\n---\nFixture.".into(),
+        None,
+    );
+    let mut observation = Observation {
+        host: Observed::Unknown,
+        forge: Observed::Known(Forge::Absent),
+        workspace: Observed::Known(Workspace::Clean(head.clone())),
+    };
+    task.reconcile(&observation);
+    let profile = |id, model| -> nucleus_core::profiles::Profile {
+        serde_json::from_value(
+            json!({"id":id, "capability":"worker", "provider":"codex", "model":model}),
+        )
+        .unwrap()
+    };
+    let pr = PullRequest {
+        url: format!("https://github.com/{REPOSITORY}/pull/1"),
+        head: head.clone(),
+    };
+    crate::profiles::tests::finish_profile_run(
+        &mut task,
+        &mut observation,
+        (&profile("fixture", "fixture"), "worker", "thread:revision"),
+        Report::Work(pr.into()),
+        Phase::Reviewing,
+    );
+    let wire = RunRequest {
+        binding: service.binding(checkout).unwrap(),
+        dispatch: Dispatch::Create {
+            title: "Reviewer".into(),
+            profile: nucleus_hosts::RoleProfile {
+                instance_id: "provider".into(),
+                model: "other".into(),
+                options: vec![],
+                runtime_mode: "full-access".into(),
+            },
+        },
+        parent: None,
+        text: "Review".into(),
+    }
+    .inputs(
+        &task.next_launch_instance().unwrap(),
+        "thread:reviewer".into(),
+        1,
+    )
+    .unwrap()
+    .input;
+    crate::profiles::tests::finish_profile_run_with_input(
+        &mut task,
+        &mut observation,
+        (&profile("reviewer", "other"), "reviewer", "thread:reviewer"),
+        Report::Review {
+            head: head.clone(),
+            decision: Review::Approve,
+            summary: "Approved the head".into(),
+            finding_titles: vec![],
+            no_code_defect: false,
+        },
+        Phase::Merging,
+        wire,
+    );
+    (task, observation)
+}
+
+#[tokio::test]
+async fn an_unchanged_head_without_a_code_defect_returns_to_exact_head_review() {
+    for case in [SameHead::DescriptionOnly, SameHead::CheckFlake] {
+        let (_home, mut service) = fixture(GitHub::new("unused-fixture").unwrap());
+        let native = serve_native(&mut service).await;
+        let head = service.fixture().start.clone();
+        let rerun = Arc::new(AtomicBool::new(false));
+        let (forge, server) = match case {
+            SameHead::DescriptionOnly => {
+                revision_forge(Arc::new(std::sync::Mutex::new(head.clone()))).await
+            }
+            SameHead::CheckFlake => flake_forge(&head, Arc::clone(&rerun)).await,
+        };
+        service.forge = forge;
+        let service = Arc::new(service);
+        let worktrees = service.worktrees();
+        let project = service.fixture();
+        let checkout = worktrees
+            .checkout(&project.checkout, &project.repository, "revision")
+            .unwrap();
+        checkout.allocate(&head).unwrap();
+        let (row, mut observation) = match case {
+            SameHead::DescriptionOnly => after_changes(&service, &head, true).await,
+            SameHead::CheckFlake => {
+                let (task, observation) = profiled_at_merge(&service, &checkout, &head);
+                service
+                    .state
+                    .lock()
+                    .await
+                    .store
+                    .create_with_facts(&task, &event("fixture"), TaskAdmissionFacts::default())
+                    .unwrap();
+                let row = service.task("revision").await.unwrap();
+                let host = service.host.fixture_pass();
+                assert_eq!(
+                    Box::pin(service.advance(&row, &host)).await.unwrap(),
+                    Action::Advance(Phase::Working)
+                );
+                (service.task("revision").await.unwrap(), observation)
+            }
+        };
+        observation.forge =
+            Observed::Known(service.read_forge(&row.task, &checkout).await.unwrap().0);
+        observation.workspace = Observed::Known(Workspace::Clean(head.clone()));
+        let row = resume_worker(&service, &row, &checkout, &mut observation).await;
+        let input = &row.task.run().unwrap().launch().input;
+        assert!(
+            input.contains(match case {
+                SameHead::DescriptionOnly => "you may report the unchanged head",
+                SameHead::CheckFlake => "then report the unchanged head",
+            }),
+            "{case:?}: {input}"
+        );
+        let (api, binding) = bound_report(&service, &row).await;
+        let payload = json!({"work": {
+            "url": row.task.pull_request().unwrap().url, "head": head,
+            "summary": "Head unchanged. Reran the job and corrected the description.",
+        }});
+        let response = post_revision(&api, &binding, &payload).await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT, "{case:?}");
+        rerun.store(true, Ordering::Relaxed);
+        observation.host = Observed::Known(Host::Current {
+            instance: binding.instance.clone(),
+            state: RunState::Ended,
+        });
+        let row = service.task("revision").await.unwrap();
+        observation.forge =
+            Observed::Known(service.read_forge(&row.task, &checkout).await.unwrap().0);
+        let action = decide(&row.task, &observation);
+        assert_eq!(action, Action::Advance(Phase::Reviewing), "{case:?}");
+        service.apply(&row, &observation, action).await.unwrap();
+        let row = service.task("revision").await.unwrap();
+        assert!(row.task.question().is_none());
+        assert_reviewer_launch(&service, &row, &checkout, observation, &head).await;
+        let review = service.task("revision").await.unwrap();
+        let input = &review.task.run().unwrap().launch().input;
+        assert!(input.contains("Worker report at the same head"), "{input}");
+        assert!(
+            input.contains("Pending checks are not a finding"),
+            "{input}"
+        );
+        assert!(input.contains("no_code_defect"), "{input}");
+        server.abort();
+        native.abort();
+    }
 }

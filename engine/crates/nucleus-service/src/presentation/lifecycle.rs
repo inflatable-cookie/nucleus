@@ -346,6 +346,7 @@ impl Audit {
                 head,
                 decision,
                 summary,
+                ..
             } => {
                 self.last_phase = Some(if decision == Review::Changes {
                     Phase::Working

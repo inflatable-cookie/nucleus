@@ -437,6 +437,7 @@ pub(super) fn code_task_at_merge(id: &str, head: &Head) -> (Task, Observation) {
             decision: nucleus_core::Review::Approve,
             summary: "Approved the original head".into(),
             finding_titles: Vec::new(),
+            no_code_defect: false,
         },
     )
     .unwrap();
@@ -599,6 +600,7 @@ async fn a_held_review_waits_and_a_late_report_wins_the_reminder_reservation() {
         decision: nucleus_core::Review::Changes,
         summary: "Original reviewer recovered the findings".into(),
         finding_titles: Vec::new(),
+        no_code_defect: false,
     };
     let (result, ()) = tokio::join!(service.advance(&released, &ended), async {
         tokio::time::timeout(Duration::from_secs(10), entered.notified())

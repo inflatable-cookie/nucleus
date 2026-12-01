@@ -72,6 +72,7 @@ fn task_with_approval() -> Task {
             decision: Review::Approve,
             summary: "Reviewed".into(),
             finding_titles: Vec::new(),
+            no_code_defect: false,
         },
     )
     .expect("record approval");

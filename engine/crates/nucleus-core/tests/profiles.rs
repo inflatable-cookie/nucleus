@@ -600,6 +600,7 @@ fn review_changes(task: &mut Task, obs: &Observation, reviewer: &Profile) {
             decision: Review::Changes,
             summary: "Fix the race in the revision path.".into(),
             finding_titles: Vec::new(),
+            no_code_defect: false,
         },
     )
     .unwrap();

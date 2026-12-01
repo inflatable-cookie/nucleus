@@ -191,6 +191,7 @@ impl Service {
             decision,
             summary,
             finding_titles,
+            ..
         }) = run.report()
         else {
             return self.apply(row, observation, action).await;

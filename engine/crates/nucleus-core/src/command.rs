@@ -117,7 +117,7 @@ impl fmt::Display for CommandError {
             }
             Self::ReportDoesNotMatch => "the report does not match the current role or review head",
             Self::ReportAlreadyReceived => "the run already sent a different report",
-            Self::RevisionHeadUnchanged => "a revision work report requires a new head after changes are requested. Push the revision and report its full SHA",
+            Self::RevisionHeadUnchanged => "a revision work report requires a new head after code changes are requested. Push the revision and report its full SHA",
             Self::ReportPolicyChanged => {
                 "amend cannot change report-only delivery or its attached lanes; resubmit"
             }
@@ -258,7 +258,7 @@ impl Task {
         if phase != Phase::Reviewing {
             self.threads.same_head_revision_summary = None;
         } else if let Some(Report::Work(work)) = &report
-            && self.changes_requested_at(&work.pull_request.head)
+            && self.revisits_head(&work.pull_request.head)
         {
             self.threads
                 .same_head_revision_summary
@@ -272,9 +272,9 @@ impl Task {
             author.worker_head = Some(work.pull_request.head.clone());
         }
         if phase == Phase::Working
-            && let Some((head, instruction)) = observation.merge_recovery(self, pre_merge_check)
+            && let Some(work) = observation.merge_recovery(self, pre_merge_check)
         {
-            self.request_work(instruction, Some(head.clone()));
+            self.request_work(work);
             return;
         }
         if phase != Phase::Working {
@@ -284,6 +284,7 @@ impl Task {
             head,
             decision,
             summary,
+            no_code_defect,
             ..
         }) = report
             && self.pr.as_ref().is_some_and(|pr| pr.head == head)
@@ -293,6 +294,7 @@ impl Task {
                 head,
                 decision,
                 summary,
+                no_code_defect,
             });
         }
         if self.phase != phase {
@@ -615,7 +617,7 @@ impl Task {
     ///
     /// # Errors
     /// Returns an error for an obsolete credential, a report for a different
-    /// role or head, the head at which changes were requested, or a conflicting second report.
+    /// role or head, the head at which code changes were requested, or a conflicting second report.
     pub fn record_report(
         &mut self,
         instance: &str,
@@ -633,7 +635,7 @@ impl Task {
         match (&report, role, self.report_state.as_ref()) {
             (Report::Work(work), Role::Worker, None)
                 if active.report().is_none()
-                    && self.changes_requested_at(&work.pull_request.head) =>
+                    && self.new_head_required_after_review(&work.pull_request.head) =>
             {
                 return Err(CommandError::RevisionHeadUnchanged);
             }
@@ -976,20 +978,21 @@ impl Task {
             report.instruction = Some(instruction.to_owned());
             self.move_to(Phase::Working);
         } else {
-            self.request_work(instruction.to_owned(), None);
+            self.request_work(WorkContinuation {
+                instruction: instruction.to_owned(),
+                require_new_head_from: None,
+                checks_may_rerun: false,
+            });
         }
         Ok(())
     }
 
-    fn request_work(&mut self, instruction: String, require_new_head_from: Option<Head>) {
+    fn request_work(&mut self, work: WorkContinuation) {
         if self.pr.as_ref().is_some_and(|pr| self.approves(&pr.head)) {
             self.verdict = None;
         }
         self.move_to(Phase::Working);
-        self.work_continuation = Some(WorkContinuation {
-            instruction,
-            require_new_head_from,
-        });
+        self.work_continuation = Some(work);
     }
 
     fn move_to(&mut self, phase: Phase) {

@@ -904,6 +904,7 @@ async fn reopen_and_finish_review(
             decision: Review::Approve,
             summary: "Synthetic review of the reopened task".into(),
             finding_titles: Vec::new(),
+            no_code_defect: false,
         },
     )
     .expect("new review report");
@@ -1370,6 +1371,7 @@ async fn start_full_cycle_task(
                 decision: Review::Changes,
                 summary: "Fix edge case".into(),
                 finding_titles: vec!["Missing null guard".into()],
+                no_code_defect: false,
             },
         ),
     ))
@@ -1440,6 +1442,7 @@ async fn finish_full_cycle_task(
                 decision: Review::Approve,
                 summary: "Looks solid".into(),
                 finding_titles: Vec::new(),
+                no_code_defect: false,
             },
         ),
     )

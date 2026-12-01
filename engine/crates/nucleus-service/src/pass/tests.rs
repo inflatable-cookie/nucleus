@@ -93,6 +93,7 @@ fn settle_both_reviewers(
                 decision: nucleus_core::Review::Approve,
                 summary: "Reviewed".into(),
                 finding_titles: vec![],
+                no_code_defect: false,
             },
         )
         .unwrap();

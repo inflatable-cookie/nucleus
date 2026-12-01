@@ -185,6 +185,7 @@ fn finish_review(mut task: Task, obs: &Observation) -> Task {
             decision: Review::Approve,
             summary: "Matches brief".into(),
             finding_titles: Vec::new(),
+            no_code_defect: false,
         },
     );
     let ended = host(&task, review, RunState::Ended);
@@ -487,6 +488,7 @@ fn a_stale_review_report_refreshes_the_head_without_applying_a_verdict() {
             decision: Review::Approve,
             summary: "Reviewed".into(),
             finding_titles: Vec::new(),
+            no_code_defect: false,
         },
     );
     let changed = host(&task, open('b', CheckState::Ready), RunState::Running);
@@ -511,6 +513,7 @@ fn changes_continue_the_worker_and_review_the_new_head() {
             decision: Review::Changes,
             summary: "Add handling for empty input".into(),
             finding_titles: Vec::new(),
+            no_code_defect: false,
         },
     );
     assert_eq!(task.reconcile(&review), Action::Advance(Phase::Working));
@@ -954,6 +957,7 @@ fn review_handoff_checks_workspace_and_credential_binding() {
         decision: Review::Approve,
         summary: "Wrong head".into(),
         finding_titles: Vec::new(),
+        no_code_defect: false,
     };
     assert_eq!(
         task.record_report(&instance(&task), &[0; 32], report.clone()),
@@ -1144,6 +1148,7 @@ fn an_exact_silent_review_gets_one_reminder_or_an_owner_question() {
         decision: Review::Approve,
         summary: "Actual earlier review".into(),
         finding_titles: Vec::new(),
+        no_code_defect: false,
     };
     assert_eq!(
         task.record_report(
@@ -1233,6 +1238,7 @@ fn a_superseded_review_with_possible_delivery_is_revoked_until_quiescent() {
         decision: Review::Approve,
         summary: "old review".into(),
         finding_titles: Vec::new(),
+        no_code_defect: false,
     };
     assert_eq!(
         task.record_report(&instance, bearer.as_bytes(), approval),
@@ -1297,6 +1303,7 @@ fn a_settled_reviewer_report_survives_forge_outage_and_applies_to_a_fresh_merge(
             decision: Review::Approve,
             summary: "Reviewed".into(),
             finding_titles: Vec::new(),
+            no_code_defect: false,
         },
     );
     let timeout = host(&task, observation(), RunState::Ended);
@@ -1366,6 +1373,105 @@ fn confirmed_merge_recovery_continues_the_worker_and_requires_a_published_revisi
         assert_eq!(
             task.command(Command::Move(Phase::Merging), &planner(), &fresh),
             Err(CommandError::MergeAuthorityRequired)
+        );
+    }
+}
+
+#[test]
+fn only_a_check_failure_return_takes_the_unchanged_head_back_to_review() {
+    let failed = || CheckState::FailedRequired(vec!["Test / Linux".into()]);
+    let same_head = Action::Ask(Question::Repair(Repair::RevisionHasSameHead));
+    let review = Action::Advance(Phase::Reviewing);
+    for (returned, current, expected) in [
+        (failed(), CheckState::Pending, review.clone()),
+        (failed(), CheckState::Ready, review),
+        (
+            failed(),
+            CheckState::Unknown,
+            Action::Wait(WaitReason::ForgeUnknown),
+        ),
+        (failed(), failed(), same_head.clone()),
+        (failed(), CheckState::Conflict, same_head.clone()),
+        (CheckState::Conflict, CheckState::Ready, same_head.clone()),
+        (CheckState::BaseMoved, CheckState::Pending, same_head),
+    ] {
+        let mut task = ready_for_merge();
+        let blocked = open('a', returned.clone());
+        assert_eq!(task.reconcile(&blocked), Action::Advance(Phase::Working));
+        assert_eq!(task.awaits_check_rerun(), returned == failed());
+        // The continuation survives storage between the return and the report.
+        let mut task: Task = serde_json::from_value(serde_json::to_value(&task).unwrap()).unwrap();
+        let idle = retained(blocked, "worker", RetainedThread::Queueable);
+        let bearer = start(&mut task, &idle, Role::Worker, "worker", "rerun");
+        let work = serde_json::from_value(serde_json::json!({"work": {
+            "url": pr('a').url, "head": sha('a'),
+            "summary": "Head unchanged. Reran the flaky job.",
+        }}))
+        .unwrap();
+        report(&mut task, &bearer, work);
+        let ended = host(&task, open('a', current.clone()), RunState::Ended);
+        assert_eq!(task.reconcile(&ended), expected, "{returned:?} {current:?}");
+        if task.phase() == Phase::Reviewing {
+            assert!(task.verdict().is_none());
+            assert!(task.same_head_revision_summary().is_some());
+            assert_eq!(
+                task.command(
+                    Command::Move(Phase::Merging),
+                    &planner(),
+                    &open('a', current)
+                ),
+                Err(CommandError::MergeAuthorityRequired)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_change_request_citing_no_code_defect_accepts_the_unchanged_head() {
+    for no_code_defect in [false, true] {
+        let (mut task, obs) = working();
+        let bearer = start(&mut task, &obs, Role::Worker, "worker", "work-1");
+        report(&mut task, &bearer, Report::Work(pr('a').into()));
+        let review = open('a', CheckState::Pending);
+        assert_eq!(task.reconcile(&review), Action::Advance(Phase::Reviewing));
+        let bearer = start(&mut task, &review, Role::Reviewer, "reviewer", "review-1");
+        let mut wire = serde_json::json!({"review": {
+            "head": sha('a'), "decision": "changes",
+            "summary": "Correct the PR description", "finding_titles": ["Description"],
+        }});
+        if no_code_defect {
+            wire["review"]["no_code_defect"] = true.into();
+        }
+        report(&mut task, &bearer, serde_json::from_value(wire).unwrap());
+        assert_eq!(task.reconcile(&review), Action::Advance(Phase::Working));
+        // A verdict stored without the field still requires a new head.
+        let stored = serde_json::to_value(task.verdict()).unwrap();
+        assert_eq!(
+            stored["reviewed"].get("no_code_defect").is_some(),
+            no_code_defect
+        );
+        let worker = retained(review.clone(), "worker", RetainedThread::Queueable);
+        let bearer = start(&mut task, &worker, Role::Worker, "worker", "work-2");
+        let unchanged = Report::Work(pr('a').into());
+        let result = task.record_report(&instance(&task), bearer.as_bytes(), unchanged);
+        if !no_code_defect {
+            assert_eq!(result, Err(CommandError::RevisionHeadUnchanged));
+            continue;
+        }
+        result.unwrap();
+        let ended = host(&task, review.clone(), RunState::Ended);
+        assert_eq!(task.reconcile(&ended), Action::Advance(Phase::Reviewing));
+        assert_eq!(
+            decide(
+                &task,
+                &retained(review, "reviewer", RetainedThread::Queueable)
+            ),
+            Action::Launch {
+                role: Role::Reviewer,
+                via: Launch::Continue {
+                    thread: "reviewer".into()
+                }
+            }
         );
     }
 }
