@@ -2027,3 +2027,171 @@ async fn board_pair_code_redeem_enforces_host_origin_and_board_header() {
         .expect("missing header response");
     assert_eq!(missing_header.status(), StatusCode::UNAUTHORIZED);
 }
+
+async fn full_board_fixture() -> (
+    tempfile::TempDir,
+    Arc<Service>,
+    Router,
+    tokio::task::JoinHandle<()>,
+    Vec<String>,
+    BodyDataStream,
+) {
+    let (home, service, api, host) = board_pair_fixture().await;
+    let mut cookies = Vec::new();
+    for _ in 0..64 {
+        cookies.push(pair_board(&api, &BOARD_KEY).await);
+    }
+    let mut idle_events = browser_request(
+        &api,
+        Method::GET,
+        "/api/engine/events",
+        Some(cookies[1].as_str()),
+        None,
+    )
+    .await
+    .into_body()
+    .into_data_stream();
+    assert_event(&mut idle_events, &["event: refresh"]).await;
+    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    for (index, cookie) in cookies.iter().enumerate().filter(|(index, _)| *index != 1) {
+        let used =
+            browser_request(&api, Method::GET, "/api/engine/session", Some(cookie), None).await;
+        assert_eq!(used.status(), StatusCode::OK, "device {index}");
+    }
+    (home, service, api, host, cookies, idle_events)
+}
+
+async fn pair_with_link(api: &Router) -> Response {
+    let link = json_body(post_as(api, "/v1/board/link", &BOARD_KEY, &json!({})).await).await;
+    let token = link["url"]
+        .as_str()
+        .expect("pairing link")
+        .strip_prefix("http://127.0.0.1:9/#token=")
+        .expect("token in fragment");
+    api.clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/engine/pair")
+                .header(HOST, LOCAL_HOST)
+                .header(ORIGIN, "http://127.0.0.1:9")
+                .header("x-nucleus-board", "1")
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .expect("pair request"),
+        )
+        .await
+        .expect("pair response")
+}
+
+async fn assert_failed_pairing_response(response: Response) {
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        response
+            .headers()
+            .get(axum::http::header::SET_COOKIE)
+            .is_none()
+    );
+    assert_eq!(
+        json_body(response).await,
+        json!({"error": "board unavailable"})
+    );
+}
+
+#[tokio::test]
+async fn board_pairing_failure_before_rename_leaves_sessions_and_streams_in_force() {
+    let (_home, service, api, _planner_host, cookies, mut idle_events) = full_board_fixture().await;
+    let file = service.storage.database().path().join("web-sessions.json");
+    let code = issue_pair_code(&api, &cookies[0]).await;
+    let before = std::fs::read(&file).unwrap();
+
+    let backup = file.with_extension("backup");
+    std::fs::rename(&file, &backup).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert_failed_pairing_response(pair_with_link(&api).await).await;
+    assert_failed_pairing_response(redeem_code(&api, &code).await).await;
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::rename(backup, &file).unwrap();
+
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    service.settings_changes.send_replace(());
+    assert_event(&mut idle_events, &["event: settings"]).await;
+    assert_board_session(&api, &cookies[1], StatusCode::OK).await;
+    assert_board_session(&api, &cookies[0], StatusCode::OK).await;
+}
+
+#[tokio::test]
+async fn board_pairing_eviction_closes_stream_when_directory_sync_fails() {
+    use std::time::Duration;
+
+    let (_home, service, api, _planner_host, cookies, mut idle_events) = full_board_fixture().await;
+    let file = service.storage.database().path().join("web-sessions.json");
+    let before: serde_json::Map<String, Value> =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(before.len(), 64);
+
+    service
+        .board
+        .get()
+        .unwrap()
+        .fail_directory_sync_for_test(true);
+    assert_failed_pairing_response(pair_with_link(&api).await).await;
+
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), idle_events.next())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_board_session(&api, &cookies[1], StatusCode::UNAUTHORIZED).await;
+    assert_eq!(
+        browser_request(
+            &api,
+            Method::GET,
+            "/api/engine/events",
+            Some(&cookies[1]),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_board_session(&api, &cookies[0], StatusCode::OK).await;
+    let after: serde_json::Map<String, Value> =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(after.len(), 64);
+    assert_ne!(
+        after.keys().collect::<Vec<_>>(),
+        before.keys().collect::<Vec<_>>()
+    );
+
+    let (_home, service, api, _planner_host, cookies, mut idle_events) = full_board_fixture().await;
+    let code = issue_pair_code(&api, &cookies[0]).await;
+    service
+        .board
+        .get()
+        .unwrap()
+        .fail_directory_sync_for_test(true);
+    assert_failed_pairing_response(redeem_code(&api, &code).await).await;
+
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), idle_events.next())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_board_session(&api, &cookies[1], StatusCode::UNAUTHORIZED).await;
+    assert_eq!(
+        browser_request(
+            &api,
+            Method::GET,
+            "/api/engine/events",
+            Some(&cookies[1]),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_board_session(&api, &cookies[0], StatusCode::OK).await;
+}

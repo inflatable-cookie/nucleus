@@ -145,6 +145,15 @@ impl Board {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn fail_directory_sync_for_test(&self, fail: bool) {
+        self.grants
+            .lock()
+            .expect("board grants")
+            .sessions
+            .fail_directory_sync = fail;
+    }
+
     pub(crate) fn inbox_link(&self, endpoint: SocketAddr) -> Option<String> {
         self.link(
             endpoint,
@@ -494,7 +503,7 @@ fn issue_session(
     scope: ControllerScope,
 ) -> Result<(StatusCode, [(HeaderName, HeaderValue); 1]), ApiError> {
     let session = random_key()?;
-    let evicted = grants
+    let (evicted, synced) = grants
         .sessions
         .insert(&session, authority, scope, now_ms(), MAX_GRANTS)
         .map_err(|_| ApiError::BoardUnavailable)?;
@@ -503,6 +512,7 @@ fn issue_session(
         // are still paired reconnect with their cookies.
         board.revocations.send_replace(());
     }
+    synced.map_err(|_| ApiError::BoardUnavailable)?;
     Ok((
         StatusCode::NO_CONTENT,
         [(SET_COOKIE, session_cookie(&session)?)],
