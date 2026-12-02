@@ -324,7 +324,8 @@ The operator gets an Inbox question after three unanswered attempts, when the
 base tip has moved since an unanswered one and nothing else sends the task back
 to work, or when readback keeps showing the PR open at the same head past the
 60-second verification window after a positive merge receipt (with both the
-receipt commit and the open readback). **Send merge again** allows a new round.
+receipt commit and the open readback). Pending checks do not delay that
+receipt handoff. **Send merge again** allows a new round.
 **Leave unmerged** parks the task and tells its planner once. A merge made on
 GitHub closes the question.
 

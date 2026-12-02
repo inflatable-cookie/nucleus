@@ -629,6 +629,32 @@ impl Service {
         let (host_state, mut host_error, limit) =
             run_host.unwrap_or((Observed::Unknown, None, None));
         observation.host = host_state;
+        if task.phase() == Phase::Merging
+            && task.run().is_none()
+            && task.hold().is_none()
+            && task.question().is_none()
+            && let Observed::Known(Forge::Open { pr, .. }) = &observation.forge
+            && task.pull_request() == Some(pr)
+        {
+            let attempts = self.state.lock().await.store.merge_attempts(&identity.id)?;
+            let receipt = attempts
+                .filter(|attempt| attempt.receipt.is_some())
+                .and_then(|attempt| attempt.block(&pr.url, &pr.head, None, self.merge_now()));
+            if let Some(block) = receipt {
+                if block == MergeBlock::NotDue {
+                    return Ok(Action::Wait(WaitReason::ForgeUnknown));
+                }
+                let _fence = self.effect(row).await?;
+                let _projects = self.project_writes.read().await;
+                if self.project_for(identity).await?.slots.is_none() {
+                    return Ok(Action::Wait(WaitReason::ProjectArchived));
+                }
+                if self.dispatch_mode().await == DispatchMode::Stopped {
+                    return Ok(Action::Wait(WaitReason::DispatchPaused));
+                }
+                return self.hand_over_merge(row, &pr.head, block).await;
+            }
+        }
         let mut action = decide(task, &observation);
         if task.run().is_none()
             && matches!(
