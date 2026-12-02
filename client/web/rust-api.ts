@@ -341,7 +341,16 @@ export function createRustApi(fetcher: typeof fetch = fetch) {
   return {
     board,
     session: () => board.read(browserSession, "/session"),
-    settings: () => board.read(boardSettings, "/settings"),
+    settings: async () => {
+      const [profiles, dispatch, projects, hosts, storage] = await Promise.all([
+        board.read(boardSettings.shape.profiles, "/settings/profiles"),
+        board.read(boardSettings.shape.dispatch, "/settings/dispatch"),
+        board.read(boardSettings.shape.projects, "/settings/projects"),
+        board.read(boardSettings.shape.hosts, "/settings/hosts"),
+        board.read(boardSettings.shape.storage, "/settings/storage"),
+      ]);
+      return { profiles, dispatch, projects, hosts, storage };
+    },
     domain: <T>(schema: z.ZodType<T>, domain: SettingsDomain) =>
       board.read(schema, `/settings/${domain}`),
     saveDomain: <T>(

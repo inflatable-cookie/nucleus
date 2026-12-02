@@ -178,20 +178,17 @@ async fn seed_planning(registry: &Registry, actor: &str, project: &str) {
     }
 }
 
-/// `nucleus settings` carries the same record as the board's project read.
+/// The project settings read carries the same record as the board.
 async fn assert_settings_record(registry: &Registry, project: &str, shown: &Value) {
     let settings = caller_request(
         &registry.api,
         Method::GET,
-        "/v1/settings",
+        "/v1/settings/projects",
         "alpha-planner",
         Value::Null,
     )
     .await;
-    assert_eq!(
-        &json_body(settings).await["projects"]["archives"][project],
-        shown
-    );
+    assert_eq!(&json_body(settings).await["archives"][project], shown);
 }
 
 #[tokio::test]
@@ -547,15 +544,11 @@ async fn assert_unavailable_archive_projection(
     operator: &str,
     project: &str,
 ) {
-    for path in ["/api/engine/settings/projects", "/api/engine/settings"] {
+    for path in ["/api/engine/settings/projects"] {
         let response = browser_request(board, Method::GET, path, Some(operator), None).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
         let body = json_body(response).await;
-        let projects = if path == "/api/engine/settings" {
-            &body["projects"]
-        } else {
-            &body
-        };
+        let projects = &body;
         assert_eq!(
             projects["settings"]["value"]["projects"][project]["archived"], true,
             "{path}"
@@ -565,14 +558,14 @@ async fn assert_unavailable_archive_projection(
             "{path} must not present an earlier archive as current: {projects}"
         );
     }
-    let response = get_as(&registry.api, "/v1/settings", &BOARD_KEY).await;
+    let response = get_as(&registry.api, "/v1/settings/projects", &BOARD_KEY).await;
     assert_eq!(response.status(), StatusCode::OK);
     let cli_settings = json_body(response).await;
     assert_eq!(
-        cli_settings["projects"]["settings"]["value"]["projects"][project]["archived"],
+        cli_settings["settings"]["value"]["projects"][project]["archived"],
         true
     );
-    assert!(cli_settings["projects"]["archives"].get(project).is_none());
+    assert!(cli_settings["archives"].get(project).is_none());
 }
 
 fn open_database(registry: &Registry) -> rusqlite::Connection {

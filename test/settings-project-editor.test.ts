@@ -671,8 +671,8 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
     if (path === "/session") {
       return json({ id: "op", canEditSettings: true, planningProjects: null });
     }
-    if (path === "/settings") {
-      return json({
+    if (method === "GET" && /^\/settings\/(profiles|dispatch|hosts|storage)$/.test(path)) {
+      const domains = {
         profiles: { value: { profiles: [] }, revision: "1", configured: true, effectiveGroups: {} },
         dispatch: {
           value: {
@@ -712,7 +712,8 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
             logRoot: "/e/logs",
           },
         },
-      });
+      };
+      return json(Object.entries(domains).find(([key]) => path === `/settings/${key}`)?.[1]);
     }
     if (path === "/settings/projects" && method === "GET") {
       return json(projectsPayload());

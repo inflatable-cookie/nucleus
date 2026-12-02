@@ -250,11 +250,10 @@ fn routes(
         t3_caller_key,
     };
     let controller = Router::new()
-        .route("/v1/tasks", get(list).post(admit))
+        .route("/v1/tasks", get(list))
         .route("/v1/tasks/{id}/acp", post(bind_acp))
         .route("/v1/tasks/{id}/next", get(next))
         .route("/v1/health", get(settings::health))
-        .route("/v1/settings", get(settings::all))
         .merge(github_accounts::routes("/v1/settings/github-accounts"))
         .route(
             "/v1/settings/{domain}",

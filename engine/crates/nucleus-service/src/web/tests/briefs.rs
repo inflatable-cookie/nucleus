@@ -31,20 +31,20 @@ async fn assert_task_transport_limits(api: &Router, command_path: &str, exact: &
     assert_eq!(json_body(hold).await["error"], "invalid request");
 
     let text = "x".repeat(BRIEF_BODY_LIMIT);
-    for (path, input) in [
-        (command_path, json!({"amend": text})),
-        (
-            "/v1/tasks",
-            json!({"repository":REPOSITORY, "id":"too-big", "reference":"too-big", "brief":text}),
-        ),
-    ] {
-        let response = post_as(api, path, &BOARD_KEY, &input).await;
-        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-        assert_eq!(
-            json_body(response).await["error"],
-            "request exceeds the 458752-byte brief JSON body limit"
-        );
-    }
+    let response = post_as(api, command_path, &BOARD_KEY, &json!({"amend": text})).await;
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(
+        json_body(response).await["error"],
+        "request exceeds the 458752-byte brief JSON body limit"
+    );
+    let response = post_as(
+        api,
+        "/v1/planning-current/tasks",
+        &BOARD_KEY,
+        &json!({"brief": text}),
+    )
+    .await;
+    assert_brief_size_refusal(response, BRIEF_BODY_LIMIT).await;
 }
 
 async fn assert_stale_browser_amend(api: &Router, browser: &str, version: u64) {
@@ -60,6 +60,37 @@ async fn assert_stale_browser_amend(api: &Router, browser: &str, version: u64) {
     assert_eq!(
         json_body(response).await["error"],
         "The brief changed. Reopen Amend to edit the latest version."
+    );
+}
+
+async fn assert_retired_routes(api: &Router, service: &Service, browser: &str, exact: &str) {
+    let retired =
+        json!({"repository": REPOSITORY, "id": "retired", "reference": "retired", "brief": exact});
+    assert_eq!(
+        post_as(api, "/v1/tasks", &PLANNER_KEY, &retired)
+            .await
+            .status(),
+        StatusCode::METHOD_NOT_ALLOWED
+    );
+    assert!(matches!(
+        service.task("retired").await,
+        Err(ServiceError::Missing)
+    ));
+    assert_eq!(
+        get_as(api, "/v1/settings", &BOARD_KEY).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        browser_request(
+            api,
+            Method::GET,
+            "/api/engine/settings",
+            Some(browser),
+            None
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
     );
 }
 
@@ -90,11 +121,12 @@ async fn task_add_and_explicit_amend_check_decoded_brief_bytes() {
     let exact = brief_with_bytes(MAX_BRIEF_BYTES);
     let oversized = format!("{exact}x");
 
-    let add =
-        json!({"repository":REPOSITORY, "id":"boundary", "reference":"boundary", "brief":exact});
+    assert_retired_routes(&api, &service, &browser, &exact).await;
+
+    let add = json!({"repository":REPOSITORY, "id":"boundary", "reference":"boundary", "brief":exact, "review":null, "authorDeclaration":null, "planningCommit":null});
     assert!(add.to_string().len() > DEFAULT_BODY_LIMIT);
     assert_eq!(
-        post_as(&api, "/v1/tasks", &PLANNER_KEY, &add)
+        post_as(&api, "/v1/planning-current/tasks", &PLANNER_KEY, &add)
             .await
             .status(),
         StatusCode::CREATED

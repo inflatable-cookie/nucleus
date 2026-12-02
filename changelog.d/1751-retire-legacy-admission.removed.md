@@ -1,0 +1,1 @@
+- Removed `admit` and the aggregate settings read. Use `task.add` and the per-domain settings commands.

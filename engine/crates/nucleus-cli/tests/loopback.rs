@@ -61,6 +61,70 @@ async fn bind_acp_requests_read_only_access_with_or_without_the_legacy_flag() {
     let _ = server.await;
 }
 
+#[tokio::test]
+async fn task_add_sends_the_cli_brief_and_options_on_the_planning_route() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("loopback");
+    let endpoint = listener.local_addr().unwrap().to_string();
+    let app = Router::new().route(
+        "/v1/planning/fixture/tasks",
+        post(|Json(body): Json<serde_json::Value>| async move {
+            assert_eq!(
+                body,
+                json!({
+                    "id": "fixture-id", "reference": "fixture-ref", "repository": "example/repo",
+                    "brief": "---\nqueue: {complexity: low}\n---\n# Fixture\n",
+                    "planningCommit": null, "authorDeclaration": null, "review": null
+                })
+            );
+            Json(json!({"accepted": true}))
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_nucleus"))
+        .args([
+            "--endpoint",
+            &endpoint,
+            "task.add",
+            "fixture",
+            "--id",
+            "fixture-id",
+            "--reference",
+            "fixture-ref",
+            "--repository",
+            "example/repo",
+        ])
+        .env("NUCLEUS_ENGINE_CONTROL_KEY", hex::encode([1; 32]))
+        .env_remove("NUCLEUS_ENGINE_T3_CALLER_KEY")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("start CLI");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"---\nqueue: {complexity: low}\n---\n# Fixture\n")
+        .await
+        .unwrap();
+    let output = timeout(Duration::from_secs(5), child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    server.abort();
+    let _ = server.await;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+        json!({"accepted": true})
+    );
+}
+
 fn report_ticket(endpoint: SocketAddr) -> tempfile::NamedTempFile {
     let mut ticket = tempfile::NamedTempFile::new().expect("owner-only ticket");
     serde_json::to_writer(

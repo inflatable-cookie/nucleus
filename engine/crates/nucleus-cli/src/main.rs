@@ -94,14 +94,6 @@ enum Action {
     Planning(planning::Action),
     /// Set up the Nucleus Rust provider in a local T3 environment.
     T3(t3_setup::Args),
-    /// Admit a task. Read the brief from stdin.
-    Admit {
-        id: String,
-        reference: String,
-        /// Canonical GitHub repository. Required in Projects registry mode.
-        #[arg(long)]
-        repository: Option<String>,
-    },
     /// List task summaries.
     Tasks,
     /// Read the task detail.
@@ -135,8 +127,6 @@ enum Action {
         #[arg(long = "read-only", hide = true)]
         _read_only: bool,
     },
-    /// Read the isolated engine settings.
-    Settings,
     /// Print a one-use link to the local board.
     Ui {
         /// Revoke all paired browsers and pending board links.
@@ -773,17 +763,6 @@ async fn control(endpoint: SocketAddr, action: Action) -> Result<()> {
     let board_link = matches!(action, A::Ui { revoke: false });
     let (method, path, body) = match action {
         A::Planning(action) => action.request()?,
-        A::Admit {
-            id,
-            reference,
-            repository,
-        } => (
-            Method::POST,
-            "/v1/tasks".into(),
-            Some(
-                json!({"id": id, "reference": reference, "repository": repository, "brief": stdin_brief()?}),
-            ),
-        ),
         A::Tasks => (Method::GET, "/v1/tasks".into(), None),
         A::Task { id } => (
             Method::GET,
@@ -811,7 +790,6 @@ async fn control(endpoint: SocketAddr, action: Action) -> Result<()> {
             format!("/v1/tasks/{}/acp?readOnly=true", task_segment(&id)?),
             None,
         ),
-        A::Settings => (Method::GET, "/v1/settings".into(), None),
         A::Ui { revoke: false } => (Method::POST, "/v1/board/link".into(), None),
         A::Ui { revoke: true } => (Method::POST, "/v1/board/revoke".into(), None),
         A::Move {

@@ -592,19 +592,21 @@ test("the paired Board tracks Rust task changes and uses the next command contra
       json({ id: "fixture-session", canEditSettings: true, planningProjects: null });
       return;
     }
-    if (path === "/api/engine/settings") {
-      const snapshot = (value: unknown) => ({ configured: true, revision: "1", value });
-      json({
-        profiles: { ...snapshot({ profiles: [], pausedGroups: [] }), effectiveGroups: {} },
-        dispatch: snapshot({ usage: "normal", usageUntilMs: null, heavySlots: 4, totalSlots: 4, projectDefaultSlots: 4,
-          projectSlotOverrides: {}, mode: "running" }),
-        projects: { settings: snapshot({ projects: {} }), resolvedPlanners: {} },
-        hosts: { settings: snapshot({ t3: null }), active: { endpoint: "", status: "reachable" } },
-        storage: { settings: snapshot({ enabled: true, workRoot: null, logRoot: null, scratchRoot: null,
-          retention: { keepNewest: 5, maxAgeDays: null } }),
-          active: { databaseRoot: "/fixture/db", workRoot: "/fixture/work", backupRoot: "/fixture/backups",
-            scratchRoot: "/fixture/scratch", logRoot: "/fixture/logs" } },
-      });
+    const snapshot = (value: unknown) => ({ configured: true, revision: "1", value });
+    const settings: Record<string, unknown> = {
+      profiles: { ...snapshot({ profiles: [], pausedGroups: [] }), effectiveGroups: {} },
+      dispatch: snapshot({ usage: "normal", usageUntilMs: null, heavySlots: 4, totalSlots: 4, projectDefaultSlots: 4,
+        projectSlotOverrides: {}, mode: "running" }),
+      projects: { settings: snapshot({ projects: {} }), resolvedPlanners: {} },
+      hosts: { settings: snapshot({ t3: null }), active: { endpoint: "", status: "reachable" } },
+      storage: { settings: snapshot({ enabled: true, workRoot: null, logRoot: null, scratchRoot: null,
+        retention: { keepNewest: 5, maxAgeDays: null } }),
+        active: { databaseRoot: "/fixture/db", workRoot: "/fixture/work", backupRoot: "/fixture/backups",
+          scratchRoot: "/fixture/scratch", logRoot: "/fixture/logs" } },
+    };
+    const domain = path.match(/^\/api\/engine\/settings\/(\w+)$/)?.[1];
+    if (domain && domain in settings) {
+      json(settings[domain]);
       return;
     }
     if (path === "/api/engine/theme") {
@@ -1135,6 +1137,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   let resetAt: number | undefined;
   let decisionOpen = true;
   let damagedDecision = true;
+  let damagedProject = true;
   let decisionQuestion = "Which route should we take?";
   let itemBody = "Fixture body";
   let reconnectGate: Promise<void> | undefined;
@@ -1483,15 +1486,6 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       }
       assert.fail("Unexpected GitHub settings request " + method + " " + route);
     }
-    if (path === "/api/engine/settings") {
-      const settings = Object.fromEntries(Object.entries(views).map(([key, view]) => [key, view()]));
-      const projects = views.projects();
-      return Response.json({ ...settings, projects: {
-        ...projects, settings: { ...projects.settings, value: {
-          ...projects.settings.value, projects: { ...projects.settings.value.projects, damaged: {} },
-        } },
-      } });
-    }
     const domain = /^\/api\/engine\/settings\/(\w+)$/.exec(path)?.[1] as keyof typeof views | undefined;
     if (domain) {
       if (init?.method === "PUT") {
@@ -1518,7 +1512,14 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
         }
         stream?.enqueue(new TextEncoder().encode("event: settings\ndata: {}\n\n"));
       }
-      return Response.json(views[domain]());
+      const view = views[domain]();
+      if (domain === "projects" && init?.method !== "PUT" && damagedProject) {
+        const projects = views.projects();
+        return Response.json({ ...projects, settings: { ...projects.settings, value: {
+          ...projects.settings.value, projects: { ...projects.settings.value.projects, damaged: {} },
+        } } });
+      }
+      return Response.json(view);
     }
     if (path === "/api/engine/planning/fixture/plan")
       return Response.json({
@@ -1594,9 +1595,9 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   const taskReads = () => count("/tasks");
   // Let the startup resync settle before observing the steady-state window.
   await wait(150);
-  const routes = ["/tasks", "/profiles/usage", "/settings", "/settings/storage"];
+  const routes = ["/tasks", "/profiles/usage", "/settings/projects", "/settings/storage"];
   const beforeIdle = routes.map(count);
-  assert.deepEqual(beforeIdle, [1, 0, 1, 0], "entry reads the task list and board settings once");
+  assert.deepEqual(beforeIdle, [1, 0, 1, 1], "entry reads the task list and settings domains once");
   for (let i = 0; i < 5; i++) {
     emit("invalidate", { taskId: "board-task", version: 8, detailOnly: true });
     await wait(1000);
@@ -1620,6 +1621,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   emit("decisions");
   await eventually(() => !text().includes("damaged-decision"), "a successful read clears the record warning");
   assert.ok(notices().some(message => message.includes("Project damaged")));
+  damagedProject = false;
   await eventually(() => Boolean(selector("Needs you, 0")), "a decision change updates the menu outside Needs you");
   assert.deepEqual(planningReads().slice(3), [initialPlanningReads[0]]);
   const beforeSourceEdit = taskReads();
@@ -2088,7 +2090,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   closeStream();
   await eventually(() => count("/events") === 2 && count("/profiles/usage") > beforeReconnect[1]!,
     "a reconnected stream refreshes visible Settings", 5500);
-  assert.deepEqual(routes.map((route, i) => count(route) - beforeReconnect[i]!), [0, 1, 1, 1]);
+  assert.deepEqual(routes.map((route, i) => count(route) - beforeReconnect[i]!), [0, 1, 1, 2]);
   assert.equal(planningReads().length, beforeSettings, "operator Settings makes no planning requests, including on reconnect");
 
   await click("Back to board");

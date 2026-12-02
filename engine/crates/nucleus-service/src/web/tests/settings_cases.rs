@@ -225,9 +225,7 @@ async fn board_profiles_use_dispatch_subscription_groups_and_pause_the_same_grou
     let pass = service.host.fixture_pass();
     pass.profile_catalog().await.expect("seed cached catalog");
     let calls = service.host.host_calls();
-    let snapshot = read_paired_task(&api, "/api/engine/settings", &cookie).await;
     let groups = json!({"team":"codex-team","explicit":"shared","pinned":"codex-team"});
-    assert_eq!(snapshot["profiles"]["effectiveGroups"], groups);
     let profiles = read_paired_task(&api, path, &cookie).await;
     assert_eq!(profiles["effectiveGroups"], groups);
     assert_eq!(service.host.host_calls(), calls);

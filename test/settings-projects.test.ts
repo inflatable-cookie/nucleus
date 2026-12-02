@@ -299,17 +299,16 @@ test('archived project rows show current actor, reason and time, or unavailable 
       }
       return json(view());
     }
-    if (path === '/settings/projects' || path === '/settings') {
-      if (path === '/settings') {
-        return json({
+    if (path === '/settings/projects') return json(view());
+    if (/^\/settings\/(profiles|dispatch|hosts|storage)$/.test(path)) {
+        const domains = {
           profiles: { value: { profiles: [] }, revision: '1', configured: true, effectiveGroups: {} },
           dispatch: { value: { usage: 'normal', usageUntilMs: null, heavySlots: 1, totalSlots: 2, projectDefaultSlots: 2, projectSlotOverrides: {}, mode: 'running' }, revision: '1', configured: true },
           projects: view(),
           hosts: { settings: { value: { t3: null }, revision: '1', configured: true }, active: { endpoint: 'http://127.0.0.1:3773/', status: 'reachable' } },
           storage: { settings: { value: { enabled: true, workRoot: null, scratchRoot: null, logRoot: null, retention: { keepNewest: 5, maxAgeDays: null } }, revision: '1', configured: true }, active: { databaseRoot: '/e/db', workRoot: '/e/work', backupRoot: '/e/backups', scratchRoot: '/e/scratch', logRoot: '/e/logs' } },
-        });
-      }
-      return json(view());
+        };
+        return json(Object.entries(domains).find(([key]) => path === `/settings/${key}`)?.[1]);
     }
     if (path === '/session') return json({ id: 'op', canEditSettings: true, planningProjects: null });
     return json({ error: `no route ${path}` }, 404);
@@ -398,14 +397,15 @@ test('pre-binding archived project shows unavailable audit state in mounted Sett
     const json = (body: unknown, status = 200) =>
       new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
     if (path === '/settings/projects') return json(view());
-    if (path === '/settings') {
-      return json({
+    if (/^\/settings\/(profiles|dispatch|hosts|storage)$/.test(path)) {
+      const domains = {
         profiles: { value: { profiles: [] }, revision: '1', configured: true, effectiveGroups: {} },
         dispatch: { value: { usage: 'normal', usageUntilMs: null, heavySlots: 1, totalSlots: 2, projectDefaultSlots: 2, projectSlotOverrides: {}, mode: 'running' }, revision: '1', configured: true },
         projects: view(),
         hosts: { settings: { value: { t3: null }, revision: '1', configured: true }, active: { endpoint: 'http://127.0.0.1:3773/', status: 'reachable' } },
         storage: { settings: { value: { enabled: true, workRoot: null, scratchRoot: null, logRoot: null, retention: { keepNewest: 5, maxAgeDays: null } }, revision: '1', configured: true }, active: { databaseRoot: '/e/db', workRoot: '/e/work', backupRoot: '/e/backups', scratchRoot: '/e/scratch', logRoot: '/e/logs' } },
-      });
+      };
+      return json(Object.entries(domains).find(([key]) => path === `/settings/${key}`)?.[1]);
     }
     if (path === '/session') return json({ id: 'op', canEditSettings: true, planningProjects: null });
     return json({ error: `no route ${path}` }, 404);

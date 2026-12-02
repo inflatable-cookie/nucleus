@@ -285,29 +285,6 @@ pub(super) async fn health(State(api): State<Api>) -> Json<Value> {
     }))
 }
 
-pub(super) async fn all(State(api): State<Api>) -> Result<Json<Value>, ApiError> {
-    let service = api.service;
-    let file = service.settings.clone();
-    let (profiles, dispatch, projects, hosts, storage) = task::spawn_blocking(move || {
-        Ok::<_, StorageError>((
-            file.read::<Profiles>()?,
-            file.read::<DispatchSettings>()?,
-            file.read::<Projects>()?,
-            file.read::<Hosts>()?,
-            file.read::<EngineSettings>()?,
-        ))
-    })
-    .await
-    .map_err(|_| ServiceError::Input)??;
-    Ok(Json(json!({
-        "profiles": profiles_view(&service, &profiles),
-        "dispatch": dispatch,
-        "projects": project_view(&service, projects).await?,
-        "hosts": host_view(&service, hosts).await,
-        "storage": storage_view(&service, &storage),
-    })))
-}
-
 pub(super) async fn get(
     State(api): State<Api>,
     Path(domain): Path<Domain>,

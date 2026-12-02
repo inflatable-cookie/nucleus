@@ -21,7 +21,7 @@ async fn admission_names_bad_merge_hold_and_unknown_queue_keys() {
         let brief = format!("---\nqueue:\n  complexity: low\n{queue}---\nHeld work");
         let response = post_as(
             &api,
-            "/v1/tasks",
+            "/v1/planning-current/tasks",
             &BOARD_KEY,
             &json!({"id": ID, "reference": ID, "brief": brief}),
         )
