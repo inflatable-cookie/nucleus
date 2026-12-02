@@ -1084,12 +1084,7 @@ async fn planner_paired_board_and_acp_sessions_reauthorize_after_stream_drop_and
     let task_id = "reauth-task";
     let admitted = submit(&registry.api, "alpha-planner", task_id, None).await;
     assert_eq!(admitted.status(), StatusCode::CREATED);
-    let (read_key, write_key) = acp_keys(
-        &registry.api,
-        &format!("/v1/tasks/{task_id}/acp"),
-        "alpha-planner",
-    )
-    .await;
+    let (read_key, write_key) = acp_keys(&registry, task_id, "alpha-planner").await;
     let board = registry_board_api(&registry);
     let cookie = pair_planner_board(&board, "alpha-planner").await;
 
@@ -1141,8 +1136,7 @@ async fn scratch_acp_session_reauthorizes_after_proof_loss_and_restart() {
     // The session issuer differs from the task's origin.
     let id = "scratch-acp";
     registry.task("alpha-planner", id).await;
-    let (read_key, write_key) =
-        acp_keys(&registry.api, &format!("/v1/tasks/{id}/acp"), SCRATCH_AGENT).await;
+    let (read_key, write_key) = acp_keys(&registry, id, SCRATCH_AGENT).await;
 
     let worker = spawn_enrollments(&registry.service);
     assert_acp_reauthorized(

@@ -129,11 +129,11 @@ enum Action {
     },
     /// Read the task's recent activity.
     History { id: String },
-    /// Mint an owner-only ACP binding for a task.
+    /// Attach to a task over ACP with read-only access.
     BindAcp {
         id: String,
-        #[arg(long)]
-        read_only: bool,
+        #[arg(long = "read-only", hide = true)]
+        _read_only: bool,
     },
     /// Read the isolated engine settings.
     Settings,
@@ -805,9 +805,10 @@ async fn control(endpoint: SocketAddr, action: Action) -> Result<()> {
             format!("/v1/tasks/{}/history", task_segment(&id)?),
             None,
         ),
-        A::BindAcp { id, read_only } => (
+        A::BindAcp { id, .. } => (
             Method::POST,
-            format!("/v1/tasks/{}/acp?readOnly={read_only}", task_segment(&id)?),
+            // Older services still grant a writer unless the client asks for a reader.
+            format!("/v1/tasks/{}/acp?readOnly=true", task_segment(&id)?),
             None,
         ),
         A::Settings => (Method::GET, "/v1/settings".into(), None),

@@ -12,7 +12,7 @@ use axum::{
     Json, Router,
     body::Bytes,
     extract::Path,
-    http::{HeaderMap, StatusCode, header::AUTHORIZATION},
+    http::{HeaderMap, StatusCode, Uri, header::AUTHORIZATION},
     routing::{get, post},
 };
 use serde_json::json;
@@ -21,6 +21,45 @@ use tokio::{io::AsyncWriteExt, net::TcpListener, process::Child, time::timeout};
 const REPORT: &str = r#"{"question":{"prompt":"Which option?","options":["A","B"]}}"#;
 const REPORT_KEY: [u8; 32] = [7; 32];
 const REPORT_PATH: &str = "/v1/runs/fixture/worker-1/report";
+
+#[tokio::test]
+async fn bind_acp_requests_read_only_access_with_or_without_the_legacy_flag() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("loopback");
+    let endpoint = listener.local_addr().unwrap().to_string();
+    let app = Router::new().route(
+        "/v1/tasks/{task}/acp",
+        post(|uri: Uri, Path(task): Path<String>| async move {
+            assert_eq!(task, "fixture#7");
+            assert_eq!(uri.query(), Some("readOnly=true"));
+            Json(json!({"sessionId": "fixture-session", "bindingPath": "fixture.json"}))
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    for options in [&[][..], &["--read-only"][..]] {
+        let output = timeout(
+            Duration::from_secs(5),
+            tokio::process::Command::new(env!("CARGO_BIN_EXE_nucleus"))
+                .args(["--endpoint", &endpoint, "bind-acp", "fixture#7"])
+                .args(options)
+                .env("NUCLEUS_ENGINE_CONTROL_KEY", hex::encode([1; 32]))
+                .env_remove("NUCLEUS_ENGINE_T3_CALLER_KEY")
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .expect("bind-acp completed")
+        .expect("CLI output");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["sessionId"], "fixture-session");
+    }
+    server.abort();
+    let _ = server.await;
+}
 
 fn report_ticket(endpoint: SocketAddr) -> tempfile::NamedTempFile {
     let mut ticket = tempfile::NamedTempFile::new().expect("owner-only ticket");

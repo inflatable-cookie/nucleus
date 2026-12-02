@@ -1388,17 +1388,23 @@ impl Store {
         Ok(row.version + 1)
     }
 
-    /// Rotate the session credentials attached to an existing task.
+    /// Rotate the reader and revoke any previous writer for an existing task.
     ///
     /// # Errors
     /// Returns an error if the task is missing or the session cannot be saved.
-    pub fn bind_acp(&self, id: &str, session: &AcpSession) -> Result<(), StoreError> {
+    pub fn bind_acp_reader(
+        &self,
+        id: &str,
+        reader: [u8; 32],
+        controller: [u8; 32],
+        controller_thread: Option<&str>,
+    ) -> Result<(), StoreError> {
         self.connection.execute(
             "INSERT INTO acp_sessions (task_id, reader, writer, controller, controller_thread)
-             VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(task_id) DO UPDATE
-               SET reader = excluded.reader, writer = excluded.writer,
+             VALUES (?1, ?2, NULL, ?3, ?4) ON CONFLICT(task_id) DO UPDATE
+               SET reader = excluded.reader, writer = NULL,
                    controller = excluded.controller, controller_thread = excluded.controller_thread",
-            params![id, session.reader, session.writer, session.controller, session.controller_thread],
+            params![id, reader, controller, controller_thread],
         )?;
         Ok(())
     }
@@ -2049,23 +2055,17 @@ mod completion_notice_tests {
                 TaskAdmissionFacts::default(),
             )
             .unwrap();
-        store
-            .bind_acp(
-                "legacy-session",
-                &super::AcpSession {
-                    reader: [1; 32],
-                    writer: Some([2; 32]),
-                    controller: [3; 32],
-                    controller_thread: None,
-                },
-            )
-            .unwrap();
         drop(store);
 
         let root = home.path().canonicalize().unwrap().join("engine");
         let db = rusqlite::Connection::open(root.join("data/databases/engine.sqlite")).unwrap();
         db.execute("ALTER TABLE acp_sessions DROP COLUMN controller_thread", [])
             .unwrap();
+        db.execute(
+            "INSERT INTO acp_sessions (task_id, reader, writer, controller) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params!["legacy-session", [1_u8; 32], [2_u8; 32], [3_u8; 32]],
+        )
+        .unwrap();
         db.pragma_update(None, "user_version", 16).unwrap();
         drop(db);
 

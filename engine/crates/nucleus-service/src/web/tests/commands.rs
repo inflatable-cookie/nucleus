@@ -42,7 +42,7 @@ async fn only_a_shell_active_role_gets_the_legacy_hint_without_a_hold() {
             },
         }],
     );
-    let binding = mint_binding(&api, "worker", &BOARD_KEY).await;
+    let binding = mint_binding(&api, "/v1/tasks/worker/acp", &BOARD_KEY).await;
     let detail = || get_as(&api, "/v1/tasks/worker", &binding.credential);
     let unsent = json_body(detail().await).await;
     assert!(unsent.get("parentHold").is_none());
@@ -141,14 +141,15 @@ async fn shell_startup_does_not_invent_a_hold_for_a_bound_role() {
 }
 
 #[tokio::test]
-async fn acp_credentials_are_scoped_and_rotation_closes_the_old_stream() {
+async fn manual_acp_bindings_are_read_only_and_task_scoped() {
     let (_home, service) = fixture(GitHub::new("fixture").expect("client"));
     for id in ["task-one", "task-two"] {
         let (task, _, _) = reservation(id, Entry::Brief, &service.fixture().start);
         seed_task(&service, &task).await;
     }
+    let service = Arc::new(service);
     let api = router(
-        Arc::new(service),
+        Arc::clone(&service),
         [Controller {
             credential: BOARD_KEY,
             authority: Authority::Operator {
@@ -157,18 +158,13 @@ async fn acp_credentials_are_scoped_and_rotation_closes_the_old_stream() {
         }],
     );
     let path = "/v1/tasks/nucleus-fixture%231/acp";
-    let mint = json_body(post_as(&api, path, &BOARD_KEY, &json!({})).await).await;
-    assert!(mint["credential"].is_null());
-    let file = std::path::Path::new(mint["bindingPath"].as_str().expect("binding path"));
-    let binding: nucleus_core::acp::Binding =
-        serde_json::from_slice(&std::fs::read(file).expect("pointer")).expect("binding");
-    assert_eq!(
-        binding.session_id,
-        mint["sessionId"].as_str().expect("session ID")
-    );
-    assert_eq!(binding.task_id, "task-one");
+    for query in ["?readOnly=true", "?readOnly=false"] {
+        let binding = mint_binding(&api, &format!("{path}{query}"), &BOARD_KEY).await;
+        assert_manual_reader(&service, &api, &binding).await;
+    }
+    let binding = mint_binding(&api, path, &BOARD_KEY).await;
+    assert_manual_reader(&service, &api, &binding).await;
     let key = &binding.credential;
-    let writer = binding.command_credential.as_ref().expect("command key");
     for path in [
         "/v1/tasks/task-two",
         "/v1/tasks/nucleus-fixture%232",
@@ -184,23 +180,8 @@ async fn acp_credentials_are_scoped_and_rotation_closes_the_old_stream() {
         post_json(&api, path, key, &json!({})).await,
         StatusCode::UNAUTHORIZED
     );
-    let read = json_body(get_as(&api, "/v1/tasks/task-one", key).await).await;
-    assert_eq!(read["lifecycle"]["transcript"]["cards"], json!([]));
-    assert_eq!(
-        post_json(
-            &api,
-            "/v1/tasks/task-two/commands",
-            writer,
-            &json!("cancel")
-        )
-        .await,
-        StatusCode::UNAUTHORIZED
-    );
-    assert_eq!(
-        post_json(&api, "/v1/tasks/task-one/commands", key, &json!("cancel")).await,
-        StatusCode::UNAUTHORIZED,
-        "a read key cannot write"
-    );
+    let writer = [0x42; 32];
+    seed_legacy_writer(&service, "task-one", &writer);
     let response = get_as(&api, "/v1/tasks/task-one/events", key).await;
     let mut events = response.into_body().into_data_stream();
     assert_event(&mut events, &["event: refresh"]).await;
@@ -218,15 +199,25 @@ async fn acp_credentials_are_scoped_and_rotation_closes_the_old_stream() {
         post_json(
             &api,
             "/v1/tasks/nucleus-fixture%231/commands",
-            writer,
+            &BOARD_KEY,
             &json!("cancel")
         )
         .await,
         StatusCode::OK
     );
     assert_event(&mut events, &[r#""taskId":"task-one""#]).await;
-    let rotated = json_body(post_as(&api, path, &BOARD_KEY, &json!({})).await).await;
-    assert_eq!(rotated["sessionId"], mint["sessionId"]);
+    let rotated = mint_binding(&api, path, &BOARD_KEY).await;
+    assert_eq!(rotated.session_id, binding.session_id);
+    assert_eq!(
+        post_json(
+            &api,
+            "/v1/tasks/task-one/commands",
+            &writer,
+            &json!("cancel")
+        )
+        .await,
+        StatusCode::UNAUTHORIZED
+    );
     assert_eq!(
         get_as(&api, "/v1/tasks/task-one", key).await.status(),
         StatusCode::UNAUTHORIZED
@@ -236,6 +227,39 @@ async fn acp_credentials_are_scoped_and_rotation_closes_the_old_stream() {
             .await
             .expect("stream closes")
             .is_none()
+    );
+}
+
+async fn assert_manual_reader(
+    service: &Service,
+    api: &Router,
+    binding: &nucleus_core::acp::Binding,
+) {
+    assert_eq!(binding.task_id, "task-one");
+    let session = service
+        .state
+        .lock()
+        .await
+        .store
+        .acp_session("task-one")
+        .unwrap()
+        .unwrap();
+    assert_eq!(session.writer, None);
+    let detail = get_as(api, "/v1/tasks/nucleus-fixture%231", &binding.credential).await;
+    assert_eq!(detail.status(), StatusCode::OK);
+    assert_eq!(
+        json_body(detail).await["lifecycle"]["transcript"]["cards"],
+        json!([])
+    );
+    assert_eq!(
+        post_json(
+            api,
+            "/v1/tasks/task-one/commands",
+            &binding.credential,
+            &json!("cancel")
+        )
+        .await,
+        StatusCode::UNAUTHORIZED
     );
 }
 
@@ -616,6 +640,8 @@ async fn http_reports_bind_the_task_instance_credential_and_role() {
     let review = json!({"review":{"head": service.fixture().start, "decision": "approve", "summary": "Tested"}});
     let worker_path = format!("/v1/runs/worker/{worker_id}/report");
     let reviewer_path = format!("/v1/runs/reviewer/{reviewer_id}/report");
+    assert_automatic_reader(&service, &api, &worker, &worker_path, &work).await;
+    assert_automatic_reader(&service, &api, &reviewer, &reviewer_path, &review).await;
     let stream = get_as(&api, "/v1/events", &BOARD_KEY).await;
     let mut events = stream.into_body().into_data_stream();
     assert_event(&mut events, &["event: refresh"]).await;
@@ -684,6 +710,50 @@ async fn http_reports_bind_the_task_instance_credential_and_role() {
     assert_eq!(value["run"]["reported"], true);
     assert!(value["run"].get("credential").is_none());
     assert!(value["run"].get("input").is_none());
+}
+
+async fn assert_automatic_reader(
+    service: &Service,
+    api: &Router,
+    task: &Task,
+    path: &str,
+    report: &Value,
+) {
+    let identity = task.identity();
+    let checkout = nucleus_work::checkout_path(
+        service.storage.work().path(),
+        &identity.repository,
+        &identity.id,
+    );
+    service
+        .ensure_parent_reader(&identity.id, &checkout)
+        .await
+        .unwrap();
+    let session_id = nucleus_core::acp::session_id(&checkout);
+    let file = service
+        .storage
+        .database()
+        .path()
+        .join("acp-bindings")
+        .join(format!("{session_id}.json"));
+    let binding: nucleus_core::acp::Binding =
+        serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    assert_eq!(binding.task_id, identity.id);
+    assert!(binding.command_credential.is_none());
+    assert_eq!(
+        get_as(
+            api,
+            &format!("/v1/tasks/{}", identity.id),
+            &binding.credential
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        post_json(api, path, &binding.credential, report).await,
+        StatusCode::UNAUTHORIZED
+    );
 }
 
 #[tokio::test]

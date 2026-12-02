@@ -41,7 +41,7 @@ async fn an_equal_move_commits_a_revision_and_wakes_the_task() {
 }
 
 #[tokio::test]
-async fn done_permanently_revokes_the_writer_and_keeps_read_access() {
+async fn done_permanently_revokes_a_legacy_writer_and_keeps_read_access() {
     let (_home, service) = registry_fixture(GitHub::new("fixture").expect("client"));
     let head = service.fixture().start.clone();
     seed_held_acceptance(&service, &head).await;
@@ -55,8 +55,9 @@ async fn done_permanently_revokes_the_writer_and_keeps_read_access() {
             },
         }],
     );
-    let binding = mint_binding(&api, "reviewer", &BOARD_KEY).await;
-    let writer = binding.command_credential.expect("writer");
+    let binding = mint_binding(&api, "/v1/tasks/reviewer/acp", &BOARD_KEY).await;
+    let writer = [0x42; 32];
+    seed_legacy_writer(&service, "reviewer", &writer);
     let commands = "/v1/tasks/reviewer/commands";
     let task = service.task("reviewer").await.expect("reviewer");
     let forge = Observed::Known(Forge::Merged {
@@ -71,7 +72,7 @@ async fn done_permanently_revokes_the_writer_and_keeps_read_access() {
         post_json(
             &api,
             commands,
-            &BOARD_KEY,
+            &writer,
             &json!({"answer":{"accept":{"head":head,"reason":"fixture acceptance"}}})
         )
         .await,

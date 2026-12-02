@@ -7,7 +7,7 @@ use std::{
 
 use crate::{ControllerScope, Service, ServiceError, State};
 use nucleus_core::{
-    Authority, Phase, Task, WaitReason,
+    Phase, Task, WaitReason,
     acp::{Binding, InboxBinding, session_id},
 };
 use nucleus_hosts::{
@@ -661,43 +661,27 @@ impl Service {
         &self,
         task: &str,
         controller: [u8; 32],
-        authority: &Authority,
         scope: &ControllerScope,
-        read_only: bool,
     ) -> Result<MintedSession, ServiceError> {
         let state = self.state.lock().await;
         let row = self.lookup(&state, task)?;
         scope.task(&state, row.task.identity())?;
-        if !read_only && row.task.phase() != Phase::Done {
-            state.command_authority(authority)?;
-        }
         self.resolve_project(&state, row.task.identity())?;
         let checkout = nucleus_work::checkout_path(
             self.storage.work().path(),
             &row.task.identity().repository,
             task,
         );
-        let command_credential = if read_only || row.task.phase() == Phase::Done {
-            None
-        } else {
-            Some(random_key()?)
-        };
         let (session_id, binding_path, scratch_dir) = self.acp_paths(&checkout)?;
         let binding = Binding {
             session_id: session_id.clone(),
             task_id: task.into(),
             endpoint: self.callback,
             credential: random_key()?,
-            command_credential,
+            command_credential: None,
             scratch_dir: Some(scratch_dir),
         };
-        write_binding(
-            &state,
-            &binding_path,
-            &binding,
-            Some(controller),
-            scope.actor(),
-        )?;
+        write_reader(&state, &binding_path, &binding, controller, scope.actor())?;
         self.publish(task, row.version);
         Ok(MintedSession {
             session_id,
@@ -727,11 +711,12 @@ impl Service {
             {
                 binding.scratch_dir = Some(scratch_dir);
                 binding.endpoint = self.callback;
-                write_binding(&state, &binding_path, &binding, None, None)?;
+                let (file, directory) = prepare_binding(&binding_path, &binding)?;
+                publish_binding(file, &binding_path, directory)?;
             }
             return Ok(());
         }
-        write_binding(
+        write_reader(
             &state,
             &binding_path,
             &Binding {
@@ -742,7 +727,7 @@ impl Service {
                 command_credential: None,
                 scratch_dir: Some(scratch_dir),
             },
-            Some([0; 32]),
+            [0; 32],
             None,
         )
     }
@@ -868,26 +853,21 @@ fn existing_binding<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, Servi
         .map_err(|_| ServiceError::AcpBinding)
 }
 
-fn write_binding(
+fn write_reader(
     state: &State,
     path: &Path,
     binding: &Binding,
-    controller: Option<[u8; 32]>,
+    controller: [u8; 32],
     controller_thread: Option<&str>,
 ) -> Result<(), ServiceError> {
     let (temporary, directory) = prepare_binding(path, binding)?;
-    if let Some(controller) = controller {
-        // Rebinding revokes old credentials even if writing the pointer is interrupted.
-        state.store.bind_acp(
-            &binding.task_id,
-            &AcpSession {
-                reader: digest(&binding.credential),
-                writer: binding.command_credential.as_ref().map(digest),
-                controller,
-                controller_thread: controller_thread.map(str::to_owned),
-            },
-        )?;
-    }
+    // Rebinding revokes old credentials even if writing the pointer is interrupted.
+    state.store.bind_acp_reader(
+        &binding.task_id,
+        digest(&binding.credential),
+        controller,
+        controller_thread,
+    )?;
     publish_binding(temporary, path, directory)
 }
 

@@ -610,12 +610,31 @@ async fn planner_roster_fixture(
     (host, replaced, reads, native)
 }
 
-async fn mint_binding(api: &Router, task: &str, key: &[u8; 32]) -> nucleus_core::acp::Binding {
-    let mint = post_as(api, &format!("/v1/tasks/{task}/acp"), key, &json!({})).await;
+async fn mint_binding(api: &Router, path: &str, key: &[u8; 32]) -> nucleus_core::acp::Binding {
+    let mint = post_as(api, path, key, &json!({})).await;
     assert_eq!(mint.status(), StatusCode::OK);
     let mint = json_body(mint).await;
+    assert!(mint["credential"].is_null());
     let file = std::path::Path::new(mint["bindingPath"].as_str().expect("binding path"));
-    serde_json::from_slice(&std::fs::read(file).expect("binding file")).expect("binding shape")
+    let binding: nucleus_core::acp::Binding =
+        serde_json::from_slice(&std::fs::read(file).expect("binding file")).expect("binding shape");
+    assert_eq!(binding.session_id, mint["sessionId"].as_str().unwrap());
+    assert!(binding.command_credential.is_none());
+    binding
+}
+
+fn seed_legacy_writer(service: &Service, task: &str, key: &[u8; 32]) {
+    let writer: [u8; 32] = Sha256::digest(key).into();
+    let db = rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
+        .unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE acp_sessions SET writer = ?1 WHERE task_id = ?2",
+            rusqlite::params![writer, task],
+        )
+        .unwrap(),
+        1
+    );
 }
 
 fn seed_cancelled_notice(service: &Service, state: &mut EngineState, done: &Task) {
