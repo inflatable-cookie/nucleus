@@ -427,8 +427,13 @@ Dispatch and the task’s project route. Clean worktrees and checkouts
 with only unstaged deletions of files at that exact published head retire by
 atomically renaming the directory into same-volume trash under the work root,
 then rechecking admission and removing the verified Git registration if the
-original path is still absent. A deferred removal can retry from the absent
-path. The trash is recoverable for at least 24 hours. The background prune
+original path is still absent. Start Git under the Dispatch, route and quiet
+shell checks, then release the shared locks before waiting for it. The checkout
+stays in the task's custody until Git exits, including after a volume deadline.
+Git can remove only an absent checkout's registration. A successful exit needs
+fresh absence and admission evidence before the pass can record retirement.
+A deferred or failed removal can retry from fresh checkout evidence. The trash
+is recoverable for at least 24 hours. The background prune
 keeps an entry while the process census
 lists a process working inside it, and keeps every entry when the census cannot
 be read. A single process with an unreadable working directory keeps nothing.

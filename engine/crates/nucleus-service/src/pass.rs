@@ -362,16 +362,10 @@ impl Service {
             TerminalWorkspace::Workspace(workspace) => workspace,
         };
         if workspace == Workspace::Absent {
-            if self.has_prunable_registration(&checkout).await?
-                && self
-                    .retire_if_idle(task, &binding, &checkout, None)
-                    .await
-                    .map_err(checkout_retirement_wait)?
-                    == Retirement::Deferred
-            {
-                return Err(ServiceError::CheckoutRetained(
-                    "Waiting for running Dispatch before removing the checkout.".into(),
-                ));
+            if self.has_prunable_registration(&checkout).await? {
+                return terminal_retirement(
+                    self.retire_if_idle(task, &binding, &checkout, None).await,
+                );
             }
             return Ok(Action::Nothing);
         }
@@ -413,20 +407,15 @@ impl Service {
                 ));
             }
         }
-        match self
+        let retired = self
             .retire_if_idle(task, &binding, &checkout, Some(&head))
-            .await
-            .map_err(checkout_retirement_wait)?
-        {
-            Retirement::Retained if task.report_task().is_some() => Err(
-                ServiceError::ReportCheckout("the checkout changed after publication was proved"),
-            ),
-            Retirement::Retained => Err(retained()),
-            Retirement::Deferred => Err(ServiceError::CheckoutRetained(
-                "Waiting for running Dispatch before removing the checkout.".into(),
-            )),
-            Retirement::Removed | Retirement::Absent => Ok(Action::Nothing),
+            .await;
+        if task.report_task().is_some() && matches!(retired, Ok(Retirement::Retained)) {
+            return Err(ServiceError::ReportCheckout(
+                "the checkout changed after publication was proved",
+            ));
         }
+        terminal_retirement(retired)
     }
 
     async fn retire_detached_terminal_checkout(
@@ -438,19 +427,7 @@ impl Service {
     ) -> Result<Action, ServiceError> {
         self.sweep_terminal_processes(host, task, binding, checkout)
             .await;
-        match self
-            .retire_detached_if_idle(task, binding, checkout)
-            .await
-            .map_err(checkout_retirement_wait)?
-        {
-            Retirement::Retained => Err(ServiceError::CheckoutRetained(
-                "The task checkout was retained. Inspect its local changes.".into(),
-            )),
-            Retirement::Deferred => Err(ServiceError::CheckoutRetained(
-                "Waiting for running Dispatch before removing the checkout.".into(),
-            )),
-            Retirement::Removed | Retirement::Absent => Ok(Action::Nothing),
-        }
+        terminal_retirement(self.retire_detached_if_idle(task, binding, checkout).await)
     }
 
     #[expect(
@@ -2856,7 +2833,7 @@ impl Service {
                 Limit::Change,
                 move |checkout| {
                     let mut host_error = None;
-                    let guard = |step: &dyn Fn() -> Result<Retirement, WorkError>| {
+                    let guard = |step: &mut dyn FnMut() -> Result<Retirement, WorkError>| {
                         let Ok(state) = state.try_lock() else {
                             return Ok(Retirement::Deferred);
                         };
@@ -2918,39 +2895,19 @@ impl Service {
             workspace: seen(self.observe_checkout_for_retirement(checkout).await),
         };
         let action = decide(task, &observed);
-        if let Action::Close {
-            workspace: CloseWorkspace::RemoveClean { head },
-            ..
-        } = &action
-        {
-            let _fence = self.effect(row).await?;
-            let route = self.project_for(task.identity()).await?;
-            if self.checkout_binding(task.identity(), &route, checkout)? != *binding {
-                return Err(HostError::Binding.into());
-            }
-            let stopped = self
-                .stop_role_leftovers(task, binding, checkout, merged)
-                .await?;
-            self.sweep_terminal_processes(host, task, binding, checkout)
-                .await;
-            if self
-                .retire_if_idle(task, binding, checkout, Some(head))
-                .await
-                .map_err(|error| self.closeout_wait(error, task, binding, &stopped))?
-                == Retirement::Deferred
-            {
-                return Ok(Action::Wait(WaitReason::Stopping));
-            }
-            observed.workspace = seen(self.observe_checkout_for_retirement(checkout).await);
-        } else if matches!(
-            action,
+        let retirement = match &action {
+            Action::Close {
+                workspace: CloseWorkspace::RemoveClean { head },
+                ..
+            } => Some(Some(head)),
             Action::Close {
                 workspace: CloseWorkspace::AlreadyAbsent,
                 ..
-            }
-        ) && self.has_prunable_registration(checkout).await?
-        {
-            let _fence = self.effect(row).await?;
+            } if self.has_prunable_registration(checkout).await? => Some(None),
+            _ => None,
+        };
+        let _fence = if let Some(head) = retirement {
+            let fence = self.effect(row).await?;
             let route = self.project_for(task.identity()).await?;
             if self.checkout_binding(task.identity(), &route, checkout)? != *binding {
                 return Err(HostError::Binding.into());
@@ -2958,15 +2915,27 @@ impl Service {
             let stopped = self
                 .stop_role_leftovers(task, binding, checkout, merged)
                 .await?;
-            if self
-                .retire_if_idle(task, binding, checkout, None)
+            if head.is_some() {
+                self.sweep_terminal_processes(host, task, binding, checkout)
+                    .await;
+            }
+            let outcome = self
+                .retire_if_idle(task, binding, checkout, head)
                 .await
-                .map_err(|error| self.closeout_wait(error, task, binding, &stopped))?
-                == Retirement::Deferred
-            {
+                .map_err(|error| self.closeout_wait(error, task, binding, &stopped))?;
+            if outcome == Retirement::Deferred {
                 return Ok(Action::Wait(WaitReason::Stopping));
             }
-        }
+            observed.workspace = seen(self.observe_checkout_for_retirement(checkout).await);
+            if outcome == Retirement::Retained
+                && observed.workspace == Observed::Known(Workspace::Absent)
+            {
+                return Ok(Action::Wait(WaitReason::WorkspaceUnknown));
+            }
+            Some(fence)
+        } else {
+            None
+        };
         let mut updated = task.clone();
         if !updated.finish_close(&observed) {
             return Ok(decide(task, &observed));
@@ -3171,6 +3140,18 @@ fn closeout_quiet_wait(error: ServiceError) -> ServiceError {
     match error {
         ServiceError::Host(HostError::RowChildBusy) => ServiceError::CloseoutQuiet,
         error => error,
+    }
+}
+
+fn terminal_retirement(result: Result<Retirement, ServiceError>) -> Result<Action, ServiceError> {
+    match result.map_err(checkout_retirement_wait)? {
+        Retirement::Retained => Err(ServiceError::CheckoutRetained(
+            "The task checkout was retained. Inspect its local changes.".into(),
+        )),
+        Retirement::Deferred => Err(ServiceError::CheckoutRetained(
+            "Waiting for running Dispatch before removing the checkout.".into(),
+        )),
+        Retirement::Removed | Retirement::Absent => Ok(Action::Nothing),
     }
 }
 
