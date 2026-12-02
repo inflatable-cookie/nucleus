@@ -871,6 +871,52 @@ async fn merge_gate_blocks_github_required_failure_and_allows_non_required_failu
 }
 
 #[tokio::test]
+async fn merge_gate_allows_optional_pending_when_required_checks_pass() {
+    let target = branches().target(PR_URL).expect("target");
+    for (rollup, merge_state, optional) in [
+        (
+            "PENDING",
+            "UNSTABLE",
+            json!({"__typename": "CheckRun", "name": "preview", "conclusion": null, "isRequired": false}),
+        ),
+        (
+            "EXPECTED",
+            "CLEAN",
+            json!({"__typename": "StatusContext", "context": "preview", "state": "EXPECTED", "isRequired": false}),
+        ),
+    ] {
+        let mut response = checks('a', rollup);
+        let wire = &mut response["data"]["repository"]["pullRequest"];
+        wire["mergeStateStatus"] = json!(merge_state);
+        wire["reviewDecision"] = json!("APPROVED");
+        wire["statusCheckRollup"]["contexts"]["nodes"] = json!([
+            {"__typename": "CheckRun", "name": "CI", "conclusion": "SUCCESS", "isRequired": true},
+            optional,
+        ]);
+        let (forge, calls) = server(vec![
+            Some(pull('a', false)),
+            Some(response),
+            Some(pull('a', false)),
+            Some(json!({"merged": true, "sha": sha('f')})),
+            Some(pull('a', true)),
+        ]);
+        let attempt = forge
+            .merge_and_readback(&task_with_approval(), &target, false, admit_merge)
+            .await
+            .expect("merge with non-required pending check");
+        assert_eq!(
+            attempt.write,
+            MergeWrite::Merged { commit: sha('f') },
+            "{rollup}"
+        );
+        assert!(matches!(attempt.observed, Ok(Forge::Merged { .. })));
+        let requests = calls.join().expect("HTTP requests");
+        assert!(requests[3].method_and_path.starts_with("PUT "));
+        assert_eq!(requests[3].body.as_ref().unwrap()["sha"], json!(sha('a')));
+    }
+}
+
+#[tokio::test]
 async fn fallback_merge_gate_blocks_failing_and_waits_on_pending_checks() {
     let target = branches().target(PR_URL).expect("target");
 
@@ -1152,6 +1198,77 @@ async fn classifies_only_positive_rebase_or_required_failure_evidence() {
     }
 }
 
+#[tokio::test]
+async fn a_pending_rollup_needs_complete_evidence_of_optional_pending() {
+    let ci = |conclusion: Option<&str>| json!({"__typename":"CheckRun","name":"CI","conclusion":conclusion,"isRequired":true});
+    let optional = json!({"__typename":"StatusContext","context":"Preview","state":"PENDING","isRequired":false});
+    let ready_with_optional = json!([ci(Some("SUCCESS")), optional]);
+    for (merge_state, nodes, incomplete, expected) in [
+        (
+            "UNSTABLE",
+            json!([ci(None), optional]),
+            false,
+            CheckState::Pending,
+        ),
+        (
+            "UNSTABLE",
+            json!([ci(Some("FAILURE")), optional]),
+            false,
+            CheckState::FailedRequired(vec!["CI".into()]),
+        ),
+        (
+            "BLOCKED",
+            ready_with_optional.clone(),
+            false,
+            CheckState::Pending,
+        ),
+        (
+            "UNSTABLE",
+            json!([ci(Some("SUCCESS"))]),
+            false,
+            CheckState::Pending,
+        ),
+        (
+            "UNSTABLE",
+            json!([ci(Some("UNKNOWN")), optional]),
+            false,
+            CheckState::Unknown,
+        ),
+        (
+            "UNSTABLE",
+            json!([ci(Some("SUCCESS")), optional, {
+                "__typename": "CheckRun", "name": "advisory", "conclusion": "UNKNOWN", "isRequired": false
+            }]),
+            false,
+            CheckState::Pending,
+        ),
+        ("UNSTABLE", ready_with_optional, true, CheckState::Unknown),
+        (
+            "UNSTABLE",
+            json!([ci(Some("SUCCESS")), optional, null]),
+            false,
+            CheckState::Unknown,
+        ),
+    ] {
+        let mut response = checks('a', "PENDING");
+        let wire = &mut response["data"]["repository"]["pullRequest"];
+        wire["mergeStateStatus"] = json!(merge_state);
+        wire["statusCheckRollup"]["contexts"] = json!({
+            "pageInfo": {"hasNextPage": incomplete, "endCursor": null},
+            "nodes": nodes,
+        });
+        let (forge, calls) = server(vec![Some(pull('a', false)), Some(response)]);
+        assert!(
+            matches!(
+                forge.observe_for_merge(&branches().target(PR_URL).unwrap()).await,
+                Ok(Forge::Open { checks, .. }) if checks == expected
+            ),
+            "{merge_state}, {nodes}, incomplete={incomplete}: {expected:?}"
+        );
+        assert_eq!(calls.join().expect("forge reads").len(), 2);
+    }
+}
+
 fn check_page(head: char, base: char, cursor: Option<&str>, nodes: &Value) -> Value {
     let mut reply = checks(head, "SUCCESS");
     let pr = &mut reply["data"]["repository"]["pullRequest"];
@@ -1167,14 +1284,21 @@ async fn merge_checks_read_the_required_context_on_the_second_page() {
     let first: Vec<_> = (0..100)
         .map(|i| {
             json!({"__typename": "StatusContext", "context": format!("optional-{i}"),
-        "state": "SUCCESS", "isRequired": false})
+        "state": "PENDING", "isRequired": false})
         })
         .collect();
     let second = json!([{"__typename": "CheckRun", "name": "ci", "conclusion": "SUCCESS", "isRequired": true}]);
+    let pending_page = |cursor: Option<&str>, nodes: &Value| {
+        let mut reply = check_page('a', 'b', cursor, nodes);
+        let pr = &mut reply["data"]["repository"]["pullRequest"];
+        pr["statusCheckRollup"]["state"] = json!("PENDING");
+        pr["mergeStateStatus"] = json!("UNSTABLE");
+        reply
+    };
     let (forge, calls) = server(vec![
         Some(pull('a', false)),
-        Some(check_page('a', 'b', Some("page-two"), &json!(first))),
-        Some(check_page('a', 'b', None, &second)),
+        Some(pending_page(Some("page-two"), &json!(first))),
+        Some(pending_page(None, &second)),
         Some(pull('a', false)),
         Some(json!({"merged": true, "sha": sha('f')})),
         Some(pull('a', true)),
