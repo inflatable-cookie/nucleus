@@ -128,32 +128,6 @@ const settingsOf = (projects: ProjectSettingsRow[]): ProjectSettings => ({
   defaultSlots: 4,
   projects,
 });
-const candidates = [
-  {
-    id: "agent-planner",
-    title: "Nucleus planner",
-    workspaceId: null,
-    kind: "planner" as const,
-  },
-  {
-    id: "agent-other-planner",
-    title: "Consumer planner",
-    workspaceId: null,
-    kind: "planner" as const,
-  },
-  {
-    id: "agent-worker",
-    title: "950: a task thread",
-    workspaceId: null,
-    kind: "worker" as const,
-  },
-  {
-    id: "agent-reviewer",
-    title: "Review 950",
-    workspaceId: null,
-    kind: "reviewer" as const,
-  },
-];
 
 type Call = [string, any];
 function harness(
@@ -161,13 +135,6 @@ function harness(
   options: {
     refuse?: (method: string, input: any) => string | null;
     refreshFailure?: string;
-    blockers?: (input: any) => Promise<unknown>;
-    mergeCheck?: (input: any) => Promise<unknown>;
-    candidates?: {
-      data: typeof candidates | undefined;
-      error: unknown;
-      isPending: boolean;
-    };
   } = {},
 ) {
   const calls: Call[] = [];
@@ -194,35 +161,6 @@ function harness(
         ...projectOf(input.key),
         version: projectOf(input.key).version + 1,
       }),
-    setSlots: (input: any) =>
-      reply("queue.project-dispatch-limit", input, { ok: true }),
-    setRepository: (input: any) => reply("repository.set", input, {}),
-    repositoryBlockers: (input: any) => {
-      calls.push(["project.removal-blockers", input]);
-      return options.blockers ? options.blockers(input) : Promise.resolve([]);
-    },
-    removeRepository: (input: any) =>
-      reply("project.remove-repository", input, {
-        project: {
-          ...projectOf(input.key),
-          repositories: projectOf(input.key).repositories.filter(
-            (member) => member.origin !== input.repository,
-          ),
-          version: input.version + 1,
-        },
-        tombstone: {
-          key: "repo-x",
-          repositories: [],
-          reason: input.reason,
-          removedAt: "now",
-        },
-      }),
-    mergeCheck: (input: any) => {
-      calls.push(["project.merge-check", input]);
-      return options.mergeCheck
-        ? options.mergeCheck(input)
-        : Promise.resolve({ blockers: [], carried: [] });
-    },
     merge: (input: any) => {
       const source = projectOf(input.source),
         target = projectOf(input.target);
@@ -260,11 +198,6 @@ function harness(
     refresh: async () => {
       refreshes++;
       if (options.refreshFailure) throw new Error(options.refreshFailure);
-    },
-    candidates: options.candidates ?? {
-      data: candidates,
-      error: null,
-      isPending: false,
     },
   };
   let ui!: ReturnType<typeof mount>;
@@ -682,5 +615,260 @@ test("Settings → Projects edits the up-to-date base toggle and pre-merge check
     assert.equal(app.calls[3]![1].requireUpToDateBase, false);
   } finally {
     done(ui);
+  }
+});
+
+test("Settings → Projects drives the Rust adapter for premerge edits, planner clear, rejection feedback and repository move without merge-check", async () => {
+  const { createRustAdapter } = await import("../client/web/rust-adapter");
+  const { createRustApi } = await import("../client/web/rust-api");
+  const contracts = await import("../shared/contracts");
+  const requests: Array<{ method: string; path: string }> = [];
+  let revision = 1;
+  let storedProjects: Record<string, {
+    name: string;
+    archived: boolean;
+    plannerClaim?: { thread: string; occurrence: string };
+    repositories: Array<{ origin: string; path: string; base: string }>;
+    requireUpToDateBase?: boolean;
+    preMergeCheck?: string;
+  }> = {
+    alpha: {
+      name: "Alpha",
+      archived: false,
+      plannerClaim: { thread: "planner-thread-1", occurrence: "claim-1" },
+      repositories: [
+        { origin: "acme/alpha", path: "/workspace/user/Dev/alpha", base: "main" },
+      ],
+    },
+    beta: {
+      name: "Beta",
+      archived: false,
+      repositories: [
+        { origin: "acme/beta", path: "/workspace/user/Dev/beta", base: "main" },
+        { origin: "acme/beta-docs", path: "/workspace/user/Dev/beta-docs", base: "trunk" },
+      ],
+    },
+  };
+  const projectsPayload = () => ({
+    settings: {
+      value: { projects: storedProjects },
+      revision: String(revision),
+      configured: true,
+    },
+    resolvedPlanners: { alpha: "planner-thread-1", beta: null },
+    verifiedPlanners: { alpha: ["planner-thread-1"], beta: [] },
+    archives: {},
+  });
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).replace("/api/engine", "");
+    const method = init?.method ?? "GET";
+    requests.push({ method, path });
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "content-type": "application/json" },
+      });
+    if (path === "/session") {
+      return json({ id: "op", canEditSettings: true, planningProjects: null });
+    }
+    if (path === "/settings") {
+      return json({
+        profiles: { value: { profiles: [] }, revision: "1", configured: true, effectiveGroups: {} },
+        dispatch: {
+          value: {
+            usage: "normal",
+            usageUntilMs: null,
+            heavySlots: 1,
+            totalSlots: 2,
+            projectDefaultSlots: 2,
+            projectSlotOverrides: {},
+            mode: "running",
+          },
+          revision: "1",
+          configured: true,
+        },
+        projects: projectsPayload(),
+        hosts: {
+          settings: { value: { t3: null }, revision: "1", configured: true },
+          active: { endpoint: "http://127.0.0.1:3773/", status: "reachable" },
+        },
+        storage: {
+          settings: {
+            value: {
+              enabled: true,
+              workRoot: null,
+              scratchRoot: null,
+              logRoot: null,
+              retention: { keepNewest: 5, maxAgeDays: null },
+            },
+            revision: "1",
+            configured: true,
+          },
+          active: {
+            databaseRoot: "/e/db",
+            workRoot: "/e/work",
+            backupRoot: "/e/backups",
+            scratchRoot: "/e/scratch",
+            logRoot: "/e/logs",
+          },
+        },
+      });
+    }
+    if (path === "/settings/projects" && method === "GET") {
+      return json(projectsPayload());
+    }
+    if (path === "/settings/projects" && method === "PUT") {
+      const body = JSON.parse(String(init?.body)) as {
+        revision: string;
+        value: { projects: typeof storedProjects };
+      };
+      assert.equal(body.revision, String(revision));
+      storedProjects = body.value.projects;
+      revision++;
+      return json(projectsPayload());
+    }
+    if (path === "/settings/projects/alpha/clear-planner" && method === "POST") {
+      delete storedProjects.alpha!.plannerClaim;
+      revision++;
+      return json(projectsPayload());
+    }
+    if (path === "/settings/projects/reassign" && method === "POST") {
+      const body = JSON.parse(String(init?.body)) as {
+        revision: string;
+        origin: string;
+        toProject: string;
+      };
+      assert.equal(body.revision, String(revision));
+      const from = Object.values(storedProjects).find((entry) =>
+        entry.repositories.some((candidate) => candidate.origin === body.origin),
+      )!;
+      const movedRepo = from.repositories.find(
+        (candidate) => candidate.origin === body.origin,
+      )!;
+      from.repositories = from.repositories.filter(
+        (candidate) => candidate.origin !== body.origin,
+      );
+      storedProjects[body.toProject]!.repositories.push(movedRepo);
+      revision++;
+      return json(projectsPayload());
+    }
+    return json({ error: `unexpected ${method} ${path}` }, 404);
+  }) as typeof fetch;
+
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  const rpcCalls: string[] = [];
+  const invoke = async (method: string, input: unknown) => {
+    rpcCalls.push(method);
+    if (method === "backup.list") return { snapshots: [], localError: null };
+    const contract = Object.values(contracts).find(
+      (value) =>
+        typeof value === "object" &&
+        value !== null &&
+        "name" in value &&
+        value.name === method,
+    );
+    if (!contract) throw new Error(`Unknown RPC ${method}`);
+    return adapter.rpc(contract as never, input as never);
+  };
+
+  const { QueueSettingsScreen } = await import("../client/settings-screen");
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const ui = mount(
+    h(QueryClientProvider, {
+      client,
+      children: h((props) => props.children, {
+        children: h(PluginRpcProvider, {
+          invoke: invoke as never,
+          children: h(QueueSettingsScreen as never, {
+            theme: { colors: dark },
+            layout: { compact: false, platform: "ios" },
+            host: { id: "t3code:synthetic", label: "T3" },
+          }),
+        }),
+      }),
+    }),
+  );
+  try {
+    ui.get("Nucleus settings").props.onLayout({
+      nativeEvent: { layout: { width: 1024 } },
+    });
+    await settle(() => ui.text().includes("Usage level"), "limits");
+    ui.press("Projects");
+    await settle(() => Boolean(ui.query("Alpha")), "projects list");
+    ui.press("Alpha");
+    await settle(() => Boolean(ui.query("Project name")), "opened project");
+    assert.equal(textOf(ui.get("Base branch for acme/alpha")), "main");
+
+    // Premerge configuration saves and reads back from the adapter.
+    ui.press("Up-to-date base");
+    await settle(
+      () => storedProjects.alpha!.requireUpToDateBase === true,
+      "up-to-date base persisted",
+    );
+    ui.type("Pre-merge check", "effigy engine:check");
+    ui.get("Pre-merge check").props.onBlur();
+    await settle(
+      () => storedProjects.alpha!.preMergeCheck === "effigy engine:check",
+      "pre-merge check persisted",
+    );
+
+    // Clear claimed planner works and stays unclaimed after refresh.
+    ui.press("Clear claimed planner");
+    await settle(
+      () => ui.text().includes("Unclaimed"),
+      "planner cleared",
+    );
+
+    // Adding an unregistered repository shows the server rejection feedback.
+    ui.press("Add repository, +");
+    ui.press("Add repository: Other…");
+    ui.type("Other repository (owner/name)", "acme/unregistered");
+    ui.press("Add other repository");
+    await settle(
+      () => ui.query("Alpha save status")?.children.join("") === "Not saved",
+      "rejection status shown",
+    );
+    ui.press("Not saved help");
+    await settle(
+      () => /Repositories register on a planner's first dispatch/.test(ui.text()),
+      "rejection detail shown in help popover",
+    );
+
+    // Moving a repository from Beta reassigns directly without project.merge-check.
+    ui.press("Add repository, +");
+    ui.press("Add repository: acme/beta-docs · Beta");
+    await settle(
+      () => Boolean(ui.query("Move acme/beta-docs into Alpha")),
+      "move confirm shown",
+    );
+    ui.press("Move acme/beta-docs into Alpha");
+    await settle(
+      () =>
+        storedProjects.alpha!.repositories.some(
+          (candidate) => candidate.origin === "acme/beta-docs",
+        ) && Boolean(ui.query("acme/beta-docs")),
+      "repository moved",
+    );
+    assert.equal(rpcCalls.includes("project.merge-check"), false);
+    assert.equal(rpcCalls.includes("repository.set"), false);
+
+    // Read back the saved premerge settings through project.settings.
+    const reread = await adapter.rpc(contracts.projectSettings, {
+      project: "alpha",
+    });
+    assert.equal(reread.projects[0]?.project.requireUpToDateBase, true);
+    assert.equal(
+      reread.projects[0]?.project.preMergeCheck,
+      "effigy engine:check",
+    );
+    assert.equal(
+      requests.some((req) => req.path.includes("merge-check")),
+      false,
+    );
+  } finally {
+    done(ui);
+    client.clear();
   }
 });

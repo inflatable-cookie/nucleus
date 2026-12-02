@@ -63,16 +63,10 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
     setAvailability = useRpc(api.availabilityControl),
     setUsage = useRpc(api.configureUsage),
     setCapacity = useRpc(api.configureCapacity),
-    setRepository = useRpc(api.repositorySet),
     setProjectLimit = useRpc(api.configureProjectDispatchLimit);
   const fetchWorkStorage = useRpc(api.workStorage),
     saveWorkStorage = useRpc(api.saveWorkStorage);
-  const repositoryBlockers = useRpc(api.projectRemovalBlockers),
-    removeProjectRepository = useRpc(api.projectRemoveRepository),
-    mergeProject = useRpc(api.projectMerge),
-    mergeCheck = useRpc(api.projectMergeCheck);
-  const previewRemoval = useRpc(api.projectManagementPreview),
-    removeProject = useRpc(api.projectManage);
+  const mergeProject = useRpc(api.projectMerge);
   const queryClient = useQueryClient();
   const [settingsTab, setSettingsTab] = useSettingsSection("capacity");
   const fetchProfileUsage = useRpc(rustProfileUsage);
@@ -465,16 +459,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
                 saveProject: (input) => upsertProject(input),
                 setPlanner: (input) =>
                   setProjectPlanner({ ...input, setBy: "operator" }),
-                setSlots: (input) => setProjectLimit(input),
-                setRepository: (input) => setRepository(input),
-                repositoryBlockers: (input) => repositoryBlockers(input),
-                removeRepository: (input) => removeProjectRepository(input),
-                mergeCheck: (input) => mergeCheck(input),
                 merge: (input) => mergeProject(input),
-                removal: {
-                  previewRpc: previewRemoval,
-                  removeRpc: removeProject,
-                },
                 refresh: () =>
                   Promise.all([
                     queryClient.refetchQueries({

@@ -6,7 +6,6 @@ import { radius, roles, space, touchTarget, type } from "../design";
 import { OWNER_NAME, identityOf, implicitRepositories, repositoryLabel, type ProjectRepository } from "../project-helpers";
 import type { Project, ProjectSettingsRow, RepositorySettings } from "../../shared/contracts";
 import { RepositoryFields } from "./repository-fields";
-import type { ProjectEditActions, ProjectSaves } from "./types";
 
 const OTHER = "__other__";
 
@@ -63,9 +62,9 @@ export function AddRepository({ c, rows, projectKey, members, disabled, onAdd, o
  * ★ to make it primary and ✕ to remove it (Separate project or Remove from Nucleus;
  * the primary can't go until ★ moves).
  */
-export function RepositoryBlock({ c, repo, primary, single, open, disabled, settings, saves, setRepository, onToggle }: {
-  c: Colors; repo: ProjectRepository; primary: boolean; single: boolean; open: boolean; disabled: boolean;
-  settings: RepositorySettings | null; saves: ProjectSaves; setRepository: ProjectEditActions["setRepository"];
+export function RepositoryBlock({ c, repo, primary, single, open, settings, onToggle }: {
+  c: Colors; repo: ProjectRepository; primary: boolean; single: boolean; open: boolean;
+  settings: RepositorySettings | null;
   onToggle: () => void;
 }) {
   const r = roles(c);
@@ -83,7 +82,7 @@ export function RepositoryBlock({ c, repo, primary, single, open, disabled, sett
           <View style={{ flex: 1 }} />
           <Icon name={open ? "ChevronDown" : "ChevronRight"} size={16} color={r.muted} />
         </Pressable>}
-    {open && <RepositoryFields c={c} repo={repo} label={label} settings={settings} disabled={disabled} saves={saves} setRepository={setRepository} />}
+    {open && <RepositoryFields c={c} label={label} settings={settings} />}
   </View>;
 }
 
