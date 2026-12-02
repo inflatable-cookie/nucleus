@@ -7,8 +7,8 @@ use axum::{
 use nucleus_core::{Authority, Entry, Identity, Role, Task};
 use nucleus_store::{
     DispatchMode, DispatchSettings, EngineSettings, Hosts, Profiles, ProjectAction,
-    ProjectSettings, Projects, RepositorySettings, SettingsFile, SettingsSnapshot, SettingsValue,
-    StorageError, StoreError,
+    ProjectSettings, Projects, RemovedProject, RepositorySettings, SettingsFile, SettingsSnapshot,
+    SettingsValue, StorageError, StoreError,
     planning::{ProjectRemoval, ProjectRemovalConfirmation},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -645,52 +645,22 @@ pub(super) async fn remove_project(
             .verify()
             .map_err(ServiceError::from)?;
         let mut state = service.state.lock().await;
-        let removed_at_ms = crate::now_ms();
-        let result = state.store.remove_project(
-            &service.settings,
-            &project,
-            ProjectRemovalConfirmation {
-                digest,
-                reason,
-                confirmed_by: None,
-                removed_at_ms,
-            },
-            |task| service.removal_task_live(task),
-        );
-        match result {
-            Ok((saved, removed)) => {
-                if state.settings.projects.as_ref() != Some(&saved.value) {
-                    state.settings.projects = Some(saved.value);
-                    service.project_settings_changed(&mut state);
-                }
-                Ok(Json(json!({
-                    "repositories": removed.repositories,
-                    "removedAtMs": removed.removed_at_ms,
-                })))
-            }
-            Err(error) => {
-                // A publication error or failed SQLite commit can leave a durable tombstone.
-                // Refresh routing under the same fence before allowing another admission.
-                if matches!(error, StoreError::Storage(_) | StoreError::Sqlite(_)) {
-                    let recovered = state.store.clean_removed_projects(&service.settings);
-                    let value = recovered.as_ref().map_or_else(
-                        |_| {
-                            service
-                                .settings
-                                .read::<Projects>()
-                                .map_or_else(|_| Projects::default(), |saved| saved.value)
-                        },
-                        |saved| saved.value.clone(),
-                    );
-                    if state.settings.projects.as_ref() != Some(&value) {
-                        state.settings.projects = Some(value);
-                        service.project_settings_changed(&mut state);
-                    }
-                    recovered.map_err(removal_error)?;
-                }
-                Err(removal_error(error))
-            }
-        }
+        let removed = service
+            .execute_project_removal(
+                &mut state,
+                &project,
+                ProjectRemovalConfirmation {
+                    digest,
+                    reason,
+                    confirmed_by: None,
+                    removed_at_ms: crate::now_ms(),
+                },
+            )
+            .map_err(|failure| removal_error(failure.into_error()))?;
+        Ok(Json(json!({
+            "repositories": removed.repositories,
+            "removedAtMs": removed.removed_at_ms,
+        })))
     })
     .await
     .map_err(|_| ServiceError::Input)?
@@ -1071,7 +1041,72 @@ async fn save_projects(
     project_view(service, saved).await
 }
 
+#[derive(Debug)]
+pub(crate) struct ProjectRemovalFailure {
+    pub(crate) error: StoreError,
+    pub(crate) recovery_error: Option<StoreError>,
+}
+
+impl ProjectRemovalFailure {
+    /// Recovery failure takes precedence over the original store error.
+    pub(crate) fn into_error(self) -> StoreError {
+        self.recovery_error.unwrap_or(self.error)
+    }
+}
+
 impl Service {
+    /// Execute a confirmed project removal and recover routing on storage or
+    /// `SQLite` failures. The caller holds the project write fence and state lock.
+    pub(crate) fn execute_project_removal(
+        &self,
+        state: &mut crate::State,
+        project: &str,
+        confirmation: ProjectRemovalConfirmation,
+    ) -> Result<RemovedProject, Box<ProjectRemovalFailure>> {
+        let result = state
+            .store
+            .remove_project(&self.settings, project, confirmation, |task| {
+                self.removal_task_live(task)
+            });
+        match result {
+            Ok((saved, removed)) => {
+                self.refresh_project_settings(state, saved.value);
+                Ok(removed)
+            }
+            Err(error) => {
+                // A publication error or failed SQLite commit can leave a durable tombstone.
+                // Refresh routing under the same fence before allowing another admission.
+                let recovery_error =
+                    if matches!(error, StoreError::Storage(_) | StoreError::Sqlite(_)) {
+                        let recovered = state.store.clean_removed_projects(&self.settings);
+                        let value = recovered.as_ref().map_or_else(
+                            |_| {
+                                self.settings
+                                    .read::<Projects>()
+                                    .map_or_else(|_| Projects::default(), |saved| saved.value)
+                            },
+                            |saved| saved.value.clone(),
+                        );
+                        self.refresh_project_settings(state, value);
+                        recovered.err()
+                    } else {
+                        None
+                    };
+                Err(Box::new(ProjectRemovalFailure {
+                    error,
+                    recovery_error,
+                }))
+            }
+        }
+    }
+
+    fn refresh_project_settings(&self, state: &mut crate::State, value: Projects) {
+        if state.settings.projects.as_ref() != Some(&value) {
+            state.settings.projects = Some(value);
+            self.project_settings_changed(state);
+        }
+    }
+
     pub(crate) fn removal_task_live(&self, task: &Task) -> bool {
         let identity = task.identity();
         let checkout = nucleus_work::checkout_path(

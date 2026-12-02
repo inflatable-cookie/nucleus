@@ -986,8 +986,8 @@ impl Service {
         }
 
         let record = delegation.begin("project.remove", project, &json!({"digest": digest}))?;
-        let result = delegation.state.store.remove_project(
-            &self.settings,
+        match self.execute_project_removal(
+            &mut delegation.state,
             project,
             ProjectRemovalConfirmation {
                 digest: digest.to_owned(),
@@ -995,14 +995,8 @@ impl Service {
                 confirmed_by: Some(actor.to_owned()),
                 removed_at_ms: now_ms(),
             },
-            |task| self.removal_task_live(task),
-        );
-        match result {
-            Ok((saved, removed)) => {
-                if delegation.state.settings.projects.as_ref() != Some(&saved.value) {
-                    delegation.state.settings.projects = Some(saved.value);
-                    self.project_settings_changed(&mut delegation.state);
-                }
+        ) {
+            Ok(removed) => {
                 delegation.finish(record, ActionOutcome::Applied)?;
                 Ok(ProjectRemoved {
                     repositories: removed.repositories,
@@ -1011,43 +1005,16 @@ impl Service {
                     changed: true,
                 })
             }
-            Err(error) => {
-                let mut recovered_cleanup = true;
-                let recovery_error =
-                    if matches!(error, StoreError::Storage(_) | StoreError::Sqlite(_)) {
-                        let recovered = delegation
-                            .state
-                            .store
-                            .clean_removed_projects(&self.settings);
-                        let value = recovered.as_ref().map_or_else(
-                            |_| {
-                                self.settings
-                                    .read::<Projects>()
-                                    .map_or_else(|_| Projects::default(), |saved| saved.value)
-                            },
-                            |saved| saved.value.clone(),
-                        );
-                        if delegation.state.settings.projects.as_ref() != Some(&value) {
-                            delegation.state.settings.projects = Some(value);
-                            self.project_settings_changed(&mut delegation.state);
-                        }
-                        recovered_cleanup = recovered.is_ok();
-                        recovered.err()
-                    } else {
-                        None
-                    };
+            Err(failure) => {
                 let outcome = removal_failure_outcome(
                     &self.settings,
                     &before.revision,
                     project,
-                    &error,
-                    recovered_cleanup,
+                    &failure.error,
+                    failure.recovery_error.is_none(),
                 );
                 let _ = delegation.finish(record, outcome);
-                if let Some(recovery) = recovery_error {
-                    return Err(recovery.into());
-                }
-                Err(error.into())
+                Err(failure.into_error().into())
             }
         }
     }
@@ -1257,5 +1224,98 @@ fn removal_failure_outcome(
             Ok(_) | Err(_) => ActionOutcome::Uncertain,
         },
         _ => ActionOutcome::Refused,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::web::settings::ProjectRemovalFailure;
+
+    #[test]
+    fn project_removal_failure_prefers_recovery_error() {
+        let with_recovery = ProjectRemovalFailure {
+            error: StoreError::Storage(StorageError::SettingsConflict),
+            recovery_error: Some(StoreError::Storage(StorageError::SettingsUnavailable)),
+        };
+        assert!(matches!(
+            with_recovery.into_error(),
+            StoreError::Storage(StorageError::SettingsUnavailable)
+        ));
+
+        let without_recovery = ProjectRemovalFailure {
+            error: StoreError::PlanningConflict,
+            recovery_error: None,
+        };
+        assert!(matches!(
+            without_recovery.into_error(),
+            StoreError::PlanningConflict
+        ));
+    }
+
+    fn seed_pending_tombstone(settings: &SettingsFile, revision: &str) -> String {
+        let (pending, _) = settings
+            .edit::<Projects>(revision, |projects| {
+                projects.removed.insert(
+                    "p-alpha".into(),
+                    serde_json::from_value(json!({
+                        "repositories": [{"origin": "example/alpha", "path": "/fixture/alpha"}],
+                        "blockedOrigins": ["example/alpha"],
+                        "cleanupPending": true,
+                        "digest": "d1",
+                        "reason": "Retire",
+                        "removedAtMs": 100,
+                        "confirmedBy": "planner-1",
+                    }))
+                    .unwrap(),
+                );
+                Ok(())
+            })
+            .unwrap();
+        pending.revision
+    }
+
+    #[test]
+    fn removal_failure_outcome_classifies_refused_incomplete_and_uncertain() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let settings = SettingsFile::open(&home).unwrap();
+        let before = settings.read::<Projects>().unwrap().revision;
+        let conflict = StoreError::Storage(StorageError::SettingsConflict);
+        let check = |err: &StoreError, recovered: bool| {
+            removal_failure_outcome(&settings, &before, "p-alpha", err, recovered)
+        };
+
+        assert_eq!(
+            check(&StoreError::PlanningConflict, true),
+            ActionOutcome::Refused
+        );
+        assert_eq!(check(&conflict, true), ActionOutcome::Refused);
+
+        let pending_rev = seed_pending_tombstone(&settings, &before);
+        let uncertain_storage = StoreError::Storage(
+            longhorn_config::MutationError::Publication(longhorn_config::PublicationFailure {
+                stage: longhorn_config::PublicationStage::SyncDirectory,
+                path: "projects.json".into(),
+                published: true,
+                detail: "synthetic sync failure".into(),
+            })
+            .into(),
+        );
+        assert_eq!(check(&uncertain_storage, false), ActionOutcome::Incomplete);
+        assert_eq!(check(&uncertain_storage, true), ActionOutcome::Uncertain);
+        assert_eq!(check(&conflict, true), ActionOutcome::Incomplete);
+
+        settings
+            .edit::<Projects>(&pending_rev, |projects| {
+                projects.removed.get_mut("p-alpha").unwrap().cleanup_pending = false;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(check(&conflict, false), ActionOutcome::Incomplete);
+        assert_eq!(check(&conflict, true), ActionOutcome::Uncertain);
+
+        std::fs::write(home.join("state/projects.json"), "{corrupt").unwrap();
+        assert_eq!(check(&conflict, false), ActionOutcome::Uncertain);
     }
 }
