@@ -4,6 +4,7 @@
   "test/autosave.test.ts",
   "test/backups-panel-ui.test.ts",
   "test/badge-tones.test.ts",
+  "test/board-bootstrap.test.ts",
   "test/board-card-ui.test.ts",
   "test/board-header-popover.test.ts",
   "test/board-queue-controls.test.ts",
