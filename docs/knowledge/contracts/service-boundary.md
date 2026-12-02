@@ -215,7 +215,9 @@ checks the caller's authority. The browser subscribes to engine invalidations an
 re-reads affected data. List refreshes reuse finished cards until the task version,
 journal sequence or board timestamp changes. Prerequisites use current task
 states on every read. Open planning records use periodic reads while the
-stream is disconnected. Reconnection resynchronizes open views and stops
+stream is disconnected. After 45 seconds without a complete stream frame (three
+server heartbeat intervals), the browser reconnects; initial reads also start if
+the first frame never arrives. Reconnection resynchronizes open views and stops
 those periodic reads. A browser view, Settings read or ordinary planning read
 consumes the store and cached host facts.
 Opening a view does not refresh native threads. The typed browser adapter keeps

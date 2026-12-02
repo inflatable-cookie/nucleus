@@ -94,3 +94,95 @@ for (const precedingRead of ["fulfills", "rejects"] as const) {
     }
   });
 }
+
+test("stalled streams reconnect after complete frames stop, and teardown cancels the attempt", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { createRustBoardTransport, listenForRustChanges } = await import("../client/web/rust-board");
+  const controllers: ReadableStreamDefaultController<Uint8Array>[] = [];
+  const signals: AbortSignal[] = [];
+  const states: string[] = [];
+  let refreshes = 0;
+  const fetcher: typeof fetch = async (_url, init) => {
+    if (init?.signal) signals.push(init.signal);
+    return new Response(new ReadableStream({ start: (controller) => controllers.push(controller) }), {
+      headers: { "content-type": "text/event-stream" },
+    });
+  };
+  const abort = new AbortController();
+  const listening = listenForRustChanges(() => {}, abort.signal, {
+    resync: () => { refreshes++; },
+    settingsChanged: () => {}, storageChanged: () => {}, planningChanged: () => {},
+    profileUsageChanged: () => {}, connection: (state) => states.push(state),
+  }, createRustBoardTransport(fetcher));
+  const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+  const send = (value: string) => controllers.at(-1)!.enqueue(new TextEncoder().encode(value));
+  try {
+    await flush();
+    t.mock.timers.tick(44_999);
+    await flush();
+    assert.deepEqual(states, ["live"]);
+    t.mock.timers.tick(1);
+    await flush();
+    assert.deepEqual(states, ["live", "retrying"]);
+    assert.equal(signals[0]?.aborted, true);
+    t.mock.timers.tick(3000);
+    await flush();
+    assert.equal(controllers.length, 2);
+    send("event: refresh\ndata: {}\n\n: keep");
+    await flush();
+    assert.equal(refreshes, 1);
+    t.mock.timers.tick(44_000);
+    send("alive\n\n");
+    await flush();
+    t.mock.timers.tick(44_999);
+    await flush();
+    assert.equal(states.at(-1), "live", "a complete split heartbeat resets the deadline");
+    send("unknown: ignored\n\nevent: invalidate\ndata: partial");
+    await flush();
+    t.mock.timers.tick(1);
+    await flush();
+    assert.equal(states.at(-1), "retrying", "an incomplete frame cannot keep a stalled stream alive");
+    t.mock.timers.tick(3000);
+    await flush();
+    assert.equal(controllers.length, 3);
+  } finally {
+    abort.abort();
+    await listening;
+  }
+  assert.equal(signals.at(-1)?.aborted, true);
+  t.mock.timers.tick(100_000);
+  await flush();
+  assert.equal(controllers.length, 3, "teardown prevents another reconnect");
+});
+
+test("a stalled request times out, while an authentication failure does not reconnect", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { createRustBoardTransport, listenForRustChanges } = await import("../client/web/rust-board");
+  const states: string[] = [];
+  let calls = 0;
+  let firstSignal: AbortSignal | null | undefined;
+  const fetcher: typeof fetch = (_url, init) => {
+    calls++;
+    if (calls === 1) {
+      firstSignal = init?.signal;
+      return new Promise(() => {});
+    }
+    return Promise.resolve(new Response(null, { status: 401 }));
+  };
+  const abort = new AbortController();
+  const listening = listenForRustChanges(() => {}, abort.signal, {
+    resync: () => {}, settingsChanged: () => {}, storageChanged: () => {},
+    planningChanged: () => {}, profileUsageChanged: () => {},
+    connection: (state) => states.push(state),
+  }, createRustBoardTransport(fetcher));
+  const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+  t.mock.timers.tick(45_000);
+  await flush();
+  assert.equal(firstSignal?.aborted, true);
+  assert.deepEqual(states, ["retrying"]);
+  t.mock.timers.tick(3000);
+  await listening;
+  assert.deepEqual(states, ["retrying", "expired"]);
+  t.mock.timers.tick(100_000);
+  assert.equal(calls, 2);
+});
