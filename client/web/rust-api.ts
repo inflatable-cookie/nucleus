@@ -173,12 +173,14 @@ export const storageView = z.object({
   backups: backupInventory.optional(),
   configBackups: backupInventory.optional(),
 });
+// Storage is not part of the shared settings read. Its backup inventory scans
+// retained backups and can fail or be slow, and the board and Planning never
+// consume it. The Storage screen reads it on its own (`storage()`).
 export const allSettings = z.object({
   profiles: profilesSnapshot,
   dispatch: dispatchSnapshot,
   projects: projectsView,
   hosts: hostsView,
-  storage: storageView,
 });
 // Whole-domain edits still use the strict domain snapshots above. Board reads
 // decode the individual records so one invalid row can be reported in place.
@@ -342,14 +344,13 @@ export function createRustApi(fetcher: typeof fetch = fetch) {
     board,
     session: () => board.read(browserSession, "/session"),
     settings: async () => {
-      const [profiles, dispatch, projects, hosts, storage] = await Promise.all([
+      const [profiles, dispatch, projects, hosts] = await Promise.all([
         board.read(boardSettings.shape.profiles, "/settings/profiles"),
         board.read(boardSettings.shape.dispatch, "/settings/dispatch"),
         board.read(boardSettings.shape.projects, "/settings/projects"),
         board.read(boardSettings.shape.hosts, "/settings/hosts"),
-        board.read(boardSettings.shape.storage, "/settings/storage"),
       ]);
-      return { profiles, dispatch, projects, hosts, storage };
+      return { profiles, dispatch, projects, hosts };
     },
     domain: <T>(schema: z.ZodType<T>, domain: SettingsDomain) =>
       board.read(schema, `/settings/${domain}`),

@@ -498,8 +498,9 @@ test("the board snapshot carries the engine's settings and its dispatch mode", a
     board.pool.map((entry) => [entry.profileId, entry.group]),
     [["w", "team"]],
   );
-  assert.deepEqual(fake.reads, ["GET /settings/profiles", "GET /settings/dispatch", "GET /settings/projects", "GET /settings/hosts", "GET /settings/storage", "GET /session"]);
+  assert.deepEqual(fake.reads, ["GET /settings/profiles", "GET /settings/dispatch", "GET /settings/projects", "GET /settings/hosts", "GET /session"], "the board never reads Storage");
   const storage = await adapter.rpc(api.workStorage, {});
+  assert.deepEqual(fake.reads.slice(5), ["GET /settings/storage"], "the Storage screen reads its inventory");
   assert.deepEqual(storage.backups, {
     newestAt: "2026-11-24T08:00:00Z",
     verified: 1,
@@ -511,6 +512,50 @@ test("the board snapshot carries the engine's settings and its dispatch mode", a
     issues: 1,
   });
   assert.ok(board.repositoryBadges?.["/work/orbit"]);
+});
+
+test("board and Planning reads finish without Storage, even when its inventory is slow or down", async () => {
+  const fake = engine();
+  let storageRequests = 0;
+  let storageMode: "slow" | "down" = "slow";
+  let releaseSlowStorage: (() => void) | undefined;
+  const fetcher: typeof fetch = async (url, init) => {
+    if (!String(url).endsWith("/settings/storage")) return fake.fetcher(url, init);
+    storageRequests++;
+    if (storageMode === "down") {
+      return new Response(JSON.stringify({ error: { message: "backup scan failed" } }), { status: 503 });
+    }
+    await new Promise<void>((resolve) => { releaseSlowStorage = resolve; });
+    return fake.fetcher(url, init);
+  };
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  const waitedForStorage = Symbol("waited");
+  const finishes = async <T>(read: Promise<T>) => {
+    const outcome = await Promise.race([
+      read,
+      new Promise<typeof waitedForStorage>((resolve) => setTimeout(() => resolve(waitedForStorage), 2000)),
+    ]);
+    assert.notEqual(outcome, waitedForStorage, "the read waited for Storage");
+    return outcome as T;
+  };
+  try {
+    for (const mode of ["slow", "down"] as const) {
+      storageMode = mode;
+      const board = await finishes(adapter.rpc(api.uiSnapshot, {}));
+      assert.ok(!("unchanged" in board));
+      assert.equal(board.projects.length, 2, `board renders with Storage ${mode}`);
+      await finishes(adapter.rpc(api.plans, {}));
+      await finishes(adapter.rpc(api.projectSettings, {}));
+    }
+    assert.equal(storageRequests, 0, "board and Planning never request Storage");
+    assert.ok(!fake.reads.includes("GET /settings/storage"));
+
+    storageMode = "down";
+    await assert.rejects(adapter.rpc(api.workStorage, {}), "the Storage screen reports its own failure");
+    assert.equal(storageRequests, 1, "the Storage screen is the only reader");
+  } finally {
+    releaseSlowStorage?.();
+  }
 });
 
 test("the Rust Hosts panel hides the default picker below two registered hosts", async () => {
