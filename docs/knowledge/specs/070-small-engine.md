@@ -836,6 +836,8 @@ Later decisions carry their own attribution.
 
 80. **Registered checkout updates are explicit.** Tom, 2026-12-02. Nucleus fetches origin and uses the published base for task starts and closeout. It defers local default-branch advancement and records the reason as `checkout_not_updated`. Operators update their registered checkouts explicitly. This supersedes ruling 61.
 
+81. **Cross-project dispatch needs no destination planner.** Tom, 2026-12-02. A verified planner can admit tasks and promote items for a registered repository in any active project. Nucleus verifies and binds the destination checkout independently of planner enrollment and claims.
+
 ## The model
 
 ### Stored state per task
