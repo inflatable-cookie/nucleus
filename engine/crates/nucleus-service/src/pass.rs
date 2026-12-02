@@ -350,18 +350,10 @@ impl Service {
         let worktrees = self.worktrees();
         let checkout = worktrees.registered(&route.checkout, &identity.repository, &identity.id)?;
         let binding = self.checkout_binding(identity, route, &checkout)?;
-        let workspace = match self
+        let workspace = self
             .observe_checkout_for_terminal_retirement(&checkout)
-            .await?
-        {
-            TerminalWorkspace::Detached => {
-                return self
-                    .retire_detached_terminal_checkout(host, task, &binding, &checkout)
-                    .await;
-            }
-            TerminalWorkspace::Workspace(workspace) => workspace,
-        };
-        if workspace == Workspace::Absent {
+            .await?;
+        if workspace == TerminalWorkspace::Workspace(Workspace::Absent) {
             if self.has_prunable_registration(&checkout).await? {
                 return terminal_retirement(
                     self.retire_if_idle(task, &binding, &checkout, None).await,
@@ -371,6 +363,12 @@ impl Service {
         }
         self.sweep_terminal_processes(host, task, &binding, &checkout)
             .await;
+        let TerminalWorkspace::Workspace(workspace) = workspace else {
+            return terminal_retirement(
+                self.retire_guarded_if_idle(task, &binding, &checkout, RetireMode::Detached)
+                    .await,
+            );
+        };
         let published_only = task.phase() == Phase::Cancelled
             || (task.report_task().is_none()
                 && self
@@ -416,18 +414,6 @@ impl Service {
             ));
         }
         terminal_retirement(retired)
-    }
-
-    async fn retire_detached_terminal_checkout(
-        &self,
-        host: &impl TaskHost,
-        task: &Task,
-        binding: &Binding,
-        checkout: &Checkout<'_>,
-    ) -> Result<Action, ServiceError> {
-        self.sweep_terminal_processes(host, task, binding, checkout)
-            .await;
-        terminal_retirement(self.retire_detached_if_idle(task, binding, checkout).await)
     }
 
     #[expect(
@@ -2735,16 +2721,6 @@ impl Service {
             RetireMode::Checkout(initial, head.cloned()),
         )
         .await
-    }
-
-    async fn retire_detached_if_idle(
-        &self,
-        task: &Task,
-        binding: &Binding,
-        checkout: &Checkout<'_>,
-    ) -> Result<Retirement, ServiceError> {
-        self.retire_guarded_if_idle(task, binding, checkout, RetireMode::Detached)
-            .await
     }
 
     async fn role_stops(&self, id: &str) -> Result<Vec<RoleStop>, ServiceError> {
