@@ -552,37 +552,6 @@ impl Schedule {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn take_ready<'a>(
-        &mut self,
-        now: Instant,
-        visited: &BTreeSet<String>,
-        waiting: impl IntoIterator<Item = &'a str>,
-    ) -> Option<DueTask> {
-        let (closeout, ordinary) = self.ready(now, &BTreeSet::new(), false);
-        let (priority, id) = if self.served_closeout {
-            ordinary.or(closeout)?
-        } else {
-            closeout.or(ordinary)?
-        };
-        let (priority, id) = if priority == Priority::Closeout {
-            (priority, id)
-        } else {
-            waiting
-                .into_iter()
-                .find_map(|id| {
-                    let candidate = self.capacity_ready(id, now)?;
-                    (priority != Priority::Effect || candidate == Priority::Effect)
-                        .then_some((candidate, id))
-                })
-                .unwrap_or((priority, id))
-        };
-        if visited.contains(id) {
-            return None;
-        }
-        Some(self.take(priority, id.to_owned()))
-    }
-
     pub(crate) fn first_service(&mut self, task: &DueTask) -> Option<FirstService> {
         let timing = task.timing?;
         let resume = self.resume.as_mut()?;
@@ -803,148 +772,250 @@ impl Service {
 
 #[cfg(test)]
 mod tests {
-    use nucleus_core::{Entry, Identity, Task, profiles::TaskWeight};
-    use nucleus_store::{SettingsFile, TaskAdmissionFacts};
+    use nucleus_core::{
+        Action, Authority, Command, Entry, Forge, Head, Identity, Observation, Observed, Task,
+        Workspace, profiles::TaskWeight,
+    };
+    use nucleus_forge::GitHub;
+    use nucleus_store::{DispatchMode, DispatchSettings, TaskAdmissionFacts};
     use rusqlite::Connection;
 
     use super::*;
+    use crate::tests::{REPOSITORY, code_task_at_merge, registry_fixture, reservation};
 
-    fn fixture() -> (tempfile::TempDir, Store, Connection) {
-        let home = tempfile::tempdir().expect("isolated database home");
-        let storage = SettingsFile::open(&home.path().canonicalize().unwrap())
-            .unwrap()
-            .configured_storage()
-            .unwrap();
-        let store = Store::open(&storage).unwrap();
-        let database = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
-        (home, store, database)
+    fn fixture() -> (tempfile::TempDir, Service) {
+        registry_fixture(GitHub::new("fixture").unwrap())
     }
 
-    fn queue(store: &mut Store, id: &str, brief: &str) {
-        let task = Task::new(
+    fn task(id: &str, brief: &str) -> Task {
+        Task::new(
             Identity {
                 id: id.into(),
                 reference: id.into(),
-                repository: "example/fixture".into(),
+                repository: REPOSITORY.into(),
                 base: "main".into(),
                 entry: Entry::Brief,
                 origin_thread: None,
             },
             brief.into(),
             None,
-        );
-        store
-            .create_with_facts(
-                &task,
-                &crate::event("fixture"),
-                TaskAdmissionFacts::default(),
-            )
-            .expect("persist queued task");
+        )
     }
 
-    #[test]
-    fn unreadable_brief_preserves_startup_ranking_and_paged_progress() {
-        let (_home, mut store, database) = fixture();
-        for number in 0..SCAN_PAGE {
-            queue(
-                &mut store,
-                &format!("early-{number:02}"),
-                "---\nqueue: {complexity: medium, weight: light}\n---\nFixture",
-            );
-        }
-        queue(&mut store, "unreadable", "Fixture");
-        let original = store.row("unreadable").unwrap().unwrap();
+    fn persist(store: &mut Store, task: &Task, prerequisites: &[String]) {
+        store
+            .create_with_facts(
+                task,
+                &crate::event("fixture"),
+                TaskAdmissionFacts {
+                    prerequisites,
+                    ..TaskAdmissionFacts::default()
+                },
+            )
+            .expect("persist scheduler task");
+    }
+
+    fn cancelled(id: &str) -> Task {
+        let mut task = task(
+            id,
+            "---\nqueue: {notifyOriginOnCloseout: false}\n---\nFixture",
+        );
+        task.command(
+            Command::Cancel,
+            &Authority::Operator {
+                actor: "fixture".into(),
+            },
+            &Observation {
+                host: Observed::Unknown,
+                forge: Observed::Unknown,
+                workspace: Observed::Unknown,
+            },
+        )
+        .unwrap();
+        task
+    }
+
+    fn closing(id: &str, head: &Head) -> (Task, Observation) {
+        let (mut task, mut observation) = code_task_at_merge(id, head);
+        observation.forge = Observed::Known(Forge::Merged {
+            pr: task.pull_request().unwrap().clone(),
+            commit: head.clone(),
+        });
+        observation.workspace = Observed::Known(Workspace::Absent);
+        assert_eq!(
+            task.reconcile(&observation),
+            Action::Advance(Phase::Closing)
+        );
+        (task, observation)
+    }
+
+    fn seed(
+        State {
+            store,
+            schedule,
+            capacity_waiters,
+            ..
+        }: &mut State,
+        now: Instant,
+    ) {
+        schedule.seed(store, now, capacity_waiters);
+    }
+
+    fn damage_brief(database: &Connection, id: &str) {
         assert_eq!(
             database
                 .execute(
-                    "UPDATE tasks SET brief = json_set(brief, '$.text', 42) WHERE id = 'unreadable'",
-                    [],
+                    "UPDATE tasks SET brief = json_set(brief, '$.text', 42) WHERE id = ?1",
+                    [id],
                 )
                 .unwrap(),
             1
         );
-        queue(
-            &mut store,
-            "late-heavy",
-            "---\nqueue: {complexity: medium, weight: heavy}\n---\nFixture",
+    }
+
+    #[tokio::test]
+    async fn unreadable_and_blocked_waiters_preserve_startup_ranking_and_paged_progress() {
+        let (_home, service) = fixture();
+        let database =
+            Connection::open(service.storage.database().path().join("engine.sqlite")).unwrap();
+        let mut state = service.state.lock().await;
+        let store = &mut state.store;
+        for number in 0..SCAN_PAGE {
+            persist(
+                store,
+                &task(
+                    &format!("early-{number:02}"),
+                    "---\nqueue: {weight: light}\n---\nFixture",
+                ),
+                &[],
+            );
+        }
+        persist(store, &task("unreadable", "Fixture"), &[]);
+        let original = store.row("unreadable").unwrap().unwrap();
+        damage_brief(&database, "unreadable");
+        persist(
+            store,
+            &task("late-heavy", "---\nqueue: {weight: heavy}\n---\nFixture"),
+            &[],
         );
 
-        let mut schedule = Schedule::new();
-        let now = schedule.next();
-        let mut waiters = CapacityWaiters::new();
-        schedule.seed(&store, now, &mut waiters);
-        assert!(waiters.iter().all(|waiter| waiter.3 != "unreadable"));
-        assert!(schedule.due("unreadable").is_some());
-        let ready = schedule
-            .take_ready(
-                now,
-                &BTreeSet::new(),
-                waiters.iter().map(|key| key.3.as_str()),
-            )
-            .expect("heavy waiter behind the unreadable row");
-        assert_eq!(ready.id, "late-heavy");
-
-        // This task was absent during restoration. Only the second page can wake it.
-        queue(&mut store, "paged-normal", "Fixture");
-        let next_page = schedule.active_scan.at;
-        schedule.seed(&store, next_page, &mut waiters);
-        let ready = schedule
-            .take_ready(next_page, &BTreeSet::new(), ["paged-normal"])
-            .expect("healthy task from the second page");
-        assert_eq!(ready.id, "paged-normal");
-        assert!(
-            waiters
-                .iter()
-                .any(|(heavy, _, _, id)| { id == "paged-normal" && *heavy == Reverse(false) })
-        );
-        assert!(waiters.iter().all(|key| key.3 != "unreadable"));
+        let now = state.schedule.next();
+        let mut failure = None;
+        seed(&mut state, now);
         assert_eq!(
-            store.row("paged-normal").unwrap().unwrap().task.weight(),
+            state.schedule.active_scan.after.as_deref(),
+            Some(format!("early-{:02}", SCAN_PAGE - 1).as_str())
+        );
+        assert!(
+            state
+                .capacity_waiters
+                .iter()
+                .all(|key| key.3 != "unreadable")
+        );
+        assert_eq!(state.schedule.due("unreadable"), Some(now));
+        let ready = service
+            .take_ready(&mut state, now, &BTreeSet::new(), &mut failure)
+            .expect("heavy waiter behind the unreadable row");
+        assert_eq!(
+            (ready.id.as_str(), ready.priority),
+            ("late-heavy", Priority::Decision)
+        );
+        let visited = BTreeSet::from([ready.id]);
+        drop(ready.claim);
+
+        // Only the second page can add these waiters. Both heavy rows rank ahead
+        // of the healthy promoted row even after one of their briefs is damaged.
+        let heavy = "---\nqueue: {weight: heavy, priority: promoted}\n---\nFixture";
+        let normal = "---\nqueue: {priority: promoted}\n---\nFixture";
+        persist(&mut state.store, &task("paged-unreadable", heavy), &[]);
+        persist(
+            &mut state.store,
+            &task("paged-blocked", heavy),
+            &["early-00".into()],
+        );
+        persist(&mut state.store, &task("paged-normal", normal), &[]);
+        assert_eq!(state.schedule.due("paged-normal"), None);
+        let next_page = state.schedule.active_scan.at;
+        seed(&mut state, next_page);
+        for (id, heavy) in [
+            ("paged-unreadable", true),
+            ("paged-blocked", true),
+            ("paged-normal", false),
+        ] {
+            assert_eq!(state.schedule.due(id), Some(next_page));
+            assert!(state.capacity_waiters.iter().any(|key| {
+                key.3 == id && key.0 == Reverse(heavy) && key.1 == QueuePriority::Promoted
+            }));
+        }
+        damage_brief(&database, "paged-unreadable");
+        assert!(matches!(
+            state.store.row("paged-unreadable"),
+            Err(StoreError::UnreadableTask(_))
+        ));
+        assert!(state.store.dependency_blocked("paged-blocked").unwrap());
+        let paged = service
+            .take_ready(&mut state, next_page, &visited, &mut failure)
+            .expect("eligible task after two unusable candidates");
+        assert_eq!(
+            (paged.id.as_str(), paged.priority),
+            ("paged-normal", Priority::Decision)
+        );
+        assert!(failure.is_none(), "{failure:?}");
+        assert_eq!(
+            state.store.row(&paged.id).unwrap().unwrap().task.weight(),
             TaskWeight::Normal
         );
 
-        let listed = store.list().unwrap();
-        let [unreadable] = listed.unreadable.as_slice() else {
-            panic!("expected one unreadable task: {:?}", listed.unreadable);
-        };
+        let unreadable = state
+            .store
+            .list()
+            .unwrap()
+            .unreadable
+            .into_iter()
+            .find(|row| row.identity.id == "unreadable")
+            .expect("unreadable row retains its identity");
         assert_eq!(&unreadable.identity, original.task.identity());
         assert_eq!(unreadable.reference, original.reference());
         assert_eq!(unreadable.version, original.version);
     }
 
-    #[test]
-    fn failed_archive_page_retries_its_cursor_while_active_work_advances() {
-        let (_home, mut store, database) = fixture();
-        let no_notice = "---\nqueue: { notifyOriginOnCloseout: false }\n---\nFixture";
+    #[tokio::test]
+    async fn failed_archive_page_retries_its_cursor_while_active_work_advances() {
+        let (_home, service) = fixture();
+        let database =
+            Connection::open(service.storage.database().path().join("engine.sqlite")).unwrap();
+        let mut state = service.state.lock().await;
         for number in 0..=SCAN_PAGE {
-            let id = format!("archive-{number:02}");
-            queue(&mut store, &id, no_notice);
-            let row = store.row(&id).unwrap().unwrap();
-            let mut snapshot = serde_json::to_value(&row.task).unwrap();
-            snapshot["phase"] = serde_json::json!("cancelled");
-            let cancelled = serde_json::from_value(snapshot).unwrap();
-            crate::tests::save_row(&mut store, &row, &cancelled, &crate::event("cancelled"))
-                .unwrap();
-            queue(&mut store, &format!("active-{number:02}"), "Fixture");
+            persist(
+                &mut state.store,
+                &cancelled(&format!("archive-{number:02}")),
+                &[],
+            );
+            persist(
+                &mut state.store,
+                &task(&format!("active-{number:02}"), "Fixture"),
+                &[],
+            );
         }
-        let mut schedule = Schedule::new();
-        let now = schedule.next();
-        let mut waiters = CapacityWaiters::new();
-        schedule.seed(&store, now, &mut waiters);
+        let now = state.schedule.next();
+        seed(&mut state, now);
+        assert_eq!(state.capacity_waiters.len(), SCAN_PAGE as usize + 1);
+        let schedule = &state.schedule;
         let archive_cursor = schedule.archive_scan.after.clone().unwrap();
-        assert_eq!(waiters.len(), SCAN_PAGE as usize + 1);
         assert_eq!(schedule.archive_scan.at, schedule.active_scan.at);
 
         let bad_id = format!("archive-{SCAN_PAGE:02}");
         database.pragma_update(None, "foreign_keys", false).unwrap();
-        database
+        let changed = database
             .execute(
                 "UPDATE tasks SET id = CAST(X'80' AS TEXT) WHERE id = ?1",
                 [&bad_id],
             )
             .unwrap();
+        assert_eq!(changed, 1);
         let next = schedule.active_scan.at;
-        schedule.seed_archives(&store, next);
+        seed(&mut state, next);
+        let schedule = &state.schedule;
         assert_eq!(
             schedule.archive_scan.after.as_deref(),
             Some(archive_cursor.as_str())
@@ -957,28 +1028,32 @@ mod tests {
         );
         assert_eq!(schedule.due(&bad_id), None);
 
-        schedule.seed_active(&store, next, &mut waiters);
         assert_eq!(schedule.active_scan.after, None);
         assert_eq!(schedule.active_scan.at, next + SCAN_INTERVAL);
-        let ready = schedule.take_ready(next, &BTreeSet::new(), None).unwrap();
-        assert_eq!(ready.priority, Priority::Closeout);
-        let active = schedule
-            .take_ready(next, &BTreeSet::new(), ["active-00"])
-            .unwrap();
-        assert_eq!(
-            (active.id.as_str(), active.priority),
-            ("active-00", Priority::Decision)
-        );
+        let mut visited = BTreeSet::new();
+        let mut failure = None;
+        for (id, priority) in [
+            ("archive-00", Priority::Closeout),
+            ("active-00", Priority::Decision),
+        ] {
+            let ready = service
+                .take_ready(&mut state, next, &visited, &mut failure)
+                .unwrap();
+            assert_eq!((ready.id.as_str(), ready.priority), (id, priority));
+            visited.insert(ready.id);
+        }
+        assert!(failure.is_none(), "{failure:?}");
 
         database
             .execute(
-                "UPDATE tasks SET id = reference WHERE reference = ?1",
+                "UPDATE tasks SET id = ?1 WHERE id = CAST(X'80' AS TEXT)",
                 [&bad_id],
             )
             .unwrap();
-        schedule.seed_archives(&store, next + RETRY - Duration::from_millis(1));
-        assert_eq!(schedule.due(&bad_id), None);
-        schedule.seed_archives(&store, next + RETRY);
+        seed(&mut state, next + RETRY - Duration::from_millis(1));
+        assert_eq!(state.schedule.due(&bad_id), None);
+        seed(&mut state, next + RETRY);
+        let schedule = &state.schedule;
         assert_eq!(schedule.due(&bad_id), Some(next + RETRY));
         assert_eq!(schedule.archive_scan.after, None);
         assert_eq!(schedule.archive_scan.misses, 0);
@@ -986,81 +1061,132 @@ mod tests {
         assert_eq!(schedule.active_scan.at, next + SCAN_INTERVAL);
     }
 
-    #[test]
-    fn due_closeouts_get_turns_during_a_capacity_backlog() {
-        let now = Instant::now();
-        let resume = now + Duration::from_millis(1);
-        let mut schedule = Schedule::new();
+    #[tokio::test]
+    async fn resume_alternates_closeouts_with_independent_work_and_capacity() {
+        let (_home, service) = fixture();
+        let head = service.fixture().start;
+        let (mut running, _, _) = reservation("running", Entry::Brief, &head);
+        let instance = running.run().unwrap().launch().instance.clone();
+        running.record_send(&instance, 2).unwrap();
+        let (closing_task, _) = closing("closing", &head);
+        let (mut terminal, observation) = closing("terminal", &head);
+        assert!(terminal.finish_close(&observation));
+
+        let mut state = service.state.lock().await;
+        state.settings.dispatch = Some(DispatchSettings {
+            mode: DispatchMode::Paused,
+            total_slots: 1,
+            heavy_slots: 1,
+            ..DispatchSettings::default()
+        });
+        persist(&mut state.store, &running, &[]);
+        persist(&mut state.store, &closing_task, &[]);
+        persist(&mut state.store, &terminal, &[]);
         let waiting: Vec<_> = (0..140)
             .rev()
             .map(|index| format!("queued-{index:03}"))
             .collect();
         for id in &waiting {
-            schedule.wake(id, resume, Priority::Effect);
+            persist(&mut state.store, &task(id, "Fixture"), &[]);
         }
-        schedule.wake("closing", now, Priority::Decision.for_phase(Phase::Closing));
-        schedule.wake("terminal", now, Priority::Effect.for_phase(Phase::Done));
+        let now = state.schedule.next();
+        seed(&mut state, now);
+        assert_eq!(state.capacity_waiters.len(), waiting.len());
+        for id in &waiting {
+            state.schedule.park(id);
+        }
+        let resume = now + Duration::from_millis(1);
+        state.settings.dispatch.as_mut().unwrap().mode = DispatchMode::Running;
+        state.schedule.dispatch_changed(true);
+        state.wake_capacity(resume);
+        state.schedule.wake("running", resume, Priority::Effect);
 
         let mut visited = BTreeSet::new();
+        let mut failure = None;
         for (id, priority) in [
             ("closing", Priority::Closeout),
-            ("queued-139", Priority::Effect),
+            ("running", Priority::Effect),
             ("terminal", Priority::Closeout),
-            ("queued-138", Priority::Effect),
         ] {
-            let task = schedule
-                .take_ready(resume, &visited, waiting.iter().map(String::as_str))
+            let task = service
+                .take_ready(&mut state, resume, &visited, &mut failure)
                 .expect("due task");
             assert_eq!((task.id.as_str(), task.priority), (id, priority));
             visited.insert(task.id);
+            assert!(state.schedule.capacity_due(resume));
         }
+        assert!(
+            service
+                .take_ready(&mut state, resume, &visited, &mut failure)
+                .is_none()
+        );
+        assert!(!state.schedule.capacity_due(resume));
+
+        state.settings.dispatch.as_mut().unwrap().total_slots = 2;
+        state.wake_capacity(resume);
+        let ready = service
+            .take_ready(&mut state, resume, &visited, &mut failure)
+            .expect("the backlog can use the new slot");
+        assert_eq!(
+            (ready.id.as_str(), ready.priority),
+            ("queued-139", Priority::Effect)
+        );
+        assert!(failure.is_none(), "{failure:?}");
     }
 
-    #[test]
-    fn earlier_due_tasks_win_over_more_recent_wakes() {
+    #[tokio::test]
+    async fn earlier_due_tasks_win_over_more_recent_wakes() {
+        let (_home, service) = fixture();
+        let mut state = service.state.lock().await;
         let now = Instant::now();
-        let mut pending = Schedule::new();
-        pending.wake("later-id", now, Priority::Decision);
+        state.schedule.wake("later-id", now, Priority::Decision);
         let later = now + Duration::from_secs(1);
         for number in 0..PASS_BATCH {
-            pending.wake(&format!("first-{number}"), later, Priority::Decision);
+            state
+                .schedule
+                .wake(&format!("first-{number}"), later, Priority::Decision);
         }
         assert_eq!(
-            pending
-                .take_ready(later, &BTreeSet::new(), None)
+            service
+                .take_ready(&mut state, later, &BTreeSet::new(), &mut None)
                 .map(|task| task.id),
             Some("later-id".into())
         );
     }
 
-    #[test]
-    fn command_wakes_overtake_backstops_between_task_reads() {
+    #[tokio::test]
+    async fn command_wakes_overtake_backstops_between_task_reads() {
+        let (_home, service) = fixture();
+        let mut state = service.state.lock().await;
         let now = Instant::now();
-        let mut pending = Schedule::new();
         for id in ["refresh-a", "refresh-b", "refresh-c"] {
-            pending.wake(id, now, Priority::Refresh);
+            state.schedule.wake(id, now, Priority::Refresh);
         }
         let mut visited = BTreeSet::new();
-        let first = pending
-            .take_ready(now, &visited, None)
+        let first = service
+            .take_ready(&mut state, now, &visited, &mut None)
             .expect("first refresh")
             .id;
         assert_eq!(first, "refresh-a");
         visited.insert(first);
         let later = now + Duration::from_secs(1);
-        pending.wake("refresh-b", later, Priority::Wake);
-        pending.wake("refresh-c", later, Priority::Refresh);
-        pending.wake("write", later, Priority::Effect);
-        pending.wake("decision", now, Priority::Decision);
+        state.schedule.wake("refresh-b", later, Priority::Wake);
+        state.schedule.wake("refresh-c", later, Priority::Refresh);
+        state.schedule.wake("write", later, Priority::Effect);
+        state.schedule.wake("decision", now, Priority::Decision);
         for expected in ["write", "refresh-b", "decision", "refresh-c"] {
             assert_eq!(
-                pending
-                    .take_ready(later, &visited, None)
+                service
+                    .take_ready(&mut state, later, &visited, &mut None)
                     .expect("ready task")
                     .id,
                 expected
             );
         }
-        assert!(pending.take_ready(later, &visited, None).is_none());
+        assert!(
+            service
+                .take_ready(&mut state, later, &visited, &mut None)
+                .is_none()
+        );
     }
 }
