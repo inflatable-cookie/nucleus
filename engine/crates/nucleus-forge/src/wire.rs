@@ -235,8 +235,42 @@ impl GraphReply {
         base: &str,
         base_oid: &Head,
         named: bool,
-    ) -> Result<Checks, ForgeError> {
-        let mut pull = self.pull_request()?;
+    ) -> Result<Option<Checks>, ForgeError> {
+        let has_errors = !self.errors.is_empty();
+        let Some(mut pull) = self
+            .data
+            .and_then(|mut data| {
+                data.pointer_mut("/repository/pullRequest")
+                    .map(serde_json::Value::take)
+            })
+            .filter(serde_json::Value::is_object)
+        else {
+            return Ok(None);
+        };
+        let oid = |key| {
+            pull.get(key)
+                .and_then(|value| serde_json::from_value::<Head>(value.clone()).ok())
+        };
+        // Check target/state/head/base disagreement even on partial data with errors.
+        if pull
+            .get("baseRefName")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|value| value != base)
+        {
+            return Err(ForgeError::BaseChanged);
+        }
+        if pull
+            .get("state")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|value| value != "OPEN")
+            || oid("headRefOid").is_some_and(|value| value != *head)
+            || oid("baseRefOid").is_some_and(|value| value != *base_oid)
+        {
+            return Err(ForgeError::Incomplete);
+        }
+        if has_errors {
+            return Ok(None);
+        }
         // The query omits contexts only when its @include directive is false.
         if !named
             && let Some(rollup) = pull
@@ -245,12 +279,17 @@ impl GraphReply {
         {
             rollup.entry("contexts").or_insert(serde_json::Value::Null);
         }
-        let checks: Checks = serde_json::from_value(pull).map_err(|_| ForgeError::Incomplete)?;
+        let Ok(checks) = serde_json::from_value::<Checks>(pull) else {
+            return Ok(None);
+        };
         verify_graph_pull(head, base, &checks.head_ref_oid, &checks.base_ref_name)?;
-        if checks.state != "OPEN" || checks.base_ref_oid.as_ref() != Some(base_oid) {
+        if checks.state != "OPEN" {
             return Err(ForgeError::Incomplete);
         }
-        Ok(checks)
+        if checks.base_ref_oid.as_ref() != Some(base_oid) {
+            return Ok(None);
+        }
+        Ok(Some(checks))
     }
 
     pub(crate) fn merge_commit(self, head: &Head, base: &str) -> Result<Head, ForgeError> {
@@ -307,27 +346,27 @@ impl Checks {
             .filter(|cursor| page.has_next_page && !cursor.is_empty())
     }
 
-    pub(crate) fn append(&mut self, next: Self) -> Result<(), ForgeError> {
+    pub(crate) fn append(&mut self, next: Self) -> bool {
         if self.is_draft != next.is_draft
             || self.mergeable != next.mergeable
             || self.merge_state_status != next.merge_state_status
             || self.review_decision != next.review_decision
         {
-            return Err(ForgeError::Incomplete);
+            return false;
         }
-        let rollup = self
-            .status_check_rollup
-            .as_mut()
-            .ok_or(ForgeError::Incomplete)?;
-        let more = next.status_check_rollup.ok_or(ForgeError::Incomplete)?;
+        let (Some(rollup), Some(more)) = (&mut self.status_check_rollup, next.status_check_rollup)
+        else {
+            return false;
+        };
         if rollup.state != more.state {
-            return Err(ForgeError::Incomplete);
+            return false;
         }
-        let contexts = rollup.contexts.as_mut().ok_or(ForgeError::Incomplete)?;
-        let more = more.contexts.ok_or(ForgeError::Incomplete)?;
+        let (Some(contexts), Some(more)) = (&mut rollup.contexts, more.contexts) else {
+            return false;
+        };
         contexts.nodes.extend(more.nodes);
         contexts.page_info = more.page_info;
-        Ok(())
+        true
     }
 
     fn required_state(&self, named: bool) -> CheckState {

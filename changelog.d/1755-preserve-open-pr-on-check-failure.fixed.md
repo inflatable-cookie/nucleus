@@ -1,0 +1,1 @@
+Preserved verified REST open-PR identity, head and base with unknown checks when GraphQL check enrichment fails so contradicted merge receipts and three unanswered merge attempts still hand off to the operator on schedule while unknown checks continue to block any new merge write.
