@@ -8,14 +8,11 @@ import type {
   AssignmentRole,
   PoolEntry,
   Profile,
-  Project,
-  RepositorySettings,
   UiQueueState,
 } from "../shared/contracts";
 import type {
   HostCatalog,
   HostFeature,
-  HostModel,
   HostProvider,
 } from "../shared/host";
 import * as api from "../shared/contracts";
@@ -243,38 +240,6 @@ export function providerOptionLabel(provider: HostProvider): string {
     : `${label} · ${providerShortReason(provider)}`;
 }
 
-/** Project display name for a repository path: the project name, else its origin, never the path. */
-export function projectNameForPath(
-  path: string,
-  projects: readonly Project[],
-  repositories: readonly RepositorySettings[],
-): string {
-  const project = projects.find((candidate) =>
-    candidate.repositories.some((repo) => repo.path === path),
-  );
-  if (project) return project.name;
-  const row = repositories.find(
-    (candidate) => candidate.repository.path === path,
-  );
-  if (row?.repository.origin) return row.repository.origin;
-  return "this project";
-}
-
-export function featureFingerprint(model: HostModel | null): string {
-  if (!model) return "";
-  return JSON.stringify(
-    model.features.map((feature) => ({
-      id: feature.id,
-      type: feature.type,
-      value: feature.value,
-      options:
-        feature.type === "select"
-          ? feature.options.map((option) => option.id)
-          : [],
-    })),
-  );
-}
-
 export function defaultPoolEntry(
   profile: Pick<Profile, "id" | "provider" | "model">,
 ): PoolEntry {
@@ -385,8 +350,6 @@ export function profileUsage(
   );
   return { count, max, sample };
 }
-
-export type CatalogRead = { cwd: string; catalog: HostCatalog };
 
 /** How long ago the stored catalog was read from the host, for the Refresh tooltip. */
 export function catalogAge(

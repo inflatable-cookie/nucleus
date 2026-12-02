@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import { rustTaskCard as task } from "./support/rust-task-card";
+import { nightlyProviders } from "./support/pool-shapes";
 import { profilesSnapshot, type storageView } from "../client/web/rust-api";
 import {
   createRustBoardTransport,
@@ -1129,6 +1130,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   dom.window.Date.now = () => clock;
   let operator = true;
   let pausedGroups = ["fixture team"];
+  let fixtureModel = "gpt-6-luna";
   let usageCount = 49;
   let resetAt: number | undefined;
   let decisionOpen = true;
@@ -1248,7 +1250,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     profiles: () => ({ ...snap({
       profiles: [{
         name: "Fixture worker", group: "fixture team",
-        selection: { id: "fixture-worker", provider: "codex", model: "m", effort: "high", capability: "worker", weight: "default" },
+        selection: { id: "fixture-worker", provider: "codex", model: fixtureModel, effort: "high", capability: "worker", weight: "default" },
       }],
       pausedGroups,
     }, "profiles-1"), effectiveGroups: { "fixture-worker": "fixture team" } }),
@@ -1280,7 +1282,8 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
             },
           } : {}),
         },
-        backups: { complete: true, issues: 0, verified: [] },
+        backups: { complete: true, issues: 0, verified: [{ id: "db-copy", createdAt: "2026-11-01T00:00:00Z" }] },
+        configBackups: { complete: false, issues: 1, verified: [{ id: "config-copy", createdAt: "2026-11-02T00:00:00Z" }] },
       };
     },
   };
@@ -1343,7 +1346,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       });
     }
     if (path === "/api/engine/profiles/catalog")
-      return Response.json({ providers: null, readAtMs: null, status: "pending" });
+      return Response.json({ providers: nightlyProviders(), readAtMs: 1_790_000_000_000, status: "current" });
     if (path.startsWith("/api/engine/tasks")) {
       const card = {
         ...task("board-task", taskPhase, "board-fixture#80"),
@@ -1494,7 +1497,10 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
         writes.push({ path, body });
         if (domain === "dispatch") dispatch = body.value;
         if (domain === "storage") storage = body.value;
-        if (domain === "profiles") pausedGroups = body.value.pausedGroups;
+        if (domain === "profiles") {
+          pausedGroups = body.value.pausedGroups;
+          fixtureModel = body.value.profiles[0].selection.model;
+        }
         if (domain === "projects") {
           projectArchived = body.value.projects.fixture.archived;
           projectArchiveAudit = projectArchived
@@ -1903,6 +1909,9 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     return inputs[0]!;
   };
   assert.match(selector("Placement in force")!.textContent!, /^In force: Internal ·/);
+  assert.match(text(), /Database backups: 1 verified/);
+  assert.match(text(), /Configuration backups: 1 verified.*1 could not be verified/);
+  assert.equal(selector("Retired locations"), null);
   assert.equal(pathField("Worktrees").placeholder, "/e/work");
   assert.equal(pathField("Build output").placeholder, "/e/builds");
   await eventually(() => pathField("Run scratch").value === scratchOverride, "the saved scratch override is restored");
@@ -2046,6 +2055,11 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   const editor = selector("Fixture worker editor");
   assert.ok(editor);
   assert.ok(editor.querySelector('[aria-label="Profile dispatch row"]'));
+  assert.equal(selector("Choose which project to use"), null);
+  await click("Model, Luna, gpt-6-luna");
+  await click("Model: Sol, gpt-6.1-sol");
+  await eventually(() => fixtureModel === "gpt-6.1-sol", "the model selection saves through the Rust settings shape");
+  assert.ok(selector("Model, Sol, gpt-6.1-sol"));
   assert.doesNotMatch(editor.textContent ?? "", /\b(?:Roles?|Scopes?|Coordinator)\b/i);
   assert.equal(editor.querySelector('[role="switch"], [role="checkbox"]'), null);
   await click("Close Fixture worker");

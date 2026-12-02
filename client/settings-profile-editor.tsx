@@ -7,7 +7,6 @@ import {
   ActionButton,
   Button,
   StatusGlyph,
-  Disclosure,
   DropdownSelect,
   Field,
   FieldCaption,
@@ -50,8 +49,6 @@ import type {
 import type {
   PoolEntry,
   Profile,
-  Project,
-  RepositorySettings,
   UiQueueState,
 } from "../shared/contracts";
 import {
@@ -61,7 +58,6 @@ import {
   PAIRED_MIN_WIDTH,
   USAGE_ROLE_TABS,
   emptyProfileDraft,
-  featureFingerprint,
   hostCompatibilityNote,
   identityCreateInput,
   hiddenThinkingValues,
@@ -74,9 +70,7 @@ import {
   plainWords,
   profileDraft,
   profileRowStatus,
-  projectNameForPath,
   providerOptionLabel,
-  type CatalogRead,
   type CompatibilityRead,
   type ProfileDraft,
   type UsageRole,
@@ -191,10 +185,6 @@ export function ProfileRow({
   stored,
   compatibility,
   catalog,
-  catalogs,
-  directory,
-  projects,
-  repositories,
   state,
   visibleProfileIds,
   usageRole,
@@ -208,7 +198,6 @@ export function ProfileRow({
   onCreated,
   onDuplicate,
   onRemove,
-  onChooseDirectory,
 }: {
   c: Colors;
   profile: NucleusProfile | Profile;
@@ -216,10 +205,6 @@ export function ProfileRow({
   stored: NucleusProfile | null;
   compatibility: CompatibilityRead | undefined;
   catalog: HostCatalog | undefined;
-  catalogs: CatalogRead[];
-  directory: string | null;
-  projects: readonly Project[];
-  repositories: readonly RepositorySettings[];
   state: UiQueueState | null;
   visibleProfileIds: readonly string[];
   usageRole: UsageRole;
@@ -233,7 +218,6 @@ export function ProfileRow({
   onCreated: (profile: NucleusProfile) => void;
   onDuplicate: () => void;
   onRemove: () => Promise<void>;
-  onChooseDirectory: (cwd: string) => void;
 }) {
   const storedEntry = state?.pool.find((entry) => entry.profileId === profile.id);
   const original = storedEntry ?? null;
@@ -376,10 +360,6 @@ export function ProfileRow({
         <ProfileEditor
           c={c}
           catalog={catalog}
-          catalogs={catalogs}
-          directory={directory}
-          projects={projects}
-          repositories={repositories}
           initial={profile}
           entry={state ? entry : null}
           state={state}
@@ -391,7 +371,6 @@ export function ProfileRow({
           onCreated={onCreated}
           onDuplicate={onDuplicate}
           onRemove={onRemove}
-          onChooseDirectory={onChooseDirectory}
         />
       )}
     </View>
@@ -419,10 +398,6 @@ export function quietSaveStatus(status: string) {
 export function ProfileEditor({
   c,
   catalog,
-  catalogs,
-  directory,
-  projects,
-  repositories,
   initial,
   entry,
   state,
@@ -434,15 +409,10 @@ export function ProfileEditor({
   onCreated,
   onDuplicate,
   onRemove,
-  onChooseDirectory,
   onClose,
 }: {
   c: Colors;
   catalog: HostCatalog | undefined;
-  catalogs: CatalogRead[];
-  directory: string | null;
-  projects: readonly Project[];
-  repositories: readonly RepositorySettings[];
   initial: (NucleusProfile | Profile) | null;
   entry: PoolEntry | null;
   state: UiQueueState | null;
@@ -454,7 +424,6 @@ export function ProfileEditor({
   onCreated?: (profile: NucleusProfile) => void;
   onDuplicate?: () => void;
   onRemove?: () => Promise<void>;
-  onChooseDirectory: (cwd: string) => void;
   onClose?: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -465,7 +434,6 @@ export function ProfileEditor({
   );
   const [identityStatus, setIdentityStatus] = useState("");
   const [confirmingRemove, setConfirmingRemove] = useState(false);
-  const [projectChoice, setProjectChoice] = useState(false);
   const mounted = useRef(true);
   const draftRef = useRef(draft);
   const idRef = useRef(initial && "id" in initial ? initial.id : null);
@@ -653,27 +621,6 @@ export function ProfileEditor({
         value,
       ),
     });
-  const differing =
-    catalogs.length > 1
-      ? [
-          ...new Set(
-            catalogs.map((read) => {
-              const host = namedProvider(draft.provider, read.catalog);
-              return featureFingerprint(
-                host && draft.model ? hostModelFor(draft.model, host) : null,
-              );
-            }),
-          ),
-        ].length > 1
-        ? [
-            ...new Set(
-              catalogs.map((read) =>
-                projectNameForPath(read.cwd, projects, repositories),
-              ),
-            ),
-          ]
-        : []
-      : [];
   const identityQuiet = quietSaveStatus(identityStatus);
   const poolQuiet = quietSaveStatus(poolSaveStatus);
   const actionQuiet = quietSaveStatus(actionStatus ?? "");
@@ -995,42 +942,6 @@ export function ProfileEditor({
           ))}
         </View>
       ))}
-      {differing.length > 0 && (
-        <View style={{ gap: space.xs }}>
-          <Text
-            accessibilityRole="alert"
-            style={{
-              color: c.statusWarning,
-              fontSize: typeScale.metadata.fontSize,
-              flexShrink: 1,
-            }}
-          >
-            Feature values differ for{" "}
-            {differing.length === 2
-              ? differing.join(" and ")
-              : differing.join(", ")}
-            .
-          </Text>
-          <Disclosure
-            c={c}
-            label="Choose which project to use"
-            expanded={projectChoice}
-            onToggle={() => setProjectChoice((open) => !open)}
-          />
-          {projectChoice && (
-            <DropdownSelect
-              label="Project"
-              value={directory ?? ""}
-              options={catalogs.map((read) => ({
-                value: read.cwd,
-                label: projectNameForPath(read.cwd, projects, repositories),
-              }))}
-              onChange={onChooseDirectory}
-              c={c}
-            />
-          )}
-        </View>
-      )}
       {availability && !availability.available && (
         <Text
           accessibilityLabel="Profile availability preview"
@@ -1127,9 +1038,3 @@ export function ProfileEditor({
     </View>
   );
 }
-
-/**
- * One Profiles page: stored records and their dispatch settings. Add, duplicate
- * and remove live here. Feature values come from one automatically chosen
- * directory. Nothing is stored differently; only how it is shown changes.
- */
