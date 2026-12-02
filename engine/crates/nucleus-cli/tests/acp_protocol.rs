@@ -1,8 +1,9 @@
 use std::{
     convert::Infallible,
     fs::{DirBuilder, OpenOptions},
+    net::SocketAddr,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
-    path::Path,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::{
         Arc,
@@ -22,13 +23,13 @@ use axum::{
     routing::{get, post},
 };
 use futures_util::stream;
-use nucleus_core::acp::{Binding, InboxBinding};
+use nucleus_core::acp::{Binding, InboxBinding, session_id};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
     process::{Child, ChildStdin, ChildStdout, Command},
-    sync::{Notify, broadcast},
+    sync::{Notify, Semaphore, broadcast},
 };
 
 const SESSION: &str = "fixture-session";
@@ -52,7 +53,12 @@ impl AgentIo {
             .env_remove("NUCLEUS_ACP_SESSION")
             .env_remove("NUCLEUS_ACP_BINDINGS");
         if let Some(path) = path {
-            command.env("NUCLEUS_ACP_SESSION", path);
+            let key = if path.is_dir() {
+                "NUCLEUS_ACP_BINDINGS"
+            } else {
+                "NUCLEUS_ACP_SESSION"
+            };
+            command.env(key, path);
         }
         if let Some(cwd) = cwd {
             command.current_dir(cwd);
@@ -85,12 +91,24 @@ impl AgentIo {
     }
 
     async fn call(&mut self, id: u8, method: &str, params: Value) -> Value {
-        self.send(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
-            .await;
+        self.request(id, method, params).await;
         self.response(id).await
     }
 
-    async fn response(&mut self, id: u8) -> Value {
+    async fn request(&mut self, id: impl Into<Value>, method: &str, params: Value) {
+        self.send(json!({"jsonrpc":"2.0","id":id.into(),"method":method,"params":params}))
+            .await;
+    }
+
+    async fn cancel(&mut self, session: &str) {
+        self.send(
+            json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":session}}),
+        )
+        .await;
+    }
+
+    async fn response(&mut self, id: impl Into<Value>) -> Value {
+        let id = id.into();
         loop {
             let frame = self.read().await;
             if frame.get("id").is_some() {
@@ -455,13 +473,8 @@ async fn events(
     ))
 }
 
-async fn loopback() -> (
-    AgentIo,
-    Arc<Fixture>,
-    tempfile::TempDir,
-    tokio::task::JoinHandle<()>,
-) {
-    let fixture = Arc::new(Fixture {
+fn task_fixture() -> Arc<Fixture> {
+    Arc::new(Fixture {
         state: AtomicU8::new(1),
         commands: AtomicUsize::new(0),
         detail_calls: AtomicUsize::new(0),
@@ -470,7 +483,16 @@ async fn loopback() -> (
         stream_failures: AtomicUsize::new(0),
         stream_ready: Notify::new(),
         changes: broadcast::channel(8).0,
-    });
+    })
+}
+
+async fn loopback() -> (
+    AgentIo,
+    Arc<Fixture>,
+    tempfile::TempDir,
+    tokio::task::JoinHandle<()>,
+) {
+    let fixture = task_fixture();
     let api = Router::new()
         .route("/v1/tasks/fixture", get(view))
         .route("/v1/tasks/fixture/events", get(events))
@@ -532,6 +554,305 @@ async fn legacy_writer_binding_attaches_after_a_transient_read_error() {
     assert_eq!(opened["result"]["sessionId"], SESSION);
     assert_eq!(fixture.detail_calls.load(Ordering::Relaxed), 2);
     server.abort();
+}
+
+struct AttachGate {
+    attempts: AtomicUsize,
+    started: Notify,
+    release: Semaphore,
+}
+
+fn delayed_task_router(fixture: Arc<Fixture>, gate: Arc<AttachGate>) -> Router {
+    Router::new()
+        .route("/v1/tasks/fixture/events", get(events))
+        .route(
+            "/v1/tasks/fixture",
+            get({
+                let fixture = Arc::clone(&fixture);
+                async move |headers: HeaderMap| {
+                    let auth = &headers["authorization"];
+                    if *auth == format!("Bearer {}", hex::encode([5; 32])) {
+                        return view(State(fixture), headers).await;
+                    }
+                    assert_eq!(*auth, format!("Bearer {}", hex::encode([8; 32])));
+                    // Fail once, then hold the retry until the test releases it.
+                    if gate.attempts.fetch_add(1, Ordering::Relaxed) == 0 {
+                        return (
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            Json(json!({"error":"transient"})),
+                        );
+                    }
+                    gate.started.notify_one();
+                    gate.release.acquire().await.unwrap().forget();
+                    view(State(fixture), headers).await
+                }
+            }),
+        )
+        .with_state(fixture)
+}
+
+fn paired_task_bindings(root: &Path, endpoint: SocketAddr) -> [(PathBuf, String); 2] {
+    [("active", 5_u8), ("slow", 8)].map(|(name, key)| {
+        let cwd = root.join(name);
+        std::fs::create_dir(&cwd).unwrap();
+        let session = session_id(&cwd);
+        let credential = [key; 32];
+        let command_credential = [6_u8; 32];
+        write_pointer(
+            &root.join(format!("{session}.json")),
+            &json!({"sessionId":session,"taskId":"fixture","endpoint":endpoint,
+                "credential":credential,"commandCredential":command_credential}),
+        );
+        (cwd, session)
+    })
+}
+
+#[tokio::test]
+async fn cancel_reaches_a_held_turn_while_another_session_retries_attach() {
+    let fixture = task_fixture();
+    fixture.state.store(0, Ordering::Relaxed);
+    let gate = Arc::new(AttachGate {
+        attempts: AtomicUsize::new(0),
+        started: Notify::new(),
+        release: Semaphore::new(0),
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = listener.local_addr().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap();
+    let [(active, active_id), (slow, slow_id)] = paired_task_bindings(&root, endpoint);
+    let api = delayed_task_router(Arc::clone(&fixture), Arc::clone(&gate));
+    let server = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+    let mut agent = AgentIo::spawn(Some(&root), Some(&root));
+    let opened = agent.call(1, "session/new", json!({"cwd":active})).await;
+    assert_eq!(opened["result"]["sessionId"], active_id);
+    agent
+        .request(
+            "held",
+            "session/prompt",
+            json!({"sessionId":active_id,"prompt":HOLD_PROMPT}),
+        )
+        .await;
+    tokio::time::timeout(Duration::from_secs(3), fixture.stream_ready.notified())
+        .await
+        .unwrap();
+    for (id, cwd) in [(2, &active), (3, &slow)] {
+        let refused = agent
+            .call(id, "session/load", json!({"cwd":cwd,"sessionId":active_id}))
+            .await;
+        assert_eq!(refused["error"]["code"], -32000);
+    }
+    assert_eq!(gate.attempts.load(Ordering::Relaxed), 0);
+    agent
+        .request(
+            "slow-load",
+            "session/load",
+            json!({"cwd":slow,"sessionId":slow_id}),
+        )
+        .await;
+    tokio::time::timeout(Duration::from_secs(3), gate.started.notified())
+        .await
+        .unwrap();
+    agent.cancel(&active_id).await;
+    let cancelled = tokio::time::timeout(Duration::from_secs(2), agent.response("held"))
+        .await
+        .expect("the held prompt must end while the retry is still waiting at the service");
+    assert_eq!(cancelled["result"]["stopReason"], "cancelled");
+    assert_eq!(gate.attempts.load(Ordering::Relaxed), 2);
+
+    agent
+        .request(
+            4,
+            "session/prompt",
+            json!({"sessionId":slow_id,"prompt":"a prompt queued during load"}),
+        )
+        .await;
+    agent.cancel(&slow_id).await;
+    agent
+        .request(
+            5,
+            "session/prompt",
+            json!({"sessionId":slow_id,"prompt":"a steer queued after cancel"}),
+        )
+        .await;
+    // The acknowledgement proves stdin reached the deferred frames before release.
+    assert_eq!(
+        agent.call(6, "authenticate", json!({})).await["result"],
+        json!({})
+    );
+    gate.release.add_permits(1);
+    let loaded = agent.read().await;
+    assert_eq!(loaded["id"], "slow-load");
+    assert_eq!(loaded["result"]["sessionId"], slow_id);
+    assert_eq!(agent.response(4).await["result"]["stopReason"], "cancelled");
+    // The queued steer reaches the service with the newly attached reader.
+    gate.release.add_permits(2);
+    assert_eq!(agent.response(5).await["result"]["stopReason"], "end_turn");
+    assert_eq!(
+        agent
+            .call(
+                7,
+                "session/prompt",
+                json!({"sessionId":active_id,"prompt":"steer"})
+            )
+            .await["result"]["stopReason"],
+        "end_turn"
+    );
+    let AgentIo {
+        mut child, input, ..
+    } = agent;
+    drop(input);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(3), child.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+}
+
+async fn pending_inbox_request(listener: &TcpListener) -> BufReader<TcpStream> {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut reader = BufReader::new(socket);
+        let mut headers = String::new();
+        loop {
+            let start = headers.len();
+            assert_ne!(reader.read_line(&mut headers).await.unwrap(), 0);
+            if &headers[start..] == "\r\n" {
+                break;
+            }
+        }
+        assert!(headers.starts_with("GET /v1/acp/inbox HTTP/1.1\r\n"));
+        assert!(headers.contains(&format!(
+            "authorization: Bearer {}\r\n",
+            hex::encode([5; 32])
+        )));
+        reader
+    })
+    .await
+    .expect("agent must start the inbox attachment")
+}
+
+#[tokio::test]
+async fn attachment_limits_refuse_excess_requests_and_release_failed_slots() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = listener.local_addr().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().canonicalize().unwrap();
+    let mut agent = AgentIo::spawn(Some(&root), Some(&root));
+    let mut sockets = Vec::new();
+    let mut sessions = Vec::new();
+    for id in 1..=9_u8 {
+        let cwd = root.join(format!("session-{id}"));
+        std::fs::create_dir(&cwd).unwrap();
+        let session = session_id(&cwd);
+        write_pointer(
+            &root.join(format!("{session}.json")),
+            &InboxBinding {
+                session_id: session.clone(),
+                endpoint,
+                inbox_credential: [5; 32],
+            },
+        );
+        sessions.push((cwd.clone(), session));
+        agent
+            .send(json!({"jsonrpc":"2.0","id":id,"method":"session/new","params":{"cwd":cwd}}))
+            .await;
+        if id < 9 {
+            sockets.push(pending_inbox_request(&listener).await);
+        }
+    }
+    assert_eq!(agent.response(9).await["error"]["code"], -32000);
+    for id in 20..=36_u8 {
+        agent
+            .send(json!({"jsonrpc":"2.0","id":id,"method":"session/prompt",
+            "params":{"sessionId":sessions[0].1,"prompt":"queued"}}))
+            .await;
+    }
+    assert_eq!(agent.response(36).await["error"]["code"], -32000);
+
+    sockets[0]
+        .get_mut()
+        .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")
+        .await
+        .unwrap();
+    assert_eq!(
+        agent.response(1).await["error"]["message"],
+        "This Nucleus session credential was refused."
+    );
+    for id in 20..36_u8 {
+        assert_eq!(agent.response(id).await["error"]["code"], -32602);
+    }
+    let (cwd, session_id) = sessions.pop().unwrap();
+    agent
+        .send(json!({"jsonrpc":"2.0","id":10,"method":"session/new","params":{"cwd":cwd}}))
+        .await;
+    let mut socket = pending_inbox_request(&listener).await;
+    socket
+        .get_mut()
+        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 14\r\n\r\n{\"pending\":[]}")
+        .await
+        .unwrap();
+    assert_eq!(agent.response(10).await["result"]["sessionId"], session_id);
+
+    let AgentIo {
+        mut child,
+        input,
+        mut output,
+    } = agent;
+    drop(input);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(3), child.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
+    assert!(output.next_line().await.unwrap().is_none());
+    for socket in &mut sockets[1..] {
+        let mut line = String::new();
+        assert_eq!(socket.read_line(&mut line).await.unwrap(), 0);
+    }
+}
+
+#[tokio::test]
+async fn broken_stdout_abandons_an_attach_with_stdin_open() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let pointer = home.path().join("inbox.json");
+    write_pointer(
+        &pointer,
+        &InboxBinding {
+            session_id: SESSION.into(),
+            endpoint: listener.local_addr().unwrap(),
+            inbox_credential: [5; 32],
+        },
+    );
+    let mut agent = AgentIo::spawn(Some(&pointer), Some(home.path()));
+    agent
+        .send(json!({"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}))
+        .await;
+    let mut socket = pending_inbox_request(&listener).await;
+    let AgentIo {
+        mut child,
+        mut input,
+        output,
+    } = agent;
+    drop(output);
+    input
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"authenticate\"}\n")
+        .await
+        .unwrap();
+    let status = tokio::time::timeout(Duration::from_secs(3), child.wait())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(status.code(), Some(1));
+    let mut line = String::new();
+    assert_eq!(socket.read_line(&mut line).await.unwrap(), 0);
 }
 
 fn write_pointer(path: &Path, binding: &impl serde::Serialize) {
