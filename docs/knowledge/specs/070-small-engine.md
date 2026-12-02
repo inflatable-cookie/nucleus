@@ -216,11 +216,13 @@ Later decisions carry their own attribution.
     The ordinary readback after a refused merge can supply that evidence.
     Confirmed check failures return with the failing check names at that head.
     When GitHub marks checks required on the pull request, only those checks
-    gate and non-required check failures do not block merge when GitHub reports
-    the PR mergeable. When no check is marked required, every check reported on
-    the exact approved head gates the merge (ruling 69). Pending gating checks
-    wait, skipped and neutral checks pass, and a pull request with no reported
-    checks merges as before; there is no Nucleus-side checks list (ruling 53).
+    gate. If GitHub reports the pull request mergeable, complete named check
+    evidence can clear a pending aggregate when the required checks pass and
+    an optional check is pending. When no check is marked required, every check
+    reported on the exact approved head gates the merge (ruling 69). Pending
+    gating checks wait, skipped and neutral checks pass, and a pull request
+    with no reported checks merges as before; there is no Nucleus-side checks
+    list (ruling 53).
     Incomplete evidence and unrelated branch protection keep their own gates.
     Recovery retires the old merge authority and freezes the instruction in
     the retained worker's next run. It uses the same provider and model and

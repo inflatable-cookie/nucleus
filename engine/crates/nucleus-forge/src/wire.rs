@@ -97,6 +97,27 @@ struct Rollup {
     contexts: Option<CheckContexts>,
 }
 
+impl Rollup {
+    // Called after the named gating checks have been confirmed ready.
+    fn pending_is_optional(&self) -> bool {
+        let Some(contexts) = &self.contexts else {
+            return false;
+        };
+        let mut required = false;
+        let mut optional_pending = false;
+        for check in contexts.nodes.iter().flatten() {
+            let (name, result) = check.result();
+            if name.trim().is_empty() || result == CheckResult::Unknown {
+                return false;
+            }
+            let is_required = check.is_required();
+            required |= is_required;
+            optional_pending |= !is_required && result == CheckResult::Pending;
+        }
+        required && optional_pending
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CheckContexts {
@@ -381,18 +402,21 @@ impl Checks {
             return required;
         }
         let review = self.review_decision.as_deref();
-        let rollup = self
-            .status_check_rollup
-            .as_ref()
-            .map(|rollup| rollup.state.as_str());
+        let rollup = self.status_check_rollup.as_ref();
         match (
             self.mergeable.as_str(),
             self.merge_state_status.as_str(),
             review,
-            rollup,
+            rollup.map(|rollup| rollup.state.as_str()),
         ) {
             (_, _, Some("CHANGES_REQUESTED" | "REVIEW_REQUIRED"), _) => CheckState::Blocked,
             _ if required != CheckState::Ready => required,
+            (
+                "MERGEABLE",
+                "CLEAN" | "UNSTABLE",
+                None | Some("APPROVED"),
+                Some("PENDING" | "EXPECTED"),
+            ) if named && rollup.is_some_and(Rollup::pending_is_optional) => CheckState::Ready,
             (_, _, _, Some("PENDING" | "EXPECTED")) => CheckState::Pending,
             ("MERGEABLE", "CLEAN", None | Some("APPROVED"), None | Some("SUCCESS")) => {
                 CheckState::Ready
