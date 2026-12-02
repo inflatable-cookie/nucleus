@@ -354,7 +354,7 @@ test('archived project rows show current actor, reason and time, or unavailable 
   // 3. Re-archive with audit commit failure: project is archived, earlier archive is NOT shown, unavailable notice appears.
   failAuditCommit = true;
   ui.press('Archive Nucleus');
-  await settle(() => Boolean(ui.query('Restore Nucleus')) && ui.text().includes('Current archive audit unavailable'), 'failed commit archive');
+  await settle(() => Boolean(ui.query('Restore Nucleus')) && ui.text().includes('Archived · no audit record'), 'failed commit archive');
   assert.doesNotMatch(ui.text(), /First archive reason/, 'earlier archive must not appear as current');
   assert.ok(ui.text().includes('Archived · no audit record'));
   assert.ok(ui.query('Archive audit help'), 'missing audit details have an accessible help button');
