@@ -654,7 +654,7 @@ impl Service {
             let mut observation = delegation.state.command_observation(&prior);
             if let Some((proved_row, Proof::Head(merges, read))) = &proved {
                 if *proved_row != prior
-                    || delegation.state.store.merge_attempts(id)? != *merges
+                    || crate::pull_merge_attempts(&delegation.state.store, &prior.task)? != *merges
                     || observation.forge != Observed::Unknown && observation.forge != *read
                 {
                     let record = delegation.begin("merge_hold.amend", id, &change)?;
@@ -679,7 +679,7 @@ impl Service {
                 )
             {
                 let mut proof = Proof::Head(
-                    delegation.state.store.merge_attempts(id)?,
+                    crate::pull_merge_attempts(&delegation.state.store, &prior.task)?,
                     Observed::Unknown,
                 );
                 drop(delegation);

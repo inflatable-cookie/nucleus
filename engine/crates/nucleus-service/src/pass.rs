@@ -635,12 +635,21 @@ impl Service {
             && task.question().is_none()
             && let Observed::Known(Forge::Open { pr, .. }) = &observation.forge
             && task.pull_request() == Some(pr)
+            && matches!(
+                task.verdict(),
+                Some(Verdict::Reviewed { head, decision: nucleus_core::Review::Approve, .. })
+                    if *head == pr.head
+            )
         {
-            let attempts = self.state.lock().await.store.merge_attempts(&identity.id)?;
-            let receipt = attempts
-                .filter(|attempt| attempt.receipt.is_some())
+            let block = self
+                .state
+                .lock()
+                .await
+                .store
+                .merge_attempts(&identity.id, &pr.url, &pr.head)?
+                .filter(nucleus_store::MergeAttempts::needs_handoff)
                 .and_then(|attempt| attempt.block(&pr.url, &pr.head, None, self.merge_now()));
-            if let Some(block) = receipt {
+            if let Some(block) = block {
                 if block == MergeBlock::NotDue {
                     return Ok(Action::Wait(WaitReason::ForgeUnknown));
                 }
@@ -2398,7 +2407,12 @@ impl Service {
         let task = &row.task;
         let id = &task.identity().id;
         let url = &task.pull_request().ok_or(ServiceError::Input)?.url;
-        let earlier = self.state.lock().await.store.merge_attempts(id)?;
+        let earlier = self
+            .state
+            .lock()
+            .await
+            .store
+            .merge_attempts(id, url, head)?;
         if let Some(block) =
             earlier.and_then(|earlier| earlier.block(url, head, None, self.merge_now()))
         {

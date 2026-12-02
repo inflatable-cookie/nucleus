@@ -1,7 +1,10 @@
 use nucleus_core::{
     Action, Answer, Authority, Command, Forge, Observed, Question, Repair, Task, WaitReason,
 };
-use nucleus_store::{MERGE_RETRY_AUTHORIZED, TaskRow, planning::DecisionAnswer};
+use nucleus_store::{
+    MERGE_RETRY_AUTHORIZED, MergeRetryClearance, MergeRetryQuestion, TaskRow,
+    planning::DecisionAnswer,
+};
 use serde_json::json;
 
 use crate::{Preflight, Service, ServiceError, State, event, native_inbox::DECLINE};
@@ -19,14 +22,34 @@ pub(super) fn reference(row: &TaskRow) -> String {
         .collect()
 }
 
+/// Which merge-repair question the task is asking the operator, if any.
+pub(super) fn merge_retry_question(task: &Task) -> Option<MergeRetryQuestion> {
+    match task.question() {
+        Some(Question::Repair(Repair::MergeUnanswered)) => {
+            Some(MergeRetryQuestion::MergeUnanswered)
+        }
+        Some(Question::Repair(Repair::MergeReceiptContradicted)) => {
+            Some(MergeRetryQuestion::MergeReceiptContradicted)
+        }
+        _ => None,
+    }
+}
+
 /// Whether the open question asks the operator about a blocked merge.
 pub(super) fn asks_to_merge(task: &Task) -> bool {
-    matches!(
-        task.question(),
-        Some(Question::Repair(
-            Repair::MergeUnanswered | Repair::MergeReceiptContradicted
-        ))
-    )
+    merge_retry_question(task).is_some()
+}
+
+pub(super) fn merge_retry_detail(task: &Task) -> Option<serde_json::Value> {
+    let question = merge_retry_question(task)?;
+    let pr = task.pull_request()?;
+    let head = task.operator_question().unwrap_or(&pr.head).clone();
+    serde_json::to_value(MergeRetryClearance {
+        pull_url: pr.url.clone(),
+        head,
+        question,
+    })
+    .ok()
 }
 
 fn has_answer_custody(
@@ -43,17 +66,11 @@ fn has_answer_custody(
         {
             Ok(state
                 .store
-                .merge_attempts(&task.identity().id)?
-                .is_some_and(|attempt| {
-                    attempt.binding.pull_url == pr.url
-                        && attempt.binding.head == pr.head
-                        && match repair {
-                            Repair::MergeReceiptContradicted => attempt.receipt.is_some(),
-                            Repair::MergeUnanswered => {
-                                attempt.unanswered > 0 && attempt.receipt.is_none()
-                            }
-                            _ => false,
-                        }
+                .merge_attempts(&task.identity().id, &pr.url, &pr.head)?
+                .is_some_and(|attempt| match repair {
+                    Repair::MergeReceiptContradicted => attempt.receipt.is_some(),
+                    Repair::MergeUnanswered => attempt.unanswered > 0 && attempt.receipt.is_none(),
+                    _ => false,
                 }))
         }
         _ => Ok(false),
@@ -152,12 +169,22 @@ impl Service {
         } else {
             "operator_accepted"
         });
+        let mut detail = if !declined && unanswered_merge {
+            merge_retry_detail(&current.task)
+        } else {
+            None
+        };
         if let Some(actor) = instructed {
-            audit.detail = json!({
-                "actor": actor, "head": head, "optionId": answer.input.option_id,
-                "onOperatorInstruction": true,
-            })
-            .to_string();
+            let entry = detail.get_or_insert_with(|| json!({}));
+            if let Some(map) = entry.as_object_mut() {
+                map.insert("actor".into(), json!(actor));
+                map.insert("head".into(), json!(head));
+                map.insert("optionId".into(), json!(answer.input.option_id));
+                map.insert("onOperatorInstruction".into(), json!(true));
+            }
+        }
+        if let Some(detail) = detail {
+            audit.detail = detail.to_string();
         }
         self.commit(&mut state, row, &updated, &audit, None)?;
         Ok(waiting)

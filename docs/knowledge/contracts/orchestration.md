@@ -311,7 +311,10 @@ count. A rate-limit reply removes only its own attempt. A positive merge receipt
 merge PUTs for that PR and head. Nucleus commits the receipt against the exact
 claim before starting the follow-up read. A stale claim or a failed commit ends
 that pass without starting the read. Unconfirmed attempts stay unanswered,
-including after a restart ([Spec 070 ruling 77](../specs/070-small-engine.md#rulings),
+including after a restart. Nucleus recovers the effective merge record per task,
+canonical PR and exact head so later activity on another head or PR cannot hide
+an earlier receipt or attempt record
+([Spec 070 ruling 77](../specs/070-small-engine.md#rulings),
 [attempt record](../../../engine/crates/nucleus-store/src/merge_attempt.rs)).
 
 Each later pass reads the PR first, and a confirmed merge completes the task.
@@ -324,8 +327,9 @@ The operator gets an Inbox question after three unanswered attempts, when the
 base tip has moved since an unanswered one and nothing else sends the task back
 to work, or when readback keeps showing the PR open at the same head past the
 60-second verification window after a positive merge receipt (with both the
-receipt commit and the open readback). Pending checks do not delay that
-receipt handoff. **Send merge again** allows a new round.
+receipt commit and the open readback). Pending checks do not delay either the
+receipt handoff or the exhausted-attempts handoff. **Send merge again** clears
+only its bound PR, head and question to allow a new round.
 **Leave unmerged** parks the task and tells its planner once. A merge made on
 GitHub closes the question.
 

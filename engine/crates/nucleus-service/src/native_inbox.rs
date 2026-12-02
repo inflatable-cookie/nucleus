@@ -342,9 +342,16 @@ impl Service {
         let target = task_target(row, DecisionKind::Question);
         let decision = {
             let mut state = self.state.lock().await;
-            let receipt = state
-                .store
-                .merge_attempts(&row.task.identity().id)?
+            let receipt = row
+                .task
+                .pull_request()
+                .map(|pr| {
+                    state
+                        .store
+                        .merge_attempts(&row.task.identity().id, &pr.url, head)
+                })
+                .transpose()?
+                .flatten()
                 .and_then(|attempts| attempts.receipt);
             self.ensure_task_decision(&mut state, row, target, || {
                 let reference = super::inbox::reference(row);

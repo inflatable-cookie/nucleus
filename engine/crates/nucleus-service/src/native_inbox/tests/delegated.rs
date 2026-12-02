@@ -477,7 +477,7 @@ async fn instructed_retry_and_decline_keep_unresolved_merge_custody() {
             .lock()
             .await
             .store
-            .merge_attempts("merging-task")
+            .merge_attempts("merging-task", &binding.pull_url, &binding.head)
             .unwrap();
         if option == ACCEPT {
             assert!(resolved.task.question().is_none());
