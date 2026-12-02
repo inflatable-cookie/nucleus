@@ -33,11 +33,6 @@ const DEFAULTS = {
   scratchRoot: `${ROOT}/scratch/nucleus`,
   custodianRoot: `${ROOT}/scratch/nucleus/barge-custodians`,
 };
-const RETIRED = {
-  worktreesRoot: `${ROOT}/queue/workspaces`,
-  backupRoot: `${ROOT}/queue/backups`,
-  projectQaRoot: `${ROOT}/queue/project-qa`,
-};
 const state = (
   overrides: Partial<WorkStorageState["overrides"]> = {},
 ): WorkStorageState => ({
@@ -53,8 +48,8 @@ const state = (
     custodianRoot: null,
     ...overrides,
   },
-  retired: RETIRED,
-  retainedRoots: [RETIRED.worktreesRoot],
+  retired: null,
+  retainedRoots: [],
   appliesOnRestart: true,
 });
 
@@ -107,8 +102,7 @@ test("Storage is its own page with one noun per path, its portable default, and 
       new RegExp(`Default: ${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
     );
   }
-  // The retired locations the service still reads are named on the page.
-  assert.match(textOf(ui.get("Retired locations")), /queue\/backups/);
+  assert.equal(ui.query("Retired locations"), undefined);
   ui.update(h("View"));
 });
 

@@ -26,7 +26,6 @@ import {
   profileCapabilityLevels,
   type PoolEntry,
   type Profile,
-  type Project,
   type RepositorySettings,
   type UiQueueState,
 } from "../shared/contracts";
@@ -43,7 +42,6 @@ import {
   modelWords,
   profileRowStatus,
   usageWindow,
-  type CatalogRead,
   type UsageRole,
 } from "./settings-profile-helpers";
 
@@ -82,7 +80,6 @@ export function ProfilesPanel({
   stateError,
   usageReady = true,
   usageError,
-  repositories,
   busy,
   savePool,
   savePoolList,
@@ -114,9 +111,6 @@ export function ProfilesPanel({
     fetchCatalog = useRpc(api.readProfileVocabulary);
   const createProfile = useRpc(api.createNucleusProfile),
     removeProfile = useRpc(api.removeNucleusProfile);
-  // The catalogue is host-wide on the Rust engine, so no per-repository directories.
-  const directories: string[] = [];
-  const [lastUsed, setLastUsed] = useState<Record<string, string>>({});
   const [editor, setEditor] = useState<string | "new" | null>(null);
   // nucleus#1502: which recent-assignment view the usage strips show.
   const [usageRole, setUsageRole] = useState<UsageRole>("all");
@@ -126,11 +120,6 @@ export function ProfilesPanel({
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState("");
   const [refreshStatus, setRefreshStatus] = useState("");
-  const editorKey = editor === "new" ? "new" : (editor ?? "");
-  const directory =
-    lastUsed[editorKey] && directories.includes(lastUsed[editorKey]!)
-      ? lastUsed[editorKey]!
-      : (directories[0] ?? null);
   const profilesQuery = useQuery({
     queryKey: ["nucleus", "profiles"],
     queryFn: () => fetchProfiles({}),
@@ -143,26 +132,11 @@ export function ProfilesPanel({
   });
   const compatibility = compatibilityQuery.data;
   const catalogQuery = useQuery({
-    queryKey: ["nucleus", "profile-vocabulary", directory ?? ""],
-    queryFn: () => fetchCatalog(directory ? { cwd: directory } : {}),
-    staleTime: 30_000,
-  });
-  const catalogsQuery = useQuery({
-    queryKey: ["nucleus", "profile-vocabularies", directories.join("|")],
-    queryFn: () =>
-      Promise.all(
-        directories.map(async (cwd) => ({
-          cwd,
-          catalog: await fetchCatalog({ cwd }),
-        })),
-      ),
-    enabled: editor !== null && directories.length > 1,
+    queryKey: ["nucleus", "profile-vocabulary", ""],
+    queryFn: () => fetchCatalog({}),
     staleTime: 30_000,
   });
   const catalog = catalogQuery.data;
-  const catalogs =
-    catalogsQuery.data ??
-    (directory && catalog ? [{ cwd: directory, catalog }] : []);
   const stored = profilesQuery.data?.profiles ?? [];
   const boardProfiles = state?.profiles ?? [];
   const live: {
@@ -223,27 +197,14 @@ export function ProfilesPanel({
     setRefreshError("");
     setRefreshStatus("");
     try {
-      const cwds: (string | null)[] = directories.length ? directories : [null];
-      const reads = await Promise.allSettled(
-        cwds.map(async (cwd) => ({
-          cwd,
-          catalog: await fetchCatalog(
-            cwd ? { cwd, refresh: true } : { refresh: true },
-          ),
-        })),
-      );
-      for (const read of reads)
-        if (read.status === "fulfilled")
-          queryClient.setQueryData(
-            ["nucleus", "profile-vocabulary", read.value.cwd ?? ""],
-            read.value.catalog,
-          );
-      const failed = reads.find((read) => read.status === "rejected");
-      if (failed) setRefreshError(failureText(failed.reason));
-      else setRefreshStatus("Providers and models refreshed.");
+      const catalog = await fetchCatalog({ refresh: true });
+      queryClient.setQueryData(["nucleus", "profile-vocabulary", ""], catalog);
+      setRefreshStatus("Providers and models refreshed.");
       await queryClient.invalidateQueries({
         queryKey: ["nucleus", "profiles", "compatibility"],
       });
+    } catch (error) {
+      setRefreshError(failureText(error));
     } finally {
       setRefreshing(false);
     }
@@ -268,8 +229,6 @@ export function ProfilesPanel({
       : "Refresh providers and models";
   const refreshProfiles = () =>
     queryClient.invalidateQueries({ queryKey: ["nucleus", "profiles"] });
-  const chooseDirectory = (cwd: string) =>
-    setLastUsed((current) => ({ ...current, [editorKey]: cwd }));
   async function duplicate(profile: NucleusProfile | Profile) {
     setActionStatus("");
     try {
@@ -428,10 +387,6 @@ export function ProfilesPanel({
             key="new"
             c={c}
             catalog={catalog}
-            catalogs={catalogs}
-            directory={directory}
-            projects={state?.projects ?? []}
-            repositories={repositories}
             initial={null}
             entry={null}
             state={state}
@@ -441,7 +396,6 @@ export function ProfilesPanel({
               setCreated(profile);
               setEditor(profile.id);
             }}
-            onChooseDirectory={chooseDirectory}
             onClose={() => setEditor(null)}
           />
         )}
@@ -457,10 +411,6 @@ export function ProfilesPanel({
             stored={item.stored}
             compatibility={compatibility}
             catalog={catalog}
-            catalogs={catalogs}
-            directory={directory}
-            projects={state?.projects ?? []}
-            repositories={repositories}
             state={state}
             busy={panelBusy}
             canEdit={canEdit}
@@ -473,7 +423,6 @@ export function ProfilesPanel({
             }}
             onDuplicate={() => void duplicate(item.stored ?? item.board!)}
             onRemove={() => remove(item.id)}
-            onChooseDirectory={chooseDirectory}
             actionStatus={actionStatus}
           />
         ))}

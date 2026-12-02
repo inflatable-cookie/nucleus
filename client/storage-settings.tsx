@@ -344,25 +344,6 @@ export function StoragePanel({
               ].filter(Boolean).join(" · ")}
             </Text>
           ))}
-          {state.retired && <View style={{ marginTop: space.sm, gap: space.xxs }}>
-            <Text style={muted(c)}>Retired locations still read</Text>
-            <Text
-              selectable
-              accessibilityLabel="Retired locations"
-              style={{
-                color: c.foreground,
-                fontSize: type.metadata.fontSize,
-                lineHeight: type.metadata.lineHeight,
-              }}
-            >
-              {[
-                state.retired.worktreesRoot,
-                state.retired.backupRoot,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </Text>
-          </View>}
         </>
       )}
     </ScrollView>
