@@ -16,6 +16,8 @@ export function readLiveFrames(pending: string): {
   while ((end = rest.indexOf("\n\n")) >= 0) {
     const frame = rest.slice(0, end);
     rest = rest.slice(end + 2);
+    // Unknown fields are ignored by SSE and do not prove the stream is healthy.
+    if (!/^(?::|(?:event|data|id|retry)(?::|$))/m.test(frame)) continue;
     frames.push({
       event: /^event: (.+)$/m.exec(frame)?.[1] ?? null,
       data: /^data: (.+)$/m.exec(frame)?.[1] ?? null,

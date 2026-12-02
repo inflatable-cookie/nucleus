@@ -686,10 +686,24 @@ export async function listenForRustChanges(
     catalogChanged?: () => void;
     connection: (state: "live" | "retrying" | "expired") => void;
   },
+  boardTransport: RustBoardTransport = transport,
 ) {
   while (!signal.aborted) {
+    const attempt = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stopped = new Promise<never>((_, reject) => {
+      attempt.signal.addEventListener("abort", () => reject(new Error("Stream stopped")), { once: true });
+    });
+    const stop = () => attempt.abort();
+    const resetDeadline = () => {
+      clearTimeout(timer);
+      // Axum sends a keepalive every 15 seconds; allow two missed heartbeats.
+      timer = setTimeout(stop, 45_000);
+    };
+    signal.addEventListener("abort", stop, { once: true });
+    resetDeadline();
     try {
-      const response = await transport.events(signal);
+      const response = await Promise.race([boardTransport.events(attempt.signal), stopped]);
       if (response.status === 401) {
         board?.connection("expired");
         return;
@@ -702,12 +716,13 @@ export async function listenForRustChanges(
       let pending = "";
       try {
         while (!signal.aborted) {
-          const { value, done } = await reader.read();
+          const { value, done } = await Promise.race([reader.read(), stopped]);
           if (done) break;
           const read = readLiveFrames(
             pending + decoder.decode(value, { stream: true }),
           );
           pending = read.rest;
+          if (read.frames.length) resetDeadline();
           for (const frame of read.frames) {
             if (frame.event === "refresh" && board) board.resync();
             else rustInvalidationFromFrame(frame, invalidate);
@@ -722,10 +737,15 @@ export async function listenForRustChanges(
           }
         }
       } finally {
+        if (attempt.signal.aborted) void reader.cancel().catch(() => {});
         reader.releaseLock();
       }
     } catch {
       // The engine emits refresh on every reconnect, including after a restart.
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", stop);
+      attempt.abort();
     }
     if (signal.aborted) return;
     board?.connection("retrying");
