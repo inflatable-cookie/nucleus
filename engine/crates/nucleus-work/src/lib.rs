@@ -634,12 +634,8 @@ impl Checkout<'_> {
         }
     }
 
-    /// Fetch `origin`'s base into the registered object store and read its tip.
-    /// Only the remote-tracking ref moves.
-    ///
-    /// # Errors
-    /// Returns an error if the fetch fails or the tip cannot be read.
-    pub fn fetch_base(&self, base: &str) -> Result<Head, WorkError> {
+    // Fetch only the configured base into its remote-tracking ref.
+    fn fetch_base(&self, base: &str) -> Result<Head, WorkError> {
         let tracking = format!("refs/remotes/origin/{base}");
         {
             let _step = self.admit()?;
@@ -648,6 +644,9 @@ impl Checkout<'_> {
                 &[
                     "fetch",
                     "--no-tags",
+                    "--no-prune",
+                    "--no-prune-tags",
+                    "--refmap=",
                     "--no-write-fetch-head",
                     "--no-recurse-submodules",
                     "origin",
@@ -658,87 +657,25 @@ impl Checkout<'_> {
         self.commit_at(&tracking)
     }
 
-    /// Move the registered checkout's local base forward to a merged commit
-    /// which the published base holds. A checked-out base takes a fast-forward
-    /// merge, and otherwise only its ref moves. Git refuses to overwrite local
-    /// files or to move a branch another worktree holds.
+    /// Fetch the published base and check whether the local base already
+    /// contains the landing. Git cannot couple a local ref and worktree update
+    /// with branch switching, so local advancement is left to the operator.
     ///
     /// # Errors
-    /// Returns why the local base was left where it was.
-    pub fn fast_forward(
-        &self,
-        base: &str,
-        published: &Head,
-        merged: &Head,
-    ) -> Result<(), WorkError> {
-        if !self.contains(merged, published)? {
+    /// Returns why the local base still needs attention, or why the fetch or
+    /// history check could not complete.
+    pub fn check_landing(&self, base: &str, merged: &Head) -> Result<(), WorkError> {
+        let published = self.fetch_base(base)?;
+        if !self.contains(merged, &published)? {
             return Err(WorkError::NotUpdated(
                 "the published base does not contain the merged commit",
             ));
         }
-        let branch = format!("refs/heads/{base}");
-        let local = self.commit_at(&branch)?;
-        if self.contains(merged, &local)? {
-            return Ok(());
-        }
-        let admin = self.git(&self.repository, &["rev-parse", "--absolute-git-dir"])?;
-        let admin = Path::new(admin.trim_end_matches('\n'));
-        for (state, reason) in [
-            ("MERGE_HEAD", "the registered checkout is in a merge"),
-            ("rebase-merge", "the registered checkout is in a rebase"),
-            ("rebase-apply", "the registered checkout is in a rebase"),
-        ] {
-            if !missing(&admin.join(state))? {
-                return Err(WorkError::NotUpdated(reason));
-            }
-        }
-        let current = self.git(
-            &self.repository,
-            &["rev-parse", "--symbolic-full-name", "HEAD"],
-        )?;
-        let current = current.trim_end();
-        if current == "HEAD" {
+        let local = self.commit_at(&format!("refs/heads/{base}"))?;
+        if !self.contains(merged, &local)? {
             return Err(WorkError::NotUpdated(
-                "the registered checkout has a detached HEAD",
+                "local advancement is deferred to avoid racing a branch switch. Update the registered checkout's base manually.",
             ));
-        }
-        if !self.contains(&local, merged)? {
-            return Err(WorkError::NotUpdated(
-                "the local base has diverged from the merged commit",
-            ));
-        }
-        let _step = self.admit()?;
-        if current == branch {
-            // Configuration must not turn this into a stash or a squash, and an
-            // ignored file is a local file too.
-            self.git(
-                &self.repository,
-                &[
-                    "merge",
-                    "--ff-only",
-                    "--no-autostash",
-                    "--no-overwrite-ignore",
-                    "--no-squash",
-                    "--no-stat",
-                    "--quiet",
-                    merged.as_str(),
-                ],
-            )?;
-        } else {
-            // Without `--no-prune`, a configured prune deletes the destination.
-            self.git(
-                &self.repository,
-                &[
-                    "fetch",
-                    "--quiet",
-                    "--no-tags",
-                    "--no-prune",
-                    "--no-write-fetch-head",
-                    "--no-recurse-submodules",
-                    ".",
-                    &format!("{merged}:{branch}"),
-                ],
-            )?;
         }
         Ok(())
     }
@@ -1807,8 +1744,6 @@ impl Checkout<'_> {
         let (operation, timeout) = match args {
             ["fetch", ..] => (GitOperation::Fetch, GIT_TIMEOUT),
             ["worktree", "add", ..] => (GitOperation::Add, WORKTREE_TIMEOUT),
-            // Killing a merge midway would leave the working tree half moved.
-            ["merge", ..] => (GitOperation::Other, WORKTREE_TIMEOUT),
             ["--no-optional-locks", "status", ..]
             | [
                 "--git-dir",
