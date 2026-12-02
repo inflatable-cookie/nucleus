@@ -1502,13 +1502,12 @@ impl ReportTurn {
 }
 
 async fn setup_240_byte_report_turn(fixture: &ReportFixture, project_240: &str) -> ReportTurn {
-    let snapshot = fixture
-        .service
+    let service = &fixture.service;
+    let snapshot = service
         .settings
         .read::<nucleus_store::Projects>()
         .expect("read projects");
-    let (saved, _) = fixture
-        .service
+    let (saved, _) = service
         .settings
         .edit(
             &snapshot.revision,
@@ -1519,7 +1518,7 @@ async fn setup_240_byte_report_turn(fixture: &ReportFixture, project_240: &str) 
             },
         )
         .expect("register 240-byte project");
-    fixture.service.state.lock().await.settings.projects = Some(saved.value);
+    service.state.lock().await.settings.projects = Some(saved.value);
 
     for key in ["qa", "notes"] {
         let path = format!("/v1/planning-current/lanes/{key}?project={project_240}");
@@ -1543,7 +1542,7 @@ async fn setup_240_byte_report_turn(fixture: &ReportFixture, project_240: &str) 
     .await;
     assert_eq!(admitted.status(), StatusCode::CREATED);
 
-    let row = fixture.service.task(TASK).await.unwrap();
+    let row = service.task(TASK).await.unwrap();
     assert_eq!(row.task.report_task().unwrap().project, project_240);
     let instance = row.task.next_launch_instance().unwrap();
     let prompt = crate::prompt::Prompt {
@@ -1597,8 +1596,7 @@ async fn setup_240_byte_report_turn(fixture: &ReportFixture, project_240: &str) 
         .unwrap();
     let instance = task.run().unwrap().launch().instance.clone();
     task.record_send(&instance, 2).unwrap();
-    fixture
-        .service
+    service
         .save(&row, task, &event("fixture_run"))
         .await
         .unwrap();

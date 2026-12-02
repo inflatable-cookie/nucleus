@@ -384,14 +384,25 @@ async fn no_other_readback_of_a_lost_merge_sends_it_again() {
 
 #[tokio::test]
 async fn a_change_seen_at_the_final_read_sends_and_records_nothing() {
-    for case in ["base", "head", "branch", "stop"] {
-        let (remote, _home, service, server) = approved(&[]).await;
+    for case in ["base", "base_after_lost_write", "head", "branch", "stop"] {
+        let earlier = case == "base_after_lost_write";
+        let replies = if earlier {
+            &[MergeReply::Lost][..]
+        } else {
+            &[]
+        };
+        let (remote, _home, service, server) = approved(replies).await;
+        if earlier {
+            assert_eq!(advance(&service).await.unwrap(), WAITING);
+            at(&service, 60_000);
+        }
+        let stored = recorded(&service).await;
         // The pass observation and the preflight read the PR before this one.
         remote.hold_nth("pull", 3);
         let change = async {
             remote.held.notified().await;
             let change = match case {
-                "base" => ("/base/sha", json!("e".repeat(40))),
+                "base" | "base_after_lost_write" => ("/base/sha", json!("e".repeat(40))),
                 "head" => ("/head/sha", json!("e".repeat(40))),
                 "branch" => ("/base/ref", json!("release")),
                 _ => {
@@ -414,6 +425,10 @@ async fn a_change_seen_at_the_final_read_sends_and_records_nothing() {
                 result.unwrap(),
                 Action::Ask(Question::Repair(Repair::MergeBlocked))
             ),
+            "base_after_lost_write" => {
+                assert_eq!(result.unwrap(), HANDED_OVER);
+                assert!(journal_detail(&service, "question_asked").contains("The base moved"));
+            }
             "head" => assert_eq!(result.unwrap(), Action::Advance(Phase::Reviewing)),
             "branch" => assert!(matches!(
                 result,
@@ -421,8 +436,8 @@ async fn a_change_seen_at_the_final_read_sends_and_records_nothing() {
             )),
             _ => assert_eq!(result.unwrap(), Action::Wait(WaitReason::DispatchPaused)),
         }
-        assert_eq!(sent(&remote), 0, "{case}");
-        assert_eq!(recorded(&service).await, None, "{case}");
+        assert_eq!(sent(&remote), usize::from(earlier), "{case}");
+        assert_eq!(recorded(&service).await, stored, "{case}");
         server.abort();
     }
 }
@@ -1024,6 +1039,12 @@ fn unreadable_graphql_reply(label: &str, head: &Head) -> (StatusCode, Value) {
             checks["errors"] = json!([{"type": "INTERNAL", "message": "check field unavailable"}]);
             (StatusCode::OK, checks)
         }
+        "errors_null" => {
+            let mut checks = forge_checks(head);
+            checks["errors"] = Value::Null;
+            (StatusCode::OK, checks)
+        }
+        "envelope_array" => (StatusCode::OK, json!([])),
         other => panic!("unexpected fixture label {other}"),
     }
 }
@@ -1035,6 +1056,8 @@ async fn unreadable_graphql_checks_hand_off_contradicted_receipt_and_exhausted_a
         "graphql_errors",
         "missing_rollup",
         "partial_error_matching",
+        "errors_null",
+        "envelope_array",
     ] {
         // Contradicted receipt: respects 60s deadline, then hands off without another write,
         // and later closes cleanly on a confirmed merge.
@@ -1079,7 +1102,12 @@ async fn unreadable_graphql_checks_hand_off_contradicted_receipt_and_exhausted_a
 
 #[tokio::test]
 async fn unreadable_graphql_checks_hand_off_three_unanswered_attempts_without_fourth_write() {
-    for label in ["http_502", "graphql_errors", "missing_rollup"] {
+    for label in [
+        "http_502",
+        "graphql_errors",
+        "missing_rollup",
+        "errors_null",
+    ] {
         let (remote, _home, mut service, server) = approved(&[MergeReply::Lost; 4]).await;
         let head = service.fixture().start.clone();
         for attempt in 1..=3 {
@@ -1124,21 +1152,83 @@ async fn unreadable_graphql_checks_hand_off_three_unanswered_attempts_without_fo
 }
 
 #[tokio::test]
-async fn unknown_checks_after_one_unanswered_attempt_block_new_writes() {
-    for label in ["graphql_errors", "missing_rollup", "partial_error_matching"] {
-        let (remote, _home, service, server) = approved(&[MergeReply::Lost; 2]).await;
+async fn a_moved_rest_base_hands_off_one_or_two_unanswered_attempts_even_without_ready_checks() {
+    for (attempts, label, moved) in [
+        (1, "pending", true),
+        (2, "pending", true),
+        (1, "errors_null", true),
+        (2, "errors_null", true),
+        (1, "envelope_array", true),
+        (2, "missing_rollup", true),
+        (1, "pending", false),
+        (2, "errors_null", false),
+        (1, "graphql_errors", false),
+        (1, "missing_rollup", false),
+        (1, "partial_error_matching", false),
+    ] {
+        let (remote, _home, service, server) = approved(&[MergeReply::Lost; 3]).await;
         let head = service.fixture().start.clone();
-        assert_eq!(advance(&service).await.unwrap(), WAITING, "{label}");
-        assert_eq!(sent(&remote), 1, "{label}");
-        *remote.graphql_reply.lock().unwrap() = Some(unreadable_graphql_reply(label, &head));
-        let service = restarted(service, &remote, 60_000);
-        assert_eq!(advance(&service).await.unwrap(), WAITING, "{label}");
+        let base = "e".repeat(40);
+        for attempt in 0..attempts {
+            at(&service, u64::from(attempt) * 60_000);
+            assert_eq!(scheduled(&service).await, WAITING, "{label}");
+        }
+        let stored = recorded(&service).await.unwrap();
+        assert_eq!(stored.binding.base, head, "{label}");
+        assert_eq!(stored.unanswered, attempts, "{label}");
+        if moved {
+            remote
+                .pull_changes
+                .lock()
+                .unwrap()
+                .push(("/base/sha", json!(base)));
+        }
+        if label == "pending" {
+            remote.checks_pending.store(true, Ordering::Relaxed);
+        } else {
+            let (status, mut body) = unreadable_graphql_reply(label, &head);
+            if moved && let Some(oid) = body.pointer_mut("/data/repository/pullRequest/baseRefOid")
+            {
+                *oid = json!(base);
+            }
+            *remote.graphql_reply.lock().unwrap() = Some((status, body));
+        }
+
+        let due = u64::from(attempts) * 60_000;
+        let service = restarted(service, &remote, due - 1);
+        let wait = if !moved && label == "pending" {
+            Action::Wait(WaitReason::ChecksPending)
+        } else {
+            WAITING
+        };
+        assert_eq!(scheduled(&service).await, wait, "{label}, moved={moved}");
         assert!(
             service.task(TASK).await.unwrap().task.question().is_none(),
             "{label}"
         );
-        assert_eq!(sent(&remote), 1, "{label}");
+        at(&service, due);
+        let expected = if moved { HANDED_OVER } else { wait };
+        assert_eq!(
+            scheduled(&service).await,
+            expected,
+            "{label}, moved={moved}"
+        );
+        assert_eq!(sent(&remote), usize::from(attempts), "{label}");
+        assert_eq!(recorded(&service).await, Some(stored), "{label}");
+        if moved {
+            assert_eq!(
+                service.task(TASK).await.unwrap().task.operator_question(),
+                Some(&head)
+            );
+            assert!(journal_detail(&service, "question_asked").contains("The base moved"));
+            assert_eq!(
+                scheduled(&service).await,
+                Action::Wait(WaitReason::Question)
+            );
+            assert_eq!(sent(&remote), usize::from(attempts));
+        }
         server.abort();
+        assert!(server.await.unwrap_err().is_cancelled());
     }
 }
 
@@ -1243,5 +1333,46 @@ async fn unknown_checks_read_failure_and_target_mismatch_block_writes_and_handof
         );
         assert_eq!(sent(&remote), 3, "{case}");
         server.abort();
+    }
+}
+
+#[tokio::test]
+async fn a_malformed_envelope_cannot_hide_disagreement_or_rate_limits_at_a_moved_base() {
+    for limited in [false, true] {
+        let (remote, _home, service, server) = approved(&[MergeReply::Lost; 2]).await;
+        assert_eq!(advance(&service).await.unwrap(), WAITING);
+        let stored = recorded(&service).await.unwrap();
+        let base = "e".repeat(40);
+        remote
+            .pull_changes
+            .lock()
+            .unwrap()
+            .push(("/base/sha", json!(base)));
+        let (status, mut body) = unreadable_graphql_reply("errors_null", &stored.binding.head);
+        let pr = &mut body["data"]["repository"]["pullRequest"];
+        pr["baseRefOid"] = json!(base);
+        pr["baseRefName"] = json!("release");
+        if limited {
+            body["errors"] = json!([null, {"type": "RATE_LIMITED"}]);
+        }
+        *remote.graphql_reply.lock().unwrap() = Some((status, body));
+        at(&service, 60_000);
+        let result = advance(&service).await;
+        if limited {
+            assert!(matches!(
+                result,
+                Err(ServiceError::Forge(ForgeError::Deferred { .. }))
+            ));
+        } else {
+            assert!(matches!(
+                result,
+                Err(ServiceError::Forge(ForgeError::BaseChanged))
+            ));
+        }
+        assert!(service.task(TASK).await.unwrap().task.question().is_none());
+        assert_eq!(recorded(&service).await, Some(stored));
+        assert_eq!(sent(&remote), 1);
+        server.abort();
+        assert!(server.await.unwrap_err().is_cancelled());
     }
 }

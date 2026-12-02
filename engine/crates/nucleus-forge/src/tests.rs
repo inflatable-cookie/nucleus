@@ -665,7 +665,10 @@ async fn a_graphql_rate_error_uses_the_reset_before_interpreting_partial_data() 
             Some(FixtureReply {
                 status: 200,
                 headers,
-                body: json!({"data": {"repository": false}, "errors": [{"type": "RATE_LIMITED"}]}),
+                body: json!({
+                    "data": {"repository": false},
+                    "errors": [null, {"type": "RATE_LIMITED"}]
+                }),
             }),
         ]);
         assert!(
@@ -674,6 +677,21 @@ async fn a_graphql_rate_error_uses_the_reset_before_interpreting_partial_data() 
         );
         assert_eq!(calls.join().expect("no further calls").len(), 2);
     }
+}
+
+#[tokio::test]
+async fn a_graphql_secondary_limit_defers_even_with_a_malformed_errors_field() {
+    let target = branches().target(PR_URL).expect("target");
+    let before = SystemTime::now();
+    let (forge, calls) = server(vec![
+        Some(pull('a', false)),
+        Some(json!({"message": "You have exceeded a secondary rate limit.", "errors": null})),
+    ]);
+    assert!(matches!(
+        forge.observe_for_merge(&target).await,
+        Err(ForgeError::Deferred { until }) if until >= before + Duration::from_mins(1)
+    ));
+    assert_eq!(calls.join().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -2214,16 +2232,21 @@ async fn partial_graphql_data_with_errors_still_rejects_identity_disagreements()
         ("state", json!("CLOSED"), false),
         ("baseRefOid", json!(sha('d')), false),
     ] {
-        let mut partial = checks('a', "SUCCESS");
-        partial["data"]["repository"]["pullRequest"][field] = value;
-        partial["errors"] = json!([{"type": "INTERNAL", "message": "check field failed"}]);
-        let (forge, calls) = server(vec![Some(pull('a', false)), Some(partial)]);
-        let result = forge.observe_for_merge(&target).await;
-        if base_changed {
-            assert!(matches!(result, Err(ForgeError::BaseChanged)), "{field}");
-        } else {
-            assert!(matches!(result, Err(ForgeError::Incomplete)), "{field}");
+        for errors in [
+            json!([{"type": "INTERNAL", "message": "check field failed"}]),
+            Value::Null,
+        ] {
+            let mut partial = checks('a', "SUCCESS");
+            partial["data"]["repository"]["pullRequest"][field] = value.clone();
+            partial["errors"] = errors;
+            let (forge, calls) = server(vec![Some(pull('a', false)), Some(partial)]);
+            let result = forge.observe_for_merge(&target).await;
+            if base_changed {
+                assert!(matches!(result, Err(ForgeError::BaseChanged)), "{field}");
+            } else {
+                assert!(matches!(result, Err(ForgeError::Incomplete)), "{field}");
+            }
+            assert_eq!(calls.join().unwrap().len(), 2, "{field}");
         }
-        assert_eq!(calls.join().unwrap().len(), 2, "{field}");
     }
 }

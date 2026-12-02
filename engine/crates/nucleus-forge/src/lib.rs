@@ -121,6 +121,8 @@ pub enum MergeWrite {
 #[derive(Debug)]
 pub struct MergeAttempt {
     pub write: MergeWrite,
+    /// Verified REST base tip when preflight skipped the write.
+    pub skipped_base: Option<Head>,
     readback: MergeReadback,
 }
 
@@ -131,6 +133,14 @@ enum MergeReadback {
 }
 
 impl MergeAttempt {
+    fn skipped(base: Head, observed: Result<Forge, ForgeError>) -> Self {
+        Self {
+            write: MergeWrite::Skipped,
+            skipped_base: Some(base),
+            readback: MergeReadback::Ready(observed),
+        }
+    }
+
     /// Read the outcome independently of the write reply. Commit a positive
     /// receipt to the task's journal before calling this method.
     pub async fn readback(self, forge: &GitHub) -> (MergeWrite, Result<Forge, ForgeError>) {
@@ -588,7 +598,8 @@ impl GitHub {
     /// Returns an error when evidence is unreadable, incomplete, or bound to
     /// another branch, repository or head. The engine treats errors as unknown.
     pub async fn observe(&self, target: &PullTarget) -> Result<Forge, ForgeError> {
-        self.observe_with_checks(target, false).await
+        self.observe_pull(target, self.pull(target).await?, false)
+            .await
     }
 
     /// Read the check rollup for a task due to merge (required checks, or all
@@ -597,16 +608,21 @@ impl GitHub {
     /// # Errors
     /// Returns the same evidence and transport errors as [`Self::observe`].
     pub async fn observe_for_merge(&self, target: &PullTarget) -> Result<Forge, ForgeError> {
-        self.observe_with_checks(target, true).await
+        self.observe_merge_with_base(target)
+            .await
+            .map(|(forge, _)| forge)
     }
 
-    async fn observe_with_checks(
+    /// Read the merge observation paired with its verified REST base tip.
+    /// # Errors
+    /// Returns the same evidence and transport errors as [`Self::observe`].
+    pub async fn observe_merge_with_base(
         &self,
         target: &PullTarget,
-        merge: bool,
-    ) -> Result<Forge, ForgeError> {
-        self.observe_pull(target, self.pull(target).await?, merge)
-            .await
+    ) -> Result<(Forge, Head), ForgeError> {
+        let pull = self.pull(target).await?;
+        let base = pull.base.sha.clone();
+        Ok((self.observe_pull(target, pull, true).await?, base))
     }
 
     async fn observe_pull(
@@ -620,8 +636,7 @@ impl GitHub {
             match self.observe_checks(target, &pull, merge).await {
                 Ok(checks) => checks,
                 Err(
-                    ForgeError::GraphQlRejected
-                    | ForgeError::Http(_)
+                    ForgeError::Http(_)
                     | ForgeError::Status(_)
                     | ForgeError::Decode { .. }
                     | ForgeError::Oversize,
@@ -712,7 +727,7 @@ impl GitHub {
         self.request(request, NOT_A_WRITE, |status, bytes, deadline| {
             require_success(status)?;
             let graph: GraphReply = decode_json(bytes)?;
-            if secondary_limit(bytes) {
+            if graph.secondary_limited() {
                 return Err(ForgeError::Deferred {
                     until: deadline.max(SystemTime::now() + Duration::from_mins(1)),
                 });
@@ -891,10 +906,7 @@ impl GitHub {
             let Observed::Known(forge) = observation.forge else {
                 return Err(ForgeError::Incomplete);
             };
-            return Ok(MergeAttempt {
-                write: MergeWrite::Skipped,
-                readback: MergeReadback::Ready(Ok(forge)),
-            });
+            return Ok(MergeAttempt::skipped(base, Ok(forge)));
         };
         // GitHub's PUT compares the supplied head SHA only. Read the target and
         // base once the account wait and write pacing are over, and keep that
@@ -907,19 +919,17 @@ impl GitHub {
         };
         let mut account = self.turn(true).await?;
         let latest = self.pull_in(&mut account, target).await?;
+        let latest_base = latest.base.sha.clone();
         if latest.head.sha != head || latest.merged || latest.state != PullState::Open {
             // The merge commit lookup takes its own turn.
             drop((account, ancestors));
-            return Ok(MergeAttempt {
-                write: MergeWrite::Skipped,
-                readback: MergeReadback::Ready(
-                    self.confirm_merge_commit(target, latest)
-                        .await
-                        .and_then(|pull| pull.forge(CheckState::Unknown)),
-                ),
-            });
+            let observed = self
+                .confirm_merge_commit(target, latest)
+                .await
+                .and_then(|pull| pull.forge(CheckState::Unknown));
+            return Ok(MergeAttempt::skipped(latest_base, observed));
         }
-        let mut current = latest.base.sha == base;
+        let mut current = latest_base == base;
         if current && let Some(facts) = &mut ancestors {
             current = self
                 .compare(facts, Some(&mut account), &target.branches, &base, &head)
@@ -928,10 +938,10 @@ impl GitHub {
         // The cache is not held across admission or the PUT.
         drop(ancestors);
         if !current {
-            return Ok(MergeAttempt {
-                write: MergeWrite::Skipped,
-                readback: MergeReadback::Ready(latest.forge(CheckState::BaseMoved)),
-            });
+            return Ok(MergeAttempt::skipped(
+                latest_base,
+                latest.forge(CheckState::BaseMoved),
+            ));
         }
         let url = format!("{}/{}/merge", self.origin, target.path());
         let request = self
@@ -952,7 +962,11 @@ impl GitHub {
             MergeWrite::Merged { .. } => MergeReadback::Pending(target.clone()),
             _ => MergeReadback::Ready(self.merge_readback(target, &head, &base, &write).await),
         };
-        Ok(MergeAttempt { write, readback })
+        Ok(MergeAttempt {
+            write,
+            skipped_base: None,
+            readback,
+        })
     }
 
     async fn merge_readback(
@@ -1247,27 +1261,7 @@ fn raw_success(
 }
 
 fn secondary_limit(bytes: &[u8]) -> bool {
-    #[derive(Default, Deserialize)]
-    #[serde(default)]
-    struct Message {
-        message: String,
-    }
-    #[derive(Deserialize)]
-    struct Errors {
-        #[serde(default)]
-        message: String,
-        #[serde(default)]
-        errors: Vec<Message>,
-    }
-    serde_json::from_slice::<Errors>(bytes).is_ok_and(|body| {
-        std::iter::once(body.message)
-            .chain(body.errors.into_iter().map(|error| error.message))
-            .any(|message| {
-                message
-                    .to_ascii_lowercase()
-                    .contains("secondary rate limit")
-            })
-    })
+    serde_json::from_slice::<GraphReply>(bytes).is_ok_and(|body| body.secondary_limited())
 }
 
 async fn response_bytes(mut response: Response) -> Result<Vec<u8>, ForgeError> {

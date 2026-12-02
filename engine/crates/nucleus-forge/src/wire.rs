@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use nucleus_core::{CheckState, Forge, Head, PullRequest};
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::{AuthenticatedGitHubUser, ForgeError};
 
@@ -60,27 +61,13 @@ pub(crate) struct RepoName {
 }
 
 #[derive(Deserialize)]
-pub(crate) struct GraphReply {
-    data: Option<serde_json::Value>,
-    #[serde(default)]
-    errors: Vec<GraphError>,
-}
-
-#[derive(Deserialize)]
-struct GraphError {
-    #[serde(rename = "type")]
-    kind: Option<String>,
-}
+#[serde(transparent)]
+pub(crate) struct GraphReply(Value);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Checks {
-    #[serde(deserialize_with = "Deserialize::deserialize")]
-    base_ref_oid: Option<Head>,
-    head_ref_oid: Head,
-    base_ref_name: String,
     is_draft: bool,
-    state: String,
     mergeable: String,
     merge_state_status: String,
     #[serde(deserialize_with = "Deserialize::deserialize")]
@@ -213,90 +200,100 @@ struct MergeCommit {
 
 impl GraphReply {
     pub(crate) fn has_open_branch_pr(self) -> Result<bool, ForgeError> {
-        if !self.errors.is_empty() {
+        if self.has_errors() {
             return Err(ForgeError::Incomplete);
         }
-        let data = self.data.ok_or(ForgeError::Incomplete)?;
-        data.pointer("/repository/pullRequests/totalCount")
-            .and_then(serde_json::Value::as_u64)
+        self.0
+            .pointer("/data/repository/pullRequests/totalCount")
+            .and_then(Value::as_u64)
             .map(|count| count > 0)
             .ok_or(ForgeError::Incomplete)
     }
 
+    fn has_errors(&self) -> bool {
+        self.0
+            .get("errors")
+            .is_some_and(|errors| !errors.as_array().is_some_and(Vec::is_empty))
+    }
+
+    fn errors(&self) -> impl Iterator<Item = &Value> {
+        self.0["errors"].as_array().into_iter().flatten()
+    }
+
     pub(crate) fn rate_limited(&self) -> bool {
-        self.errors
-            .iter()
-            .any(|error| error.kind.as_deref() == Some("RATE_LIMITED"))
+        self.errors()
+            .any(|error| error["type"].as_str() == Some("RATE_LIMITED"))
+    }
+
+    pub(crate) fn secondary_limited(&self) -> bool {
+        std::iter::once(&self.0)
+            .chain(self.errors())
+            .filter_map(|entry| entry["message"].as_str())
+            .any(|message| {
+                message
+                    .to_ascii_lowercase()
+                    .contains("secondary rate limit")
+            })
     }
 
     pub(crate) fn checks(
-        self,
+        mut self,
         head: &Head,
         base: &str,
         base_oid: &Head,
         named: bool,
     ) -> Result<Option<Checks>, ForgeError> {
-        let has_errors = !self.errors.is_empty();
-        let Some(mut pull) = self
-            .data
-            .and_then(|mut data| {
-                data.pointer_mut("/repository/pullRequest")
-                    .map(serde_json::Value::take)
-            })
-            .filter(serde_json::Value::is_object)
-        else {
+        let Some(mut pull) = self.take_pull() else {
             return Ok(None);
         };
-        let oid = |key| {
-            pull.get(key)
-                .and_then(|value| serde_json::from_value::<Head>(value.clone()).ok())
+        let oid = |key: &str| {
+            pull[key]
+                .as_str()
+                .and_then(|value| value.parse::<Head>().ok())
         };
-        // Check target/state/head/base disagreement even on partial data with errors.
-        if pull
-            .get("baseRefName")
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|value| value != base)
-        {
+        let branch = pull["baseRefName"].as_str();
+        let state = pull["state"].as_str();
+        let (graph_head, graph_base) = (oid("headRefOid"), oid("baseRefOid"));
+        // Partial data can disprove REST identity even if the envelope is malformed.
+        if branch.is_some_and(|value| value != base) {
             return Err(ForgeError::BaseChanged);
         }
-        if pull
-            .get("state")
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|value| value != "OPEN")
-            || oid("headRefOid").is_some_and(|value| value != *head)
-            || oid("baseRefOid").is_some_and(|value| value != *base_oid)
+        if state.is_some_and(|value| value != "OPEN")
+            || graph_head.as_ref().is_some_and(|value| value != head)
+            || graph_base.as_ref().is_some_and(|value| value != base_oid)
         {
             return Err(ForgeError::Incomplete);
         }
-        if has_errors {
+        if self.has_errors()
+            || branch.is_none()
+            || state.is_none()
+            || graph_head.is_none()
+            || graph_base.is_none()
+        {
             return Ok(None);
         }
         // The query omits contexts only when its @include directive is false.
         if !named
             && let Some(rollup) = pull
                 .get_mut("statusCheckRollup")
-                .and_then(serde_json::Value::as_object_mut)
+                .and_then(Value::as_object_mut)
         {
-            rollup.entry("contexts").or_insert(serde_json::Value::Null);
+            rollup.entry("contexts").or_insert(Value::Null);
         }
-        let Ok(checks) = serde_json::from_value::<Checks>(pull) else {
-            return Ok(None);
-        };
-        verify_graph_pull(head, base, &checks.head_ref_oid, &checks.base_ref_name)?;
-        if checks.state != "OPEN" {
-            return Err(ForgeError::Incomplete);
-        }
-        if checks.base_ref_oid.as_ref() != Some(base_oid) {
-            return Ok(None);
-        }
-        Ok(Some(checks))
+        Ok(serde_json::from_value(pull).ok())
     }
 
-    pub(crate) fn merge_commit(self, head: &Head, base: &str) -> Result<Head, ForgeError> {
+    pub(crate) fn merge_commit(mut self, head: &Head, base: &str) -> Result<Head, ForgeError> {
+        if self.has_errors() {
+            return Err(ForgeError::GraphQlRejected);
+        }
         let merged: MergedPull =
-            serde_json::from_value(self.pull_request()?).map_err(|_| ForgeError::Incomplete)?;
-        verify_graph_pull(head, base, &merged.head_ref_oid, &merged.base_ref_name)?;
-        if merged.state != "MERGED" {
+            serde_json::from_value(self.take_pull().ok_or(ForgeError::Incomplete)?)
+                .map_err(|_| ForgeError::Incomplete)?;
+        if merged.base_ref_name != base {
+            return Err(ForgeError::BaseChanged);
+        }
+        if merged.head_ref_oid != *head || merged.state != "MERGED" {
             return Err(ForgeError::Incomplete);
         }
         merged
@@ -305,32 +302,11 @@ impl GraphReply {
             .ok_or(ForgeError::Incomplete)
     }
 
-    fn pull_request(self) -> Result<serde_json::Value, ForgeError> {
-        if !self.errors.is_empty() {
-            return Err(ForgeError::GraphQlRejected);
-        }
-        self.data
-            .and_then(|mut data| {
-                data.pointer_mut("/repository/pullRequest")
-                    .map(serde_json::Value::take)
-            })
-            .ok_or(ForgeError::Incomplete)
+    fn take_pull(&mut self) -> Option<Value> {
+        self.0
+            .pointer_mut("/data/repository/pullRequest")
+            .map(Value::take)
     }
-}
-
-fn verify_graph_pull(
-    head: &Head,
-    base: &str,
-    actual_head: &Head,
-    actual_base: &str,
-) -> Result<(), ForgeError> {
-    if actual_base != base {
-        return Err(ForgeError::BaseChanged);
-    }
-    if actual_head != head {
-        return Err(ForgeError::Incomplete);
-    }
-    Ok(())
 }
 
 impl Checks {
