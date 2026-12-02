@@ -202,7 +202,7 @@ function ArchiveAudit({
             lineHeight: type.metadata.lineHeight,
           }}
         >
-          Archived · Current archive audit unavailable (actor, reason, and time were not recorded)
+          Archived · Current archive audit unavailable (actor, reason, and time cannot be verified)
         </Text>
       </View>
     );

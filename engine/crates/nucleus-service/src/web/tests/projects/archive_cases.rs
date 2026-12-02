@@ -810,3 +810,83 @@ async fn settings_projection_hides_earlier_archive_after_consecutive_failed_comm
     .await;
     drop(board);
 }
+
+#[tokio::test]
+async fn pre_binding_archived_project_hides_audit_despite_persisted_event() {
+    let registry = registry().await;
+    registry.enroll("alpha-planner").await;
+    registry.enroll("beta-planner").await;
+    let (_, beta) = planner_projects(&registry).await;
+    let board = registry_board_api(&registry);
+    let operator = pair_board(&board, &BOARD_KEY).await;
+
+    let archive = format!("/v1/planning/{beta}/archive");
+    let restore = format!("/v1/planning/{beta}/restore");
+    assert_eq!(
+        command(&registry, "alpha-planner", &archive, "Legacy archive")
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let legacy = entry(ProjectAction::Archive, "alpha-planner", "Legacy archive");
+    assert_eq!(audit(&registry, &beta).await, std::slice::from_ref(&legacy));
+
+    // Clear archive_event so projects.json matches an archived row persisted before binding existed.
+    let current = registry.service.settings.read::<Projects>().unwrap();
+    assert!(current.value.projects[&beta].archive_event.is_some());
+    let (updated, _) = registry
+        .service
+        .settings
+        .edit(&current.revision, |projects: &mut Projects| {
+            let project = projects.projects.get_mut(&beta).unwrap();
+            assert!(project.archived);
+            project.archive_event = None;
+            Ok(())
+        })
+        .unwrap();
+    assert!(updated.value.projects[&beta].archive_event.is_none());
+    registry.service.state.lock().await.settings.projects = Some(updated.value);
+
+    // The persisted SQLite event remains, while every settings read omits an unverified archive.
+    assert_eq!(audit(&registry, &beta).await, std::slice::from_ref(&legacy));
+    assert_unavailable_archive_projection(&registry, &board, &operator, &beta).await;
+
+    // An unrelated settings edit while archived keeps archive_event unset and does not expose the event.
+    let view = json_body(
+        browser_request(&board, Method::GET, BOARD_PROJECTS, Some(&operator), None).await,
+    )
+    .await;
+    let mut value = view["settings"]["value"].clone();
+    assert!(value["projects"][&beta].get("archiveEvent").is_none());
+    value["projects"][&beta]["name"] = json!("Beta Legacy");
+    let renamed = browser_request(
+        &board,
+        Method::PUT,
+        BOARD_PROJECTS,
+        Some(&operator),
+        Some(&json!({"revision": view["settings"]["revision"], "value": value})),
+    )
+    .await;
+    assert_eq!(renamed.status(), StatusCode::OK);
+    let renamed_body = json_body(renamed).await;
+    assert!(renamed_body["archives"].get(&beta).is_none());
+    assert_eq!(audit(&registry, &beta).await, std::slice::from_ref(&legacy));
+    assert_unavailable_archive_projection(&registry, &board, &operator, &beta).await;
+
+    // Restoring and archiving again creates a fresh archive_event binding.
+    for (path, reason) in [(&restore, "Clean restore"), (&archive, "Re-archived")] {
+        let response = command(&registry, "alpha-planner", path, reason).await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    assert_current_archive_projection(
+        &registry,
+        &board,
+        &operator,
+        &beta,
+        "alpha-planner",
+        "Agent thread",
+        "Re-archived",
+    )
+    .await;
+    drop(board);
+}

@@ -2269,7 +2269,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   emit("settings");
   await eventually(
     () =>
-      text().includes("Current archive audit unavailable") &&
+      text().includes("Archived · Current archive audit unavailable (actor, reason, and time cannot be verified)") &&
       !text().includes("Changed in project settings"),
     "the built board shows unavailable evidence when the current archive audit is missing",
   );
