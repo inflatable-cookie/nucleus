@@ -189,13 +189,21 @@ pub enum ServiceError {
         project: String,
     },
     #[error(
-        "repository {repository} has no verified T3 checkout in project {project}; open a T3 thread in its checkout and run one planning command"
+        "repository {repository} has no verified T3 checkout in project {project}. Check that T3 has an active project at the registered checkout with the matching GitHub origin."
     )]
     UnboundCheckout {
         repository: String,
         project: String,
         planner: bool,
     },
+    #[error("project {0:?} has no registered repository. Register a repository in Projects first.")]
+    AdmissionNoRepository(String),
+    #[error("choose a repository in project {0:?} with --repository OWNER/REPO")]
+    AdmissionRepositoryRequired(String),
+    #[error(
+        "the checkout for {repository} could not be verified. Check the registered path, fetch and push origin, and branch {base}."
+    )]
+    AdmissionGitCheckout { repository: String, base: String },
     #[error("project name {0:?} is ambiguous. Use its project ID.")]
     TellAmbiguousProject(String),
     #[error("project {0:?} is archived")]

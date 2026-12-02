@@ -364,6 +364,9 @@ pub(super) enum Action {
         /// Complexity for a papercut. Leads name it in the brief.
         #[arg(long, value_parser = parse_complexity)]
         complexity: Option<Complexity>,
+        /// Registered owner/repo to use for the task.
+        #[arg(long, value_name = "OWNER/REPO")]
+        repository: Option<String>,
     },
     /// Admit a task directly. Read the brief from stdin.
     #[command(name = "task.add")]
@@ -779,13 +782,17 @@ impl Action {
                     Some(json!({ "note": note, "version": version })),
                 )
             }
-            A::ItemPromote { args, complexity } => {
+            A::ItemPromote {
+                args,
+                complexity,
+                repository,
+            } => {
                 let (project, [id]) = project_and_args(args)?;
                 (
                     Method::POST,
                     project,
                     format!("items/{}/promote", segment(&id)?),
-                    complexity.map(|complexity| json!({ "complexity": complexity })),
+                    Some(json!({ "complexity": complexity, "repository": repository })),
                 )
             }
             A::TaskAdd {
@@ -1689,6 +1696,31 @@ mod tests {
             let (_, path, _) = action.request().expect("planning request");
             assert_eq!(path, expected);
         }
+    }
+
+    #[test]
+    fn item_promote_sends_the_selected_repository_and_complexity() {
+        let parsed = Cli::try_parse_from([
+            "nucleus",
+            "item.promote",
+            "product",
+            "item-id",
+            "--repository",
+            "example/second",
+            "--complexity",
+            "low",
+        ])
+        .unwrap();
+        let Action::Planning(action) = parsed.action else {
+            panic!("expected a planning command");
+        };
+        let (method, path, body) = action.request().unwrap();
+        assert_eq!(method, Method::POST);
+        assert_eq!(path, "/v1/planning/product/items/item-id/promote");
+        assert_eq!(
+            body,
+            Some(json!({"repository": "example/second", "complexity": "low"}))
+        );
     }
 
     #[test]

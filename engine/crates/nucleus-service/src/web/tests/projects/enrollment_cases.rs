@@ -482,7 +482,7 @@ async fn planning_records_need_a_live_binding_but_not_a_cached_checkout() {
     assert_eq!(task.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         json_body(task).await["error"],
-        "The registered T3 checkout changed or is unavailable. Retry shortly."
+        "The T3 project bound to the repository changed or is unavailable. Check its checkout and GitHub origin in T3, then retry."
     );
     assert_eq!(registry.reads.load(Ordering::Relaxed), 1);
 
@@ -651,7 +651,7 @@ async fn imported_container_scopes_commands_and_slots_across_exact_native_routes
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
     assert_eq!(
         json_body(refused).await["error"],
-        "repository example/second has no verified T3 checkout in project Imported product; open a T3 thread in its checkout and run one planning command"
+        "repository example/second has no verified T3 checkout in project Imported product. Check that T3 has an active project at the registered checkout with the matching GitHub origin."
     );
     let missing = caller_request(&registry.api, Method::POST, "/v1/planning/missing/tasks", "alpha-planner",
         json!({"id": "missing", "repository": BETA_REPO, "brief": "---\nqueue:\n  complexity: low\n---\nTest"})).await;

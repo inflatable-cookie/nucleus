@@ -57,15 +57,17 @@ and [callback custody](orchestration.md#runs-and-callbacks).
 
 ### Host identity registry
 
-T3 is the integrated host. The store binds a verified planner thread and
-checkout to a project and repository. First dispatch can register a verified
-repository. A selected repository must have a registered checkout in the
-target project. Several planners can work in one project. Task notices address
-the dispatching thread first and fall back to a planner in the task's project
-when the origin is gone. Unknown and incomplete host observations grant no new
-identity or authority. The [project registry](../../../engine/crates/nucleus-service/src/project.rs)
-and [Spec 070 rulings](../specs/070-small-engine.md#rulings) own verification and
-the first-use admission rule.
+T3 is the integrated host. Planner first contact verifies the exact thread and
+can register its repository. A verified planner can admit a task or promote an
+item for a registered repository in any active project. Admission matches the
+registered origin, checkout and base to T3 and local Git. It saves a missing
+T3 project binding at the checked Projects revision, with no planner enrollment
+or claim at the destination. The repository keeps its project and the dispatching
+thread receives task notices first. If that thread is gone, notices fall back
+to a planner in the task's project. Send to planner remains available for
+assessment. Unknown and incomplete host observations grant no new identity or
+authority. See the [project registry](../../../engine/crates/nucleus-service/src/project.rs)
+and [Spec 070 rulings](../specs/070-small-engine.md#rulings).
 
 ### Settings-only capacity writes (Tom, 2026-10-25)
 

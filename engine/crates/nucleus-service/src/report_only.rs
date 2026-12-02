@@ -15,7 +15,10 @@ use nucleus_work::{Checkout, WorkError};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::{ControllerScope, Service, ServiceError, State, event, now_ms, volume::Limit};
+use crate::{
+    ControllerScope, Service, ServiceError, State, enrollment::PlanningRepository, event, now_ms,
+    volume::Limit,
+};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -263,12 +266,14 @@ impl Service {
     pub(super) async fn capture_report_base(
         &self,
         identity: &Identity,
+        route: &PlanningRepository,
         expected: Option<&Head>,
     ) -> Result<Head, ServiceError> {
-        let route = self.project_for(identity).await?;
         let worktrees = self.worktrees();
         let checkout = worktrees.registered(&route.checkout, &identity.repository, &identity.id)?;
-        let local = self.verify_route(identity, &route).await?;
+        let local = self
+            .verify_registered_checkout(identity, &route.checkout, &route.base)
+            .await?;
         let branches = report_branches(identity, &checkout)?;
         let head = self.forge.branch_head(&branches, &identity.base).await?;
         if expected.is_some_and(|pin| *pin != head) {

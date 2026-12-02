@@ -99,9 +99,19 @@ impl Service {
         identity: &Identity,
         route: &ProjectRoute,
     ) -> Result<Head, ServiceError> {
+        self.verify_registered_checkout(identity, &route.checkout, &route.registered_base)
+            .await
+    }
+
+    pub(super) async fn verify_registered_checkout(
+        &self,
+        identity: &Identity,
+        checkout: &Path,
+        base: &str,
+    ) -> Result<Head, ServiceError> {
         let repository = identity.repository.clone();
-        let checkout = route.checkout.clone();
-        let base = route.registered_base.clone();
+        let checkout = checkout.to_owned();
+        let base = base.to_owned();
         let git = self.git.clone();
         let (work, scratch) = (self.storage.work().clone(), self.storage.scratch().clone());
         let verify = move |_| {
