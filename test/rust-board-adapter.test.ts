@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { formatLocalDateTime } from "../shared/date-time";
 import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -528,6 +529,84 @@ test("Limits refreshes the wire dispatch at expiry and cancels obsolete deadline
   } finally {
     ui.update(h(React.Fragment));
     client.clear();
+  }
+});
+
+test("an open usage picker retains its draft across expiry and resolves on Done or Cancel", async (t) => {
+  useNativeStubs();
+  const { DispatchLimits } = await import("../client/limits");
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_800_000_000_000 });
+  for (const action of ["Cancel", "Done", "Saving"] as const) {
+    const fake = engine();
+    const deadline = Date.now() + 1000;
+    fake.setDispatch({ usage: "high", usageUntilMs: deadline });
+    const adapter = createRustAdapter(createRustApi(fake.fetcher));
+    const read = async () => {
+      const result = await adapter.rpc(api.uiSnapshot, {});
+      assert.ok(!("unchanged" in result));
+      return result;
+    };
+    let board = await read();
+    const saves: Array<{ level: string; until: string | null }> = [];
+    let finishSave: (() => void) | undefined;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const h = React.createElement;
+    const render = () => h(QueryClientProvider, { client, children: h(PluginRpcProvider, {
+      invoke: async () => ({}), children: h(DispatchLimits, {
+        c: new Proxy({}, { get: () => "#123" }) as never,
+        state: board, busy: false, authority: undefined, authorityError: null,
+        retryAuthority: () => {},
+        refreshBoard: async () => { board = await read(); ui.update(render()); },
+        saveUsage: async (level, until) => {
+          saves.push({ level, until });
+          await new Promise<void>((resolve) => { finishSave = resolve; });
+        },
+        saveCapacity: async () => {}, saveProjectLimit: async () => {},
+      }),
+    }) });
+    const ui = mount(render());
+    try {
+      if (action === "Saving") {
+        ui.press("Usage Maximum");
+        t.mock.timers.tick(1000);
+        for (let i = 0; i < 50; i++) await Promise.resolve();
+        assert.equal(board.usage.expired, true);
+        assert.ok(ui.query("Usage level slider, Maximum"), "the in-flight edit remains visible");
+        finishSave?.();
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+        assert.ok(ui.query("Usage level slider, Normal"), "the new projection applies after an in-flight save settles");
+      } else {
+        ui.press(/^Return to Normal: until /);
+        ui.press("In 3 days");
+        const selected = new Date(Date.now() + 3 * 86_400_000 - 3_600_000);
+        selected.setMinutes(0, 0, 0);
+        selected.setHours(selected.getHours() + 1);
+        const draft = formatLocalDateTime(selected.toISOString());
+        assert.ok(ui.text().includes(draft));
+        t.mock.timers.tick(1000);
+        for (let i = 0; i < 50; i++) await Promise.resolve();
+        assert.equal(board.usage.expired, true);
+        assert.ok(ui.query("Pick Return to Normal"), "expiry keeps the picker open");
+        assert.ok(ui.text().includes(draft), "the selected time survives");
+        assert.match(ui.text(), /Normal in force/);
+        ui.press(action);
+        assert.equal(ui.query("Pick Return to Normal"), undefined);
+        if (action === "Cancel") {
+          assert.deepEqual(saves, []);
+          assert.ok(ui.query("Usage level slider, Normal"));
+        } else {
+          assert.equal(saves.length, 1);
+          assert.equal(saves[0]!.level, "high");
+          assert.equal(saves[0]!.until, selected.toISOString());
+          finishSave?.();
+          for (let i = 0; i < 10; i++) await Promise.resolve();
+          assert.ok(ui.query("Usage level slider, Normal"), "deferred projection applies after the save settles");
+        }
+      }
+    } finally {
+      ui.update(h(React.Fragment));
+      client.clear();
+    }
   }
 });
 

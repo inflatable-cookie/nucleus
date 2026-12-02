@@ -2341,9 +2341,17 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   await eventually(() => stream !== plannerStream, "the operator session resubscribed");
   await click("Profiles");
   await eventually(() => Boolean(selector("Disable Fixture worker")), "the operator session is restored");
+  dispatch = { ...dispatch, usage: "high", usageUntilMs: clock + 500 };
+  const dispatchBeforePlanning = count("/settings/dispatch");
+  emit("settings");
+  await eventually(() => count("/settings/dispatch") > dispatchBeforePlanning, "the board reads the timed override");
   await click("Back to board");
+  const storageBeforePlanning = count("/settings/storage");
   await click("Planning, 1 open lanes");
   await eventually(() => text().includes("2 tasks live"), "Planning counts both unfinished tasks from the native list");
+  clock += 500;
+  await wait(600);
+  assert.equal(count("/settings/storage"), storageBeforePlanning, "Planning and an off-screen expiry add no Storage reads");
   const beforeOpenLane = requests.length;
   await click("Open lane Delivery");
   await eventually(() => selector("Recently finished")?.textContent?.includes("Completed fixture") === true,
