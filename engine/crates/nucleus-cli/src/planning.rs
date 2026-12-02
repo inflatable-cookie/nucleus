@@ -328,7 +328,7 @@ pub(super) enum Action {
         #[arg(long)]
         revisit_at: Option<String>,
     },
-    /// Drop a lead or papercut.
+    /// Drop a lead or papercut. A promoted one drops only after its task is Cancelled.
     #[command(
         name = "item.drop",
         override_usage = "nucleus item.drop [OPTIONS] [PROJECT] <ID>"

@@ -278,10 +278,12 @@ impl Store {
         Ok(saved)
     }
 
-    /// Park or drop an item. Promoted items retain their source link.
+    /// Park or drop an item. A promoted item drops only while its linked task is Cancelled
+    /// with no run, and it keeps its source link and history.
     ///
     /// # Errors
-    /// Returns an error for a missing or promoted item, invalid disposition, or database failure.
+    /// Returns an error for a missing item, invalid input, a promoted item whose task is not
+    /// settled as Cancelled, or a database failure.
     pub fn set_item_state(
         &mut self,
         project: &str,
@@ -296,12 +298,15 @@ impl Store {
         };
         let tx = self.planning_write()?;
         let mut item: Item = required(&tx, ItemRecord, project, id)?;
-        if matches!(item.state, ItemState::Promoted { .. })
-            || matches!(
-                (&item.state, &state),
-                (ItemState::Dropped { .. }, ItemState::Parked { .. })
-            )
-        {
+        let fenced = match &item.state {
+            ItemState::Promoted { task_id } => {
+                !matches!(state, ItemState::Dropped { .. })
+                    || !cancelled(&tx, project, id, task_id)?
+            }
+            ItemState::Dropped { .. } => matches!(state, ItemState::Parked { .. }),
+            _ => false,
+        };
+        if fenced {
             return Err(StoreError::PlanningConflict);
         }
         item.state = state;
@@ -706,6 +711,13 @@ fn record_history(
         ],
     )?;
     Ok(())
+}
+
+/// Whether the item's own link names a task that is Cancelled with no run, read in the
+/// caller's write transaction so a concurrent resume cannot interleave.
+fn cancelled(tx: &Transaction, project: &str, id: &str, task: &str) -> Result<bool, StoreError> {
+    let sql = "SELECT count(*) FROM planning_task_sources s JOIN tasks t ON t.id = s.task_id WHERE s.task_id = ?1 AND s.project = ?2 AND s.item_id = ?3 AND t.phase = 'cancelled' AND t.run IS NULL";
+    Ok(tx.query_row(sql, params![task, project, id], |row| row.get::<_, i64>(0))? == 1)
 }
 
 fn link_task(tx: &Transaction<'_>, source: &ItemSource, task: &str) -> Result<(), StoreError> {

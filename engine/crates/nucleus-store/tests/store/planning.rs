@@ -717,3 +717,157 @@ fn assess_item_writes_history_and_tell_atomically() {
         2
     );
 }
+
+/// Admit a lead with the fixture brief as a papercut-style source, then promote it to task `1`.
+fn promoted_lead(store: &mut Store) -> (ItemSource, Task) {
+    let first = task("1", "fixture#1");
+    let lead = store
+        .add_item_with_author_project(
+            "project",
+            "idea".into(),
+            ItemKind::Lead,
+            ItemContent {
+                title: "A greeting".into(),
+                body: first.brief().text.clone(),
+                lanes: vec![],
+            },
+            None,
+            STAMP,
+        )
+        .expect("add lead");
+    let source = ItemSource {
+        project_id: "project".into(),
+        item_id: lead.id,
+    };
+    promote_item(store, &source, &first, &event("admitted"), STAMP).expect("promote");
+    (source, first)
+}
+
+fn operator() -> Authority {
+    Authority::Operator {
+        actor: "operator".into(),
+    }
+}
+
+#[test]
+fn a_promoted_item_drops_only_after_its_linked_task_is_cancelled() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let mut store = Store::open(&fixture_storage(scratch.path())).expect("store");
+    let (source, first) = promoted_lead(&mut store);
+    let dropped = ItemState::Dropped {
+        disposition: ItemDisposition::Deprecated,
+        reason: Some("Superseded".into()),
+    };
+    // An active linked task fences the drop, and the item stays promoted.
+    assert!(matches!(
+        store.set_item_state("project", "idea", dropped.clone(), STAMP),
+        Err(StoreError::PlanningConflict)
+    ));
+
+    let mut cancelled = first.clone();
+    cancelled
+        .command(Command::Cancel, &operator(), &observation())
+        .expect("cancel");
+    let current = row(&store, "1");
+    save_row(&mut store, &current, &cancelled, &event("cancel")).expect("save");
+    let before = row(&store, "1");
+
+    store
+        .set_item_state("project", "idea", dropped.clone(), STAMP)
+        .expect("drop the cancelled promotion");
+    assert_eq!(
+        store
+            .item("project", "idea")
+            .expect("item read")
+            .expect("item")
+            .state,
+        dropped
+    );
+    // The task, its source link and its row version are unchanged by the drop.
+    assert_eq!(row(&store, "1"), before);
+    assert_eq!(store.task_source("1").expect("link"), Some(source.clone()));
+    let history = store
+        .planning_history("project", RecordKind::Item, "idea")
+        .expect("history");
+    assert_eq!(history.len(), 3);
+    assert_eq!(history[2].action, "drop");
+    assert_eq!(history[2].snapshot["disposition"], "deprecated");
+    assert_eq!(history[2].snapshot["reason"], "Superseded");
+    let promoted: Item = serde_json::from_value(history[1].snapshot.clone()).expect("promote");
+    assert_eq!(
+        promoted.state,
+        ItemState::Promoted {
+            task_id: "1".into()
+        }
+    );
+
+    // A dropped item cannot be promoted again, parked, or admitted as a second task.
+    let repeat = task("2", "fixture#2");
+    assert!(matches!(
+        promote_item(&mut store, &source, &repeat, &event("admitted"), STAMP),
+        Err(StoreError::PlanningConflict)
+    ));
+    assert_eq!(stored(&store, "2").expect("read"), None);
+    assert!(matches!(
+        store.set_item_state(
+            "project",
+            "idea",
+            ItemState::Parked {
+                reason: "Later".into(),
+                revisit_at: None,
+            },
+            STAMP,
+        ),
+        Err(StoreError::PlanningConflict)
+    ));
+}
+
+#[test]
+fn a_promoted_item_stays_promoted_while_its_task_is_resumed_or_done() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let mut store = Store::open(&fixture_storage(scratch.path())).expect("store");
+    let (source, first) = promoted_lead(&mut store);
+    let dropped = ItemState::Dropped {
+        disposition: ItemDisposition::Completed,
+        reason: None,
+    };
+
+    // A resume after cancellation returns the task to the queue, so the drop is refused.
+    let mut task_now = first.clone();
+    task_now
+        .command(Command::Cancel, &operator(), &observation())
+        .expect("cancel");
+    let current = row(&store, "1");
+    save_row(&mut store, &current, &task_now, &event("cancel")).expect("save cancel");
+    task_now
+        .command(Command::Move(Phase::Queued), &operator(), &observation())
+        .expect("resume");
+    let current = row(&store, "1");
+    save_row(&mut store, &current, &task_now, &event("resume")).expect("save resume");
+    assert!(matches!(
+        store.set_item_state("project", "idea", dropped.clone(), STAMP),
+        Err(StoreError::PlanningConflict)
+    ));
+    assert_eq!(
+        store
+            .item("project", "idea")
+            .expect("item")
+            .expect("present")
+            .state,
+        ItemState::Promoted {
+            task_id: "1".into()
+        }
+    );
+
+    // A done task is never a cancelled promotion, even though its item is still linked.
+    let mut value = serde_json::to_value(&task_now).expect("task value");
+    value["phase"] = serde_json::json!("done");
+    let done: Task = serde_json::from_value(value).expect("done task");
+    let current = row(&store, "1");
+    save_row(&mut store, &current, &done, &event("done")).expect("save done");
+    assert!(matches!(
+        store.set_item_state("project", "idea", dropped, STAMP),
+        Err(StoreError::PlanningConflict)
+    ));
+    assert_eq!(store.task_source("1").expect("link"), Some(source));
+}

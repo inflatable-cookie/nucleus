@@ -26,7 +26,8 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   assessment message from the board, assess the lead or papercut and record the
   outcome on the item: drop it with the right disposition and reason
   (`nucleus item.drop [PROJECT] ID --disposition completed|deprecated --reason "…"`)
-  if it is stale, already done or no longer wanted; otherwise write or update
+  if it is stale, already done or no longer wanted (a promoted item only once
+  its linked task is Cancelled); otherwise write or update
   the brief and dispatch it (`nucleus item.edit [PROJECT] ID TITLE` on stdin,
   then `nucleus item.promote [PROJECT] ID [--complexity LEVEL]`).
 - Only when the user has asked for it, archive or restore a project with
