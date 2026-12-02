@@ -2436,12 +2436,10 @@ impl Service {
                     MergeWrite::Unknown | MergeWrite::Skipped | MergeWrite::Withheld => None,
                 };
                 if let Some(answer) = answer {
-                    let at = self.merge_now();
-                    self.state
-                        .lock()
-                        .await
+                    let mut state = self.state.lock().await;
+                    state
                         .store
-                        .answer_merge_attempt(id, &claimed, answer, at)?;
+                        .answer_merge_attempt(id, &claimed, answer, self.merge_now())?;
                 }
             }
             None => {}

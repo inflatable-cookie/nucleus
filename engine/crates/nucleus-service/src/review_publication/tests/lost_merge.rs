@@ -465,17 +465,24 @@ async fn a_positive_merge_receipt_followed_by_a_confirming_readback_completes() 
         };
         let (remote, _home, mut service, server) = approved(&[reply]).await;
         if !immediately {
+            const RESPONSE_DELAY_MS: u64 = 70_000;
             let base = "e".repeat(40);
             remote
                 .pull_changes
                 .lock()
                 .unwrap()
                 .push(("/base/sha", json!(base)));
-            // The pass observation, preflight and final target check come first.
-            remote.hold_nth("pull", 4);
+            remote.hold_nth("merge", 1);
             {
                 let pass = advance(&service);
                 tokio::pin!(pass);
+                tokio::select! {
+                    result = &mut pass => panic!("PUT reply should be blocked: {result:?}"),
+                    () = remote.held.notified() => {}
+                }
+                at(&service, RESPONSE_DELAY_MS);
+                remote.hold_nth("pull", 1);
+                remote.release.notify_one();
                 tokio::select! {
                     result = &mut pass => panic!("merge readback should be blocked: {result:?}"),
                     () = remote.held.notified() => {}
@@ -500,9 +507,10 @@ async fn a_positive_merge_receipt_followed_by_a_confirming_readback_completes() 
                 // Dropping the pass interrupts the client while its GET is in flight.
             }
             remote.release.notify_one();
-            service = restarted(service, &remote, 59_999);
+            service = restarted(service, &remote, RESPONSE_DELAY_MS + 59_999);
             assert_eq!(advance(&service).await.unwrap(), WAITING);
-            at(&service, 60_000);
+            assert!(service.task(TASK).await.unwrap().task.question().is_none());
+            at(&service, RESPONSE_DELAY_MS + 60_000);
             assert_eq!(advance(&service).await.unwrap(), RECEIPT_CONTRADICTED);
             assert_eq!(sent(&remote), 1);
             remote.merged.store(true, Ordering::Relaxed);
