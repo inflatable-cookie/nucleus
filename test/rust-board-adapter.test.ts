@@ -62,6 +62,10 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
     endpoint: "http://127.0.0.1:3773/",
     credentialRef: "T3",
   };
+  let activeT3: {
+    endpoint: string;
+    status: "reachable" | "unavailable" | "unknown";
+  } = { endpoint: "http://127.0.0.1:3773/", status: "reachable" };
   let profiles: Record<string, unknown> = {
     profiles: [
       {
@@ -186,7 +190,7 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
     }),
     hosts: () => ({
       settings: snap({ t3: t3Settings }, "hosts"),
-      active: { endpoint: "http://127.0.0.1:3773/", status: "reachable" },
+      active: activeT3,
     }),
     storage: () => ({
       settings: snap(
@@ -463,8 +467,9 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
     setUsage: (next: RustProfileUsage) => {
       usage = next;
     },
-    setT3: (next: typeof t3Settings) => {
-      t3Settings = next;
+    setHosts: (saved: typeof t3Settings, active: typeof activeT3) => {
+      t3Settings = saved;
+      activeT3 = active;
     },
     setArchives: (next: typeof archives) => {
       archives = next;
@@ -698,7 +703,7 @@ test("board and Planning reads finish without Storage, even when its inventory i
   }
 });
 
-test("the Rust Hosts panel hides the default picker below two registered hosts", async () => {
+test("the Rust Hosts panel shows the running T3 endpoint and keeps saved overrides separate", async () => {
   useNativeStubs();
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
@@ -754,6 +759,8 @@ test("the Rust Hosts panel hides the default picker below two registered hosts",
   });
   try {
     assert.ok(registered.ui.query("T3 Code host t3, Online, default"));
+    assert.match(registered.ui.text(), /Endpoint\s*http:\/\/127\.0\.0\.1:3773\//);
+    assert.doesNotMatch(registered.ui.text(), /Next start/);
     assert.equal(registered.ui.query("Default host, T3 Code"), undefined);
     assert.doesNotMatch(registered.ui.text(), /Paseo|BB/);
     assert.equal(hiddenSaves, 0);
@@ -795,19 +802,44 @@ test("the Rust Hosts panel hides the default picker below two registered hosts",
     multiple.close();
   }
 
-  fake.setT3(null);
-  const noRegistration = await adapter.rpc(api.hostList, {});
-  assert.deepEqual(noRegistration.hosts, []);
-  let saves = 0;
-  const unavailable = mountPanel(noRegistration, "bb", async () => {
-    saves++;
-  });
-  try {
-    assert.equal(unavailable.ui.query("Default host, Unavailable"), undefined);
-    assert.doesNotMatch(unavailable.ui.text(), /Paseo|BB/);
-    assert.equal(saves, 0);
-  } finally {
-    unavailable.close();
+  // Hosts GET retains the active endpoint while a planner stages or clears
+  // the override, as in hosts_storage_cases.rs.
+  const running = "http://127.0.0.1:3773/";
+  const staged = "http://127.0.0.1:4100/";
+  const restarted = "http://127.0.0.1:4101/";
+  const cases = [
+    { active: running, status: "reachable", saved: staged, state: "Online", next: staged },
+    { active: running, status: "unavailable", saved: staged, state: "Offline", next: staged },
+    { active: staged, status: "reachable", saved: staged, state: "Online", next: null },
+    { active: staged, status: "unknown", saved: null, state: "Unknown", next: "No saved override" },
+    { active: restarted, status: "reachable", saved: null, state: "Online", next: "No saved override" },
+  ] as const;
+  for (const { active, status, saved, state, next } of cases) {
+    fake.setHosts(saved === null ? null : {
+      endpoint: saved,
+      credentialRef: "T3_SYNTHETIC_KEY",
+    }, { endpoint: active, status });
+    const readsBefore = fake.reads.length;
+    const current = await adapter.rpc(api.hostList, {});
+    assert.deepEqual(fake.reads.slice(readsBefore), ["GET /settings/hosts"]);
+    assert.equal(current.hosts.length, 1, "only the running endpoint is a host");
+    assert.equal(current.hosts[0]?.endpoint, active);
+    assert.doesNotMatch(JSON.stringify(current), /T3_SYNTHETIC_KEY/);
+    const panel = mountPanel(current, "bb", async () => {
+      assert.fail("reading Hosts must not change the saved default");
+    });
+    try {
+      assert.ok(panel.ui.query(`T3 Code host t3, ${state}, default`));
+      assert.equal(panel.ui.query("Default host, Unavailable"), undefined);
+      assert.doesNotMatch(panel.ui.text(), /Paseo|BB/);
+      const details = panel.ui.ofType("Text")
+        .filter(({ props }) => props.selectable)
+        .flatMap(({ children }) => children);
+      assert.deepEqual(details, next === null ? [active] : [active, next]);
+      assert.equal(panel.ui.text().includes("Next start"), next !== null);
+    } finally {
+      panel.close();
+    }
   }
 });
 

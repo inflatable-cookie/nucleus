@@ -268,6 +268,7 @@ export function HostRow({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const r = roles(c);
+  const { savedEndpoint } = host;
   const stateColor =
     host.state === "online"
       ? r.success
@@ -366,6 +367,18 @@ export function HostRow({
           {open ? "Hide" : "Show"}
         </Text>
       </Pressable>
+      {savedEndpoint !== undefined && (
+        <View style={{ gap: space.xxs }}>
+          <Detail c={c} label="Endpoint" value={host.endpoint} />
+          {savedEndpoint !== host.endpoint && (
+            <Detail
+              c={c}
+              label="Next start"
+              value={savedEndpoint ?? "No saved override"}
+            />
+          )}
+        </View>
+      )}
       {host.state !== "online" && host.reason ? (
         <Text
           accessibilityLabel={`${host.id} offline reason`}
@@ -381,7 +394,9 @@ export function HostRow({
       {open && (
         <View style={{ gap: space.xxs }}>
           <Detail c={c} label="ID" value={host.id} />
-          <Detail c={c} label="Endpoint" value={host.endpoint} />
+          {savedEndpoint === undefined && (
+            <Detail c={c} label="Endpoint" value={host.endpoint} />
+          )}
           {host.connectedAt ? (
             <Detail
               c={c}
