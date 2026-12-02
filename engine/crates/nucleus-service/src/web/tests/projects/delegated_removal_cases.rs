@@ -538,3 +538,216 @@ async fn delegated_removal_completes_interrupted_cleanup_on_matching_retry() {
     assert_eq!(json_body(second).await["changed"], false);
     assert_eq!(audit_rows(&registry).await, audit);
 }
+
+fn read_projects_json(registry: &Registry) -> Value {
+    let path = registry.service.settings.home().join("state/projects.json");
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn defer_removal_commit_failure(registry: &Registry, project: &str) {
+    let db = database(registry);
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS removal_commit_fail(
+            project TEXT NOT NULL,
+            id TEXT NOT NULL,
+            FOREIGN KEY (project, id) REFERENCES planning_plans(project, id)
+                DEFERRABLE INITIALLY DEFERRED
+        );",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO removal_commit_fail SELECT project, id FROM planning_plans WHERE project = ?1",
+        [project],
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn shared_removal_recovery_completes_partial_publication_for_planner() {
+    let (registry, alpha, _) = setup().await;
+    seed_removal_planning(&registry, &alpha).await;
+    defer_removal_commit_failure(&registry, &alpha);
+
+    let shown = json_body(preview(&registry, PLANNER, &alpha).await).await;
+    let digest = shown["digest"].as_str().unwrap().to_owned();
+    let body = json!({"digest": digest, "reason": "Planner partial removal"});
+    let resync = registry.service.project_changes.subscribe();
+
+    let failed = confirm(&registry, PLANNER, &alpha, body.clone()).await;
+    assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(resync.has_changed().unwrap());
+    {
+        let state = registry.service.state.lock().await;
+        assert!(
+            !state
+                .settings
+                .projects
+                .as_ref()
+                .unwrap()
+                .projects
+                .contains_key(&alpha)
+        );
+        assert!(state.store.plan(&alpha).unwrap().version > 0);
+    }
+    let disk = read_projects_json(&registry);
+    let receipt = &disk["value"]["removed"][&alpha];
+    assert_eq!(receipt["cleanupPending"], true);
+    assert_eq!(receipt["digest"], digest);
+    assert_eq!(receipt["reason"], "Planner partial removal");
+    assert_eq!(receipt["confirmedBy"], PLANNER);
+    let audit = audit_rows(&registry).await;
+    assert_eq!(audit.as_array().unwrap().len(), 1);
+    assert_record(
+        &audit[0],
+        &alpha,
+        &digest,
+        "Planner partial removal",
+        "incomplete",
+    );
+
+    database(&registry)
+        .execute("DROP TABLE removal_commit_fail", [])
+        .unwrap();
+    let replayed = confirm(&registry, PLANNER, &alpha, body.clone()).await;
+    assert_eq!(replayed.status(), StatusCode::OK);
+    let payload = json_body(replayed).await;
+    assert_eq!(payload["changed"], true);
+    assert_eq!(payload["confirmedBy"], PLANNER);
+    assert_eq!(payload["removedAtMs"], receipt["removedAtMs"]);
+    assert_planning_cleared(&registry, &alpha).await;
+    assert_eq!(
+        read_projects_json(&registry)["value"]["removed"][&alpha]["cleanupPending"],
+        false
+    );
+    let audit = audit_rows(&registry).await;
+    assert_eq!(audit.as_array().unwrap().len(), 2);
+    assert_record(
+        &audit[0],
+        &alpha,
+        &digest,
+        "Planner partial removal",
+        "applied",
+    );
+
+    let second = confirm(&registry, PLANNER, &alpha, body).await;
+    assert_eq!(second.status(), StatusCode::OK);
+    assert_eq!(json_body(second).await["changed"], false);
+    assert_eq!(audit_rows(&registry).await, audit);
+}
+
+#[tokio::test]
+async fn shared_removal_recovery_completes_partial_publication_for_operator() {
+    let (registry, _, beta) = setup().await;
+    seed_removal_planning(&registry, &beta).await;
+    defer_removal_commit_failure(&registry, &beta);
+
+    let operator_path = format!("{PROJECTS}/{beta}/removal");
+    let shown = json_body(get_as(&registry.api, &operator_path, &BOARD_KEY).await).await;
+    let digest = shown["digest"].as_str().unwrap().to_owned();
+    let body = json!({"digest": digest, "reason": "Operator partial removal"});
+    let resync = registry.service.project_changes.subscribe();
+
+    let failed = post_as(&registry.api, &operator_path, &BOARD_KEY, &body).await;
+    assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(resync.has_changed().unwrap());
+    {
+        let state = registry.service.state.lock().await;
+        assert!(
+            !state
+                .settings
+                .projects
+                .as_ref()
+                .unwrap()
+                .projects
+                .contains_key(&beta)
+        );
+        assert!(state.store.plan(&beta).unwrap().version > 0);
+    }
+    let disk = read_projects_json(&registry);
+    let receipt = &disk["value"]["removed"][&beta];
+    assert_eq!(receipt["cleanupPending"], true);
+    assert_eq!(receipt["digest"], digest);
+    assert_eq!(receipt["reason"], "Operator partial removal");
+    assert!(receipt.get("confirmedBy").is_none());
+
+    database(&registry)
+        .execute("DROP TABLE removal_commit_fail", [])
+        .unwrap();
+    let replayed = post_as(&registry.api, &operator_path, &BOARD_KEY, &body).await;
+    assert_eq!(replayed.status(), StatusCode::OK);
+    let payload = json_body(replayed).await;
+    assert_eq!(payload["removedAtMs"], receipt["removedAtMs"]);
+    assert_planning_cleared(&registry, &beta).await;
+    assert_eq!(
+        read_projects_json(&registry)["value"]["removed"][&beta]["cleanupPending"],
+        false
+    );
+    let second = post_as(&registry.api, &operator_path, &BOARD_KEY, &body).await;
+    assert_eq!(second.status(), StatusCode::OK);
+    assert_eq!(json_body(second).await, payload);
+}
+
+#[tokio::test]
+async fn shared_removal_recovery_falls_back_to_default_routes_when_settings_unreadable() {
+    let (registry, alpha, _) = setup().await;
+    let operator_path = format!("{PROJECTS}/{alpha}/removal");
+    let shown = json_body(get_as(&registry.api, &operator_path, &BOARD_KEY).await).await;
+    let digest = shown["digest"].as_str().unwrap().to_owned();
+
+    let path = registry.service.settings.home().join("state/projects.json");
+    std::fs::write(&path, "{not valid json").unwrap();
+    let resync = registry.service.project_changes.subscribe();
+
+    let failed = post_as(
+        &registry.api,
+        &operator_path,
+        &BOARD_KEY,
+        &json!({"digest": digest, "reason": "Corrupted settings"}),
+    )
+    .await;
+    assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(resync.has_changed().unwrap());
+    assert_eq!(
+        registry.service.state.lock().await.settings.projects,
+        Some(nucleus_store::Projects::default())
+    );
+}
+
+#[tokio::test]
+async fn shared_removal_sqlite_failure_before_publication_refuses_planner_audit() {
+    let (registry, alpha, _) = setup().await;
+    seed_removal_planning(&registry, &alpha).await;
+    let shown = json_body(preview(&registry, PLANNER, &alpha).await).await;
+    let digest = shown["digest"].as_str().unwrap().to_owned();
+
+    let db = database(&registry);
+    db.execute_batch(
+        "CREATE TRIGGER fail_planning_delete BEFORE DELETE ON planning_plans
+        BEGIN SELECT RAISE(ABORT, 'injected planning delete failure'); END;",
+    )
+    .unwrap();
+
+    let failed = confirm(
+        &registry,
+        PLANNER,
+        &alpha,
+        json!({"digest": digest, "reason": "SQLite delete failure"}),
+    )
+    .await;
+    assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        removal_settings(&registry)
+            .value
+            .projects
+            .contains_key(&alpha)
+    );
+    let audit = audit_rows(&registry).await;
+    assert_eq!(audit.as_array().unwrap().len(), 1);
+    assert_record(
+        &audit[0],
+        &alpha,
+        &digest,
+        "SQLite delete failure",
+        "refused",
+    );
+}

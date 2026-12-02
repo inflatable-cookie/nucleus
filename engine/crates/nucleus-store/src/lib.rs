@@ -53,7 +53,7 @@ pub use settings::{
 };
 pub use settings_domains::{
     DispatchMode, DispatchSettings, Hosts, NamedProfile, PlannerClaim, PlannerModel, Profiles,
-    ProjectSettings, Projects, RemovedRepository, RepositorySettings, T3Settings,
+    ProjectSettings, Projects, RemovedProject, RemovedRepository, RepositorySettings, T3Settings,
 };
 pub use task_rows::{RowSnooze, SnoozeOutcome, StoredDeliverySnooze};
 pub use tells::{
