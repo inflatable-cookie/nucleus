@@ -211,6 +211,16 @@ async fn removing_a_registration_leaves_the_scheduler_task_commands_and_shell_fr
     assert!(fixture.pending().await);
     assert_eq!(fixture.starts(), 1);
     assert!(!fixture.admin.exists());
+    assert!(
+        !fixture
+            .service
+            .history(&fixture.row.task.identity().id, None, 25)
+            .await
+            .unwrap()
+            .iter()
+            .any(|entry| entry.content.kind == "checkout_process_sweep"),
+        "an absent checkout only needs its Git registration removed"
+    );
 }
 
 #[tokio::test]
@@ -419,7 +429,7 @@ async fn detached_git_discovery_allows_unrelated_task_and_shell_commands() {
         );
     };
     let (outcome, ()) = tokio::join!(
-        service.retire_detached_if_idle(&row.task, &binding, &checkout),
+        service.retire_guarded_if_idle(&row.task, &binding, &checkout, RetireMode::Detached),
         unrelated
     );
     assert_eq!(outcome.unwrap(), Retirement::Removed);
@@ -1079,6 +1089,15 @@ async fn terminal_worktree_without_dot_git_is_trashed_once_and_next_pass_is_quie
 
         assert_eq!(service.archive_done(&row).await.unwrap(), Action::Nothing);
         assert!(!base.exists());
+        assert!(
+            service
+                .history(&row.task.identity().id, None, 25)
+                .await
+                .unwrap()
+                .iter()
+                .any(|entry| entry.content.kind == "checkout_process_sweep"),
+            "a detached checkout gets the terminal process sweep"
+        );
         let trash_dir = service.storage.work().path().join(".trash");
         let trashed: Vec<_> = std::fs::read_dir(&trash_dir)
             .unwrap()
