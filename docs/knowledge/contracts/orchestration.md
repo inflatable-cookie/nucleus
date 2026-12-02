@@ -396,9 +396,10 @@ when to ask the planner.
 ### Terminal workspace cleanup
 
 Archive a terminal task’s exact idle thread from its synchronized T3 project, worktree and branch binding. Recheck Dispatch and the idle thread at the write. The registered directory may have moved.
-The board and Next retain the workspace outcome. Before removing a checkout,
-verify the Git registration and published head. Hold Dispatch admission and
-quiet shell evidence through the rename. Check descendants in both the live
+The board and Next retain the workspace outcome. Stage Git proof, including
+whether a folder is detached, outside the service and shell locks. Recheck
+checkout identity and path at the rename while holding Dispatch admission,
+the project route and quiet shell evidence. Check descendants in both the live
 and archived shell, and fence the archive inventory against the live shell
 revision. Bound threads omitted by both views need exact deletion or absence
 evidence. One best-effort sweep while all task threads are quiet
@@ -425,8 +426,10 @@ place. The task fence spans removal, and each destructive step rechecks
 Dispatch and the task’s project route. Clean worktrees and checkouts
 with only unstaged deletions of files at that exact published head retire by
 atomically renaming the directory into same-volume trash under the work root,
-then removing the Git worktree registration. The trash is recoverable for at
-least 24 hours. The background prune keeps an entry while the process census
+then rechecking admission and removing the verified Git registration if the
+original path is still absent. A deferred removal can retry from the absent
+path. The trash is recoverable for at least 24 hours. The background prune
+keeps an entry while the process census
 lists a process working inside it, and keeps every entry when the census cannot
 be read. A single process with an unreadable working directory keeps nothing.
 Pruning reports each failure and continues with the other entries. It preserves
