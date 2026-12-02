@@ -66,6 +66,7 @@ struct ForgeFixture {
     merge_replies: Mutex<VecDeque<MergeReply>>,
     /// JSON pointers and values written over the PR REST reply.
     pull_changes: Mutex<Vec<(&'static str, Value)>>,
+    checks_pending: AtomicBool,
     pull_unreadable: AtomicBool,
     hold: Mutex<Option<(&'static str, usize)>>,
     held: Notify,
@@ -91,6 +92,7 @@ impl ForgeFixture {
             merges: Mutex::default(),
             merge_replies: Mutex::default(),
             pull_changes: Mutex::default(),
+            checks_pending: AtomicBool::new(false),
             pull_unreadable: AtomicBool::new(false),
             hold: Mutex::default(),
             held: Notify::new(),
@@ -107,6 +109,9 @@ impl ForgeFixture {
         let graph = &mut checks["data"]["repository"]["pullRequest"];
         graph["headRefOid"] = pull["head"]["sha"].clone();
         graph["baseRefOid"] = pull["base"]["sha"].clone();
+        if self.checks_pending.load(Ordering::Relaxed) {
+            graph["statusCheckRollup"]["state"] = json!("PENDING");
+        }
         (pull, checks)
     }
 

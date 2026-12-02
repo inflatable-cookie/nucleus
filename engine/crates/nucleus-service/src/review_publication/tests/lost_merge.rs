@@ -591,20 +591,28 @@ async fn a_positive_reply_whose_receipt_cannot_be_saved_does_not_start_readback(
 }
 
 #[tokio::test]
-async fn a_positive_merge_receipt_contradicted_past_the_window_asks_the_operator_without_writing() {
+async fn pending_checks_after_a_positive_merge_receipt_still_leave_the_merge_with_the_operator() {
     let (remote, _home, service, server) = approved(&[MergeReply::MergedReceiptStale]).await;
     let head = service.fixture().start.clone();
-    assert_eq!(advance(&service).await.unwrap(), WAITING);
+    assert_eq!(scheduled(&service).await, WAITING);
     assert_eq!(sent(&remote), 1);
 
-    // Inside the verification window after a restart: still waits, no second PUT.
+    remote.checks_pending.store(true, Ordering::Relaxed);
     let service = restarted(service, &remote, 59_999);
-    assert_eq!(advance(&service).await.unwrap(), WAITING);
+    let attempt: Value = serde_json::from_str(&journal_detail(&service, "merge_attempt")).unwrap();
+    assert_eq!(
+        attempt,
+        json!({
+            "pullUrl": forge_pull(&head)["html_url"], "head": head, "base": head,
+            "unanswered": 0, "lastAttemptMs": START, "receipt": RECEIPT_SHA,
+        })
+    );
+    assert_eq!(scheduled(&service).await, WAITING);
+    assert!(service.task(TASK).await.unwrap().task.question().is_none());
     assert_eq!(sent(&remote), 1);
 
-    // Past the verification window: hands over to the operator with both pieces of evidence and no write.
     at(&service, 60_000);
-    assert_eq!(advance(&service).await.unwrap(), RECEIPT_CONTRADICTED);
+    assert_eq!(scheduled(&service).await, RECEIPT_CONTRADICTED);
     assert_eq!(sent(&remote), 1);
 
     let asked_detail = journal_detail(&service, "question_asked");
@@ -613,12 +621,23 @@ async fn a_positive_merge_receipt_contradicted_past_the_window_asks_the_operator
     assert_eq!(asked_detail["observedHead"], json!(head));
     assert_eq!(asked_detail["observedState"], json!("open"));
 
-    // Subsequent passes across restarts never write again on their own.
     let service = restarted(service, &remote, 600_000);
-    assert_eq!(
-        advance(&service).await.unwrap(),
-        Action::Wait(WaitReason::Question)
-    );
+    for _ in 0..2 {
+        assert_eq!(
+            scheduled(&service).await,
+            Action::Wait(WaitReason::Question)
+        );
+    }
+    let questions: i64 =
+        rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM events WHERE task_id = ?1 AND kind = 'question_asked'",
+                [TASK],
+                |row| row.get(0),
+            )
+            .unwrap();
+    assert_eq!(questions, 1);
     assert_eq!(sent(&remote), 1);
 
     // Inbox decision carries both the receipt commit and the open PR head.
@@ -661,15 +680,28 @@ async fn a_positive_merge_receipt_contradicted_past_the_window_asks_the_operator
 
     // If GitHub later confirms the merge, the question closes without another PUT.
     remote.merged.store(true, Ordering::Relaxed);
-    assert_eq!(
-        advance(&service).await.unwrap(),
-        Action::Advance(Phase::Merging)
-    );
-    assert_eq!(
-        advance(&service).await.unwrap(),
-        Action::Advance(Phase::Closing)
-    );
+    assert_eq!(scheduled(&service).await, Action::Advance(Phase::Merging));
+    assert_eq!(scheduled(&service).await, Action::Advance(Phase::Closing));
     assert!(service.task(TASK).await.unwrap().task.question().is_none());
     assert_eq!(sent(&remote), 1);
     server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+}
+
+async fn scheduled(service: &Service) -> Action {
+    // Wake at the advanced test clock without waiting for the real retry interval.
+    service
+        .state
+        .lock()
+        .await
+        .schedule
+        .recheck(TASK, tokio::time::Instant::now());
+    let mut outcomes = service
+        .pass_with_host(&service.host.fixture_pass())
+        .await
+        .unwrap();
+    assert_eq!(outcomes.len(), 1);
+    let outcome = outcomes.pop().unwrap();
+    assert_eq!(outcome.task, TASK);
+    outcome.result.unwrap()
 }
