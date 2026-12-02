@@ -2,6 +2,7 @@ use std::{io, path::PathBuf};
 
 use clap::Subcommand;
 use nucleus_core::{AuthorDeclaration, Head, profiles::Complexity};
+use nucleus_store::Projects;
 use nucleus_store::planning::{DecisionInput, DecisionOption, MAX_TEXT_BYTES, PlanLane, valid_key};
 use reqwest::{Method, Url};
 use serde_json::{Map, Value, json};
@@ -465,7 +466,7 @@ impl Action {
             }
             _ => return Err("use an authenticated report ticket".into()),
         };
-        let suffix = format!("lanes/{}/{}", segment(&project)?, segment(&key)?);
+        let suffix = format!("lanes/{}/{}", project_segment(&project)?, segment(&key)?);
         let response = super::run_ticket_request(&ticket, method, &suffix, body)?
             .send()
             .await?;
@@ -617,14 +618,7 @@ impl Action {
                 ));
             }
             A::ProjectRemovePreview { project } => {
-                return Ok((
-                    Method::GET,
-                    format!(
-                        "/v1/planner/settings/projects/{}/removal",
-                        segment(&project)?
-                    ),
-                    None,
-                ));
+                return Ok((Method::GET, removal_path(&project)?, None));
             }
             A::ProjectRemove {
                 project,
@@ -633,10 +627,7 @@ impl Action {
             } => {
                 return Ok((
                     Method::POST,
-                    format!(
-                        "/v1/planner/settings/projects/{}/removal",
-                        segment(&project)?
-                    ),
+                    removal_path(&project)?,
                     Some(json!({"digest": digest, "reason": reason})),
                 ));
             }
@@ -1008,12 +999,23 @@ fn merge_hold_amend_request(
     ))
 }
 
+fn removal_path(project: &str) -> Result<String> {
+    Ok(format!(
+        "/v1/planner/settings/projects/{}/removal",
+        project_segment(project)?
+    ))
+}
+
+fn project_segment(value: &str) -> Result<&str> {
+    Projects::valid_id(value)
+        .then_some(value)
+        .ok_or_else(|| "invalid project ID".into())
+}
+
 fn segment(value: &str) -> Result<&str> {
-    if valid_key(value) {
-        Ok(value)
-    } else {
-        Err("invalid planning key or record ID".into())
-    }
+    valid_key(value)
+        .then_some(value)
+        .ok_or_else(|| "invalid planning key or record ID".into())
 }
 
 fn parse_complexity(value: &str) -> std::result::Result<Complexity, String> {
@@ -1430,22 +1432,51 @@ mod tests {
             ])
             .is_err()
         );
-        assert!(
-            parse(&["project.remove-preview", "../escape"])
+        for len in [128, 129, 240] {
+            let project = "p".repeat(len);
+            let expected_path = format!("/v1/planner/settings/projects/{project}/removal");
+            assert_eq!(
+                parse(&["project.remove-preview", &project])
+                    .request()
+                    .unwrap(),
+                (Method::GET, expected_path.clone(), None)
+            );
+            assert_eq!(
+                parse(&[
+                    "project.remove",
+                    &project,
+                    "digest-1",
+                    "--reason",
+                    "Operator asked",
+                ])
+                .request()
+                .unwrap(),
+                (
+                    Method::POST,
+                    expected_path,
+                    Some(json!({"digest": "digest-1", "reason": "Operator asked"})),
+                )
+            );
+        }
+        let overlong = "p".repeat(241);
+        for invalid in ["../escape", "a/b", ".", "..", &overlong] {
+            assert!(
+                parse(&["project.remove-preview", invalid])
+                    .request()
+                    .is_err()
+            );
+            assert!(
+                parse(&[
+                    "project.remove",
+                    invalid,
+                    "digest-1",
+                    "--reason",
+                    "Operator asked",
+                ])
                 .request()
                 .is_err()
-        );
-        assert!(
-            parse(&[
-                "project.remove",
-                "../escape",
-                "digest-1",
-                "--reason",
-                "Operator asked",
-            ])
-            .request()
-            .is_err()
-        );
+            );
+        }
     }
 
     #[test]

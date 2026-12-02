@@ -1489,10 +1489,199 @@ impl ReportTurn {
     }
 
     fn lane(&self, key: &str) -> String {
-        format!("/v1/runs/{TASK}/{}/lanes/{PROJECT}/{key}", self.instance)
+        self.lane_for_project(PROJECT, key)
+    }
+
+    fn lane_for_project(&self, project: &str, key: &str) -> String {
+        format!("/v1/runs/{TASK}/{}/lanes/{project}/{key}", self.instance)
     }
 
     fn report(artifact: &Value, head: &Head) -> Value {
         json!({"report_ready":{"artifact":artifact,"summary":"Qualification settled.","head":head}})
     }
+}
+
+async fn setup_240_byte_report_turn(fixture: &ReportFixture, project_240: &str) -> ReportTurn {
+    let snapshot = fixture
+        .service
+        .settings
+        .read::<nucleus_store::Projects>()
+        .expect("read projects");
+    let (saved, _) = fixture
+        .service
+        .settings
+        .edit(
+            &snapshot.revision,
+            |projects: &mut nucleus_store::Projects| {
+                let entry = projects.projects.remove(PROJECT).expect("fixture project");
+                projects.projects.insert(project_240.to_owned(), entry);
+                Ok(())
+            },
+        )
+        .expect("register 240-byte project");
+    fixture.service.state.lock().await.settings.projects = Some(saved.value);
+
+    for key in ["qa", "notes"] {
+        let path = format!("/v1/planning-current/lanes/{key}?project={project_240}");
+        let created = put_as(
+            &fixture.api,
+            &path,
+            &BOARD_KEY,
+            &json!({"version": 0, "title": key, "aim": "qualification", "document": "initial"}),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::OK);
+    }
+
+    let admit_path = format!("/v1/planning-current/tasks?project={project_240}");
+    let admitted = post_as(
+        &fixture.api,
+        &admit_path,
+        &BOARD_KEY,
+        &json!({"id": TASK, "brief": BRIEF, "planningCommit": fixture.head}),
+    )
+    .await;
+    assert_eq!(admitted.status(), StatusCode::CREATED);
+
+    let row = fixture.service.task(TASK).await.unwrap();
+    assert_eq!(row.task.report_task().unwrap().project, project_240);
+    let instance = row.task.next_launch_instance().unwrap();
+    let prompt = crate::prompt::Prompt {
+        row: &row,
+        role: Role::Worker,
+        via: &nucleus_core::Launch::Create,
+        replaced_thread: None,
+        instance: &instance,
+        checkout: &fixture.checkout,
+        scratch: std::path::Path::new("/scratch/run"),
+        branch: "ns-report-cutover",
+        checkout_head: Some(&fixture.head),
+        pr: None,
+        pr_description: None,
+        discovered_skill: None,
+        model: "fixture",
+        shared_model: None,
+        lanes: &crate::prompt::LaneContext::default(),
+        dependencies: &crate::DependencyStatus::default(),
+        command: std::path::Path::new("/engine"),
+        ticket: std::path::Path::new("/scratch/ticket"),
+    }
+    .render()
+    .text;
+    assert!(prompt.contains(&format!("lane.get '{project_240}' 'qa' --ticket")));
+    assert!(prompt.contains(&format!("lane.put '{project_240}' 'qa' VERSION --ticket")));
+
+    let observation = nucleus_core::Observation {
+        host: nucleus_core::Observed::Unknown,
+        forge: nucleus_core::Observed::Unknown,
+        workspace: nucleus_core::Observed::Known(Workspace::Clean(fixture.head.clone())),
+    };
+    let mut task = row.task.clone();
+    assert_eq!(
+        task.reconcile(&observation),
+        nucleus_core::Action::Advance(Phase::Working)
+    );
+    let credential = task
+        .reserve_grouped_launch(
+            &observation,
+            nucleus_core::LaunchInputs {
+                scratch: None,
+                thread: WORKER.into(),
+                started_at: 1,
+                input: prompt,
+            },
+            &[42; 32],
+            None,
+            "fixture-group".into(),
+        )
+        .unwrap();
+    let instance = task.run().unwrap().launch().instance.clone();
+    task.record_send(&instance, 2).unwrap();
+    fixture
+        .service
+        .save(&row, task, &event("fixture_run"))
+        .await
+        .unwrap();
+    ReportTurn {
+        instance,
+        credential,
+    }
+}
+
+#[tokio::test]
+async fn report_lane_routes_accept_240_byte_registry_project_id_and_enforce_credentials() {
+    let fixture = ReportFixture::new().await;
+    let project_240 = format!("p-_.{}", "r".repeat(236));
+    assert_eq!(project_240.len(), 240);
+    let turn = setup_240_byte_report_turn(&fixture, &project_240).await;
+
+    let lane_path = turn.lane_for_project(&project_240, "qa");
+    let got = get_as(&fixture.api, &lane_path, turn.key()).await;
+    assert_eq!(got.status(), StatusCode::OK);
+    assert_eq!(json_body(got).await["version"], 1);
+
+    let wrong_key = [99_u8; 32];
+    assert_eq!(
+        get_as(&fixture.api, &lane_path, &wrong_key).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        put_as(
+            &fixture.api,
+            &lane_path,
+            &wrong_key,
+            &json!({"version": 1, "document": "unauthorized"}),
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    let updated = put_as(
+        &fixture.api,
+        &lane_path,
+        turn.key(),
+        &json!({"version": 1, "document": "worker edit at 240"}),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    assert_eq!(json_body(updated).await["version"], 2);
+
+    let overlong_project = "p".repeat(241);
+    let overlong_lane = "k".repeat(129);
+    for bad_path in [
+        turn.lane_for_project(&overlong_project, "qa"),
+        turn.lane_for_project("a%2Fb", "qa"),
+        turn.lane_for_project("%2e%2e", "qa"),
+        turn.lane_for_project(&project_240, &overlong_lane),
+    ] {
+        assert_eq!(
+            get_as(&fixture.api, &bad_path, turn.key()).await.status(),
+            StatusCode::UNAUTHORIZED,
+            "GET should reject {bad_path}"
+        );
+        assert_eq!(
+            put_as(
+                &fixture.api,
+                &bad_path,
+                turn.key(),
+                &json!({"version": 2, "document": "rejected"}),
+            )
+            .await
+            .status(),
+            StatusCode::UNAUTHORIZED,
+            "PUT should reject {bad_path}"
+        );
+    }
+    let stored = fixture
+        .service
+        .state
+        .lock()
+        .await
+        .store
+        .lane(&project_240, "qa")
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.version, 2);
+    assert_eq!(stored.document.document, "worker edit at 240");
 }

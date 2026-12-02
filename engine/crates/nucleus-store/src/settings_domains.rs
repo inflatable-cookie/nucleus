@@ -532,12 +532,7 @@ fn branch(value: &str) -> bool {
 }
 
 fn key(value: &str) -> bool {
-    !value.is_empty()
-        && !matches!(value, "." | "..")
-        && value.len() <= 240
-        && value
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+    crate::bounded_key(value, 240)
 }
 
 fn text(value: &str) -> bool {

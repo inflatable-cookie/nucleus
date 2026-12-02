@@ -736,9 +736,5 @@ fn validate_item(content: &ItemContent) -> Result<(), StoreError> {
 
 #[must_use]
 pub fn valid_key(key: &str) -> bool {
-    !matches!(key, "" | "." | "..")
-        && key.len() <= 128
-        && key
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    crate::bounded_key(key, 128)
 }

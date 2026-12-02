@@ -751,3 +751,82 @@ async fn shared_removal_sqlite_failure_before_publication_refuses_planner_audit(
         "refused",
     );
 }
+
+#[tokio::test]
+async fn delegated_removal_accepts_240_byte_registry_project_id_and_rejects_invalid_ids() {
+    let (registry, _, _) = setup().await;
+    let id_129 = format!("p-_.{}", "a".repeat(125));
+    let id_240 = format!("p-_.{}", "b".repeat(236));
+    assert_eq!(id_129.len(), 129);
+    assert_eq!(id_240.len(), 240);
+
+    let snapshot = removal_settings(&registry);
+    let (saved, _) = registry
+        .service
+        .settings
+        .edit(
+            &snapshot.revision,
+            |projects: &mut nucleus_store::Projects| {
+                for id in [&id_129, &id_240] {
+                    projects.projects.insert(
+                        id.clone(),
+                        nucleus_store::ProjectSettings {
+                            planner_claim: None,
+                            claimed_planner_threads: Vec::new(),
+                            name: format!("Project {}", id.len()),
+                            archived: false,
+                            archive_event: None,
+                            repositories: Vec::new(),
+                            require_up_to_date_base: false,
+                            pre_merge_check: None,
+                        },
+                    );
+                }
+                Ok(())
+            },
+        )
+        .expect("register long-ID projects");
+    registry.service.state.lock().await.settings.projects = Some(saved.value);
+
+    for id in [&id_129, &id_240] {
+        seed_removal_planning(&registry, id).await;
+        let preview_response = preview(&registry, PLANNER, id).await;
+        assert_eq!(preview_response.status(), StatusCode::OK);
+        let digest = json_body(preview_response).await["digest"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let removed = confirm(
+            &registry,
+            PLANNER,
+            id,
+            json!({"digest": digest, "reason": "Retire long-ID project"}),
+        )
+        .await;
+        assert_eq!(removed.status(), StatusCode::OK);
+        assert_eq!(json_body(removed).await["changed"], true);
+        assert_planning_cleared(&registry, id).await;
+    }
+
+    let overlong = "p".repeat(241);
+    for invalid in [overlong.as_str(), "a%2Fb", "%2e%2e", "."] {
+        assert_eq!(
+            preview(&registry, PLANNER, invalid).await.status(),
+            StatusCode::BAD_REQUEST,
+            "preview should reject {invalid:?}"
+        );
+        assert_eq!(
+            confirm(
+                &registry,
+                PLANNER,
+                invalid,
+                json!({"digest": "digest-1", "reason": "Invalid project ID"}),
+            )
+            .await
+            .status(),
+            StatusCode::BAD_REQUEST,
+            "confirm should reject {invalid:?}"
+        );
+    }
+}
