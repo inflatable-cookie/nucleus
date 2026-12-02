@@ -101,6 +101,7 @@ async fn first_contact_enrolls_two_routes_and_allows_cross_project_task_commands
     let file = Path::new(mint["bindingPath"].as_str().expect("binding path"));
     let binding: nucleus_core::acp::Binding =
         serde_json::from_slice(&std::fs::read(file).expect("binding")).expect("ACP session");
+    assert!(binding.command_credential.is_none());
     assert_eq!(
         get_as(api, "/v1/tasks/first", &binding.credential)
             .await
@@ -1197,7 +1198,7 @@ async fn verified_planners_can_answer_across_projects_but_other_credentials_cann
 }
 
 #[tokio::test]
-async fn acp_planner_writer_is_fenced_after_its_thread_is_archived() {
+async fn legacy_acp_planner_writer_is_fenced_after_its_thread_is_archived() {
     let registry = registry().await;
     let response = registry
         .inline_command(
@@ -1213,7 +1214,8 @@ async fn acp_planner_writer_is_fenced_after_its_thread_is_archived() {
         .await;
     assert_eq!(response.status(), StatusCode::OK);
     seed_planner_task(&registry.service, "handover", "alpha-planner").await;
-    let mint = caller_request(
+    let writer = [0x42; 32];
+    let binding = caller_request(
         &registry.api,
         Method::POST,
         "/v1/tasks/handover/acp",
@@ -1221,12 +1223,8 @@ async fn acp_planner_writer_is_fenced_after_its_thread_is_archived() {
         json!({}),
     )
     .await;
-    assert_eq!(mint.status(), StatusCode::OK);
-    let mint = json_body(mint).await;
-    let binding: nucleus_core::acp::Binding =
-        serde_json::from_slice(&std::fs::read(mint["bindingPath"].as_str().unwrap()).unwrap())
-            .unwrap();
-    let writer = binding.command_credential.unwrap();
+    assert_eq!(binding.status(), StatusCode::OK);
+    seed_legacy_writer(&registry.service, "handover", &writer);
     let path = "/v1/tasks/handover/commands";
     let hold = json!({"hold":"Keep the first plan"});
     let fence = registry.service.fence("handover").await;

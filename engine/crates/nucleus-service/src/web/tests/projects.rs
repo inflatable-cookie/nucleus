@@ -1840,18 +1840,25 @@ async fn pair_planner_board(board: &Router, actor: &str) -> String {
         .to_owned()
 }
 
-async fn acp_keys(api: &Router, path: &str, actor: &str) -> (String, String) {
-    let res = caller_request(api, Method::POST, path, actor, json!({})).await;
+async fn acp_keys(registry: &Registry, task: &str, actor: &str) -> (String, String) {
+    let res = caller_request(
+        &registry.api,
+        Method::POST,
+        &format!("/v1/tasks/{task}/acp"),
+        actor,
+        json!({}),
+    )
+    .await;
     assert_eq!(res.status(), StatusCode::OK);
     let body = json_body(res).await;
     let binding: nucleus_core::acp::Binding = serde_json::from_str(
         &std::fs::read_to_string(body["bindingPath"].as_str().unwrap()).unwrap(),
     )
     .unwrap();
-    (
-        hex::encode(binding.credential),
-        hex::encode(binding.command_credential.unwrap()),
-    )
+    assert!(binding.command_credential.is_none());
+    let writer = [0x42; 32];
+    seed_legacy_writer(&registry.service, task, &writer);
+    (hex::encode(binding.credential), hex::encode(writer))
 }
 
 async fn assert_board_reauthorized(board: &Router, cookie: &str, task_id: &str) {

@@ -38,10 +38,14 @@ operator check.
 See the [controller boundary](../../../engine/crates/nucleus-service/src/web.rs)
 and [project enrollment](../../../engine/crates/nucleus-service/src/enrollment.rs).
 
-An ACP task session bound by a T3 controller stores the issuing thread alongside
-its credential digests. After proof loss or an engine restart, the session
-reauthorizes that thread by the same verification path, including from a
-scratch folder without a planner binding.
+`nucleus bind-acp` attaches a reader scoped to one task. Every manual
+attachment rotates the reader and clears any existing writer for that task.
+Legacy read-only options still work. See [Spec 070, ruling 79](../specs/070-small-engine.md#rulings).
+
+A manual binding issued by a T3 controller records the issuing thread so
+the reader can reauthorize after proof loss or a restart, including from
+a scratch folder without a planner binding. The service still reads existing
+session records and verifies their credentials.
 
 A report ticket belongs to one task and run. The endpoint authenticates the
 bound instance before applying a report. A revoked or replaced run cannot report

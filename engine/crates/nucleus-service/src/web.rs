@@ -707,26 +707,13 @@ async fn authorize_task(
     Ok(next.run(request).await)
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct BindOptions {
-    #[serde(default)]
-    read_only: bool,
-}
-
 async fn bind_acp(
     State(api): State<Api>,
     TaskPath(id): TaskPath,
     Extension(ControllerDigest(controller)): Extension<ControllerDigest>,
-    Extension(authority): Extension<Authority>,
     Extension(scope): Extension<ControllerScope>,
-    Query(options): Query<BindOptions>,
 ) -> Result<Json<MintedSession>, ApiError> {
-    Ok(Json(
-        api.service
-            .bind_acp(&id, controller, &authority, &scope, options.read_only)
-            .await?,
-    ))
+    Ok(Json(api.service.bind_acp(&id, controller, &scope).await?))
 }
 
 fn run_api_error(error: ServiceError) -> ApiError {

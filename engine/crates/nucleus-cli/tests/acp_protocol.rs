@@ -502,21 +502,24 @@ async fn loopback() -> (
             .expect("private directory");
     }
     let pointer = home.path().join("binding.json");
-    let binding = Binding {
-        session_id: SESSION.into(),
-        task_id: "fixture".into(),
-        endpoint,
-        credential: [5; 32],
-        command_credential: Some([6; 32]),
-        scratch_dir: Some(scratch),
-    };
+    let credential = [5_u8; 32];
+    let command_credential = [6_u8; 32];
+    // Keep the legacy wire field names independent of the current serializer.
+    let binding = json!({
+        "sessionId": SESSION,
+        "taskId": "fixture",
+        "endpoint": endpoint.to_string(),
+        "credential": credential,
+        "commandCredential": command_credential,
+        "scratchDir": scratch,
+    });
     write_pointer(&pointer, &binding);
     let agent = AgentIo::spawn(Some(&pointer), Some(&checkout));
     (agent, fixture, home, server)
 }
 
 #[tokio::test]
-async fn attach_retries_engine_error_and_succeeds() {
+async fn legacy_writer_binding_attaches_after_a_transient_read_error() {
     let (mut agent, fixture, _home, server) = loopback().await;
     fixture.detail_failures.store(1, Ordering::Relaxed);
     let opened = agent
@@ -727,6 +730,7 @@ async fn the_current_prompt_keeps_the_hold_through_pause_and_a_read_failure() {
     let pointer = home.path().join("binding.json");
     let mut renewed: Binding =
         serde_json::from_reader(std::fs::File::open(&pointer).unwrap()).unwrap();
+    assert_eq!(renewed.command_credential, Some([6; 32]));
     renewed.credential = [7; 32];
     let new_pointer = home.path().join("binding.new");
     write_pointer(&new_pointer, &renewed);
