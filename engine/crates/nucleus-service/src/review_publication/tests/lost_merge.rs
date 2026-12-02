@@ -1003,3 +1003,207 @@ async fn scheduled(service: &Service) -> Action {
     assert_eq!(outcome.task, TASK);
     outcome.result.unwrap()
 }
+
+fn unreadable_graphql_reply(label: &str, head: &Head) -> (StatusCode, Value) {
+    match label {
+        "http_502" => (StatusCode::BAD_GATEWAY, json!({"message": "Bad Gateway"})),
+        "graphql_errors" => (
+            StatusCode::OK,
+            json!({"errors": [{"type": "INTERNAL", "message": "checks unavailable"}]}),
+        ),
+        "missing_rollup" => {
+            let mut checks = forge_checks(head);
+            checks["data"]["repository"]["pullRequest"]
+                .as_object_mut()
+                .unwrap()
+                .remove("statusCheckRollup");
+            (StatusCode::OK, checks)
+        }
+        other => panic!("unexpected fixture label {other}"),
+    }
+}
+
+#[tokio::test]
+async fn unreadable_graphql_checks_hand_off_contradicted_receipt_and_exhausted_attempts() {
+    for label in ["http_502", "graphql_errors", "missing_rollup"] {
+        // Contradicted receipt: respects 60s deadline, then hands off without another write,
+        // and later closes cleanly on a confirmed merge.
+        let (remote, _home, service, server) = approved(&[MergeReply::MergedReceiptStale]).await;
+        let head = service.fixture().start.clone();
+        assert_eq!(scheduled(&service).await, WAITING, "{label}");
+        assert_eq!(sent(&remote), 1, "{label}");
+
+        *remote.graphql_reply.lock().unwrap() = Some(unreadable_graphql_reply(label, &head));
+        let service = restarted(service, &remote, 59_999);
+        assert_eq!(scheduled(&service).await, WAITING, "{label}");
+        assert!(
+            service.task(TASK).await.unwrap().task.question().is_none(),
+            "{label}"
+        );
+        assert_eq!(sent(&remote), 1, "{label}");
+
+        at(&service, 60_000);
+        assert_eq!(scheduled(&service).await, RECEIPT_CONTRADICTED, "{label}");
+        assert_eq!(sent(&remote), 1, "{label}");
+        let asked_detail: Value =
+            serde_json::from_str(&journal_detail(&service, "question_asked")).unwrap();
+        assert_eq!(asked_detail["receiptCommit"], json!(RECEIPT_SHA));
+        assert_eq!(asked_detail["observedHead"], json!(head));
+        assert_eq!(asked_detail["observedState"], json!("open"));
+
+        remote.merged.store(true, Ordering::Relaxed);
+        assert_eq!(
+            scheduled(&service).await,
+            Action::Advance(Phase::Merging),
+            "{label}"
+        );
+        assert_eq!(
+            scheduled(&service).await,
+            Action::Advance(Phase::Closing),
+            "{label}"
+        );
+        assert_eq!(sent(&remote), 1, "{label}");
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn unreadable_graphql_checks_hand_off_three_unanswered_attempts_without_fourth_write() {
+    for label in ["http_502", "graphql_errors", "missing_rollup"] {
+        let (remote, _home, mut service, server) = approved(&[MergeReply::Lost; 4]).await;
+        let head = service.fixture().start.clone();
+        for attempt in 1..=3 {
+            let due = u64::from(attempt - 1) * 60_000;
+            at(&service, due);
+            assert_eq!(advance(&service).await.unwrap(), WAITING, "{label}");
+            assert_eq!(sent(&remote), usize::from(attempt), "{label}");
+            assert_eq!(unanswered(&service).await, Some(attempt), "{label}");
+        }
+
+        *remote.graphql_reply.lock().unwrap() = Some(unreadable_graphql_reply(label, &head));
+        service = restarted(service, &remote, 179_999);
+        assert_eq!(scheduled(&service).await, WAITING, "{label}");
+        assert!(
+            service.task(TASK).await.unwrap().task.question().is_none(),
+            "{label}"
+        );
+        assert_eq!(sent(&remote), 3, "{label}");
+
+        at(&service, 180_000);
+        assert_eq!(scheduled(&service).await, HANDED_OVER, "{label}");
+        assert_eq!(sent(&remote), 3, "{label}");
+
+        let service = restarted(service, &remote, 600_000);
+        for _ in 0..2 {
+            assert_eq!(
+                scheduled(&service).await,
+                Action::Wait(WaitReason::Question),
+                "{label}"
+            );
+        }
+        assert_eq!(sent(&remote), 3, "{label}");
+
+        // Operator retry clears the question while GraphQL is still down,
+        // yet unknown checks continue to block any 4th write.
+        let retry = nucleus_core::Command::Answer(nucleus_core::Answer::Retry);
+        service.command(TASK, &operator(), retry).await.unwrap();
+        assert_eq!(scheduled(&service).await, WAITING, "{label}");
+        assert_eq!(sent(&remote), 3, "{label}");
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn unknown_checks_read_failure_and_target_mismatch_block_writes_and_handoff() {
+    // Unknown checks after 1 unanswered attempt block any new write even past 60s.
+    for label in ["graphql_errors", "missing_rollup"] {
+        let (remote, _home, service, server) = approved(&[MergeReply::Lost; 2]).await;
+        let head = service.fixture().start.clone();
+        assert_eq!(advance(&service).await.unwrap(), WAITING, "{label}");
+        assert_eq!(sent(&remote), 1, "{label}");
+        *remote.graphql_reply.lock().unwrap() = Some(unreadable_graphql_reply(label, &head));
+        let service = restarted(service, &remote, 60_000);
+        assert_eq!(advance(&service).await.unwrap(), WAITING, "{label}");
+        assert!(
+            service.task(TASK).await.unwrap().task.question().is_none(),
+            "{label}"
+        );
+        assert_eq!(sent(&remote), 1, "{label}");
+        server.abort();
+    }
+
+    // After 3 unanswered attempts past 60s, REST read failure or state/head/base mismatch
+    // never hands off and never sends a 4th write.
+    let moved = "e".repeat(40);
+    for case in [
+        "rest_500",
+        "rest_base",
+        "rest_url",
+        "graphql_base",
+        "graphql_head",
+        "graphql_state",
+        "graphql_base_oid",
+        "merged",
+    ] {
+        let (remote, _home, service, server) = approved(&[MergeReply::Lost; 4]).await;
+        for attempt in 1_u64..=3 {
+            at(&service, (attempt - 1) * 60_000);
+            assert_eq!(advance(&service).await.unwrap(), WAITING, "{case}");
+        }
+        assert_eq!(sent(&remote), 3, "{case}");
+        let head = service.fixture().start.clone();
+        match case {
+            "rest_500" => remote.pull_unreadable.store(true, Ordering::Relaxed),
+            "rest_base" => remote
+                .pull_changes
+                .lock()
+                .unwrap()
+                .push(("/base/ref", json!("release"))),
+            "rest_url" => remote
+                .pull_changes
+                .lock()
+                .unwrap()
+                .push(("/html_url", json!("https://github.com/other/repo/pull/1"))),
+            "graphql_base" | "graphql_head" | "graphql_state" | "graphql_base_oid" => {
+                let mut checks = forge_checks(&head);
+                let pr = &mut checks["data"]["repository"]["pullRequest"];
+                match case {
+                    "graphql_base" => pr["baseRefName"] = json!("release"),
+                    "graphql_head" => pr["headRefOid"] = json!(moved),
+                    "graphql_state" => pr["state"] = json!("CLOSED"),
+                    _ => pr["baseRefOid"] = json!(moved),
+                }
+                *remote.graphql_reply.lock().unwrap() = Some((StatusCode::OK, checks));
+            }
+            _ => {
+                remote.merged.store(true, Ordering::Relaxed);
+                *remote.graphql_reply.lock().unwrap() =
+                    Some((StatusCode::BAD_GATEWAY, json!({"message": "Bad Gateway"})));
+            }
+        }
+        let service = restarted(service, &remote, 180_000);
+        let result = advance(&service).await;
+        match case {
+            "rest_500" => assert!(matches!(result, Err(ServiceError::Forge(_))), "{case}"),
+            "rest_base" | "graphql_base" => assert!(
+                matches!(result, Err(ServiceError::Forge(ForgeError::BaseChanged))),
+                "{case}: {result:?}"
+            ),
+            "rest_url" => assert!(
+                matches!(result, Err(ServiceError::Forge(ForgeError::Identity))),
+                "{case}: {result:?}"
+            ),
+            "graphql_head" | "graphql_state" | "graphql_base_oid" => assert!(
+                matches!(result, Err(ServiceError::Forge(ForgeError::Incomplete))),
+                "{case}: {result:?}"
+            ),
+            _ => assert_eq!(result.unwrap(), Action::Advance(Phase::Closing), "{case}"),
+        }
+        assert!(
+            service.task(TASK).await.unwrap().task.question().is_none(),
+            "{case}"
+        );
+        assert_eq!(sent(&remote), 3, "{case}");
+        server.abort();
+    }
+}

@@ -326,11 +326,13 @@ The operator gets an Inbox question after three unanswered attempts, when the
 base tip has moved since an unanswered one and nothing else sends the task back
 to work, or when readback keeps showing the PR open at the same head 60 seconds
 after the positive merge receipt was durably recorded. The question includes
-the receipt commit and the open readback. Pending checks do not delay either the
-receipt handoff or the exhausted-attempts handoff. **Send merge again** clears
-only its bound PR, head and question to allow a new round.
-**Leave unmerged** parks the task and tells its planner once. A merge made on
-GitHub closes the question.
+the receipt commit and the open readback. Pending checks or unreadable GraphQL
+check enrichment do not delay either the receipt handoff or the
+exhausted-attempts handoff when REST verifies the PR is still open at the
+recorded head and base; unknown checks still block any new merge write.
+**Send merge again** clears only its bound PR, head and question to allow a new
+round. **Leave unmerged** parks the task and tells its planner once. A merge
+made on GitHub closes the question.
 
 On the operator's instruction, a verified planner may record either answer
 through the [planner decision route](service-boundary.md#planner-actions).

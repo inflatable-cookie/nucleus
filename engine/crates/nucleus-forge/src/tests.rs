@@ -379,11 +379,17 @@ async fn open_pull_without_a_rest_merge_commit_observes_only_the_selected_checks
     let mut response = checks('a', "SUCCESS");
     response["data"]["repository"]["pullRequest"]["statusCheckRollup"] = json!({"state":"SUCCESS"});
     let (forge, calls) = server(vec![Some(open), Some(response)]);
+    let attempt = forge
+        .merge_and_readback(&task_with_approval(), &target, false, admit_merge)
+        .await
+        .expect("missing contexts preserves open PR with unknown checks");
+    assert_eq!(attempt.write, MergeWrite::Skipped);
     assert!(matches!(
-        forge
-            .merge_and_readback(&task_with_approval(), &target, false, admit_merge)
-            .await,
-        Err(ForgeError::Incomplete)
+        attempt.observed,
+        Ok(Forge::Open {
+            checks: CheckState::Unknown,
+            ..
+        })
     ));
     assert!(
         calls
@@ -673,8 +679,10 @@ async fn a_graphql_rate_error_uses_the_reset_before_interpreting_partial_data() 
 #[tokio::test]
 async fn a_graphql_problem_names_the_failed_read_without_copying_the_body() {
     let target = branches().target(PR_URL).expect("target");
+    let mut merged = pull('a', true);
+    merged["merge_commit_sha"] = Value::Null;
     let (forge, calls) = server(vec![
-        Some(pull('a', false)),
+        Some(merged),
         Some(json!({"errors":[{"message":"synthetic-value", "type":"INVALID_QUERY"}]})),
     ]);
     let error = forge.observe(&target).await.expect_err("query rejected");
@@ -792,7 +800,13 @@ async fn a_selected_check_rollup_must_be_present_even_when_null() {
                 })
             ));
         } else {
-            assert!(matches!(result, Err(ForgeError::Incomplete)));
+            assert!(matches!(
+                result,
+                Ok(Forge::Open {
+                    checks: CheckState::Unknown,
+                    ..
+                })
+            ));
         }
         assert_eq!(server.join().unwrap().len(), 2);
     }
@@ -1329,7 +1343,7 @@ async fn single_check_page_requires_the_observed_base_commit() {
         let page = reply["data"]["repository"]["pullRequest"]
             .as_object_mut()
             .unwrap();
-        if let Some(oid) = oid {
+        if let Some(oid) = &oid {
             page.insert("baseRefOid".into(), json!(oid));
         } else {
             page.remove("baseRefOid");
@@ -1338,7 +1352,17 @@ async fn single_check_page_requires_the_observed_base_commit() {
         let result = forge
             .observe_for_merge(&branches().target(PR_URL).unwrap())
             .await;
-        assert!(matches!(result, Err(ForgeError::Incomplete)));
+        if oid.is_some() {
+            assert!(matches!(result, Err(ForgeError::Incomplete)));
+        } else {
+            assert!(matches!(
+                result,
+                Ok(Forge::Open {
+                    checks: CheckState::Unknown,
+                    ..
+                })
+            ));
+        }
         assert_eq!(calls.join().unwrap().len(), 2);
     }
 }
@@ -1416,11 +1440,17 @@ async fn a_missing_review_decision_stops_before_another_page_or_merge_put() {
             pages.push(Some(check_page('a', 'b', None, &json!([]))));
         }
         let (forge, calls) = server(pages);
+        let attempt = forge
+            .merge_and_readback(&task, &target, false, admit_merge)
+            .await
+            .expect("missing reviewDecision preserves open PR");
+        assert_eq!(attempt.write, MergeWrite::Skipped);
         assert!(matches!(
-            forge
-                .merge_and_readback(&task, &target, false, admit_merge)
-                .await,
-            Err(ForgeError::Incomplete)
+            attempt.observed,
+            Ok(Forge::Open {
+                checks: CheckState::Unknown,
+                ..
+            })
         ));
         if paged {
             // Independently read the available second page. Its explicit null is valid.
@@ -1428,7 +1458,10 @@ async fn a_missing_review_decision_stops_before_another_page_or_merge_put() {
                 .query_pull(&target, CHECKS_QUERY, true, cursor)
                 .await
                 .unwrap();
-            assert!(second.checks(&sha('a'), "main", &sha('b'), true).is_ok());
+            assert!(matches!(
+                second.checks(&sha('a'), "main", &sha('b'), true),
+                Ok(Some(_))
+            ));
         }
         let requests = calls.join().unwrap();
         assert_eq!(requests.len(), if paged { 3 } else { 2 });
@@ -1988,4 +2021,163 @@ async fn a_second_read_waits_until_the_first_body_finishes() {
     );
     assert_eq!((one.unwrap(), two.unwrap()), (12, 34));
     server.join().unwrap();
+}
+
+#[tokio::test]
+async fn open_pr_evidence_survives_graphql_check_failures_and_blocks_merge() {
+    let target = branches().target(PR_URL).expect("target");
+    let expected = Forge::Open {
+        pr: PullRequest {
+            url: PR_URL.into(),
+            head: sha('a'),
+        },
+        checks: CheckState::Unknown,
+    };
+    let mut missing_rollup = checks('a', "SUCCESS");
+    missing_rollup["data"]["repository"]["pullRequest"]
+        .as_object_mut()
+        .unwrap()
+        .remove("statusCheckRollup");
+    let failures = [
+        FixtureReply::ok(json!({"errors":[{"message":"checks unavailable","type":"INTERNAL"}]})),
+        FixtureReply::ok(missing_rollup),
+        FixtureReply {
+            status: 502,
+            headers: "",
+            body: json!({"message": "Bad Gateway"}),
+        },
+    ];
+    for failure in failures {
+        let (forge, calls) = scripted(vec![
+            Some(FixtureReply::ok(pull('a', false))),
+            Some(FixtureReply {
+                status: failure.status,
+                headers: failure.headers,
+                body: failure.body.clone(),
+            }),
+        ]);
+        assert_eq!(forge.observe(&target).await.unwrap(), expected);
+        assert_eq!(calls.join().unwrap().len(), 2);
+
+        let (forge, calls) = scripted(vec![
+            Some(FixtureReply::ok(pull('a', false))),
+            Some(FixtureReply {
+                status: failure.status,
+                headers: failure.headers,
+                body: failure.body.clone(),
+            }),
+        ]);
+        assert_eq!(forge.observe_for_merge(&target).await.unwrap(), expected);
+        assert_eq!(calls.join().unwrap().len(), 2);
+
+        let (forge, calls) = scripted(vec![
+            Some(FixtureReply::ok(pull('a', false))),
+            Some(failure),
+        ]);
+        let attempt = forge
+            .merge_and_readback(&task_with_approval(), &target, false, admit_merge)
+            .await
+            .expect("preflight preserves open PR");
+        assert_eq!(attempt.write, MergeWrite::Skipped);
+        assert_eq!(attempt.observed.unwrap(), expected);
+        let requests = calls.join().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(
+            requests
+                .iter()
+                .all(|request| !request.method_and_path.starts_with("PUT "))
+        );
+    }
+
+    // A paged check failure on page 2 still preserves the verified open PR and skips PUT.
+    let (forge, calls) = scripted(vec![
+        Some(FixtureReply::ok(pull('a', false))),
+        Some(FixtureReply::ok(check_page(
+            'a',
+            'b',
+            Some("page-2"),
+            &json!([]),
+        ))),
+        Some(FixtureReply {
+            status: 502,
+            headers: "",
+            body: json!({"message": "Bad Gateway"}),
+        }),
+    ]);
+    let attempt = forge
+        .merge_and_readback(&task_with_approval(), &target, false, admit_merge)
+        .await
+        .expect("page-2 failure preserves open PR");
+    assert_eq!(attempt.write, MergeWrite::Skipped);
+    assert_eq!(attempt.observed.unwrap(), expected);
+    assert_eq!(calls.join().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn readback_rules_hold_when_graphql_checks_fail_after_a_write() {
+    let target = branches().target(PR_URL).expect("target");
+    let mut moved_base = pull('a', false);
+    moved_base["base"]["sha"] = json!(sha('d'));
+    let mut refused_moved = ready_preflight();
+    refused_moved.extend([
+        Some(FixtureReply {
+            status: 405,
+            headers: "",
+            body: json!({"message": "Base branch was modified"}),
+        }),
+        Some(FixtureReply::ok(moved_base)),
+        Some(FixtureReply {
+            status: 502,
+            headers: "",
+            body: json!({}),
+        }),
+    ]);
+    let (forge, calls) = scripted(refused_moved);
+    let attempt = forge
+        .merge_and_readback(&task_with_approval(), &target, false, admit_merge)
+        .await
+        .expect("refused readback");
+    assert_eq!(
+        attempt.write,
+        MergeWrite::Refused {
+            status: StatusCode::METHOD_NOT_ALLOWED
+        }
+    );
+    assert_eq!(
+        attempt.observed.unwrap(),
+        Forge::Open {
+            pr: PullRequest {
+                url: PR_URL.into(),
+                head: sha('a'),
+            },
+            checks: CheckState::BaseMoved,
+        }
+    );
+    assert_eq!(calls.join().unwrap().len(), 6);
+
+    let mut head_mismatch = ready_preflight();
+    head_mismatch.extend([
+        Some(FixtureReply {
+            status: 409,
+            headers: "",
+            body: json!({"message": "Head branch was modified"}),
+        }),
+        Some(FixtureReply::ok(pull('a', false))),
+        Some(FixtureReply {
+            status: 502,
+            headers: "",
+            body: json!({}),
+        }),
+    ]);
+    let (forge, calls) = scripted(head_mismatch);
+    let attempt = forge
+        .merge_and_readback(&task_with_approval(), &target, false, admit_merge)
+        .await
+        .expect("head mismatch readback");
+    assert_eq!(attempt.write, MergeWrite::HeadMismatch);
+    assert!(matches!(
+        attempt.observed,
+        Err(ForgeError::HeadNotRefreshed)
+    ));
+    assert_eq!(calls.join().unwrap().len(), 6);
 }

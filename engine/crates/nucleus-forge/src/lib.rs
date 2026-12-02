@@ -617,29 +617,53 @@ impl GitHub {
     ) -> Result<Forge, ForgeError> {
         let pull = self.confirm_merge_commit(target, pull).await?;
         let checks = if !pull.merged && pull.state == PullState::Open {
-            let page = self.query_pull(target, CHECKS_QUERY, merge, None).await?;
-            let mut checks =
-                page.checks(&pull.head.sha, &target.branches.base, &pull.base.sha, merge)?;
-            let mut cursors = std::collections::BTreeSet::new();
-            while let Some(cursor) = checks.next_cursor() {
-                if cursors.len() + 1 >= MAX_CHECK_PAGES || !cursors.insert(cursor.to_owned()) {
-                    return pull.forge(CheckState::Unknown);
-                }
-                let page = self
-                    .query_pull(target, CHECKS_QUERY, true, Some(cursor))
-                    .await?;
-                checks.append(page.checks(
-                    &pull.head.sha,
-                    &target.branches.base,
-                    &pull.base.sha,
-                    true,
-                )?)?;
+            match self.observe_checks(target, &pull, merge).await {
+                Ok(checks) => checks,
+                Err(
+                    ForgeError::GraphQlRejected
+                    | ForgeError::Http(_)
+                    | ForgeError::Status(_)
+                    | ForgeError::Decode { .. }
+                    | ForgeError::Oversize,
+                ) => CheckState::Unknown,
+                Err(error) => return Err(error),
             }
-            checks.state(merge)
         } else {
             CheckState::Unknown
         };
         pull.forge(checks)
+    }
+
+    async fn observe_checks(
+        &self,
+        target: &PullTarget,
+        pull: &Pull,
+        merge: bool,
+    ) -> Result<CheckState, ForgeError> {
+        let page = self.query_pull(target, CHECKS_QUERY, merge, None).await?;
+        let Some(mut checks) =
+            page.checks(&pull.head.sha, &target.branches.base, &pull.base.sha, merge)?
+        else {
+            return Ok(CheckState::Unknown);
+        };
+        let mut cursors = std::collections::BTreeSet::new();
+        while let Some(cursor) = checks.next_cursor() {
+            if cursors.len() + 1 >= MAX_CHECK_PAGES || !cursors.insert(cursor.to_owned()) {
+                return Ok(CheckState::Unknown);
+            }
+            let page = self
+                .query_pull(target, CHECKS_QUERY, true, Some(cursor))
+                .await?;
+            let Some(next) =
+                page.checks(&pull.head.sha, &target.branches.base, &pull.base.sha, true)?
+            else {
+                return Ok(CheckState::Unknown);
+            };
+            if !checks.append(next) {
+                return Ok(CheckState::Unknown);
+            }
+        }
+        Ok(checks.state(merge))
     }
 
     async fn confirm_merge_commit(

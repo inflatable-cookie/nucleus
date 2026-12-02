@@ -67,6 +67,7 @@ struct ForgeFixture {
     /// JSON pointers and values written over the PR REST reply.
     pull_changes: Mutex<Vec<(&'static str, Value)>>,
     checks_pending: AtomicBool,
+    graphql_reply: Mutex<Option<(StatusCode, Value)>>,
     pull_unreadable: AtomicBool,
     hold: Mutex<Option<(&'static str, usize)>>,
     held: Notify,
@@ -93,6 +94,7 @@ impl ForgeFixture {
             merge_replies: Mutex::default(),
             pull_changes: Mutex::default(),
             checks_pending: AtomicBool::new(false),
+            graphql_reply: Mutex::default(),
             pull_unreadable: AtomicBool::new(false),
             hold: Mutex::default(),
             held: Notify::new(),
@@ -293,7 +295,10 @@ async fn create_service(
                 move |State(remote): State<Arc<ForgeFixture>>, headers: HeaderMap| async move {
                     assert_eq!(bearer(&headers), OPERATOR);
                     remote.arrive("graphql").await;
-                    Json(remote.changed(graph.0, graph.1).1)
+                    if let Some((status, body)) = remote.graphql_reply.lock().unwrap().clone() {
+                        return (status, Json(body)).into_response();
+                    }
+                    Json(remote.changed(graph.0, graph.1).1).into_response()
                 },
             ),
         )
