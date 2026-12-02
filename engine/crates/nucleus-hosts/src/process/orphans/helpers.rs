@@ -34,11 +34,7 @@ impl Inventory {
         };
         let inside = |pid: u32| {
             self.processes.get(&pid).is_some_and(|process| {
-                !process.ambiguous_path
-                    && process
-                        .cwd
-                        .as_deref()
-                        .is_some_and(|cwd| roots.iter().any(|root| cwd.starts_with(root)))
+                !process.ambiguous_path && roots.iter().any(|root| process.under(root))
             })
         };
         let candidates: BTreeMap<u32, u32> = self
@@ -73,25 +69,14 @@ impl Inventory {
             .filter(|(_, line)| is_provider_app_server(&line.executable, &line.arguments))
             .map(|(pid, _)| pid)
             .collect();
-        let mut trees = Vec::new();
-        for (&root, provider) in &candidates {
-            if !providers.contains(provider) {
-                continue;
-            }
-            let mut tree = vec![root];
-            let mut index = 0;
-            while let Some(&parent) = tree.get(index) {
-                tree.extend(
-                    self.processes
-                        .iter()
-                        .filter_map(|(&pid, process)| (process.parent == parent).then_some(pid)),
-                );
-                index += 1;
-            }
-            if !tree.contains(server) && !tree.contains(&std::process::id()) {
-                trees.push((*provider, tree));
-            }
-        }
+        let trees: Vec<(u32, Vec<u32>)> = candidates
+            .iter()
+            .filter(|(_, provider)| providers.contains(provider))
+            .filter_map(|(&root, &provider)| {
+                self.descendant_tree(root, *server)
+                    .map(|tree| (provider, tree))
+            })
+            .collect();
         let ids: BTreeMap<u32, u32> = trees
             .iter()
             .flat_map(|(_, tree)| tree.iter().map(|&pid| (pid, tree[0])))
@@ -129,6 +114,10 @@ impl Inventory {
 /// The checkout directory's creation time, read off the async worker because the
 /// work volume can stall.
 async fn created_seconds(checkout: &Path) -> Result<i64, HostError> {
+    #[cfg(test)]
+    if let Ok(created) = super::SCAN_FIXTURE.try_with(|fixture| fixture.created) {
+        return Ok(created);
+    }
     let checkout = checkout.to_owned();
     let read = tokio::task::spawn_blocking(move || std::fs::metadata(checkout)?.created());
     let created = time::timeout(DEADLINE, read)
