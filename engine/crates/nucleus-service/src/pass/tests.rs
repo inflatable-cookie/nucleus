@@ -1026,6 +1026,7 @@ async fn a_running_review_waits_for_its_deadline_without_reading_the_forge() {
     {
         let mut state = service.state.lock().await;
         crate::tests::assert_scheduled_wait(
+            &service,
             &mut state,
             "reviewer",
             WaitReason::Running,

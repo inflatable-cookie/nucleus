@@ -773,16 +773,13 @@ async fn a_move_during_the_forge_read_prevents_stale_launch() {
 
     assert_eq!(moved.version, stale.version + 1);
     assert_eq!(service.task(id).await.expect("current row"), moved);
-    assert_eq!(
-        service
-            .state
-            .lock()
-            .await
-            .schedule
-            .take_ready(Instant::now(), &BTreeSet::new(), None)
-            .map(|task| task.id),
-        Some(id.into())
+    let scheduled = service.take_ready(
+        &mut *service.state.lock().await,
+        Instant::now(),
+        &BTreeSet::new(),
+        &mut None,
     );
+    assert_eq!(scheduled.map(|task| task.id), Some(id.into()));
     let worktrees = service.worktrees();
     let checkout = worktrees
         .checkout(&service.fixture().checkout, REPOSITORY, id)
@@ -911,9 +908,8 @@ async fn proven_unsent_preflights_replan_without_fencing_the_task_version() {
             .unwrap();
         let mut state = service.state.lock().await;
         let due = state.schedule.due("unsent").unwrap();
-        let scheduled = state
-            .schedule
-            .take_ready(due, &BTreeSet::new(), None)
+        let scheduled = service
+            .take_ready(&mut state, due, &BTreeSet::new(), &mut None)
             .unwrap();
         assert_eq!(scheduled.id, "unsent");
         assert_eq!(
@@ -990,9 +986,8 @@ async fn a_generic_runless_check_cannot_replace_a_proven_refusal_with_a_fence() 
         let mut state = service.state.lock().await;
         let due = state.schedule.due("runless").expect("still eligible");
         assert_eq!(
-            state
-                .schedule
-                .take_ready(due, &BTreeSet::new(), None)
+            service
+                .take_ready(&mut state, due, &BTreeSet::new(), &mut None)
                 .unwrap()
                 .id,
             "runless"
@@ -1165,6 +1160,7 @@ pub(super) fn archived_checkout_rows(binding: &Binding, task: &Task) -> Vec<Valu
 }
 
 pub(super) fn assert_scheduled_wait(
+    service: &Service,
     state: &mut State,
     task: &str,
     reason: WaitReason,
@@ -1176,9 +1172,13 @@ pub(super) fn assert_scheduled_wait(
     assert_eq!(wait.reason, Some(reason));
     assert!((pass_started + delay..=wait.since + delay).contains(&due));
     assert!(
-        state
-            .schedule
-            .take_ready(due - Duration::from_nanos(1), &BTreeSet::new(), None)
+        service
+            .take_ready(
+                state,
+                due - Duration::from_nanos(1),
+                &BTreeSet::new(),
+                &mut None,
+            )
             .is_none()
     );
     due
@@ -1300,6 +1300,7 @@ async fn run_workspace_recheck(
     let recovery = {
         let mut state = service.state.lock().await;
         let due = assert_scheduled_wait(
+            service,
             &mut state,
             task,
             WaitReason::WorkspaceUnknown,

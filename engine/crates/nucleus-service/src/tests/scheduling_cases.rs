@@ -245,9 +245,8 @@ async fn a_due_task_stays_queued_when_its_row_cannot_be_used() {
         .expect("failed task has a retry");
     assert!(due > Instant::now());
     assert_eq!(
-        state
-            .schedule
-            .take_ready(due, &BTreeSet::new(), None)
+        service
+            .take_ready(&mut state, due, &BTreeSet::new(), &mut None)
             .unwrap()
             .id,
         "bad-scope"
@@ -291,9 +290,8 @@ async fn recorded_role_send_time_does_not_extend_an_observation_outage() {
             _ => assert_eq!(due, deadline),
         }
         assert_eq!(
-            state
-                .schedule
-                .take_ready(due, &BTreeSet::new(), None)
+            service
+                .take_ready(&mut state, due, &BTreeSet::new(), &mut None)
                 .unwrap()
                 .id,
             "sent"

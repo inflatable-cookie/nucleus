@@ -32,9 +32,13 @@ async fn an_equal_move_commits_a_revision_and_wakes_the_task() {
             crate::schedule::Priority::Refresh,
         );
     }
-    let next = state
-        .schedule
-        .take_ready(now, &std::collections::BTreeSet::new(), None)
+    let next = service
+        .take_ready(
+            &mut state,
+            now,
+            &std::collections::BTreeSet::new(),
+            &mut None,
+        )
         .expect("move wake");
     assert_eq!(next.id, "worker");
     assert_eq!(next.priority, crate::schedule::Priority::Wake);
