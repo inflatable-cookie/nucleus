@@ -186,7 +186,8 @@ export function planningEngine(now: () => number = Date.now) {
     const path = String(input).replace("/api/engine", "");
     const method = init?.method ?? "GET";
     if (path === "/session") return json({ id: "operator-session", canEditSettings: true, planningProjects: null });
-    if (path === "/settings") return json(settings(projectSettings));
+    const domain = /^\/settings\/(profiles|dispatch|projects|hosts|storage)$/.exec(path)?.[1];
+    if (domain) return json(Object.entries(settings(projectSettings)).find(([key]) => key === domain)?.[1]);
     if (path === "/tasks") return json([]);
     const match = /^\/planning\/([^/]+)\/(items|history\/item)(?:\/([^/]+))?(?:\/(park|drop|reopen|assess))?$/.exec(path);
     if (!match) return json({ error: `no route ${path}` }, 404);

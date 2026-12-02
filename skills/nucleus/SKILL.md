@@ -102,7 +102,7 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   `nucleus planner.actions` before retrying. Keep sensitive data out of reasons.
 - Send an approved brief on stdin to `nucleus task.add [PROJECT]`. For a sweep
   from a scratch thread, run `nucleus task.add PROJECT` with each project's brief.
-  Direct admission through `task.add` or `admit` requires `queue.complexity` in the
+  Direct admission through `task.add` requires `queue.complexity` in the
   brief front matter. This example uses medium.
 
   ```markdown

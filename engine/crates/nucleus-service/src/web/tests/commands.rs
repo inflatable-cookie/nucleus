@@ -169,7 +169,7 @@ async fn manual_acp_bindings_are_read_only_and_task_scoped() {
         "/v1/tasks/task-two",
         "/v1/tasks/nucleus-fixture%232",
         "/v1/events",
-        "/v1/settings",
+        "/v1/settings/dispatch",
     ] {
         assert_eq!(
             get_as(&api, path, key).await.status(),
@@ -277,7 +277,7 @@ async fn admission_commits_when_t3_is_unreachable() {
     );
     let response = post_as(
         &api,
-        "/v1/tasks",
+        "/v1/planning-current/tasks",
         &PLANNER_KEY,
         &json!({
             "id":"fixture-admit", "reference":"fixture-admit", "brief":"---\nqueue:\n  complexity: low\n---\nImplement the brief"

@@ -304,7 +304,7 @@ async fn assert_direct_admission_numbers(api: &Router) {
     assert_eq!(json_body(direct).await["number"], 2);
     let legacy = post_as(
         api,
-        "/v1/tasks",
+        &format!("{PROJECT}/tasks"),
         &PLANNER_KEY,
         &json!({
             "id":"legacy-admission","reference":"legacy-alias","brief":"---\nqueue:\n  complexity: low\n---\nAn existing CLI admission."
@@ -316,6 +316,20 @@ async fn assert_direct_admission_numbers(api: &Router) {
     assert_eq!(legacy["number"], 3);
     assert_eq!(legacy["reference"], "nucleus-fixture#3");
     assert_eq!(legacy["identity"]["reference"], "legacy-alias");
+    assert_eq!(legacy["identity"]["id"], "legacy-admission");
+    assert_eq!(legacy["identity"]["origin_thread"], "planner");
+    let duplicate = post_as(
+        api,
+        &format!("{PROJECT}/tasks"),
+        &PLANNER_KEY,
+        &json!({
+            "id":"legacy-admission", "reference":"legacy-alias", "repository":null,
+            "brief":"---\nqueue: {complexity: low}\n---\nDuplicate", "review":null,
+            "authorDeclaration":null, "planningCommit":null
+        }),
+    )
+    .await;
+    assert!(!duplicate.status().is_success());
     let tasks = json_body(get_as(api, "/v1/tasks", &PLANNER_KEY).await).await;
     assert_eq!(tasks.as_array().expect("task summaries").len(), 3);
 }

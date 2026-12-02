@@ -229,12 +229,6 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
     if (path === "/session") return json(session);
     if (path === "/profiles/catalog") return json(catalog);
     if (path === "/profiles/usage") return json(usage);
-    if (path === "/settings")
-      return json(
-        Object.fromEntries(
-          Object.entries(views).map(([key, view]) => [key, view()]),
-        ),
-      );
     if (path === "/tasks") return json([]);
     if (path === "/settings/projects/Orbit_Main/clear-planner") {
       assert.equal(init?.method, "POST");
@@ -504,7 +498,7 @@ test("the board snapshot carries the engine's settings and its dispatch mode", a
     board.pool.map((entry) => [entry.profileId, entry.group]),
     [["w", "team"]],
   );
-  assert.deepEqual(fake.reads, ["GET /settings", "GET /session"]);
+  assert.deepEqual(fake.reads, ["GET /settings/profiles", "GET /settings/dispatch", "GET /settings/projects", "GET /settings/hosts", "GET /settings/storage", "GET /session"]);
   const storage = await adapter.rpc(api.workStorage, {});
   assert.deepEqual(storage.backups, {
     newestAt: "2026-11-24T08:00:00Z",
@@ -707,13 +701,13 @@ test("the board identifies malformed projects and profiles without losing health
   const fetcher: typeof fetch = async (url, init) => {
     const response = await fake.fetcher(url, init);
     const path = String(url);
-    if (
-      !corrupt ||
-      (!path.endsWith("/settings") && !path.endsWith("/settings/projects"))
-    )
-      return response;
+    if (!corrupt || (!path.endsWith("/settings/projects") && !path.endsWith("/settings/profiles"))) return response;
     const wire = await response.json();
-    const domain = path.endsWith("/projects") ? wire : wire.projects;
+    if (path.endsWith("/profiles")) {
+      wire.value.profiles.push({ name: "Damaged", selection: null });
+      return Response.json(wire);
+    }
+    const domain = wire;
     domain.settings.value.projects.broken = {
       name: "Broken",
       repositories: false,
@@ -723,8 +717,6 @@ test("the board identifies malformed projects and profiles without losing health
       ...domain.settings.value.projects.lantern,
       name: "",
     };
-    if (wire.profiles)
-      wire.profiles.value.profiles.push({ name: "Damaged", selection: null });
     return Response.json(wire);
   };
   const adapter = createRustAdapter(createRustApi(fetcher));
@@ -914,9 +906,9 @@ test("a saved filter keeps its owner across a registry collision and a fresh boa
   let ids = ["p-orbit-main"];
   const fetcher: typeof fetch = async (url, init) => {
     const response = await fake.fetcher(url, init);
-    if (!String(url).endsWith("/settings")) return response;
+    if (!String(url).endsWith("/settings/projects")) return response;
     const settings = await response.json();
-    const registry = settings.projects.settings.value;
+    const registry = settings.settings.value;
     const template = registry.projects.lantern;
     registry.projects = Object.fromEntries(
       ids.map((id) => [
@@ -2497,9 +2489,9 @@ test("the board reads, edits, and closes the selected project's lane when keys c
     createRustApi(async (url, init) => {
       const response = await fake.fetcher(url, init);
       const path = String(url);
-      if (path.endsWith("/settings")) {
+      if (path.endsWith("/settings/projects")) {
         const settings = await response.json();
-        settings.projects.settings.value.projects.meadow = {
+        settings.settings.value.projects.meadow = {
           name: "Meadow",
           repositories: [],
           archived: false,

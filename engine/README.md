@@ -171,7 +171,7 @@ current wait or question. Detail adds the brief, current run, PR, verdict,
 hold and paged event history. A `next` read returns the current phase, wait,
 question and available commands. A typed command endpoint handles `move`,
 `answer`, `cancel`, `amend` and `hold`/`release` for the CLI and board.
-`/v1/settings` reads the isolated engine's configuration domains. `/v1/health`
+`/v1/settings/{domain}` reads one of the isolated engine's configuration domains. `/v1/health`
 reports cached T3 status, scheduled queue depth and the oldest current waits.
 Neither read contacts an adapter.
 `/v1/events` emits the task ID and version on a change. A reconnect or missed
@@ -208,7 +208,7 @@ The engine assigns a task number per repository at admission. Loopback task
 views show the public reference separately from the internal identity used by
 runs and callbacks.
 
-The CLI's `admit`, `task`, `next`, `history` and task commands use the loopback
+The CLI's `task.add`, `task`, `next`, `history` and task commands use the loopback
 API. Every route requires the configured loopback Host and a same-origin Origin
 when supplied. `report` reads the role's owner-only ticket and the report from stdin.
 

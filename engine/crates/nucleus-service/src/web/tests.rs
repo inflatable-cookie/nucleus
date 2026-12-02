@@ -178,7 +178,7 @@ async fn reject_foreign_addresses(api: &Router, worker_path: &str, key: &[u8; 32
             assert_eq!(response.status(), StatusCode::FORBIDDEN, "{method} {path}");
         }
     }
-    let local_alias = Request::get("/v1/settings")
+    let local_alias = Request::get("/v1/settings/dispatch")
         .header("host", "localhost:9")
         .header("origin", "http://localhost:9")
         .header(

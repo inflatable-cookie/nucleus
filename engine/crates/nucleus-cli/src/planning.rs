@@ -1175,6 +1175,26 @@ mod tests {
     }
 
     #[test]
+    fn retired_commands_are_not_accepted() {
+        assert!(Cli::try_parse_from(["nucleus", "admit", "id", "ref"]).is_err());
+        assert!(Cli::try_parse_from(["nucleus", "settings"]).is_err());
+        assert!(
+            Cli::try_parse_from([
+                "nucleus",
+                "task.add",
+                "project",
+                "--id",
+                "id",
+                "--reference",
+                "ref",
+                "--repository",
+                "example/repo"
+            ])
+            .is_ok()
+        );
+    }
+
+    #[test]
     fn dispatch_commands_read_the_revision_and_send_the_change() {
         let request = |args: &[&str]| {
             let parsed =
