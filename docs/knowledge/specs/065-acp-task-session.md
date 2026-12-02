@@ -271,6 +271,11 @@ ends the turn with the reason rather than resending.
   session open that meets a socket gap does not fail the provider's first turn. Then
   it refuses with the reason: no session id is invented. A refused credential refuses
   at once.
+- In the Rust provider, an attachment and its retries leave stdio available for
+  other sessions, including cancellation of a held turn. Requests that depend on
+  the pending attachment are handled in input order after it resolves. The
+  provider bounds both in-flight attachments and queued requests, and refuses
+  excess requests with their original IDs.
 - The service unreachable mid-turn (a Nucleus roll, or a callback socket being
   replaced) does not end a held turn. The same session keeps polling after a
   bounded, doubling wait (one second, capped at thirty), with no re-minted
@@ -284,8 +289,9 @@ ends the turn with the reason rather than resending.
 - A prompt while a turn is in flight is refused (`-32602`); the client cancels
   and sends the person's text as a new prompt, which is exactly how an ACP
   client steers.
-- A closed stdin ends every held turn: a host that shuts down leaves no process
-  holding a turn nobody can release.
+- A closed stdin ends every held turn and abandons pending attachments. The Rust
+  provider drains queued output on stdin EOF and drops all session work if stdout
+  fails.
 - The agent never retries a message: unknown delivery is not permission.
 - A process that serves no ACP sessions refuses the routes rather than
   answering an empty turn.

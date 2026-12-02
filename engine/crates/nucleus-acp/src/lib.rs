@@ -6,7 +6,12 @@ mod presentation;
 mod recovery;
 
 use std::{
-    collections::BTreeMap, env, io, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration,
+    collections::{BTreeMap, VecDeque},
+    env, io,
+    net::SocketAddr,
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
 };
 
 use client::{Failure, ServiceClient};
@@ -18,19 +23,44 @@ use serde_json::{Value, json};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, BufWriter},
     sync::{Mutex, mpsc},
-    task::JoinHandle,
+    task::{JoinHandle, JoinSet},
 };
 
 const MODELS: [&str; 2] = ["nucleus", "nucleus-quiet"];
+const MAX_ATTACHMENTS: usize = 8;
+const MAX_DEFERRED_FRAMES: usize = 16;
 type Output = mpsc::UnboundedSender<Value>;
+type SessionRequest = (Value, SessionAction);
 
 struct Agent {
     output: Output,
     launch_cwd: Option<PathBuf>,
     sessions: BTreeMap<String, Session>,
+    pending: BTreeMap<String, VecDeque<SessionRequest>>,
+    attachments: JoinSet<Attachment>,
     model: &'static str,
     structured: bool,
     recovery: Option<Arc<Recovery>>,
+}
+
+enum SessionAction {
+    Open(Open),
+    Prompt(String),
+    SetModel(Option<&'static str>),
+    Cancel,
+}
+
+struct Open {
+    binding: Option<SessionBinding>,
+    cwd: PathBuf,
+    structured: bool,
+}
+
+struct Attachment {
+    session_id: String,
+    id: Value,
+    model: &'static str,
+    outcome: Result<(Session, Vec<Value>), Failure>,
 }
 
 struct Session {
@@ -68,7 +98,7 @@ pub async fn run(endpoint: Option<SocketAddr>, ensure_launcher: Option<PathBuf>)
         client::enter_scratch(workspace, &scratch).map_err(io::Error::other)?;
     }
     let (output, mut frames) = mpsc::unbounded_channel();
-    let mut writer = tokio::spawn(async move {
+    let writer = async move {
         let mut stdout = BufWriter::new(tokio::io::stdout());
         while let Some(frame) = frames.recv().await {
             let mut bytes = serde_json::to_vec(&frame).map_err(io::Error::other)?;
@@ -77,31 +107,42 @@ pub async fn run(endpoint: Option<SocketAddr>, ensure_launcher: Option<PathBuf>)
             stdout.flush().await?;
         }
         Ok::<_, io::Error>(())
-    });
+    };
+    tokio::pin!(writer);
     let mut agent = Agent {
         output,
         launch_cwd,
         sessions: BTreeMap::new(),
+        pending: BTreeMap::new(),
+        attachments: JoinSet::new(),
         model: MODELS[0],
         structured: env::var("NUCLEUS_ACP_TEXT_FALLBACK").as_deref() != Ok("1"),
         recovery: ensure_launcher.map(|path| Arc::new(Recovery::new(endpoint, path))),
     };
     let input = async {
         let mut lines = BufReader::new(tokio::io::stdin()).lines();
-        while let Some(line) = lines.next_line().await? {
-            if !line.trim().is_empty() {
-                agent.receive(&line).await;
+        loop {
+            tokio::select! {
+                line = lines.next_line() => {
+                    let Some(line) = line? else { break };
+                    if !line.trim().is_empty() {
+                        agent.receive(&line).await;
+                    }
+                }
+                Some(attachment) = agent.attachments.join_next() => {
+                    agent.attached(attachment.map_err(io::Error::other)?).await;
+                }
             }
         }
         Ok::<_, io::Error>(())
     };
     tokio::select! {
         biased;
-        written = &mut writer => return written.map_err(io::Error::other)?,
+        written = &mut writer => return written,
         read = input => read?,
     }
     drop(agent);
-    writer.await.map_err(io::Error::other)?
+    writer.await
 }
 
 impl Agent {
@@ -137,41 +178,91 @@ impl Agent {
         let method = method.expect("checked method");
         let params = &frame["params"];
         let session_id = params["sessionId"].as_str().unwrap_or_default();
-        if method == "session/cancel" {
-            if let Some(session) = self.sessions.get_mut(session_id)
-                && let Some(mut turn) = session.turn.take()
-            {
-                turn.job.abort();
-                if (&mut turn.job)
-                    .await
-                    .is_err_and(|error| error.is_cancelled())
-                {
-                    stop(&self.output, &turn.id, "cancelled");
-                }
-            }
-            return;
-        }
-        let Some(id) = frame.get("id") else {
+        let Some(id) = frame
+            .get("id")
+            .or((method == "session/cancel").then_some(&Value::Null))
+        else {
             return;
         };
-        match method {
-            "initialize" => self.initialize(id, params),
-            "authenticate" => result(&self.output, id, json!({})),
+        let action = match method {
             "session/new" | "session/load" => {
-                if let Err(failure) = self.open(id, params, method == "session/load").await {
-                    error(&self.output, id, -32000, &failure.to_string());
+                match self.prepare_open(params, method == "session/load") {
+                    Ok((session_id, open)) => {
+                        self.route(&session_id, (id.clone(), SessionAction::Open(open)))
+                            .await;
+                        return;
+                    }
+                    Err(failure) => return error(&self.output, id, -32000, &failure.to_string()),
                 }
             }
-            "session/set_model" => {
-                if let Some(model) = MODELS.into_iter().find(|model| params["modelId"] == *model) {
+            "session/cancel" => SessionAction::Cancel,
+            "session/prompt" => SessionAction::Prompt(prompt_text(&params["prompt"])),
+            "session/set_model" => SessionAction::SetModel(
+                MODELS.into_iter().find(|model| params["modelId"] == *model),
+            ),
+            "initialize" => return self.initialize(id, params),
+            "authenticate" => return result(&self.output, id, json!({})),
+            _ => return error(&self.output, id, -32601, "ACP method is unavailable."),
+        };
+        self.route(session_id, (id.clone(), action)).await;
+    }
+
+    async fn route(&mut self, session_id: &str, request: SessionRequest) {
+        let Some(queue) = self.pending.get_mut(session_id) else {
+            self.dispatch(session_id, request).await;
+            return;
+        };
+        // The attachment started with no active turn. Only earlier deferred
+        // work can make a cancel meaningful, and consecutive cancels coalesce.
+        // Keep room for a final cancel even when the queue is full.
+        if matches!(request.1, SessionAction::Cancel) {
+            if queue
+                .back()
+                .is_some_and(|(_, action)| !matches!(action, SessionAction::Cancel))
+            {
+                queue.push_back(request);
+            }
+        } else if queue.len() < MAX_DEFERRED_FRAMES {
+            queue.push_back(request);
+        } else {
+            error(
+                &self.output,
+                &request.0,
+                -32000,
+                "Too many requests are waiting for this session to attach.",
+            );
+        }
+    }
+
+    async fn dispatch(&mut self, session_id: &str, (id, action): SessionRequest) {
+        match action {
+            SessionAction::Open(open) => {
+                if let Err(failure) = self.open(session_id, &id, open) {
+                    error(&self.output, &id, -32000, &failure.to_string());
+                }
+            }
+            SessionAction::Prompt(prompt) => self.prompt(&id, session_id, prompt),
+            SessionAction::SetModel(model) => {
+                if let Some(model) = model {
                     self.model = model;
-                    result(&self.output, id, json!({}));
+                    result(&self.output, &id, json!({}));
                 } else {
-                    error(&self.output, id, -32602, "Unknown Nucleus model label.");
+                    error(&self.output, &id, -32602, "Unknown Nucleus model label.");
                 }
             }
-            "session/prompt" => self.prompt(id, session_id, params),
-            _ => error(&self.output, id, -32601, "ACP method is unavailable."),
+            SessionAction::Cancel => {
+                if let Some(session) = self.sessions.get_mut(session_id)
+                    && let Some(mut turn) = session.turn.take()
+                {
+                    turn.job.abort();
+                    if (&mut turn.job)
+                        .await
+                        .is_err_and(|error| error.is_cancelled())
+                    {
+                        stop(&self.output, &turn.id, "cancelled");
+                    }
+                }
+            }
         }
     }
 
@@ -189,21 +280,18 @@ impl Agent {
         );
     }
 
-    async fn open(&mut self, id: &Value, params: &Value, loading: bool) -> Result<(), Failure> {
+    fn prepare_open(&self, params: &Value, loading: bool) -> Result<(String, Open), Failure> {
         let cwd = params["cwd"]
             .as_str()
             .map(PathBuf::from)
             .or_else(|| self.launch_cwd.clone())
             .ok_or(Failure::Binding)?;
-        let (session_id, client) = match client::binding(&cwd) {
+        let (session_id, binding) = match client::binding(&cwd) {
             Ok(binding) => {
                 if loading && params["sessionId"] != binding.id() {
                     return Err(Failure::Binding);
                 }
-                (
-                    binding.id().to_owned(),
-                    Some(ServiceClient::new(&binding, self.recovery.clone())?),
-                )
+                (binding.id().to_owned(), Some(binding))
             }
             Err(Failure::Missing) if !loading => {
                 let mut random = [0; 16];
@@ -212,55 +300,116 @@ impl Agent {
             }
             Err(error) => return Err(error),
         };
+        let structured = self.structured && structured(params);
+        Ok((
+            session_id,
+            Open {
+                binding,
+                cwd,
+                structured,
+            },
+        ))
+    }
+
+    fn open(&mut self, session_id: &str, id: &Value, open: Open) -> Result<(), Failure> {
         if self
             .sessions
-            .get(&session_id)
+            .get(session_id)
             .is_some_and(Session::in_flight)
         {
             return Err(Failure::Refused(
                 "This session already has a prompt in progress.".into(),
             ));
         }
-        let structured = self.structured && structured(params);
-        let mut view = Presentation::default();
-        let updates = if let Some(client) = &client {
-            if client.is_inbox() {
-                client.inbox().await?;
-                Vec::new()
-            } else {
-                let detail = attach(client).await?;
-                view.update(&detail, structured, false)
-            }
-        } else {
-            Vec::new()
+        if open.binding.is_some() && self.pending.len() >= MAX_ATTACHMENTS {
+            return Err(Failure::Refused(
+                "Too many Nucleus sessions are attaching.".into(),
+            ));
+        }
+        let client = open
+            .binding
+            .as_ref()
+            .map(|binding| ServiceClient::new(binding, self.recovery.clone()))
+            .transpose()?;
+        let session = Session {
+            client,
+            cwd: open.cwd,
+            view: Arc::new(Mutex::new(Presentation::default())),
+            structured: open.structured,
+            turn: None,
         };
-        self.sessions.insert(
-            session_id.clone(),
-            Session {
-                client,
-                cwd,
-                view: Arc::new(Mutex::new(view)),
-                structured,
-                turn: None,
-            },
-        );
+        let model = self.model;
+        if session.client.is_none() {
+            self.opened(session_id, id, model, session, Vec::new());
+            return Ok(());
+        }
+        self.pending.insert(session_id.to_owned(), VecDeque::new());
+        let session_id = session_id.to_owned();
+        let id = id.clone();
+        self.attachments.spawn(async move {
+            let outcome = session
+                .initial_updates()
+                .await
+                .map(|updates| (session, updates));
+            Attachment {
+                session_id,
+                id,
+                model,
+                outcome,
+            }
+        });
+        Ok(())
+    }
+
+    async fn attached(&mut self, attachment: Attachment) {
+        let Attachment {
+            session_id,
+            id,
+            model,
+            outcome,
+        } = attachment;
+        let mut queue = self
+            .pending
+            .remove(&session_id)
+            .expect("attachment has a pending queue");
+        match outcome {
+            Ok((session, updates)) => self.opened(&session_id, &id, model, session, updates),
+            Err(failure) => error(&self.output, &id, -32000, &failure.to_string()),
+        }
+        while let Some(request) = queue.pop_front() {
+            self.dispatch(&session_id, request).await;
+            if let Some(next) = self.pending.get_mut(&session_id) {
+                *next = queue;
+                break;
+            }
+        }
+    }
+
+    fn opened(
+        &mut self,
+        session_id: &str,
+        id: &Value,
+        model: &str,
+        session: Session,
+        updates: Vec<Value>,
+    ) {
+        self.sessions.insert(session_id.to_owned(), session);
         result(
             &self.output,
             id,
             json!({
                 "sessionId":session_id,
-                "models":{"currentModelId":self.model,"availableModels":[
+                "models":{"currentModelId":model,"availableModels":[
                     {"modelId":"nucleus","name":"Nucleus"},{"modelId":"nucleus-quiet","name":"Nucleus Quiet"}
                 ]}
             }),
         );
         for update in updates {
-            notify(&self.output, &session_id, update);
+            notify(&self.output, session_id, update);
         }
-        Ok(())
     }
 
-    fn prompt(&mut self, id: &Value, session_id: &str, params: &Value) {
+    fn prompt(&mut self, id: &Value, session_id: &str, prompt: String) {
         let Some(session) = self.sessions.get_mut(session_id) else {
             error(&self.output, id, -32602, "The Nucleus session is unknown.");
             return;
@@ -284,11 +433,15 @@ impl Agent {
             return;
         }
         if client.is_inbox() {
-            let ui = prompt_text(&params["prompt"]) == "ui";
-            session.turn = Some(inbox::prompt(client, &self.output, session_id, id, ui));
+            session.turn = Some(inbox::prompt(
+                client,
+                &self.output,
+                session_id,
+                id,
+                prompt == "ui",
+            ));
             return;
         }
-        let prompt = prompt_text(&params["prompt"]);
         let view = Arc::clone(&session.view);
         let structured = session.structured;
         let cwd = session.cwd.clone();
@@ -321,6 +474,20 @@ impl Agent {
 }
 
 impl Session {
+    async fn initial_updates(&self) -> Result<Vec<Value>, Failure> {
+        let client = self.client.as_ref().expect("bound session attachment");
+        if client.is_inbox() {
+            client.inbox().await?;
+            return Ok(Vec::new());
+        }
+        let detail = attach(client).await?;
+        Ok(self
+            .view
+            .lock()
+            .await
+            .update(&detail, self.structured, false))
+    }
+
     fn in_flight(&self) -> bool {
         self.turn
             .as_ref()
