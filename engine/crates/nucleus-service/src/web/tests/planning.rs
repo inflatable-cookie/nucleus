@@ -907,6 +907,7 @@ async fn stored_label_fixture() -> (tempfile::TempDir, Service) {
                         claimed_planner_threads: vec!["past-planner".into()],
                         name: "Longhorn".into(),
                         archived: false,
+                        archive_event: None,
                         repositories: Vec::new(),
                         require_up_to_date_base: false,
                         pre_merge_check: None,

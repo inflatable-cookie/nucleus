@@ -776,6 +776,7 @@ async fn project_tell_retries_an_empty_snapshot_and_reuses_real_receipts() {
                         claimed_planner_threads: Vec::new(),
                         name: "Unbound project".into(),
                         archived: false,
+                        archive_event: None,
                         repositories: Vec::new(),
                         require_up_to_date_base: false,
                         pre_merge_check: None,

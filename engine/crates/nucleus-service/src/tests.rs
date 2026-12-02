@@ -86,6 +86,7 @@ pub(super) fn registry_fixture(forge: GitHub) -> (tempfile::TempDir, Service) {
                     claimed_planner_threads: Vec::new(),
                     name: "Fixture".into(),
                     archived: false,
+                    archive_event: None,
                     repositories: vec![RepositorySettings {
                         origin: REPOSITORY.into(),
                         path: checkout.clone(),

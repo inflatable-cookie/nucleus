@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 
 use crate::{Projects, SettingsFile, SettingsSnapshot, StorageError, Store, StoreError};
@@ -57,7 +57,8 @@ impl Store {
         let published = settings.edit(revision, |registry: &mut Projects| {
             let before = archived(registry);
             edit(registry)?;
-            recorded = record(&tx, &before, &archived(registry), registry, audit);
+            let after = archived(registry);
+            recorded = record(&tx, &before, &after, registry, audit);
             if recorded.is_err() {
                 return Err(StorageError::SettingsUnavailable);
             }
@@ -87,21 +88,42 @@ impl Store {
             "SELECT action, actor, reason, at FROM project_events
              WHERE project = ?1 ORDER BY sequence",
         )?;
-        let events = query.query_map([project], |row| {
-            Ok(ProjectEvent {
-                project: project.into(),
-                action: if row.get::<_, String>(0)? == "archive" {
-                    ProjectAction::Archive
-                } else {
-                    ProjectAction::Restore
-                },
-                actor: row.get(1)?,
-                reason: row.get(2)?,
-                at_ms: u64::try_from(row.get::<_, i64>(3)?).unwrap_or_default(),
-            })
-        })?;
+        let events = query.query_map([project], |row| row_to_event(project, row))?;
         Ok(events.collect::<Result<_, _>>()?)
     }
+
+    /// Read one archived-state event by its project and committed sequence.
+    ///
+    /// # Errors
+    /// Returns an error if the event cannot be read.
+    pub fn project_event(
+        &self,
+        project: &str,
+        sequence: i64,
+    ) -> Result<Option<ProjectEvent>, StoreError> {
+        let mut query = self.connection.prepare_cached(
+            "SELECT action, actor, reason, at FROM project_events
+             WHERE project = ?1 AND sequence = ?2",
+        )?;
+        query
+            .query_row(params![project, sequence], |row| row_to_event(project, row))
+            .optional()
+            .map_err(Into::into)
+    }
+}
+
+fn row_to_event(project: &str, row: &Row<'_>) -> rusqlite::Result<ProjectEvent> {
+    Ok(ProjectEvent {
+        project: project.into(),
+        action: if row.get::<_, String>(0)? == "archive" {
+            ProjectAction::Archive
+        } else {
+            ProjectAction::Restore
+        },
+        actor: row.get(1)?,
+        reason: row.get(2)?,
+        at_ms: u64::try_from(row.get::<_, i64>(3)?).unwrap_or_default(),
+    })
 }
 
 fn archived(registry: &Projects) -> BTreeSet<String> {
@@ -118,18 +140,19 @@ fn record(
     connection: &Connection,
     before: &BTreeSet<String>,
     after: &BTreeSet<String>,
-    registry: &Projects,
+    registry: &mut Projects,
     audit: &ProjectAudit<'_>,
 ) -> rusqlite::Result<()> {
     let restored = before
         .difference(after)
         .filter(|id| registry.projects.contains_key(*id))
-        .map(|id| (id, "restore"));
-    for (project, action) in after
+        .map(|id| (id.clone(), "restore"));
+    let transitions: Vec<_> = after
         .difference(before)
-        .map(|id| (id, "archive"))
+        .map(|id| (id.clone(), "archive"))
         .chain(restored)
-    {
+        .collect();
+    for (project, action) in transitions {
         connection.execute(
             "INSERT INTO project_events (project, at, action, actor, reason)
              VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -141,6 +164,9 @@ fn record(
                 audit.reason,
             ],
         )?;
+        if let Some(entry) = registry.projects.get_mut(&project) {
+            entry.archive_event = (action == "archive").then(|| connection.last_insert_rowid());
+        }
     }
     Ok(())
 }

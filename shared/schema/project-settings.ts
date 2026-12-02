@@ -75,6 +75,17 @@ export const responsibleThreadViewSchema = z.object({
   }).strict()),
 }).strict();
 
+export const projectArchiveAuditSchema = z
+  .object({
+    actor: z.string().min(1),
+    actorLabel: z.string().min(1).optional(),
+    reason: z.string(),
+    atMs: z.number().int().nonnegative(),
+  })
+  .strict();
+
+export type ProjectArchiveAudit = z.infer<typeof projectArchiveAuditSchema>;
+
 export const projectSettingsRowSchema = z
   .object({
     project: projectSchema,
@@ -94,6 +105,8 @@ export const projectSettingsRowSchema = z
     problems: z.array(projectSettingsProblemSchema),
     /** Rust engine (Spec 070 ruling 8): an archived project takes no new work. */
     archived: z.boolean().optional(),
+    /** Current archive event when the project is archived and the audit committed; null when unavailable. */
+    archive: projectArchiveAuditSchema.nullable().optional(),
   })
   .strict();
 

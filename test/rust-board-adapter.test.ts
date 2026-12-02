@@ -153,6 +153,14 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
     revision: String(revisions[domain] ?? 1),
     configured: true,
   });
+  let archives: Record<string, {
+    project: string;
+    action: "archive";
+    actor: string;
+    actorLabel?: string;
+    reason: string;
+    atMs: number;
+  }> = {};
   const views: Record<string, () => unknown> = {
     dispatch: () => snap(dispatch, "dispatch"),
     profiles: () => {
@@ -173,6 +181,7 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
       settings: snap(projects, "projects"),
       resolvedPlanners: { Orbit_Main: "thread-1" },
       verifiedPlanners: { Orbit_Main: ["thread-1", "claimed-thread"] },
+      archives,
     }),
     hosts: () => ({
       settings: snap({ t3: t3Settings }, "hosts"),
@@ -460,6 +469,9 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
     },
     setT3: (next: typeof t3Settings) => {
       t3Settings = next;
+    },
+    setArchives: (next: typeof archives) => {
+      archives = next;
     },
   };
 }
@@ -1067,10 +1079,21 @@ test("a full-length Rust project name round-trips through the board and Settings
   assert.equal(fake.writes.length, 1);
 });
 
-test("the archive control writes the Projects domain", async () => {
+test("the archive control writes the Projects domain and decodes current or unavailable audit", async () => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
   await adapter.rpc(api.uiSnapshot, {});
+  const auditAt = 1_796_173_500_000;
+  fake.setArchives({
+    Orbit_Main: {
+      project: "Orbit_Main",
+      action: "archive",
+      actor: "alpha-planner",
+      actorLabel: "Alpha planner",
+      reason: "Paused after release",
+      atMs: auditAt,
+    },
+  });
   await adapter.rpc(rustProjectArchive, {
     project: projectKey("Orbit_Main"),
     archived: true,
@@ -1080,6 +1103,43 @@ test("the archive control writes the Projects domain", async () => {
     projects: Record<string, { archived: boolean }>;
   };
   assert.equal(projects.projects.Orbit_Main!.archived, true);
+  const archivedSettings = await adapter.rpc(api.projectSettings, {
+    project: projectKey("Orbit_Main"),
+  });
+  assert.equal(archivedSettings.projects[0]?.archived, true);
+  assert.deepEqual(archivedSettings.projects[0]?.archive, {
+    actor: "alpha-planner",
+    actorLabel: "Alpha planner",
+    reason: "Paused after release",
+    atMs: auditAt,
+  });
+  const lanternSettings = await adapter.rpc(api.projectSettings, {
+    project: "lantern",
+  });
+  assert.equal(lanternSettings.projects[0]?.archived, false);
+  assert.equal(lanternSettings.projects[0]?.archive, undefined);
+
+  // Archived project without a current archive event surfaces null instead of guessing.
+  fake.setArchives({});
+  const unavailableSettings = await adapter.rpc(api.projectSettings, {
+    project: projectKey("Orbit_Main"),
+  });
+  assert.equal(unavailableSettings.projects[0]?.archived, true);
+  assert.equal(unavailableSettings.projects[0]?.archive, null);
+
+  // A malformed archive entry fails validated decoding loudly.
+  fake.setArchives({
+    Orbit_Main: {
+      project: "Orbit_Main",
+      action: "restore" as "archive",
+      actor: "alpha-planner",
+      reason: "Invalid action",
+      atMs: auditAt,
+    },
+  });
+  await assert.rejects(adapter.rpc(api.projectSettings, {}));
+  fake.setArchives({});
+
   const board = await adapter.rpc(api.uiSnapshot, {});
   assert.ok(
     !("unchanged" in board) && board.projects.length === 1,
