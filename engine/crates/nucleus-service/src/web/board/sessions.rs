@@ -37,6 +37,8 @@ pub(super) struct Session {
 pub(super) struct SessionStore {
     directory: StorageDirectory,
     entries: BTreeMap<String, Session>,
+    #[cfg(test)]
+    pub(super) fail_directory_sync: bool,
 }
 
 impl SessionStore {
@@ -69,7 +71,12 @@ impl SessionStore {
             Err(rustix::io::Errno::NOENT) => BTreeMap::new(),
             Err(error) => return Err(error.into()),
         };
-        let mut store = Self { directory, entries };
+        let mut store = Self {
+            directory,
+            entries,
+            #[cfg(test)]
+            fail_directory_sync: false,
+        };
         store.prune(now);
         Ok(store)
     }
@@ -80,7 +87,8 @@ impl SessionStore {
 
     /// Store a new session, reclaiming capacity first when `limit` is reached.
     /// Stale sessions expire, then the least recently used sessions are removed
-    /// in the same commit. Returns how many live sessions were evicted.
+    /// in the same commit. Returns how many live sessions were evicted and the
+    /// directory sync result after publishing the updated session file.
     pub fn insert(
         &mut self,
         key: &[u8; 32],
@@ -88,9 +96,9 @@ impl SessionStore {
         scope: ControllerScope,
         now: u64,
         limit: usize,
-    ) -> io::Result<usize> {
-        self.prune(now);
+    ) -> io::Result<(usize, io::Result<()>)> {
         let mut entries = self.entries.clone();
+        entries.retain(|_, session| session.expires_at > now);
         let mut evicted = 0;
         while entries.len() >= limit {
             let Some(oldest) = least_recently_used(&entries) else {
@@ -108,8 +116,7 @@ impl SessionStore {
                 last_used_at: now,
             },
         );
-        self.commit(entries, true)?;
-        Ok(evicted)
+        Ok((evicted, self.publish(entries, true)?))
     }
 
     pub fn authenticate(
@@ -136,26 +143,21 @@ impl SessionStore {
         entries.insert(key, session.clone());
         // Every use is written so eviction order survives a restart. Only renewals
         // wait for the disk to sync; a crash can lose the order of the last few uses.
-        self.commit(entries, refresh)?;
+        self.publish(entries, refresh)??;
         Ok(Some((session, refresh)))
     }
 
     /// Separate refusal to publish from failure to sync the published revocation.
     pub fn revoke(&mut self, now: u64) -> io::Result<(usize, io::Result<()>)> {
         let revoked = self.entries.values().filter(|s| s.expires_at > now).count();
-        let directory = self.publish(BTreeMap::new(), true)?;
-        Ok((revoked, directory.sync_all()))
+        Ok((revoked, self.publish(BTreeMap::new(), true)?))
     }
 
-    fn commit(&mut self, entries: BTreeMap<String, Session>, sync: bool) -> io::Result<()> {
-        let directory = self.publish(entries, sync)?;
-        if sync {
-            directory.sync_all()?;
-        }
-        Ok(())
-    }
-
-    fn publish(&mut self, entries: BTreeMap<String, Session>, sync: bool) -> io::Result<File> {
+    fn publish(
+        &mut self,
+        entries: BTreeMap<String, Session>,
+        sync: bool,
+    ) -> io::Result<io::Result<()>> {
         self.directory.verify().map_err(io::Error::other)?;
         let root = self.directory.path();
         let directory = File::open(root)?;
@@ -168,7 +170,11 @@ impl SessionStore {
             .persist(root.join(FILE))
             .map_err(|error| error.error)?;
         self.entries = entries;
-        Ok(directory)
+        #[cfg(test)]
+        if sync && self.fail_directory_sync {
+            return Ok(Err(io::Error::other("synthetic directory sync failure")));
+        }
+        Ok(if sync { directory.sync_all() } else { Ok(()) })
     }
 }
 
@@ -203,9 +209,11 @@ fn session_slides_after_one_day_of_activity_and_expires_after_thirty_days_idle()
     let authority = Authority::Operator {
         actor: "operator".into(),
     };
-    store
+    let (evicted, synced) = store
         .insert(&key, authority, ControllerScope::default(), 0, 64)
         .unwrap();
+    synced.unwrap();
+    assert_eq!(evicted, 0);
     assert!(!store.authenticate(&key, REFRESH_MS - 1).unwrap().unwrap().1);
     assert!(store.authenticate(&key, REFRESH_MS).unwrap().unwrap().1);
     let expires = IDLE_MS + REFRESH_MS;
@@ -230,7 +238,7 @@ fn a_full_store_of_stale_sessions_accepts_a_new_pairing_without_eviction() {
     let mut store = SessionStore::open(directory.clone(), 0).unwrap();
     // Sixty-four keys fill a store whose limit is CAPACITY.
     for n in 1..=64_u8 {
-        store
+        let (_, synced) = store
             .insert(
                 &[n; 32],
                 Authority::Operator {
@@ -241,8 +249,9 @@ fn a_full_store_of_stale_sessions_accepts_a_new_pairing_without_eviction() {
                 CAPACITY,
             )
             .unwrap();
+        synced.unwrap();
     }
-    let evicted = store
+    let (evicted, synced) = store
         .insert(
             &[65; 32],
             Authority::Operator {
@@ -253,6 +262,7 @@ fn a_full_store_of_stale_sessions_accepts_a_new_pairing_without_eviction() {
             CAPACITY,
         )
         .unwrap();
+    synced.unwrap();
     assert_eq!(evicted, 0);
     assert_eq!(store.entries.len(), 1);
 }
@@ -268,7 +278,7 @@ fn eviction_order_survives_a_restart() {
     let mut store = SessionStore::open(directory.clone(), 0).unwrap();
     let key = |n: u8| [n; 32];
     for n in 1..=64_u8 {
-        store
+        let (_, synced) = store
             .insert(
                 &key(n),
                 Authority::Operator {
@@ -279,11 +289,12 @@ fn eviction_order_survives_a_restart() {
                 CAPACITY,
             )
             .unwrap();
+        synced.unwrap();
     }
     // Device 1 was paired first but used most recently. The restart must keep that.
     assert!(store.authenticate(&key(1), 1_000).unwrap().is_some());
     let mut store = SessionStore::open(directory.clone(), 1_500).unwrap();
-    let evicted = store
+    let (evicted, synced) = store
         .insert(
             &key(65),
             Authority::Operator {
@@ -294,7 +305,71 @@ fn eviction_order_survives_a_restart() {
             CAPACITY,
         )
         .unwrap();
+    synced.unwrap();
     assert_eq!(evicted, 1);
     assert!(store.authenticate(&key(1), 2_001).unwrap().is_some());
     assert!(store.authenticate(&key(2), 2_001).unwrap().is_none());
+}
+
+#[test]
+fn insert_distinguishes_pre_rename_error_from_directory_sync_failure() {
+    const CAPACITY: usize = 2;
+    let home = tempfile::tempdir().unwrap();
+    let settings = nucleus_store::SettingsFile::open(&home.path().canonicalize().unwrap()).unwrap();
+    let storage = settings.configured_storage().unwrap();
+    let directory = storage.database();
+    directory.ensure().unwrap();
+    let mut store = SessionStore::open(directory.clone(), 0).unwrap();
+    let authority = Authority::Operator {
+        actor: "operator".into(),
+    };
+    for n in 1..=2_u8 {
+        let (_, synced) = store
+            .insert(
+                &[n; 32],
+                authority.clone(),
+                ControllerScope::default(),
+                u64::from(n),
+                CAPACITY,
+            )
+            .unwrap();
+        synced.unwrap();
+    }
+
+    let file = directory.path().join(FILE);
+    let backup = file.with_extension("backup");
+    std::fs::rename(&file, &backup).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert!(
+        store
+            .insert(
+                &[3; 32],
+                authority.clone(),
+                ControllerScope::default(),
+                10,
+                CAPACITY
+            )
+            .is_err()
+    );
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::rename(backup, &file).unwrap();
+    assert!(store.authenticate(&[1; 32], 11).unwrap().is_some());
+    assert!(store.authenticate(&[2; 32], 12).unwrap().is_some());
+    assert!(store.authenticate(&[3; 32], 12).unwrap().is_none());
+
+    store.fail_directory_sync = true;
+    let (evicted, synced) = store
+        .insert(
+            &[3; 32],
+            authority,
+            ControllerScope::default(),
+            20,
+            CAPACITY,
+        )
+        .unwrap();
+    assert_eq!(evicted, 1);
+    assert!(synced.is_err());
+    assert!(store.authenticate(&[1; 32], 21).unwrap().is_none());
+    assert!(store.authenticate(&[2; 32], 21).unwrap().is_some());
+    assert!(store.authenticate(&[3; 32], 21).unwrap().is_some());
 }
