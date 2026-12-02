@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use super::*;
 use crate::project::{LocalGit, git_gate};
-use crate::tests::archive_snapshot_reply;
+use crate::tests::{archive_snapshot_reply, git};
 
 struct ReleaseGit(Arc<git_gate::Gate>);
 
@@ -10,6 +10,242 @@ impl Drop for ReleaseGit {
     fn drop(&mut self) {
         self.0.release();
     }
+}
+
+impl ReleaseGit {
+    async fn wait_for_call(&self, call: usize) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while self.0.entered.load(Ordering::SeqCst) < call {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("retirement reached the gated Git call");
+    }
+}
+
+#[tokio::test]
+async fn detached_git_discovery_allows_unrelated_task_and_shell_commands() {
+    let (home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let (host, _archive) = empty_archive_fixture(1).await;
+    service.host = host;
+    let (row, _) = settled_cleanup_task(&service, home.path(), false).await;
+    let git_root = home.path().join("git-detached");
+    std::fs::create_dir(&git_root).unwrap();
+    service.git = LocalGit(git_root.clone());
+    let service = Arc::new(service);
+    let registered = service.fixture();
+    let worktrees = service.worktrees();
+    let checkout = worktrees
+        .checkout(&registered.checkout, REPOSITORY, &row.task.identity().id)
+        .unwrap();
+    checkout.allocate(&registered.start).unwrap();
+    std::fs::remove_file(checkout.path().join(".git")).unwrap();
+    git(&registered.checkout, &["worktree", "prune"]);
+    let binding = service
+        .project_for(row.task.identity())
+        .await
+        .unwrap()
+        .binding(&checkout)
+        .unwrap();
+    service
+        .host
+        .fixture_held_shell(&json!({"kind":"snapshot","snapshot":{
+            "snapshotSequence":1,"projects":[],"threads":live_checkout_rows(&binding, &row.task)
+        }}));
+    let gate = ReleaseGit(git_gate::install(git_root));
+    gate.0.only.set("list").unwrap();
+    let _task = service.effect(&row).await.unwrap();
+    let unrelated = async {
+        gate.wait_for_call(1).await;
+        let (shell_service, shell_binding, shell_task) =
+            (service.clone(), binding.clone(), row.task.clone());
+        let progress = tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::task::spawn_blocking(move || {
+                shell_service
+                    .host
+                    .require_idle_roles(&shell_binding, &shell_task)
+            })
+            .await
+            .unwrap()
+            .unwrap();
+            cancelled_cleanup_task(&service).await
+        })
+        .await;
+        gate.0.release();
+        assert_eq!(
+            progress
+                .expect("unrelated task command finished during Git discovery")
+                .task
+                .phase(),
+            Phase::Cancelled
+        );
+    };
+    let (outcome, ()) = tokio::join!(
+        service.retire_detached_if_idle(&row.task, &binding, &checkout),
+        unrelated
+    );
+    assert_eq!(outcome.unwrap(), Retirement::Removed);
+    assert_eq!(
+        gate.0.entered.load(Ordering::SeqCst),
+        1,
+        "rename must not repeat Git discovery"
+    );
+}
+
+#[tokio::test]
+async fn registered_retirement_rechecks_dispatch_after_the_trash_move() {
+    interrupted_registration_cleanup(false).await;
+}
+
+#[tokio::test]
+async fn detached_retirement_rechecks_the_host_project_route_after_the_trash_move() {
+    interrupted_registration_cleanup(true).await;
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise the same rename, interruption and retry in both modes"
+)]
+async fn interrupted_registration_cleanup(detached: bool) {
+    use nucleus_store::{DispatchSettings, Projects};
+
+    let (home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let (host, _archive) = empty_archive_fixture(1).await;
+    service.host = host;
+    let (row, _) = settled_cleanup_task(&service, home.path(), false).await;
+    let git_root = home.path().join("git-cleanup");
+    std::fs::create_dir(&git_root).unwrap();
+    service.git = LocalGit(git_root.clone());
+    let registered = service.fixture();
+    let worktrees = service.worktrees();
+    let checkout = worktrees
+        .checkout(&registered.checkout, REPOSITORY, &row.task.identity().id)
+        .unwrap();
+    checkout.allocate(&registered.start).unwrap();
+    let admin = PathBuf::from(git(checkout.path(), &["rev-parse", "--absolute-git-dir"]).trim());
+    let saved_admin = home.path().join("saved-admin");
+    let mode = if detached {
+        std::fs::rename(&admin, &saved_admin).unwrap();
+        std::fs::remove_file(checkout.path().join(".git")).unwrap();
+        RetireMode::Detached
+    } else {
+        RetireMode::Checkout(
+            Workspace::Clean(registered.start.clone()),
+            Some(registered.start),
+        )
+    };
+    let binding = service
+        .project_for(row.task.identity())
+        .await
+        .unwrap()
+        .binding(&checkout)
+        .unwrap();
+    service
+        .host
+        .fixture_held_shell(&json!({"kind":"snapshot","snapshot":{
+            "snapshotSequence":1,"projects":[],"threads":live_checkout_rows(&binding, &row.task)
+        }}));
+    // Gate the first repository identity read after the rename.
+    let before_rename = if detached { 1 } else { 4 };
+    let gate = ReleaseGit(git_gate::install_after(git_root, before_rename));
+    gate.0.only.set("--show-toplevel").unwrap();
+    let projects = service.settings.read::<Projects>().unwrap();
+    let dispatch = service.settings.read::<DispatchSettings>().unwrap();
+    let _task = service.effect(&row).await.unwrap();
+    let change = async {
+        gate.wait_for_call(before_rename + 1).await;
+        assert!(!checkout.path().exists());
+        let _projects = service.project_writes.write().await;
+        let mut state = service.state.lock().await;
+        if detached {
+            // A registration for the old path becomes visible only after the move.
+            std::fs::rename(&saved_admin, &admin).unwrap();
+            service
+                .publish_projects(
+                    &mut state,
+                    &projects.revision,
+                    "fixture",
+                    "Change route",
+                    |current| {
+                        current.projects.values_mut().next().unwrap().repositories[0]
+                            .host_project = Some("replacement-fixture-project".into());
+                        Ok(())
+                    },
+                )
+                .unwrap();
+        } else {
+            service
+                .publish_dispatch(&mut state, dispatch.revision, |current| {
+                    current.mode = DispatchMode::Stopped;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            state.deliver_stop().unwrap();
+        }
+        gate.0.release();
+    };
+    let (outcome, ()) = tokio::join!(
+        service.retire_guarded_if_idle(&row.task, &binding, &checkout, mode),
+        change
+    );
+    assert_eq!(outcome.unwrap(), Retirement::Deferred);
+    assert!(checkout.has_prunable_registration().unwrap());
+    assert!(!checkout.path().exists());
+    let trash = service.storage.work().path().join(".trash");
+    let trashed = std::fs::read_dir(&trash)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join("checkout");
+    assert!(trashed.is_dir());
+
+    // Restore admission and retry from the absent path, leaving the original trash entry.
+    {
+        let _projects = service.project_writes.write().await;
+        let mut state = service.state.lock().await;
+        if detached {
+            let revision = service.settings.read::<Projects>().unwrap().revision;
+            service
+                .publish_projects(
+                    &mut state,
+                    &revision,
+                    "fixture",
+                    "Restore route",
+                    move |current| {
+                        *current = projects.value;
+                        Ok(())
+                    },
+                )
+                .unwrap();
+        } else {
+            let revision = service
+                .settings
+                .read::<DispatchSettings>()
+                .unwrap()
+                .revision;
+            service
+                .publish_dispatch(&mut state, revision, |current| {
+                    current.mode = DispatchMode::Running;
+                    Ok(())
+                })
+                .await
+                .unwrap();
+        }
+    }
+    assert_eq!(
+        service
+            .retire_if_idle(&row.task, &binding, &checkout, None)
+            .await
+            .unwrap(),
+        Retirement::Removed
+    );
+    assert!(!checkout.has_prunable_registration().unwrap());
+    assert!(trashed.is_dir());
+    assert_eq!(std::fs::read_dir(trash).unwrap().count(), 1);
 }
 
 #[tokio::test]

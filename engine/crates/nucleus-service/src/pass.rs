@@ -2831,16 +2831,24 @@ impl Service {
         checkout: &Checkout<'_>,
         mode: RetireMode,
     ) -> Result<Retirement, ServiceError> {
-        if self.dispatch_mode().await != DispatchMode::Running {
-            return Ok(Retirement::Deferred);
-        }
+        let identity = task.identity().clone();
+        let (project, base) = {
+            let state = self.state.lock().await;
+            if state.dispatch_mode() != DispatchMode::Running {
+                return Ok(Retirement::Deferred);
+            }
+            let Some((project, _, route)) = state.settings.project_for_task(&identity) else {
+                return Ok(Retirement::Deferred);
+            };
+            (project.to_owned(), route.base.clone())
+        };
+        let host_project = binding.project_id.clone();
         let stopped = self.role_stops(&task.identity().id).await?;
         let quiet = self
             .host
             .prepare_quiet_checkout(binding, task, &stopped)
             .await?;
         let state = self.state.clone();
-        let identity = task.identity().clone();
         let (outcome, host_error) = self
             .checkout_job(
                 checkout,
@@ -2848,24 +2856,27 @@ impl Service {
                 Limit::Change,
                 move |checkout| {
                     let mut host_error = None;
-                    let repository = checkout.repository().to_owned();
-                    let guard = |step: &dyn Fn() -> Result<(), WorkError>| {
+                    let guard = |step: &dyn Fn() -> Result<Retirement, WorkError>| {
                         let Ok(state) = state.try_lock() else {
-                            return Ok(false);
+                            return Ok(Retirement::Deferred);
                         };
                         if state.dispatch_mode() != DispatchMode::Running
-                            || state
-                                .settings
-                                .project_for_task(&identity)
-                                .is_none_or(|(_, _, route)| route.path != repository)
+                            || state.settings.project_for_task(&identity).is_none_or(
+                                |(id, _, route)| {
+                                    id != project
+                                        || route.path != checkout.repository()
+                                        || route.base != base
+                                        || route.host_project.as_deref() != Some(&host_project)
+                                },
+                            )
                         {
-                            return Ok(false);
+                            return Ok(Retirement::Deferred);
                         }
                         match quiet.with_quiet_shell(step) {
-                            Ok(result) => result.map(|()| true),
+                            Ok(result) => result,
                             Err(error) => {
                                 host_error = Some(error);
-                                Ok(false)
+                                Ok(Retirement::Deferred)
                             }
                         }
                     };

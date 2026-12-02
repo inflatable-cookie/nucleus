@@ -1303,9 +1303,7 @@ fn terminal_retirement_trashes_detached_folder_without_git_metadata_and_keeps_li
         nucleus_work::TerminalWorkspace::Workspace(Workspace::Dirty)
     );
     assert_eq!(
-        checkout
-            .retire_detached_guarded(|step| step().map(|()| true))
-            .unwrap(),
+        checkout.retire_detached_guarded(|step| step()).unwrap(),
         Retirement::Retained
     );
     assert!(checkout.path().is_dir());
@@ -1319,9 +1317,7 @@ fn terminal_retirement_trashes_detached_folder_without_git_metadata_and_keeps_li
         nucleus_work::TerminalWorkspace::Detached
     );
     assert_eq!(
-        checkout
-            .retire_detached_guarded(|step| step().map(|()| true))
-            .unwrap(),
+        checkout.retire_detached_guarded(|step| step()).unwrap(),
         Retirement::Removed
     );
     assert!(!checkout.path().exists());
@@ -1349,6 +1345,39 @@ fn terminal_retirement_trashes_detached_folder_without_git_metadata_and_keeps_li
             .count(),
         0
     );
+}
+
+#[test]
+fn retirement_retains_a_directory_recreated_during_registration_cleanup() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().join("repo");
+    let head = repository(&repo);
+    let worktrees = worktrees(root.path());
+    let checkout = worktrees
+        .checkout(&repo, "example/fixture", "recreated")
+        .unwrap();
+    let initial = checkout.allocate(&head).unwrap();
+    let mut admissions = 0;
+
+    let outcome = checkout
+        .finish_retirement_guarded(initial, Some(&head), |step| {
+            admissions += 1;
+            if admissions == 2 {
+                assert!(!checkout.path().exists());
+                fs::create_dir(checkout.path()).unwrap();
+                fs::write(checkout.path().join("new-notes.md"), "keep").unwrap();
+            }
+            step()
+        })
+        .unwrap();
+
+    assert_eq!(outcome, Retirement::Retained);
+    assert_eq!(admissions, 2);
+    assert_eq!(
+        fs::read_to_string(checkout.path().join("new-notes.md")).unwrap(),
+        "keep"
+    );
+    assert!(git(&repo, &["worktree", "list", "--porcelain"]).contains("ns-recreated"));
 }
 
 #[test]
@@ -1411,7 +1440,7 @@ fn detached_retirement_retains_when_metadata_registration_or_folder_changes_befo
                         fs::write(path.join("CLAUDE.md"), "fresh").unwrap();
                     }
                 }
-                step().map(|()| true)
+                step()
             })
             .unwrap();
 
