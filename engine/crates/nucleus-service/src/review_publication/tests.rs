@@ -302,6 +302,7 @@ async fn create_service(
             put(
                 |State(remote): State<Arc<ForgeFixture>>, Json(input): Json<Value>| async move {
                     remote.merges.lock().unwrap().push(input);
+                    remote.arrive("merge").await;
                     let reply = remote.merge_replies.lock().unwrap().pop_front();
                     lost_merge::reply(&remote, reply)
                 },
