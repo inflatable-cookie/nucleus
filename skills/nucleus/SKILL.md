@@ -46,12 +46,16 @@ intent. Dispatch, scope changes and outward actions require their own authority.
     a registered `owner/repo` to an active project by ID.
   - `nucleus project.clear-planner PROJECT REVISION --reason TEXT` clears the
     project's message preference by ID and keeps its claim history.
+  - `nucleus project.remove-preview PROJECT` reads open-task blockers and the
+    confirmation digest, and `nucleus project.remove PROJECT DIGEST --reason TEXT`
+    confirms removal of the project and its planning records while binding the
+    confirming planner and reason to the removal receipt.
 
-  Use `--help` for arguments. On a conflict, read `projects.get` again and
-  check whether the instruction still applies. On another failure or a lost
-  answer, check `projects.get` and `nucleus planner.actions` before retrying.
-  Use a reason that is safe for other controllers to read. Project removal
-  uses the operator's confirmation flow.
+  Use `--help` for arguments. On a conflict, read `projects.get` (or
+  `project.remove-preview`) again and check whether the instruction still
+  applies. On another failure or a lost answer, check `projects.get` and
+  `nucleus planner.actions` before retrying. Use a reason that is safe for
+  other controllers to read.
 - Only when the user has asked for it, change Dispatch settings from a planner
   thread in an active project. Read the revision and values with
   `nucleus dispatch.get`, then pipe a JSON object naming only the fields to

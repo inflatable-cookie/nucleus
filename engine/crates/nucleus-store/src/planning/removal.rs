@@ -26,6 +26,16 @@ pub struct RemovalTask {
     pub label: String,
 }
 
+/// Confirmed removal parameters bound to the durable removal receipt.
+#[derive(Debug, Clone)]
+pub struct ProjectRemovalConfirmation {
+    pub digest: String,
+    pub reason: String,
+    /// Verified planner thread that confirmed a delegated removal, if not an operator.
+    pub confirmed_by: Option<String>,
+    pub removed_at_ms: u64,
+}
+
 impl Store {
     /// Preview open work against the current registry revision.
     ///
@@ -49,16 +59,20 @@ impl Store {
         &mut self,
         settings: &SettingsFile,
         project: &str,
-        digest: &str,
-        reason: String,
-        removed_at_ms: u64,
+        confirmation: ProjectRemovalConfirmation,
         live: impl Fn(&Task) -> bool,
     ) -> Result<(SettingsSnapshot<Projects>, RemovedProject), StoreError> {
+        let ProjectRemovalConfirmation {
+            digest,
+            reason,
+            confirmed_by,
+            removed_at_ms,
+        } = confirmation;
         let tx = self.planning_write()?;
         let current = settings.read::<Projects>()?;
         let previous = current.value.removed.get(project);
         if let Some(removed) = previous.filter(|removed| removed.digest == digest) {
-            if removed.reason != reason {
+            if removed.reason != reason || removed.confirmed_by != confirmed_by {
                 return Err(StorageError::SettingsConflict.into());
             }
             let receipt = removed.clone();
@@ -102,9 +116,10 @@ impl Store {
                     path: repo.path,
                 })
                 .collect(),
-            digest: digest.into(),
+            digest,
             reason,
             removed_at_ms,
+            confirmed_by,
         };
         clear_removed_project(&tx, project, &receipt)?;
         let (saved, _) = settings.edit(&current.revision, |registry: &mut Projects| {

@@ -6,7 +6,10 @@ use axum::{
     routing::{get, post},
 };
 use nucleus_core::Authority;
-use nucleus_store::{PlannerAction, planning::Decision};
+use nucleus_store::{
+    PlannerAction, StoreError,
+    planning::{Decision, ProjectRemoval},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -15,7 +18,8 @@ use crate::{
     ServiceError,
     planner_action::{
         DispatchChanged, InboxAnswerRequest, MergeHoldAmendRequest, MergeHoldReleaseRequest,
-        PauseChange, ProjectsChanged, ProjectsRequest, SettingsChange, SettingsViewChanged,
+        PauseChange, ProjectRemovalRequest, ProjectRemoved, ProjectsChanged, ProjectsRequest,
+        SettingsChange, SettingsViewChanged,
     },
 };
 
@@ -34,6 +38,10 @@ pub(super) fn routes() -> Router<Api> {
         .route("/v1/planner/settings/hosts", post(set_hosts))
         .route("/v1/planner/settings/storage", post(set_storage))
         .route("/v1/planner/settings/projects", post(edit_projects))
+        .route(
+            "/v1/planner/settings/projects/{project}/removal",
+            get(preview_project_removal).post(remove_project),
+        )
         .route("/v1/planner/decisions/{id}/answer", post(answer_inbox))
         .route("/v1/planner/settings/profiles", post(set_profiles))
         .route("/v1/planner/settings/profiles/pauses", post(change_pause))
@@ -183,6 +191,46 @@ async fn edit_projects(
             .await
             .map_err(|_| ServiceError::Input)??;
     Ok(Json(changed))
+}
+
+async fn preview_project_removal(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    Path(project): Path<String>,
+) -> Result<Json<ProjectRemoval>, ApiError> {
+    let preview = api
+        .service
+        .preview_project_removal_for_planner(&scope, &project)
+        .await
+        .map_err(removal_api_error)?;
+    Ok(Json(preview))
+}
+
+async fn remove_project(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    Path(project): Path<String>,
+    input: Result<Json<ProjectRemovalRequest>, JsonRejection>,
+) -> Result<Json<ProjectRemoved>, ApiError> {
+    let request = body(input)?;
+    // Keep removal, cleanup and audit custody together even if the client disconnects.
+    let removed = tokio::spawn(async move {
+        api.service
+            .remove_project_for_planner(&scope, &project, request)
+            .await
+    })
+    .await
+    .map_err(|_| ServiceError::Input)?
+    .map_err(removal_api_error)?;
+    Ok(Json(removed))
+}
+
+fn removal_api_error(error: ServiceError) -> ApiError {
+    match error {
+        ServiceError::Store(StoreError::PlanningConflict) => ApiError::ProjectOpenTasks,
+        ServiceError::Store(StoreError::Storage(error)) => error.into(),
+        error => error.into(),
+    }
 }
 
 async fn release_merge_hold(

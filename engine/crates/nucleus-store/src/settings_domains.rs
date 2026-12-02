@@ -329,6 +329,9 @@ pub struct RemovedProject {
     pub digest: String,
     pub reason: String,
     pub removed_at_ms: u64,
+    /// Verified planner thread that confirmed a delegated removal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmed_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
