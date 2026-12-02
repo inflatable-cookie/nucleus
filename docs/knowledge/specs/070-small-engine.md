@@ -838,6 +838,8 @@ Later decisions carry their own attribution.
 
 81. **Cross-project dispatch needs no destination planner.** Tom, 2026-12-02. A verified planner can admit tasks and promote items for a registered repository in any active project. Nucleus verifies and binds the destination checkout independently of planner enrollment and claims.
 
+82. **Workers can notify a project named in their brief.** Tom, 2026-12-02, approved task-scoped notices in decision `d-803d32e2b39c9a30beabada690b798a2`. The admitting planner names the allowed destination projects in the brief. The current worker can use its existing run ticket to send an explicit informational notice to one of those projects. Nucleus attaches the task and run identity, bounds the text and send frequency, and uses the existing durable planner mail route. The notice leaves the task phase and report state alone. A replaced or revoked run, an unapproved destination, and broadcast or reply requests are refused. An unavailable planner is reported as such. Task control, question answers and general planner mail stay on the controller boundary.
+
 ## The model
 
 ### Stored state per task
