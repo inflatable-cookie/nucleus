@@ -1235,7 +1235,9 @@ The phase is read in the drop's write transaction. The drop keeps the task, its
 source link and the item history, and it never reopens or redispatches the
 task. An active, resumed, Done or mismatched link refuses the drop with a
 conflict. A dropped item is never promoted again, so a cancelled task cannot be
-joined by a second active task from the same item.
+joined by a second active task from the same item. Reopening a dropped item does
+not free its source link: the link's unique item key still refuses a second
+admission, and that attempt rolls back.
 
 **Verbs:** `plan.get` and `plan.set`; `lane.put` and `lane.status`; `item.add`, `item.edit`, `item.park`, `item.drop`, `item.reopen` and `item.promote`; `task.add`; `decision.add` and `decision.answer`; `project.archive` and `project.restore` (ruling 75).
 

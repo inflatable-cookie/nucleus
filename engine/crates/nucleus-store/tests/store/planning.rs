@@ -820,6 +820,24 @@ fn a_promoted_item_drops_only_after_its_linked_task_is_cancelled() {
         ),
         Err(StoreError::PlanningConflict)
     ));
+
+    // Reopening the dropped item keeps its source link. The preserved UNIQUE(project, item_id)
+    // row refuses a second admission from the same item, and the attempt rolls back.
+    store
+        .reopen_item("project", "idea", None, None, STAMP)
+        .expect("reopen");
+    assert!(promote_item(&mut store, &source, &repeat, &event("admitted"), STAMP).is_err());
+    assert_eq!(stored(&store, "2").expect("read"), None);
+    assert_eq!(store.task_source("2").expect("link"), None);
+    assert_eq!(store.task_source("1").expect("link"), Some(source.clone()));
+    assert_eq!(
+        store
+            .item("project", "idea")
+            .expect("item")
+            .expect("present")
+            .state,
+        ItemState::Open
+    );
 }
 
 #[test]

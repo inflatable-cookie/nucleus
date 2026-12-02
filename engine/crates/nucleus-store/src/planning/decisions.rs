@@ -188,7 +188,7 @@ impl Store {
         stamp: WriteAt<'_>,
     ) -> Result<Decision, StoreError> {
         let decision = new_decision(project, id, input, stamp, None)?;
-        let tx = self.planning_write()?;
+        let tx = self.write_transaction()?;
         insert(
             &tx,
             DecisionRecord,
@@ -212,7 +212,7 @@ impl Store {
         id: &str,
         stamp: WriteAt<'_>,
     ) -> Result<bool, StoreError> {
-        let tx = self.planning_write()?;
+        let tx = self.write_transaction()?;
         let Some(mut decision) = read::<Decision>(&tx, DecisionRecord, project, id)? else {
             return Ok(false);
         };
@@ -251,7 +251,7 @@ impl Store {
         origin: DecisionAnswerOrigin,
         notice: Option<(&TellSubmission<'_>, &str)>,
     ) -> Result<(Decision, bool), StoreError> {
-        let tx = self.planning_write()?;
+        let tx = self.write_transaction()?;
         let mut decision: Decision = required(&tx, DecisionRecord, project, id)?;
         decision.validate_answer(&input, &origin)?;
         if let Some(target) = &decision.task {
@@ -297,7 +297,7 @@ impl Store {
         stamp: WriteAt<'_>,
     ) -> Result<Decision, StoreError> {
         let id = target.record_id();
-        let tx = self.planning_write()?;
+        let tx = self.write_transaction()?;
         require_task_question(&tx, &target)?;
         if let Some(decision) = read::<Decision>(&tx, DecisionRecord, project, &id)? {
             if decision.task.as_ref() != Some(&target) || decision.withdrawn {
@@ -330,7 +330,7 @@ impl Store {
         stamp: WriteAt<'_>,
     ) -> Result<(), StoreError> {
         let id = target.record_id();
-        let tx = self.planning_write()?;
+        let tx = self.write_transaction()?;
         if let Some(mut decision) = read::<Decision>(&tx, DecisionRecord, project, &id)? {
             if decision.task.as_ref() != Some(target) {
                 return Err(StoreError::PlanningConflict);

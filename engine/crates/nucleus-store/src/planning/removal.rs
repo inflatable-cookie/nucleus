@@ -68,7 +68,7 @@ impl Store {
             confirmed_by,
             removed_at_ms,
         } = confirmation;
-        let tx = self.planning_write()?;
+        let tx = self.write_transaction()?;
         let current = settings.read::<Projects>()?;
         let previous = current.value.removed.get(project);
         if let Some(removed) = previous.filter(|removed| removed.digest == digest) {
@@ -148,7 +148,7 @@ impl Store {
         if !current.value.has_pending_removals() {
             return Ok(current);
         }
-        let tx = self.planning_write()?;
+        let tx = self.write_transaction()?;
         let mut cleaned = Vec::new();
         for (project, removed) in &current.value.removed {
             if removed.cleanup_pending {
