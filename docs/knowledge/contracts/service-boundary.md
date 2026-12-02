@@ -77,6 +77,10 @@ authority and carry versions. Preserve unrelated
 values when sending the next domain value. Provisioning and offline profile changes follow the
 [release contract](release.md). The mode that gates all dispatch is a Dispatch setting. A task hold is a
 separate recorded action. The engine reads Settings from the local snapshot.
+Whenever a Dispatch save is installed or may have been published on disk, the
+engine wakes relevant Settings readers (including paired boards' `settings`
+streams) even if the request returns a post-persistence Stop delivery error or
+an unconfirmed-publication error; pre-publication refusals stay quiet.
 See the [Settings handlers](../../../engine/crates/nucleus-service/src/web/settings.rs)
 and [validated domains](../../../engine/crates/nucleus-store/src/settings_domains.rs).
 
