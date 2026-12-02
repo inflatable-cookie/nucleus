@@ -9,7 +9,30 @@ use longhorn_git_workspace::{GitCredential, GitFailure, GitPolicy};
 use longhorn_redact::{RedactionRules, Redactor};
 use nucleus_core::{Head, Workspace};
 use nucleus_store::SettingsFile;
-use nucleus_work::{Custody, Landing, Retirement, WorkError, Worktrees};
+use nucleus_work::{Checkout, Custody, Landing, Retirement, WorkError, Worktrees};
+
+trait RetirementFixture {
+    fn retire(&self, published: &Head) -> Result<Retirement, WorkError>;
+    fn finish_retirement(
+        &self,
+        initial: Workspace,
+        published: &Head,
+    ) -> Result<Retirement, WorkError>;
+}
+
+impl RetirementFixture for Checkout<'_> {
+    fn retire(&self, published: &Head) -> Result<Retirement, WorkError> {
+        self.finish_retirement(self.observe_for_retirement()?, published)
+    }
+
+    fn finish_retirement(
+        &self,
+        initial: Workspace,
+        published: &Head,
+    ) -> Result<Retirement, WorkError> {
+        self.finish_retirement_guarded(initial, Some(published), |step| step())
+    }
+}
 
 struct LocalGit;
 

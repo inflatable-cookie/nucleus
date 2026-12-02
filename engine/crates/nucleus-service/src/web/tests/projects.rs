@@ -647,11 +647,15 @@ async fn assert_workspace_limit(registry: &Registry, tasks: [&Task; 2]) {
         .verify_route(released, &member)
         .await
         .expect("base head");
+    let checkout = worktrees
+        .checkout(&member.checkout, &released.repository, &released.id)
+        .expect("member checkout");
+    let initial = checkout
+        .observe_for_retirement()
+        .expect("observe fixture checkout");
     assert!(matches!(
-        worktrees
-            .checkout(&member.checkout, &released.repository, &released.id)
-            .expect("member checkout")
-            .retire(&head)
+        checkout
+            .finish_retirement_guarded(initial, Some(&head), |step| step())
             .expect("retire the fixture checkout"),
         nucleus_work::Retirement::Removed
     ));

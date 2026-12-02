@@ -1353,27 +1353,6 @@ impl Checkout<'_> {
         }
     }
 
-    /// Remove an idle checkout only if it is still clean at the published head.
-    /// The caller establishes quiet task threads and current Dispatch admission.
-    ///
-    /// # Errors
-    /// Returns an error if the checkout cannot be verified or Git refuses removal.
-    pub fn retire(&self, published: &Head) -> Result<Retirement, WorkError> {
-        self.finish_retirement(self.observe_for_retirement()?, published)
-    }
-
-    /// Recheck ownership and the exact published head before finishing retirement.
-    ///
-    /// # Errors
-    /// Returns an error if the recheck fails or Git refuses removal.
-    pub fn finish_retirement(
-        &self,
-        initial: Workspace,
-        published: &Head,
-    ) -> Result<Retirement, WorkError> {
-        self.finish_retirement_guarded(initial, Some(published), |step| step())
-    }
-
     /// Recheck Git custody and admit the rename and registration removal separately.
     /// An already absent checkout only needs its owned registration removed.
     ///
