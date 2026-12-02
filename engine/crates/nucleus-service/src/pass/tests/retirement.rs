@@ -494,7 +494,7 @@ async fn interrupted_registration_cleanup(detached: bool) {
             "snapshotSequence":1,"projects":[],"threads":live_checkout_rows(&binding, &row.task)
         }}));
     // Gate the first repository identity read after the rename.
-    let before_rename = if detached { 1 } else { 4 };
+    let before_rename = 1;
     let gate = ReleaseGit(git_gate::install_after(git_root, before_rename));
     gate.0.only.set("--show-toplevel").unwrap();
     let projects = service.settings.read::<Projects>().unwrap();
@@ -538,7 +538,7 @@ async fn interrupted_registration_cleanup(detached: bool) {
         change
     );
     assert_eq!(outcome.unwrap(), Retirement::Deferred);
-    assert!(checkout.has_prunable_registration().unwrap());
+    assert!(checkout.has_retirement_cleanup().unwrap());
     assert!(!checkout.path().exists());
     let trash = service.storage.work().path().join(".trash");
     let trashed = std::fs::read_dir(&trash)
@@ -585,12 +585,17 @@ async fn interrupted_registration_cleanup(detached: bool) {
     }
     assert_eq!(
         service
-            .retire_if_idle(&row.task, &binding, &checkout, None)
+            .retire_guarded_if_idle(
+                &row.task,
+                &binding,
+                &checkout,
+                RetireMode::Checkout(Workspace::Absent, None)
+            )
             .await
             .unwrap(),
         Retirement::Removed
     );
-    assert!(!checkout.has_prunable_registration().unwrap());
+    assert!(!checkout.has_retirement_cleanup().unwrap());
     assert!(trashed.is_dir());
     assert_eq!(std::fs::read_dir(trash).unwrap().count(), 1);
 }
@@ -649,13 +654,13 @@ async fn interrupted_retirement(interruption: Interruption) {
         .fixture_held_shell(&json!({"kind":"snapshot","snapshot":{
             "snapshotSequence":1,"projects":[],"threads":roles
         }}));
-    let gate = ReleaseGit(git_gate::install_after(git_root, 1));
-    gate.0.only.set("status").unwrap();
+    let gate = ReleaseGit(git_gate::install(git_root));
+    gate.0.only.set("--show-toplevel").unwrap();
     let _task = service.effect(&row).await.unwrap();
     let _project = service.project_writes.read().await;
     let change = async {
         let entered = tokio::time::timeout(Duration::from_secs(3), async {
-            while gate.0.entered.load(Ordering::SeqCst) < 2 {
+            while gate.0.entered.load(Ordering::SeqCst) < 1 {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
@@ -682,10 +687,15 @@ async fn interrupted_retirement(interruption: Interruption) {
             }
         }
         gate.0.release();
-        entered.expect("the retirement Git recheck reached its status call");
+        entered.expect("the retirement reached its Git custody check");
     };
     let (result, ()) = tokio::join!(
-        service.retire_if_idle(&row.task, &binding, &checkout, Some(head)),
+        service.retire_guarded_if_idle(
+            &row.task,
+            &binding,
+            &checkout,
+            RetireMode::Checkout(Workspace::Clean(head.clone()), Some(head.clone())),
+        ),
         change
     );
     assert!(
@@ -945,7 +955,14 @@ async fn an_archived_descendant_blocks_sweep_and_retirement_with_all_bound_rows_
             .iter()
             .any(|event| event.content.kind == "checkout_process_sweep")
     );
-    let attempt = || service.retire_if_idle(&row.task, &binding, &checkout, Some(&head));
+    let attempt = || {
+        service.retire_guarded_if_idle(
+            &row.task,
+            &binding,
+            &checkout,
+            RetireMode::Checkout(Workspace::Clean(head.clone()), Some(head.clone())),
+        )
+    };
     assert!(matches!(
         attempt().await,
         Err(ServiceError::Host(HostError::RowChildBusy))
@@ -1294,7 +1311,17 @@ struct MergedCloseout {
 
 impl MergedCloseout {
     async fn new(id: &str) -> Self {
+        Self::with_source(id, None).await
+    }
+
+    async fn with_source(id: &str, source: Option<&str>) -> Self {
         let (home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
+        if let Some(source) = source {
+            let repo = service.fixture().checkout;
+            fs::write(repo.join("source"), source).unwrap();
+            git(&repo, &["add", "source"]);
+            crate::tests::create_fixture_commit(&repo, "Fixture source");
+        }
         let head = service.fixture().start.clone();
         let (mut task, mut observation) = code_task_at_merge(id, &head);
         let (forge, forge_server) = merged_closeout_forge(&head).await;
@@ -1430,6 +1457,129 @@ fn background_leftover(worker: &mut Value) {
 
 fn request_leftover(worker: &mut Value) {
     worker["pendingRuntimeRequest"] = json!({"kind":"user-input","requestId":"report-ticket"});
+}
+
+#[tokio::test]
+async fn interrupted_retirement_recovers_late_source_changes_after_restart() {
+    use std::io::Write as _;
+
+    for advance_ref in [false, true] {
+        let mut closeout = MergedCloseout::with_source("closing", Some("published source")).await;
+        let repo = closeout.service.fixture().checkout;
+        let head = git(&repo, &["rev-parse", "HEAD"]);
+        let branch = "refs/heads/ns-closing";
+        // The new commit has the same tree, so status alone cannot see the changed ref.
+        let new_tip = git(
+            &repo,
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit-tree",
+                "HEAD^{tree}",
+                "-p",
+                &head,
+                "-m",
+                "Unpublished tip",
+            ],
+        );
+        let admin = PathBuf::from(git(
+            &closeout.checkout_path,
+            &["rev-parse", "--absolute-git-dir"],
+        ));
+        let symbolic_head = fs::read(admin.join("HEAD")).unwrap();
+        let mut source = fs::OpenOptions::new()
+            .write(true)
+            .open(closeout.checkout_path.join("source"))
+            .unwrap();
+        let git_root = closeout.home.path().join("late-git");
+        fs::create_dir(&git_root).unwrap();
+        closeout.service.git = LocalGit(git_root.clone());
+        let gate = ReleaseGit(git_gate::install(git_root));
+        gate.0.only.set("--work-tree").unwrap();
+        closeout.publish(1, |_| ());
+        let interrupt = async {
+            gate.wait_for_call(1).await;
+            assert!(!closeout.checkout_path.exists());
+            if advance_ref {
+                git(&repo, &["update-ref", branch, &new_tip, &head]);
+            } else {
+                // Same inode and file length. The edit is through an already-open handle.
+                source.write_all(b"modified source!").unwrap();
+            }
+            change_retirement_dispatch(&closeout.service, DispatchMode::Stopped).await;
+            gate.0.release();
+        };
+        let (result, ()) = tokio::join!(closeout.advance(), interrupt);
+        assert!(
+            matches!(result, Ok(Action::Wait(WaitReason::Stopping))),
+            "{result:?}"
+        );
+        assert!(!closeout.checkout_path.exists());
+        let trash = closeout.service.storage.work().path().join(".trash");
+        let pending = fs::read_dir(&trash)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "pending"))
+            .unwrap();
+        let bytes = if advance_ref {
+            "published source"
+        } else {
+            "modified source!"
+        };
+        let tip = if advance_ref { &new_tip } else { &head };
+        let assert_git = || {
+            assert_eq!(fs::read(admin.join("HEAD")).unwrap(), symbolic_head);
+            assert_eq!(git(&repo, &["rev-parse", branch]), *tip);
+            assert_eq!(git(&repo, &["rev-parse", "refs/heads/main"]), head);
+            assert!(git(&repo, &["worktree", "list", "--porcelain"]).contains(branch));
+        };
+        assert_git();
+        assert_eq!(fs::read_to_string(pending.join("source")).unwrap(), bytes);
+        nucleus_work::prune_trash(closeout.service.storage.work(), u64::MAX, |_| true).unwrap();
+        assert_eq!(fs::read_to_string(pending.join("source")).unwrap(), bytes);
+
+        let closeout = closeout.restart().await;
+        closeout.publish(2, |_| ());
+        assert_eq!(
+            closeout.service.dispatch_mode().await,
+            DispatchMode::Stopped
+        );
+        assert_eq!(fs::read_to_string(pending.join("source")).unwrap(), bytes);
+        assert_git();
+        change_retirement_dispatch(&closeout.service, DispatchMode::Running).await;
+        let result = closeout.advance().await;
+        assert!(matches!(result, Ok(Action::Close { .. })), "{result:?}");
+        assert_eq!(
+            fs::read_to_string(closeout.checkout_path.join("source")).unwrap(),
+            bytes
+        );
+        assert_git();
+        assert_eq!(fs::read_dir(trash).unwrap().count(), 0);
+        for server in closeout.servers {
+            server.abort();
+        }
+    }
+}
+
+async fn change_retirement_dispatch(service: &Service, mode: DispatchMode) {
+    let revision = service
+        .settings
+        .read::<nucleus_store::DispatchSettings>()
+        .unwrap()
+        .revision;
+    let mut state = service.state.lock().await;
+    service
+        .publish_dispatch(&mut state, revision, move |dispatch| {
+            dispatch.mode = mode;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    if mode == DispatchMode::Stopped {
+        state.deliver_stop().unwrap();
+    }
 }
 
 #[tokio::test]
@@ -1668,7 +1818,12 @@ async fn an_unmerged_task_with_the_same_leftovers_still_waits() {
         assert!(stopped.is_empty());
         let result = closeout
             .service
-            .retire_if_idle(&closeout.row.task, &closeout.binding, &checkout, None)
+            .retire_guarded_if_idle(
+                &closeout.row.task,
+                &closeout.binding,
+                &checkout,
+                RetireMode::Checkout(Workspace::Absent, None),
+            )
             .await;
         assert!(
             matches!(result, Err(ServiceError::Host(HostError::RowChildBusy))),

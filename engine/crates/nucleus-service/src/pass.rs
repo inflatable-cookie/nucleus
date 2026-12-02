@@ -354,9 +354,15 @@ impl Service {
             .observe_checkout_for_terminal_retirement(&checkout)
             .await?;
         if workspace == TerminalWorkspace::Workspace(Workspace::Absent) {
-            if self.has_prunable_registration(&checkout).await? {
+            if self.has_retirement_cleanup(&checkout).await? {
                 return terminal_retirement(
-                    self.retire_if_idle(task, &binding, &checkout, None).await,
+                    self.retire_guarded_if_idle(
+                        task,
+                        &binding,
+                        &checkout,
+                        RetireMode::Checkout(Workspace::Absent, None),
+                    )
+                    .await,
                 );
             }
             return Ok(Action::Nothing);
@@ -406,7 +412,12 @@ impl Service {
             }
         }
         let retired = self
-            .retire_if_idle(task, &binding, &checkout, Some(&head))
+            .retire_guarded_if_idle(
+                task,
+                &binding,
+                &checkout,
+                RetireMode::Checkout(workspace, Some(head)),
+            )
             .await;
         if task.report_task().is_some() && matches!(retired, Ok(Retirement::Retained)) {
             return Err(ServiceError::ReportCheckout(
@@ -420,12 +431,12 @@ impl Service {
         clippy::redundant_closure_for_method_calls,
         reason = "the method path is not general over the checkout's lifetime"
     )]
-    async fn has_prunable_registration(&self, checkout: &Checkout<'_>) -> Result<bool, WorkError> {
+    async fn has_retirement_cleanup(&self, checkout: &Checkout<'_>) -> Result<bool, WorkError> {
         self.checkout_job(
             checkout,
             "reading the Git registration",
             Limit::Check,
-            |checkout| checkout.has_prunable_registration(),
+            |checkout| checkout.has_retirement_cleanup(),
         )
         .await
     }
@@ -2730,29 +2741,6 @@ impl Service {
         }
     }
 
-    // Callers hold the task fence through Git retirement. Each destructive step
-    // rechecks Dispatch and the project route under the state lock.
-    async fn retire_if_idle(
-        &self,
-        task: &Task,
-        binding: &Binding,
-        checkout: &Checkout<'_>,
-        head: Option<&Head>,
-    ) -> Result<Retirement, ServiceError> {
-        let initial = if head.is_some() {
-            self.observe_checkout_for_retirement(checkout).await?
-        } else {
-            Workspace::Absent
-        };
-        self.retire_guarded_if_idle(
-            task,
-            binding,
-            checkout,
-            RetireMode::Checkout(initial, head.cloned()),
-        )
-        .await
-    }
-
     async fn role_stops(&self, id: &str) -> Result<Vec<RoleStop>, ServiceError> {
         let stops = self.state.lock().await.store.role_leftover_stops(id)?;
         Ok(stops
@@ -2847,6 +2835,8 @@ impl Service {
         closeout_quiet_wait(error)
     }
 
+    // Callers hold the task fence through retirement. Each destructive step
+    // rechecks Dispatch and the project route under the state lock.
     async fn retire_guarded_if_idle(
         &self,
         task: &Task,
@@ -2949,7 +2939,7 @@ impl Service {
             Action::Close {
                 workspace: CloseWorkspace::AlreadyAbsent,
                 ..
-            } if self.has_prunable_registration(checkout).await? => Some(None),
+            } if self.has_retirement_cleanup(checkout).await? => Some(None),
             _ => None,
         };
         let _fence = if let Some(head) = retirement {
@@ -2965,8 +2955,14 @@ impl Service {
                 self.sweep_terminal_processes(host, task, binding, checkout)
                     .await;
             }
+            let initial = head.map_or(Workspace::Absent, |head| Workspace::Clean(head.clone()));
             let outcome = self
-                .retire_if_idle(task, binding, checkout, head)
+                .retire_guarded_if_idle(
+                    task,
+                    binding,
+                    checkout,
+                    RetireMode::Checkout(initial, head.cloned()),
+                )
                 .await
                 .map_err(|error| self.closeout_wait(error, task, binding, &stopped))?;
             if outcome == Retirement::Deferred {

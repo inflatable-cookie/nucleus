@@ -431,11 +431,15 @@ what that leaves behind. See
 For a retained Done code checkout, read the merged PR again and match its
 head to the task’s recorded head. An unavailable read leaves the checkout in
 place. The task fence spans removal, and each destructive step rechecks
-Dispatch and the task’s project route. Clean worktrees and checkouts
-with only unstaged deletions of files at that exact published head retire by
-atomically renaming the directory into same-volume trash under the work root,
-then rechecking admission and removing the verified Git registration if the
-original path is still absent. Start Git under the Dispatch, route and quiet
+Dispatch and the task’s project route. A registered worktree first moves to
+provisional same-volume trash. Git checks the moved files and resolves HEAD
+again outside the shared locks. A clean tree, or one with only unstaged tracked
+deletions, can enter the 24-hour trash at the exact published head. A stale or
+unavailable proof returns the tree to its original path when the retirement
+guards permit it. An interrupted provisional move stays outside trash pruning
+and keeps its registration. A later pass restores it without overwriting a
+recreated checkout. Git registration removal follows admitted retirement and
+requires the original path to be absent. Start Git under the Dispatch, route and quiet
 shell checks, then release the shared locks before waiting for it. The checkout
 stays in the task's custody until Git exits, including after a volume deadline.
 Git can remove only an absent checkout's registration. A successful exit needs
