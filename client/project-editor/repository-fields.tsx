@@ -2,9 +2,7 @@ import React from "react";
 import { Text, View } from "react-native";
 import { FieldCaption, type Colors } from "../controls";
 import { space, type } from "../design";
-import { identityOf, type ProjectRepository } from "../project-helpers";
-import type { RepositorySetInput, RepositorySettings } from "../../shared/contracts";
-import type { ProjectEditActions, ProjectSaves } from "./types";
+import type { RepositorySettings } from "../../shared/contracts";
 
 /**
  * The operator's per-repository settings on the Rust engine: the base branch is the
@@ -13,58 +11,12 @@ import type { ProjectEditActions, ProjectSaves } from "./types";
  */
 export function RepositoryFields({
   c,
-  repo,
   label,
   settings,
-  disabled,
-  saves,
-  setRepository,
-}: {
-  c: Colors;
-  repo: ProjectRepository;
-  label: string;
-  settings: RepositorySettings | null;
-  disabled: boolean;
-  saves: ProjectSaves;
-  setRepository: ProjectEditActions["setRepository"];
-}) {
-  const id = identityOf(repo);
-  const patch = (
-    field: string,
-    value: Omit<RepositorySetInput, "repository">,
-    delay = 0,
-  ) =>
-    saves.queue(
-      `repo:${id}:${field}`,
-      { run: () => setRepository({ repository: id, ...value }) },
-      delay,
-    );
-  return (
-    <RustRepositoryFields
-      c={c}
-      label={label}
-      settings={settings}
-      disabled={disabled}
-      save={patch}
-      flush={saves.flush}
-    />
-  );
-}
-
-function RustRepositoryFields({
-  c,
-  label,
-  settings,
-  disabled,
-  save,
-  flush,
 }: {
   c: Colors;
   label: string;
   settings: RepositorySettings | null;
-  disabled: boolean;
-  save: (field: string, value: Omit<RepositorySetInput, "repository">, delay: number) => unknown;
-  flush: () => void;
 }) {
   return (
     <View style={{ gap: space.sm }}>

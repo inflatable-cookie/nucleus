@@ -1,8 +1,7 @@
 import { projectNameProblem } from "../shared/project-scope";
 import { errorText } from "./error-text";
 import React, { useEffect, useRef, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
-import { Icon } from "./shell";
+import { Text, View } from "react-native";
 import {
   Button,
   Field,
@@ -39,8 +38,7 @@ export type { ProjectEditActions } from "./project-editor/index";
  * Settings", build task 3, as amended by Tom's rulings of 2026-11-08): name,
  * the claimed planner, and the repositories with their settings. Every field
  * autosaves through one ordered queue per project; writes stay on
- * `project.upsert`, `project.set-planner`, `repository.set`,
- * `project.remove-repository` (nucleus#967) and `project.merge` (nucleus#969:
+ * `project.upsert`, `project.set-planner`, and `project.merge` (nucleus#969:
  * Add repository taking a repository out of another project).
  */
 
@@ -519,10 +517,7 @@ function OpenedProject({
               primary={index === 0}
               single={single}
               open={open}
-              disabled={disabled}
               settings={settingsFor(repo)}
-              saves={saves}
-              setRepository={actions.setRepository}
               onToggle={() => setOpenRepo(open ? null : id)}
             />
           );

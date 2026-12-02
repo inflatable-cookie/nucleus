@@ -1195,11 +1195,15 @@ test("moving a repository in the shared Projects editor reassigns it in the engi
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
   await adapter.rpc(api.uiSnapshot, {});
-  assert.deepEqual(
-    await adapter.rpc(api.projectMergeCheck, {
+  await assert.rejects(
+    adapter.rpc(api.projectMergeCheck, {
       source: projectKey("Orbit_Main"),
     }),
-    { blockers: [], carried: [] },
+    RustUnsupported,
+  );
+  await assert.rejects(
+    adapter.rpc(api.repositorySet, { repository: "example/orbit" }),
+    RustUnsupported,
   );
   const moved = await adapter.rpc(api.projectMerge, {
     source: projectKey("Orbit_Main"),

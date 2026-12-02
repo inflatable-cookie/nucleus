@@ -555,32 +555,6 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       });
       return { ok: true };
     },
-    "repository.set": async (input: {
-      repository: string;
-    }) => {
-      let updated: RustRepository | undefined;
-      await editProjects((value) => ({
-        projects: Object.fromEntries(
-          Object.entries(value.projects).map(([id, project]) => [
-            id,
-            {
-              ...project,
-              repositories: project.repositories.map((repo) => {
-                if (repo.origin !== input.repository && repo.path !== input.repository)
-                  return repo;
-                updated = {
-                  ...repo,
-                };
-                return updated;
-              }),
-            },
-          ]),
-        ),
-      }));
-      if (!updated) throw new Error(`${input.repository} is not registered.`);
-      return boardRepositorySettings(updated);
-    },
-    "project.merge-check": async () => ({ blockers: [], carried: [] }),
     // The shared Add repository flow moves one registered repository.
     "project.merge": async (input: {
       source: string;
