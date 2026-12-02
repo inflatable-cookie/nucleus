@@ -1648,7 +1648,6 @@ test("Rust board loads scoped collections on entry and shares them across views"
       boardLeads: records.boardLeads,
       leadLinks: records.leadLinks,
       decisions: records.decisionsQuery.data,
-      hiddenQueued: 0,
       triageTag: null,
     });
     return h(

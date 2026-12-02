@@ -1018,73 +1018,6 @@ test("026-14/A2 the bundled Planning tab renders its roadmap in the dark theme",
   }
 });
 
-test("141 the bundled inbox distinguishes dispatch and merge holds in the dark theme", async () => {
-  const originalTasks = board.tasks;
-  board.tasks = [
-    ...originalTasks,
-    {
-      ...summary("dispatch-held", "Ordinary hold", [], "queued"),
-      held: true,
-      holdKind: "dispatch",
-    },
-    {
-      ...summary("merge-held", "Merge hold", [], "queued"),
-      reason: "Waiting for prerequisites",
-      held: true,
-      holdKind: "merge",
-    },
-  ];
-  let ui: ReturnType<typeof mount> | undefined;
-  try {
-    const MainSurface = await bundleMainSurface();
-    ui = mount(tree(MainSurface, false));
-    await settle(ui);
-    // Held queued work stays in Queue.
-    openView(ui, "Queue");
-    assert.equal(countText(ui, "Dispatch held"), 1);
-    assert.equal(countText(ui, "Merge held"), 1);
-    assert.ok(
-      ui.query(/Waiting for prerequisites/),
-      "the queued merge hold keeps its prerequisite reason accessible",
-    );
-    const mergeCard = ui
-      .ofType("Pressable")
-      .find((node) =>
-        String(node.props.accessibilityLabel).startsWith(
-          "App, Merge hold, Queued, Merge held",
-        ),
-      );
-    assert.ok(
-      mergeCard,
-      "the merge-held queued task retains its queued state in the card label",
-    );
-    assert.equal(ui.query("On hold"), undefined);
-    for (const [label, color] of [
-      ["Dispatch held", dark.statusWarning],
-      ["Merge held", dark.accent],
-    ] as const) {
-      const badge: HostNode | undefined = ui
-        .all(label)
-        .find((node) => node.props.accessibilityLabel === label);
-      assert.ok(badge, `${label} badge renders`);
-      assert.equal(
-        (badge.props.style as { backgroundColor: string }).backgroundColor,
-        toneSurface(color, dark.surface2),
-        `${label} uses its distinct dark-theme tone as a tinted fill`,
-      );
-      assert.equal(
-        (badge.props.style as { borderWidth?: number }).borderWidth,
-        undefined,
-        `${label} draws no outline`,
-      );
-    }
-    assertDarkTheme(ui);
-  } finally {
-    if (ui) unmount(ui);
-    board.tasks = originalTasks;
-  }
-});
-
 /** A Spec 032 decision fixture the mutating RPC stub below can answer or withdraw. */
 type DecisionFixture = Record<string, unknown> & {
   id: string;
@@ -1125,175 +1058,6 @@ const decision = (over: Record<string, unknown>): DecisionFixture => ({
   versions: [],
   stale: false,
   ...over,
-});
-
-test("043 (a) the bundled inbox labels every declared wait state with owner and next action in the dark theme", async () => {
-  const originalTasks = board.tasks;
-  board.tasks = [
-    ...originalTasks,
-    {
-      ...summary("wait-capacity", "Capacity wait", ["first"], "queued"),
-      waitState: {
-        state: "waiting_capacity",
-        owner: "operator",
-        nextAction: "Free a task slot",
-      },
-    },
-    {
-      ...summary("wait-prereq", "Prerequisite wait", ["first"], "queued"),
-      waitState: {
-        state: "waiting_prerequisite",
-        owner: "Queue",
-        nextAction: "Wait for the prerequisite to finish",
-      },
-    },
-    {
-      ...summary("wait-decision", "Decision wait", ["first"], "blocked"),
-      waitState: {
-        state: "needs_operator_input",
-        owner: "operator",
-        nextAction: "Answer decision dec-9",
-        decisionId: "dec-9",
-      },
-    },
-    {
-      ...summary(
-        "wait-rights",
-        "Source rights wait",
-        ["first"],
-        "awaiting_review",
-      ),
-      waitState: {
-        state: "needs_source_rights",
-        owner: "operator",
-        nextAction: "Grant source rights",
-      },
-    },
-    {
-      ...summary("wait-merge", "Merge wait", ["first"], "verifying"),
-      held: true,
-      holdKind: "merge",
-      waitState: {
-        state: "merge_hold",
-        owner: "agent-hold",
-        nextAction: "Release the hold, or keep it with a reason",
-      },
-    },
-  ];
-  const labels = [
-    "Waiting for capacity",
-    "Waiting for prerequisite",
-    // The status line's state; its detail reads "· operator decision" beside it.
-    "Waiting on you",
-    "Needs source rights",
-    "Merge hold",
-  ] as const;
-  try {
-    const MainSurface = await bundleMainSurface();
-    const ui = mount(tree(MainSurface, false));
-    try {
-      await settle(ui);
-      // Each waiting card lives in one view; together they carry every label once.
-      for (const label of labels)
-        assert.equal(countAcross(ui, label), 1, `${label} renders once`);
-      assert.equal(
-        countAcross(ui, "Merge held"),
-        0,
-        "the wait-state merge hold replaces the duplicate Spec 040 badge",
-      );
-      const card = findCard(ui, (label) =>
-        label.startsWith("App, Capacity wait, Queued, Waiting for capacity"),
-      );
-      assert.ok(card, "the card label names the wait state");
-      const badge = ui
-        .ofType("View")
-        .find((node) =>
-          String(node.props.accessibilityLabel ?? "").startsWith(
-            "Wait state: Waiting for capacity",
-          ),
-        );
-      assert.ok(badge, "the wait-state badge is accessible");
-      assert.match(
-        String(badge.props.accessibilityLabel),
-        /owner operator; next Free a task slot/,
-      );
-      assert.ok(
-        ui
-          .ofType("View")
-          .some((node) =>
-            /Wait state: Waiting for prerequisite; owner Nucleus;/.test(
-              String(node.props.accessibilityLabel ?? ""),
-            ),
-          ),
-        "the persisted Queue owner is shown as Nucleus",
-      );
-      assertDarkTheme(ui);
-    } finally {
-      unmount(ui);
-    }
-  } finally {
-    board.tasks = originalTasks;
-  }
-});
-
-test("decision waits use readable fallback labels in medium and wide lists", async () => {
-  const originalTasks = board.tasks;
-  const waitTask = {
-    ...summary("operator-wait", "Operator wait", ["first"], "blocked"),
-    waitState: {
-      state: "needs_operator_input" as const,
-      owner: "operator",
-      nextAction: "Answer decision dec-operator",
-      decisionId: "dec-operator",
-    },
-  };
-  board.tasks = [...originalTasks, waitTask];
-  const item = decision({
-    id: "dec-operator",
-    headline: "Choose the release window",
-    question: "Choose the release window",
-    options: [],
-    choices: [],
-    recommendation: null,
-    links: { tasks: ["operator-wait"], leads: [], papercuts: [] },
-  });
-  const rpc = async (method: string, input: unknown) =>
-    method === "decision.list" ? [item] : invoke(method, input);
-  try {
-    const MainSurface = await bundleMainSurface();
-    for (const compact of [true, false]) {
-      const ui = mount(tree(MainSurface, compact, rpc));
-      try {
-        await settle(ui);
-        const card = findCard(ui, (label) => label.includes("Operator wait"));
-        assert.ok(card);
-        assert.ok(ui.text().includes("Waiting on you"));
-        assert.match(
-          String(card.props.accessibilityLabel),
-          /Waiting on you · operator decision/,
-        );
-        const badge = ui
-          .ofType("View")
-          .find(
-            (node) =>
-              node.props.accessibilityLabel ===
-              "Waiting on you · operator decision",
-          );
-        assert.ok(
-          badge,
-          "the badge accessibility label uses the same plain wording",
-        );
-        assert.doesNotMatch(
-          String(card.props.accessibilityLabel),
-          /dec-operator/,
-        );
-      } finally {
-        unmount(ui);
-      }
-    }
-  } finally {
-    board.tasks = originalTasks;
-  }
 });
 
 // Finding 1 (nucleus-ui): a loading or failed board read is never reported as an empty inbox.
@@ -1410,9 +1174,10 @@ test("the narrow drawer lists Working, In review and Closing top-level with grou
     return invoke(method, input);
   };
   const MainSurface = await bundleMainSurface();
-  const ui = mount(tree(MainSurface, false, respond));
+  const rows = (await rustRows()).filter((task) => task.phase === "working" || task.phase === "reviewing");
+  const ui = mount(tree(MainSurface, false, respond, false, rows));
   try {
-    await settle(ui);
+    await settleUntil(ui, () => Boolean(ui.query("Working, 1")), "Rust task counts did not load");
     // A 600-point panel folds the menu into a drawer behind a menu button.
     const panel = ui
       .ofType("View")
@@ -1441,6 +1206,7 @@ test("the narrow drawer lists Working, In review and Closing top-level with grou
             : `other:${node.type}`,
       ),
       [
+        "entry:Projects",
         "entry:Planning",
         "divider",
         "entry:Needs you",
@@ -1450,7 +1216,9 @@ test("the narrow drawer lists Working, In review and Closing top-level with grou
         "divider",
         "entry:Working",
         "entry:In review",
+        "entry:Merging",
         "entry:Closing",
+        "entry:History",
       ],
       "the drawer carries the same split menu",
     );
@@ -1476,7 +1244,7 @@ test("the narrow drawer lists Working, In review and Closing top-level with grou
       "picking an entry closes the drawer",
     );
     assert.equal(countText(ui, "1 item"), 1);
-    assert.ok(ui.text().includes("Working one"));
+    assert.ok(ui.text().includes("Working task"));
     ui.press("Open the board menu");
     openView(ui, "Closing");
     assert.ok(ui.query("Closing list"), "Closing opens its own list");

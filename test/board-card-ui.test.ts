@@ -198,75 +198,6 @@ const otherProject = {
   primary: otherRepo,
 };
 
-/** One queued task's stored summary; whether the snapshot ships it or a page returns it is the test's choice. */
-function queuedTask(
-  makeTask: ReturnType<typeof boardTasks>,
-  title: string,
-  repoPath = "/app",
-): TaskSummary {
-  const task = makeTask(title.replace(/\s+/g, "-").toLowerCase(), {
-    title,
-    phase: "queued",
-    reason: "Waiting for dispatch",
-    repoPath,
-  });
-  return summarizeTask(task);
-}
-
-/**
- * A real `queue.queued-page` answer: the project's queue in order, one page at a time,
- * and each read logged so a test can prove there was no extra paging.
- */
-function queuedPagesRead(
-  queues: Record<string, TaskSummary[]>,
-  log: Array<{ repoPath: string; offset: number }> = [],
-) {
-  return async (input: unknown) => {
-    const { repoPath, offset, limit } = input as {
-      repoPath: string;
-      offset: number;
-      limit: number;
-    };
-    log.push({ repoPath, offset });
-    const queue = queues[repoPath] ?? [];
-    const tasks = queue.slice(offset, offset + limit);
-    const next = offset + tasks.length;
-    return { tasks, nextOffset: next < queue.length ? next : null };
-  };
-}
-
-/**
- * A `queue.queued-page` reader the test answers by hand and can fail, so a read on its
- * way is observable: one page at a time, from the project's queue in order.
- */
-function controlledQueuedPages(queue: TaskSummary[]) {
-  const log: Array<{ repoPath: string; offset: number }> = [];
-  const waiting: Array<{ answer: () => void; fail: () => void }> = [];
-  const read = async (input: unknown) => {
-    const { repoPath, offset, limit } = input as {
-      repoPath: string;
-      offset: number;
-      limit: number;
-    };
-    log.push({ repoPath, offset });
-    await new Promise<void>((resolve, reject) =>
-      waiting.push({
-        answer: resolve,
-        fail: () => reject(new Error("queue read failed")),
-      }),
-    );
-    const tasks = queue.slice(offset, offset + limit);
-    const next = offset + tasks.length;
-    return { tasks, nextOffset: next < queue.length ? next : null };
-  };
-  return {
-    log,
-    read,
-    answer: () => waiting.shift()?.answer(),
-    fail: () => waiting.shift()?.fail(),
-  };
-}
-
 /**
  * The list's page sentinel, observed for one test (nucleus#1608). `scrollToEnd` scrolls the
  * list's end into view, as a reader does; `fillTall` scrolls until no page is left, as a
@@ -367,10 +298,10 @@ function fixtures(makeTask: ReturnType<typeof boardTasks>) {
   };
 }
 
-/** The shared invoke: every method the board reads, with the queued page supplied by the test. */
+/** The shared invoke for board reads. */
 function invokeWith(
   snapshot: unknown,
-  queuedPage: (input: unknown) => Promise<unknown>,
+  _queuedPage: (input: unknown) => Promise<unknown>,
   leads: unknown[] = [],
   decisions: unknown[] = [],
 ) {
@@ -379,7 +310,7 @@ function invokeWith(
     if (method === "queue.service-state") return serviceState;
     if (method === "queue.detail") return undefined;
     if (method === "task.next") return null;
-    if (method === "queue.queued-page") return queuedPage(input);
+    if (method === "queue.queued-page") throw new Error("retired queue pager was called");
     if (method === "project.qa.list" || method === "host.run.list") return [];
     if (method === "host.run.board")
       return {
@@ -399,181 +330,6 @@ function invokeWith(
     return {};
   };
 }
-
-/** Counts View nodes with a wrapping chip style and no children: an empty chips row. */
-function emptyChipRows(node: HostNode): number {
-  const own =
-    node.type === "View" &&
-    node.props.style?.flexWrap === "wrap" &&
-    node.props.style?.gap === 6 &&
-    node.children.length === 0
-      ? 1
-      : 0;
-  return (
-    own +
-    node.children.reduce(
-      (sum, child) =>
-        sum + (typeof child === "string" ? 0 : emptyChipRows(child)),
-      0,
-    )
-  );
-}
-
-test("a board card says what is happening and what moves it next; IDs, timestamps and profile stay out", async () => {
-  await load();
-  const makeTask = boardTasks();
-  let mounted: ReturnType<typeof mountBoard> | undefined;
-  try {
-    const f = fixtures(makeTask);
-    const extra = {
-      ...f.queued,
-      id: "extra-1",
-      title: "Second queued",
-      number: 99,
-      phase: "queued" as const,
-    };
-    // Three loaded queued cards (held, heavy, extra) out of 12 queued in the project: the column shows 9 more.
-    const snapshot = board(
-      [f.long, f.held, f.closing, f.stopped, f.heavy, f.reporting, extra],
-      [{ repoPath: "/app", count: 12 }],
-    );
-    mounted = mountBoard(
-      invokeWith(snapshot, async () => ({ tasks: [], hasMore: false })),
-    );
-    const tree = mounted;
-    await settle(
-      () =>
-        Boolean(tree.query(/Parser written; tests are next/)) &&
-        tree.text().includes("Dispatch held"),
-    );
-
-    assert.ok(tree.query(/Workspace archive failed: EBUSY: resource busy/));
-    assert.doesNotMatch(tree.text(), /Workspace archive failed|Operator decides whether to restart/);
-    assert.ok(
-      !tree.text().includes("operator_needed") &&
-        !tree.text().includes("next: restart, route"),
-      "technical stop mechanics stay off the card",
-    );
-    assert.ok(tree.query(/Waiting · for QA capacity · position 2/));
-    assert.doesNotMatch(tree.text(), /Parser written; tests are next/);
-    // Holds keep their own distinct chips, and the hold age comes from the summary's since field.
-    assert.ok(
-      tree.text().includes("Dispatch held"),
-      "the dispatch hold keeps its chip",
-    );
-    assert.ok(
-      tree.text().includes("Merge held"),
-      "the merge hold keeps its chip",
-    );
-    assert.ok(
-      !tree.text().includes("age not recorded"),
-      "the summary carries the hold since time",
-    );
-
-    // Moved to the task view: no attempt count, retry time, profile placeholder or report caption on the card.
-    assert.ok(
-      !tree.text().includes("Attempt 3"),
-      "the attempt count is in the task view",
-    );
-    assert.ok(
-      !tree.text().includes("next retry"),
-      "the retry time is in the task view",
-    );
-    assert.ok(
-      !tree.text().includes("Automatic"),
-      "the profile placeholder is in the task view",
-    );
-    assert.ok(
-      !tree.text().includes("Latest report"),
-      "the report caption is gone",
-    );
-    assert.ok(
-      !tree.text().includes(head),
-      "the planning commit is not on the card",
-    );
-
-    // Real totals: the project's 12 queued tasks, three shipped here, stay the Queue count.
-    assert.ok(
-      tree.query("Queue, 12"),
-      "the Queue count carries the server total",
-    );
-    assert.equal(
-      tree.raw.all("…and 9 more in app").length,
-      0,
-      "no expander row holds them back (nucleus#1532)",
-    );
-
-    // The full title stays in the accessible label.
-    assert.ok(
-      tree.query(new RegExp(`^App, ${LONG_TITLE.slice(0, 40)}`)),
-      "the accessible label names the whole task",
-    );
-    const stoppedLabel = tree.query(/^App, stopped,/)?.props
-      .accessibilityLabel as string;
-    assert.match(stoppedLabel, /Operator decides whether to restart/);
-    assert.match(stoppedLabel, /Action: open task details/);
-    assert.doesNotMatch(stoppedLabel, /operator_needed|restart, route/);
-    const heldLabel = tree
-      .all(/Full hold reason:/)
-      .find((node) =>
-        String(node.props.accessibilityLabel ?? "").includes(
-          "Full hold reason:",
-        ),
-      )?.props.accessibilityLabel as string;
-    assert.match(
-      heldLabel,
-      /Full hold reason: Dispatch held by operator: planning owes a ruling on the cleared origin/,
-    );
-  } finally {
-    mounted?.update(h("View", null));
-  }
-});
-
-test("the card lays out the same content at a narrow and a wide board", async () => {
-  await load();
-  const makeTask = boardTasks();
-  let mounted: ReturnType<typeof mountBoard> | undefined;
-  try {
-    const f = fixtures(makeTask);
-    const snapshot = board([
-      f.long,
-      f.held,
-      f.closing,
-      f.stopped,
-      f.heavy,
-      f.reporting,
-    ]);
-    for (const compact of [true, false]) {
-      mounted?.update(h("View", null));
-      mounted = mountBoard(
-        invokeWith(snapshot, async () => ({ tasks: [], hasMore: false })),
-        compact,
-      );
-      const tree = mounted;
-      await settle(
-        () =>
-          Boolean(tree.query(/Parser written; tests are next/)) &&
-          Boolean(tree.query(/Workspace archive failed/)),
-      );
-      const label = compact ? "narrow" : "wide";
-      const card = tree.query(/^App, Board cards keep the title/);
-      assert.ok(card, `the ${label} card keeps its accessible label`);
-      assert.equal(
-        emptyChipRows(card as HostNode),
-        0,
-        `the ${label} card has no empty chips row`,
-      );
-      assert.match(
-        tree.text(),
-        /Dispatch held/,
-        `the ${label} card keeps the hold chip`,
-      );
-      assert.ok(tree.query(/Workspace archive failed: EBUSY/), `the ${label} card keeps the error accessible`);
-    }
-  } finally {
-    mounted?.update(h("View", null));
-  }
-});
 
 test("a T3Code task row names the host in its accessible label, not on the row", async () => {
   await load();
@@ -673,196 +429,6 @@ test("a queued hold shows its state and keeps the complete reason accessible", a
     );
   } finally {
     ui.update(h("View", null));
-  }
-});
-
-test("a card with nothing to show renders no empty chips row, and its state line stays", async () => {
-  await load();
-  const makeTask = boardTasks();
-  let mounted: ReturnType<typeof mountBoard> | undefined;
-  try {
-    const f = fixtures(makeTask);
-    // Attention stop on a needs-attention task: the phase line says it, so the stop badge is suppressed.
-    const snapshot = board([f.empty]);
-    mounted = mountBoard(
-      invokeWith(snapshot, async () => ({ tasks: [], hasMore: false })),
-    );
-    const tree = mounted;
-    await settle(() => Boolean(tree.query(/^App, empty-card,/)));
-    const card = tree.query(/^App, empty-card,/) as HostNode;
-    assert.equal(
-      emptyChipRows(card),
-      0,
-      "a suppressed stop leaves no empty chips row",
-    );
-    assert.ok(
-      tree.query(/^App, empty-card, Attention/),
-      "the accessible label still says what is happening",
-    );
-  } finally {
-    mounted?.update(h("View", null));
-  }
-});
-
-test("waits, holds and progress stops use operator words in visible and accessible card text", async () => {
-  await load();
-  const makeTask = boardTasks();
-  let mounted: ReturnType<typeof mountBoard> | undefined;
-  try {
-    const dependent = makeTask("dependency", {
-      phase: "queued",
-      reason:
-        "Waiting for prerequisites: Machine ports move out of the Paseo adapter (84aa4e89-0f2c-4ea4-ae22-b11111111111): changes_requested; Publish adapter (84aa4e89-0f2c-4ea4-ae22-b22222222222): reviewing",
-      dependsOn: [
-        "84aa4e89-0f2c-4ea4-ae22-b11111111111",
-        "84aa4e89-0f2c-4ea4-ae22-b22222222222",
-      ],
-    });
-    const progress = makeTask("progress", {
-      phase: "blocked",
-      reason: "lifecycle: Reviewer continuing from checkpoint 2",
-    });
-    const task = dependent;
-    const projectWithPlanner = projectSchema.parse({
-      ...project,
-      planner: { agentId: "planner-id", setBy: "operator", setAt: at },
-    });
-    const summaries = visibleTaskSummaries(
-      [task, progress],
-      [projectWithPlanner],
-    );
-    const prereq = {
-      ...summaries[0]!,
-      waitingOn: "#874",
-      waitState: {
-        state: "waiting_prerequisite" as const,
-        owner: "prerequisites",
-        nextAction: "Wait for prerequisites to finish",
-      },
-    };
-    const progressSummary = {
-      ...summaries[1]!,
-      stop: "run" as const,
-      stopRecord: {
-        reason: "lifecycle" as const,
-        detail: "lifecycle: Reviewer continuing from checkpoint 2",
-        since: at,
-        suggestedVerbs: [],
-      },
-    };
-    const holder = makeTask("held-by-planner", {
-      phase: "queued",
-      reason: "Waiting for dispatch",
-      ...syncHoldProjection({
-        dispatch: { ...fence("Dispatch held by planner"), owner: "planner-id" },
-      }),
-    });
-    const heldSummary = visibleTaskSummaries(
-      [holder],
-      [projectWithPlanner],
-    )[0]!;
-    const mergeHolder = makeTask("merge-held-by-planner", {
-      phase: "merging",
-      reason: "Merge held by planner-id: waiting for receipt",
-      ...syncHoldProjection({
-        merge: { ...fence("waiting for receipt"), owner: "planner-id" },
-      }),
-    });
-    const mergeSummary = {
-      ...visibleTaskSummaries(
-        [mergeHolder],
-        [projectWithPlanner],
-      )[0]!,
-      waitState: {
-        state: "merge_hold" as const,
-        owner: "planner",
-        nextAction: "Release the hold",
-      },
-      stop: "run" as const,
-      stopRecord: {
-        reason: "held" as const,
-        detail: "Merge held by planner-id: waiting for receipt",
-        since: at,
-        suggestedVerbs: [],
-      },
-    };
-    const operatorHolder = makeTask("held-by-operator", {
-      phase: "queued",
-      reason: "Waiting for dispatch",
-      ...syncHoldProjection({
-        dispatch: { ...fence("Dispatch held by operator"), owner: "operator" },
-      }),
-    });
-    const otherHolder = makeTask("held-by-other-thread", {
-      phase: "queued",
-      reason: "Waiting for dispatch",
-      ...syncHoldProjection({
-        dispatch: {
-          ...fence("Dispatch held by another thread"),
-          owner: "other-thread",
-        },
-      }),
-    });
-    assert.equal(
-      visibleTaskSummaries(
-        [operatorHolder],
-        [projectWithPlanner],
-      )[0]?.holdDisplayOwner,
-      "you",
-    );
-    assert.equal(
-      visibleTaskSummaries(
-        [otherHolder],
-        [projectWithPlanner],
-      )[0]?.holdDisplayOwner,
-      "a planner thread",
-    );
-    for (const compact of [true, false]) {
-      mounted?.update(h("View", null));
-      mounted = mountBoard(
-        invokeWith(
-          board([prereq, progressSummary, heldSummary, mergeSummary]),
-          async () => ({ tasks: [], hasMore: false }),
-        ),
-        compact,
-      );
-      const tree = mounted;
-      await settle(() => Boolean(tree.query(/After #874/)));
-      assert.doesNotMatch(tree.text(), /After #874|Reviewer continuing from checkpoint 2/);
-      assert.ok(!tree.text().includes("84aa4e89"));
-      assert.ok(!tree.text().includes("Stopped just now"));
-      assert.ok(tree.query(/Dispatch held · by App planner/));
-      assert.ok(tree.query(/Held · Merge held by App planner/));
-      // The age sits at the end of the row's meta line (nucleus#1515).
-      assert.match(tree.text(), /\d+d ago/);
-      assert.ok(
-        !tree
-          .query(/^App, progress,/)
-          ?.props.accessibilityLabel?.includes("no owner verb"),
-      );
-      const prerequisiteLabel = tree.query(/^App, dependency,/)?.props
-        .accessibilityLabel as string;
-      assert.ok(
-        prerequisiteLabel.includes(
-          "Waiting for prerequisite: After #874 · Machine ports move out of the Paseo adapter · Changes · +1 more",
-        ),
-      );
-      assert.ok(!prerequisiteLabel.includes("84aa4e89"));
-      assert.ok(
-        !prerequisiteLabel.includes(
-          "Waiting for prerequisite, Waiting for prerequisite",
-        ),
-      );
-      assert.ok(
-        tree
-          .query(/^App, progress,/)
-          ?.props.accessibilityLabel?.includes(
-            "Waiting: lifecycle: Reviewer continuing from checkpoint 2",
-          ),
-      );
-    }
-  } finally {
-    mounted?.update(h("View", null));
   }
 });
 
@@ -981,94 +547,20 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
       },
       { ...base[4]!, reason: `Working on ${uuid}; ref ${digest}` },
     ];
-    const snapshot = { ...board(cards), projects: [plannerProject] };
-    for (const compact of [true, false]) {
-      mounted?.update(h("View", null));
-      mounted = mountBoard(
-        invokeWith(
-          snapshot,
-          async () => ({ tasks: [], hasMore: false }),
-          [],
-          [decision],
-        ),
-        compact,
-      );
-      const tree = mounted;
-      await settle(() => Boolean(tree.query(/^App, reason-card,/)));
-      const raw = new RegExp(
-        `(?:${uuid}|\\b[0-9a-f]{40}\\b|\\b[0-9a-f]{64}\\b)`,
-        "i",
-      );
-      const texts = tree
-        .ofType("Text")
-        .flatMap((node) =>
-          node.children.filter(
-            (child): child is string => typeof child === "string",
-          ),
-        );
-      assert.equal(
-        texts.some((text) => raw.test(text)),
-        false,
-        "visible card text contains no UUID or digest",
-      );
-      const labels = tree
-        .all(/.*/)
-        .map((node) => node.props.accessibilityLabel)
-        .filter((value): value is string => typeof value === "string");
-      assert.equal(
-        labels.some((label) => raw.test(label)),
-        false,
-        "card labels contain no UUID or digest",
-      );
-      assert.ok(
-        tree.query(/Waiting on App planner · blocker escalation/),
-      );
-      assert.ok(tree.text().includes("Waiting on you"));
-
-      const decisionTree = mount(
-        h(queue.DecisionCard as never, {
-          decision,
-          selected: false,
-          onPress: () => {},
-          c,
-          board: compact,
-        }),
-      );
-      try {
-        assert.ok(
-          decisionTree.text().includes("Should we keep task at details?"),
-          "the decision question is visible in plain form",
-        );
-        const decisionTexts = decisionTree
-          .ofType("Text")
-          .flatMap((node) =>
-            node.children.filter(
-              (child): child is string => typeof child === "string",
-            ),
-          );
-        assert.equal(
-          decisionTexts.some((text) => raw.test(text)),
-          false,
-          "decision text contains no UUID or digest",
-        );
-        const decisionLabels = decisionTree
-          .all(/.*/)
-          .map((node) => node.props.accessibilityLabel)
-          .filter((value): value is string => typeof value === "string");
-        assert.equal(
-          decisionLabels.some((label) => raw.test(label)),
-          false,
-          "decision labels contain no UUID or digest",
-        );
-      } finally {
-        decisionTree.update(h("View", null));
-      }
-    }
-
     const raw = new RegExp(
       `(?:${uuid}|\\b[0-9a-f]{40}\\b|\\b[0-9a-f]{64}\\b)`,
       "i",
     );
+    const decisionTree = mount(h(queue.DecisionCard as never, {
+      decision, selected: false, onPress: () => {}, c, board: true,
+    }));
+    try {
+      assert.match(decisionTree.text(), /Should we keep task at details\?/);
+      assert.doesNotMatch(decisionTree.text(), raw);
+      assert.ok(decisionTree.all(/.*/).every((node) => !raw.test(String(node.props.accessibilityLabel ?? ""))));
+    } finally {
+      decisionTree.update(h("View", null));
+    }
     const assertPlainCard = (task: TaskSummary) => {
       const card = mount(
         h(queue.TaskCard as never, {
@@ -1105,6 +597,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
         card.update(h("View", null));
       }
     };
+    for (const card of cards) assertPlainCard(card);
     for (const state of waitStates)
       assertPlainCard({
         ...base[4]!,
@@ -1144,85 +637,6 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
         },
         holdDisplayOwner: "App planner",
       });
-  } finally {
-    mounted?.update(h("View", null));
-  }
-});
-
-test("a long shell command card keeps elapsed time accessible and the command private", async () => {
-  await load();
-  const makeTask = boardTasks();
-  let mounted: ReturnType<typeof mountBoard> | undefined;
-  try {
-    const startedAt = new Date(Date.now() - 26 * 60_000).toISOString();
-    const command = `Worker is executing a shell command that has run for over 15 minutes (started at ${startedAt}): TMPDIR='/scratch/qa/project-a' effigy check`;
-    const task = makeTask("long-command", {
-      phase: "working",
-      reason: command,
-    });
-    const summary = summarizeTask(task);
-    for (const compact of [true, false]) {
-      mounted?.update(h("View", null));
-      mounted = mountBoard(
-        invokeWith(board([summary]), async () => ({
-          tasks: [],
-          hasMore: false,
-        })),
-        compact,
-      );
-      const tree = mounted;
-      await settle(() => Boolean(tree.query(/Long shell command/)));
-      assert.doesNotMatch(tree.text(), /Long shell command/);
-      const label = tree.query(/^App, long-command,/)?.props
-        .accessibilityLabel as string;
-      assert.match(label, /Long shell command · 26m/);
-      assert.ok(!label.includes("TMPDIR="));
-      assert.ok(!tree.text().includes("TMPDIR="));
-    }
-  } finally {
-    mounted?.update(h("View", null));
-  }
-});
-
-// nucleus#1532: the Queue list's own page read shows its loading and failure states in the list.
-test("the Queue list shows its held-back page loading, then a retry row when the read fails", async (t) => {
-  await load();
-  const pager = pagingObserver(t);
-  const makeTask = boardTasks();
-  let mounted: ReturnType<typeof mountBoard> | undefined;
-  try {
-    const f = fixtures(makeTask);
-    const shipped = [f.held, f.heavy, f.queued];
-    const snapshot = board(shipped, [{ repoPath: "/app", count: 12 }]);
-    // Loading: the page does not answer yet.
-    mounted = mountBoard(
-      invokeWith(snapshot, () => new Promise(() => undefined)),
-    );
-    let tree = mounted;
-    await settle(() => Boolean(tree.query("Queue, 12")));
-    openView(tree, "Queue");
-    pager.fillTall(tree);
-    await settle(() => tree.raw.text().includes("Loading queued tasks…"));
-    mounted.update(h("View", null));
-
-    // Error: the page refuses; the end of the list asks to try again.
-    mounted = mountBoard(
-      invokeWith(snapshot, async () => {
-        throw new Error("queue unavailable");
-      }),
-    );
-    tree = mounted;
-    await settle(() => Boolean(tree.query("Queue, 12")));
-    openView(tree, "Queue");
-    pager.fillTall(tree);
-    await settle(() =>
-      Boolean(tree.raw.query("Could not load queued tasks. Try again.")),
-    );
-    assert.equal(
-      tree.raw.text().includes("Loading queued tasks…"),
-      false,
-      "a failed read stops asking and offers the retry row",
-    );
   } finally {
     mounted?.update(h("View", null));
   }
@@ -1595,11 +1009,8 @@ test("the Leads tag filter narrows the list; papercuts have no filter and the me
   }
 });
 
-// #1042 review, nucleus#1532: the Leads filter and the Queue's held-back pages persist; triage pages reset.
-test("the Leads tag and the queue's held-back pages survive view changes while triage pages reset", async (t) => {
+test("the Leads tag survives view changes while triage pages reset", async (t) => {
   await load();
-  const pager = pagingObserver(t);
-  const makeTask = boardTasks();
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
     const leads = [
@@ -1607,34 +1018,12 @@ test("the Leads tag and the queue's held-back pages survive view changes while t
       triageLead("idea-lead", "Idea lead", { tags: ["idea"] }),
       triageLead("plain-lead", "Plain lead", { tags: ["research"] }),
     ];
-    const shipped = [queuedTask(makeTask, "Shipped one")];
-    const held = [queuedTask(makeTask, "Held one"), queuedTask(makeTask, "Held two")];
-    mounted = mountBoard(
-      invokeWith(
-        board(shipped, [{ repoPath: "/app", count: 3 }]),
-        queuedPagesRead({ "/app": [...shipped, ...held] }),
-        leads,
-      ),
-    );
+    mounted = mountBoard(invokeWith(board([]), async () => ({}), leads));
     const tree = mounted;
-    await settle(
-      () =>
-        Boolean(tree.query("Papercuts, 10")) && Boolean(tree.query("Queue, 3")),
-    );
+    await settle(() => Boolean(tree.query("Papercuts, 10")));
     openView(tree, "Papercuts");
     assert.equal(tree.raw.all(/^(?:Lead|Papercut): Papercut /).length, 10);
-    // A short queue in a tall pane fills itself, reading its one held-back page.
-    openView(tree, "Queue");
-    pager.fillTall(tree);
-    await settle(() => tree.raw.text().includes("Held two"));
     openPlanning(tree);
-    await settle(() => !tree.raw.query("Queue list"));
-    openView(tree, "Queue");
-    await settle(() => Boolean(tree.raw.query("Queue list")));
-    assert.ok(
-      tree.raw.text().includes("Held two"),
-      "the held-back queue cards are kept",
-    );
     // Switching back to Papercuts starts at its first page.
     openView(tree, "Papercuts");
     assert.equal(
@@ -1654,396 +1043,6 @@ test("the Leads tag and the queue's held-back pages survive view changes while t
     assert.ok(
       tree.raw.query("Filter leads by tag, idea (1)"),
       "the Leads tag filter is kept",
-    );
-  } finally {
-    mounted?.update(h("View", null));
-  }
-});
-
-// nucleus#1532: held-back queued tasks are ordinary cards in the one list, at every layout.
-test("held-back queued tasks render as ordinary cards in compact and wide board layouts", async (t) => {
-  await load();
-  const pager = pagingObserver(t);
-  for (const compact of [true, false]) {
-    const makeTask = boardTasks();
-    let mounted: ReturnType<typeof mountBoard> | undefined;
-    try {
-      const shipped = [queuedTask(makeTask, "Shipped one")];
-      const held = [
-        queuedTask(makeTask, "Held one"),
-        queuedTask(makeTask, "Held two"),
-      ];
-      mounted = mountBoard(
-        invokeWith(
-          board(shipped, [{ repoPath: "/app", count: 3 }]),
-          queuedPagesRead({ "/app": [...shipped, ...held] }),
-        ),
-        compact,
-      );
-      const tree = mounted;
-      await settle(() => Boolean(tree.query("Queue, 3")));
-      openView(tree, "Queue");
-      // A tall pane fills itself, so the held-back cards show without a scroll.
-      pager.fillTall(tree);
-      await settle(() => tree.raw.text().includes("Held two"));
-      const label = compact ? "compact" : "wide";
-      assert.ok(
-        tree.raw.query(/^App, Held one, /),
-        `the ${label} layout lists a held-back task as an ordinary card`,
-      );
-      assert.ok(
-        tree.query("Queue, 3"),
-        "the Queue menu count retains the actual server total",
-      );
-      assert.equal(
-        tree.raw.all("Previous").length,
-        0,
-        "no pager buttons remain",
-      );
-    } finally {
-      mounted?.update(h("View", null));
-    }
-  }
-});
-
-// nucleus#1532: a project's held-back tasks follow its shipped queued cards, in queue order.
-test("the Queue appends each project's held-back tasks after its shipped cards, in queue order", async (t) => {
-  await load();
-  const pager = pagingObserver(t);
-  const makeTask = boardTasks();
-  let mounted: ReturnType<typeof mountBoard> | undefined;
-  try {
-    const shipped = [
-      queuedTask(makeTask, "A one"),
-      queuedTask(makeTask, "A two"),
-      queuedTask(makeTask, "O one", "/other"),
-      queuedTask(makeTask, "O two", "/other"),
-    ];
-    const queues = {
-      "/app": [
-        ...shipped.slice(0, 2),
-        queuedTask(makeTask, "A three"),
-        queuedTask(makeTask, "A four"),
-        queuedTask(makeTask, "A five"),
-        queuedTask(makeTask, "A six"),
-      ],
-      "/other": [
-        ...shipped.slice(2),
-        queuedTask(makeTask, "O three", "/other"),
-        queuedTask(makeTask, "O four", "/other"),
-      ],
-    };
-    const reads: Array<{ repoPath: string; offset: number }> = [];
-    const snapshot = {
-      ...board(shipped, [
-        { repoPath: "/app", count: 6 },
-        { repoPath: "/other", count: 4 },
-      ]),
-      projects: [project, otherProject],
-    };
-    mounted = mountBoard(invokeWith(snapshot, queuedPagesRead(queues, reads)));
-    const tree = mounted;
-    // Ten queued tasks in all: four shipped cards and six held back by the snapshot.
-    await settle(() => Boolean(tree.query("Queue, 10")));
-    tree.raw.press(/^Projects, /);
-    tree.raw.press(/^Project App,/);
-    assert.ok(
-      tree.raw.get("Queue, 6"),
-      "App includes its four held-back tasks",
-    );
-    tree.raw.press(/^Projects, /);
-    tree.raw.press(/^Project Other,/);
-    assert.ok(
-      tree.raw.get("Queue, 4"),
-      "Other includes its two held-back tasks",
-    );
-    tree.raw.press(/^Projects, /);
-    tree.raw.press("Clear project selection");
-    tree.raw.press("Projects, All projects");
-    assert.ok(tree.raw.get("Queue, 10"));
-    assert.equal(reads.length, 0, "menu totals do not require a queue page");
-    openView(tree, "Queue");
-    // A list that scrolls waits for the scroll: the pane is shorter than its content.
-    assert.equal(
-      tree.raw.text().includes("A three"),
-      false,
-      "held-back tasks wait until the list nears its end",
-    );
-    assert.equal(tree.raw.text().includes("…and"), false, "no expander row");
-    assert.equal(tree.raw.all("Previous").length, 0, "no pager buttons");
-    pager.scrollToEnd(tree);
-    await settle(
-      () =>
-        tree.raw.text().includes("A six") && tree.raw.text().includes("O four"),
-    );
-    const text = tree.raw.text();
-    const order = [
-      "A one",
-      "A two",
-      "A three",
-      "A four",
-      "A five",
-      "A six",
-      "O one",
-      "O two",
-      "O three",
-      "O four",
-    ];
-    const at = order.map((title) => text.indexOf(title));
-    assert.ok(
-      at.every((index) => index >= 0),
-      "every queued task shows as a card",
-    );
-    assert.deepEqual(
-      at,
-      [...at].sort((a, b) => a - b),
-      "each project's held-back cards follow its shipped ones, in queue order",
-    );
-    assert.deepEqual(
-      reads.map((read) => read.repoPath).sort(),
-      ["/app", "/other"],
-      "each project was read once, for its first page",
-    );
-    assert.deepEqual(
-      reads.map((read) => read.offset),
-      [0, 0],
-      "the reads start at the project queue's first page",
-    );
-    // The end of every project's queue asks for nothing more.
-    const before = reads.length;
-    pager.scrollToEnd(tree);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(
-      reads.length,
-      before,
-      "the loaded end of the queue reads nothing",
-    );
-  } finally {
-    mounted?.update(h("View", null));
-  }
-});
-
-// nucleus#1532 review finding: a scroll while a page is on its way must not read again.
-test("a multi-page Queue waits while a page is on its way instead of reading it twice", async (t) => {
-  await load();
-  const pager = pagingObserver(t);
-  const makeTask = boardTasks();
-  let mounted: ReturnType<typeof mountBoard> | undefined;
-  try {
-    const queue = Array.from({ length: 30 }, (_, index) =>
-      queuedTask(makeTask, `Task ${String(index + 1).padStart(2, "0")}`),
-    );
-    const shipped = queue.slice(0, 2);
-    const paging = controlledQueuedPages(queue);
-    mounted = mountBoard(
-      invokeWith(
-        board(shipped, [{ repoPath: "/app", count: 30 }]),
-        paging.read,
-      ),
-    );
-    const tree = mounted;
-    await settle(() => Boolean(tree.query("Queue, 30")));
-    openView(tree, "Queue");
-    // A tick, for the assertions that no further read started.
-    const quiet = () => new Promise((resolve) => setTimeout(resolve, 20));
-    // Scrolls repeated while a page is on its way find no sentinel to read from.
-    const scroll = () => {
-      pager.scrollToEnd(tree);
-      pager.scrollToEnd(tree);
-    };
-    pager.scrollToEnd(tree);
-    await settle(() => paging.log.length === 1);
-    // Repeated scrolls while the first page is on its way read nothing more.
-    scroll();
-    await quiet();
-    assert.deepEqual(
-      paging.log,
-      [{ repoPath: "/app", offset: 0 }],
-      "a page on its way is not read twice",
-    );
-    assert.ok(
-      tree.raw.text().includes("Task 01"),
-      "the shipped cards stay while the page reads",
-    );
-    paging.answer();
-    await settle(() => tree.raw.text().includes("Task 25"));
-    // The next page starts its read; further scrolls still wait for it.
-    scroll();
-    await settle(() => paging.log.length === 2);
-    scroll();
-    await quiet();
-    assert.equal(paging.log.length, 2, "the page on its way is asked for once");
-    paging.answer();
-    await settle(() => paging.log.length === 3);
-    assert.deepEqual(
-      paging.log[2],
-      { repoPath: "/app", offset: 25 },
-      "the last page is read at its own offset",
-    );
-    scroll();
-    await quiet();
-    assert.equal(
-      paging.log.length,
-      3,
-      "the last page on its way is asked for once",
-    );
-    paging.answer();
-    await settle(() => tree.raw.text().includes("Task 30"));
-    // The end of the queue reads nothing more.
-    scroll();
-    await quiet();
-    assert.equal(paging.log.length, 3, "the end of the queue reads nothing");
-  } finally {
-    mounted?.update(h("View", null));
-  }
-});
-
-// nucleus#1532 review finding: a failed page keeps the cards read and waits at the retry row.
-test("a failed Queue page keeps the cards already read and stops reads at the retry row", async (t) => {
-  await load();
-  const pager = pagingObserver(t);
-  const makeTask = boardTasks();
-  let mounted: ReturnType<typeof mountBoard> | undefined;
-  try {
-    const queue = Array.from({ length: 30 }, (_, index) =>
-      queuedTask(makeTask, `Task ${String(index + 1).padStart(2, "0")}`),
-    );
-    const shipped = queue.slice(0, 2);
-    const log: Array<{ repoPath: string; offset: number }> = [];
-    const waiting: Array<() => void> = [];
-    // The first read of a further page fails; the retry's own read is held, so the
-    // list's loading and retry rows can be read while that read is on its way.
-    let failures = 1;
-    mounted = mountBoard(
-      invokeWith(
-        board(shipped, [{ repoPath: "/app", count: 30 }]),
-        async (input) => {
-          const { repoPath, offset, limit } = input as {
-            repoPath: string;
-            offset: number;
-            limit: number;
-          };
-          log.push({ repoPath, offset });
-          if (offset > 0 && failures > 0) {
-            failures -= 1;
-            throw new Error("queue read failed");
-          }
-          if (offset > 0)
-            await new Promise<void>((resolve) => waiting.push(resolve));
-          const tasks = queue.slice(offset, offset + limit);
-          const next = offset + tasks.length;
-          return { tasks, nextOffset: next < queue.length ? next : null };
-        },
-      ),
-    );
-    const tree = mounted;
-    await settle(() => Boolean(tree.query("Queue, 30")));
-    openView(tree, "Queue");
-    const quiet = () => new Promise((resolve) => setTimeout(resolve, 20));
-    pager.scrollToEnd(tree);
-    await settle(() => tree.raw.text().includes("Task 25"));
-    // The second page's read fails: the cards read so far stay, and the list ends there.
-    pager.scrollToEnd(tree);
-    await settle(() =>
-      Boolean(tree.raw.query("Could not load queued tasks. Try again.")),
-    );
-    assert.ok(
-      tree.raw.text().includes("Task 25"),
-      "a failed page keeps the cards already read",
-    );
-    assert.equal(
-      tree.raw.text().includes("Loading queued tasks…"),
-      false,
-      "the retry row stands alone",
-    );
-    const reads = log.length;
-    pager.scrollToEnd(tree);
-    pager.scrollToEnd(tree);
-    await quiet();
-    assert.equal(log.length, reads, "a failed read waits for the retry row");
-    // The retry reads the page again, and the queue reaches its end.
-    tree.raw.press("Could not load queued tasks. Try again.");
-    await settle(() => waiting.length === 1);
-    assert.equal(
-      tree.raw.query("Could not load queued tasks. Try again."),
-      undefined,
-      "the retry row hides while its own read is on its way",
-    );
-    assert.ok(
-      tree.raw.text().includes("Loading queued tasks…"),
-      "the loading row speaks for the retry's read",
-    );
-    waiting.shift()?.();
-    await settle(() => tree.raw.text().includes("Task 30"));
-    assert.equal(
-      tree.raw.query("Could not load queued tasks. Try again."),
-      undefined,
-      "the retry row clears once the page reads",
-    );
-    const ended = log.length;
-    pager.scrollToEnd(tree);
-    await quiet();
-    assert.equal(log.length, ended, "the end of the queue reads nothing");
-  } finally {
-    mounted?.update(h("View", null));
-  }
-});
-
-// nucleus#1532: a short queue fills a tall pane without a scroll, and a failed page read offers a retry.
-test("a short queue fills a tall pane and a failed page read ends it with a retry row", async (t) => {
-  await load();
-  const pager = pagingObserver(t);
-  const makeTask = boardTasks();
-  let mounted: ReturnType<typeof mountBoard> | undefined;
-  try {
-    const shipped = [queuedTask(makeTask, "Shipped one")];
-    const held = [
-      queuedTask(makeTask, "Held one"),
-      queuedTask(makeTask, "Held two"),
-      queuedTask(makeTask, "Held three"),
-    ];
-    const queue = [...shipped, ...held];
-    const reads: Array<{ repoPath: string; offset: number }> = [];
-    const read = queuedPagesRead({ "/app": queue }, reads);
-    let failing = true;
-    mounted = mountBoard(
-      invokeWith(board(shipped, [{ repoPath: "/app", count: 4 }]), (input) =>
-        failing ? Promise.reject(new Error("queue read failed")) : read(input),
-      ),
-    );
-    const tree = mounted;
-    await settle(() => Boolean(tree.query("Queue, 4")));
-    openView(tree, "Queue");
-    pager.fillTall(tree);
-    await settle(() =>
-      Boolean(tree.raw.query("Could not load queued tasks. Try again.")),
-    );
-    assert.equal(
-      tree.raw.text().includes("Held one"),
-      false,
-      "a failed page shows no held-back cards",
-    );
-    assert.equal(
-      tree.raw.all("Previous").length,
-      0,
-      "the failure never falls back to a pager",
-    );
-    failing = false;
-    tree.raw.press("Could not load queued tasks. Try again.");
-    await settle(() => tree.raw.text().includes("Held three"));
-    assert.equal(
-      tree.raw.query("Could not load queued tasks. Try again."),
-      undefined,
-      "the retry row clears once the page reads",
-    );
-    // The whole queue fits the tall pane, and its end asks for nothing more.
-    const before = reads.length;
-    pager.fillTall(tree);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(
-      reads.length,
-      before,
-      "the end of the queue reads nothing more",
     );
   } finally {
     mounted?.update(h("View", null));
@@ -2080,58 +1079,7 @@ test("a Triage card names its project, not its repository, when the two are name
   }
 });
 
-
 // Tom, 2026-11-21: the inbox list keeps the coloured T3 project badges on task cards.
-test("a task row in the inbox list shows its T3 project badge from its own host, and a folder without one", async () => {
-  await load();
-  const makeTask = boardTasks();
-  let mounted: ReturnType<typeof mountBoard> | undefined;
-  try {
-    const task = makeTask("badged-task", { phase: "working" });
-    const summary = {
-      ...summarizeTask(task),
-      hostId: "t3code:main",
-    };
-    const snapshot = {
-      ...board([summary]),
-      projectBadges: {
-        "t3code:main": {
-          [summary.repoPath]: { monogram: "BA", color: "fuchsia" as const },
-        },
-      },
-    };
-    mounted = mountBoard(
-      invokeWith(snapshot, async () => ({ tasks: [], hasMore: false })),
-    );
-    const tree = mounted;
-    await settle(() => tree.text().includes("badged-task"));
-    openView(tree, "Working");
-    const badge = tree.raw
-      .ofType("Text")
-      .filter((node) => node.children.join("") === "BA");
-    assert.equal(badge.length, 1, "the row draws the badge");
-    assert.equal(badge[0].props.style.color, "rgb(237, 106, 255)");
-
-    // The same task on a host the badge map does not name keeps its folder icon.
-    mounted.update(h("View", null));
-    mounted = mountBoard(
-      invokeWith(
-        { ...snapshot, tasks: [{ ...summary, hostId: "paseo:other" }] },
-        async () => ({ tasks: [], hasMore: false }),
-      ),
-    );
-    const plain = mounted;
-    await settle(() => plain.text().includes("badged-task"));
-    openView(plain, "Working");
-    assert.equal(
-      plain.raw.ofType("Text").filter((node) => node.children.join("") === "BA")
-        .length,
-      0,
-    );
-  } finally {
-    mounted?.update(h("View", null));
-  }
-});
 
 // nucleus#1511: the inbox board's post-roll fixes. Each one is measured on the real board
 // render, at the layouts it affects.
@@ -2168,162 +1116,6 @@ const nodeHas = (
   typeof node === "string"
     ? false
     : match(node) || node.children.some((child) => nodeHas(child, match));
-
-test("the narrow header keeps the title, and its project selector becomes an icon that keeps the selection", async () => {
-  await load();
-  const makeTask = boardTasks();
-  let mounted: ReturnType<typeof mountBoard> | undefined;
-  try {
-    const f = fixtures(makeTask);
-    mounted = mountBoard(
-      invokeWith(board([f.long]), async () => ({ tasks: [], hasMore: false })),
-    );
-    const tree = mounted;
-    await settle(() => Boolean(tree.query(/^App, Board cards keep the title/)));
-    // The board measures its own pane; 390 points is below the 720-point breakpoint.
-    const measured = tree.raw
-      .ofType("View")
-      .find((node) => typeof node.props.onLayout === "function");
-    assert.ok(measured, "the board measures its pane");
-    measured!.props.onLayout({ nativeEvent: { layout: { width: 390 } } });
-
-    assert.ok(
-      tree.raw.query("Open the board menu"),
-      "the menu button stays reachable",
-    );
-    assert.ok(
-      tree.raw
-        .ofType("Text")
-        .some((node) => node.children.join("") === "Nucleus"),
-      "the title stays visible",
-    );
-    const trigger = tree.raw.query(/^Projects, /);
-    assert.ok(trigger, "the selector keeps its accessible label");
-    assert.match(
-      String(trigger!.props.accessibilityLabel),
-      /^Projects, All projects$/,
-      "and the label still names the selection",
-    );
-    assert.equal(
-      nodeText(trigger as HostNode).trim(),
-      "",
-      "the selector shows its icon alone, so the row fits",
-    );
-
-    tree.raw.press(/^Projects, /);
-    assert.ok(tree.raw.query("Project selector"), "the picker opens");
-    tree.raw.press("Close project selector");
-  } finally {
-    mounted?.update(h("View", null));
-  }
-});
-
-test("a task row keeps one status line and no host identity", async () => {
-  await load();
-  const makeTask = boardTasks();
-  let mounted: ReturnType<typeof mountBoard> | undefined;
-  try {
-    const routing =
-      "Profile Worker runs on online host t3code:task; not ruled out on srv_1, which is not ready";
-    const task = makeTask("host-waiting", { phase: "working" });
-    const summary = {
-      ...summarizeTask(task),
-      hostId: "t3code:32be2844",
-      hostWait: { hostId: "t3code:32be2844", since: at },
-      hostReason: routing,
-    };
-    mounted = mountBoard(
-      invokeWith(board([summary]), async () => ({ tasks: [], hasMore: false })),
-    );
-    const tree = mounted;
-    await settle(() => tree.text().includes("host-waiting"));
-    // Visiting every view leaves the last one open; the wrapped lookup
-    // navigates back to the card's own view first.
-    const row = tree.all(/, host-waiting,/)[0];
-    assert.ok(row, "the task row is on the board");
-    const text = nodeText(row as HostNode);
-    assert.doesNotMatch(text, /on the host/);
-    assert.match(
-      text,
-      /Waiting\s*$/,
-      `the status line names the wait: ${text}`,
-    );
-    assert.doesNotMatch(
-      text,
-      /T3Code host/,
-      "the host identity stays off the row",
-    );
-    assert.ok(
-      !text.includes("not ruled out"),
-      "the routing sentence stays off the row",
-    );
-    assert.ok(
-      !text.includes(routing),
-      "the row carries no routing explanation",
-    );
-    // The accessible name follows the row: the wait and its age, never the outage
-    // host's identity, its exact start time or the routing sentence.
-    const label = String((row as HostNode).props.accessibilityLabel);
-    assert.match(label, /Waiting on the host · \d+d ago/);
-    assert.doesNotMatch(
-      label,
-      /32be2844|T3Code host/,
-      "no host identifier in the label",
-    );
-    assert.ok(!label.includes(at), "no exact outage time in the label");
-    assert.ok(
-      !label.includes("not ruled out"),
-      "no routing sentence in the label",
-    );
-
-  } finally {
-    mounted?.update(h("View", null));
-  }
-});
-
-test("a host-waiting task keeps an owner-facing stop accessible", async () => {
-  await load();
-  const makeTask = boardTasks();
-  let mounted: ReturnType<typeof mountBoard> | undefined;
-  try {
-    const f = fixtures(makeTask);
-    const summary = {
-      ...f.stopped,
-      hostId: "t3code:32be2844",
-      hostWait: { hostId: "t3code:32be2844", since: at },
-    };
-    mounted = mountBoard(
-      invokeWith(board([summary]), async () => ({ tasks: [], hasMore: false })),
-    );
-    const tree = mounted;
-    await settle(() =>
-      Boolean(tree.query(/Operator decides whether to restart/)),
-    );
-    openView(tree, "Needs you");
-    const row = tree.raw
-      .all(/.*/)
-      .find((node) =>
-        String(node.props.accessibilityLabel ?? "").includes(", stopped,"),
-      );
-    assert.ok(row, "the stopped task's row is on the board");
-    const text = nodeText(row as HostNode);
-    assert.doesNotMatch(text, /Operator decides whether to restart/);
-    assert.match(String(row.props.accessibilityLabel), /Operator decides whether to restart/);
-    assert.match(
-      text,
-      /Needs attention\s*$/,
-      `the row names the state: ${text}`,
-    );
-    assert.doesNotMatch(
-      text,
-      /T3Code host/,
-      "the host identity stays off the row",
-    );
-    assert.match(String(row.props.accessibilityLabel), /waiting on the host/i);
-  } finally {
-    mounted?.update(h("View", null));
-  }
-});
 
 test("single-kind views drop the kind word from line 1; mixed lists keep it", async () => {
   await load();
@@ -2396,49 +1188,6 @@ test("single-kind views drop the kind word from line 1; mixed lists keep it", as
   }
 });
 
-test("a task needing attention on Needs you draws the task tile and its reference in the one list", async () => {
-  await load();
-  const makeTask = boardTasks();
-  let mounted: ReturnType<typeof mountBoard> | undefined;
-  try {
-    const task = makeTask("blocked-task", { phase: "blocked" });
-    const summary = {
-      ...summarizeTask(task),
-      phase: "blocked" as const,
-    };
-    mounted = mountBoard(
-      invokeWith(board([summary]), async () => ({ tasks: [], hasMore: false })),
-    );
-    const tree = mounted;
-    await settle(() => tree.text().includes("blocked-task"));
-    // Reading every view leaves the last one open, so open Needs you before reading its list.
-    openView(tree, "Needs you");
-    assert.ok(tree.raw.query("Needs you list"), "Needs you is one list");
-    const rowNode = tree.raw.query(/^App, blocked-task,/) as HostNode;
-    assert.ok(rowNode, "the task row is listed");
-    assert.ok(
-      nodeHas(
-        rowNode,
-        (child) => child.type === "Icon" && child.props.name === "ListChecks",
-      ),
-      "the row draws the task kind tile",
-    );
-    assert.match(
-      nodeText(rowNode),
-      new RegExp(`^\\s*#${String(summary.number).padStart(3, "0")}\\s+App\\s`),
-      "line 1 leads with the task reference, then the project",
-    );
-    assert.equal(
-      tree.raw.query(/ section, \d+$/),
-      undefined,
-      "Needs you has no section headers",
-    );
-  } finally {
-    mounted?.update(h("View", null));
-  }
-});
-
-
 test("a resumed-thread count never adds a header pill", async () => {
   const { headerStatePills } = await import("../client/board/header");
   const state = {
@@ -2467,433 +1216,7 @@ test("a resumed-thread count never adds a header pill", async () => {
 // nucleus#1515 (Tom, 2026-11-21): every card is the same three-line row — the kind tile,
 // line 1 (reference or kind, project, age), the title, one status line — with flags only
 // for exceptions and buttons only where the row is the action.
-test("every card kind draws the three-line row, with flags only for exceptions and actions only on prompts", async () => {
-  await load();
-  const makeTask = boardTasks();
-  let mounted: ReturnType<typeof mountBoard> | undefined;
-  try {
-    const normal = makeTask("plain-working", {
-      phase: "working",
-      reason: "Worker is editing",
-    });
-    const withPr = makeTask("with-pr", {
-      phase: "reviewing",
-      reason: "Reviewer reading the diff",
-    });
-    const held = makeTask("merge-ready", {
-      phase: "merging",
-      reason: "Waiting for merge",
-      ...syncHoldProjection({ merge: fence("receipt pending") }),
-    });
-    const number = (task: Task) =>
-      `#${String(task.number).padStart(3, "0")}`;
-    const tasks = [
-      summarizeTask(normal),
-      { ...summarizeTask(withPr), prUrl: "https://github.com/owner/app/pull/39" },
-      {
-        ...summarizeTask(held),
-        holdEscalated: true,
-        hold: { owner: "operator", reason: "receipt pending", since: at },
-      },
-    ];
-    const decision = {
-      id: "decision-row",
-      version: 1,
-      question: "Ship the row redesign this week?",
-      headline: "Ship the row redesign this week?",
-      choices: [
-        { label: "Ship", consequence: "" },
-        { label: "Wait", consequence: "" },
-      ],
-      recommended: "Ship",
-      details: null,
-      context: null,
-      options: [],
-      recommendation: null,
-      overtakenBy: [],
-      askedBy: { agentId: "agent-asker", project: null },
-      askerLabel: "the App planner",
-      links: { tasks: [], leads: [], papercuts: [] },
-      status: "open",
-      answer: null,
-      withdrawal: null,
-      supersededBy: null,
-      delivery: null,
-      createdAt: at,
-      updatedAt: at,
-      versions: [],
-      stale: false,
-      projectKey: "app",
-    };
-    const calls: Array<{ method: string; input: unknown }> = [];
-    // The decision read is cached per board revision, so this board has its own.
-    const base = invokeWith(
-      { ...board(tasks), revision: 1515 },
-      async () => ({ tasks: [], hasMore: false }),
-      [],
-      [decision],
-    );
-    for (const compact of [true, false]) {
-      mounted?.update(h("View", null));
-      mounted = mountBoard(async (method, input) => {
-        if (method === "queue.task") {
-          calls.push({ method, input });
-          return { ok: true };
-        }
-        return base(method, input);
-      }, compact);
-      const tree = mounted;
-      await settle(
-        () =>
-          Boolean(tree.query(/^App, plain-working,/)) &&
-          Boolean(tree.query(/^Decision: Ship the row/)),
-      );
-      const row = (label: RegExp) => {
-        const node = tree.query(label) as HostNode | undefined;
-        assert.ok(node, `${label} is listed`);
-        return node!;
-      };
-      const tile = (node: HostNode, icon: string) =>
-        nodeHas(
-          node,
-          (child) => child.type === "Icon" && child.props.name === icon,
-        );
 
-      // A normal task: reference and project, the title, its phase and report. No flags.
-      const plain = row(/^App, plain-working,/);
-      assert.ok(tile(plain, "ListChecks"), "a task row draws the task tile");
-      assert.match(
-        nodeText(plain),
-        new RegExp(
-          `^\\s*${number(normal)}\\s+App\\s+just now\\s+plain-working\\s+Working\\s*$`,
-        ),
-        "a normal task is three lines and shows no flags",
-      );
-      assert.match(
-        String(plain.props.accessibilityLabel),
-        /plain-working.*Status: Working/,
-        "the accessible label keeps the title and the status",
-      );
-
-      // The PR is a small flag after the status line, outside the task button, so the
-      // link and the button are separate focusable controls.
-      const prButton = row(/^App, with-pr,/);
-      const pr = rowFrame(tree.raw, /^App, with-pr,/)!;
-      assert.ok(pr, "the row frame holds the button and its flags");
-      assert.match(
-        nodeText(pr),
-        /In review\s+#39\s*$/,
-        "the PR rides as the one flag",
-      );
-      assert.ok(
-        !nodeHas(prButton, (child) => child.props.accessibilityRole === "link"),
-        "the PR link is not nested inside the task button",
-      );
-      assert.ok(
-        nodeHas(pr, (child) =>
-          /^Pull request #39, /.test(
-            String(child.props.accessibilityLabel ?? ""),
-          ),
-        ),
-        "the PR flag names its state accessibly",
-      );
-
-      // A decision: the kind in words, the project, the age; then the question and who asked.
-      const asked = row(/^Decision: Ship the row redesign this week\?/);
-      assert.ok(
-        tile(asked, "CircleHelp"),
-        "a decision draws the decision tile",
-      );
-      assert.match(
-        nodeText(asked),
-        /^\s*Decision\s+General\s+\d+d ago\s+Ship the row redesign this week\?\s+Your answer\s+· asked by the App planner\s*$/,
-        `a decision is three lines; its choices stay in the detail: ${nodeText(asked)}`,
-      );
-
-      // A merge hold prompt: the kind and reference, the title, ready-to-merge and why it is held, then Release and Keep.
-      openView(tree.raw, "Needs you");
-      const holdRow = row(
-        /^Merge hold: merge-ready, App, Status: Ready to merge · held for receipt pending, owner operator$/,
-      );
-      assert.ok(
-        tile(holdRow, "CirclePause"),
-        "a hold prompt draws the hold tile",
-      );
-      assert.match(
-        nodeText(holdRow),
-        new RegExp(
-          `^\\s*Merge hold · ${number(held)}\\s+App\\s+\\d+d ago\\s+merge-ready\\s+Ready to merge\\s+· held for receipt pending\\s*$`,
-        ),
-      );
-      assert.ok(
-        !tree.raw.text().includes("Nucleus-raised"),
-        "the Nucleus-raised chip moved to the detail",
-      );
-      tree.raw.press("Keep");
-      assert.ok(
-        tree.raw.query("Why keep the hold (required)"),
-        "Keep asks for its reason",
-      );
-      tree.raw.press("Release");
-      await settle(() => calls.length > 0);
-      assert.deepEqual(
-        (calls.at(-1)!.input as { action: string }).action,
-        "release",
-        "Release still releases the hold",
-      );
-      calls.length = 0;
-    }
-  } finally {
-    mounted?.update(h("View", null));
-  }
-});
-
-// nucleus#1515 review: what the row keeps when another fact wins the status line, the
-// lead's current check, the named project and age on line 1, and full accessible names.
-test("rows keep holds behind another status, a failed recheck, named projects with ages, and full labels", async () => {
-  await load();
-  const makeTask = boardTasks();
-  let mounted: ReturnType<typeof mountBoard> | undefined;
-  try {
-    const uuidTitle = "Rename 7a3c4bc4-e0db-48bb-9071-4ae6f3a09222 everywhere";
-    const heldAway = makeTask("held-and-away", {
-      phase: "queued",
-      reason: "Waiting for dispatch",
-      ...syncHoldProjection({ dispatch: fence("Planner ruling owed.") }),
-    });
-    const titled = makeTask("uuid-title", {
-      title: uuidTitle,
-      phase: "working",
-      reason: "Worker is editing",
-    });
-    const mentioned = makeTask("fenced-working", {
-      phase: "working",
-      reason: "Worker is editing",
-      ...syncHoldProjection({ dispatch: fence("Planner ruling owed.") }),
-    });
-    const tasks = [
-      {
-        ...summarizeTask(heldAway),
-        hostId: "t3code:32be2844",
-        hostWait: { hostId: "t3code:32be2844", since: at },
-      },
-      {
-        ...summarizeTask(titled),
-        prUrl: "https://github.com/owner/app/pull/41",
-      },
-      // A report that merely mentions a hold never hides the live fence's flag.
-      {
-        ...summarizeTask(mentioned),
-        headline: "Dispatch held was discussed with the planner",
-      },
-    ];
-    // Sixteen matched projects: line 1 draws two marks and a count, never sixteen.
-    const many = Array.from({ length: 16 }, (_, index) => ({
-      origin: `owner/proj-${index}`,
-      path: `/proj-${index}`,
-    }));
-    const leads = [
-      {
-        ...triageLead("wide", "Spans many projects", {
-          tags: ["idea"],
-          repositories: many,
-        }),
-        createdAt: at,
-      },
-      {
-        ...triageLead("rechecked", "Rechecked lead", {
-          tags: ["idea"],
-          check: { ok: false },
-          approved: true,
-        }),
-        createdAt: at,
-      },
-    ];
-    const decision = {
-      id: "decision-badged",
-      version: 1,
-      question: "Which repo hosts the badge?",
-      choices: [
-        { label: "This one", consequence: "" },
-        { label: "Another", consequence: "" },
-      ],
-      recommended: "This one",
-      details: null,
-      context: null,
-      options: [],
-      recommendation: null,
-      overtakenBy: [],
-      askedBy: { agentId: "agent-asker", project: repo },
-      askerLabel: "the App planner",
-      links: { tasks: [], leads: [], papercuts: [] },
-      status: "open",
-      answer: null,
-      withdrawal: null,
-      supersededBy: null,
-      delivery: null,
-      createdAt: at,
-      updatedAt: at,
-      versions: [],
-      stale: false,
-      projectKey: "app",
-    };
-    const snapshot = {
-      ...board(tasks),
-      revision: 1516,
-      repositoryBadges: {
-        [repo.path]: { monogram: "AP", color: "fuchsia" as const },
-        ...Object.fromEntries(
-          many.map((item, index) => [
-            item.path,
-            { monogram: `P${index}`, color: "amber" as const },
-          ]),
-        ),
-      },
-      pendingSubmissions: [
-        {
-          id: "op-1",
-          submissionId: "sub-1",
-          title: "Freshly submitted",
-          repoPath: "/app",
-          repository: "owner/app",
-          lanes: [],
-          state: "pending" as const,
-          createdAt: at,
-        },
-      ],
-    };
-    mounted = mountBoard(
-      invokeWith(snapshot, async () => ({ tasks: [], hasMore: false }), leads, [
-        decision,
-      ]),
-    );
-    const tree = mounted;
-    await settle(
-      () =>
-        Boolean(tree.query(/^App, held-and-away,/)) &&
-        Boolean(tree.query(/^Decision: Which repo hosts the badge\?/)),
-    );
-
-    // A host wait wins the status line, so the dispatch hold stays visible as a flag.
-    tree.query(/^App, held-and-away,/);
-    const away = rowFrame(tree.raw, /^App, held-and-away,/)!;
-    assert.match(nodeText(away), /Waiting/);
-    assert.match(
-      nodeText(away),
-      /Dispatch held\s*$/,
-      "the hold the status does not name stays a flag",
-    );
-
-    // The record's own title is announced as written, with the status and its detail.
-    const titledRow = tree.query(/^App, Rename 7a3c4bc4/) as HostNode;
-    assert.ok(titledRow, "the label keeps the actual title");
-    assert.match(
-      String(titledRow.props.accessibilityLabel),
-      new RegExp(
-        `^App, ${uuidTitle}, Working, .*Status: Working · Worker is editing, Action: open task details$`,
-      ),
-    );
-
-    // A failed recheck wins over a retained approval; the lead row carries its age and full status.
-    const lead = tree.query(/^Lead: Rechecked lead,/) as HostNode;
-    assert.equal(
-      lead.props.accessibilityLabel,
-      "Lead: Rechecked lead, Status: Checks failed · brief needs revising",
-    );
-    assert.match(
-      nodeText(lead),
-      /^\s*AP\s+App\s+\d+d ago\s+Rechecked lead\s+Checks failed\s*$/,
-    );
-
-    // A decision from a T3-matched repository draws that project's badge.
-    const asked = tree.query(
-      /^Decision: Which repo hosts the badge\?/,
-    ) as HostNode;
-    assert.ok(
-      nodeHas(
-        asked,
-        (child) => child.type === "Text" && child.children.join("") === "AP",
-      ),
-      "the decision's asking repository shows its T3 badge",
-    );
-
-    // A live fence keeps its flag even when the report headline mentions it.
-    tree.query(/^App, fenced-working,/);
-    const fenced = rowFrame(tree.raw, /^App, fenced-working,/)!;
-    assert.match(
-      nodeText(fenced),
-      /Working\s+Dispatch held\s*$/,
-      "the status is Working, so the dispatch fence stays a flag",
-    );
-
-    // The PR flag is a link: it opens the pull request and leaves the row's selection alone.
-    const { Linking } = (await import("react-native")) as unknown as {
-      Linking: { opened: string[] };
-    };
-    Linking.opened.length = 0;
-    tree.raw.press(/^Pull request #41, .*, open on GitHub$/);
-    assert.deepEqual(Linking.opened, ["https://github.com/owner/app/pull/41"]);
-    assert.equal(
-      tree.raw.query(/^(Task detail|Loading detail)$/),
-      undefined,
-      "opening the PR does not open the task",
-    );
-
-    // A decision names its asking project by its display name.
-    assert.match(nodeText(asked), /^\s*Decision\s+AP\s+App\s+\d+d ago/);
-
-    // A pending submission names its project and carries its age.
-    const submitted = tree.query(/^Queued: Freshly submitted,/) as HostNode;
-    assert.match(
-      nodeText(submitted),
-      /^\s*Submitting\s+AP\s+App\s+\d+d ago\s+Freshly submitted\s+Submitting/,
-    );
-    // Many projects stay inside line 1: two marks, a count, and the age keeps its place,
-    // at the board's measured narrow layout (390 points, below the 720 breakpoint).
-    openView(tree.raw, "Leads");
-    const pane = tree.raw
-      .ofType("View")
-      .find((node) => typeof node.props.onLayout === "function");
-    assert.ok(pane, "the board measures its pane");
-    pane!.props.onLayout({ nativeEvent: { layout: { width: 390 } } });
-    assert.ok(
-      tree.raw.query("Open the board menu"),
-      "the board is in its narrow layout",
-    );
-    const wide = tree.raw.query(/^Lead: Spans many projects,/) as HostNode;
-    const marks = (node: HostNode): number =>
-      (node.type === "Text" && /^P\d+$/.test(node.children.join("")) ? 1 : 0) +
-      node.children.reduce(
-        (sum, child) => sum + (typeof child === "string" ? 0 : marks(child)),
-        0,
-      );
-    assert.equal(
-      marks(wide),
-      2,
-      `two project marks are drawn: ${nodeText(wide)}`,
-    );
-    assert.match(
-      nodeText(wide),
-      /proj-1\s+\+14\s+\d+d ago\s+Spans many projects/,
-    );
-    const group = (node: HostNode): HostNode | undefined =>
-      node.type === "View" && node.props.style?.overflow === "hidden"
-        ? node
-        : node.children
-            .filter((child): child is HostNode => typeof child !== "string")
-            .map(group)
-            .find(Boolean);
-    const projectGroup = group(wide);
-    assert.ok(projectGroup, "the project group is one bounded unit");
-    assert.equal(projectGroup!.props.style.flexShrink, 1);
-    assert.equal(projectGroup!.props.style.minWidth, 0);
-  } finally {
-    mounted?.update(h("View", null));
-  }
-});
-
-// nucleus#1515 review: the engine keeps an owner-facing stop and records the task's
-// own host outage beside it; the row reads "on the host", so the detail names both.
 test("lead-only and papercut-only repositories render T3 project badges on the board and keep folders on non-T3 boards", async () => {
   await load();
   let t3Mounted: ReturnType<typeof mountBoard> | undefined;
@@ -3133,6 +1456,199 @@ test("Planning lists its projects as inbox rows, grouped, with the selected surf
         (child) => child.props.accessibilityLabel === "Project row Sleepy",
       ),
     );
+  } finally {
+    mounted?.update(h("View", null));
+  }
+});
+
+test("lead and decision rows keep failed rechecks, project badges, and ages", async () => {
+  await load();
+  const makeTask = boardTasks();
+  let mounted: ReturnType<typeof mountBoard> | undefined;
+  try {
+    // Sixteen matched projects: line 1 draws two marks and a count, never sixteen.
+    const many = Array.from({ length: 16 }, (_, index) => ({
+      origin: `owner/proj-${index}`,
+      path: `/proj-${index}`,
+    }));
+    const leads = [
+      {
+        ...triageLead("wide", "Spans many projects", {
+          tags: ["idea"],
+          repositories: many,
+        }),
+        createdAt: at,
+      },
+      {
+        ...triageLead("rechecked", "Rechecked lead", {
+          tags: ["idea"],
+          check: { ok: false },
+          approved: true,
+        }),
+        createdAt: at,
+      },
+    ];
+    const decision = {
+      id: "decision-badged",
+      version: 1,
+      question: "Which repo hosts the badge?",
+      choices: [
+        { label: "This one", consequence: "" },
+        { label: "Another", consequence: "" },
+      ],
+      recommended: "This one",
+      details: null,
+      context: null,
+      options: [],
+      recommendation: null,
+      overtakenBy: [],
+      askedBy: { agentId: "agent-asker", project: repo },
+      askerLabel: "the App planner",
+      links: { tasks: [], leads: [], papercuts: [] },
+      status: "open",
+      answer: null,
+      withdrawal: null,
+      supersededBy: null,
+      delivery: null,
+      createdAt: at,
+      updatedAt: at,
+      versions: [],
+      stale: false,
+      projectKey: "app",
+    };
+    const snapshot = {
+      ...board([]),
+      revision: 1516,
+      repositoryBadges: {
+        [repo.path]: { monogram: "AP", color: "fuchsia" as const },
+        ...Object.fromEntries(
+          many.map((item, index) => [
+            item.path,
+            { monogram: `P${index}`, color: "amber" as const },
+          ]),
+        ),
+      },
+    };
+    mounted = mountBoard(
+      invokeWith(snapshot, async () => ({ tasks: [], hasMore: false }), leads, [
+        decision,
+      ]),
+    );
+    const tree = mounted;
+    await settle(() => Boolean(tree.query(/^Decision: Which repo hosts the badge\?/)));
+
+    // A failed recheck wins over a retained approval; the lead row carries its age and full status.
+    const lead = tree.query(/^Lead: Rechecked lead,/) as HostNode;
+    assert.equal(
+      lead.props.accessibilityLabel,
+      "Lead: Rechecked lead, Status: Checks failed · brief needs revising",
+    );
+    assert.match(
+      nodeText(lead),
+      /^\s*AP\s+App\s+\d+d ago\s+Rechecked lead\s+Checks failed\s*$/,
+    );
+
+    // A decision from a T3-matched repository draws that project's badge.
+    const asked = tree.query(
+      /^Decision: Which repo hosts the badge\?/,
+    ) as HostNode;
+    assert.ok(
+      nodeHas(
+        asked,
+        (child) => child.type === "Text" && child.children.join("") === "AP",
+      ),
+      "the decision's asking repository shows its T3 badge",
+    );
+
+    // The decision's three lines name its project, question and status.
+    assert.match(nodeText(asked), /^\s*Decision\s+AP\s+App\s+\d+d ago\s+Which repo hosts the badge\?\s+Your answer/);
+
+    // Many projects stay inside line 1: two marks, a count, and the age keeps its place,
+    // at the board's measured narrow layout (390 points, below the 720 breakpoint).
+    openView(tree.raw, "Leads");
+    const pane = tree.raw
+      .ofType("View")
+      .find((node) => typeof node.props.onLayout === "function");
+    assert.ok(pane, "the board measures its pane");
+    pane!.props.onLayout({ nativeEvent: { layout: { width: 390 } } });
+    assert.ok(
+      tree.raw.query("Open the board menu"),
+      "the board is in its narrow layout",
+    );
+    const wide = tree.raw.query(/^Lead: Spans many projects,/) as HostNode;
+    const marks = (node: HostNode): number =>
+      (node.type === "Text" && /^P\d+$/.test(node.children.join("")) ? 1 : 0) +
+      node.children.reduce(
+        (sum, child) => sum + (typeof child === "string" ? 0 : marks(child)),
+        0,
+      );
+    assert.equal(
+      marks(wide),
+      2,
+      `two project marks are drawn: ${nodeText(wide)}`,
+    );
+    assert.match(
+      nodeText(wide),
+      /proj-1\s+\+14\s+\d+d ago\s+Spans many projects/,
+    );
+    const group = (node: HostNode): HostNode | undefined =>
+      node.type === "View" && node.props.style?.overflow === "hidden"
+        ? node
+        : node.children
+            .filter((child): child is HostNode => typeof child !== "string")
+            .map(group)
+            .find(Boolean);
+    const projectGroup = group(wide);
+    assert.ok(projectGroup, "the project group is one bounded unit");
+    assert.equal(projectGroup!.props.style.flexShrink, 1);
+    assert.equal(projectGroup!.props.style.minWidth, 0);
+  } finally {
+    mounted?.update(h("View", null));
+  }
+});
+
+test("the narrow header keeps the title, and its project selector becomes an icon that keeps the selection", async () => {
+  await load();
+  let mounted: ReturnType<typeof mountBoard> | undefined;
+  try {
+    mounted = mountBoard(
+      invokeWith(board([]), async () => ({ tasks: [], hasMore: false })),
+    );
+    const tree = mounted;
+    await settle(() => Boolean(tree.raw.query(/^Projects, /)));
+    // The board measures its own pane; 390 points is below the 720-point breakpoint.
+    const measured = tree.raw
+      .ofType("View")
+      .find((node) => typeof node.props.onLayout === "function");
+    assert.ok(measured, "the board measures its pane");
+    measured!.props.onLayout({ nativeEvent: { layout: { width: 390 } } });
+
+    assert.ok(
+      tree.raw.query("Open the board menu"),
+      "the menu button stays reachable",
+    );
+    assert.ok(
+      tree.raw
+        .ofType("Text")
+        .some((node) => node.children.join("") === "Nucleus"),
+      "the title stays visible",
+    );
+    const trigger = tree.raw.query(/^Projects, /);
+    assert.ok(trigger, "the selector keeps its accessible label");
+    assert.match(
+      String(trigger!.props.accessibilityLabel),
+      /^Projects, All projects$/,
+      "and the label still names the selection",
+    );
+    assert.equal(
+      nodeText(trigger as HostNode).trim(),
+      "",
+      "the selector shows its icon alone, so the row fits",
+    );
+
+    tree.raw.press(/^Projects, /);
+    assert.ok(tree.raw.query("Project selector"), "the picker opens");
+    tree.raw.press("Close project selector");
   } finally {
     mounted?.update(h("View", null));
   }

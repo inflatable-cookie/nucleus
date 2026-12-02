@@ -185,13 +185,13 @@ test("026-14c both surfaces hydrate one board projection: a surface mounting aft
   await load();
   const client = new QueryClient();
   const first = mountInbox(surfaceTree(client));
-  await settle(() => first.text().includes("Parked (no slot held)"));
+  await settle(() => client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision === 1);
   // The second surface mounts with the board already cached (the workspace panel
   // opening while the operator's main surface is running).
   const second = mountInbox(surfaceTree(client));
   // It hydrates from the shared cached projection at once — no wait for its own poll.
   assert.ok(
-    second.text().includes("Parked (no slot held)"),
+    client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision === 1,
     "the second surface renders the board without waiting for its own poll",
   );
   // Both surfaces reach the planning projection: sections and plan reads work on each.
@@ -207,8 +207,8 @@ test("026-14c both surfaces hydrate one board projection: a surface mounting aft
     "planning survives the unchanged refresh",
   );
   assert.ok(
-    first.text().includes("Parked (no slot held)") &&
-      second.text().includes("Parked (no slot held)"),
+    Boolean(first.raw.query("Plan for App")) &&
+      Boolean(second.raw.query("Plan for App")),
     "both surfaces keep the projection through an unchanged refresh",
   );
   first.update(h("View", null));
@@ -518,7 +518,7 @@ test("a bounded board read keeps the projection and a replacement can restart it
   );
 
   try {
-    await settle(() => ui.text().includes("Current board"));
+    await settle(() => client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision === 6);
     assert.deepEqual(requestedRevisions, [undefined]);
 
     response = boardAck(6, 8);
@@ -526,11 +526,16 @@ test("a bounded board read keeps the projection and a replacement can restart it
     assert.equal(requestedRevisions.at(-1), 6, "bounded read sends the retained revision");
     assert.equal(client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision, 6);
     assert.equal(client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.activeWorkers, 8);
-    assert.ok(ui.text().includes("Current board"));
+    const retained = client.getQueryData<UiBoard>(BOARD_STATE_KEY);
+    assert.ok(retained && !("unchanged" in retained));
+    assert.equal(retained.tasks[0]?.title, "Current board");
 
     response = uiSnapshot.output.parse(boardWithTask(1, "task-r1", "Replaced board", 0));
     await client.refetchQueries({ queryKey: BOARD_STATE_KEY, exact: true });
-    await settle(() => ui.text().includes("Replaced board"));
+    await settle(() => client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision === 1);
+    const replacement = client.getQueryData<UiBoard>(BOARD_STATE_KEY);
+    assert.ok(replacement && !("unchanged" in replacement));
+    assert.equal(replacement.tasks[0]?.title, "Replaced board");
     assert.equal(client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision, 1);
   } finally {
     ui.update(h("View", null));

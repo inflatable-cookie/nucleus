@@ -1287,6 +1287,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       };
     },
   };
+  let emptyTaskList = true;
   let includeCancelledPr = false;
   let failTaskList = false;
   let hostThemeAvailable = true;
@@ -1377,6 +1378,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
         return Response.json({ ...card, commands: [] });
       assert.equal(path, "/api/engine/tasks");
       if (failTaskList) return new Response("Fixture task read failed", { status: 503 });
+      if (emptyTaskList) return Response.json([]);
       const completedPr = {
         ...task("finished-pr", "done", "board-fixture#79"),
         attention: "finished" as const,
@@ -1605,7 +1607,13 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   )));
   assert.deepEqual(idleReads, [0, 0, 0, 0]);
   assert.deepEqual(planningReads().sort(), initialPlanningReads, "idle and task activity make no collection reads");
-  // The shared navigation, header and project filter render from the Rust data.
+  // Empty and populated /tasks responses use the same list and navigation.
+  await click("Queue, 0");
+  await eventually(() => text().includes("Nothing here."), "an empty Rust queue shows its empty state");
+  assert.equal(selector("#80, Standalone task"), null);
+  emptyTaskList = false;
+  emit("invalidate", { taskId: "board-task", version: 8 });
+  await eventually(() => Boolean(selector("Queue, 2")), "the populated Rust queue updates its count");
   await click("Queue, 2");
   decisionOpen = false;
   damagedDecision = false;

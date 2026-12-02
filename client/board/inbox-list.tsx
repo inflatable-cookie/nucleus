@@ -6,11 +6,9 @@ import {
   type DecisionView,
   type BoardLead,
   type BoardLeadLink,
-  type TaskSummary,
   type UiQueueState,
 } from "../../shared/contracts";
 import {
-  decisionAge,
   pipelineBoard,
   triageKind,
   triagePageSize,
@@ -28,7 +26,6 @@ import { openScopeLanes } from "../../shared/project-scope";
 import type { ProjectBadge } from "../../shared/t3/project-badge";
 import { useRpc } from "../shell";
 import { Button, DropdownSelect, muted, row, type Colors } from "../controls";
-import { projectName } from "./text";
 import { useTick } from "../use-tick";
 import { relativeAge } from "../../shared/pipeline-board";
 import { Badge } from "./badges";
@@ -36,13 +33,10 @@ import {
   BoardCard,
   BoardCardVariantContext,
   CardProject,
-  TaskCard,
   DecisionCard,
-  HoldPromptCard,
 } from "./cards";
 import { LeadProjectEyebrow, TriageLeadCard } from "./triage-lead-card";
 import { PageSentinel, pageLabel } from "./page-sentinel";
-import type { BoardAct } from "./use-board-data";
 import { space, type as typeScale } from "../design";
 import type { BoardView } from "./inbox-menu";
 import { RustTaskProgress } from "../task/rust-progress";
@@ -61,106 +55,13 @@ import {
 
 type Project = UiQueueState["projects"][number];
 
-/** The page size `queue.queued-page` reads, and so one fill step of the Queue list. */
-const queuedPageSize = 25;
-/** One project's held-back queued tasks: the cards read so far and the next offset, or null at its end. */
-type QueuedPages = Record<
-  string,
-  { tasks: TaskSummary[]; nextOffset: number | null }
->;
-
-/**
- * The list's view state: the Leads tag filter, the pages of Leads and Papercuts, and
- * the Queue list's held-back pages. The shell holds it, so leaving a view and coming
- * back keeps them.
- */
+/** The shell keeps triage filters and page state across views. */
 export function usePipelineState() {
-  const fetchQueuedPage = useRpc(api.queuePage);
   const [triageTag, setTriageTag] = useState<string | null>(null);
   // Leads and papercuts load in pages of eight as the list approaches its end.
   const [triageShown, setTriageShown] = useState(triagePageSize);
   const [papercutShown, setPapercutShown] = useState(triagePageSize);
-  // The Queue list reads each project's held-back tasks a page at a time as it nears
-  // its end (nucleus#1532); the wanted page count per project names what to read.
-  const [queuedWanted, setQueuedWanted] = useState<Record<string, number>>({});
-  const queuedKey = Object.entries(queuedWanted)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([repoPath, pages]) => `${repoPath}:${pages}`)
-    .join("|");
-  const queuedPages = useQuery({
-    queryKey: ["nucleus", "queued-pages", queuedKey],
-    queryFn: async () => {
-      const read = await Promise.all(
-        Object.entries(queuedWanted)
-          .filter(([, pages]) => pages > 0)
-          .map(async ([repoPath, pages]) => {
-            const tasks: TaskSummary[] = [];
-            let offset = 0;
-            let nextOffset: number | null = null;
-            for (let page = 0; page < pages; page++) {
-              const answer = await fetchQueuedPage({
-                repoPath,
-                offset,
-                limit: queuedPageSize,
-              });
-              tasks.push(...answer.tasks);
-              nextOffset = answer.nextOffset;
-              if (nextOffset === null) break;
-              offset = nextOffset;
-            }
-            return [repoPath, { tasks, nextOffset }] as const;
-          }),
-      );
-      return Object.fromEntries(read) as QueuedPages;
-    },
-    enabled: Boolean(queuedKey),
-    // A new page keeps the cards already read until its own read lands.
-    placeholderData: (previous: QueuedPages | undefined) => previous,
-    refetchInterval: 4000,
-  });
-  // The last read each project answered, so a failed page leaves the cards already read
-  // on screen instead of emptying the list behind its retry row.
-  const queuedLastRead = useRef<QueuedPages>({});
-  useEffect(() => {
-    if (queuedPages.data) queuedLastRead.current = queuedPages.data;
-  }, [queuedPages.data]);
-  /**
-   * Whether a held-back read is settled: not on its way, not showing another key's
-   * cards, and not failed. A scroll or fill step that arrives meanwhile waits; only the
-   * retry row asks again after a failure.
-   */
-  const queuedSettled = () =>
-    !queuedPages.isFetching &&
-    !queuedPages.isPlaceholderData &&
-    !queuedPages.error;
-  /**
-   * Reads the next held-back page of every project that still has one, so a fill step
-   * advances them together. A project is asked for its first page as soon as it has
-   * held-back tasks, and for another only while its last read said more remain. Repeated
-   * scroll events while a page is on its way ask for nothing.
-   */
-  const loadQueued = (
-    hidden: ReadonlyArray<{ repoPath: string; hidden: number }>,
-  ) => {
-    if (!queuedSettled()) return;
-    const wanted: Record<string, number> = {};
-    for (const item of hidden) {
-      const pages = queuedWanted[item.repoPath] ?? 0;
-      if (pages === 0) wanted[item.repoPath] = 1;
-      else if (queuedPages.data?.[item.repoPath]?.nextOffset != null)
-        wanted[item.repoPath] = pages + 1;
-    }
-    if (Object.keys(wanted).length)
-      setQueuedWanted((current) => ({ ...current, ...wanted }));
-  };
-  /** The held-back cards to draw: the query's own read, or the last one it answered. */
-  const queuedTasks = queuedPages.data ?? queuedLastRead.current;
   return {
-    queuedPages,
-    queuedTasks,
-    queuedSettled,
-    queuedWanted,
-    loadQueued,
     triageTag,
     setTriageTag,
     triageShown,
@@ -178,7 +79,6 @@ export type InboxBoardInput = {
   boardLeads: readonly BoardLead[];
   leadLinks: readonly BoardLeadLink[];
   decisions: DecisionView[] | undefined;
-  hiddenQueued: number;
   triageTag: string | null;
 };
 
@@ -194,7 +94,6 @@ export function useInboxBoard({
   boardLeads,
   leadLinks,
   decisions,
-  hiddenQueued,
   triageTag,
 }: InboxBoardInput) {
   const selectionKey = selection.join("\n");
@@ -205,16 +104,15 @@ export function useInboxBoard({
         selection,
         leads: boardLeads,
         linkedLeads: leadLinks,
-        tasks: state?.tasks ?? [],
+        // Rust tasks are grouped separately; this projection owns planning cards.
+        tasks: [],
         decisions: decisions ?? [],
-        pendingSubmissions: state?.pendingSubmissions ?? [],
+        pendingSubmissions: [],
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       state?.projects,
       lanes,
-      state?.tasks,
-      state?.pendingSubmissions,
       selectionKey,
       boardLeads,
       leadLinks,
@@ -272,11 +170,11 @@ export function useInboxBoard({
   // The menu counts ignore the tag filter: it narrows the list, not the inbox. The list's
   // own header counts what it shows.
   const counts = useMemo(
-    () => ({ ...inboxCounts(columns, hiddenQueued), planning }),
-    [columns, hiddenQueued, planning],
+    () => ({ ...inboxCounts(columns, 0), planning }),
+    [columns, planning],
   );
   const listCounts = triageTag
-    ? { ...inboxCounts(board, hiddenQueued), planning }
+    ? { ...inboxCounts(board, 0), planning }
     : counts;
   return { board, counts, listCounts, triageTagOptions };
 }
@@ -307,25 +205,17 @@ export type InboxListProps = {
   leadsLoading: boolean;
   decisions: DecisionView[] | undefined;
   decisionsError?: unknown;
-  /** Per project, the queued tasks the board holds back; the Queue list reads them as pages. */
-  queuedHidden: Array<{ repoPath: string; hidden: number }>;
   projectForRepository: (
     repoPath: string,
     origin?: string | null,
   ) => Project | undefined;
-  selected: string | null;
   recordProject?: string;
   selectedLeadId: string | null;
   openPapercutId: string | null;
   openDecisionId: string | null;
-  onSelectTask: (id: string) => void;
   onSelectDecision: (id: string, project?: string) => void;
   onSelectLead: (id: string, lane: null, project?: string) => void;
   onSelectPapercut: (id: string, project?: string) => void;
-  /** Opens a lane in the plan view, the drained-lane card's press (nucleus#1511). */
-  /** Every project plan, so the drained lane's mark-done confirmation names each plan that lists it. */
-  busy: boolean;
-  act: BoardAct;
   /** The list's view state the shell keeps across views (`usePipelineState`). */
   pipeline: PipelineState;
 };
@@ -377,28 +267,17 @@ export function InboxList({
   leadsLoading,
   decisions,
   decisionsError,
-  queuedHidden,
   projectForRepository,
-  selected,
   recordProject,
   selectedLeadId,
   openPapercutId,
   openDecisionId,
-  onSelectTask,
   onSelectDecision,
   onSelectLead,
   onSelectPapercut,
-  busy,
-  act,
   pipeline,
 }: InboxListProps) {
-  const setTask = useRpc(api.taskControl);
   const {
-    queuedPages,
-    queuedTasks,
-    queuedSettled,
-    queuedWanted,
-    loadQueued,
     triageTag,
     setTriageTag,
     triageShown,
@@ -448,54 +327,12 @@ export function InboxList({
     (total, section) => total + section.cards.length,
     0,
   );
-  /**
-   * A project's held-back queued tasks, without the ones the board already ships: the
-   * page's first cards repeat the shipped queue heads.
-   */
-  const heldQueued = (repoPath: string) =>
-    (queuedTasks[repoPath]?.tasks ?? []).filter(
-      (task) => !(state?.tasks ?? []).some((shipped) => shipped.id === task.id),
-    );
-  /** The held-back queued cards the list has read and drawn. */
-  const heldShown = queuedHidden.reduce(
-    (total, item) => total + heldQueued(item.repoPath).length,
-    0,
-  );
-  /**
-   * Whether any project's held-back queue still has a page to read (nucleus#1532). A
-   * read on its way, another key's placeholder cards, or a failure asks for nothing:
-   * the list waits, and only the retry row reads again after a failure.
-   */
-  const queuedMore =
-    view === "queue" &&
-    queuedSettled() &&
-    queuedHidden.some((item) => {
-      const pages = queuedWanted[item.repoPath] ?? 0;
-      // Nothing read yet, so a page is owed; after that only the last read says.
-      if (pages === 0) return true;
-      const read = queuedPages.data?.[item.repoPath];
-      return read ? read.nextOffset !== null : false;
-    });
-  /** Held-back queued cards not yet drawn, for the next page's name. */
-  const queuedLeft = Math.max(
-    0,
-    queuedHidden.reduce((total, item) => total + item.hidden, 0) - heldShown,
-  );
-  /** A page on its way: the list says so at its end rather than going quiet. */
-  const queuedPending =
-    view === "queue" &&
-    queuedPages.isFetching &&
-    heldShown < queuedHidden.reduce((total, item) => total + item.hidden, 0);
   useEffect(() => {
     loadedPage.current = { view, count: triagePageSize };
     setTriageShown(triagePageSize);
     setPapercutShown(triagePageSize);
   }, [view]);
   const loadNextPage = () => {
-    if (view === "queue") {
-      loadQueued(queuedHidden);
-      return;
-    }
     const loaded = loadedPage.current;
     if (loaded.view !== view) {
       loadedPage.current = { view, count: triagePageSize };
@@ -507,38 +344,12 @@ export function InboxList({
     setShown(next);
   };
   const boardRead = state ? "loaded" : stateError ? "failed" : "loading";
-  const releaseHold = (task: TaskSummary) =>
-    void act(() =>
-      setTask({ taskId: task.id, version: task.version, action: "release" }),
-    );
-  const keepHold = (task: TaskSummary, reason: string) =>
-    void act(() =>
-      setTask({
-        taskId: task.id,
-        version: task.version,
-        action: "keep_hold",
-        reason,
-      }),
-    );
-  const decisionTitle = (task: TaskSummary) => {
-    const id = task.waitState?.decisionId;
-    if (!id) return null;
-    const decision = (decisions ?? []).find((item) => item.id === id);
-    return decision?.headline ?? decision?.question;
-  };
   const renderCard = (card: PipelineCard) => {
     const projectKey =
       card.kind === "decision" || card.kind === "lead"
         ? (card.value.projectKey ?? undefined)
         : undefined;
     const key = JSON.stringify([card.kind, projectKey, card.id]);
-    const badgeFor = (task: TaskSummary) =>
-      task.hostId
-        ? (state?.projectBadges?.[task.hostId]?.[task.repoPath] ?? null)
-        : null;
-    // Line 1 names the project by its display name (nucleus#1515), not the checkout's.
-    const projectLabel = (repoPath: string, origin?: string | null) =>
-      projectForRepository(repoPath, origin)?.name;
     switch (card.kind) {
       case "decision": {
         const asking = card.value.askedBy.project;
@@ -561,73 +372,6 @@ export function InboxList({
           />
         );
       }
-      case "raised":
-        return (
-          <HoldPromptCard
-            key={key}
-            busy={busy}
-            onRelease={() => releaseHold(card.value)}
-            onKeep={(reason) => keepHold(card.value, reason)}
-            task={card.value}
-            projectBadge={badgeFor(card.value)}
-            projectLabel={projectLabel(
-              card.value.repoPath,
-              card.value.repository,
-            )}
-            c={c}
-            selected={selected === card.id}
-            onPress={() => onSelectTask(card.id)}
-          />
-        );
-      case "task":
-        return (
-          <TaskCard
-            key={key}
-            task={card.value}
-            defaultHostId={state?.hostId}
-            projectBadge={badgeFor(card.value)}
-            projectLabel={projectLabel(
-              card.value.repoPath,
-              card.value.repository,
-            )}
-            board
-            selected={selected === card.id}
-            onPress={() => onSelectTask(card.id)}
-            prState={state?.prStates[card.id]}
-            c={c}
-            decisionTitle={decisionTitle(card.value)}
-          />
-        );
-      // Spec 026: an accepted submission with no task yet shows queued as "submitting" until its task appears.
-      case "submission":
-        return (
-          <BoardCard
-            key={key}
-            c={c}
-            label={`Queued: ${card.value.title}, Status: Submitting · accepted; creating its task`}
-            kind="task"
-            meta="Submitting"
-            project={
-              <CardProject
-                name={
-                  projectLabel(card.value.repoPath, card.value.repository) ??
-                  projectName(card.value)
-                }
-                badge={state?.repositoryBadges?.[card.value.repoPath] ?? null}
-                c={c}
-              />
-            }
-            age={decisionAge(card.value.createdAt)}
-            title={card.value.title}
-            status={{
-              tone: "muted",
-              state: "Submitting",
-              detail: "accepted; creating its task",
-            }}
-            selected={false}
-            onPress={() => {}}
-          />
-        );
       case "lead":
         return (
           <TriageLeadCard
@@ -651,54 +395,11 @@ export function InboxList({
         return null;
     }
   };
-  /**
-   * The Queue list (nucleus#1532): every queued task as one card, each project's
-   * held-back tasks right after its shipped queued cards, in queue order. A project
-   * with no shipped card before it ends the list.
-   */
-  const queuedList = () => {
-    const cards = sections.flatMap((section) => section.cards);
-    const repoPathOf = (card: PipelineCard) =>
-      card.kind === "task" || card.kind === "submission"
-        ? card.value.repoPath
-        : null;
-    const rows: React.ReactNode[] = [];
-    const placed = new Set<string>();
-    const placeHeld = (repoPath: string) => {
-      if (placed.has(repoPath)) return;
-      placed.add(repoPath);
-      rows.push(
-        ...heldQueued(repoPath).map((task) =>
-          renderCard({
-            kind: "task",
-            id: task.id,
-            lanes: task.lanes,
-            value: task,
-          }),
-        ),
-      );
-    };
-    cards.forEach((card, index) => {
-      rows.push(renderCard(card));
-      const repoPath = repoPathOf(card);
-      if (!repoPath) return;
-      if (
-        !cards.slice(index + 1).some((later) => repoPathOf(later) === repoPath)
-      )
-        placeHeld(repoPath);
-    });
-    for (const item of queuedHidden) placeHeld(item.repoPath);
-    return rows;
-  };
   const viewCount = isTriageList
     ? totalInList
     : (legacyView ? counts[legacyView] : 0) + (rust?.tasks?.length ?? 0);
   const title = viewTitles[view];
-  const total =
-    sections.reduce((sum, section) => sum + section.cards.length, 0) +
-    (view === "queue"
-      ? queuedHidden.reduce((sum, item) => sum + item.hidden, 0)
-      : 0);
+  const total = sections.reduce((sum, section) => sum + section.cards.length, 0);
   const readState =
     rust && !rust.tasks
       ? rust.error
@@ -884,21 +585,17 @@ export function InboxList({
               ) : null}
             </View>
           )}
-          {view === "queue" ? (
-            <View style={{ gap: space.xxs }}>{queuedList()}</View>
-          ) : (
-            sections.map((section) => {
-              const visible =
-                isTriageList && section.cards.length > shown
-                  ? section.cards.slice(0, shown)
-                  : section.cards;
-              return (
-                <View key={section.id} style={{ gap: space.xxs }}>
-                  {visible.map(renderCard)}
-                </View>
-              );
-            })
-          )}
+          {sections.map((section) => {
+            const visible =
+              isTriageList && section.cards.length > shown
+                ? section.cards.slice(0, shown)
+                : section.cards;
+            return (
+              <View key={section.id} style={{ gap: space.xxs }}>
+                {visible.map(renderCard)}
+              </View>
+            );
+          })}
           {isTriageList && (
             <PageSentinel
               c={c}
@@ -909,42 +606,6 @@ export function InboxList({
                 view === "papercuts" ? "papercut" : "lead",
               )}
               onMore={loadNextPage}
-            />
-          )}
-          {queuedPending && (
-            <Text
-              style={{ ...muted(c), textAlign: "center", padding: space.md }}
-            >
-              Loading queued tasks…
-            </Text>
-          )}
-          {view === "queue" && (
-            <PageSentinel
-              c={c}
-              more={queuedMore}
-              page={heldShown}
-              label={pageLabel(
-                Math.min(queuedPageSize, queuedLeft),
-                "queued task",
-              )}
-              onMore={loadNextPage}
-            />
-          )}
-          {/* A failed page read never stops the list silently: the end asks to try again.
-              While the retry's own read is on its way, the loading row speaks for it. */}
-          {view === "queue" && queuedPages.error && !queuedPages.isFetching && (
-            <BoardCard
-              key="queued-page-retry"
-              label="Could not load queued tasks. Try again."
-              c={c}
-              selected={false}
-              onPress={() => void queuedPages.refetch()}
-              title="Could not load queued tasks."
-              status={{
-                tone: "warning",
-                state: "Try again",
-                detail: "the rest of the queue did not load",
-              }}
             />
           )}
         </BoardCardVariantContext.Provider>
