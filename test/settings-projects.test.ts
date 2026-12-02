@@ -227,3 +227,143 @@ test('a refused archive or restore names its engine error on the project row, an
   assert.deepEqual(writes, [true, false], 'the restore wrote once and the list shows Archive');
   done(ui);
 });
+
+test('archived project rows show current actor, reason and time, or unavailable evidence without resurfacing an earlier archive', async () => {
+  const { createRustAdapter } = await import('../client/web/rust-adapter');
+  const { createRustApi } = await import('../client/web/rust-api');
+  const { rustProjectArchive } = await import('../client/rust-contracts');
+  const { formatLocalDateTime } = await import('../shared/date-time');
+  const firstAt = 1_796_173_500_000;
+  let revision = 1;
+  let archived = false;
+  let failAuditCommit = false;
+  let archives: Record<string, {
+    project: string;
+    action: 'archive';
+    actor: string;
+    actorLabel?: string;
+    reason: string;
+    atMs: number;
+  }> = {};
+  const view = () => ({
+    settings: {
+      value: {
+        projects: {
+          nucleus: {
+            name: 'Nucleus',
+            archived,
+            repositories: [{ origin: 'acme/nucleus', path: '/workspace/user/Dev/nucleus', base: 'main' }],
+          },
+          legacy: {
+            name: 'Legacy',
+            archived: true,
+            repositories: [{ origin: 'acme/legacy', path: '/workspace/user/Dev/legacy', base: 'main' }],
+          },
+        },
+      },
+      revision: String(revision),
+      configured: true,
+    },
+    resolvedPlanners: {},
+    archives,
+  });
+  archives.legacy = {
+    project: 'legacy',
+    action: 'archive',
+    actor: 'operator-cli',
+    reason: 'Superseded by v2',
+    atMs: firstAt - 86_400_000,
+  };
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).replace('/api/engine', '');
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    if (path === '/settings/projects' && init?.method === 'PUT') {
+      const value = (JSON.parse(String(init.body)) as { value: { projects: { nucleus: { archived: boolean } } } }).value;
+      archived = value.projects.nucleus.archived;
+      revision++;
+      if (!archived) {
+        delete archives.nucleus;
+      } else if (failAuditCommit) {
+        delete archives.nucleus;
+        return json({ error: 'database commit failed after registry publication' }, 503);
+      } else {
+        archives.nucleus = {
+          project: 'nucleus',
+          action: 'archive',
+          actor: 'alpha-planner',
+          actorLabel: 'Alpha planner',
+          reason: 'First archive reason',
+          atMs: firstAt,
+        };
+      }
+      return json(view());
+    }
+    if (path === '/settings/projects' || path === '/settings') {
+      if (path === '/settings') {
+        return json({
+          profiles: { value: { profiles: [] }, revision: '1', configured: true, effectiveGroups: {} },
+          dispatch: { value: { usage: 'normal', usageUntilMs: null, heavySlots: 1, totalSlots: 2, projectDefaultSlots: 2, projectSlotOverrides: {}, mode: 'running' }, revision: '1', configured: true },
+          projects: view(),
+          hosts: { settings: { value: { t3: null }, revision: '1', configured: true }, active: { endpoint: 'http://127.0.0.1:3773/', status: 'reachable' } },
+          storage: { settings: { value: { enabled: true, workRoot: null, scratchRoot: null, logRoot: null, retention: { keepNewest: 5, maxAgeDays: null } }, revision: '1', configured: true }, active: { databaseRoot: '/e/db', workRoot: '/e/work', backupRoot: '/e/backups', scratchRoot: '/e/scratch', logRoot: '/e/logs' } },
+        });
+      }
+      return json(view());
+    }
+    if (path === '/session') return json({ id: 'op', canEditSettings: true, planningProjects: null });
+    return json({ error: `no route ${path}` }, 404);
+  }) as typeof fetch;
+
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  const { projectSettings } = await import('../shared/contracts');
+  const invoke = async (method: string, input: unknown) => {
+    if (method === 'queue.ui-snapshot') return board;
+    if (method === 'project.settings') return adapter.rpc(projectSettings, input as never);
+    if (method === 'backup.list') return { snapshots: [], localError: null };
+    if (method === 'rust.project.archive') return adapter.rpc(rustProjectArchive, input as never);
+    return {};
+  };
+
+  const ui = await screen(1024, invoke);
+  await settle(() => ui.text().includes('Usage level'), 'limits');
+  openProjects(ui, 1024);
+  await settle(() => Boolean(ui.query('Archive Nucleus')), 'projects');
+
+  const alerts = () => ui.ofType('Text').filter(node => node.props.accessibilityRole === 'alert').map(textOf);
+
+  // Legacy row without actorLabel displays the raw actor, formatted time, and reason.
+  assert.ok(ui.text().includes(`Archived ${formatLocalDateTime(new Date(firstAt - 86_400_000).toISOString())} by operator-cli`));
+  assert.ok(ui.text().includes('Superseded by v2'));
+
+  // 1. Archive Nucleus cleanly: displays actorLabel, formatted time, and reason; raw actor opens in tooltip.
+  ui.press('Archive Nucleus');
+  await settle(() => Boolean(ui.query('Restore Nucleus')) && ui.text().includes('First archive reason'), 'first archive');
+  assert.ok(ui.text().includes(`Archived ${formatLocalDateTime(new Date(firstAt).toISOString())} by Alpha planner`));
+  assert.doesNotMatch(ui.text(), /alpha-planner/);
+  ui.get('Alpha planner (alpha-planner)').props.onHoverIn();
+  assert.ok(ui.text().includes('alpha-planner'), 'hovering actor shows raw actor ID');
+  ui.get('Alpha planner (alpha-planner)').props.onHoverOut();
+  assert.deepEqual(alerts(), []);
+
+  // 2. Restore Nucleus cleanly: archive audit disappears.
+  ui.press('Restore Nucleus');
+  await settle(() => Boolean(ui.query('Archive Nucleus')) && !ui.text().includes('First archive reason'), 'restore');
+  assert.deepEqual(alerts(), []);
+
+  // 3. Re-archive with audit commit failure: project is archived, earlier archive is NOT shown, unavailable notice appears.
+  failAuditCommit = true;
+  ui.press('Archive Nucleus');
+  await settle(() => Boolean(ui.query('Restore Nucleus')) && ui.text().includes('Current archive audit unavailable'), 'failed commit archive');
+  assert.doesNotMatch(ui.text(), /First archive reason/, 'earlier archive must not appear as current');
+  assert.ok(ui.text().includes('Archived · Current archive audit unavailable (actor, reason, and time were not recorded)'));
+  assert.equal(alerts().length, 1, 'only the write refusal uses alert role');
+  assert.match(alerts()[0]!, /Couldn't archive Nucleus/);
+
+  // 4. Subsequent clean restore works and clears the unavailable audit notice.
+  failAuditCommit = false;
+  ui.press('Restore Nucleus');
+  await settle(() => Boolean(ui.query('Archive Nucleus')) && !ui.text().includes('Current archive audit unavailable'), 'restore after commit failure');
+  assert.deepEqual(alerts(), []);
+  done(ui);
+});

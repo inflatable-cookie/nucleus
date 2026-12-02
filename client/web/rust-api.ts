@@ -123,10 +123,19 @@ export const profilesSnapshot = snapshot(profiles).extend({
   effectiveGroups: z.record(z.string(), z.string()),
 });
 export const dispatchSnapshot = snapshot(dispatch);
+export const projectArchive = z.object({
+  project: z.string().min(1),
+  action: z.literal("archive"),
+  actor: z.string().min(1),
+  actorLabel: z.string().min(1).optional(),
+  reason: z.string(),
+  atMs: integer,
+});
 export const projectsView = z.object({
   settings: snapshot(projects),
   verifiedPlanners: z.record(z.string(), z.array(z.string())).optional(),
   resolvedPlanners: z.record(z.string(), z.string().nullable()),
+  archives: z.record(z.string(), projectArchive).optional(),
 });
 export const hostsView = z.object({
   settings: snapshot(hosts),
@@ -293,6 +302,7 @@ export type RustDispatch = z.infer<typeof dispatch>;
 export type RustDispatchMode = z.infer<typeof dispatchMode>;
 export type RustProjects = z.infer<typeof projects>;
 export type RustProject = z.infer<typeof project>;
+export type RustProjectArchive = z.infer<typeof projectArchive>;
 export type RustRepository = z.infer<typeof repository>;
 export type RustAllSettings = z.infer<typeof allSettings>;
 export type RustStorage = z.infer<typeof storage>;

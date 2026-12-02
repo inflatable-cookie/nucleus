@@ -323,6 +323,8 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       projects: rows.map(({ id, project, board }) => {
         plannerRevisions.set(id, all.projects.settings.revision);
         const planner = project.plannerClaim?.thread;
+        const rawArchive = project.archived ? all.projects.archives?.[id] : undefined;
+        const archive = rawArchive?.project === id ? rawArchive : undefined;
         return {
           project: {
             ...board,
@@ -349,6 +351,18 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
           plannerTicket: null,
           problems: [],
           archived: project.archived,
+          ...(project.archived
+            ? {
+                archive: archive
+                  ? {
+                      actor: archive.actor,
+                      ...(archive.actorLabel ? { actorLabel: archive.actorLabel } : {}),
+                      reason: archive.reason,
+                      atMs: archive.atMs,
+                    }
+                  : null,
+              }
+            : {}),
         };
       }),
     };

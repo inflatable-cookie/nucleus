@@ -1,0 +1,1 @@
+- Settings → Projects now shows each archived project's current archive actor, reason, and time, or notes when the current archive audit is unavailable instead of showing an earlier archive from before a restore.

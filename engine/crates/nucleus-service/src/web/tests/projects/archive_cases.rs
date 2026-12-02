@@ -240,7 +240,9 @@ async fn a_planner_archives_and_restores_a_project_without_losing_its_planning()
     let shown = &view["archives"][&beta];
     assert_eq!(shown["action"], "archive");
     assert_eq!(shown["actor"], "alpha-planner");
+    assert_eq!(shown["actorLabel"], "Agent thread");
     assert_eq!(shown["reason"], "Asked in chat");
+    assert!(shown["atMs"].as_u64().is_some_and(|at| at > 0));
     assert_settings_record(&registry, &beta, shown).await;
 
     // The archived project's planning and task history stay readable.
@@ -474,7 +476,9 @@ async fn board_archives_record_the_operator_and_planner_sessions_cannot_write_se
     assert_eq!(saved.status(), StatusCode::OK);
     let shown = json_body(saved).await["archives"][&beta].clone();
     assert_eq!(shown["actor"], "fixture-operator");
+    assert_eq!(shown["actorLabel"], "Operator");
     assert_eq!(shown["reason"], "Changed in project settings");
+    assert!(shown["atMs"].as_u64().is_some_and(|at| at > 0));
     // A rename leaves the flag, and the audit, alone.
     assert_eq!(
         edit(operator.clone(), true, "Renamed").await.status(),
@@ -514,4 +518,193 @@ async fn board_archives_record_the_operator_and_planner_sessions_cannot_write_se
     assert_eq!(response.status(), StatusCode::CONFLICT);
     assert!(!is_archived(&registry, &beta));
     assert_eq!(events(&registry, &beta).await.len(), 2);
+}
+
+async fn assert_current_archive_projection(
+    registry: &Registry,
+    board: &Router,
+    operator: &str,
+    project: &str,
+    actor: &str,
+    actor_label: &str,
+    reason: &str,
+) {
+    let view =
+        json_body(browser_request(board, Method::GET, BOARD_PROJECTS, Some(operator), None).await)
+            .await;
+    let shown = &view["archives"][project];
+    assert_eq!(shown["action"], "archive");
+    assert_eq!(shown["actor"], actor);
+    assert_eq!(shown["actorLabel"], actor_label);
+    assert_eq!(shown["reason"], reason);
+    assert!(shown["atMs"].as_u64().is_some_and(|at| at > 0));
+    assert_settings_record(registry, project, shown).await;
+}
+
+async fn assert_unavailable_archive_projection(
+    registry: &Registry,
+    board: &Router,
+    operator: &str,
+    project: &str,
+) {
+    for path in ["/api/engine/settings/projects", "/api/engine/settings"] {
+        let body =
+            json_body(browser_request(board, Method::GET, path, Some(operator), None).await).await;
+        let projects = if path == "/api/engine/settings" {
+            &body["projects"]
+        } else {
+            &body
+        };
+        assert_eq!(
+            projects["settings"]["value"]["projects"][project]["archived"], true,
+            "{path}"
+        );
+        assert!(
+            projects["archives"].get(project).is_none(),
+            "{path} must not present an earlier archive as current: {projects}"
+        );
+    }
+    let cli_settings = json_body(
+        caller_request(
+            &registry.api,
+            Method::GET,
+            "/v1/settings",
+            "alpha-planner",
+            Value::Null,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(
+        cli_settings["projects"]["settings"]["value"]["projects"][project]["archived"],
+        true
+    );
+    assert!(cli_settings["projects"]["archives"].get(project).is_none());
+}
+
+fn open_database(registry: &Registry) -> rusqlite::Connection {
+    rusqlite::Connection::open(
+        registry
+            .service
+            .storage
+            .database()
+            .path()
+            .join("engine.sqlite"),
+    )
+    .unwrap()
+}
+
+fn install_archive_commit_failure(db: &rusqlite::Connection) {
+    db.execute_batch(
+        "CREATE TABLE fixture_parent (id INTEGER PRIMARY KEY);
+        CREATE TABLE fixture_child (
+            parent_id INTEGER REFERENCES fixture_parent(id) DEFERRABLE INITIALLY DEFERRED
+        );
+        CREATE TRIGGER fail_archive_commit AFTER INSERT ON project_events
+        BEGIN INSERT INTO fixture_child (parent_id) VALUES (1); END;",
+    )
+    .unwrap();
+}
+
+fn entry(action: ProjectAction, actor: &str, reason: &str) -> (ProjectAction, String, String) {
+    (action, actor.to_owned(), reason.to_owned())
+}
+
+#[tokio::test]
+async fn settings_projection_hides_earlier_archive_after_restore_and_commit_failure() {
+    let registry = registry().await;
+    registry.enroll("alpha-planner").await;
+    registry.enroll("beta-planner").await;
+    let (_, beta) = planner_projects(&registry).await;
+    let planner_label = "Agent thread";
+    let board = registry_board_api(&registry);
+    let operator = pair_board(&board, &BOARD_KEY).await;
+
+    let archive = format!("/v1/planning/{beta}/archive");
+    let restore = format!("/v1/planning/{beta}/restore");
+    assert_eq!(
+        command(&registry, "alpha-planner", &archive, "First archive")
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_current_archive_projection(
+        &registry,
+        &board,
+        &operator,
+        &beta,
+        "alpha-planner",
+        planner_label,
+        "First archive",
+    )
+    .await;
+
+    assert_eq!(
+        command(&registry, "alpha-planner", &restore, "Needed again")
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let first = entry(ProjectAction::Archive, "alpha-planner", "First archive");
+    let second = entry(ProjectAction::Restore, "alpha-planner", "Needed again");
+    assert_eq!(
+        audit(&registry, &beta).await,
+        [first.clone(), second.clone()]
+    );
+
+    // Fail the next project_events commit after Projects registry publication.
+    let db = open_database(&registry);
+    install_archive_commit_failure(&db);
+
+    let failed = command(&registry, "alpha-planner", &archive, "Second archive").await;
+    assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(is_archived(&registry, &beta));
+    assert_eq!(
+        audit(&registry, &beta).await,
+        [first.clone(), second.clone()]
+    );
+    assert_unavailable_archive_projection(&registry, &board, &operator, &beta).await;
+
+    // A repeat archive while already archived stays a no-op and records nothing.
+    let repeat = command(&registry, "alpha-planner", &archive, "Repeat after failure").await;
+    assert_eq!(repeat.status(), StatusCode::OK);
+    assert_eq!(json_body(repeat).await["changed"], false);
+    assert_eq!(events(&registry, &beta).await.len(), 2);
+
+    // Clearing the trigger lets restore and a subsequent clean archive record normally.
+    db.execute_batch("DROP TRIGGER fail_archive_commit;")
+        .unwrap();
+    for (path, reason) in [
+        (&restore, "Restored after failure"),
+        (&archive, "Third archive"),
+    ] {
+        let response = command(&registry, "alpha-planner", path, reason).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(json_body(response).await["changed"], true);
+    }
+
+    assert_eq!(
+        audit(&registry, &beta).await,
+        [
+            first,
+            second,
+            entry(
+                ProjectAction::Restore,
+                "alpha-planner",
+                "Restored after failure"
+            ),
+            entry(ProjectAction::Archive, "alpha-planner", "Third archive"),
+        ]
+    );
+    assert_current_archive_projection(
+        &registry,
+        &board,
+        &operator,
+        &beta,
+        "alpha-planner",
+        planner_label,
+        "Third archive",
+    )
+    .await;
+    drop(board);
 }

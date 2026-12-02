@@ -8,11 +8,13 @@ import {
   Field,
   HelpPanel,
   muted,
+  noOutline,
   row,
   type Colors,
 } from "./controls";
 import { roles, space, touchSlop, touchTarget, type } from "./design";
 import { Popover } from "./popover";
+import { formatLocalDateTime } from "../shared/date-time";
 import { ProjectEditor, type ProjectEditActions } from "./project-editor";
 import {
   folderName,
@@ -20,6 +22,7 @@ import {
   } from "./project-helpers";
 import {
   type Project,
+  type ProjectArchiveAudit,
   type ProjectSettings,
   type ProjectSettingsRow,
   } from "../shared/contracts";
@@ -126,6 +129,112 @@ function ProblemIcon({
   );
 }
 
+function ArchiveActor({
+  c,
+  actor,
+  actorLabel,
+}: {
+  c: Colors;
+  actor: string;
+  actorLabel?: string;
+}) {
+  const r = roles(c);
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<View | null>(null);
+  const metaStyle = {
+    color: r.muted,
+    fontSize: type.metadata.fontSize,
+    lineHeight: type.metadata.lineHeight,
+  };
+  if (!actorLabel || actorLabel === actor) {
+    return <Text style={metaStyle}>{actorLabel ?? actor}</Text>;
+  }
+  return (
+    <View ref={anchor}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${actorLabel} (${actor})`}
+        accessibilityState={{ expanded: open }}
+        onHoverIn={() => setOpen(true)}
+        onHoverOut={() => setOpen(false)}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        onPress={() => setOpen((was) => !was)}
+        style={noOutline()}
+      >
+        <Text style={metaStyle}>{actorLabel}</Text>
+      </Pressable>
+      {open && (
+        <Popover
+          anchor={anchor}
+          align="start"
+          pointerEvents="none"
+          maxWidth={320}
+          inlineStyle={{ top: "100%", left: 0, marginTop: space.xxs }}
+        >
+          <HelpPanel c={c} label={`Archive actor ${actorLabel}`} text={actor} />
+        </Popover>
+      )}
+    </View>
+  );
+}
+
+function ArchiveAudit({
+  c,
+  archive,
+}: {
+  c: Colors;
+  archive: ProjectArchiveAudit | null;
+}) {
+  const r = roles(c);
+  const metaStyle = {
+    color: r.muted,
+    fontSize: type.metadata.fontSize,
+    lineHeight: type.metadata.lineHeight,
+  };
+  if (!archive) {
+    return (
+      <View style={{ paddingBottom: space.xs }}>
+        <Text
+          style={{
+            color: r.warning,
+            fontSize: type.metadata.fontSize,
+            lineHeight: type.metadata.lineHeight,
+          }}
+        >
+          Archived · Current archive audit unavailable (actor, reason, and time were not recorded)
+        </Text>
+      </View>
+    );
+  }
+  const when = Number.isFinite(archive.atMs)
+    ? formatLocalDateTime(new Date(archive.atMs).toISOString())
+    : "at an unknown time";
+  const reason = archive.reason.trim();
+  return (
+    <View style={{ gap: space.xxs, paddingBottom: space.xs }}>
+      <View style={{ ...row, gap: space.xxs }}>
+        <Text style={metaStyle}>{`Archived ${when} by `}</Text>
+        <ArchiveActor
+          c={c}
+          actor={archive.actor}
+          actorLabel={archive.actorLabel}
+        />
+      </View>
+      <Text
+        selectable
+        style={{
+          color: reason ? r.foreground : r.muted,
+          fontSize: type.metadata.fontSize,
+          lineHeight: type.metadata.lineHeight,
+        }}
+      >
+        {reason || "Archive reason unavailable"}
+      </Text>
+    </View>
+  );
+}
+
 function ProjectRow({
   c,
   entry,
@@ -217,6 +326,9 @@ function ProjectRow({
           )}
         </View>
       </View>
+      {entry.archived && (
+        <ArchiveAudit c={c} archive={entry.archive ?? null} />
+      )}
       {archiveFailure && (
         <Text
           accessibilityRole="alert"

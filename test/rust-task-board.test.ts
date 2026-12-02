@@ -1149,6 +1149,15 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     },
   });
   let projectArchived = false;
+  let projectArchiveAudit: {
+    project: string;
+    action: "archive";
+    actor: string;
+    actorLabel?: string;
+    reason: string;
+    atMs: number;
+  } | null = null;
+  const fixtureArchiveAtMs = 1_796_173_500_000;
   let projectRemoved = false;
   let removalWrites = 0;
   const boundRepository = "example/bound-control";
@@ -1248,6 +1257,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       settings: snap({ projects: projectRemoved ? {} : { fixture: fixtureProject() } },
         projectRemoved ? "projects-removed" : "projects-1"),
       resolvedPlanners: { fixture: "fixture-planner" },
+      archives: projectArchived && projectArchiveAudit ? { fixture: projectArchiveAudit } : {},
     }),
     hosts: () => ({ settings: snap({ t3: null }, "hosts-1"), active: { endpoint: "http://127.0.0.1:3773/", status: "reachable" } }),
     storage: () => {
@@ -1485,7 +1495,19 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
         if (domain === "dispatch") dispatch = body.value;
         if (domain === "storage") storage = body.value;
         if (domain === "profiles") pausedGroups = body.value.pausedGroups;
-        if (domain === "projects") projectArchived = body.value.projects.fixture.archived;
+        if (domain === "projects") {
+          projectArchived = body.value.projects.fixture.archived;
+          projectArchiveAudit = projectArchived
+            ? {
+                project: "fixture",
+                action: "archive",
+                actor: "fixture-operator",
+                actorLabel: "Operator",
+                reason: "Changed in project settings",
+                atMs: fixtureArchiveAtMs,
+              }
+            : null;
+        }
         stream?.enqueue(new TextEncoder().encode("event: settings\ndata: {}\n\n"));
       }
       return Response.json(views[domain]());
@@ -2235,6 +2257,22 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   assert.ok(selector("Project selector"), "archive leaves the picker open");
   await click("Project settings");
   assert.equal(dom.window.location.pathname, "/settings");
+  const { formatLocalDateTime } = await import("../shared/date-time");
+  const expectedArchiveTime = formatLocalDateTime(new Date(fixtureArchiveAtMs).toISOString());
+  await eventually(
+    () =>
+      text().includes(`Archived ${expectedArchiveTime} by Operator`) &&
+      text().includes("Changed in project settings"),
+    "the built board shows current archive actor, reason and time",
+  );
+  projectArchiveAudit = null;
+  emit("settings");
+  await eventually(
+    () =>
+      text().includes("Current archive audit unavailable") &&
+      !text().includes("Changed in project settings"),
+    "the built board shows unavailable evidence when the current archive audit is missing",
+  );
   await click("Restore Fixture project");
   await eventually(() => !projectArchived && Boolean(selector("Archive Fixture project")),
     "Settings restores the project using the same domain write");

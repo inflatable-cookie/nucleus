@@ -378,11 +378,21 @@ async fn project_view(
     for (id, project) in &settings.value.projects {
         if project.archived {
             let events = state.store.project_events(id)?;
-            let latest = events
+            // Only the latest event can describe the current archive; an unrecorded
+            // archive after a restore must not surface the earlier archive as current.
+            if let Some(event) = events
                 .into_iter()
-                .rfind(|event| event.action == ProjectAction::Archive);
-            if let Some(event) = latest {
-                archives.insert(id.clone(), json!(event));
+                .last()
+                .filter(|event| event.action == ProjectAction::Archive)
+            {
+                let mut view = json!(event);
+                view["actorLabel"] = json!(super::planning::actor_label(
+                    service,
+                    Some(&settings.value),
+                    id,
+                    &event.actor,
+                ));
+                archives.insert(id.clone(), view);
             }
         }
         let mut planners = Vec::new();

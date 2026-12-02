@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Api, ApiError, ControllerScope, Summary, body, credential, run_api_error};
 use crate::{
-    ServiceError,
+    Service, ServiceError,
     diagnostics::StateGuard,
     planning::{ItemPromotion, TaskAdmission, new_id, stamp},
     project_archive::ProjectArchived,
@@ -469,8 +469,8 @@ fn is_operator_actor(actor: &str) -> bool {
         || actor.to_ascii_lowercase().starts_with("operator via ")
 }
 
-fn actor_label(
-    api: &Api,
+pub(super) fn actor_label(
+    service: &Service,
     projects: Option<&nucleus_store::Projects>,
     project_id: &str,
     actor: &str,
@@ -495,7 +495,7 @@ fn actor_label(
     }) {
         return format!("{} planner", project.name);
     }
-    api.service
+    service
         .host
         .cached_thread_title(actor)
         .filter(|title| !title.trim().is_empty())
@@ -512,7 +512,7 @@ fn history_recipient_label(
     Some(if recipient == "new planner thread" {
         recipient.to_owned()
     } else {
-        actor_label(api, projects, project_id, recipient)
+        actor_label(&api.service, projects, project_id, recipient)
     })
 }
 
@@ -526,7 +526,7 @@ fn item_author_label(
         .as_deref()
         .and_then(|project_id| projects?.projects.get(project_id))
         .map_or_else(
-            || actor_label(api, projects, project_id, &item.author),
+            || actor_label(&api.service, projects, project_id, &item.author),
             |project| format!("{} planner", project.name),
         )
 }
@@ -792,7 +792,7 @@ async fn decisions(
             .into_iter()
             .map(|item| {
                 let author_label = actor_label(
-                    &api,
+                    &api.service,
                     state.settings.projects.as_ref(),
                     &project,
                     &item.author,
@@ -858,7 +858,7 @@ async fn history(
     let history: Vec<BoardHistory> = history
         .into_iter()
         .map(|history| BoardHistory {
-            actor_label: actor_label(&api, projects, &project, &history.actor),
+            actor_label: actor_label(&api.service, projects, &project, &history.actor),
             recipient_label: history_recipient_label(&api, projects, &project, &history),
             history,
         })
