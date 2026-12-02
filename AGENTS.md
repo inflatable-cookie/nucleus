@@ -102,11 +102,11 @@ when the outcome of a send is uncertain. See [Spec 070](docs/knowledge/specs/070
 
 For Rust changes, run `effigy engine:fmt` and scope `effigy engine:check`,
 `effigy engine:clippy` and `effigy engine:nextest` with `-p <crate>` for each
-affected crate. For `engine:check` and `engine:clippy` on `nucleus-core`,
-`nucleus-acp`, `nucleus-forge` or `nucleus-hosts`, put `--platform any` before
-the Effigy selector to use remote builds when available, for example
-`effigy --platform any engine:check -p nucleus-core`. Keep workspace runs, other
-crates and `engine:nextest` local. Run the selectors serially. Full workspace validation and `effigy qa` belong to
+affected crate. For `engine:check`, `engine:clippy` and `engine:nextest` on
+`nucleus-core`, `nucleus-acp`, `nucleus-forge` or `nucleus-hosts`, put
+`--platform any` before the Effigy selector to use remote builds when available,
+for example `effigy --platform any engine:nextest -p nucleus-core`. Keep
+workspace runs and other crates local. Run the selectors serially. Full workspace validation and `effigy qa` belong to
 [milestone QA](docs/knowledge/contracts/milestone-qa.md), an ordinary
 report-only task pinned to one published `main` commit.
 
