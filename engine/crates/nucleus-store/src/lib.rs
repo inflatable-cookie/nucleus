@@ -68,6 +68,13 @@ const SCHEMA_VERSION: i32 = 17;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
+const ARCHIVE_DUE: &str = "SELECT id FROM tasks WHERE id > ?1 AND archive_settled = 0
+    AND phase IN ('done','cancelled') AND run IS NULL AND hold IS NULL
+    UNION SELECT n.task_id FROM completion_notices n INDEXED BY pending_completion_notices
+    CROSS JOIN tasks t ON t.id=n.task_id
+    WHERE n.task_id > ?1 AND n.retry IS NOT NULL AND t.phase IN ('done','cancelled') AND t.run IS NULL
+    AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task_id = t.id AND e.kind = 'project_removed')
+    ORDER BY 1 LIMIT ?2";
 const DATABASE_FILE: &str = "engine.sqlite";
 const TASK_COLUMNS: &str = "id, reference, repository, base, entry, brief, phase, threads, run, pr, verdict, attempts, question, hold, origin_thread, report_task, work_continuation, queue_priority, merge_hold";
 const LEGACY_PROJECT_IMPORT_JOURNAL: &str = "
@@ -420,6 +427,32 @@ impl Store {
         tx.execute(board_state::SCHEMA, [])?;
         tx.execute_batch(project_events::SCHEMA)?;
         tx.execute(planner_actions::SCHEMA, [])?;
+        if !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tasks') WHERE name='archive_settled')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )? {
+            // Older snapshots have no receipt for both thread and checkout settlement.
+            tx.execute_batch(
+                "ALTER TABLE tasks ADD COLUMN archive_settled INTEGER NOT NULL DEFAULT 0
+                    CHECK (archive_settled IN (0, 1));
+                 UPDATE tasks SET archive_settled = 1
+                    WHERE id IN (SELECT task_id FROM events WHERE kind = 'project_removed');
+                 CREATE INDEX pending_terminal_archive ON tasks(id) WHERE archive_settled = 0
+                    AND phase IN ('done','cancelled') AND run IS NULL AND hold IS NULL;
+                 CREATE TRIGGER terminal_archive_changed AFTER UPDATE OF version ON tasks
+                    WHEN NEW.archive_settled = 1 AND NEW.phase IN ('done','cancelled')
+                    AND NOT EXISTS (SELECT 1 FROM events WHERE task_id = NEW.id AND kind = 'project_removed')
+                 BEGIN
+                    UPDATE tasks SET archive_settled = 0 WHERE id = NEW.id;
+                 END;
+                 CREATE TRIGGER terminal_archive_project_removed AFTER INSERT ON events
+                    WHEN NEW.kind = 'project_removed'
+                 BEGIN
+                    UPDATE tasks SET archive_settled = 1 WHERE id = NEW.task_id;
+                 END;",
+            )?;
+        }
         Ok(())
     }
 
@@ -827,8 +860,7 @@ impl Store {
         Ok(())
     }
 
-    /// Page completed tasks for native thread housekeeping. A removed project's
-    /// tasks have no route left and are never due.
+    /// Page terminal tasks with unfinished archival or undelivered notices.
     /// # Errors
     /// Returns an error if the pending archive page cannot be read.
     pub fn archive_due_ids(
@@ -836,16 +868,55 @@ impl Store {
         after: Option<&str>,
         limit: u32,
     ) -> Result<Vec<String>, StoreError> {
-        let mut query = self.connection.prepare_cached(
-            "SELECT id FROM tasks WHERE id > ?1 AND phase IN ('done','cancelled') AND run IS NULL
-             AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task_id = tasks.id AND e.kind = 'project_removed')
-             UNION SELECT n.task_id FROM completion_notices n JOIN tasks t ON t.id=n.task_id
-             WHERE n.task_id > ?1 AND n.retry IS NOT NULL AND t.phase IN ('done','cancelled') AND t.run IS NULL
-             AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task_id = t.id AND e.kind = 'project_removed')
-             ORDER BY 1 LIMIT ?2",
-        )?;
+        let mut query = self.connection.prepare_cached(ARCHIVE_DUE)?;
         let rows = query.query_map(params![after.unwrap_or_default(), limit], |row| row.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Whether the exact terminal row still owes thread and checkout housekeeping.
+    ///
+    /// # Errors
+    /// Returns an error if the receipt cannot be read.
+    pub fn terminal_archive_pending(&self, row: &TaskRow) -> Result<bool, StoreError> {
+        Ok(self.connection.prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM tasks WHERE id = ?1 AND version = ?2
+             AND archive_settled = 0 AND phase IN ('done','cancelled') AND run IS NULL AND hold IS NULL)",
+        )?.query_row(params![row.task.identity().id, row.version], |row| row.get(0))?)
+    }
+
+    /// Find a settled task whose parent or retained role appears open in the shell.
+    ///
+    /// # Errors
+    /// Returns an error if the stored binding cannot be read.
+    pub fn settled_archive_binding(
+        &self,
+        id: &str,
+        thread: &str,
+        parent: bool,
+    ) -> Result<Option<(String, i64)>, StoreError> {
+        Ok(self.connection.prepare_cached(
+            "SELECT repository, version FROM tasks WHERE id = ?1 AND archive_settled = 1
+             AND phase IN ('done','cancelled') AND run IS NULL AND hold IS NULL
+             AND (?3 OR ?2 IN (json_extract(threads, '$.worker'), json_extract(threads, '$.reviewer')))
+             AND NOT EXISTS (SELECT 1 FROM events WHERE task_id = ?1 AND kind = 'project_removed')",
+        )?.query_row(params![id, thread, parent], |row| Ok((row.get(0)?, row.get(1)?))).optional()?)
+    }
+
+    /// Record or reopen housekeeping for the observed task version.
+    ///
+    /// # Errors
+    /// Returns an error if the receipt cannot be saved.
+    pub fn set_archive_settled(
+        &self,
+        id: &str,
+        version: i64,
+        settled: bool,
+    ) -> Result<bool, StoreError> {
+        Ok(self.connection.prepare_cached(
+            "UPDATE tasks SET archive_settled = ?3 WHERE id = ?1 AND version = ?2
+             AND archive_settled != ?3 AND phase IN ('done','cancelled') AND run IS NULL AND hold IS NULL
+             AND NOT EXISTS (SELECT 1 FROM events WHERE task_id = ?1 AND kind = 'project_removed')",
+        )?.execute(params![id, version, settled])? == 1)
     }
 
     /// First attempt (false), sole retry (true), or no pending origin closeout notice.
@@ -1720,6 +1791,79 @@ mod completion_notice_tests {
         value["phase"] = json!(phase);
         let settled: Task = serde_json::from_value(value).unwrap();
         save(store, &row, &settled, &event("settled"));
+    }
+
+    #[test]
+    fn archive_page_work_is_constant_across_settled_history() {
+        use rusqlite::StatementStatus;
+
+        let (_home, mut store) = fixture();
+        let finish = |store: &mut Store, id: &str, brief: &str| {
+            store
+                .create_with_facts(
+                    &Task::new(identity(id), brief.into(), None),
+                    &event("admitted"),
+                    TaskAdmissionFacts::default(),
+                )
+                .unwrap();
+            settle(store, id, "cancelled");
+            store.row(id).unwrap().unwrap()
+        };
+        finish(&mut store, "outstanding", OFF);
+        let reopened = finish(&mut store, "reopened", OFF);
+        let notice = finish(&mut store, "notice-only", ON);
+        for row in [&reopened, &notice] {
+            assert!(
+                store
+                    .set_archive_settled(&row.task.identity().id, row.version, true)
+                    .unwrap()
+            );
+        }
+        save(
+            &mut store,
+            &reopened,
+            &reopened.task,
+            &event("binding_changed"),
+        );
+        assert!(
+            !store
+                .set_archive_settled("reopened", reopened.version, true)
+                .unwrap()
+        );
+        assert_eq!(
+            store.archive_due_ids(None, 32).unwrap(),
+            ["notice-only", "outstanding", "reopened"]
+        );
+
+        let steps = |store: &Store| {
+            let statement = store.connection.prepare_cached(super::ARCHIVE_DUE).unwrap();
+            statement.reset_status(StatementStatus::VmStep);
+            drop(statement);
+            assert_eq!(
+                store.archive_due_ids(Some("notice-only"), 32).unwrap(),
+                ["outstanding", "reopened"]
+            );
+            let statement = store.connection.prepare_cached(super::ARCHIVE_DUE).unwrap();
+            statement.get_status(StatementStatus::VmStep)
+        };
+        let before = steps(&store);
+        for number in 0..256 {
+            let id = format!("past-{number:03}");
+            let row = finish(&mut store, &id, ON);
+            assert!(store.set_archive_settled(&id, row.version, true).unwrap());
+            store
+                .set_completion_notice(&id, None, Some(false), None, &event("notice_sent"))
+                .unwrap();
+        }
+        assert_eq!(
+            steps(&store),
+            before,
+            "settled history must not add SQLite VM steps"
+        );
+        assert_eq!(
+            store.archive_due_ids(None, 32).unwrap(),
+            ["notice-only", "outstanding", "reopened"]
+        );
     }
 
     #[test]

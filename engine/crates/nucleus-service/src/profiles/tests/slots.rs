@@ -690,7 +690,7 @@ async fn a_restarted_backlog_ranks_repeated_picks_with_four_reads_each() {
             ..
         } = &mut *state;
         let now = schedule.next();
-        schedule.seed(store, now, capacity_waiters).unwrap();
+        schedule.seed(store, now, capacity_waiters);
         assert_eq!(capacity_waiters.len(), 76);
         schedule.park("busy");
         // A real effect is ready even though a slot waiter has an older effect deadline.
@@ -765,7 +765,7 @@ async fn an_unreadable_waiter_is_skipped_but_a_failed_gate_fails_the_pass() {
             ..
         } = &mut *state;
         let now = schedule.next();
-        schedule.seed(store, now, capacity_waiters).unwrap();
+        schedule.seed(store, now, capacity_waiters);
         assert!(matches!(
             store.row("unreadable"),
             Err(nucleus_store::StoreError::UnreadableTask(_))

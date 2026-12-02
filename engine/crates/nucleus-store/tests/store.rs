@@ -1521,6 +1521,17 @@ fn a_schema_fifteen_database_keeps_its_notices_per_recipient() {
             },
         ]
     );
+    let done = store.row("done").unwrap().unwrap();
+    assert!(store.terminal_archive_pending(&done).unwrap());
+    assert!(
+        store
+            .set_archive_settled("done", done.version, true)
+            .unwrap()
+    );
+    drop(store);
+    let store = Store::open(&storage).expect("restart after settling archive");
+    assert!(!store.terminal_archive_pending(&done).unwrap());
+    assert_eq!(store.archive_due_ids(None, 8).unwrap(), ["done"]);
     assert_eq!(
         store.current_parent_hold("live").unwrap().unwrap().command,
         "current-hold"

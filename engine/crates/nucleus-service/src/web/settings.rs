@@ -281,7 +281,7 @@ pub(super) async fn health(State(api): State<Api>) -> Json<Value> {
         }},
         "inbox": api.service.inbox_health(),
         "oldestWaits": oldest,
-        "schedulerError": state.scheduler_error,
+        "schedulerError": state.scheduler_error.or(state.schedule.scan_error()),
     }))
 }
 

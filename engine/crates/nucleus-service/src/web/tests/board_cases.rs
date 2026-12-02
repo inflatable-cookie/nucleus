@@ -1,6 +1,108 @@
 use super::*;
 
 #[tokio::test]
+async fn a_finished_role_reopened_during_downtime_reenters_housekeeping() {
+    let (_home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
+    service.set_fixture_acp_provider("fixture-acp");
+    fixture_at_done(&service).await;
+    let operator = Authority::Operator {
+        actor: "fixture".into(),
+    };
+    let done = service
+        .command("reviewer", &operator, Command::Release)
+        .await
+        .unwrap();
+    let id = &done.task.identity().id;
+    let root = service.fixture().checkout.clone();
+    let project = json!({"id":"local-fixture","workspaceRoot":root});
+    service
+        .host
+        .fixture_held_shell(&json!({"kind":"snapshot","snapshot":{
+            "snapshotSequence":1, "projects":[project], "threads":[]
+        }}));
+    let first = service.pass().await.unwrap();
+    assert!(
+        matches!(first.as_slice(), [crate::PassOutcome { task, result: Ok(Action::Nothing) }] if task == id)
+    );
+    {
+        let mut state = service.state.lock().await;
+        state.store = nucleus_store::Store::open(&service.storage).unwrap();
+        state.schedule = crate::Schedule::new();
+        assert!(state.store.archive_due_ids(None, 8).unwrap().is_empty());
+    }
+
+    let checkout = nucleus_work::checkout_path(
+        service.storage.work().path(),
+        &done.task.identity().repository,
+        id,
+    );
+    let branch = checkout.file_name().unwrap().to_str().unwrap();
+    let child = done
+        .task
+        .threads()
+        .get(nucleus_core::Role::Reviewer)
+        .unwrap();
+    let mut open = json!({"id":child,"projectId":"local-fixture","worktreePath":checkout,
+        "branch":branch,"status":"idle","activeRunId":null,"pendingRuntimeRequest":null,
+        "pendingBackgroundTasks":[],"updatedAt":"2026-11-23T15:01:00Z",
+        "archivedAt":null,"deletedAt":null});
+    let shell = open.clone();
+    let (host, server) = crate::tests::native_fixture(move |request| match request["tag"].as_str() {
+        Some("orchestration.subscribeShell") => json!({"_tag":"Chunk","requestId":request["id"],"values":[
+            {"kind":"snapshot","snapshot":{"snapshotSequence":2,"projects":[project],"threads":[shell]}},
+            {"kind":"synchronized"}
+        ]}),
+        Some("orchestration.dispatchCommand") => {
+            assert_eq!(request["payload"]["type"], "thread.archive");
+            assert_eq!(request["payload"]["threadId"], shell["id"]);
+            json!({"_tag":"Exit","requestId":request["id"],"exit":{"_tag":"Success","value":{"sequence":3}}})
+        }
+        _ => panic!("unexpected request: {request}"),
+    }).await;
+    service.host = host;
+    let archive_due = async || {
+        service
+            .state
+            .lock()
+            .await
+            .store
+            .archive_due_ids(None, 8)
+            .unwrap()
+    };
+    let (sender, mut hints) = tokio::sync::mpsc::channel(4);
+    let hint = tokio::select! {
+        result = service.host.watch_threads(&sender, None, None) => panic!("shell ended: {result:?}"),
+        hint = hints.recv() => hint.unwrap(),
+    };
+    assert!(hint.synchronized());
+    service.wake_from_host(hint).await;
+    let second = service.pass().await.unwrap();
+    assert!(
+        matches!(second.as_slice(), [crate::PassOutcome { task, result: Ok(Action::Wait(WaitReason::Stopping)) }] if task == id)
+    );
+    assert_eq!(archive_due().await, [id.as_str()]);
+
+    open["archivedAt"] = json!("2026-11-23T15:02:00Z");
+    service
+        .host
+        .fixture_shell_delta(&json!({"kind":"thread.updated","sequence":3,"thread":open}));
+    service.state.lock().await.schedule.wake(
+        id,
+        tokio::time::Instant::now(),
+        crate::Priority::Closeout,
+    );
+    assert!(matches!(
+        service.pass().await.unwrap().as_slice(),
+        [crate::PassOutcome {
+            result: Ok(Action::Nothing),
+            ..
+        }]
+    ));
+    assert!(archive_due().await.is_empty());
+    server.abort();
+}
+
+#[tokio::test]
 async fn done_archival_follows_the_held_shell_after_a_thread_reopens() {
     let (_home, mut service) = registry_fixture(GitHub::new("fixture").expect("client"));
     service.set_fixture_acp_provider("fixture-acp");
@@ -1356,9 +1458,7 @@ async fn a_retained_checkout_backs_off_to_a_long_cap_for_done_and_cancelled_task
                 capacity_waiters,
                 ..
             } = &mut *state;
-            schedule
-                .seed(store, tokio::time::Instant::now(), capacity_waiters)
-                .unwrap();
+            schedule.seed(store, tokio::time::Instant::now(), capacity_waiters);
             assert_eq!(schedule.due(&id), Some(due), "{phase}");
         }
         if phase == "done" {

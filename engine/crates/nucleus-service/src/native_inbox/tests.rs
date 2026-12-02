@@ -471,7 +471,7 @@ async fn synchronize_preview_session(service: &Service) {
             result.expect("shell synchronization deadline").expect("Inbox synchronization hint")
         }
     };
-    assert!(hint.inbox_synchronized());
+    assert!(hint.synchronized());
     service.wake_from_host(hint).await;
 }
 

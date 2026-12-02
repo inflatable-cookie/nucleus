@@ -166,7 +166,7 @@ async fn a_failed_slot_rank_still_sends_an_independent_report_notice() {
             )
             .unwrap();
         let now = schedule.next();
-        schedule.seed(store, now, capacity_waiters).unwrap();
+        schedule.seed(store, now, capacity_waiters);
         assert_eq!(capacity_waiters.len(), 1);
         assert!(capacity_waiters.iter().any(|key| key.3 == id));
         // The waiter leads the due queue, so the notice needs the independent-work path.
