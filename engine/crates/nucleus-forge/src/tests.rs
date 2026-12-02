@@ -2181,3 +2181,49 @@ async fn readback_rules_hold_when_graphql_checks_fail_after_a_write() {
     ));
     assert_eq!(calls.join().unwrap().len(), 6);
 }
+
+#[tokio::test]
+async fn partial_graphql_data_with_errors_still_rejects_identity_disagreements() {
+    let target = branches().target(PR_URL).expect("target");
+    let matching = json!({
+        "data": {"repository": {"pullRequest": {
+            "headRefOid": sha('a'),
+            "baseRefName": "main",
+            "baseRefOid": sha('b'),
+            "state": "OPEN",
+            "statusCheckRollup": null
+        }}},
+        "errors": [{"type": "INTERNAL", "message": "check rollup unavailable"}]
+    });
+    let (forge, calls) = server(vec![Some(pull('a', false)), Some(matching)]);
+    assert_eq!(
+        forge.observe_for_merge(&target).await.unwrap(),
+        Forge::Open {
+            pr: PullRequest {
+                url: PR_URL.into(),
+                head: sha('a'),
+            },
+            checks: CheckState::Unknown,
+        }
+    );
+    assert_eq!(calls.join().unwrap().len(), 2);
+
+    for (field, value, base_changed) in [
+        ("baseRefName", json!("release"), true),
+        ("headRefOid", json!(sha('c')), false),
+        ("state", json!("CLOSED"), false),
+        ("baseRefOid", json!(sha('d')), false),
+    ] {
+        let mut partial = checks('a', "SUCCESS");
+        partial["data"]["repository"]["pullRequest"][field] = value;
+        partial["errors"] = json!([{"type": "INTERNAL", "message": "check field failed"}]);
+        let (forge, calls) = server(vec![Some(pull('a', false)), Some(partial)]);
+        let result = forge.observe_for_merge(&target).await;
+        if base_changed {
+            assert!(matches!(result, Err(ForgeError::BaseChanged)), "{field}");
+        } else {
+            assert!(matches!(result, Err(ForgeError::Incomplete)), "{field}");
+        }
+        assert_eq!(calls.join().unwrap().len(), 2, "{field}");
+    }
+}

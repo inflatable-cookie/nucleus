@@ -236,37 +236,40 @@ impl GraphReply {
         base_oid: &Head,
         named: bool,
     ) -> Result<Option<Checks>, ForgeError> {
-        let Ok(mut pull) = self.pull_request() else {
+        let has_errors = !self.errors.is_empty();
+        let Some(mut pull) = self
+            .data
+            .and_then(|mut data| {
+                data.pointer_mut("/repository/pullRequest")
+                    .map(serde_json::Value::take)
+            })
+            .filter(serde_json::Value::is_object)
+        else {
             return Ok(None);
         };
-        if !pull.is_object() {
-            return Ok(None);
-        }
-        // Check actual target/state/head/base disagreement before decoding check
-        // fields so a missing check field never masks a disagreeing PR.
-        if let Some(actual_base) = pull.get("baseRefName").and_then(serde_json::Value::as_str)
-            && actual_base != base
+        let oid = |key| {
+            pull.get(key)
+                .and_then(|value| serde_json::from_value::<Head>(value.clone()).ok())
+        };
+        // Check target/state/head/base disagreement even on partial data with errors.
+        if pull
+            .get("baseRefName")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|value| value != base)
         {
             return Err(ForgeError::BaseChanged);
         }
-        if let Some(actual_head) = pull
-            .get("headRefOid")
-            .and_then(|value| serde_json::from_value::<Head>(value.clone()).ok())
-            && actual_head != *head
+        if pull
+            .get("state")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|value| value != "OPEN")
+            || oid("headRefOid").is_some_and(|value| value != *head)
+            || oid("baseRefOid").is_some_and(|value| value != *base_oid)
         {
             return Err(ForgeError::Incomplete);
         }
-        if let Some(actual_state) = pull.get("state").and_then(serde_json::Value::as_str)
-            && actual_state != "OPEN"
-        {
-            return Err(ForgeError::Incomplete);
-        }
-        if let Some(actual_base_oid) = pull
-            .get("baseRefOid")
-            .and_then(|value| serde_json::from_value::<Head>(value.clone()).ok())
-            && actual_base_oid != *base_oid
-        {
-            return Err(ForgeError::Incomplete);
+        if has_errors {
+            return Ok(None);
         }
         // The query omits contexts only when its @include directive is false.
         if !named

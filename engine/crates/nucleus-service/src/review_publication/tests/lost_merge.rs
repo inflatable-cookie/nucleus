@@ -1019,13 +1019,23 @@ fn unreadable_graphql_reply(label: &str, head: &Head) -> (StatusCode, Value) {
                 .remove("statusCheckRollup");
             (StatusCode::OK, checks)
         }
+        "partial_error_matching" => {
+            let mut checks = forge_checks(head);
+            checks["errors"] = json!([{"type": "INTERNAL", "message": "check field unavailable"}]);
+            (StatusCode::OK, checks)
+        }
         other => panic!("unexpected fixture label {other}"),
     }
 }
 
 #[tokio::test]
 async fn unreadable_graphql_checks_hand_off_contradicted_receipt_and_exhausted_attempts() {
-    for label in ["http_502", "graphql_errors", "missing_rollup"] {
+    for label in [
+        "http_502",
+        "graphql_errors",
+        "missing_rollup",
+        "partial_error_matching",
+    ] {
         // Contradicted receipt: respects 60s deadline, then hands off without another write,
         // and later closes cleanly on a confirmed merge.
         let (remote, _home, service, server) = approved(&[MergeReply::MergedReceiptStale]).await;
@@ -1114,9 +1124,8 @@ async fn unreadable_graphql_checks_hand_off_three_unanswered_attempts_without_fo
 }
 
 #[tokio::test]
-async fn unknown_checks_read_failure_and_target_mismatch_block_writes_and_handoff() {
-    // Unknown checks after 1 unanswered attempt block any new write even past 60s.
-    for label in ["graphql_errors", "missing_rollup"] {
+async fn unknown_checks_after_one_unanswered_attempt_block_new_writes() {
+    for label in ["graphql_errors", "missing_rollup", "partial_error_matching"] {
         let (remote, _home, service, server) = approved(&[MergeReply::Lost; 2]).await;
         let head = service.fixture().start.clone();
         assert_eq!(advance(&service).await.unwrap(), WAITING, "{label}");
@@ -1131,7 +1140,10 @@ async fn unknown_checks_read_failure_and_target_mismatch_block_writes_and_handof
         assert_eq!(sent(&remote), 1, "{label}");
         server.abort();
     }
+}
 
+#[tokio::test]
+async fn unknown_checks_read_failure_and_target_mismatch_block_writes_and_handoff() {
     // After 3 unanswered attempts past 60s, REST read failure or state/head/base mismatch
     // never hands off and never sends a 4th write.
     let moved = "e".repeat(40);
@@ -1143,6 +1155,10 @@ async fn unknown_checks_read_failure_and_target_mismatch_block_writes_and_handof
         "graphql_head",
         "graphql_state",
         "graphql_base_oid",
+        "graphql_partial_error_base",
+        "graphql_partial_error_head",
+        "graphql_partial_error_state",
+        "graphql_partial_error_base_oid",
         "merged",
     ] {
         let (remote, _home, service, server) = approved(&[MergeReply::Lost; 4]).await;
@@ -1164,14 +1180,31 @@ async fn unknown_checks_read_failure_and_target_mismatch_block_writes_and_handof
                 .lock()
                 .unwrap()
                 .push(("/html_url", json!("https://github.com/other/repo/pull/1"))),
-            "graphql_base" | "graphql_head" | "graphql_state" | "graphql_base_oid" => {
+            "graphql_base"
+            | "graphql_head"
+            | "graphql_state"
+            | "graphql_base_oid"
+            | "graphql_partial_error_base"
+            | "graphql_partial_error_head"
+            | "graphql_partial_error_state"
+            | "graphql_partial_error_base_oid" => {
                 let mut checks = forge_checks(&head);
                 let pr = &mut checks["data"]["repository"]["pullRequest"];
                 match case {
-                    "graphql_base" => pr["baseRefName"] = json!("release"),
-                    "graphql_head" => pr["headRefOid"] = json!(moved),
-                    "graphql_state" => pr["state"] = json!("CLOSED"),
+                    "graphql_base" | "graphql_partial_error_base" => {
+                        pr["baseRefName"] = json!("release");
+                    }
+                    "graphql_head" | "graphql_partial_error_head" => {
+                        pr["headRefOid"] = json!(moved);
+                    }
+                    "graphql_state" | "graphql_partial_error_state" => {
+                        pr["state"] = json!("CLOSED");
+                    }
                     _ => pr["baseRefOid"] = json!(moved),
+                }
+                if case.starts_with("graphql_partial_error_") {
+                    checks["errors"] =
+                        json!([{"type": "INTERNAL", "message": "check field failed"}]);
                 }
                 *remote.graphql_reply.lock().unwrap() = Some((StatusCode::OK, checks));
             }
@@ -1185,7 +1218,7 @@ async fn unknown_checks_read_failure_and_target_mismatch_block_writes_and_handof
         let result = advance(&service).await;
         match case {
             "rest_500" => assert!(matches!(result, Err(ServiceError::Forge(_))), "{case}"),
-            "rest_base" | "graphql_base" => assert!(
+            "rest_base" | "graphql_base" | "graphql_partial_error_base" => assert!(
                 matches!(result, Err(ServiceError::Forge(ForgeError::BaseChanged))),
                 "{case}: {result:?}"
             ),
@@ -1193,7 +1226,12 @@ async fn unknown_checks_read_failure_and_target_mismatch_block_writes_and_handof
                 matches!(result, Err(ServiceError::Forge(ForgeError::Identity))),
                 "{case}: {result:?}"
             ),
-            "graphql_head" | "graphql_state" | "graphql_base_oid" => assert!(
+            "graphql_head"
+            | "graphql_state"
+            | "graphql_base_oid"
+            | "graphql_partial_error_head"
+            | "graphql_partial_error_state"
+            | "graphql_partial_error_base_oid" => assert!(
                 matches!(result, Err(ServiceError::Forge(ForgeError::Incomplete))),
                 "{case}: {result:?}"
             ),
