@@ -319,22 +319,28 @@ an earlier receipt or attempt record
 Each later pass reads the PR first, and a confirmed merge completes the task.
 Another PUT needs no positive receipt on record, the PR open at the recorded
 head and base, every merge gate passing, and 60 seconds since the last attempt.
-A new head starts afresh after its own review. A closed PR or changed base
-branch follows its usual handling without a send.
+A new head starts afresh after its own review. A changed base branch follows
+its usual handling without a send, as does a closed PR with no positive receipt.
 
-The operator gets an Inbox question after three unanswered attempts, when the
-base tip has moved since an unanswered one and nothing else sends the task back
-to work, or when readback keeps showing the PR open at the same head 60 seconds
-after the positive merge receipt was durably recorded. The question includes
-the receipt commit and the open readback. Pending checks and unreadable GraphQL
-check enrichment still allow these handoffs once the attempt deadline passes
-and REST verifies the PR is open at the recorded head and base branch. A
-moved base tip comes from that same REST observation. A definite disagreement
-with GraphQL or a rate limit defers the handoff. Any new merge write still
-requires ready checks.
+At the same approved PR and head, three unanswered attempts reach the operator
+60 seconds after the last attempt even if ordinary reconciliation would return
+the task to its worker. Before that limit, a moved base hands off after the
+same spacing unless ordinary worker recovery applies. The same precedence
+applies before and after merge preflight.
+
+A verified readback showing the PR closed without a merge or naming a different
+merge commit reaches the operator with the receipt and the readback as soon as
+the discrepancy is observed. An open readback reaches the operator with the
+receipt commit and the observed head 60 seconds after the receipt was durably
+recorded. Pending checks and unreadable GraphQL check
+enrichment still allow open-PR handoffs when REST verifies the recorded head
+and base branch. A moved base tip comes from that same REST observation. A
+definite disagreement with GraphQL or a rate limit defers the handoff. Any new
+merge write still requires ready checks.
 **Send merge again** clears only its bound PR, head and question to allow a new
 round. **Leave unmerged** parks the task and tells its planner once. A merge
-made on GitHub closes the question.
+confirmed by readback closes the question. When a receipt exists, the confirming
+readback names the same merge commit.
 
 On the operator's instruction, a verified planner may record either answer
 through the [planner decision route](service-boundary.md#planner-actions).

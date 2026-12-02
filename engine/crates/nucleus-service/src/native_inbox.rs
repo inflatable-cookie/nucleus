@@ -342,29 +342,27 @@ impl Service {
         let target = task_target(row, DecisionKind::Question);
         let decision = {
             let mut state = self.state.lock().await;
-            let receipt = row
-                .task
-                .pull_request()
-                .map(|pr| {
-                    state
-                        .store
-                        .merge_attempts(&row.task.identity().id, &pr.url, head)
-                })
-                .transpose()?
-                .flatten()
-                .and_then(|attempts| attempts.receipt);
-            self.ensure_task_decision(&mut state, row, target, || {
+            let project = self
+                .resolve_project(&state, row.task.identity())?
+                .project_id;
+            if let Some(decision) = state.store.task_decision(&project, &target)? {
+                decision
+            } else {
                 let reference = super::inbox::reference(row);
                 let (question, accept, decline) = match row.task.question() {
                     Some(Question::Repair(Repair::MergeReceiptContradicted)) => {
-                        let question = match &receipt {
-                            Some(commit) => format!(
-                                "GitHub returned a merge receipt ({commit}) for {reference} at {head}, but readback still shows the PR open at {head}. Nucleus won't resend the merge on its own. Check the PR. Send the merge again?"
-                            ),
-                            None => format!(
-                                "GitHub returned a merge receipt for {reference} at {head}, but readback still shows the PR open at {head}. Nucleus won't resend the merge on its own. Check the PR. Send the merge again?"
-                            ),
-                        };
+                        let pr = row.task.pull_request().ok_or(ServiceError::Input)?;
+                        let id = &row.task.identity().id;
+                        let receipt = state
+                            .store
+                            .merge_attempts(id, &pr.url, head)?
+                            .and_then(|attempts| attempts.receipt)
+                            .map_or_else(String::new, |commit| format!(" ({commit})"));
+                        let readback = state.store.merge_question_readback(id)?;
+                        let readback = readback.as_deref().unwrap_or("shows the PR open");
+                        let question = format!(
+                            "GitHub returned a merge receipt{receipt} for {reference} at {head}, but readback {readback} at that head. Nucleus won't resend on its own. Check the PR. Send the merge again?"
+                        );
                         (question, "Send merge again", "Leave unmerged")
                     }
                     Some(Question::Repair(Repair::MergeUnanswered)) => (
@@ -380,7 +378,7 @@ impl Service {
                         "Decline",
                     ),
                 };
-                DecisionInput {
+                let input = DecisionInput {
                     question,
                     options: vec![
                         DecisionOption {
@@ -392,32 +390,19 @@ impl Service {
                             label: decline.into(),
                         },
                     ],
-                }
-            })?
+                };
+                let decision =
+                    state
+                        .store
+                        .ensure_task_decision(&project, target, input, engine_stamp())?;
+                self.decision_changed();
+                decision
+            }
         };
         let Some(answer) = decision.answer else {
             return Ok(waiting);
         };
         self.apply_operator_answer(row, answer).await
-    }
-
-    fn ensure_task_decision(
-        &self,
-        state: &mut State,
-        row: &TaskRow,
-        target: DecisionTarget,
-        input: impl FnOnce() -> DecisionInput,
-    ) -> Result<Decision, ServiceError> {
-        let project = self.resolve_project(state, row.task.identity())?.project_id;
-        if let Some(decision) = state.store.task_decision(&project, &target)? {
-            return Ok(decision);
-        }
-        let decision =
-            state
-                .store
-                .ensure_task_decision(&project, target, input(), engine_stamp())?;
-        self.decision_changed();
-        Ok(decision)
     }
 
     pub(super) fn retire_native_decision(&self, state: &mut State, row: &TaskRow) {

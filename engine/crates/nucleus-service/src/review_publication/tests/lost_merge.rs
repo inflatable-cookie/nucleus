@@ -17,6 +17,7 @@ pub(super) enum MergeReply {
     LostAfterMerging,
     /// GitHub answered 200 OK with a positive merge receipt and readback confirms it.
     MergedReceipt,
+    MismatchedReceipt,
     /// GitHub answered 200 OK with a positive merge receipt, while readback stays open.
     MergedReceiptStale,
     Answer(StatusCode),
@@ -30,13 +31,18 @@ pub(super) fn reply(remote: &ForgeFixture, reply: Option<MergeReply>) -> axum::r
             remote.merged.store(true, Ordering::Relaxed);
             StatusCode::BAD_GATEWAY.into_response()
         }
-        Some(MergeReply::MergedReceipt) => {
+        Some(MergeReply::MergedReceipt | MergeReply::MismatchedReceipt) => {
             remote.merged.store(true, Ordering::Relaxed);
+            let commit = if matches!(reply, Some(MergeReply::MismatchedReceipt)) {
+                "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+            } else {
+                RECEIPT_SHA
+            };
             (
                 StatusCode::OK,
                 Json(json!({
                     "merged": true,
-                    "sha": RECEIPT_SHA,
+                    "sha": commit,
                     "message": "Pull Request successfully merged",
                 })),
             )
@@ -541,6 +547,181 @@ async fn a_positive_merge_receipt_followed_by_a_confirming_readback_completes() 
         assert_eq!(sent(&remote), 1);
         server.abort();
     }
+}
+
+#[tokio::test]
+async fn a_verified_different_merge_commit_hands_off_the_durable_receipt() {
+    let (remote, _home, service, server) = approved(&[MergeReply::MismatchedReceipt]).await;
+    let result = scheduled(&service).await;
+    let stored = recorded(&service).await.unwrap();
+    let receipt = "e".repeat(40);
+    assert_eq!(stored.receipt.as_ref().unwrap().as_str(), receipt);
+    assert_eq!(sent(&remote), 1);
+    assert_eq!(result, RECEIPT_CONTRADICTED);
+    let detail: Value = serde_json::from_str(&journal_detail(&service, "question_asked")).unwrap();
+    assert_eq!(detail["receiptCommit"], receipt);
+    assert_eq!(detail["observedCommit"], RECEIPT_SHA);
+    assert_eq!(detail["observedState"], "merged");
+    assert_eq!(detail["observedHead"], stored.binding.head.as_str());
+
+    let service = restarted(service, &remote, 180_000);
+    assert_eq!(
+        scheduled(&service).await,
+        Action::Wait(WaitReason::Question)
+    );
+    let row = service.task(TASK).await.unwrap();
+    service.native_task_decision(&row).await.unwrap();
+    {
+        let state = service.state.lock().await;
+        let project = state.settings.planning_projects().next().unwrap();
+        let decision = state.store.decisions(project, true).unwrap().remove(0);
+        assert!(decision.input.question.contains(&receipt));
+        assert!(decision.input.question.contains(RECEIPT_SHA));
+    }
+    assert_eq!(recorded(&service).await, Some(stored));
+    assert_eq!(sent(&remote), 1);
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
+async fn a_later_verified_contradiction_hands_off_the_receipt_before_the_open_deadline() {
+    for merged in [true, false] {
+        let (remote, _home, service, server) = approved(&[MergeReply::MergedReceiptStale]).await;
+        assert_eq!(scheduled(&service).await, WAITING);
+        let stored = recorded(&service).await.unwrap();
+        {
+            let mut changes = remote.pull_changes.lock().unwrap();
+            changes.push(("/state", json!("closed")));
+            if merged {
+                changes.extend([
+                    ("/merged", json!(true)),
+                    ("/merge_commit_sha", json!("e".repeat(40))),
+                ]);
+            }
+        }
+        let service = restarted(service, &remote, 1);
+        assert_eq!(scheduled(&service).await, RECEIPT_CONTRADICTED);
+        let detail: Value =
+            serde_json::from_str(&journal_detail(&service, "question_asked")).unwrap();
+        assert_eq!(detail["receiptCommit"], RECEIPT_SHA);
+        assert_eq!(
+            detail["observedState"],
+            if merged { "merged" } else { "closed" }
+        );
+        assert_eq!(detail["observedHead"], stored.binding.head.as_str());
+        assert_eq!(
+            scheduled(&service).await,
+            Action::Wait(WaitReason::Question)
+        );
+        assert_eq!(recorded(&service).await, Some(stored));
+        assert_eq!(sent(&remote), 1);
+
+        remote.pull_changes.lock().unwrap().clear();
+        remote.merged.store(true, Ordering::Relaxed);
+        assert_eq!(scheduled(&service).await, Action::Advance(Phase::Merging));
+        assert_eq!(scheduled(&service).await, Action::Advance(Phase::Closing));
+        assert_eq!(sent(&remote), 1);
+        server.abort();
+        assert!(server.await.unwrap_err().is_cancelled());
+    }
+}
+
+#[tokio::test]
+async fn a_third_unanswered_write_can_be_due_at_its_readback() {
+    three_unanswered_before_worker_recovery(true).await;
+}
+
+#[tokio::test]
+async fn three_unanswered_writes_take_precedence_over_worker_recovery_on_the_next_pass() {
+    three_unanswered_before_worker_recovery(false).await;
+}
+
+async fn three_unanswered_before_worker_recovery(at_readback: bool) {
+    const BRIEF: &str = "worker";
+    let remote = ForgeFixture::new(10, Delivery::Saved);
+    remote
+        .merge_replies
+        .lock()
+        .unwrap()
+        .extend([MergeReply::Lost; 3]);
+    remote
+        .pull_changes
+        .lock()
+        .unwrap()
+        .push(("/head/ref", json!("ns-worker")));
+    let (_home, service, server) = create_service(&remote).await;
+    let head = &service.fixture().start;
+    let (task, mut observation) = crate::tests::code_task_at_merge(BRIEF, head);
+    service
+        .state
+        .lock()
+        .await
+        .store
+        .create_with_facts(
+            &task,
+            &event("fixture"),
+            nucleus_store::TaskAdmissionFacts::default(),
+        )
+        .unwrap();
+    let pass = || async {
+        let row = service.task(BRIEF).await.unwrap();
+        Box::pin(service.advance(&row, &service.host.fixture_pass()))
+            .await
+            .unwrap()
+    };
+    let attempts = || async {
+        let pr = task.pull_request().unwrap();
+        service
+            .state
+            .lock()
+            .await
+            .store
+            .merge_attempts(BRIEF, &pr.url, head)
+            .unwrap()
+            .unwrap()
+            .unanswered
+    };
+    for elapsed_ms in [0, 60_000] {
+        at(&service, elapsed_ms);
+        assert_eq!(pass().await, WAITING);
+    }
+    at(&service, 120_000);
+    let conflict = || {
+        let mut checks = forge_checks(head);
+        let pr = &mut checks["data"]["repository"]["pullRequest"];
+        pr["mergeable"] = json!("CONFLICTING");
+        pr["mergeStateStatus"] = json!("DIRTY");
+        *remote.graphql_reply.lock().unwrap() = Some((StatusCode::OK, checks));
+    };
+    let result = if at_readback {
+        remote.hold_nth("merge", 1);
+        let release = async {
+            remote.held.notified().await;
+            assert_eq!(attempts().await, 3);
+            at(&service, 180_000);
+            conflict();
+            remote.release.notify_one();
+        };
+        tokio::join!(pass(), release).0
+    } else {
+        assert_eq!(pass().await, WAITING);
+        conflict();
+        at(&service, 179_999);
+        assert_eq!(pass().await, WAITING);
+        at(&service, 180_000);
+        pass().await
+    };
+    assert_eq!(sent(&remote), 3);
+    assert_eq!(attempts().await, 3);
+    observation.forge = nucleus_core::Observed::Known(service.command_forge(&task).await.unwrap());
+    assert_eq!(
+        nucleus_core::decide(&task, &observation),
+        Action::Advance(Phase::Working)
+    );
+    assert_eq!(result, HANDED_OVER);
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
 }
 
 fn journal_detail(service: &Service, kind: &str) -> String {
@@ -1338,9 +1519,12 @@ async fn unknown_checks_read_failure_and_target_mismatch_block_writes_and_handof
 
 #[tokio::test]
 async fn a_malformed_envelope_cannot_hide_disagreement_or_rate_limits_at_a_moved_base() {
-    for limited in [false, true] {
-        let (remote, _home, service, server) = approved(&[MergeReply::Lost; 2]).await;
-        assert_eq!(advance(&service).await.unwrap(), WAITING);
+    for (limited, attempts) in [(false, 1), (true, 1), (true, 3)] {
+        let (remote, _home, service, server) = approved(&[MergeReply::Lost; 3]).await;
+        for attempt in 0..attempts {
+            at(&service, attempt * 60_000);
+            assert_eq!(advance(&service).await.unwrap(), WAITING);
+        }
         let stored = recorded(&service).await.unwrap();
         let base = "e".repeat(40);
         remote
@@ -1356,7 +1540,7 @@ async fn a_malformed_envelope_cannot_hide_disagreement_or_rate_limits_at_a_moved
             body["errors"] = json!([null, {"type": "RATE_LIMITED"}]);
         }
         *remote.graphql_reply.lock().unwrap() = Some((status, body));
-        at(&service, 60_000);
+        at(&service, attempts * 60_000);
         let result = advance(&service).await;
         if limited {
             assert!(matches!(
@@ -1371,7 +1555,7 @@ async fn a_malformed_envelope_cannot_hide_disagreement_or_rate_limits_at_a_moved
         }
         assert!(service.task(TASK).await.unwrap().task.question().is_none());
         assert_eq!(recorded(&service).await, Some(stored));
-        assert_eq!(sent(&remote), 1);
+        assert_eq!(sent(&remote), usize::try_from(attempts).unwrap());
         server.abort();
         assert!(server.await.unwrap_err().is_cancelled());
     }
