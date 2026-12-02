@@ -38,36 +38,37 @@ pub struct OrphanScan {
 }
 
 impl Inventory {
+    /// Walk `root` and its descendants in breadth-first order, returning `None`
+    /// if the tree contains the host runtime or this process.
+    fn descendant_tree(&self, root: u32, host: u32) -> Option<Vec<u32>> {
+        let mut tree = vec![root];
+        let mut index = 0;
+        while let Some(&parent) = tree.get(index) {
+            let start = tree.len();
+            tree.extend(
+                self.processes
+                    .iter()
+                    .filter_map(|(&pid, process)| (process.parent == parent).then_some(pid)),
+            );
+            tree[start..].sort_unstable();
+            index += 1;
+        }
+        (!tree.contains(&host) && !tree.contains(&std::process::id())).then_some(tree)
+    }
+
     pub(crate) async fn terminal_orphans(
         &self,
         checkout: &Path,
         scratch: &Path,
     ) -> Result<OrphanScan, HostError> {
         verify_roots(&[Some(checkout)]).await?;
-        let mut trees: Vec<Vec<u32>> = Vec::new();
+        let mut trees = Vec::new();
         for (&root, paths) in &self.processes {
-            if root <= 1
-                || paths.parent != 1
-                || paths.ambiguous_path
-                || !paths
-                    .cwd
-                    .as_deref()
-                    .is_some_and(|cwd| cwd.starts_with(checkout))
-            {
+            if root <= 1 || paths.parent != 1 || paths.ambiguous_path || !paths.under(checkout) {
                 continue;
             }
             let (host, _) = self.runtime.as_ref().ok_or(HostError::Uncertain)?;
-            let mut tree = vec![root];
-            let mut index = 0;
-            while let Some(&parent) = tree.get(index) {
-                tree.extend(
-                    self.processes
-                        .iter()
-                        .filter_map(|(&pid, paths)| (paths.parent == parent).then_some(pid)),
-                );
-                index += 1;
-            }
-            if !tree.contains(host) && !tree.contains(&std::process::id()) {
+            if let Some(tree) = self.descendant_tree(root, *host) {
                 trees.push(tree);
             }
         }
@@ -128,6 +129,10 @@ fn settled(started: &str, observed: i64) -> bool {
 }
 
 fn observed_seconds() -> Result<i64, HostError> {
+    #[cfg(test)]
+    if let Ok(observed) = SCAN_FIXTURE.try_with(|fixture| fixture.observed) {
+        return Ok(observed);
+    }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| HostError::Uncertain)?;
@@ -163,6 +168,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 }
 
 /// Own-code evidence for one member of a candidate tree, bound to its start time.
+#[cfg_attr(test, derive(Clone))]
 struct Evidence {
     started: String,
     executable: String,
@@ -177,6 +183,14 @@ async fn command_lines(
 ) -> Result<BTreeMap<u32, Evidence>, HostError> {
     if pids.is_empty() {
         return Ok(BTreeMap::new());
+    }
+    #[cfg(test)]
+    if let Ok(lines) = SCAN_FIXTURE.try_with(|fixture| {
+        pids.iter()
+            .filter_map(|pid| fixture.lines.get(pid).map(|line| (*pid, line.clone())))
+            .collect()
+    }) {
+        return Ok(lines);
     }
     let selected = pids
         .iter()
@@ -398,6 +412,18 @@ async fn process_identities(
     if ids.is_empty() {
         return Ok(result);
     }
+    #[cfg(test)]
+    if let Ok(identities) = SCAN_FIXTURE.try_with(|fixture| {
+        ids.iter()
+            .filter_map(|(pid, &root)| {
+                let mut identity = fixture.identities.get(pid)?.clone();
+                identity.root = root;
+                Some((*pid, identity))
+            })
+            .collect()
+    }) {
+        return Ok(identities);
+    }
     let selected = ids.keys().map(u32::to_string).collect::<Vec<_>>().join(",");
     let listing = read_listing(
         "/bin/ps",
@@ -459,9 +485,74 @@ async fn process_identities(
 }
 
 #[cfg(test)]
+struct ScanFixture {
+    observed: i64,
+    created: i64,
+    lines: BTreeMap<u32, Evidence>,
+    identities: BTreeMap<u32, OrphanProcess>,
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    static SCAN_FIXTURE: ScanFixture;
+}
+
+#[cfg(test)]
 mod tests {
-    use super::{names_path, runs_checkout_code};
-    use std::path::Path;
+    use std::{
+        collections::{BTreeMap, HashMap},
+        fmt::Write as _,
+        fs::Permissions,
+        os::unix::fs::PermissionsExt,
+        path::Path,
+    };
+
+    use super::{
+        Evidence, HostError, Inventory, OrphanProcess, OrphanScan, SCAN_FIXTURE, ScanFixture,
+        names_path, runs_checkout_code, start_epoch,
+    };
+
+    fn fixture_base_pid() -> u32 {
+        if std::process::id() >= 200_000 {
+            10_000
+        } else {
+            200_000
+        }
+    }
+
+    fn synthetic_inventory(rows: &[(u32, u32, Option<&Path>)], host: Option<u32>) -> Inventory {
+        let mut lsof = Vec::new();
+        let mut ps = String::new();
+        for &(pid, parent, cwd) in rows {
+            writeln!(ps, "{pid} {parent} 501 S").expect("format ps row");
+            if let Some(cwd) = cwd {
+                lsof.extend(format!("p{pid}\0\nfcwd\0n{}\0\n", cwd.display()).bytes());
+            }
+        }
+        let mut inventory =
+            Inventory::from_listings(&lsof, ps.as_bytes(), 501, 0).expect("synthetic inventory");
+        inventory.runtime = host.map(|pid| (pid, HashMap::new()));
+        inventory
+    }
+
+    fn identity(pid: u32, parent: u32, started: &str, command: &str) -> OrphanProcess {
+        OrphanProcess {
+            pid,
+            root: 0,
+            parent,
+            started: started.to_owned(),
+            command: command.to_owned(),
+            provider: None,
+        }
+    }
+
+    fn evidence(started: &str, executable: &str, arguments: &str) -> Evidence {
+        Evidence {
+            started: started.to_owned(),
+            executable: executable.to_owned(),
+            arguments: arguments.to_owned(),
+        }
+    }
 
     #[test]
     fn a_checkout_name_must_be_a_whole_path() {
@@ -509,5 +600,290 @@ mod tests {
             "node node_modules/.bin/vite /work/ns-t-abc/src",
             checkout
         ));
+    }
+
+    #[tokio::test]
+    async fn terminal_orphans_separates_own_code_from_retained_and_excludes_host_and_self() {
+        let directory = tempfile::Builder::new()
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir()
+            .expect("checkout");
+        let checkout = directory.path().canonicalize().expect("canonical checkout");
+        let elsewhere = Path::new("/elsewhere");
+        let base = fixture_base_pid();
+        let host = base + 31;
+        let self_pid = std::process::id();
+        let (r1, c1) = (base + 10, base + 11);
+        let (r2, c2a, c2b, gc2) = (base + 20, base + 21, base + 23, base + 22);
+        let (ret_root, ret_child) = (base + 15, base + 16);
+        let host_root = base + 30;
+        let self_root = base + 40;
+        let outside = base + 50;
+
+        let inventory = synthetic_inventory(
+            &[
+                (1, 0, Some(elsewhere)),
+                (r2, 1, Some(&checkout)),
+                (c2b, r2, Some(&checkout)),
+                (c2a, r2, Some(&checkout)),
+                (gc2, c2a, Some(&checkout)),
+                (r1, 1, Some(&checkout)),
+                (c1, r1, Some(&checkout)),
+                (ret_root, 1, Some(&checkout)),
+                (ret_child, ret_root, Some(&checkout)),
+                (host_root, 1, Some(&checkout)),
+                (host, host_root, Some(&checkout)),
+                (self_root, 1, Some(&checkout)),
+                (self_pid, self_root, Some(&checkout)),
+                (outside, 1, Some(elsewhere)),
+            ],
+            Some(host),
+        );
+
+        let started = "Thu Nov 26 09:56:51 2026";
+        let observed = start_epoch(started).expect("epoch") + 10;
+        let own_args = format!("node {}/node_modules/.bin/vite", checkout.display());
+        let fixture = ScanFixture {
+            observed,
+            created: observed - 100,
+            lines: BTreeMap::from([
+                (r1, evidence(started, "/bin/sh", "sh -c dev")),
+                (c1, evidence(started, "/usr/local/bin/node", &own_args)),
+                (r2, evidence(started, "/usr/local/bin/node", &own_args)),
+                (c2a, evidence(started, "/bin/sh", "sh worker")),
+                (c2b, evidence(started, "/bin/sh", "sh sibling")),
+                (gc2, evidence(started, "/bin/sh", "sh grandchild")),
+                (
+                    ret_root,
+                    evidence(started, "/usr/bin/limactl", "limactl hostagent default"),
+                ),
+                (
+                    ret_child,
+                    evidence(started, "/usr/bin/qemu", "qemu-system default/diffdisk"),
+                ),
+                (
+                    host_root,
+                    evidence(started, "/usr/local/bin/node", &own_args),
+                ),
+                (host, evidence(started, "/usr/local/bin/node", &own_args)),
+                (
+                    self_root,
+                    evidence(started, "/usr/local/bin/node", &own_args),
+                ),
+                (
+                    self_pid,
+                    evidence(started, "/usr/local/bin/node", &own_args),
+                ),
+            ]),
+            identities: BTreeMap::from([
+                (r1, identity(r1, 1, started, "sh")),
+                (c1, identity(c1, r1, started, "node")),
+                (r2, identity(r2, 1, started, "node")),
+                (c2a, identity(c2a, r2, started, "sh")),
+                (c2b, identity(c2b, r2, started, "sh")),
+                (gc2, identity(gc2, c2a, started, "sh")),
+                (ret_root, identity(ret_root, 1, started, "limactl")),
+                (ret_child, identity(ret_child, ret_root, started, "qemu")),
+                (host_root, identity(host_root, 1, started, "node")),
+                (host, identity(host, host_root, started, "node")),
+                (self_root, identity(self_root, 1, started, "node")),
+                (self_pid, identity(self_pid, self_root, started, "node")),
+            ]),
+        };
+
+        let scan = SCAN_FIXTURE
+            .scope(fixture, inventory.terminal_orphans(&checkout, &checkout))
+            .await
+            .expect("orphan scan");
+
+        let target_pids: Vec<u32> = scan.targets.iter().map(|p| p.pid).collect();
+        assert_eq!(target_pids, vec![c1, r1, gc2, c2b, c2a, r2]);
+        assert!(scan.targets.iter().all(|p| p.provider.is_none()));
+        assert_eq!(scan.targets[0].root, r1);
+        assert_eq!(scan.targets[2].root, r2);
+
+        let retained_pids: Vec<u32> = scan.retained.iter().map(|p| p.pid).collect();
+        assert_eq!(retained_pids, vec![ret_root, ret_child]);
+        assert!(scan.retained.iter().all(|p| p.provider.is_none()));
+    }
+
+    #[tokio::test]
+    async fn terminal_orphans_preserves_runtime_and_pid_reuse_errors() {
+        let directory = tempfile::Builder::new()
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir()
+            .expect("checkout");
+        let checkout = directory.path().canonicalize().expect("canonical checkout");
+        let elsewhere = Path::new("/elsewhere");
+        let base = fixture_base_pid();
+        let root = base + 10;
+
+        let quiet = synthetic_inventory(&[(1, 0, Some(elsewhere))], None);
+        assert_eq!(
+            quiet
+                .terminal_orphans(&checkout, &checkout)
+                .await
+                .expect("quiet scan without runtime"),
+            OrphanScan::default()
+        );
+
+        let missing_runtime =
+            synthetic_inventory(&[(1, 0, Some(elsewhere)), (root, 1, Some(&checkout))], None);
+        assert!(matches!(
+            missing_runtime.terminal_orphans(&checkout, &checkout).await,
+            Err(HostError::Uncertain)
+        ));
+
+        let with_runtime = synthetic_inventory(
+            &[(1, 0, Some(elsewhere)), (root, 1, Some(&checkout))],
+            Some(base + 99),
+        );
+        let started = "Thu Nov 26 09:56:51 2026";
+        let unsettled = ScanFixture {
+            observed: start_epoch(started).expect("epoch") + 1,
+            created: 0,
+            lines: BTreeMap::from([(
+                root,
+                evidence(started, "/usr/local/bin/node", &checkout.to_string_lossy()),
+            )]),
+            identities: BTreeMap::from([(root, identity(root, 1, started, "node"))]),
+        };
+        assert!(matches!(
+            SCAN_FIXTURE
+                .scope(
+                    unsettled,
+                    with_runtime.terminal_orphans(&checkout, &checkout),
+                )
+                .await,
+            Err(HostError::Uncertain)
+        ));
+    }
+
+    #[tokio::test]
+    async fn terminal_helpers_orders_provider_descendants_and_excludes_non_providers_and_self() {
+        let directory = tempfile::Builder::new()
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir()
+            .expect("checkout");
+        let checkout = directory.path().canonicalize().expect("canonical checkout");
+        let elsewhere = Path::new("/elsewhere");
+        let base = fixture_base_pid();
+        let server = base + 1;
+        let provider = base + 10;
+        let non_provider = base + 20;
+        let self_pid = std::process::id();
+        let (h1, h1_child) = (base + 11, base + 16);
+        let (h2, h2_a, h2_b, h2_gc) = (base + 12, base + 13, base + 14, base + 15);
+        let (old_root, old_child) = (base + 17, base + 18);
+        let self_root = base + 19;
+        let retained_helper = base + 21;
+
+        let inventory = synthetic_inventory(
+            &[
+                (1, 0, Some(elsewhere)),
+                (server, 1, Some(elsewhere)),
+                (provider, server, Some(elsewhere)),
+                (non_provider, server, Some(elsewhere)),
+                (h2, provider, Some(&checkout)),
+                (h2_b, h2, Some(&checkout)),
+                (h2_a, h2, Some(&checkout)),
+                (h2_gc, h2_a, Some(&checkout)),
+                (h1, provider, Some(&checkout)),
+                (h1_child, h1, Some(&checkout)),
+                (old_root, provider, Some(&checkout)),
+                (old_child, old_root, Some(&checkout)),
+                (self_root, provider, Some(&checkout)),
+                (self_pid, self_root, Some(&checkout)),
+                (retained_helper, non_provider, Some(&checkout)),
+            ],
+            Some(server),
+        );
+
+        let created_time = "Thu Nov 26 09:56:50 2026";
+        let after_checkout = "Thu Nov 26 09:56:51 2026";
+        let created = start_epoch(created_time).expect("created epoch");
+        let observed = start_epoch(after_checkout).expect("observed epoch") + 10;
+        let fixture = ScanFixture {
+            observed,
+            created,
+            lines: BTreeMap::from([
+                (
+                    provider,
+                    evidence(
+                        created_time,
+                        "/usr/local/bin/codex",
+                        "/usr/local/bin/codex app-server",
+                    ),
+                ),
+                (
+                    non_provider,
+                    evidence(created_time, "/usr/bin/limactl", "limactl hostagent"),
+                ),
+            ]),
+            identities: BTreeMap::from([
+                (h1, identity(h1, provider, after_checkout, "node")),
+                (h1_child, identity(h1_child, h1, after_checkout, "mcp")),
+                (h2, identity(h2, provider, after_checkout, "node")),
+                (h2_a, identity(h2_a, h2, after_checkout, "worker")),
+                (h2_b, identity(h2_b, h2, after_checkout, "worker")),
+                (h2_gc, identity(h2_gc, h2_a, after_checkout, "child")),
+                (old_root, identity(old_root, provider, created_time, "node")),
+                (
+                    old_child,
+                    identity(old_child, old_root, after_checkout, "mcp"),
+                ),
+                (
+                    self_root,
+                    identity(self_root, provider, after_checkout, "node"),
+                ),
+                (
+                    self_pid,
+                    identity(self_pid, self_root, after_checkout, "test"),
+                ),
+                (
+                    retained_helper,
+                    identity(retained_helper, non_provider, after_checkout, "qemu"),
+                ),
+            ]),
+        };
+
+        let roots = vec![checkout.clone()];
+        let targets = SCAN_FIXTURE
+            .scope(fixture, inventory.terminal_helpers(&roots, &checkout))
+            .await
+            .expect("helper scan");
+
+        let target_pids: Vec<u32> = targets.iter().map(|p| p.pid).collect();
+        assert_eq!(target_pids, vec![h1_child, h1, h2_gc, h2_b, h2_a, h2]);
+        assert!(targets.iter().all(|p| p.provider == Some(provider)));
+        assert_eq!(targets[0].root, h1);
+        assert_eq!(targets[2].root, h2);
+    }
+
+    #[test]
+    fn descendant_tree_excludes_host_and_self_and_orders_levels_deterministically() {
+        let base = fixture_base_pid();
+        let host = base + 50;
+        let self_pid = std::process::id();
+        let inventory = synthetic_inventory(
+            &[
+                (base + 1, 1, None),
+                (base + 3, base + 1, None),
+                (base + 2, base + 1, None),
+                (base + 4, base + 2, None),
+                (base + 10, 1, None),
+                (host, base + 10, None),
+                (base + 20, 1, None),
+                (self_pid, base + 20, None),
+            ],
+            Some(host),
+        );
+
+        assert_eq!(
+            inventory.descendant_tree(base + 1, host),
+            Some(vec![base + 1, base + 2, base + 3, base + 4])
+        );
+        assert_eq!(inventory.descendant_tree(base + 10, host), None);
+        assert_eq!(inventory.descendant_tree(base + 20, host), None);
     }
 }
