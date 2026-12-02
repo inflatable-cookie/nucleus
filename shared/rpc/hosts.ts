@@ -30,6 +30,8 @@ export const hostViewSchema = z.object({
   /** The readable name: the host kind's label. */
   label: z.string(),
   endpoint: z.string(),
+  /** Startup override, or null when this host has none. Omitted when startup settings are not reported. */
+  savedEndpoint: z.string().nullable().optional(),
   state: z.enum(["online", "offline", "conflict", "unknown"]),
   /** Why it is offline (or the online host's note); empty when there is nothing to say. */
   reason: z.string(),

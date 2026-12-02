@@ -584,29 +584,29 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       return { ok: true };
     },
     "host.list": async () => {
-      const hosts = await rust.domain(hostsView, "hosts");
-      const t3 = hosts.settings.value.t3;
+      const { active, settings } = await rust.domain(hostsView, "hosts");
       const state = {
         reachable: "online",
         unavailable: "offline",
         unknown: "unknown",
       } as const;
       return {
-        hosts: t3 ? [
+        hosts: [
           {
             id: "t3",
             kind: "t3code",
             label: "T3 Code",
-            endpoint: t3.endpoint,
-            state: state[hosts.active.status],
+            endpoint: active.endpoint,
+            savedEndpoint: settings.value.t3?.endpoint ?? null,
+            state: state[active.status],
             reason: "",
             isDefault: true,
             versions: [],
             dependents: [],
             removalBlockers: ["T3 is the engine's only host (Spec 070 ruling 5)."],
           },
-        ] : [],
-        defaultHostKind: t3 ? "t3code" : null,
+        ],
+        defaultHostKind: "t3code",
         removals: [],
       };
     },

@@ -260,6 +260,7 @@ Later decisions carry their own attribution.
       verify the outcome. The UI reports a host fault only when there is evidence.
 17. **Settings beyond Projects shrink too.**
     - Hosts lists ADEs registered with the engine, not static supported host kinds; the Default host picker uses those registered hosts plus Planner's host. Paseo and BB are not offered by a static list.
+    - The T3 host card shows the endpoint and status of the running engine's connection. Next start shows a differing saved endpoint or says when there is no saved override. Startup arguments take precedence over the saved override.
     - Storage folds in backups, retention and worktree roots.
     - Each task has one wall-time allowance. Very Low and Low start with 60 minutes, Medium with 180, High with 480, and Very High with 960. A pinned repository tree declaring the Effigy `test:affected` selector doubles the Low and Medium allowance. Existing briefs without complexity use Medium. Admission records the declaration once.
     - The clock starts at the first run reservation. Holds, waits, dispatch pause, host outages and service downtime do not spend it. Tasks already running at cutover begin accounting at their first observation under the new clock when their historical exclusions are unavailable.
