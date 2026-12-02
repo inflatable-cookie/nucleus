@@ -782,7 +782,7 @@ fn retire_stages_same_volume_trash_removes_git_registration_and_prunes_only_owne
     assert_eq!(checkout.retire(&head).unwrap(), Retirement::Removed);
     assert!(!checkout.path().exists());
     assert_eq!(checkout.observe().unwrap(), Workspace::Absent);
-    assert!(!checkout.has_prunable_registration().unwrap());
+    assert!(!checkout.has_retirement_cleanup().unwrap());
 
     let listed = git(&repo, &["worktree", "list", "--porcelain"]);
     assert!(!listed.contains("ns-task-trash"));
@@ -1002,14 +1002,14 @@ fn prunable_registration_after_directory_move_cleans_up_on_retire_and_allocate()
 
     // Simulate interruption after renaming the directory away before removing Git registration.
     fs::rename(checkout.path(), root.path().join("moved-away")).unwrap();
-    assert!(checkout.has_prunable_registration().unwrap());
+    assert!(checkout.has_retirement_cleanup().unwrap());
     assert_eq!(checkout.retire(&head).unwrap(), Retirement::Removed);
-    assert!(!checkout.has_prunable_registration().unwrap());
+    assert!(!checkout.has_retirement_cleanup().unwrap());
     assert_eq!(checkout.retire(&head).unwrap(), Retirement::Absent);
 
     checkout.allocate(&head).unwrap();
     fs::rename(checkout.path(), root.path().join("moved-again")).unwrap();
-    assert!(checkout.has_prunable_registration().unwrap());
+    assert!(checkout.has_retirement_cleanup().unwrap());
     assert_eq!(checkout.allocate(&head).unwrap(), Workspace::Clean(head));
 }
 
@@ -1371,6 +1371,51 @@ fn terminal_retirement_trashes_detached_folder_without_git_metadata_and_keeps_li
 }
 
 #[test]
+fn guarded_retirement_preserves_changes_after_git_preparation() {
+    for move_ref in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("repo");
+        let published = repository(&repo);
+        let worktrees = worktrees(root.path());
+        let checkout = worktrees
+            .checkout(&repo, "example/fixture", "late")
+            .unwrap();
+        let initial = checkout.allocate(&published).unwrap();
+        let admin =
+            PathBuf::from(git(checkout.path(), &["rev-parse", "--absolute-git-dir"]).trim());
+        let symbolic = fs::read(admin.join("HEAD")).unwrap();
+        let changed = git(
+            &repo,
+            &["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Late tip"],
+        );
+        let changed = changed.trim();
+        let branch = format!("refs/heads/{}", checkout.branch());
+        let tracked = checkout.path().join("README.md");
+        let mut first = true;
+        let outcome = checkout.finish_retirement_guarded(initial, Some(&published), |step| {
+            if std::mem::take(&mut first) {
+                if move_ref {
+                    git(&repo, &["update-ref", &branch, changed, published.as_str()]);
+                } else {
+                    fs::write(&tracked, b"late edit").unwrap();
+                }
+            }
+            step()
+        });
+        assert_eq!(outcome.unwrap(), Retirement::Retained);
+        assert_eq!(fs::read(admin.join("HEAD")).unwrap(), symbolic);
+        let (tip, bytes) = if move_ref {
+            (changed, "fixture")
+        } else {
+            (published.as_str(), "late edit")
+        };
+        assert_eq!(git(&repo, &["rev-parse", &branch]).trim(), tip);
+        assert_eq!(fs::read_to_string(tracked).unwrap(), bytes);
+        assert!(git(&repo, &["worktree", "list", "--porcelain"]).contains(&branch));
+    }
+}
+
+#[test]
 fn retirement_retains_a_directory_recreated_during_registration_cleanup() {
     let root = tempfile::tempdir().unwrap();
     let repo = root.path().join("repo");
@@ -1385,7 +1430,7 @@ fn retirement_retains_a_directory_recreated_during_registration_cleanup() {
     let outcome = checkout
         .finish_retirement_guarded(initial, Some(&head), |step| {
             admissions += 1;
-            if admissions == 2 {
+            if admissions == 3 {
                 assert!(!checkout.path().exists());
                 fs::create_dir(checkout.path()).unwrap();
                 fs::write(checkout.path().join("new-notes.md"), "keep").unwrap();
@@ -1395,7 +1440,7 @@ fn retirement_retains_a_directory_recreated_during_registration_cleanup() {
         .unwrap();
 
     assert_eq!(outcome, Retirement::Retained);
-    assert_eq!(admissions, 2);
+    assert_eq!(admissions, 3);
     assert_eq!(
         fs::read_to_string(checkout.path().join("new-notes.md")).unwrap(),
         "keep"

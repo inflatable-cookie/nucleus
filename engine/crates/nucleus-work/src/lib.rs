@@ -7,10 +7,7 @@ use std::{
     os::unix::{fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
-    sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -35,7 +32,6 @@ const TRASH: &str = ".trash";
 const TRASH_CHECKOUT: &str = "checkout";
 const TRASH_MARKER: &str = ".nucleus-trash";
 const TRASH_RETENTION_MS: u64 = 24 * 60 * 60 * 1000;
-static TRASH_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 // Git's bounded runner closes stdin. Batch lookup reports absence on stdout
 // while a failed Git invocation still carries its own error.
 const COMMIT_INFO: &str = r#"alias.nucleus-commit-info=!f() { printf '%s\n' "$1" | git cat-file '--batch-check=%(objecttype)'; }; f"#;
@@ -53,25 +49,15 @@ const INDEX_VISIBILITY: &str = concat!(
 
 // Reduce potentially thousands of names to one answer. The sentinel requires
 // successful Git completion. Porcelain quotes newlines inside file names.
-macro_rules! deletions_only_alias {
-    ($name:literal, $untracked:literal) => {
-        concat!(
-            "alias.",
-            $name,
-            r#"=! { git ls-files -v --stage && "#,
-            "git --no-optional-locks status --porcelain=v1 --untracked-files=",
-            $untracked,
-            r#" --ignore-submodules=none && printf '%s\n' 'Nucleus scan complete'; } | "#,
-            r#"awk '$0 == "Nucleus scan complete" { complete=1; next } "#,
-            r#"/^H (100644|100755|120000) [0-9a-f]+ 0\t/ { next } "#,
-            r#"substr($0,1,3) == " D " { deleted=1; next } { other=1 } "#,
-            r#"END { if (!complete) exit 1; if (deleted && !other) print "deletions" }'"#,
-        )
-    };
-}
-
-const DELETIONS_ONLY: &str = deletions_only_alias!("nucleus-deletions-only", "all");
-const TRACKED_DELETIONS_ONLY: &str = deletions_only_alias!("nucleus-tracked-deletions-only", "no");
+const DELETIONS_ONLY: &str = concat!(
+    r#"alias.nucleus-deletions-only=!f() { { git ls-files -v --stage && "#,
+    r#"git --no-optional-locks status --porcelain=v1 --untracked-files="$1" "#,
+    r#"--ignore-submodules=none && printf '%s\n' 'Nucleus scan complete'; } | "#,
+    r#"awk '$0 == "Nucleus scan complete" { complete=1; next } "#,
+    r#"/^H (100644|100755|120000) [0-9a-f]+ 0\t/ { next } "#,
+    r#"substr($0,1,3) == " D " { deleted=1; next } { other=1 } "#,
+    r#"END { if (!complete) exit 1; if (deleted && !other) print "deletions" }'; }; f"#,
+);
 
 #[derive(Debug, thiserror::Error)]
 pub enum WorkError {
@@ -151,17 +137,17 @@ pub enum TerminalWorkspace {
 
 type RetirementStep<'a> = &'a mut dyn FnMut() -> Result<Retirement, WorkError>;
 type FileStamp = (u64, u64, i64, i64);
-type RegistrationStamp = [Option<FileStamp>; 4];
+type RegistrationStamp = [Option<FileStamp>; 5];
 
 fn stamp(info: &fs::Metadata) -> FileStamp {
     (info.dev(), info.ino(), info.ctime(), info.ctime_nsec())
 }
 
-fn path_stamp(path: &Path) -> Result<Option<FileStamp>, WorkError> {
+fn path_stamp(path: &Path) -> std::io::Result<Option<FileStamp>> {
     match path.symlink_metadata() {
         Ok(info) => Ok(Some(stamp(&info))),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
+        Err(error) => Err(error),
     }
 }
 
@@ -171,7 +157,17 @@ fn registration_stamp(admin: &Path) -> Result<RegistrationStamp, WorkError> {
         path_stamp(&admin.join("gitdir"))?,
         path_stamp(&admin.join("commondir"))?,
         path_stamp(&admin.join("HEAD"))?,
+        path_stamp(&admin.join("index"))?,
     ])
+}
+
+fn unlocked_registration(expected: Option<(&Path, RegistrationStamp)>) -> Result<bool, WorkError> {
+    match expected {
+        Some((admin, stamp)) => {
+            Ok(registration_stamp(admin)? == stamp && missing(&admin.join("locked"))?)
+        }
+        None => Ok(true),
+    }
 }
 
 /// Shared by a blocking call and the caller awaiting it. A caller which stops
@@ -272,23 +268,21 @@ fn trash_stamp(name: &str, entry: &fs::Metadata, checkout: &fs::Metadata) -> Str
     )
 }
 
-fn read_verified_stamp(marker: &Path, max_len: u64) -> Option<Vec<u8>> {
+fn read_regular_file(path: &Path, max_len: u64) -> std::io::Result<Option<Vec<u8>>> {
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let file = open(marker, flags, Mode::empty())
-        .map(fs::File::from)
-        .ok()?;
-    let info = file.metadata().ok()?;
+    let file = fs::File::from(open(path, flags, Mode::empty())?);
+    let info = file.metadata()?;
     if !info.is_file() || info.len() > max_len {
-        return None;
+        return Ok(None);
     }
-    let mut stamp = Vec::new();
-    file.take(max_len + 1).read_to_end(&mut stamp).ok()?;
-    (stamp.len() as u64 == info.len()).then_some(stamp)
+    let mut bytes = Vec::new();
+    file.take(max_len + 1).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 == info.len()).then_some(bytes))
 }
 
-fn owns_quarantine(marker: &Path, expected: &str) -> bool {
-    read_verified_stamp(marker, expected.len() as u64)
-        .is_some_and(|stamp| stamp == expected.as_bytes())
+fn owns_stamp(marker: &Path, expected: &str) -> bool {
+    read_regular_file(marker, expected.len() as u64)
+        .is_ok_and(|bytes| bytes.is_some_and(|stamp| stamp == expected.as_bytes()))
 }
 
 fn verified_trash_stamp(
@@ -299,7 +293,8 @@ fn verified_trash_stamp(
 ) -> Option<Vec<u8>> {
     if let Some(checkout) = checkout {
         let expected = trash_stamp(name, entry, checkout);
-        return read_verified_stamp(marker, expected.len() as u64)
+        return read_regular_file(marker, expected.len() as u64)
+            .ok()?
             .filter(|stamp| stamp == expected.as_bytes());
     }
     let prefix = format!(
@@ -308,7 +303,7 @@ fn verified_trash_stamp(
         entry.ino()
     );
     // Two decimal u64 values, a colon, and a newline.
-    let bytes = read_verified_stamp(marker, prefix.len() as u64 + 42)?;
+    let bytes = read_regular_file(marker, prefix.len() as u64 + 42).ok()??;
     let text = std::str::from_utf8(&bytes).ok()?;
     let rest = text
         .strip_prefix(&prefix)
@@ -319,10 +314,19 @@ fn verified_trash_stamp(
     Some(bytes)
 }
 
-fn trash_timestamp_ms(name: &str) -> Option<u64> {
+fn trash_name(name: &str) -> Option<(&str, u64)> {
     let (prefix, _) = name.rsplit_once('-')?;
-    let (_, at) = prefix.rsplit_once('-')?;
-    at.parse().ok()
+    let (task, at) = prefix.rsplit_once('-')?;
+    Some((task, at.parse().ok()?))
+}
+
+fn move_directory(from: &Path, to: &Path) -> std::io::Result<()> {
+    renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(Into::into)
+}
+
+fn clear_trash_marker(entry: &Path) {
+    let _ = fs::remove_file(entry.join(TRASH_MARKER));
+    let _ = fs::remove_dir(entry);
 }
 
 fn unix_now_ms() -> u64 {
@@ -360,7 +364,7 @@ pub fn prune_quarantines(scratch: &StorageDirectory, now_ms: u64) -> Result<(), 
             && let Ok(info) = entry.metadata()
             && info.is_dir()
             && info.dev() == device
-            && owns_quarantine(
+            && owns_stamp(
                 &entry.path().join(QUARANTINE_MARKER),
                 &quarantine_stamp(name, &info),
             )
@@ -421,13 +425,16 @@ fn prune_trash_entry(
     let Some(name) = name.to_str() else {
         return Ok(());
     };
-    let Some(at) = trash_timestamp_ms(name) else {
+    let Some((_, at)) = trash_name(name) else {
         return Ok(());
     };
     if now_ms.saturating_sub(at) < TRASH_RETENTION_MS {
         return Ok(());
     }
     let entry_path = entry.path();
+    if path_stamp(&entry_path.with_extension("pending"))?.is_some() {
+        return Ok(());
+    }
     let entry_info = match entry_path.symlink_metadata() {
         Ok(info) if info.is_dir() && info.dev() == device => info,
         Ok(_) => return Ok(()),
@@ -761,18 +768,14 @@ impl Checkout<'_> {
             return Ok(Workspace::Absent);
         }
         let identity = self.owned_identity()?;
-        let admin = self.admin_directory(&identity)?;
+        let admin = self.admin_directory(identity.common_dir())?;
         if initializing(&admin)? {
             return Err(WorkError::Initializing);
         }
         if missing(&admin.join("index"))? {
             return Err(WorkError::MissingIndex);
         }
-        let dirty = self.status_dirty(
-            &self.path,
-            &["--untracked-files=all", "--ignore-submodules=none"],
-        )?;
-        if !dirty && self.index_visible(&self.path)? {
+        if self.clean_contents(&self.path, None, "--untracked-files=all")? {
             Ok(Workspace::Clean(identity.head_oid().parse()?))
         } else {
             Ok(Workspace::Dirty)
@@ -813,28 +816,21 @@ impl Checkout<'_> {
         let Some((admin, head, _)) = self.prunable_identity()? else {
             return self.observe();
         };
-        let dirty = self.status_dirty_with_git_dir(
-            &self.path,
-            Some(&admin),
-            &["--untracked-files=all", "--ignore-submodules=none"],
-        )?;
-        if !dirty && self.index_visible_with_git_dir(&self.path, Some(&admin))? {
+        if self.clean_contents(&self.path, Some(&admin), "--untracked-files=all")? {
             Ok(Workspace::Clean(head))
         } else {
             Ok(Workspace::Dirty)
         }
     }
 
-    /// Check whether an absent checkout still holds an owned prunable Git registration.
+    /// Check whether an absent checkout still has pending trash or an owned Git registration.
     ///
     /// # Errors
     /// Returns an error if the repository or registration cannot be verified.
-    pub fn has_prunable_registration(&self) -> Result<bool, WorkError> {
+    pub fn has_retirement_cleanup(&self) -> Result<bool, WorkError> {
         self.worktrees.root.verify()?;
-        if !missing(&self.path)? {
-            return Ok(false);
-        }
-        Ok(self.prunable_identity()?.is_some())
+        Ok(missing(&self.path)?
+            && (self.pending_trash()?.is_some() || self.prunable_identity()?.is_some()))
     }
 
     fn retire_prunable_registration(
@@ -845,6 +841,11 @@ impl Checkout<'_> {
         self.worktrees.root.verify()?;
         if !missing(&self.path)? {
             return Ok(Retirement::Retained);
+        }
+        if expected.is_none()
+            && let Some(entry) = self.pending_trash()?
+        {
+            return self.settle_pending(&entry, None, guard);
         }
         let repository_link = self.repository.join(".git");
         let repository_stamp = path_stamp(&repository_link)?;
@@ -874,8 +875,7 @@ impl Checkout<'_> {
             self.worktrees.root.verify()?;
             if path_stamp(&repository_link)? != repository_stamp
                 || common_identity()? != Some(common_id)
-                || registration_stamp(&admin)? != registration
-                || !missing(&admin.join("locked"))?
+                || !unlocked_registration(Some((&admin, registration)))?
                 || !missing(&self.path)?
             {
                 return Ok(Retirement::Retained);
@@ -999,6 +999,9 @@ impl Checkout<'_> {
         if existing != Workspace::Absent {
             return Ok(existing);
         }
+        if self.pending_trash()?.is_some() {
+            return Err(WorkError::WrongCheckout);
+        }
         if let Some((admin, _, _)) = self.prunable_identity()? {
             self.require_unlocked(&admin)?;
             let _step = self.admit()?;
@@ -1046,7 +1049,7 @@ impl Checkout<'_> {
             return Err(WorkError::WrongCheckout);
         }
         let identity = self.owned_identity()?;
-        let admin = self.admin_directory(&identity)?;
+        let admin = self.admin_directory(identity.common_dir())?;
         let backlink = fs::read_to_string(admin.join("gitdir"))?;
         if !initializing(&admin)?
             || !missing(&admin.join("index"))?
@@ -1064,8 +1067,7 @@ impl Checkout<'_> {
             marker.sync_all()?;
         }
         let moved = self.admit().and_then(|_step| {
-            renameat_with(CWD, &self.path, CWD, &destination, RenameFlags::NOREPLACE)
-                .map_err(|error| WorkError::QuarantineMove(error.into()))
+            move_directory(&self.path, &destination).map_err(WorkError::QuarantineMove)
         });
         if let Err(error) = moved {
             // Nothing moved, so only this attempt's unused marker is removed.
@@ -1106,33 +1108,44 @@ impl Checkout<'_> {
     /// # Errors
     /// Returns an error if Git cannot inspect the checkout.
     pub fn integration_clean(&self) -> Result<bool, WorkError> {
-        Ok(!self.status_dirty(
-            &self.repository,
-            &["--untracked-files=no", "--ignore-submodules=none"],
-        )? && self.index_visible(&self.repository)?)
+        self.clean_contents(&self.repository, None, "--untracked-files=no")
     }
 
-    fn index_visible(&self, root: &Path) -> Result<bool, WorkError> {
-        self.index_visible_with_git_dir(root, None)
-    }
-
-    fn index_visible_with_git_dir(
+    fn clean_contents(
         &self,
         root: &Path,
         admin: Option<&Path>,
+        untracked: &str,
     ) -> Result<bool, WorkError> {
-        let mut args = Vec::new();
-        if let Some(admin) = admin {
-            args.extend([
-                "--git-dir",
-                admin.to_str().ok_or(WorkError::InvalidPath)?,
-                "--work-tree",
-                root.to_str().ok_or(WorkError::InvalidPath)?,
-            ]);
+        match self.git_with_worktree(
+            root,
+            admin,
+            &[
+                "--no-optional-locks",
+                "status",
+                "--porcelain=v1",
+                untracked,
+                "--ignore-submodules=none",
+            ],
+            "git status",
+        ) {
+            Ok(status) if status.is_empty() => {}
+            Ok(_) => return Ok(false),
+            // Longhorn reports overflow only after Git succeeds.
+            Err(WorkError::Git { source, .. })
+                if source.code() == GitFailureCode::OutputTooLarge =>
+            {
+                return Ok(false);
+            }
+            Err(error) => return Err(error),
         }
-        args.extend(["-c", INDEX_VISIBILITY, "nucleus-index-visibility"]);
         Ok(self
-            .git_named(root, &args, "git ls-files -v".into())?
+            .git_with_worktree(
+                root,
+                admin,
+                &["-c", INDEX_VISIBILITY, "nucleus-index-visibility"],
+                "git ls-files -v",
+            )?
             .is_empty())
     }
 
@@ -1194,12 +1207,7 @@ impl Checkout<'_> {
     /// Returns a Git or custody error if the state cannot be verified.
     pub fn deletion_only_head(&self) -> Result<Option<Head>, WorkError> {
         if !missing(&self.path.join(".git"))? {
-            if self.git_named(
-                &self.path,
-                &["-c", DELETIONS_ONLY, "nucleus-deletions-only"],
-                "git status for tracked deletions".into(),
-            )? != "deletions"
-            {
+            if !self.deletion_only_contents(&self.path, None)? {
                 return Ok(None);
             }
             return Ok(Some(self.owned_identity()?.head_oid().parse()?));
@@ -1207,48 +1215,36 @@ impl Checkout<'_> {
         let Some((admin, head, _)) = self.prunable_identity()? else {
             return Err(WorkError::WrongCheckout);
         };
-        let admin_str = admin.to_str().ok_or(WorkError::InvalidPath)?;
-        let path_str = self.path.to_str().ok_or(WorkError::InvalidPath)?;
-        if self.git_named(
-            &self.path,
-            &[
-                "--git-dir",
-                admin_str,
-                "--work-tree",
-                path_str,
-                "-c",
-                DELETIONS_ONLY,
-                "nucleus-deletions-only",
-            ],
-            "git status for tracked deletions".into(),
-        )? == "deletions"
-        {
-            return Ok(Some(head));
-        }
-        if missing(&self.path.join(".gitignore"))?
-            && self.git_named(
-                &self.path,
-                &[
-                    "--git-dir",
-                    admin_str,
-                    "--work-tree",
-                    path_str,
-                    "-c",
-                    TRACKED_DELETIONS_ONLY,
-                    "nucleus-tracked-deletions-only",
-                ],
-                "git status for tracked deletions".into(),
-            )? == "deletions"
-            && !self.untracked_with_head_gitignore(&admin)?
-        {
-            return Ok(Some(head));
-        }
-        Ok(None)
+        Ok(self
+            .deletion_only_contents(&self.path, Some(&admin))?
+            .then_some(head))
     }
 
-    fn untracked_with_head_gitignore(&self, admin: &Path) -> Result<bool, WorkError> {
+    fn deletion_only_contents(&self, root: &Path, admin: Option<&Path>) -> Result<bool, WorkError> {
+        let scan = |untracked| {
+            self.git_with_worktree(
+                root,
+                admin,
+                &["-c", DELETIONS_ONLY, "nucleus-deletions-only", untracked],
+                "git status for tracked deletions",
+            )
+            .map(|output| output == "deletions")
+        };
+        if scan("all")? {
+            return Ok(true);
+        }
+        Ok(if let Some(admin) = admin {
+            missing(&root.join(".git"))?
+                && missing(&root.join(".gitignore"))?
+                && scan("no")?
+                && !self.untracked_with_head_gitignore(root, admin)?
+        } else {
+            false
+        })
+    }
+
+    fn untracked_with_head_gitignore(&self, root: &Path, admin: &Path) -> Result<bool, WorkError> {
         let admin_str = admin.to_str().ok_or(WorkError::InvalidPath)?;
-        let path_str = self.path.to_str().ok_or(WorkError::InvalidPath)?;
         let ignore = match self.git(
             &self.repository,
             &["--git-dir", admin_str, "cat-file", "-p", "HEAD:.gitignore"],
@@ -1265,20 +1261,17 @@ impl Checkout<'_> {
         temp.write_all(ignore.as_bytes())?;
         temp.flush()?;
         let exclude = temp.path().to_str().ok_or(WorkError::InvalidPath)?;
-        match self.git_named(
-            &self.path,
+        match self.git_with_worktree(
+            root,
+            Some(admin),
             &[
-                "--git-dir",
-                admin_str,
-                "--work-tree",
-                path_str,
                 "ls-files",
                 "--others",
                 "--exclude-standard",
                 "--exclude-from",
                 exclude,
             ],
-            "git ls-files --others".into(),
+            "git ls-files --others",
         ) {
             Ok(output) => Ok(!output.is_empty()),
             Err(WorkError::Git { source, .. })
@@ -1301,28 +1294,17 @@ impl Checkout<'_> {
         published: Option<&Head>,
         guard: impl FnMut(RetirementStep<'_>) -> Result<Retirement, WorkError>,
     ) -> Result<Retirement, WorkError> {
-        match (initial, published) {
-            (Workspace::Absent, _) => self.retire_prunable_registration(None, guard),
-            (Workspace::Clean(head), Some(published)) if head == *published => {
-                match self.observe_for_retirement()? {
-                    Workspace::Absent => self.retire_prunable_registration(None, guard),
-                    Workspace::Clean(current) if current == *published => {
-                        self.retire_to_trash(published, guard)
-                    }
-                    Workspace::Clean(_) | Workspace::Dirty => Ok(Retirement::Retained),
-                }
-            }
-            (Workspace::Dirty, Some(published)) => {
-                if missing(&self.path)? {
-                    return self.retire_prunable_registration(None, guard);
-                }
-                if self.deletion_only_head()?.as_ref() != Some(published) {
-                    return Ok(Retirement::Retained);
-                }
-                self.retire_to_trash(published, guard)
-            }
-            _ => Ok(Retirement::Retained),
+        if initial == Workspace::Absent || missing(&self.path)? {
+            return self.retire_prunable_registration(None, guard);
         }
+        let Some(published) = published else {
+            return Ok(Retirement::Retained);
+        };
+        let deletions_only = initial == Workspace::Dirty;
+        if matches!(initial, Workspace::Clean(head) if head != *published) {
+            return Ok(Retirement::Retained);
+        }
+        self.retire_to_trash(published, deletions_only, guard)
     }
 
     /// Move an already-detached terminal task folder (no `.git` and not listed
@@ -1367,27 +1349,30 @@ impl Checkout<'_> {
     fn retire_to_trash(
         &self,
         published: &Head,
+        deletions_only: bool,
         guard: impl FnMut(RetirementStep<'_>) -> Result<Retirement, WorkError>,
     ) -> Result<Retirement, WorkError> {
         let metadata = self.path.symlink_metadata()?;
         let link = self.path.join(".git");
         let link_stamp = path_stamp(&link)?;
-        let (admin, head, registration) = self.verified_admin_for_retirement()?;
+        let (admin, head, registration) =
+            self.prunable_identity()?.ok_or(WorkError::WrongCheckout)?;
         if head != *published {
             return Ok(Retirement::Retained);
         }
         self.require_unlocked(&admin)?;
-        self.retire_via_trash(&metadata, Some((&admin, registration)), guard, || {
-            Ok(path_stamp(&link)? == link_stamp
-                && registration_stamp(&admin)? == registration
-                && missing(&admin.join("locked"))?)
-        })
+        self.retire_via_trash(
+            &metadata,
+            Some((&admin, registration, published, deletions_only)),
+            guard,
+            || Ok(path_stamp(&link)? == link_stamp),
+        )
     }
 
     fn retire_via_trash(
         &self,
         checkout_info: &fs::Metadata,
-        registration: Option<(&Path, RegistrationStamp)>,
+        registration: Option<(&Path, RegistrationStamp, &Head, bool)>,
         mut guard: impl FnMut(RetirementStep<'_>) -> Result<Retirement, WorkError>,
         recheck: impl Fn() -> Result<bool, WorkError>,
     ) -> Result<Retirement, WorkError> {
@@ -1398,34 +1383,38 @@ impl Checkout<'_> {
         let device = self.worktrees.root.path().metadata()?.dev();
         let trash_root = self.worktrees.root.path().join(TRASH);
         let trash_info = trash_root.symlink_metadata()?;
-        if !trash_info.is_dir() || trash_info.dev() != device {
-            return Err(WorkError::WrongCheckout);
-        }
-        if !checkout_info.is_dir()
+        if !trash_info.is_dir()
+            || trash_info.dev() != device
+            || !checkout_info.is_dir()
             || checkout_info.dev() != device
-            || self.path.canonicalize()? != self.path
         {
             return Err(WorkError::WrongCheckout);
         }
 
         let staging = self.admit()?;
-        let stamp_ms = unix_now_ms();
-        let mut entry;
-        let mut name;
-        loop {
-            let seq = TRASH_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-            name = format!("{}-{stamp_ms}-{seq}", &self.branch["ns-".len()..]);
-            entry = trash_root.join(&name);
-            match fs::create_dir(&entry) {
-                Ok(()) => break,
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
+        let prefix = format!("{}-{}-", self.trash_prefix(), unix_now_ms());
+        let entry = tempfile::Builder::new()
+            .prefix(&prefix)
+            .tempdir_in(trash_root)?
+            .keep();
+        let moved = entry.join(TRASH_CHECKOUT);
+        // Keep relative Git links at the original depth until proof completes.
+        // The sibling also prevents pruning the entry while its proof is owed.
+        let pending = entry.with_extension("pending");
+        let target = if registration.is_some() {
+            &pending
+        } else {
+            &moved
+        };
+        let expected = registration.map(|(admin, stamp, ..)| (admin, stamp));
         let result = (|| {
             let entry_info = entry.symlink_metadata()?;
             let mut marker = fs::File::create_new(entry.join(TRASH_MARKER))?;
-            marker.write_all(trash_stamp(&name, &entry_info, checkout_info).as_bytes())?;
+            let name = entry
+                .file_name()
+                .and_then(OsStr::to_str)
+                .ok_or(WorkError::WrongCheckout)?;
+            marker.write_all(trash_stamp(name, &entry_info, checkout_info).as_bytes())?;
             marker.sync_all()?;
             drop(staging);
             guard(&mut || {
@@ -1433,29 +1422,120 @@ impl Checkout<'_> {
                 if path_stamp(&self.path)? != Some(stamp(checkout_info))
                     || self.path.canonicalize()? != self.path
                     || !recheck()?
+                    || !unlocked_registration(expected)?
                 {
                     return Ok(Retirement::Retained);
                 }
-                renameat_with(
-                    CWD,
-                    &self.path,
-                    CWD,
-                    entry.join(TRASH_CHECKOUT),
-                    RenameFlags::NOREPLACE,
-                )
-                .map_err(std::io::Error::from)?;
+                move_directory(&self.path, target)?;
                 Ok(Retirement::Removed)
             })
         })();
         if !matches!(result, Ok(Retirement::Removed)) {
-            let _ = fs::remove_file(entry.join(TRASH_MARKER));
-            let _ = fs::remove_dir(&entry);
+            if missing(target)? {
+                clear_trash_marker(&entry);
+            }
             return result;
         }
+        let registration = if let Some((admin, stamp, published, deletions_only)) = registration {
+            Self::verify_pending(&entry)?;
+            let checked = (|| {
+                let clean = if deletions_only {
+                    self.deletion_only_contents(&pending, Some(admin))?
+                } else {
+                    self.clean_contents(&pending, Some(admin), "--untracked-files=all")?
+                };
+                Ok::<_, WorkError>(clean && self.admin_head(admin)? == *published)
+            })();
+            let approval = matches!(checked, Ok(true)).then_some((admin, stamp));
+            let outcome = self.settle_pending(&entry, approval, &mut guard)?;
+            checked?;
+            if outcome != Retirement::Removed {
+                return Ok(outcome);
+            }
+            approval
+        } else {
+            None
+        };
         match self.retire_prunable_registration(registration, guard)? {
             Retirement::Absent => Ok(Retirement::Removed),
             outcome => Ok(outcome),
         }
+    }
+
+    fn trash_prefix(&self) -> String {
+        let bucket = self
+            .path
+            .parent()
+            .and_then(Path::file_name)
+            .expect("checkout repository bucket");
+        format!("{}-{}", bucket.to_string_lossy(), self.task())
+    }
+
+    fn pending_trash(&self) -> Result<Option<PathBuf>, WorkError> {
+        let root = self.worktrees.root.path().join(TRASH);
+        if missing(&root)? {
+            return Ok(None);
+        }
+        if root.canonicalize()? != root {
+            return Err(WorkError::WrongCheckout);
+        }
+        let prefix = self.trash_prefix();
+        let mut pending = None;
+        for entry in fs::read_dir(&root)? {
+            let name = entry?.file_name();
+            let Some(name) = name.to_str().and_then(|name| name.strip_suffix(".pending")) else {
+                continue;
+            };
+            if trash_name(name).is_some_and(|(task, _)| task == prefix)
+                && pending.replace(root.join(name)).is_some()
+            {
+                return Err(WorkError::WrongCheckout);
+            }
+        }
+        Ok(pending)
+    }
+
+    fn verify_pending(entry: &Path) -> Result<(), WorkError> {
+        let pending = entry.with_extension("pending").symlink_metadata()?;
+        let info = entry.symlink_metadata()?;
+        let name = entry
+            .file_name()
+            .and_then(OsStr::to_str)
+            .ok_or(WorkError::WrongCheckout)?;
+        if !pending.is_dir()
+            || !info.is_dir()
+            || entry.canonicalize()? != entry
+            || !owns_stamp(
+                &entry.join(TRASH_MARKER),
+                &trash_stamp(name, &info, &pending),
+            )
+        {
+            return Err(WorkError::WrongCheckout);
+        }
+        Ok(())
+    }
+
+    fn settle_pending(
+        &self,
+        entry: &Path,
+        approval: Option<(&Path, RegistrationStamp)>,
+        mut guard: impl FnMut(RetirementStep<'_>) -> Result<Retirement, WorkError>,
+    ) -> Result<Retirement, WorkError> {
+        guard(&mut || {
+            let _step = self.admit()?;
+            if !missing(&self.path)? || !unlocked_registration(approval)? {
+                return Ok(Retirement::Retained);
+            }
+            Self::verify_pending(entry)?;
+            let pending = entry.with_extension("pending");
+            if approval.is_some() {
+                move_directory(&pending, &entry.join(TRASH_CHECKOUT))?;
+                return Ok(Retirement::Removed);
+            }
+            move_directory(&pending, &self.path)?;
+            clear_trash_marker(entry);
+            Ok(Retirement::Retained)
+        })
     }
 
     fn retirement_repository(&self) -> Result<WorktreeIdentity, WorkError> {
@@ -1484,23 +1564,6 @@ impl Checkout<'_> {
             Err(error) => return Err(error),
         };
         Ok(listed || self.find_worktree_admin(repository.common_dir())?.is_some())
-    }
-
-    fn verified_admin_for_retirement(
-        &self,
-    ) -> Result<(PathBuf, Head, RegistrationStamp), WorkError> {
-        let link = self.path.join(".git");
-        if !missing(&link)? {
-            let identity = self.owned_identity()?;
-            let admin = self.admin_directory(&identity)?;
-            let registration = registration_stamp(&admin)?;
-            let backlink = read_small_regular_file(&admin.join("gitdir"))?;
-            if admin.join(backlink.trim_end_matches('\n')).canonicalize()? != link {
-                return Err(WorkError::WrongCheckout);
-            }
-            return Ok((admin, identity.head_oid().parse()?, registration));
-        }
-        self.prunable_identity()?.ok_or(WorkError::WrongCheckout)
     }
 
     // Asked before each mutation: the work root still verifies and the caller
@@ -1554,6 +1617,11 @@ impl Checkout<'_> {
         let Some((admin, registration)) = self.find_worktree_admin(repository.common_dir())? else {
             return Ok(None);
         };
+        if !missing(&self.path.join(".git"))?
+            && self.admin_directory(repository.common_dir())? != admin
+        {
+            return Err(WorkError::WrongCheckout);
+        }
         if initializing(&admin)? {
             return Err(WorkError::Initializing);
         }
@@ -1573,14 +1641,9 @@ impl Checkout<'_> {
                 return Err(WorkError::WrongCheckout);
             }
         }
-        let dir = if missing(&self.path)? {
-            &self.repository
-        } else {
-            &self.path
-        };
         let admin_str = admin.to_str().ok_or(WorkError::InvalidPath)?;
         let branch = match self.git(
-            dir,
+            &self.repository,
             &[
                 "--git-dir",
                 admin_str,
@@ -1600,18 +1663,22 @@ impl Checkout<'_> {
         if branch.trim_end_matches('\n') != self.branch {
             return Err(WorkError::WrongCheckout);
         }
-        let head = self.git(
-            dir,
-            &["--git-dir", admin_str, "rev-parse", "--verify", "HEAD"],
-        )?;
+        let head = self.admin_head(&admin)?;
         if registration_stamp(&admin)? != registration {
             return Err(WorkError::WrongCheckout);
         }
-        Ok(Some((
-            admin,
-            head.trim_end_matches('\n').parse()?,
-            registration,
-        )))
+        Ok(Some((admin, head, registration)))
+    }
+
+    fn admin_head(&self, admin: &Path) -> Result<Head, WorkError> {
+        let admin = admin.to_str().ok_or(WorkError::InvalidPath)?;
+        Ok(self
+            .git(
+                &self.repository,
+                &["--git-dir", admin, "rev-parse", "--verify", "HEAD"],
+            )?
+            .trim_end_matches('\n')
+            .parse()?)
     }
 
     fn find_worktree_admin(
@@ -1671,50 +1738,37 @@ impl Checkout<'_> {
         Ok(found)
     }
 
-    fn admin_directory(&self, identity: &WorktreeIdentity) -> Result<PathBuf, WorkError> {
+    fn admin_directory(&self, common: &Path) -> Result<PathBuf, WorkError> {
         let link = fs::read_to_string(self.path.join(".git"))?;
         let directory = link
             .trim_end_matches('\n')
             .strip_prefix("gitdir: ")
             .ok_or(WorkError::WrongCheckout)?;
         let directory = self.path.join(directory).canonicalize()?;
-        if directory.parent() != Some(identity.common_dir().join("worktrees").as_path()) {
+        if directory.parent() != Some(common.join("worktrees").as_path()) {
             return Err(WorkError::WrongCheckout);
         }
         Ok(directory)
     }
 
-    fn status_dirty(&self, directory: &Path, flags: &[&str]) -> Result<bool, WorkError> {
-        self.status_dirty_with_git_dir(directory, None, flags)
-    }
-
-    fn status_dirty_with_git_dir(
+    fn git_with_worktree(
         &self,
-        directory: &Path,
+        root: &Path,
         admin: Option<&Path>,
-        flags: &[&str],
-    ) -> Result<bool, WorkError> {
-        let mut args = Vec::new();
+        args: &[&str],
+        label: &str,
+    ) -> Result<String, WorkError> {
+        let mut command = Vec::new();
         if let Some(admin) = admin {
-            args.extend([
+            command.extend([
                 "--git-dir",
                 admin.to_str().ok_or(WorkError::InvalidPath)?,
                 "--work-tree",
-                directory.to_str().ok_or(WorkError::InvalidPath)?,
+                root.to_str().ok_or(WorkError::InvalidPath)?,
             ]);
         }
-        args.extend(["--no-optional-locks", "status", "--porcelain=v1"]);
-        args.extend_from_slice(flags);
-        match self.git_named(directory, &args, "git status".into()) {
-            Ok(status) => Ok(!status.is_empty()),
-            // Longhorn reports overflow only after Git succeeds.
-            Err(WorkError::Git { source, .. })
-                if source.code() == GitFailureCode::OutputTooLarge =>
-            {
-                Ok(true)
-            }
-            Err(error) => Err(error),
-        }
+        command.extend_from_slice(args);
+        self.git_named(root, &command, label.into())
     }
 
     fn git_identity(&self, directory: &Path) -> Result<WorktreeIdentity, WorkError> {
@@ -1805,28 +1859,12 @@ fn wait_for_removal(child: &mut Child, detail: &mut Vec<u8>) -> std::io::Result<
 }
 
 fn read_small_regular_file(path: &Path) -> Result<String, WorkError> {
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let file = open(path, flags, Mode::empty())
-        .map(fs::File::from)
-        .map_err(std::io::Error::from)?;
-    let info = file.metadata()?;
-    if !info.is_file() || info.len() > 8192 {
-        return Err(WorkError::WrongCheckout);
-    }
-    let mut bytes = Vec::with_capacity(usize::try_from(info.len()).unwrap_or(0));
-    file.take(8193).read_to_end(&mut bytes)?;
-    if bytes.len() > 8192 {
-        return Err(WorkError::WrongCheckout);
-    }
+    let bytes = read_regular_file(path, 8192)?.ok_or(WorkError::WrongCheckout)?;
     String::from_utf8(bytes).map_err(|_| WorkError::WrongCheckout)
 }
 
 fn missing(path: &Path) -> Result<bool, WorkError> {
-    match path.symlink_metadata() {
-        Ok(_) => Ok(false),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
-        Err(error) => Err(error.into()),
-    }
+    Ok(path_stamp(path)?.is_none())
 }
 
 fn initializing(admin: &Path) -> Result<bool, WorkError> {
