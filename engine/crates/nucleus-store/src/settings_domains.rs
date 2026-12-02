@@ -292,6 +292,9 @@ pub struct ProjectSettings {
     pub name: String,
     #[serde(default)]
     pub archived: bool,
+    /// `project_events.sequence` for the current archived state; absent before correlation or when active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_event: Option<i64>,
     #[serde(default)]
     pub repositories: Vec<RepositorySettings>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -399,7 +402,10 @@ impl SettingsValue for Projects {
                     && self
                         .removed
                         .get(id)
-                        .is_none_or(|removed| !removed.cleanup_pending),
+                        .is_none_or(|removed| !removed.cleanup_pending)
+                    && project
+                        .archive_event
+                        .is_none_or(|sequence| project.archived && sequence > 0),
                 "project",
                 "each project needs a stable ID and name",
             )?;

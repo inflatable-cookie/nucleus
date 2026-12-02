@@ -80,6 +80,7 @@ async fn registered() -> Registered {
                 claimed_planner_threads: Vec::new(),
                 name: "Synthetic product".into(),
                 archived: false,
+                archive_event: None,
                 repositories: vec![RepositorySettings {
                     origin: REPOSITORY.into(),
                     path: checkout.clone(),

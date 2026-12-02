@@ -475,6 +475,7 @@ fn seed_imported_container(settings: &nucleus_store::SettingsFile) {
                 claimed_planner_threads: Vec::new(),
                 name: "Imported product".into(),
                 archived: false,
+                archive_event: None,
                 repositories: [ALPHA_REPO, BETA_REPO]
                     .into_iter()
                     .map(|origin| nucleus_store::RepositorySettings {

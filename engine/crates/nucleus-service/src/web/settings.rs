@@ -376,24 +376,21 @@ async fn project_view(
     let mut verified = serde_json::Map::new();
     let mut archives = serde_json::Map::new();
     for (id, project) in &settings.value.projects {
-        if project.archived {
-            let events = state.store.project_events(id)?;
-            // Only the latest event can describe the current archive; an unrecorded
-            // archive after a restore must not surface the earlier archive as current.
-            if let Some(event) = events
-                .into_iter()
-                .last()
+        if project.archived
+            && let Some(sequence) = project.archive_event
+            && let Some(event) = state
+                .store
+                .project_event(id, sequence)?
                 .filter(|event| event.action == ProjectAction::Archive)
-            {
-                let mut view = json!(event);
-                view["actorLabel"] = json!(super::planning::actor_label(
-                    service,
-                    Some(&settings.value),
-                    id,
-                    &event.actor,
-                ));
-                archives.insert(id.clone(), view);
-            }
+        {
+            let mut view = json!(event);
+            view["actorLabel"] = json!(super::planning::actor_label(
+                service,
+                Some(&settings.value),
+                id,
+                &event.actor,
+            ));
+            archives.insert(id.clone(), view);
         }
         let mut planners = Vec::new();
         if !project.archived && state.settings.projects.as_ref() == Some(&settings.value) {
@@ -754,6 +751,9 @@ pub(crate) fn edit_registered_project(
         {
             return Err(changed_route());
         }
+        if edits.archive_event.is_some() && edits.archive_event != project.archive_event {
+            return Err(changed_route());
+        }
         project.name = edits.name;
         project.archived = edits.archived;
         project.require_up_to_date_base = edits.require_up_to_date_base;
@@ -776,7 +776,7 @@ pub(crate) fn edit_registered_project(
         }
         project.repositories.extend(edits.repositories);
     } else {
-        if edits.planner_claim.is_some() {
+        if edits.planner_claim.is_some() || edits.archive_event.is_some() {
             return Err(changed_route());
         }
         current.projects.insert(id, edits);

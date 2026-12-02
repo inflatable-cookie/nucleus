@@ -731,6 +731,7 @@ async fn the_inbox_projects_the_configured_hosts_entire_planning_registry() {
                         claimed_planner_threads: Vec::new(),
                         name: project.into(),
                         archived: false,
+                        archive_event: None,
                         repositories: vec![],
                         require_up_to_date_base: false,
                         pre_merge_check: None,

@@ -883,6 +883,7 @@ fn register(
             claimed_planner_threads: Vec::new(),
             name,
             archived: false,
+            archive_event: None,
             repositories: vec![repository],
             require_up_to_date_base: false,
             pre_merge_check: None,
