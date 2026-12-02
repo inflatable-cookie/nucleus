@@ -80,7 +80,7 @@ impl Service {
         authority: &Authority,
     ) -> Result<(), ServiceError> {
         if let Authority::Planner { actor } = authority
-            && !self.is_task_planner(task, actor, false).await?
+            && !self.is_task_planner(task, actor).await?
         {
             return Err(ServiceError::DoneAuthority);
         }

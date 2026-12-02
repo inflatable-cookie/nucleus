@@ -58,6 +58,11 @@ pub(super) struct NoticeFixture {
     server_config: Option<Value>,
     archived_threads: BTreeSet<String>,
     missing_threads: BTreeSet<String>,
+    paused_thread_read: Option<(
+        &'static str,
+        tokio::sync::oneshot::Sender<()>,
+        std::sync::mpsc::Receiver<()>,
+    )>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -350,6 +355,17 @@ async fn registry_with_forge(beta_repo: &str, imported: bool, forge: GitHub) -> 
             Some("orchestration.subscribeThread") => {
                 signal.notify_one();
                 let id = request["payload"]["threadId"].as_str().expect("exact ID");
+                if notices
+                    .paused_thread_read
+                    .as_ref()
+                    .is_some_and(|(thread, ..)| *thread == id)
+                {
+                    let (_, started, resume) = notices.paused_thread_read.take().unwrap();
+                    drop(notices);
+                    started.send(()).expect("test is waiting for the exact thread read");
+                    resume.recv_timeout(Duration::from_secs(5)).expect("resume the thread read");
+                    notices = delivery.lock().expect("native notice fixture");
+                }
                 if id == "alpha-planner" && notices.uncertain_planner {
                     return json!({"_tag":"Exit", "requestId":request["id"], "exit":{
                         "_tag":"Failure", "cause":[{"_tag":"Fail", "error":{"_tag":"ReadUnavailable"}}]

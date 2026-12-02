@@ -9,6 +9,38 @@ use tokio::time::Instant;
 use crate::pass::{DispatchPermit, DispatchTarget};
 use crate::{Service, ServiceError, State, event, schedule::Priority};
 
+pub(super) enum MergeHoldStanding {
+    Origin,
+    Claim { project: String, occurrence: String },
+}
+
+impl MergeHoldStanding {
+    pub(super) fn is_current(&self, state: &State, task: &Task, authority: &Authority) -> bool {
+        let Authority::Planner { actor } = authority else {
+            return false;
+        };
+        match self {
+            Self::Origin => task.identity().origin_thread.as_ref() == Some(actor),
+            Self::Claim {
+                project,
+                occurrence,
+            } => {
+                state.task_planner_claim(task, actor)
+                    == Some((project.as_str(), occurrence.as_str()))
+            }
+        }
+    }
+}
+
+impl State {
+    fn task_planner_claim<'a>(&'a self, task: &Task, actor: &str) -> Option<(&'a str, &'a str)> {
+        let (id, project, _) = self.settings.project_for_task(task.identity())?;
+        let claim = project.planner_claim.as_ref()?;
+        (claim.thread == actor && self.live_planner_project(actor) == Some(id))
+            .then_some((id, claim.occurrence.as_str()))
+    }
+}
+
 impl Service {
     pub(super) fn planner_routes_changed(&self, state: &mut State) {
         let now = Instant::now();
@@ -146,13 +178,11 @@ impl Service {
     }
 
     /// Whether this planner is the task's origin thread, or the live planner of
-    /// its project that [`Self::responsible_planner`] resolves to. With
-    /// `claimed_only`, that successor must also hold the project's claim.
+    /// its project that [`Self::responsible_planner`] resolves to.
     pub(super) async fn is_task_planner(
         &self,
         task: &Task,
         actor: &str,
-        claimed_only: bool,
     ) -> Result<bool, ServiceError> {
         if task.identity().origin_thread.as_deref() == Some(actor) {
             return Ok(true);
@@ -161,26 +191,25 @@ impl Service {
         let eligible = state
             .settings
             .project_for_task(task.identity())
-            .is_some_and(|(id, project, _)| {
-                state.live_planner_project(actor) == Some(id)
-                    && (!claimed_only
-                        || project
-                            .planner_claim
-                            .as_ref()
-                            .is_some_and(|claim| claim.thread == actor))
-            });
+            .is_some_and(|(id, _, _)| state.live_planner_project(actor) == Some(id));
         drop(state);
         Ok(eligible && self.responsible_planner(task).await?.as_deref() == Some(actor))
     }
 
-    /// Whether a release or amendment needs, and has, the task's responsible
-    /// planner to pass its merge hold: the origin, otherwise the claimed planner.
+    /// Resolve additional standing for a planner-owned merge hold. Claim
+    /// evidence must be checked under the state lock before a command commits.
     pub(super) async fn merge_hold_standing(
         &self,
         task: &Task,
         command: &Command,
         authority: &Authority,
-    ) -> Result<bool, ServiceError> {
+    ) -> Result<Option<MergeHoldStanding>, ServiceError> {
+        let Authority::Planner { actor } = authority else {
+            return Ok(None);
+        };
+        if !task.merge_hold_needs_task_planner(authority) {
+            return Ok(None);
+        }
         let changes_hold = match command {
             Command::Release => task.hold().is_none(),
             Command::Amend(text) => {
@@ -191,13 +220,25 @@ impl Service {
             }
             _ => false,
         };
-        match authority {
-            Authority::Planner { actor }
-                if changes_hold && task.merge_hold_needs_task_planner(authority) =>
-            {
-                self.is_task_planner(task, actor, true).await
-            }
-            _ => Ok(false),
+        if !changes_hold {
+            return Ok(None);
+        }
+        if task.identity().origin_thread.as_ref() == Some(actor) {
+            return Ok(Some(MergeHoldStanding::Origin));
+        }
+        let claim =
+            self.state
+                .lock()
+                .await
+                .task_planner_claim(task, actor)
+                .map(|(project, occurrence)| MergeHoldStanding::Claim {
+                    project: project.to_owned(),
+                    occurrence: occurrence.to_owned(),
+                });
+        if claim.is_some() && self.responsible_planner(task).await?.as_ref() == Some(actor) {
+            Ok(claim)
+        } else {
+            Ok(None)
         }
     }
 
