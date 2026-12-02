@@ -19,7 +19,6 @@ import { useProjectSelectorActions } from "./project-selector-actions";
 import { ProjectManagementView } from "./project-management-view";
 import { useQueryClient } from "@tanstack/react-query";
 import * as api from "../shared/contracts";
-import { hiddenQueuedByProject } from "../shared/queued-more";
 import { planSaveInput } from "../shared/planning-tab";
 import {
   effectiveSelection,
@@ -187,7 +186,6 @@ export function MainSurface({
     setOpenPapercutId,
     openDecisionId,
     setOpenDecisionId,
-    selectTask,
     selectRustTask,
     selectDecision,
     selectLead,
@@ -339,7 +337,6 @@ export function MainSurface({
   // The selection is the only filter state (nucleus#1476): an empty selection shows
   // all projects in every scoped view, and clearing the last project restores them.
   const selection = effectiveSelection(state?.projects ?? [], scope.projects);
-  const belongs = scopeContains(state?.projects ?? [], selection);
   const projectForRepository = (repoPath: string, origin?: string | null) =>
     state?.projects.find((project) =>
       projectHasRepository(project, repoPath, origin),
@@ -381,11 +378,6 @@ export function MainSurface({
       };
     },
   };
-  const queuedCounts = (state?.queuedCounts ?? []).filter((item) =>
-    belongs(item.repoPath),
-  );
-  const queuedHidden = hiddenQueuedByProject(queuedCounts, state?.tasks ?? []);
-  const hiddenQueued = queuedHidden.reduce((sum, item) => sum + item.hidden, 0);
   const inbox = useInboxBoard({
     state,
     selection,
@@ -393,7 +385,6 @@ export function MainSurface({
     boardLeads,
     leadLinks,
     decisions: decisionsQuery.data,
-    hiddenQueued,
     triageTag: pipeline.triageTag,
   });
   /** A read or save failure's message; undefined when there was no failure. */
@@ -931,19 +922,14 @@ export function MainSurface({
                     leadsLoading={leadsQuery.isLoading}
                     decisions={decisionsQuery.data}
                     decisionsError={decisionsQuery.error}
-                    queuedHidden={queuedHidden}
                     projectForRepository={projectForRepository}
-                    selected={selected}
                     recordProject={recordProject}
                     selectedLeadId={selectedLeadId}
                     openPapercutId={openPapercutId}
                     openDecisionId={openDecisionId}
-                    onSelectTask={selectTask}
                     onSelectDecision={selectDecision}
                     onSelectLead={selectLead}
                     onSelectPapercut={selectPapercut}
-                    busy={busy}
-                    act={act}
                     pipeline={pipeline}
                   />
                 </View>
