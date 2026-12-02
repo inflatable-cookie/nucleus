@@ -104,6 +104,7 @@ export function useInboxBoard({
         selection,
         leads: boardLeads,
         linkedLeads: leadLinks,
+        // Rust tasks are grouped separately; this projection owns planning cards.
         tasks: [],
         decisions: decisions ?? [],
         pendingSubmissions: [],
@@ -215,8 +216,6 @@ export type InboxListProps = {
   onSelectDecision: (id: string, project?: string) => void;
   onSelectLead: (id: string, lane: null, project?: string) => void;
   onSelectPapercut: (id: string, project?: string) => void;
-  /** Opens a lane in the plan view, the drained-lane card's press (nucleus#1511). */
-  /** Every project plan, so the drained lane's mark-done confirmation names each plan that lists it. */
   /** The list's view state the shell keeps across views (`usePipelineState`). */
   pipeline: PipelineState;
 };
