@@ -2269,9 +2269,16 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   emit("settings");
   await eventually(
     () =>
-      text().includes("Archived · Current archive audit unavailable (actor, reason, and time cannot be verified)") &&
+      text().includes("Archived · no audit record") &&
       !text().includes("Changed in project settings"),
     "the built board shows unavailable evidence when the current archive audit is missing",
+  );
+  await click("Archive audit help");
+  await eventually(
+    () => selector("Archive audit help text")?.textContent?.includes(
+      "The actor, reason, and time of this archive could not be verified.",
+    ) === true,
+    "the built board opens the missing archive audit explanation",
   );
   await click("Restore Fixture project");
   await eventually(() => !projectArchived && Boolean(selector("Archive Fixture project")),
