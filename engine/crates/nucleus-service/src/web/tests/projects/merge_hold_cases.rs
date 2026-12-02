@@ -107,10 +107,102 @@ async fn a_claimed_planner_takes_over_an_archived_planners_merge_hold() {
     assert_eq!(hold.reason, "Wait for the successor's check");
     assert_eq!(hold.actor.as_deref(), Some("next-planner"));
 
-    let response = command(&registry, "next-planner", "held", &json!("release")).await;
+    // A routable origin can release the successor's hold while the claim stays with the successor.
+    registry
+        .notices
+        .lock()
+        .unwrap()
+        .archived_threads
+        .remove("alpha-planner");
+    registry.service.host.fixture_shell_delta(&json!({
+        "kind": "thread.updated", "sequence": 18,
+        "thread": {"id": "alpha-planner", "projectId": "alpha-native", "archivedAt": null},
+    }));
+    assert!(
+        registry
+            .service
+            .check_registered_planner("alpha-planner")
+            .await
+            .unwrap()
+    );
+    let response = command(&registry, "alpha-planner", "held", &json!("release")).await;
     assert_eq!(response.status(), StatusCode::OK);
     let task = registry.service.task("held").await.unwrap().task;
     assert_eq!(task.merge_hold(), None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_replaced_claim_cannot_release_or_amend_a_merge_hold() {
+    let registry = registry().await;
+    registry.enroll("alpha-planner").await;
+    submit_held(&registry, "alpha-planner", "release-held").await;
+    submit_held(&registry, "alpha-planner", "amend-held").await;
+    archive(&registry, "alpha-planner").await;
+    registry.enroll("next-planner").await;
+    registry.enroll("later-planner").await;
+
+    for (id, body, event) in [
+        ("release-held", json!("release"), "command"),
+        (
+            "amend-held",
+            json!({"amend": held_brief("Successor check")}),
+            "brief_merge_hold_changed",
+        ),
+    ] {
+        claim(&registry, "next-planner").await;
+        let before = registry.service.task(id).await.unwrap();
+        let history = registry.service.history(id, None, 20).await.unwrap();
+        let (started, reading) = tokio::sync::oneshot::channel();
+        let (resume, paused) = std::sync::mpsc::channel();
+        registry.notices.lock().unwrap().paused_thread_read =
+            Some(("next-planner", started, paused));
+        let api = registry.api.clone();
+        let path = format!("/v1/tasks/{id}/commands");
+        let request_body = body.clone();
+        let pending_command = tokio::spawn(async move {
+            caller_request(&api, Method::POST, &path, "next-planner", request_body).await
+        });
+        tokio::time::timeout(Duration::from_secs(5), reading)
+            .await
+            .expect("claimant verification started")
+            .expect("claimant thread read is paused");
+        claim(&registry, "later-planner").await;
+        resume
+            .send(())
+            .expect("claimant verification is still paused");
+
+        let refused = pending_command.await.unwrap();
+        assert_eq!(refused.status(), StatusCode::CONFLICT, "{id}");
+        assert!(
+            json_body(refused).await["error"]
+                .as_str()
+                .unwrap()
+                .contains(REFUSAL)
+        );
+        {
+            let state = registry.service.state.lock().await;
+            assert!(state.live_planner_project("next-planner").is_some());
+        }
+        assert_eq!(registry.service.task(id).await.unwrap(), before);
+        assert_eq!(
+            registry.service.history(id, None, 20).await.unwrap(),
+            history
+        );
+
+        let accepted = command(&registry, "later-planner", id, &body).await;
+        assert_eq!(accepted.status(), StatusCode::OK, "{id}");
+        let after = registry.service.task(id).await.unwrap();
+        if id == "release-held" {
+            assert_eq!(after.task.merge_hold(), None);
+        } else {
+            let hold = after.task.merge_hold().unwrap();
+            assert_eq!(hold.reason, "Successor check");
+            assert_eq!(hold.actor.as_deref(), Some("later-planner"));
+        }
+        let updated = registry.service.history(id, None, 20).await.unwrap();
+        assert_eq!(updated[0].content.kind, event);
+        assert_eq!(updated[1..], history);
+    }
 }
 
 #[tokio::test]

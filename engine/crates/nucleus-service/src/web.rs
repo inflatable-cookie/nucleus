@@ -854,11 +854,11 @@ async fn next(
     let may_command = state.command_authority(&authority).is_ok();
     drop(state);
     if may_command
-        && api
+        && let Ok(Some(standing)) = api
             .service
             .merge_hold_standing(&row.task, &Command::Release, &authority)
             .await
-            .unwrap_or(false)
+        && standing.is_current(&*api.service.state.lock().await, &row.task, &authority)
     {
         for command in &mut view.commands {
             if command.name == "release" {

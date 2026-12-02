@@ -1726,23 +1726,6 @@ impl Service {
         }
     }
 
-    /// Resolve merge hold standing before the command takes the state lock.
-    async fn caller<'a>(
-        &self,
-        id: &str,
-        command: &Command,
-        authority: &'a Authority,
-        session: Option<&acp::WriteAccess>,
-        scope: &ControllerScope,
-    ) -> Result<(&'a Authority, bool), ServiceError> {
-        let task = {
-            let state = self.state.lock().await;
-            self.command_row(&state, id, scope, session)?.task
-        };
-        let task_planner = self.merge_hold_standing(&task, command, authority).await?;
-        Ok((authority, task_planner))
-    }
-
     async fn command_with_session(
         &self,
         id: &str,
@@ -1817,12 +1800,22 @@ impl Service {
             .command_fence(id, session.is_some() || local_planner_answer)
             .await?;
         self.storage.database().verify()?;
-        let caller = self.caller(id, command, authority, session, scope).await?;
+        let checked = {
+            let state = self.state.lock().await;
+            self.command_row(&state, id, scope, session)?
+        };
+        let standing = self
+            .merge_hold_standing(&checked.task, command, authority)
+            .await?;
         let mut state = self.state.lock().await;
         let prior = self.command_row(&state, id, scope, session)?;
-        if proved.is_some_and(|(row, _)| *row != prior) {
+        if standing.is_some() && checked != prior || proved.is_some_and(|(row, _)| *row != prior) {
             return Err(StoreError::StaleTask.into());
         }
+        let caller = (
+            authority,
+            standing.is_some_and(|standing| standing.is_current(&state, &prior.task, authority)),
+        );
         if self.uses_operator_inbox()
             && prior.task.operator_question().is_some()
             && matches!(command, Command::Answer(_))
