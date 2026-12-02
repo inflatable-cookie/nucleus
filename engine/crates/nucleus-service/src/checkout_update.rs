@@ -1,6 +1,5 @@
-//! Keep each registered checkout's local base current after a task's merge
-//! (Spec 070 ruling 61). This is housekeeping beside closeout: one attempt per
-//! merge, and the next merge catches up after a failure or a restart.
+//! Fetch the published base and record any required local update after a merge.
+//! This runs once per observed merge, beside closeout.
 
 use std::{
     collections::BTreeMap,
@@ -8,17 +7,16 @@ use std::{
     sync::{Arc, Mutex as StdMutex, PoisonError},
 };
 
-use longhorn_redact::{RedactionRules, Redactor};
 use nucleus_core::{Head, Identity};
 use nucleus_store::StorageError;
 use nucleus_work::WorkError;
 use tokio::sync::{Mutex, mpsc};
 
-use crate::{Service, ServiceError, event, volume::Limit};
+use crate::{Service, ServiceError, event};
 
 pub(crate) struct Merges {
     landed: mpsc::UnboundedSender<(Identity, Head)>,
-    /// One consumer, so updates never overlap and run in the order they landed.
+    /// One consumer processes landings in the order they arrived.
     due: Mutex<mpsc::UnboundedReceiver<(Identity, Head)>>,
     /// One turn per registered repository, held for each fetch into it.
     fetching: StdMutex<BTreeMap<PathBuf, Arc<Mutex<()>>>>,
@@ -59,20 +57,20 @@ impl Service {
     pub(crate) async fn watch_merges(&self) {
         let mut due = self.merges.due.lock().await;
         while let Some((task, commit)) = due.recv().await {
-            self.keep_current(&task, commit).await;
+            self.check_landing(&task, commit).await;
         }
     }
 
-    /// Attempt every queued update, as the watcher would.
+    /// Check every queued landing, as the watcher would.
     #[cfg(test)]
     pub(crate) async fn apply_merges(&self) {
         for (task, commit) in self.merges.due_for_test().await {
-            self.keep_current(&task, commit).await;
+            self.check_landing(&task, commit).await;
         }
     }
 
-    async fn keep_current(&self, task: &Identity, commit: Head) {
-        let Err(error) = self.update_registered(task, commit.clone()).await else {
+    async fn check_landing(&self, task: &Identity, commit: Head) {
+        let Err(error) = self.check_registered_base(task, commit.clone()).await else {
             return;
         };
         let reason = match error {
@@ -96,31 +94,20 @@ impl Service {
         }
     }
 
-    async fn update_registered(&self, task: &Identity, commit: Head) -> Result<(), ServiceError> {
+    async fn check_registered_base(
+        &self,
+        task: &Identity,
+        commit: Head,
+    ) -> Result<(), ServiceError> {
         let route = self.project_for(task).await?;
         let worktrees = self.worktrees();
         let checkout = worktrees.registered(&route.checkout, &task.repository, &task.id)?;
         let base = task.base.clone();
         let turn = self.merges.fetch_turn(checkout.repository());
-        let published = self
-            .fetch_registered(&checkout, turn.lock_owned().await, move |checkout| {
-                checkout.fetch_base(&base)
-            })
-            .await?;
-        let base = task.base.clone();
-        let update = checkout.job(
-            self.git.clone(),
-            Redactor::new([], RedactionRules::common()),
-            move |checkout| checkout.fast_forward(&base, &published, &commit),
-        );
-        // Its own owner: an update still running holds back later updates here,
-        // never a task's start or closeout.
-        let owner = format!("registered {}", route.checkout.display());
-        let step = "updating the registered checkout";
-        self.volume
-            .run(&owner, step, Limit::Change, update)
-            .await
-            .map_err(WorkError::from)??;
+        self.fetch_registered(&checkout, turn.lock_owned().await, move |checkout| {
+            checkout.check_landing(&base, &commit)
+        })
+        .await?;
         Ok(())
     }
 }

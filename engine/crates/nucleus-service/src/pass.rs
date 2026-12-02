@@ -1018,12 +1018,12 @@ impl Service {
 
     /// Run a fetch in the registered repository, holding its turn: concurrent
     /// moves of one tracking ref fail.
-    pub(super) async fn fetch_registered(
+    pub(super) async fn fetch_registered<T: Send + 'static>(
         &self,
         checkout: &Checkout<'_>,
         _turn: OwnedMutexGuard<()>,
-        operation: impl FnOnce(&Checkout<'_>) -> Result<Head, WorkError> + Send + 'static,
-    ) -> Result<Head, WorkError> {
+        operation: impl FnOnce(&Checkout<'_>) -> Result<T, WorkError> + Send + 'static,
+    ) -> Result<T, WorkError> {
         let fetch = checkout.job(
             self.git.clone(),
             Redactor::new([], RedactionRules::common()),

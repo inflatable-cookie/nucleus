@@ -126,19 +126,18 @@ at their pinned planning commit.
 ### Registered checkout after a merge
 
 When a task's merge is observed, whether Nucleus merged it or accepted an
-external merge, Nucleus fetches the base and fast-forwards the registered
-checkout's local base to the merged commit
-([Spec 070 ruling 61](../specs/070-small-engine.md#rulings)). A checked-out base
-takes a fast-forward-only merge, which refuses to overwrite local changes,
-untracked files or ignored files. On another branch only the local base ref
-moves. Nucleus never resets, stashes, rebases or forces, and touches no other
-branch or worktree.
+external merge, Nucleus fetches the published base into its remote-tracking ref.
+Git cannot coordinate a local fast-forward with a concurrent branch switch, so
+the operator owns local advancement. Nucleus leaves local branches, the index
+and working files as they are, regardless of which branch is checked out. If
+the local base still needs the landing, task history records
+`checkout_not_updated` with the reason and points the operator to the local
+update. An unsuccessful fetch or history check records its reason in the same
+event.
 
-The base stays put when Git refuses, the base has diverged, the published base
-lacks the merged commit, or the checkout is in a merge or rebase or has a
-detached HEAD. The task history records `checkout_not_updated` with the reason.
-This is one attempt per merge, beside closeout, which never waits for it. Updates
-run one at a time. A restart drops a pending one, and the next merge catches up.
+The check runs once per observed merge beside closeout. Closeout proceeds
+independently. Brief tasks start from the published base once the registered
+checkout passes its usual verification. A restart can drop a pending check.
 See [the update](../../../engine/crates/nucleus-service/src/checkout_update.rs).
 
 ### Wait states and prerequisites
