@@ -97,9 +97,7 @@ const invokeBoard = async (method: string) =>
       ? board
       : method === "queue.capacity-state"
         ? capacity
-        : method === "queue.telemetry"
-          ? new Promise(() => {})
-          : missing();
+        : missing();
 
 type Node = {
   type: string;
@@ -242,142 +240,125 @@ test("projects distinguish loading, failure and empty results", async () => {
   ui.update(h("View"));
 });
 
-test("telemetry distinguishes loading, failed, stale and empty reads and keeps long filter values accessible", async () => {
-  const { SettingsTelemetry } = await import("../client/settings-telemetry");
-  const { telemetrySnapshotSchema } = await import("../shared/telemetry");
-  const longRepoName = `project-${"long-name-".repeat(30)}`;
-  const empty = {
-    filters: { window: "24h", groupBy: "none" },
-    matchingTasks: 0,
-    generatedAt: "2026-11-07T00:00:00Z",
-    repositories: [`/repos/${longRepoName}`],
-    scopes: [],
-    profileGroups: [],
-    interventionProviders: [],
-    reviewerProviders: [],
-    reviewerProfiles: [],
-    reviewerProfileGroups: [],
-    groups: [],
-    omittedGroups: 0,
-    truncatedDimensions: [],
-    controls: {
-      owner: { applied: 0, refused: 0, refusalRate: null },
-      coordinator: { applied: 0, refused: 0, refusalRate: null },
-      windowDays: 30,
-      byAction: [],
-      topRefusals: [],
-    },
-  };
-  const distribution = { count: 1, partialCount: 0, p50Ms: 1200, p95Ms: 1200 };
-  const populated = telemetrySnapshotSchema.parse({
-    ...empty,
-    matchingTasks: 1,
-    groups: [
-      {
-        key: "all",
-        label: "All tasks",
-        taskCount: 1,
-        completedCount: 1,
-        completionRate: 1,
-        interventionTaskCount: 0,
-        interventionRate: 0,
-        total: distribution,
-        waiting: distribution,
-        active: distribution,
-        stages: [],
-        interventions: {
-          recoveryRuns: 0,
-          recoveries: [],
-          uncertainCreations: 0,
-          absentCreations: 0,
-          attentionNotices: 0,
-          escalations: 0,
-          hookHolds: 0,
-          hookRetries: 0,
-          revisions: 0,
-          replacements: 0,
-          operatorActions: [],
-        },
-        closeoutAuthorities: {
-          repositoryHook: 0,
-          agent: 1,
-          pending: 0,
-          none: 0,
-        },
-        evidence: "exact",
+test("Settings backup health banner distinguishes fresh, stale, missing and failing backups and opens Storage", async (t) => {
+  const { BACKUP_STALE_AFTER_MS } = await import("../shared/schema/backup");
+  const { workStorageStateSchema } = await import(
+    "../shared/schema/work-storage"
+  );
+  const now = Date.now();
+  const makeStorage = (
+    backups: { verified: number; newestAt: string | null; issues: number },
+  ) =>
+    workStorageStateSchema.parse({
+      workRoot: "/workspace/volume/worktrees/nucleus",
+      worktreesRoot: "/workspace/volume/worktrees/nucleus",
+      backupRoot: "/workspace/volume/archives/nucleus-backups",
+      scratchRoot: "/workspace/volume/scratch/nucleus",
+      logRoot: "/workspace/volume/logs/nucleus",
+      buildsRoot: "/workspace/volume/builds/nucleus",
+      home: "/workspace/home/engine",
+      placement: "internal",
+      activePlacement: "internal",
+      databaseRoot: "/workspace/home/engine/db",
+      defaults: null,
+      overrides: {
+        workRoot: null,
+        scratchRoot: null,
+        logRoot: null,
+        buildsRoot: null,
       },
-    ],
-  });
-  for (const outcome of [
-    "loading",
-    "error",
-    "stale",
-    "empty",
-    "populated",
-  ] as const) {
-    for (const compact of outcome === "empty" || outcome === "populated"
-      ? [true, false]
-      : [true]) {
-      const client = new QueryClient({
-        defaultOptions: { queries: { retry: false } },
+      retired: null,
+      retention: { keepNewest: 5, maxAgeDays: 30 },
+      backups,
+      configBackups: { verified: 2, newestAt: new Date(now - 60_000).toISOString(), issues: 0 },
+      retainedRoots: [],
+      appliesOnRestart: true,
+    });
+
+  // Fresh verified backup: no warning banner across Settings.
+  const freshUi = await screen(1024, async (method) => {
+    if (method === "rust.profile-usage") return usageOf(board);
+    if (method === "queue.ui-snapshot") return board;
+    if (method === "queue.capacity-state") return capacity;
+    if (method === "queue.work-storage")
+      return makeStorage({
+        verified: 3,
+        newestAt: new Date(now - 10 * 60_000).toISOString(),
+        issues: 0,
       });
-      let reads = 0;
-      const invoke = async () => {
-        reads++;
-        if (outcome === "loading") return new Promise(() => {});
-        if (outcome === "error" || (outcome === "stale" && reads > 1))
-          throw new Error("offline");
-        return outcome === "populated" ? populated : empty;
-      };
-      const ui = mount(
-        h(QueryClientProvider, {
-          client,
-          children: h(PluginRpcProvider, {
-            invoke: invoke as never,
-            children: h(SettingsTelemetry, { c: colors, compact }),
-          }),
-        }),
-      );
-      if (outcome === "loading") assert.match(ui.text(), /Loading telemetry/);
-      if (outcome === "error") {
-        await settle(() => ui.text().includes("Could not load telemetry"));
-        assert.ok(ui.get("Retry loading telemetry"));
-      }
-      if (outcome === "stale") {
-        await settle(() => ui.text().includes("0 matching tasks"));
-        await client.refetchQueries({ queryKey: ["nucleus", "telemetry"] });
-        await settle(() =>
-          ui
-            .text()
-            .includes("Telemetry refresh failed; showing the last result"),
-        );
-        assert.match(ui.text(), /No task activity matches/);
-      }
-      if (outcome === "empty") {
-        await settle(() => ui.text().includes("No task activity matches"));
-        assert.match(ui.text(), /0 matching tasks/);
-        assert.ok(ui.get("Task control history and refusal reasons"));
-        assert.ok(ui.get("Project filter, All projects"));
-        ui.press("Project filter, All projects");
-        assert.match(ui.text(), new RegExp(longRepoName));
-        ui.press(`Project: ${longRepoName}`);
-        await settle(() => ui.text().includes("0 matching tasks"));
-        ui.press("More filters");
-        assert.ok(ui.get("Cohort created after"));
-        ui.type("Cohort created after", "bad date");
-        assert.match(ui.text(), /Enter a valid date/);
-      }
-      if (outcome === "populated") {
-        await settle(() => ui.text().includes("1 matching tasks"));
-        assert.match(ui.text(), /Finished[\s\S]*100%/);
-        assert.match(ui.text(), /Needed help[\s\S]*0%/);
-        assert.doesNotMatch(ui.text(), /Exact transition evidence/);
-        ui.press("Technical detail");
-        assert.match(ui.text(), /Exact transition evidence/);
-      }
-      ui.update(h("View"));
-    }
-  }
+    return missing();
+  });
+  t.after(() => freshUi.update(h("View")));
+  await settle(() => freshUi.text().includes("Usage level"));
+  await settle(() => !freshUi.text().includes("Newest verified backup"));
+  assert.equal(freshUi.query("Open Storage"), undefined);
+  assert.equal(freshUi.query("Backups are failing"), undefined);
+  freshUi.update(h("View"));
+
+  // Stale backup: shows age warning and Open Storage navigates to Storage.
+  const staleAt = new Date(
+    now - BACKUP_STALE_AFTER_MS - 30 * 60_000,
+  ).toISOString();
+  const staleUi = await screen(1024, async (method) => {
+    if (method === "rust.profile-usage") return usageOf(board);
+    if (method === "queue.ui-snapshot") return board;
+    if (method === "queue.capacity-state") return capacity;
+    if (method === "queue.work-storage")
+      return makeStorage({ verified: 1, newestAt: staleAt, issues: 0 });
+    return missing();
+  });
+  t.after(() => staleUi.update(h("View")));
+  await settle(() => staleUi.text().includes("Newest verified backup"));
+  assert.match(staleUi.text(), /Newest verified backup \d+ min ago/);
+  staleUi.press("Open Storage");
+  await settle(
+    () =>
+      tabsOf(staleUi).find((tab) => tab.props.accessibilityLabel === "Storage")
+        ?.props.accessibilityState.selected === true,
+  );
+  assert.match(staleUi.text(), /Database backups: 1 verified/);
+  assert.match(staleUi.text(), /Configuration backups: 2 verified/);
+  staleUi.update(h("View"));
+
+  // Missing backup: shows "No verified backup yet".
+  const noBackupBoard = {
+    ...board,
+    backup: { newestSnapshotAt: null, localError: null },
+  };
+  const missingUi = await screen(1024, async (method) => {
+    if (method === "rust.profile-usage") return usageOf(noBackupBoard);
+    if (method === "queue.ui-snapshot") return noBackupBoard;
+    if (method === "queue.capacity-state") return capacity;
+    if (method === "queue.work-storage")
+      return makeStorage({ verified: 0, newestAt: null, issues: 0 });
+    return missing();
+  });
+  t.after(() => missingUi.update(h("View")));
+  await settle(() => missingUi.text().includes("No verified backup yet"));
+  assert.ok(missingUi.get("Open Storage"));
+  missingUi.update(h("View"));
+
+  // Failing backup: shows "Backups are failing" alert with help text.
+  const failingUi = await screen(1024, async (method) => {
+    if (method === "rust.profile-usage") return usageOf(board);
+    if (method === "queue.ui-snapshot") return board;
+    if (method === "queue.capacity-state") return capacity;
+    if (method === "queue.work-storage")
+      return makeStorage({
+        verified: 1,
+        newestAt: new Date(now - 5 * 60_000).toISOString(),
+        issues: 2,
+      });
+    return missing();
+  });
+  t.after(() => failingUi.update(h("View")));
+  await settle(() => failingUi.text().includes("Backups are failing"));
+  assert.equal(
+    failingUi.get("Backups are failing help").props.accessibilityHint,
+    "Some backups could not be verified.",
+  );
+  assert.ok(failingUi.get("Open Storage"));
+  failingUi.update(h("View"));
 });
 
 test("the raw QueueSettingsScreen embed keeps no standalone framing or Back control, while StandaloneSettingsScreen adds responsive insets, readable width and a themed Back control", async () => {

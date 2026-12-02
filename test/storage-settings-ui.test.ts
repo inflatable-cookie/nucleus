@@ -2,9 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import { mount, useNativeStubs } from "./support/render";
-import type {
-  WorkStorageInput,
-  WorkStorageState,
+import {
+  workStorageStateSchema,
+  type WorkStorageInput,
+  type WorkStorageState,
 } from "../shared/schema/work-storage";
 
 useNativeStubs();
@@ -235,5 +236,61 @@ test("Reset paths restores every class default and keeps the work root", async (
     scratchRoot: null,
     custodianRoot: null,
   });
+  ui.update(h("View"));
+});
+
+test("Storage renders database and configuration backup summaries with issue counts and retention", async () => {
+  const rustState = workStorageStateSchema.parse({
+    workRoot: `${ROOT}/worktrees/nucleus`,
+    worktreesRoot: `${ROOT}/worktrees/nucleus`,
+    backupRoot: `${ROOT}/archives/nucleus-backups`,
+    scratchRoot: `${ROOT}/scratch/nucleus`,
+    logRoot: `${ROOT}/logs/nucleus`,
+    buildsRoot: `${ROOT}/builds/nucleus`,
+    home: "/workspace/home/engine",
+    placement: "internal",
+    activePlacement: "internal",
+    databaseRoot: "/workspace/home/engine/db",
+    defaults: null,
+    overrides: {
+      workRoot: null,
+      scratchRoot: null,
+      logRoot: null,
+      buildsRoot: null,
+    },
+    retired: null,
+    retention: { keepNewest: 8, maxAgeDays: 14 },
+    backups: {
+      verified: 4,
+      newestAt: "2026-11-28T12:00:00Z",
+      issues: 1,
+    },
+    configBackups: {
+      verified: 3,
+      newestAt: "2026-11-28T11:30:00Z",
+      issues: 0,
+    },
+    retainedRoots: [],
+    appliesOnRestart: true,
+  });
+  const ui = await panel({ state: rustState });
+  const dbSummary = textOf(
+    ui
+      .ofType("Text")
+      .find((node) => node.props.accessibilityLabel === "Database backups")!,
+  );
+  const cfgSummary = textOf(
+    ui
+      .ofType("Text")
+      .find((node) => node.props.accessibilityLabel === "Configuration backups")!,
+  );
+  assert.equal(
+    dbSummary,
+    "Database backups: 4 verified · newest 2026-11-28T12:00:00Z · 1 could not be verified · 24 six-hourly · 14 daily · 8 weekly",
+  );
+  assert.equal(
+    cfgSummary,
+    "Configuration backups: 3 verified · newest 2026-11-28T11:30:00Z · keeps the newest 8, up to 14 days old",
+  );
   ui.update(h("View"));
 });

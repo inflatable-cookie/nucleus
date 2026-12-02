@@ -74,9 +74,9 @@ test("header controls expose icon-only Settings, Refresh and Pause or Resume in 
 test("Settings keeps shared sections and the operator GitHub section behind the same tab row", () => {
   // Projects replaces Repositories (lane nucleus-ui, task 946); Subscriptions folded into Profiles (nucleus#963);
   // Hosts holds the host catalogue and the default host picker (nucleus#1325); Hosts sits after Projects (nucleus#1494).
-  // Storage is its own page (nucleus#1526): every work-volume path is edited there,
-  // never inside Backups.
-  assert.equal(settingsViews.length, 9);
+  // Storage is its own page (nucleus#1526) and holds backups (Spec 070 ruling 17).
+  // Telemetry and standalone Backups screens were removed under Spec 070 rulings 16, 17 and 53.
+  assert.equal(settingsViews.length, 7);
   assert.deepEqual(
     settingsViews.map((view) => view.label),
     [
@@ -84,11 +84,9 @@ test("Settings keeps shared sections and the operator GitHub section behind the 
       "Profiles",
       "Projects",
       "Hosts",
-      "Backups",
       "Storage",
       "GitHub",
       "Devices",
-      "Telemetry",
     ],
   );
   assert.deepEqual(
@@ -98,20 +96,15 @@ test("Settings keeps shared sections and the operator GitHub section behind the 
       "Profiles",
       "Projects",
       "Hosts",
-      "Backups",
       "Storage",
       "GitHub",
       "Devices",
-      "Telemetry",
     ],
   );
-  const legacy = settingsViews.filter(
+  const operator = settingsViews.filter(
     ({ id }) => id !== "github-accounts" && id !== "devices",
   );
-  const rustOperator = settingsViews.filter(
-    ({ id }) => id !== "backups" && id !== "telemetry",
-  );
-  for (const views of [legacy, rustOperator]) {
+  for (const views of [operator, [...settingsViews]]) {
     assert.ok(
       views.reduce((sum, { short }) => sum + short.length, 0) <= 52,
       "the visible short labels fit one line",
@@ -137,12 +130,14 @@ test("Settings keeps shared sections and the operator GitHub section behind the 
   );
 });
 
-test("Telemetry is in Settings and pause remains in the header", () => {
-  assert.ok(settingsViews.some((view) => view.id === "telemetry"));
+test("Backups and Telemetry screens are absent from Settings while pause remains in the header", () => {
+  const sectionIds: readonly string[] = settingsViews.map((view) => view.id);
+  assert.equal(sectionIds.includes("backups"), false);
+  assert.equal(sectionIds.includes("telemetry"), false);
   assert.doesNotMatch(ui, /control\.id === "telemetry"/);
-  assert.match(
+  assert.doesNotMatch(
     settingsScreen,
-    /settingsTab === "telemetry" && \(?\s*<SettingsTelemetry/,
+    /BackupsPanel|SettingsTelemetry|backupList|backupNow|settingsTab === "backups"|settingsTab === "telemetry"/,
   );
 });
 
