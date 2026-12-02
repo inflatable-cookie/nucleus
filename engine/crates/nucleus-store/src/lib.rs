@@ -42,6 +42,7 @@ pub use dependencies::{
 pub use github_accounts::{GITHUB_HOST, GitHubAccount, GitHubAccountSettings};
 pub use merge_attempt::{
     MERGE_RETRY_AUTHORIZED, MergeAnswer, MergeAttempts, MergeBinding, MergeBlock, MergeClaim,
+    MergeRetryClearance, MergeRetryQuestion,
 };
 pub use parent_delivery::{ParentDelivery, ParentResult};
 pub use planner_actions::{ActionOutcome, PlannerAction, PlannerActionIntent};

@@ -1,8 +1,9 @@
 //! The durable record of merge writes and positive merge receipts (Spec 070 ruling 77).
 
 use nucleus_core::Head;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
+use url::Url;
 
 use crate::{EventDraft, Store, StoreError, append};
 
@@ -11,6 +12,40 @@ const EVENT: &str = "merge_attempt";
 pub const MERGE_RETRY_AUTHORIZED: &str = "merge_retry_authorized";
 const UNANSWERED_LIMIT: u8 = 3;
 const SPACING_MS: u64 = 60_000;
+
+/// Which operator merge question a retry authorization answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeRetryQuestion {
+    MergeUnanswered,
+    MergeReceiptContradicted,
+}
+
+impl MergeRetryQuestion {
+    const fn matches(self, attempt: &MergeAttempts) -> bool {
+        match self {
+            Self::MergeUnanswered => attempt.receipt.is_none(),
+            Self::MergeReceiptContradicted => attempt.receipt.is_some(),
+        }
+    }
+}
+
+/// The retry clearance payload written on [`MERGE_RETRY_AUTHORIZED`] events.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeRetryClearance {
+    pub pull_url: String,
+    pub head: Head,
+    pub question: MergeRetryQuestion,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredRetryClearance {
+    pull_url: Option<String>,
+    head: Option<Head>,
+    question: Option<MergeRetryQuestion>,
+}
 
 /// The exact write the merge record belongs to. The task is the event's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,21 +125,33 @@ impl MergeAttempts {
         }
     }
 
+    /// Whether this record must hand off to the operator instead of waiting for
+    /// another merge write.
+    #[must_use]
+    pub const fn needs_handoff(&self) -> bool {
+        self.receipt.is_some() || self.unanswered >= UNANSWERED_LIMIT
+    }
+
     fn holds(&self, pull_url: &str, head: &Head) -> bool {
         (self.unanswered > 0 || self.receipt.is_some())
-            && self.binding.pull_url == pull_url
             && self.binding.head == *head
+            && canonical_pull_url(&self.binding.pull_url) == canonical_pull_url(pull_url)
     }
 }
 
 impl Store {
-    /// Read the task's merge attempts, unless the operator has since allowed a
-    /// fresh send.
+    /// Read the task's effective merge attempts for one canonical PR and head,
+    /// unless the operator has since authorized a matching retry.
     ///
     /// # Errors
     /// Returns an error if the journal is unreadable.
-    pub fn merge_attempts(&self, task: &str) -> Result<Option<MergeAttempts>, StoreError> {
-        read(&self.connection, task)
+    pub fn merge_attempts(
+        &self,
+        task: &str,
+        pull_url: &str,
+        head: &Head,
+    ) -> Result<Option<MergeAttempts>, StoreError> {
+        read(&self.connection, task, pull_url, head)
     }
 
     /// Record a write before it leaves, so a lost response survives a restart.
@@ -118,7 +165,7 @@ impl Store {
         now_ms: u64,
     ) -> Result<MergeClaim, StoreError> {
         let tx = self.write_transaction()?;
-        let prior = read(&tx, task)?;
+        let prior = read(&tx, task, &binding.pull_url, &binding.head)?;
         if let Some(block) = prior.as_ref().and_then(|prior| {
             prior.block(
                 &binding.pull_url,
@@ -157,7 +204,9 @@ impl Store {
         now_ms: u64,
     ) -> Result<(), StoreError> {
         let tx = self.write_transaction()?;
-        if read(&tx, task)?.as_ref() != Some(claimed) {
+        if read(&tx, task, &claimed.binding.pull_url, &claimed.binding.head)?.as_ref()
+            != Some(claimed)
+        {
             return if matches!(answer, MergeAnswer::Merged { .. }) {
                 Err(StoreError::StaleTask)
             } else {
@@ -179,19 +228,101 @@ impl Store {
     }
 }
 
-fn read(connection: &Connection, task: &str) -> Result<Option<MergeAttempts>, StoreError> {
-    let latest: Option<(String, String)> = connection
-        .query_row(
-            "SELECT kind, detail FROM events WHERE task_id = ?1 AND kind IN (?2, ?3)
-             ORDER BY sequence DESC LIMIT 1",
-            params![task, EVENT, MERGE_RETRY_AUTHORIZED],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    latest
-        .filter(|(kind, _)| kind == EVENT)
-        .map(|(_, detail)| Ok(serde_json::from_str(&detail)?))
-        .transpose()
+fn read(
+    connection: &Connection,
+    task: &str,
+    pull_url: &str,
+    head: &Head,
+) -> Result<Option<MergeAttempts>, StoreError> {
+    let target = (canonical_pull_url(pull_url), head.clone());
+    let mut query = connection.prepare_cached(
+        "SELECT kind, detail FROM events WHERE task_id = ?1 AND kind IN (?2, ?3)
+         ORDER BY sequence ASC",
+    )?;
+    let rows = query.query_map(params![task, EVENT, MERGE_RETRY_AUTHORIZED], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut effective: Option<MergeAttempts> = None;
+    let mut last_key: Option<(String, Head)> = None;
+    for row in rows {
+        let (kind, detail) = row?;
+        if kind == EVENT {
+            let attempt: MergeAttempts = serde_json::from_str(&detail)?;
+            let key = (
+                canonical_pull_url(&attempt.binding.pull_url),
+                attempt.binding.head.clone(),
+            );
+            if key == target {
+                effective = Some(attempt);
+            }
+            last_key = Some(key);
+        } else if detail.trim().is_empty() {
+            if last_key.as_ref() == Some(&target) {
+                effective = None;
+            }
+            last_key = None;
+        } else if let Ok(clearance) = serde_json::from_str::<StoredRetryClearance>(&detail) {
+            match (clearance.pull_url, clearance.head, clearance.question) {
+                (Some(url), Some(cleared_head), Some(question)) => {
+                    let key = (canonical_pull_url(&url), cleared_head);
+                    if key == target && effective.as_ref().is_some_and(|a| question.matches(a)) {
+                        effective = None;
+                    }
+                    if last_key.as_ref() == Some(&key) {
+                        last_key = None;
+                    }
+                }
+                (None, Some(cleared_head), None)
+                    if last_key.as_ref().is_some_and(|(_, h)| *h == cleared_head) =>
+                {
+                    if last_key.as_ref() == Some(&target) {
+                        effective = None;
+                    }
+                    last_key = None;
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(effective)
+}
+
+fn canonical_pull_url(value: &str) -> String {
+    let trimmed = value.trim();
+    let Ok(url) = Url::parse(trimmed) else {
+        return trimmed.to_owned();
+    };
+    if url.scheme() != "https"
+        || url.host_str() != Some("github.com")
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return trimmed.to_owned();
+    }
+    let Some(segments) = url.path_segments() else {
+        return trimmed.to_owned();
+    };
+    let mut parts: Vec<&str> = segments.collect();
+    if parts.last() == Some(&"") {
+        parts.pop();
+    }
+    let [owner, repo, "pull", number] = parts.as_slice() else {
+        return trimmed.to_owned();
+    };
+    let Ok(number) = number.parse::<i32>() else {
+        return trimmed.to_owned();
+    };
+    if number <= 0 {
+        return trimmed.to_owned();
+    }
+    format!(
+        "https://github.com/{}/{}/pull/{number}",
+        owner.to_ascii_lowercase(),
+        repo.to_ascii_lowercase()
+    )
 }
 
 fn audit(attempts: &MergeAttempts, now_ms: u64) -> Result<EventDraft, StoreError> {

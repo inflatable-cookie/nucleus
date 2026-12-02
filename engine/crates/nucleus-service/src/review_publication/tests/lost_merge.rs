@@ -1,6 +1,6 @@
 //! Spec 070 ruling 77: a merge whose response was lost.
 
-use nucleus_core::{CommandError, OperatorDecline, Phase, Repair};
+use nucleus_core::{CommandError, Head, OperatorDecline, Phase, Repair};
 use nucleus_store::{MergeAttempts, MergeClaim, planning::DecisionAnswerInput};
 
 use super::*;
@@ -87,7 +87,11 @@ fn at(service: &Service, elapsed_ms: u64) {
 }
 
 fn restarted(service: Service, remote: &ForgeFixture, elapsed_ms: u64) -> Service {
-    let service = restart_service(service, remote);
+    let mut service = restart_service(service, remote);
+    service.github_accounts = Arc::new(GitHubAccounts::with_fixture(
+        service.settings.clone(),
+        &format!("http://{}", remote.address.get().unwrap()),
+    ));
     at(&service, elapsed_ms);
     service
 }
@@ -97,12 +101,18 @@ fn sent(remote: &ForgeFixture) -> usize {
 }
 
 async fn recorded(service: &Service) -> Option<MergeAttempts> {
+    let head = service.fixture().start.clone();
+    let pull_url = forge_pull(&head)["html_url"].as_str().unwrap().to_owned();
+    recorded_for(service, &pull_url, &head).await
+}
+
+async fn recorded_for(service: &Service, pull_url: &str, head: &Head) -> Option<MergeAttempts> {
     service
         .state
         .lock()
         .await
         .store
-        .merge_attempts(TASK)
+        .merge_attempts(TASK, pull_url, head)
         .unwrap()
 }
 
@@ -684,6 +694,286 @@ async fn pending_checks_after_a_positive_merge_receipt_still_leave_the_merge_wit
     assert_eq!(scheduled(&service).await, Action::Advance(Phase::Closing));
     assert!(service.task(TASK).await.unwrap().task.question().is_none());
     assert_eq!(sent(&remote), 1);
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+}
+
+async fn approve_head(service: &Service, head: &Head) {
+    let row = service.task(TASK).await.unwrap();
+    let pr = nucleus_core::PullRequest {
+        url: forge_pull(head)["html_url"].as_str().unwrap().to_owned(),
+        head: head.clone(),
+    };
+    let observation = nucleus_core::Observation {
+        forge: Observed::Known(Forge::Open {
+            pr,
+            checks: nucleus_core::CheckState::Ready,
+        }),
+        host: Observed::Known(nucleus_core::Host::Retained {
+            thread: format!("thread:{TASK}"),
+            state: nucleus_core::RetainedThread::Queueable,
+        }),
+        workspace: Observed::Known(nucleus_core::Workspace::Clean(head.clone())),
+    };
+    let mut updated = row.task.clone();
+    let _ = updated.reconcile(&observation);
+    let credential = updated
+        .reserve_grouped_launch(
+            &observation,
+            nucleus_core::LaunchInputs {
+                scratch: None,
+                thread: format!("thread:{TASK}"),
+                started_at: 2,
+                input: "fixture-only wire".into(),
+            },
+            &[3; 32],
+            None,
+            "fixture-group".into(),
+        )
+        .expect("reserve exact callback run");
+    let instance = updated.run().unwrap().launch().instance.clone();
+    service
+        .save(&row, updated, &event("fixture_review_run"))
+        .await
+        .unwrap();
+    service
+        .report(
+            TASK,
+            &instance,
+            credential.as_bytes(),
+            Report::Review {
+                head: head.clone(),
+                decision: Review::Approve,
+                summary: "Fresh approval".into(),
+                finding_titles: Vec::new(),
+                no_code_defect: false,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(scheduled(service).await, Action::Advance(Phase::Merging));
+}
+
+async fn inject_unrelated_retry_clearances(
+    service: &Service,
+    pull_url: &str,
+    head_a: &Head,
+    head_b: &Head,
+) {
+    {
+        let mut state = service.state.lock().await;
+        let binding_b = nucleus_store::MergeBinding {
+            pull_url: pull_url.to_owned(),
+            head: head_b.clone(),
+            base: head_a.clone(),
+        };
+        assert!(matches!(
+            state
+                .store
+                .claim_merge_attempt(TASK, binding_b, START + 180_000)
+                .unwrap(),
+            MergeClaim::Claimed(_)
+        ));
+    }
+    let db = rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
+        .unwrap();
+    for detail in [
+        String::new(),
+        json!({
+            "pullUrl": "https://github.com/example/other/pull/99",
+            "head": head_a,
+            "question": "merge_receipt_contradicted",
+        })
+        .to_string(),
+        json!({
+            "pullUrl": pull_url,
+            "head": head_a,
+            "question": "merge_unanswered",
+        })
+        .to_string(),
+    ] {
+        let seq: i64 = db
+            .query_row(
+                "SELECT coalesce(max(sequence), 0) + 1 FROM events WHERE task_id = ?1",
+                [TASK],
+                |row| row.get(0),
+            )
+            .unwrap();
+        db.execute(
+            "INSERT INTO events (task_id, sequence, at, kind, detail) VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![
+                TASK,
+                seq,
+                i64::try_from(START + 190_000).unwrap(),
+                nucleus_store::MERGE_RETRY_AUTHORIZED,
+                detail,
+            ],
+        )
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_positive_receipt_survives_head_churn_restart_and_unrelated_retry_clearance() {
+    let (remote, _home, service, server) = approved(&[
+        MergeReply::MergedReceiptStale,
+        MergeReply::Lost,
+        MergeReply::Lost,
+        MergeReply::Lost,
+        MergeReply::Lost,
+    ])
+    .await;
+    let head_a = service.fixture().start.clone();
+    let head_b: Head = "b".repeat(40).parse().unwrap();
+    let pull_url = forge_pull(&head_a)["html_url"].as_str().unwrap().to_owned();
+    let receipt: Head = RECEIPT_SHA.parse().unwrap();
+
+    // Head A receives a positive merge receipt while readback stays open.
+    assert_eq!(scheduled(&service).await, WAITING);
+    assert_eq!(sent(&remote), 1);
+    assert_eq!(
+        recorded_for(&service, &pull_url, &head_a)
+            .await
+            .and_then(|attempt| attempt.receipt),
+        Some(receipt.clone())
+    );
+
+    // Head changes to B: exact-head review runs, then B gets its own claims and retry clearance.
+    remote
+        .pull_changes
+        .lock()
+        .unwrap()
+        .push(("/head/sha", json!(head_b)));
+    assert_eq!(scheduled(&service).await, Action::Advance(Phase::Reviewing));
+    approve_head(&service, &head_b).await;
+    for (index, due) in [0_u64, 60_000, 120_000].into_iter().enumerate() {
+        at(&service, due);
+        assert_eq!(scheduled(&service).await, WAITING);
+        assert_eq!(sent(&remote), index + 2);
+    }
+    at(&service, 180_000);
+    assert_eq!(scheduled(&service).await, HANDED_OVER);
+    service
+        .command(
+            TASK,
+            &operator(),
+            nucleus_core::Command::Answer(nucleus_core::Answer::Retry),
+        )
+        .await
+        .unwrap();
+    assert_eq!(recorded_for(&service, &pull_url, &head_b).await, None);
+
+    // Unrelated PR target, wrong question for A, and legacy empty clearance after B cannot erase A.
+    inject_unrelated_retry_clearances(&service, &pull_url, &head_a, &head_b).await;
+
+    // Canonical PR URL matching recovers A's receipt across case and trailing slash.
+    let mixed_case_url = format!(
+        "{}/",
+        pull_url.replacen("example/fixture", "Example/Fixture", 1)
+    );
+    assert_eq!(
+        recorded_for(&service, &mixed_case_url, &head_a)
+            .await
+            .and_then(|attempt| attempt.receipt),
+        Some(receipt)
+    );
+
+    // Process restarts; head returns to A with fresh approval; no new PUT for A is sent.
+    let service = restarted(service, &remote, 240_000);
+    remote
+        .pull_changes
+        .lock()
+        .unwrap()
+        .push(("/head/sha", json!(head_a)));
+    assert_eq!(scheduled(&service).await, Action::Advance(Phase::Reviewing));
+    approve_head(&service, &head_a).await;
+    assert_eq!(scheduled(&service).await, RECEIPT_CONTRADICTED);
+    assert_eq!(sent(&remote), 4);
+    {
+        let merges = remote.merges.lock().unwrap();
+        assert_eq!(
+            merges
+                .iter()
+                .filter(|body| body["sha"] == json!(head_a))
+                .count(),
+            1
+        );
+        assert_eq!(
+            merges
+                .iter()
+                .filter(|body| body["sha"] == json!(head_b))
+                .count(),
+            3
+        );
+    }
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
+async fn three_unanswered_attempts_hand_off_with_pending_checks_and_never_send_a_fourth() {
+    let (remote, _home, service, server) = approved(&[MergeReply::Lost; 4]).await;
+    let head = service.fixture().start.clone();
+
+    // Ordinary eligible retries happen 60 seconds apart up to three attempts.
+    for attempt in 1..=3_u64 {
+        let due = (attempt - 1) * 60_000;
+        if attempt > 1 {
+            at(&service, due - 1);
+            assert_eq!(scheduled(&service).await, WAITING);
+            assert_eq!(sent(&remote), usize::try_from(attempt - 1).unwrap());
+            at(&service, due);
+        }
+        assert_eq!(scheduled(&service).await, WAITING);
+        assert_eq!(sent(&remote), usize::try_from(attempt).unwrap());
+        assert_eq!(
+            unanswered(&service).await,
+            Some(u8::try_from(attempt).unwrap())
+        );
+    }
+
+    // Pending checks on the same open head must respect the 60s spacing, then hand off without a 4th PUT.
+    remote.checks_pending.store(true, Ordering::Relaxed);
+    let service = restarted(service, &remote, 179_999);
+    assert_eq!(scheduled(&service).await, WAITING);
+    assert!(service.task(TASK).await.unwrap().task.question().is_none());
+    assert_eq!(sent(&remote), 3);
+
+    at(&service, 180_000);
+    assert_eq!(scheduled(&service).await, HANDED_OVER);
+    assert_eq!(sent(&remote), 3);
+    assert_eq!(
+        service.task(TASK).await.unwrap().task.operator_question(),
+        Some(&head)
+    );
+
+    // Across wakes and restart, exactly one operator handoff is recorded and no 4th PUT is sent.
+    let mut service = restarted(service, &remote, 600_000);
+    for _ in 0..2 {
+        assert_eq!(
+            scheduled(&service).await,
+            Action::Wait(WaitReason::Question)
+        );
+        service = restarted(service, &remote, 900_000);
+    }
+    let questions: i64 =
+        rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM events WHERE task_id = ?1 AND kind = 'question_asked'",
+                [TASK],
+                |row| row.get(0),
+            )
+            .unwrap();
+    assert_eq!(questions, 1);
+    assert_eq!(sent(&remote), 3);
+
+    // Confirmed merge completes and closes the operator question without another PUT.
+    remote.merged.store(true, Ordering::Relaxed);
+    assert_eq!(scheduled(&service).await, Action::Advance(Phase::Merging));
+    assert_eq!(scheduled(&service).await, Action::Advance(Phase::Closing));
+    assert!(service.task(TASK).await.unwrap().task.question().is_none());
+    assert_eq!(sent(&remote), 3);
     server.abort();
     assert!(server.await.unwrap_err().is_cancelled());
 }

@@ -1931,7 +1931,7 @@ impl Service {
         let mut observation = state.command_observation(&prior);
         if let Some((_, Proof::Head(merges, read))) = proved {
             // A merge write, or a different pass observation, outdates the read.
-            if state.store.merge_attempts(id)? != *merges
+            if pull_merge_attempts(&state.store, &prior.task)? != *merges
                 || observation.forge != Observed::Unknown && observation.forge != *read
             {
                 return Err(StoreError::StaleTask.into());
@@ -1949,7 +1949,10 @@ impl Service {
             if proved.is_some() {
                 return Err(ServiceError::CommandHeadUnconfirmed);
             }
-            let proof = Proof::Head(state.store.merge_attempts(id)?, Observed::Unknown);
+            let proof = Proof::Head(
+                pull_merge_attempts(&state.store, &prior.task)?,
+                Observed::Unknown,
+            );
             drop(state);
             return Ok(Fenced::Prove(prior, proof));
         };
@@ -2418,6 +2421,16 @@ impl Service {
     }
 }
 
+pub(crate) fn pull_merge_attempts(
+    store: &Store,
+    task: &Task,
+) -> Result<Option<MergeAttempts>, StoreError> {
+    task.pull_request()
+        .map(|pr| store.merge_attempts(&task.identity().id, &pr.url, &pr.head))
+        .transpose()
+        .map(Option::flatten)
+}
+
 fn command_event(task: &Task, command: &Command) -> &'static str {
     match command {
         Command::Answer(nucleus_core::Answer::Retry) if inbox::asks_to_merge(task) => {
@@ -2446,6 +2459,11 @@ fn command_audit(
         .and_then(|report| report.delivery.as_ref())
         .filter(|_| matches!(command, Command::MoveWork { .. }));
     let mut audit = event(command_event(prior, command));
+    if audit.kind == MERGE_RETRY_AUTHORIZED
+        && let Some(detail) = inbox::merge_retry_detail(prior)
+    {
+        audit.detail = detail.to_string();
+    }
     if let Some(acceptance) = newly_accepted(prior, task) {
         audit = event("report_only_completed");
         audit.detail = serde_json::json!({ "acceptance": acceptance }).to_string();

@@ -859,13 +859,19 @@ async fn stop_before_egress(write: &str, queued: bool) {
     assert_eq!(result.unwrap(), Action::Wait(waiting));
     assert_eq!(sent(), 0, "{write}, queued: {queued}");
     // A withheld merge was never sent, so there is no attempt on record.
-    let attempts = service.state.lock().await.store.merge_attempts(TASK);
+    let head = service.fixture().start.clone();
+    let pull_url = forge_pull(&head)["html_url"].as_str().unwrap().to_owned();
+    let attempts = service
+        .state
+        .lock()
+        .await
+        .store
+        .merge_attempts(TASK, &pull_url, &head);
     assert_eq!(attempts.unwrap(), None);
     // Paused drains admitted work, so it permits the write again.
     set_dispatch(&api, if queued { "paused" } else { "running" }).await;
     let resumed = advance(&service).await;
     assert_eq!(sent(), 1, "{write}, queued: {queued}: {resumed:?}");
-    let head = service.fixture().start.clone();
     if write == "merge" {
         assert_eq!(
             remote.merges.lock().unwrap()[0],
