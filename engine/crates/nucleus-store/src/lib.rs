@@ -1741,6 +1741,14 @@ fn append(tx: &Transaction<'_>, id: &str, event: &EventDraft) -> rusqlite::Resul
     Ok(())
 }
 
+pub(crate) fn bounded_key(value: &str, max_len: usize) -> bool {
+    !matches!(value, "" | "." | "..")
+        && value.len() <= max_len
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
 #[cfg(test)]
 mod completion_notice_tests {
     use nucleus_core::{Entry, Head, Identity, Task};
