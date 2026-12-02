@@ -4,7 +4,10 @@
 preserves the retired TypeScript store's implementation and decisions. It is
 historical, including the schema-58 rules and `workRoot`/pinned-volume
 placement; it does not define the live Rust engine's scheduled archive root.
-For current placement, see [Rust engine capture](#rust-engine-capture) and the
+[Spec 070](070-small-engine.md#rulings) ruling 17 supersedes the standalone
+Settings → Backups tab (`backup.list`/`backup.now`) with backup summaries and
+warnings in Settings → Storage. For current placement, see
+[Rust engine capture](#rust-engine-capture) and the
 [restore runbook](../operations/restore.md).
 
 The retired TypeScript store reached schema 58. Schema 50 evolved atomically

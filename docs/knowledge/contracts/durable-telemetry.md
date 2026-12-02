@@ -266,21 +266,27 @@ capturing pass). A window, or `createdAfter` boundary, that starts before it is
 `partial`; history purged before rollout is never invented. `liveTasks` and
 `retainedTasks` split the matching tasks by source. Task-control outcomes keep
 their separate 30-day event-time series, and `controlsPartial` says so for a
-wider window. The Telemetry screen offers 24h, 7d, 30d and 90d and labels
-partial coverage; the RPC still accepts `all`, bounded by what is retained.
+wider window. The standalone Settings → Telemetry screen (which offered 24h, 7d,
+30d and 90d and labeled partial coverage) was retired under
+[Spec 070](../specs/070-small-engine.md#rulings) rulings 16 and 17; the
+`queue.telemetry` RPC still accepts `24h`, `7d`, `30d`, `90d` and `all`, bounded
+by what is retained.
 
 `queue.detail` includes the same task telemetry alongside task, runs, notices,
 hooks and recent activity, including observed generic closeout authority. The
 native detail modal renders a compact timing
-summary. The Telemetry page exposes the aggregate filters and evidence labels, a
-compact reviewer-calibration section per group with counts beside rates and
-honest partial labels, and the disabled shadow-review plan caption.
+summary. The retired standalone Telemetry page previously exposed the aggregate
+filters and evidence labels, a compact reviewer-calibration section per group
+with counts beside rates and honest partial labels, and the disabled
+shadow-review plan caption; those fields remain in the shared `queue.telemetry`
+schema.
 The existing SQLite task events, runs, notices and hook outbox remain the
 durable sources for live tasks, and the compact retained records above for
 purged ones; telemetry adds no separate database, analytics service or
 repository protocol.
 
-The shared Settings screen exposes aggregate telemetry in both the Paseo plugin
-and the web board. The board header keeps Pause and does not contain a telemetry
-control. Settings reads the same `queue.telemetry` RPC; filters and results do
-not grant any task or dispatch authority.
+Settings no longer hosts a Telemetry tab (the standalone screen and the Paseo
+host were retired under Spec 070 rulings 5, 16 and 17). The board header keeps
+Pause and does not contain a telemetry control. The `queue.telemetry` RPC
+contract remains read-only; its filters and results do not grant any task or
+dispatch authority.
