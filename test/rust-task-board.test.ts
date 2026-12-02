@@ -1200,7 +1200,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     lifecycle: { ...task("held-task", "queued").lifecycle, admittedAtMs: now - 3 * 3_600_000 - 60_000 },
   };
   let dispatch = {
-    usage: "normal", usageUntilMs: null, heavySlots: 2, totalSlots: 2, projectDefaultSlots: 2,
+    usage: "normal", usageUntilMs: null as number | null, heavySlots: 2, totalSlots: 2, projectDefaultSlots: 2,
     projectSlotOverrides: {},
     mode: "running",
   };
@@ -1884,6 +1884,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   await click("Working, 1");
 
   // Dispatch hold writes the Rust Dispatch mode through Settings.
+  dispatch = { ...dispatch, usage: "high", usageUntilMs: clock + 500 };
   await click("Queue controls menu");
   await click("Dispatch hold");
   await eventually(() => writes.length === 1, "the hold is written to the Dispatch domain");
@@ -1893,6 +1894,12 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   await click("Settings");
   assert.equal(dom.window.location.pathname, "/settings");
   await eventually(() => text().includes("Usage level"), "the shared Limits section renders");
+  assert.ok(selector("Usage level slider, High"));
+  const dispatchReadsBeforeExpiry = count("/settings/dispatch");
+  clock += 500;
+  await eventually(() => text().includes("Normal in force"), "the built dark board refreshes at expiry");
+  assert.ok(count("/settings/dispatch") > dispatchReadsBeforeExpiry);
+  assert.equal(count("/settings/storage"), 1, "expiry adds no Storage read");
   const settings = selector("Standalone Nucleus settings");
   const back = selector("Back to board");
   assert.ok(settings && back);
@@ -2334,9 +2341,17 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   await eventually(() => stream !== plannerStream, "the operator session resubscribed");
   await click("Profiles");
   await eventually(() => Boolean(selector("Disable Fixture worker")), "the operator session is restored");
+  dispatch = { ...dispatch, usage: "high", usageUntilMs: clock + 500 };
+  const dispatchBeforePlanning = count("/settings/dispatch");
+  emit("settings");
+  await eventually(() => count("/settings/dispatch") > dispatchBeforePlanning, "the board reads the timed override");
   await click("Back to board");
+  const storageBeforePlanning = count("/settings/storage");
   await click("Planning, 1 open lanes");
   await eventually(() => text().includes("2 tasks live"), "Planning counts both unfinished tasks from the native list");
+  clock += 500;
+  await wait(600);
+  assert.equal(count("/settings/storage"), storageBeforePlanning, "Planning and an off-screen expiry add no Storage reads");
   const beforeOpenLane = requests.length;
   await click("Open lane Delivery");
   await eventually(() => selector("Recently finished")?.textContent?.includes("Completed fixture") === true,

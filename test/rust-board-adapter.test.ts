@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { formatLocalDateTime } from "../shared/date-time";
 import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -50,7 +51,7 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
   const denied = new Set<string>();
   let dispatch = {
     usage: "normal",
-    usageUntilMs: null,
+    usageUntilMs: null as number | null,
     heavySlots: 2,
     totalSlots: 4,
     projectDefaultSlots: 2,
@@ -437,6 +438,7 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
     fetcher,
     writes,
     reads,
+    setDispatch: (next: Partial<typeof dispatch>) => { dispatch = { ...dispatch, ...next }; },
     denied,
     questions,
     dispositions,
@@ -469,6 +471,144 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
     },
   };
 }
+
+test("Limits refreshes the wire dispatch at expiry and cancels obsolete deadlines", async (t) => {
+  useNativeStubs();
+  const { DispatchLimits } = await import("../client/limits");
+  const fake = engine();
+  const now = 1_800_000_000_000;
+  fake.setDispatch({ usage: "high", usageUntilMs: now + 1000 });
+  const adapter = createRustAdapter(createRustApi(fake.fetcher));
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });
+  const read = async () => {
+    const board = await adapter.rpc(api.uiSnapshot, {});
+    assert.ok(!("unchanged" in board));
+    return board;
+  };
+  let board = await read();
+  assert.equal(board.usage.level, "high");
+  let refreshes = 0;
+  const h = React.createElement;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const render = () => h(QueryClientProvider, { client, children: h(PluginRpcProvider, {
+    invoke: async () => ({}), children: h(DispatchLimits, {
+      c: new Proxy({}, { get: () => "#123" }) as never,
+      state: board, busy: false, authority: undefined, authorityError: null,
+      retryAuthority: () => {},
+      refreshBoard: async () => { refreshes++; board = await read(); ui.update(render()); },
+      saveUsage: async () => { throw new Error("refused"); }, saveCapacity: async () => {}, saveProjectLimit: async () => {},
+    }),
+  }) });
+  const ui = mount(render());
+  try {
+    ui.press("Usage Maximum");
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    assert.match(ui.text(), /Not saved/);
+    t.mock.timers.tick(999);
+    assert.equal(refreshes, 0);
+    t.mock.timers.tick(1);
+    for (let i = 0; i < 50; i++) await Promise.resolve();
+    assert.equal(refreshes, 1);
+    assert.deepEqual(board.usage, { level: "normal", setLevel: "high", until: new Date(now + 1000).toISOString(), expired: true });
+    assert.match(ui.text(), /Normal in force/);
+    assert.ok(ui.query("Usage level slider, Maximum"), "the failed draft survives the refresh");
+    assert.equal(fake.reads.filter((path) => path === "GET /settings/storage").length, 0);
+    fake.setDispatch({ usage: "maximum", usageUntilMs: now + 3000 });
+    board = await read(); ui.update(render());
+    fake.setDispatch({ usage: "high", usageUntilMs: now + 5000 });
+    board = await read(); ui.update(render());
+    t.mock.timers.tick(2000);
+    assert.equal(refreshes, 1, "the replaced deadline was cancelled");
+    ui.update(h(React.Fragment));
+    t.mock.timers.tick(2000);
+    assert.equal(refreshes, 1, "leaving Limits cancels the timer");
+    ui.update(render());
+    for (let i = 0; i < 50; i++) await Promise.resolve();
+    assert.equal(refreshes, 2, "an elapsed cached deadline refreshes on entry");
+    assert.equal(board.usage.expired, true);
+  } finally {
+    ui.update(h(React.Fragment));
+    client.clear();
+  }
+});
+
+test("an open usage picker retains its draft across expiry and resolves on Done or Cancel", async (t) => {
+  useNativeStubs();
+  const { DispatchLimits } = await import("../client/limits");
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_800_000_000_000 });
+  for (const action of ["Cancel", "Done", "Saving"] as const) {
+    const fake = engine();
+    const deadline = Date.now() + 1000;
+    fake.setDispatch({ usage: "high", usageUntilMs: deadline });
+    const adapter = createRustAdapter(createRustApi(fake.fetcher));
+    const read = async () => {
+      const result = await adapter.rpc(api.uiSnapshot, {});
+      assert.ok(!("unchanged" in result));
+      return result;
+    };
+    let board = await read();
+    const saves: Array<{ level: string; until: string | null }> = [];
+    let finishSave: (() => void) | undefined;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const h = React.createElement;
+    const render = () => h(QueryClientProvider, { client, children: h(PluginRpcProvider, {
+      invoke: async () => ({}), children: h(DispatchLimits, {
+        c: new Proxy({}, { get: () => "#123" }) as never,
+        state: board, busy: false, authority: undefined, authorityError: null,
+        retryAuthority: () => {},
+        refreshBoard: async () => { board = await read(); ui.update(render()); },
+        saveUsage: async (level, until) => {
+          saves.push({ level, until });
+          await new Promise<void>((resolve) => { finishSave = resolve; });
+        },
+        saveCapacity: async () => {}, saveProjectLimit: async () => {},
+      }),
+    }) });
+    const ui = mount(render());
+    try {
+      if (action === "Saving") {
+        ui.press("Usage Maximum");
+        t.mock.timers.tick(1000);
+        for (let i = 0; i < 50; i++) await Promise.resolve();
+        assert.equal(board.usage.expired, true);
+        assert.ok(ui.query("Usage level slider, Maximum"), "the in-flight edit remains visible");
+        finishSave?.();
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+        assert.ok(ui.query("Usage level slider, Normal"), "the new projection applies after an in-flight save settles");
+      } else {
+        ui.press(/^Return to Normal: until /);
+        ui.press("In 3 days");
+        const selected = new Date(Date.now() + 3 * 86_400_000 - 3_600_000);
+        selected.setMinutes(0, 0, 0);
+        selected.setHours(selected.getHours() + 1);
+        const draft = formatLocalDateTime(selected.toISOString());
+        assert.ok(ui.text().includes(draft));
+        t.mock.timers.tick(1000);
+        for (let i = 0; i < 50; i++) await Promise.resolve();
+        assert.equal(board.usage.expired, true);
+        assert.ok(ui.query("Pick Return to Normal"), "expiry keeps the picker open");
+        assert.ok(ui.text().includes(draft), "the selected time survives");
+        assert.match(ui.text(), /Normal in force/);
+        ui.press(action);
+        assert.equal(ui.query("Pick Return to Normal"), undefined);
+        if (action === "Cancel") {
+          assert.deepEqual(saves, []);
+          assert.ok(ui.query("Usage level slider, Normal"));
+        } else {
+          assert.equal(saves.length, 1);
+          assert.equal(saves[0]!.level, "high");
+          assert.equal(saves[0]!.until, selected.toISOString());
+          finishSave?.();
+          for (let i = 0; i < 10; i++) await Promise.resolve();
+          assert.ok(ui.query("Usage level slider, Normal"), "deferred projection applies after the save settles");
+        }
+      }
+    } finally {
+      ui.update(h(React.Fragment));
+      client.clear();
+    }
+  }
+});
 
 test("the board snapshot carries the engine's settings and its dispatch mode", async () => {
   const fake = engine();

@@ -35,10 +35,11 @@ export function DateTimeField({ c, label, value, onChange, disabled = false, emp
  * `emptyText` with no value, else `prefix` and the local time; hover or keyboard focus
  * turns it accent. One line: a long value truncates rather than wrapping its row.
  */
-export function DateTimeLink({ c, label, value, onChange, prefix = "", emptyText = "Not set", disabled = false, now = Date.now }: {
-  c: Colors; label: string; value: string | null; onChange: (iso: string | null) => void; prefix?: string; emptyText?: string; disabled?: boolean; now?: () => number;
+export function DateTimeLink({ c, label, value, onChange, onOpenChange, prefix = "", emptyText = "Not set", disabled = false, now = Date.now }: {
+  c: Colors; label: string; value: string | null; onChange: (iso: string | null) => void; onOpenChange?: (open: boolean) => void; prefix?: string; emptyText?: string; disabled?: boolean; now?: () => number;
 }) {
   const [open, setOpen] = useState(false);
+  const changeOpen = (next: boolean) => { onOpenChange?.(next); setOpen(next); };
   const [hovered, setHovered] = useState(false);
   const focus = useFocusVisible();
   const r = roles(c);
@@ -46,11 +47,11 @@ export function DateTimeLink({ c, label, value, onChange, prefix = "", emptyText
   const lit = !disabled && (hovered || focus.visible);
   return <>
     <Pressable accessibilityRole="button" accessibilityLabel={`${label}: ${text}`} accessibilityState={{ disabled }} disabled={disabled}
-      onPress={() => setOpen(true)} onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)} onFocus={focus.onFocus} onBlur={focus.onBlur}
+      onPress={() => changeOpen(true)} onHoverIn={() => setHovered(true)} onHoverOut={() => setHovered(false)} onFocus={focus.onFocus} onBlur={focus.onBlur}
       hitSlop={touchSlop(type.metadata.lineHeight)} style={{ flexShrink: 1, minWidth: 0, maxWidth: "100%", opacity: disabled ? 0.45 : 1 }}>
       <Text numberOfLines={1} style={{ color: lit ? r.accent : r.muted, fontSize: type.metadata.fontSize, lineHeight: type.metadata.lineHeight, textDecorationLine: lit ? "underline" : "none" }}>{text}</Text>
     </Pressable>
-    {open && <DateTimePickerModal c={c} label={label} value={value} now={now} onCancel={() => setOpen(false)} onDone={iso => { setOpen(false); onChange(iso); }} />}
+    {open && <DateTimePickerModal c={c} label={label} value={value} now={now} onCancel={() => changeOpen(false)} onDone={iso => { onChange(iso); changeOpen(false); }} />}
   </>;
 }
 

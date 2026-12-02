@@ -116,6 +116,7 @@ function UsageSlider({
   const [until, setUntilDraft] = useState<string | null>(
     usage.expired ? null : usage.until,
   );
+  const [pickerOpen, setPickerOpen] = useState(false);
   const auto = useSectionAutoSave<{ level: UsageLevel; until: string | null }>(
     (value) => save(value.level, value.until),
   );
@@ -130,13 +131,20 @@ function UsageSlider({
     setUntilDraft(next);
     auto.enqueue({ level, until: next });
   };
-  // The board's value is adopted whenever nothing is pending and the last save did
-  // not fail, so an open picker and an unsaved draft survive re-projections.
+  // Defer a new projection while a picker or save owns a draft. Apply it once
+  // the picker closes or the save settles, unless the save failed.
+  const observed = useRef({ level: usage.level, until: usage.until, expired: usage.expired });
+  const deferred = useRef(false);
   useEffect(() => {
-    if (auto.saver.busy || auto.failed) return;
+    const previous = observed.current;
+    const changed = previous.level !== usage.level || previous.until !== usage.until || previous.expired !== usage.expired;
+    observed.current = { level: usage.level, until: usage.until, expired: usage.expired };
+    if (changed) deferred.current = true;
+    if (!deferred.current || pickerOpen || auto.failed || (auto.saver.busy && auto.status !== "Saved")) return;
+    deferred.current = false;
     setLevelDraft(usage.level);
     setUntilDraft(usage.expired ? null : usage.until);
-  }, [usage.level, usage.until, usage.expired, auto.failed]);
+  }, [usage.level, usage.until, usage.expired, pickerOpen, auto.status, auto.failed]);
   // Normal in force shows only when it differs from the level set: an ended level has returned to Normal.
   const note = usage.expired ? "Normal in force" : undefined;
   const end = LIFTED.has(level) ? (
@@ -155,6 +163,7 @@ function UsageSlider({
         emptyText="No end"
         value={until}
         onChange={setUntil}
+        onOpenChange={setPickerOpen}
       />
     </View>
   ) : undefined;
@@ -706,6 +715,25 @@ function ProjectLimitRow({
 export function DispatchLimits(props: DispatchLimitsProps) {
   const { c, state, authority } = props;
   const values = authority?.effective ?? null;
+  const refreshBoard = useRef(props.refreshBoard);
+  refreshBoard.current = props.refreshBoard;
+  const { until, expired } = state.usage;
+  useEffect(() => {
+    if (!until || expired) return;
+    const deadline = Date.parse(until);
+    if (!Number.isFinite(deadline)) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        void refreshBoard.current().catch(() => {});
+      } else {
+        timer = setTimeout(schedule, Math.min(remaining, 2_147_483_647));
+      }
+    };
+    schedule();
+    return () => clearTimeout(timer);
+  }, [until, expired]);
   return (
     <View>
       <UsageSlider c={c} usage={state.usage} save={props.saveUsage} />
