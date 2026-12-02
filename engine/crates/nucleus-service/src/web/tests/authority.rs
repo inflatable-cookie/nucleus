@@ -111,8 +111,18 @@ async fn unlisted_done_threads_make_no_native_reads_after_restart() {
     .await;
     service.host = host;
     service.set_fixture_acp_provider("fixture-acp");
-    let (mut row, _) = fixture_at_done(&service).await;
+    let (row, _) = fixture_at_done(&service).await;
     assert_eq!(row.task.phase(), Phase::Done);
+    assert!(
+        service
+            .state
+            .lock()
+            .await
+            .store
+            .archive_due_ids(None, 8)
+            .unwrap()
+            .is_empty()
+    );
     service
         .host
         .fixture_held_shell(&json!({"kind":"snapshot","snapshot":{
@@ -132,6 +142,13 @@ async fn unlisted_done_threads_make_no_native_reads_after_restart() {
         assert_eq!(view["nextCheckAt"], Value::Null);
     }
     {
+        let operator = Authority::Operator {
+            actor: "fixture".into(),
+        };
+        let mut row = service
+            .command("reviewer", &operator, Command::Release)
+            .await
+            .unwrap();
         let mut state = service.state.lock().await;
         assert_eq!(
             state

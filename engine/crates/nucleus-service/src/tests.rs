@@ -1238,7 +1238,7 @@ async fn interrupted_initialization_recovers_on_the_new_base_before_launch() {
             )
             .unwrap();
         let now = Instant::now();
-        schedule.seed(store, now, capacity_waiters).unwrap();
+        schedule.seed(store, now, capacity_waiters);
         assert_eq!(schedule.due("partial"), Some(now));
     }
     let pass_started = Instant::now();

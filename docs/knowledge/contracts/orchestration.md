@@ -482,9 +482,17 @@ and [workspace archive retry](https://github.com/inflatable-cookie/nucleus/blob/
 
 ### Archived task threads
 
+Terminal thread archival and checkout retirement stay outstanding until both
+settle. A task hold parks archival until release.
+The engine reconciles older terminal rows once, reopens housekeeping when a
+task changes or its bound T3 thread reopens, and recovers reopened threads from
+the synchronized shell after restart. Undelivered completion notices remain
+due on their own. Active dispatch and terminal discovery advance and retry
+their pages independently.
+
 Housekeeping checks T3's archived shell on the Dispatch retention interval
 (default 12 hours). It drains the eligible set in batches of up to 32, oldest first. Each batch
-uses a fresh inventory on a scheduler scan at least 30 seconds after the previous
+uses a fresh inventory on a housekeeping tick at least 30 seconds after the previous
 claim. The interval starts again after the final batch. Eligible threads are parents, workers
 and reviewers recorded for finished Rust tasks. The archive must be older than
 the configured retention (default three days). A live task or origin binding

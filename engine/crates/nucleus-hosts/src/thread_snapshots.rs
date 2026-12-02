@@ -1,11 +1,16 @@
 //! Exact thread snapshots are reusable while their synchronized shell row holds.
 
-use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use crate::{RegisteredProject, RepositoryProject, rpc::closed_row, task_row::RowChildren};
+use crate::{RegisteredProject, RepositoryProject, T3, rpc::closed_row, task_row::RowChildren};
 
 const MAX_SNAPSHOTS: usize = 64;
 const MAX_SNAPSHOT_BYTES: usize = 1024 * 1024;
@@ -151,6 +156,54 @@ impl Held {
 
 pub(crate) fn row_activity(row: &Value) -> RowChildren {
     ShellCustody(row).activity()
+}
+
+impl T3 {
+    /// Live shell rows that could reopen housekeeping for an engine checkout.
+    /// Read one row for a delta, or the inventory on synchronization.
+    #[must_use]
+    pub fn open_archive_threads(
+        &self,
+        root: &Path,
+        thread: Option<&str>,
+    ) -> Option<Vec<(String, PathBuf)>> {
+        let candidate = |(id, row): (&String, &Arc<Value>)| {
+            let path = Path::new(row["worktreePath"].as_str()?);
+            (!closed_row(row)
+                && path.parent().and_then(Path::parent) == Some(root)
+                && row["branch"].as_str() == path.file_name().and_then(|name| name.to_str()))
+            .then(|| (id.clone(), path.to_owned()))
+        };
+        self.rpc.with_shell(|shell| {
+            let rows = &shell?.rows;
+            Some(match thread {
+                Some(id) => rows
+                    .get_key_value(id)
+                    .and_then(candidate)
+                    .into_iter()
+                    .collect(),
+                None => rows.iter().filter_map(candidate).collect(),
+            })
+        })
+    }
+
+    /// Settlement requires a synchronized shell with every bound role closed or absent.
+    #[must_use]
+    pub fn archive_threads_closed(
+        &self,
+        threads: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> bool {
+        self.rpc.with_shell(|shell| {
+            shell.is_some_and(|shell| {
+                threads.into_iter().all(|thread| {
+                    shell
+                        .rows
+                        .get(thread.as_ref())
+                        .is_none_or(|row| closed_row(row))
+                })
+            })
+        })
+    }
 }
 
 impl ThreadSnapshots {

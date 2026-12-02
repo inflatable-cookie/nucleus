@@ -1,6 +1,63 @@
 use super::*;
 
 #[tokio::test]
+async fn a_failed_archive_read_leaves_a_cold_active_task_free_to_advance() {
+    let (forge, forge_server) = serve_forge(Router::new().route(
+        &format!("/repos/{REPOSITORY}/pulls"),
+        get(|| async { Json(Vec::<Value>::new()) }),
+    ))
+    .await;
+    let (_home, service) = fixture(forge);
+    let head = &service.fixture().start;
+    let (past, _, observation) = reservation("past", Entry::Brief, head);
+    let mut past = Task::new(past.identity().clone(), "Finished fixture".into(), None);
+    past.command(
+        Command::Cancel,
+        &Authority::Operator {
+            actor: "fixture".into(),
+        },
+        &observation,
+    )
+    .unwrap();
+    let (healthy, _, _) = reservation("healthy", Entry::Brief, head);
+    let healthy = Task::new(healthy.identity().clone(), "Active fixture".into(), None);
+    {
+        let mut state = service.state.lock().await;
+        for task in [&past, &healthy] {
+            state
+                .store
+                .create_with_facts(
+                    task,
+                    &event("fixture"),
+                    nucleus_store::TaskAdmissionFacts::default(),
+                )
+                .unwrap();
+        }
+    }
+    let db = rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
+        .unwrap();
+    db.pragma_update(None, "foreign_keys", false).unwrap();
+    db.execute(
+        "UPDATE tasks SET id = CAST(X'80' AS TEXT) WHERE id = 'past'",
+        [],
+    )
+    .unwrap();
+
+    let outcomes = tokio::time::timeout(Duration::from_secs(10), service.pass())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(outcomes.as_slice(), [PassOutcome {
+        task, result: Ok(Action::Advance(Phase::Working))
+    }] if task == "healthy"));
+    assert_eq!(
+        service.task("healthy").await.unwrap().task.phase(),
+        Phase::Working
+    );
+    forge_server.abort();
+}
+
+#[tokio::test]
 async fn full_checkout_budget_does_not_peek_at_t3() {
     let (_home, mut service) = fixture(GitHub::new("unused").unwrap());
     let (host, native) = native_fixture(|request| {

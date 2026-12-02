@@ -94,9 +94,7 @@ pub(super) async fn notice_pass(service: &Service, task: &str) -> Vec<crate::Pas
         } = &mut *state;
         let now = tokio::time::Instant::now();
         // Cold fixtures discover persisted notices through the ordinary scheduler scan.
-        schedule
-            .seed(store, now, capacity_waiters)
-            .expect("seed the notice schedule");
+        schedule.seed(store, now, capacity_waiters);
         assert!(
             schedule.due(task).is_some_and(|due| due <= now),
             "notice for {task} is not due"

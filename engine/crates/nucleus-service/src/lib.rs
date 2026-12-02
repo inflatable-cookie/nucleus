@@ -313,7 +313,6 @@ pub struct Service {
     wake: Notify,
     title_wake: Notify,
     enrollment_wake: Notify,
-    housekeeping_wake: Notify,
     /// Report saved settings edits as not confirmed durable.
     #[cfg(test)]
     unconfirmed_settings_saves: std::sync::atomic::AtomicBool,
@@ -371,6 +370,7 @@ struct State {
     schedule: Schedule,
     last_pass_calls: HostCalls,
     scheduler_error: Option<&'static str>,
+    archive_shell_retry: bool,
     fences: BTreeMap<String, Arc<Mutex<()>>>,
     waits: BTreeMap<String, TaskWait>,
     role_observations: BTreeMap<String, (String, nucleus_core::RunState)>,
@@ -522,6 +522,7 @@ impl Service {
                 schedule: Schedule::new(),
                 last_pass_calls: HostCalls::new(),
                 scheduler_error: None,
+                archive_shell_retry: false,
                 fences: BTreeMap::new(),
                 waits: BTreeMap::new(),
                 role_observations: BTreeMap::new(),
@@ -553,7 +554,6 @@ impl Service {
             wake: Notify::new(),
             title_wake: Notify::new(),
             enrollment_wake: Notify::new(),
-            housekeeping_wake: Notify::new(),
             #[cfg(test)]
             unconfirmed_settings_saves: std::sync::atomic::AtomicBool::default(),
             #[cfg(test)]
@@ -764,14 +764,7 @@ impl Service {
     ) -> Result<Action, ServiceError> {
         let task = &row.task;
         if task.phase().is_terminal() {
-            if self.state.lock().await.retired_with_project(task)? {
-                return Ok(Action::Nothing);
-            }
-            if task.run().is_some() {
-                return self.advance(row, host).await;
-            }
-            Box::pin(self.notify_completion(row)).await?;
-            return self.archive_done_in_pass(row, host).await;
+            return Box::pin(self.advance_terminal_task(row, host)).await;
         }
         let parent = self.reconcile_live_parent(row).await;
         if self.reconcile_prerequisites(row).await? {
@@ -826,6 +819,59 @@ impl Service {
                 | Action::Nothing
         ) {
             parent?;
+        }
+        Ok(action)
+    }
+
+    async fn advance_terminal_task(
+        &self,
+        row: &TaskRow,
+        host: &impl nucleus_hosts::TaskHost,
+    ) -> Result<Action, ServiceError> {
+        let task = &row.task;
+        if self.state.lock().await.retired_with_project(task)? {
+            return Ok(Action::Nothing);
+        }
+        if task.run().is_some() {
+            return self.advance(row, host).await;
+        }
+        Box::pin(self.notify_completion(row)).await?;
+        if !self
+            .state
+            .lock()
+            .await
+            .store
+            .terminal_archive_pending(row)?
+        {
+            return Ok(Action::Nothing);
+        }
+        let action = self.archive_done_in_pass(row, host).await?;
+        if action == Action::Nothing {
+            let identity = task.identity();
+            let checkout = checkout_path(
+                self.storage.work().path(),
+                &identity.repository,
+                &identity.id,
+            );
+            let parent = nucleus_hosts::parent_thread(&checkout);
+            let threads = [
+                Some(parent.as_str()),
+                task.threads().get(Role::Worker),
+                task.threads().get(Role::Reviewer),
+            ];
+            // A new shell hint either precedes this read or can rearm the receipt.
+            let state = self.state.lock().await;
+            if !self
+                .host
+                .archive_threads_closed(threads.into_iter().flatten())
+            {
+                return Err(ServiceError::ArchiveEvidence(
+                    "Waiting for T3 to confirm all task threads are archived or absent.".into(),
+                ));
+            }
+            state
+                .store
+                .set_archive_settled(&identity.id, row.version, true)?;
         }
         Ok(action)
     }
@@ -902,15 +948,26 @@ impl Service {
         if let Some(inbox) = &self.native_inbox
             && hint.thread == nucleus_hosts::INBOX_THREAD
         {
-            if hint.inbox_synchronized()
+            if hint.synchronized()
                 && let Some(identity) = self.host.runtime_identity()
             {
                 inbox.host_synchronized(identity);
             }
             inbox.wake();
         }
+        let reopened = (!hint.closed())
+            .then(|| {
+                self.host.open_archive_threads(
+                    self.storage.work().path(),
+                    (!hint.synchronized()).then_some(hint.thread.as_str()),
+                )
+            })
+            .flatten();
         let mut state = self.state.lock().await;
         self.set_cached_host(&mut state, web::CachedHost::Reachable);
+        if let Some(threads) = reopened {
+            self.reopen_terminal_archives(&mut state, threads);
+        }
         match state.store.wake_delivery_snooze(&hint.thread) {
             Ok(true) => self.title_wake.notify_one(),
             Ok(false) => {}
@@ -942,6 +999,40 @@ impl Service {
                     self.wake.notify_one();
                 }
                 tracked.seen = Some(hint.clone());
+            }
+        }
+    }
+
+    fn reopen_terminal_archives(&self, state: &mut State, threads: Vec<(String, PathBuf)>) {
+        let root = self.storage.work().path();
+        for (thread, checkout) in threads {
+            let Some(id) = checkout
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_prefix("ns-"))
+            else {
+                continue;
+            };
+            let result = (|| -> Result<bool, StoreError> {
+                let parent = nucleus_hosts::parent_thread(&checkout) == thread;
+                let Some((repository, version)) =
+                    state.store.settled_archive_binding(id, &thread, parent)?
+                else {
+                    return Ok(false);
+                };
+                Ok(checkout == checkout_path(root, &repository, id)
+                    && state.store.set_archive_settled(id, version, false)?)
+            })();
+            match result {
+                Ok(true) => {
+                    state.schedule.wake(id, Instant::now(), Priority::Closeout);
+                    self.wake.notify_one();
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    state.archive_shell_retry = true;
+                    service_log!("terminal archive shell recovery: {error}");
+                }
             }
         }
     }
@@ -1015,8 +1106,21 @@ impl Service {
 
     async fn watch_housekeeping(&self) {
         let mut backup_due = Instant::now();
+        let mut ticks = tokio::time::interval(Duration::from_mins(1));
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
-            self.housekeeping_wake.notified().await;
+            ticks.tick().await;
+            {
+                let mut state = self.state.lock().await;
+                if state.archive_shell_retry
+                    && let Some(threads) = self
+                        .host
+                        .open_archive_threads(self.storage.work().path(), None)
+                {
+                    state.archive_shell_retry = false;
+                    self.reopen_terminal_archives(&mut state, threads);
+                }
+            }
             let backup = async {
                 if Instant::now() < backup_due {
                     return;
@@ -1056,6 +1160,11 @@ impl Service {
     }
 
     async fn watch_trash(&self) {
+        let mut ticks = tokio::time::interval_at(
+            Instant::now() + Duration::from_mins(1),
+            Duration::from_mins(1),
+        );
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             let runtime = tokio::runtime::Handle::current();
             let census_root = self.storage.scratch().clone();
@@ -1087,7 +1196,10 @@ impl Service {
                 nucleus_work::prune_quarantines,
             )
             .await;
-            self.trash_wake.notified().await;
+            tokio::select! {
+                _ = ticks.tick() => {}
+                () = self.trash_wake.notified() => {}
+            }
         }
     }
 
@@ -1244,7 +1356,7 @@ impl Service {
         selection_failure: &mut Option<ServiceError>,
     ) -> Result<Option<DueTask>, ServiceError> {
         loop {
-            let (ready, next, housekeeping, capacity_due) = {
+            let (ready, next, capacity_due) = {
                 let mut state = self.state.lock().await;
                 if let Err(error) = state.deliver_stop() {
                     *selection_failure = Some(error.into());
@@ -1261,20 +1373,11 @@ impl Service {
                 if !thread_tasks.is_empty() {
                     allowance_clock.checkpoint(store, now)?;
                 }
-                let housekeeping = schedule.seed(store, now, capacity_waiters)?;
+                schedule.seed(store, now, capacity_waiters);
                 let capacity_due = schedule.capacity_due(now);
-                let ready = if housekeeping {
-                    None
-                } else {
-                    self.take_ready(&mut state, now, &BTreeSet::new(), selection_failure)
-                };
-                (ready, state.schedule.next(), housekeeping, capacity_due)
+                let ready = self.take_ready(&mut state, now, &BTreeSet::new(), selection_failure);
+                (ready, state.schedule.next(), capacity_due)
             };
-            if housekeeping {
-                self.housekeeping_wake.notify_one();
-                self.trash_wake.notify_one();
-                continue;
-            }
             if ready.is_some() {
                 return Ok(ready);
             }

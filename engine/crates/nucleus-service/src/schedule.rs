@@ -35,6 +35,57 @@ fn doubled(misses: u32, cap: Duration) -> Duration {
     RETRY.saturating_mul(1 << misses.min(8)).min(cap)
 }
 
+struct Scan {
+    at: Instant,
+    after: Option<String>,
+    misses: u32,
+}
+
+impl Scan {
+    const fn new(at: Instant) -> Self {
+        Self {
+            at,
+            after: None,
+            misses: 0,
+        }
+    }
+
+    fn page<T>(
+        &mut self,
+        now: Instant,
+        name: &str,
+        read: impl FnOnce(Option<&str>) -> Result<(T, Option<String>), StoreError>,
+    ) -> Option<T> {
+        if now < self.at {
+            return None;
+        }
+        match read(self.after.as_deref()) {
+            Ok((page, after)) => {
+                self.at = now
+                    + if after.is_some() {
+                        Duration::from_secs(1)
+                    } else {
+                        SCAN_INTERVAL
+                    };
+                self.after = after;
+                self.misses = 0;
+                Some(page)
+            }
+            Err(error) => {
+                let delay = doubled(self.misses, LONG_RETRY);
+                self.at = now + delay;
+                self.misses = self.misses.saturating_add(1);
+                service_log!(
+                    "{name} task scan after {:?} failed: {error}. Retrying in {}s.",
+                    self.after,
+                    delay.as_secs()
+                );
+                None
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Priority {
     Closeout,
@@ -214,9 +265,8 @@ pub(crate) struct Schedule {
     workspace: BTreeMap<String, Recovery>,
     /// Earlier failures in a row for each task which is backing off.
     failures: BTreeMap<String, u32>,
-    scan_at: Instant,
-    cursor: Option<String>,
-    archive_cursor: Option<String>,
+    active_scan: Scan,
+    archive_scan: Scan,
     resume: Option<Resume>,
     served_closeout: bool,
     capacity_wake: Option<Instant>,
@@ -239,14 +289,14 @@ enum Recovery {
 
 impl Schedule {
     pub(crate) fn new() -> Self {
+        let now = Instant::now();
         Self {
             tasks: BTreeMap::new(),
             running: Claims::default(),
             workspace: BTreeMap::new(),
             failures: BTreeMap::new(),
-            scan_at: Instant::now(),
-            cursor: None,
-            archive_cursor: None,
+            active_scan: Scan::new(now),
+            archive_scan: Scan::new(now),
             resume: None,
             served_closeout: false,
             capacity_wake: None,
@@ -356,31 +406,30 @@ impl Schedule {
         store: &Store,
         now: Instant,
         capacity_waiters: &mut CapacityWaiters,
-    ) -> Result<bool, ServiceError> {
-        if now < self.scan_at {
-            return Ok(false);
-        }
-        let housekeeping = self.archive_cursor.is_none();
+    ) {
+        self.seed_active(store, now, capacity_waiters);
+        self.seed_archives(store, now);
+    }
+
+    fn seed_active(&mut self, store: &Store, now: Instant, capacity_waiters: &mut CapacityWaiters) {
         // A restart loses the capacity waiters, and the paged scan reaches only
         // first launches, a page at a time. Rank every waiting run before any
         // pass can give one a slot.
-        let waiting = if self.restored {
-            Vec::new()
-        } else {
-            store.slot_candidates()?
-        };
-        let ids = store.active_ids(self.cursor.as_deref(), SCAN_PAGE)?;
-        let archival = store.archive_due_ids(self.archive_cursor.as_deref(), SCAN_PAGE)?;
-        let more = ids.len() == SCAN_PAGE as usize;
-        let more_archival = archival.len() == SCAN_PAGE as usize;
-        self.cursor = ids.last().filter(|_| more).map(|seed| seed.id.clone());
-        self.archive_cursor = archival.last().filter(|_| more_archival).cloned();
-        self.scan_at = now
-            + if more || more_archival {
-                Duration::from_secs(1)
+        let Some((waiting, ids)) = self.active_scan.page(now, "active", |after| {
+            let waiting = if self.restored {
+                Vec::new()
             } else {
-                SCAN_INTERVAL
+                store.slot_candidates()?
             };
+            let ids = store.active_ids(after, SCAN_PAGE)?;
+            let next = ids
+                .last()
+                .filter(|_| ids.len() == SCAN_PAGE as usize)
+                .map(|seed| seed.id.clone());
+            Ok(((waiting, ids), next))
+        }) else {
+            return;
+        };
         self.restored = true;
         // A task in progress sets its own next due time.
         let running = self.running.held().clone();
@@ -415,14 +464,27 @@ impl Schedule {
                 pending
             });
         }
-        for id in archival.into_iter().filter(|id| !running.contains(id)) {
+    }
+
+    fn seed_archives(&mut self, store: &Store, now: Instant) {
+        let Some(ids) = self.archive_scan.page(now, "terminal archive", |after| {
+            let ids = store.archive_due_ids(after, SCAN_PAGE)?;
+            let next = ids
+                .last()
+                .filter(|_| ids.len() == SCAN_PAGE as usize)
+                .cloned();
+            Ok((ids, next))
+        }) else {
+            return;
+        };
+        let running = self.running.held().clone();
+        for id in ids.into_iter().filter(|id| !running.contains(id)) {
             self.tasks.entry(id).or_insert_with(|| {
                 let mut pending = Pending::default();
                 pending.wake(now, Priority::Closeout);
                 pending
             });
         }
-        Ok(housekeeping)
     }
 
     fn ready<'a>(
@@ -541,8 +603,16 @@ impl Schedule {
             .filter(|(id, _)| !running.contains(*id))
             .filter_map(|(_, pending)| pending.due())
             .chain(self.capacity_wake)
-            .min()
-            .map_or(self.scan_at, |due| due.min(self.scan_at))
+            .fold(self.active_scan.at.min(self.archive_scan.at), Instant::min)
+    }
+
+    pub(crate) const fn scan_error(&self) -> Option<&'static str> {
+        match (self.active_scan.misses, self.archive_scan.misses) {
+            (0, 0) => None,
+            (0, _) => Some("could not read terminal archive obligations"),
+            (_, 0) => Some("could not read active scheduler tasks"),
+            (_, _) => Some("could not read active tasks or terminal archive obligations"),
+        }
     }
 
     pub(crate) fn depth(&self) -> usize {
@@ -802,7 +872,7 @@ mod tests {
         let mut schedule = Schedule::new();
         let now = schedule.next();
         let mut waiters = CapacityWaiters::new();
-        schedule.seed(&store, now, &mut waiters).expect("restore");
+        schedule.seed(&store, now, &mut waiters);
         assert!(waiters.iter().all(|waiter| waiter.3 != "unreadable"));
         assert!(schedule.due("unreadable").is_some());
         let ready = schedule
@@ -816,10 +886,8 @@ mod tests {
 
         // This task was absent during restoration. Only the second page can wake it.
         queue(&mut store, "paged-normal", "Fixture");
-        let next_page = schedule.scan_at;
-        schedule
-            .seed(&store, next_page, &mut waiters)
-            .expect("second page");
+        let next_page = schedule.active_scan.at;
+        schedule.seed(&store, next_page, &mut waiters);
         let ready = schedule
             .take_ready(next_page, &BTreeSet::new(), ["paged-normal"])
             .expect("healthy task from the second page");
@@ -845,65 +913,77 @@ mod tests {
     }
 
     #[test]
-    fn archive_read_failure_preserves_the_first_active_page_for_retry() {
+    fn failed_archive_page_retries_its_cursor_while_active_work_advances() {
         let (_home, mut store, database) = fixture();
-        let insert =
-            "INSERT INTO tasks (id, reference, repository, base, entry, brief, phase, threads)
-            VALUES (?1, ?1, 'example/fixture', 'main', 'brief', '\"fixture\"', ?2, '{}')";
+        let no_notice = "---\nqueue: { notifyOriginOnCloseout: false }\n---\nFixture";
         for number in 0..=SCAN_PAGE {
+            let id = format!("archive-{number:02}");
+            queue(&mut store, &id, no_notice);
+            let row = store.row(&id).unwrap().unwrap();
+            let mut snapshot = serde_json::to_value(&row.task).unwrap();
+            snapshot["phase"] = serde_json::json!("cancelled");
+            let cancelled = serde_json::from_value(snapshot).unwrap();
+            crate::tests::save_row(&mut store, &row, &cancelled, &crate::event("cancelled"))
+                .unwrap();
             queue(&mut store, &format!("active-{number:02}"), "Fixture");
         }
-        database.execute(insert, ["archival", "done"]).unwrap();
-        // Only the archive page decodes this finished task's invalid UTF-8 ID.
-        database
-            .execute(
-                "UPDATE tasks SET id = CAST(X'80' AS TEXT) WHERE id = 'archival'",
-                [],
-            )
-            .unwrap();
-        let active = store.active_ids(None, SCAN_PAGE).unwrap();
-        assert_eq!(active.len(), SCAN_PAGE as usize);
-        assert!(store.archive_due_ids(None, SCAN_PAGE).is_err());
-
         let mut schedule = Schedule::new();
         let now = schedule.next();
-        let mut capacity_waiters = BTreeSet::new();
-        assert!(schedule.seed(&store, now, &mut capacity_waiters).is_err());
-        assert_eq!(schedule.depth(), 0);
-        assert!(capacity_waiters.is_empty());
-        assert_eq!(schedule.next(), now);
+        let mut waiters = CapacityWaiters::new();
+        schedule.seed(&store, now, &mut waiters);
+        let archive_cursor = schedule.archive_scan.after.clone().unwrap();
+        assert_eq!(waiters.len(), SCAN_PAGE as usize + 1);
+        assert_eq!(schedule.archive_scan.at, schedule.active_scan.at);
+
+        let bad_id = format!("archive-{SCAN_PAGE:02}");
+        database.pragma_update(None, "foreign_keys", false).unwrap();
+        database
+            .execute(
+                "UPDATE tasks SET id = CAST(X'80' AS TEXT) WHERE id = ?1",
+                [&bad_id],
+            )
+            .unwrap();
+        let next = schedule.active_scan.at;
+        schedule.seed_archives(&store, next);
+        assert_eq!(
+            schedule.archive_scan.after.as_deref(),
+            Some(archive_cursor.as_str())
+        );
+        assert_eq!(schedule.archive_scan.at, next + RETRY);
+        assert_eq!(schedule.archive_scan.misses, 1);
+        assert_eq!(
+            schedule.scan_error(),
+            Some("could not read terminal archive obligations")
+        );
+        assert_eq!(schedule.due(&bad_id), None);
+
+        schedule.seed_active(&store, next, &mut waiters);
+        assert_eq!(schedule.active_scan.after, None);
+        assert_eq!(schedule.active_scan.at, next + SCAN_INTERVAL);
+        let ready = schedule.take_ready(next, &BTreeSet::new(), None).unwrap();
+        assert_eq!(ready.priority, Priority::Closeout);
+        let active = schedule
+            .take_ready(next, &BTreeSet::new(), ["active-00"])
+            .unwrap();
+        assert_eq!(
+            (active.id.as_str(), active.priority),
+            ("active-00", Priority::Decision)
+        );
 
         database
             .execute(
-                "UPDATE tasks SET id = reference WHERE reference = 'archival'",
-                [],
+                "UPDATE tasks SET id = reference WHERE reference = ?1",
+                [&bad_id],
             )
             .unwrap();
-        schedule.seed(&store, now, &mut capacity_waiters).unwrap();
-        let first_page = active.len();
-        for seed in active {
-            assert_eq!(
-                schedule.due(&seed.id),
-                Some(now),
-                "missing active task {}",
-                seed.id
-            );
-            assert!(capacity_waiters.contains(&(
-                Reverse(seed.weight.is_heavy()),
-                seed.queue_priority,
-                seed.admission_order.expect("admission order"),
-                seed.id,
-            )));
-        }
-        assert_eq!(
-            schedule
-                .take_ready(now, &BTreeSet::new(), None)
-                .map(|task| (task.id, task.priority)),
-            Some(("archival".into(), Priority::Closeout)),
-        );
-        // The next page's waiter is ranked at once, ahead of its page.
-        assert_eq!(schedule.due(&format!("active-{SCAN_PAGE:02}")), Some(now));
-        assert_eq!(capacity_waiters.len(), first_page + 1);
+        schedule.seed_archives(&store, next + RETRY - Duration::from_millis(1));
+        assert_eq!(schedule.due(&bad_id), None);
+        schedule.seed_archives(&store, next + RETRY);
+        assert_eq!(schedule.due(&bad_id), Some(next + RETRY));
+        assert_eq!(schedule.archive_scan.after, None);
+        assert_eq!(schedule.archive_scan.misses, 0);
+        assert_eq!(schedule.scan_error(), None);
+        assert_eq!(schedule.active_scan.at, next + SCAN_INTERVAL);
     }
 
     #[test]

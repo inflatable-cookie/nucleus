@@ -157,15 +157,15 @@ pub struct ThreadHint {
     closed: bool,
     running: bool,
     identity: Option<crate::PlannerIdentity>,
-    inbox_synchronized: bool,
+    synchronized: bool,
     parent_thread: Option<String>,
 }
 
 impl ThreadHint {
-    /// The first shell synchronization of a new Inbox host connection.
+    /// The first shell synchronization of this host connection.
     #[must_use]
-    pub const fn inbox_synchronized(&self) -> bool {
-        self.inbox_synchronized
+    pub const fn synchronized(&self) -> bool {
+        self.synchronized
     }
 
     #[cfg(feature = "loopback-fixture")]
@@ -215,7 +215,7 @@ impl ThreadHint {
                     running: thread["status"] == "running"
                         && thread["activeRunId"].as_str().is_some(),
                     identity: serde_json::from_value(thread.clone()).ok(),
-                    inbox_synchronized: false,
+                    synchronized: false,
                     parent_thread: crate::thread_snapshots::ShellCustody(thread)
                         .parent()
                         .map(str::to_owned),
@@ -241,7 +241,7 @@ impl ThreadHint {
                 closed: true,
                 running: false,
                 identity: None,
-                inbox_synchronized: false,
+                synchronized: false,
                 parent_thread: None,
             }),
             _ => None,
@@ -893,17 +893,15 @@ impl Rpc {
                                 }
                                 _ => return Err(HostError::Protocol),
                             }
-                            if item["kind"] == "synchronized"
-                                && let Some(thread) = inbox_thread
-                            {
+                            if item["kind"] == "synchronized" {
                                 hints
                                     .try_send(ThreadHint {
-                                        thread: thread.into(),
+                                        thread: inbox_thread.unwrap_or_default().into(),
                                         change: None,
                                         closed: false,
                                         running: false,
                                         identity: None,
-                                        inbox_synchronized: true,
+                                        synchronized: true,
                                         parent_thread: None,
                                     })
                                     .map_err(|_| HostError::Uncertain)?;
