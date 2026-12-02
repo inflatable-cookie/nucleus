@@ -1,0 +1,1 @@
+- The board and Planning no longer wait for Storage's backup inventory. A slow or failing backup scan no longer blocks them; the Storage settings screen still shows it.

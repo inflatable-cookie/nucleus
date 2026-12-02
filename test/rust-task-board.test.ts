@@ -1597,7 +1597,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   await wait(150);
   const routes = ["/tasks", "/profiles/usage", "/settings/projects", "/settings/storage"];
   const beforeIdle = routes.map(count);
-  assert.deepEqual(beforeIdle, [1, 0, 1, 1], "entry reads the task list and settings domains once");
+  assert.deepEqual(beforeIdle, [1, 0, 1, 0], "entry reads the task list and the board's settings domains once, never Storage");
   for (let i = 0; i < 5; i++) {
     emit("invalidate", { taskId: "board-task", version: 8, detailOnly: true });
     await wait(1000);
@@ -2090,7 +2090,8 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   closeStream();
   await eventually(() => count("/events") === 2 && count("/profiles/usage") > beforeReconnect[1]!,
     "a reconnected stream refreshes visible Settings", 5500);
-  assert.deepEqual(routes.map((route, i) => count(route) - beforeReconnect[i]!), [0, 1, 1, 2]);
+  // Storage is read once: by the open Settings screen's own query, not the shared settings read.
+  assert.deepEqual(routes.map((route, i) => count(route) - beforeReconnect[i]!), [0, 1, 1, 1]);
   assert.equal(planningReads().length, beforeSettings, "operator Settings makes no planning requests, including on reconnect");
 
   await click("Back to board");
