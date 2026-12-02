@@ -1,3 +1,5 @@
+use std::{fs, os::unix::fs::PermissionsExt as _};
+
 use serde_json::Value;
 
 use super::*;
@@ -21,6 +23,341 @@ impl ReleaseGit {
         })
         .await
         .expect("retirement reached the gated Git call");
+    }
+}
+
+struct RemovalFixture {
+    service: Arc<Service>,
+    row: TaskRow,
+    path: PathBuf,
+    admin: PathBuf,
+    gate: PathBuf,
+    native: tokio::task::JoinHandle<()>,
+    home: tempfile::TempDir,
+}
+
+impl Drop for RemovalFixture {
+    fn drop(&mut self) {
+        self.release();
+        self.native.abort();
+    }
+}
+
+impl RemovalFixture {
+    /// The real worktree has moved away and its Git registration still needs removal.
+    async fn new() -> Self {
+        let (home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
+        let (row, _) = settled_cleanup_task(&service, home.path(), false).await;
+        let gate = home.path().join("removal");
+        fs::create_dir_all(gate.join("bin")).unwrap();
+        let wrapper = gate.join("bin/git");
+        fs::write(
+            &wrapper,
+            r#"#!/bin/sh
+set -eu
+if [ -f "$TMPDIR/after-remove" ]; then
+    /usr/bin/git "$@"
+fi
+printf '%s\n' "$*" >> "$TMPDIR/started"
+while [ ! -f "$TMPDIR/release" ]; do sleep 0.01; done
+if [ -f "$TMPDIR/fail" ]; then
+    echo 'fixture removal failure' >&2
+    exit 1
+fi
+if [ ! -f "$TMPDIR/after-remove" ]; then
+    exec /usr/bin/git "$@"
+fi
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+        service.git = LocalGit(gate.clone());
+        let (route, registered) = (
+            service.project_for(row.task.identity()).await.unwrap(),
+            service.fixture(),
+        );
+        let worktrees = service.worktrees();
+        let checkout = worktrees
+            .checkout(&registered.checkout, REPOSITORY, &row.task.identity().id)
+            .unwrap();
+        checkout.allocate(&registered.start).unwrap();
+        let admin =
+            PathBuf::from(git(checkout.path(), &["rev-parse", "--absolute-git-dir"]).trim());
+        let binding = route.binding(&checkout).unwrap();
+        let roles = archived_checkout_rows(&binding, &row.task);
+        let path = checkout.path().to_owned();
+        fs::rename(&path, home.path().join("saved-checkout")).unwrap();
+        let (host, native) =
+            native_fixture(move |request| archive_snapshot_reply(request, 1, &roles)).await;
+        service.host = host;
+        service
+            .host
+            .fixture_held_shell(&json!({"kind":"snapshot","snapshot":{
+                "snapshotSequence":1,"projects":[],"threads":[]
+            }}));
+        Self {
+            service: Arc::new(service),
+            row,
+            path,
+            admin,
+            gate,
+            native,
+            home,
+        }
+    }
+
+    async fn wake(&self) {
+        self.service.state.lock().await.schedule.wake(
+            &self.row.task.identity().id,
+            tokio::time::Instant::now(),
+            Priority::Closeout,
+        );
+    }
+
+    async fn pass(&self) -> Result<Action, ServiceError> {
+        self.service
+            .pass()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|outcome| outcome.task == self.row.task.identity().id)
+            .expect("the scheduler advanced the retirement task")
+            .result
+    }
+
+    async fn pending(&self) -> bool {
+        self.service
+            .state
+            .lock()
+            .await
+            .store
+            .terminal_archive_pending(&self.row)
+            .unwrap()
+    }
+
+    fn starts(&self) -> usize {
+        fs::read_to_string(self.gate.join("started")).map_or(0, |args| {
+            assert!(args.lines().all(|line| !line.contains("--force")));
+            args.lines().count()
+        })
+    }
+
+    fn release(&self) {
+        fs::write(self.gate.join("release"), []).unwrap();
+    }
+
+    async fn started(&self) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while self.starts() == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the Git removal child started");
+    }
+
+    async fn stop(&self) {
+        let revision = self
+            .service
+            .settings
+            .read::<nucleus_store::DispatchSettings>()
+            .unwrap()
+            .revision;
+        let mut state = self.service.state.lock().await;
+        self.service
+            .publish_dispatch(&mut state, revision, |dispatch| {
+                dispatch.mode = DispatchMode::Stopped;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        state.deliver_stop().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn removing_a_registration_leaves_the_scheduler_task_commands_and_shell_free() {
+    let fixture = RemovalFixture::new().await;
+    fixture.wake().await;
+    let progress = async {
+        fixture.started().await;
+        let progress = tokio::time::timeout(Duration::from_secs(3), async {
+            let service = Arc::clone(&fixture.service);
+            tokio::task::spawn_blocking(move || {
+                service.host.fixture_held_shell(&json!({
+                    "kind":"thread.removed","location":"active","sequence":2,"threadId":"unrelated"
+                }));
+            })
+            .await
+            .unwrap();
+            let independent = cancelled_cleanup_task(&fixture.service).await;
+            let outcomes = fixture.service.pass().await.unwrap();
+            assert!(
+                outcomes
+                    .iter()
+                    .any(|outcome| outcome.task == independent.task.identity().id)
+            );
+            fixture.stop().await;
+        })
+        .await;
+        fixture.release();
+        progress.expect("other work and Stop completed while the remove child was stalled");
+    };
+    let (outcome, ()) = tokio::join!(fixture.pass(), progress);
+    assert!(
+        matches!(outcome, Err(ServiceError::CheckoutRetained(_))),
+        "{outcome:?}"
+    );
+    assert!(fixture.pending().await);
+    assert_eq!(fixture.starts(), 1);
+    assert!(!fixture.admin.exists());
+}
+
+#[tokio::test]
+async fn an_acknowledged_stop_or_changed_registration_before_spawn_prevents_git_removal() {
+    for stop in [true, false] {
+        let fixture = RemovalFixture::new().await;
+        let preparation = ReleaseGit(git_gate::install(fixture.gate.clone()));
+        preparation.0.only.set("remove").unwrap();
+        fixture.wake().await;
+        let interrupt = async {
+            preparation.wait_for_call(1).await;
+            let change = tokio::time::timeout(Duration::from_secs(3), async {
+                if stop {
+                    fixture.stop().await;
+                } else {
+                    fs::write(fixture.admin.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+                }
+            })
+            .await;
+            preparation.0.release();
+            fixture.release();
+            change.expect("the change preceded guarded spawn");
+        };
+        let (outcome, ()) = tokio::join!(fixture.pass(), interrupt);
+        assert!(
+            matches!(outcome, Err(ServiceError::CheckoutRetained(_))),
+            "{outcome:?}"
+        );
+        assert!(fixture.pending().await);
+        assert_eq!(fixture.starts(), 0);
+        assert!(fixture.admin.exists());
+    }
+}
+
+#[tokio::test]
+async fn late_removal_completion_cannot_settle_a_recreated_checkout() {
+    for after_remove in [false, true] {
+        let fixture = RemovalFixture::new().await;
+        if after_remove {
+            fs::write(fixture.gate.join("after-remove"), []).unwrap();
+        }
+        fixture.wake().await;
+        let recreate = async {
+            fixture.started().await;
+            if after_remove {
+                let registered = fixture.service.fixture();
+                git(
+                    &registered.checkout,
+                    &[
+                        "worktree",
+                        "add",
+                        fixture.path.to_str().unwrap(),
+                        "ns-settled-custody",
+                    ],
+                );
+            } else {
+                // A valid, clean checkout with exactly the old registration.
+                fs::rename(fixture.home.path().join("saved-checkout"), &fixture.path).unwrap();
+            }
+            fixture.release();
+        };
+        let (outcome, ()) = tokio::join!(fixture.pass(), recreate);
+        if after_remove {
+            assert!(
+                matches!(outcome, Err(ServiceError::CheckoutRetained(_))),
+                "{outcome:?}"
+            );
+        } else {
+            assert!(
+                matches!(outcome, Err(ServiceError::Workspace(WorkError::Git { .. }))),
+                "{outcome:?}"
+            );
+        }
+        assert!(fixture.pending().await);
+        assert!(fixture.path.join(".git").is_file());
+        assert!(fixture.admin.is_dir());
+        assert_eq!(fixture.starts(), 1);
+    }
+}
+
+#[tokio::test]
+async fn timed_out_removal_keeps_checkout_custody_until_the_child_exits() {
+    for fail in [false, true] {
+        let mut fixture = RemovalFixture::new().await;
+        Arc::get_mut(&mut fixture.service).unwrap().volume.change = Duration::from_secs(1);
+        if fail {
+            fs::write(fixture.gate.join("fail"), []).unwrap();
+        }
+        fixture.wake().await;
+        let (outcome, ()) = tokio::join!(fixture.pass(), fixture.started());
+        assert!(
+            matches!(
+                outcome,
+                Err(ServiceError::Workspace(WorkError::Storage(
+                    nucleus_store::StorageError::CallHeld { .. }
+                )))
+            ),
+            "{outcome:?}"
+        );
+        fixture.wake().await;
+        let duplicate = fixture.pass().await;
+        assert!(
+            matches!(
+                duplicate,
+                Err(ServiceError::Workspace(WorkError::Storage(
+                    nucleus_store::StorageError::CallHeld { .. }
+                )))
+            ),
+            "{duplicate:?}"
+        );
+        assert_eq!(fixture.starts(), 1);
+        assert!(fixture.pending().await);
+        fixture.release();
+        // Wait for custody without running another retirement pass, so its late
+        // result cannot be mistaken for a fresh settlement.
+        let worktrees = fixture.service.worktrees();
+        let registered = fixture.service.fixture();
+        let checkout = worktrees
+            .checkout(
+                &registered.checkout,
+                REPOSITORY,
+                &fixture.row.task.identity().id,
+            )
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while fixture
+                .service
+                .observe_checkout_for_retirement(&checkout)
+                .await
+                .is_err()
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the child released custody");
+        assert!(fixture.pending().await);
+        assert_eq!(fixture.admin.exists(), fail);
+        assert_eq!(fixture.starts(), 1);
+        if fail {
+            fs::remove_file(fixture.gate.join("fail")).unwrap();
+        }
+        fixture.wake().await;
+        assert_eq!(fixture.pass().await.unwrap(), Action::Nothing);
+        assert!(!fixture.pending().await);
+        assert!(!fixture.admin.exists());
+        assert_eq!(fixture.starts(), if fail { 2 } else { 1 });
     }
 }
 

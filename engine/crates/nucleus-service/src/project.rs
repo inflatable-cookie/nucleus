@@ -392,6 +392,14 @@ impl GitPolicy for LocalGit {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .envs(["TMPDIR", "TMP", "TEMP"].map(|name| (name, &self.0)));
+        #[cfg(test)]
+        if command.get_args().any(|arg| arg == "remove") && self.0.join("bin/git").is_file() {
+            command.env(
+                "PATH",
+                std::env::join_paths([self.0.join("bin"), "/usr/bin".into(), "/bin".into()])
+                    .expect("fixture Git path"),
+            );
+        }
     }
 
     fn credential(&self, _remote: &str) -> Result<Option<GitCredential>, GitFailure> {

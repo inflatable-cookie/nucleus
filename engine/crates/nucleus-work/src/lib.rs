@@ -4,20 +4,24 @@ use std::{
     ffi::OsStr,
     fs,
     io::{ErrorKind, Read, Write},
-    os::unix::fs::MetadataExt,
+    os::unix::{fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
+    process::{Child, Command, ExitStatus, Stdio},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use longhorn_git_workspace::{Git, GitFailure, GitFailureCode, GitPolicy, WorktreeIdentity};
+use longhorn_git_workspace::{
+    Git, GitFailure, GitFailureCode, GitPolicy, WorktreeIdentity, redact_git_detail,
+};
 use longhorn_redact::Redactor;
 use nucleus_core::{Head, InvalidHead, Workspace};
 use nucleus_store::{EngineStorage, StorageDirectory, StorageError};
-use rustix::fs::{CWD, Mode, OFlags, RenameFlags, open, renameat_with};
+use rustix::fs::{CWD, Mode, OFlags, RenameFlags, fcntl_setfl, open, renameat_with};
+use rustix::process::{Pid, Signal, kill_process_group};
 use sha2::{Digest, Sha256};
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -145,7 +149,7 @@ pub enum TerminalWorkspace {
     Detached,
 }
 
-type RetirementStep<'a> = &'a dyn Fn() -> Result<Retirement, WorkError>;
+type RetirementStep<'a> = &'a mut dyn FnMut() -> Result<Retirement, WorkError>;
 type FileStamp = (u64, u64, i64, i64);
 type RegistrationStamp = [Option<FileStamp>; 4];
 
@@ -226,6 +230,8 @@ pub struct Worktrees<'a> {
     root: StorageDirectory,
     scratch: StorageDirectory,
     git: Git<'a>,
+    policy: &'a dyn GitPolicy,
+    redactor: Redactor,
     custody: Arc<Custody>,
 }
 
@@ -486,7 +492,9 @@ impl<'a> Worktrees<'a> {
         Self {
             root: storage.work().clone(),
             scratch: storage.scratch().clone(),
-            git: Git::new(policy, redactor),
+            git: Git::new(policy, redactor.clone()),
+            policy,
+            redactor,
             custody: Arc::default(),
         }
     }
@@ -577,7 +585,9 @@ impl Checkout<'_> {
             let worktrees = Worktrees {
                 root,
                 scratch,
-                git: Git::new(&policy, redactor),
+                git: Git::new(&policy, redactor.clone()),
+                policy: &policy,
+                redactor,
                 custody,
             };
             let checkout = Checkout {
@@ -893,7 +903,7 @@ impl Checkout<'_> {
     fn retire_prunable_registration(
         &self,
         expected: Option<(&Path, RegistrationStamp)>,
-        guard: impl FnOnce(RetirementStep<'_>) -> Result<Retirement, WorkError>,
+        mut guard: impl FnMut(RetirementStep<'_>) -> Result<Retirement, WorkError>,
     ) -> Result<Retirement, WorkError> {
         self.worktrees.root.verify()?;
         if !missing(&self.path)? {
@@ -902,26 +912,143 @@ impl Checkout<'_> {
         let repository_link = self.repository.join(".git");
         let repository_stamp = path_stamp(&repository_link)?;
         let Some((admin, _, registration)) = self.prunable_identity()? else {
-            return Ok(Retirement::Absent);
+            return Ok(if missing(&self.path)? {
+                Retirement::Absent
+            } else {
+                Retirement::Retained
+            });
         };
         if expected.is_some_and(|(path, stamp)| path != admin || stamp != registration) {
             return Ok(Retirement::Retained);
         }
         self.require_unlocked(&admin)?;
-        guard(&|| {
-            let _step = self.admit()?;
+        let common = admin
+            .parent()
+            .and_then(Path::parent)
+            .ok_or(WorkError::WrongCheckout)?;
+        let common_identity = || -> Result<_, WorkError> {
+            Ok(path_stamp(common)?.map(|(device, inode, _, _)| (device, inode)))
+        };
+        let common_id = common_identity()?.ok_or(WorkError::WrongCheckout)?;
+        // Prepare policy and arguments before entering the caller's guards.
+        let mut command = self.registration_removal(common);
+        let mut child = None;
+        let outcome = guard(&mut || {
+            self.worktrees.root.verify()?;
             if path_stamp(&repository_link)? != repository_stamp
+                || common_identity()? != Some(common_id)
                 || registration_stamp(&admin)? != registration
                 || !missing(&admin.join("locked"))?
                 || !missing(&self.path)?
             {
                 return Ok(Retirement::Retained);
             }
-            // Use Git's unforced removal. It validates the backlink if a
-            // directory has appeared since the absence check.
-            self.remove(&[])?;
+            let step = self.worktrees.custody.mutate()?;
+            child = Some((
+                command.spawn().map_err(|error| {
+                    self.removal_error(GitFailure::Unavailable {
+                        code: GitFailureCode::CommandUnavailable,
+                        detail: redact_git_detail(
+                            &self.worktrees.redactor,
+                            &error.to_string(),
+                            None,
+                        ),
+                    })
+                })?,
+                step,
+            ));
+            Ok(Retirement::Deferred)
+        });
+        let Some((child, step)) = child else {
+            return outcome;
+        };
+        let result = self.wait_for_registration_removal(child);
+        drop(step);
+        result?;
+        outcome?;
+        self.worktrees.root.verify()?;
+        if self.find_worktree_admin(common)?.is_some() {
+            return Ok(Retirement::Retained);
+        }
+        guard(&mut || {
+            if common_identity()? != Some(common_id)
+                || (common != repository_link && path_stamp(&repository_link)? != repository_stamp)
+                || !missing(&self.path)?
+            {
+                return Ok(Retirement::Retained);
+            }
             Ok(Retirement::Removed)
         })
+    }
+
+    fn registration_removal(&self, common: &Path) -> Command {
+        let mut command = Command::new("git");
+        command
+            // Pin the verified common directory as cwd at spawn.
+            .current_dir(common)
+            .args(["--git-dir=.", "worktree", "remove", "--"])
+            .arg(&self.path);
+        self.worktrees.policy.isolate(&mut command);
+        command
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_CONFIG_COUNT")
+            .env_remove("GIT_CONFIG_PARAMETERS")
+            // For an absent path Git skips status. If a checkout reappears,
+            // make Git's unforced cleanliness check refuse even a clean tree.
+            .env("GIT_INDEX_FILE", "/dev/null")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .process_group(0);
+        command
+    }
+
+    fn wait_for_registration_removal(&self, mut child: Child) -> Result<(), WorkError> {
+        let code = GitFailureCode::CommandUnavailable;
+        let mut detail = Vec::new();
+        let status = wait_for_removal(&mut child, &mut detail);
+        if status.is_err() {
+            if let Some(group) = Pid::from_raw(child.id().cast_signed()) {
+                let _ = kill_process_group(group, Signal::KILL);
+            }
+            // The custody outlives the process, even when reaping stalls.
+            let _ = child.wait();
+        }
+        match status {
+            Ok(status) if status.success() => Ok(()),
+            Ok(status) => {
+                let detail = if detail.is_empty() {
+                    status.to_string()
+                } else {
+                    redact_git_detail(
+                        &self.worktrees.redactor,
+                        &String::from_utf8_lossy(&detail),
+                        None,
+                    )
+                };
+                Err(self.removal_error(GitFailure::Refused { code, detail }))
+            }
+            Err(error) if error.kind() == ErrorKind::TimedOut => {
+                Err(self.removal_error(GitFailure::TimedOut {
+                    code,
+                    after: GIT_TIMEOUT,
+                }))
+            }
+            Err(error) => Err(self.removal_error(GitFailure::Unavailable {
+                code,
+                detail: redact_git_detail(&self.worktrees.redactor, &error.to_string(), None),
+            })),
+        }
+    }
+
+    fn removal_error(&self, source: GitFailure) -> WorkError {
+        self.git_failure(
+            &self.repository,
+            GitOperation::Other,
+            "git worktree remove".into(),
+            source,
+        )
     }
 
     /// Allocate the task branch at a known commit. An existing owned checkout
@@ -1385,7 +1512,7 @@ impl Checkout<'_> {
             marker.write_all(trash_stamp(&name, &entry_info, checkout_info).as_bytes())?;
             marker.sync_all()?;
             drop(staging);
-            guard(&|| {
+            guard(&mut || {
                 let _step = self.admit()?;
                 if path_stamp(&self.path)? != Some(stamp(checkout_info))
                     || self.path.canonicalize()? != self.path
@@ -1436,11 +1563,11 @@ impl Checkout<'_> {
             Err(WorkError::Git { source, .. })
                 if source.code() == GitFailureCode::OutputTooLarge =>
             {
-                return Ok(self.find_worktree_admin(repository)?.is_some());
+                return Ok(self.find_worktree_admin(repository.common_dir())?.is_some());
             }
             Err(error) => return Err(error),
         };
-        Ok(listed || self.find_worktree_admin(repository)?.is_some())
+        Ok(listed || self.find_worktree_admin(repository.common_dir())?.is_some())
     }
 
     fn verified_admin_for_retirement(
@@ -1508,7 +1635,7 @@ impl Checkout<'_> {
 
     fn prunable_identity(&self) -> Result<Option<(PathBuf, Head, RegistrationStamp)>, WorkError> {
         let repository = self.retirement_repository()?;
-        let Some((admin, registration)) = self.find_worktree_admin(&repository)? else {
+        let Some((admin, registration)) = self.find_worktree_admin(repository.common_dir())? else {
             return Ok(None);
         };
         if initializing(&admin)? {
@@ -1573,9 +1700,9 @@ impl Checkout<'_> {
 
     fn find_worktree_admin(
         &self,
-        repository: &WorktreeIdentity,
+        common: &Path,
     ) -> Result<Option<(PathBuf, RegistrationStamp)>, WorkError> {
-        let worktrees_dir = repository.common_dir().join("worktrees");
+        let worktrees_dir = common.join("worktrees");
         if missing(&worktrees_dir)? {
             return Ok(None);
         }
@@ -1735,6 +1862,31 @@ impl Checkout<'_> {
             repository: self.repository.clone(),
             source,
         }
+    }
+}
+
+fn wait_for_removal(child: &mut Child, detail: &mut Vec<u8>) -> std::io::Result<ExitStatus> {
+    let mut stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| std::io::Error::other("missing Git stderr"))?;
+    fcntl_setfl(&stderr, OFlags::NONBLOCK)?;
+    let deadline = Instant::now() + GIT_TIMEOUT;
+    let mut buf = [0; 4096];
+    loop {
+        match stderr.read(&mut buf) {
+            Ok(len) => detail.extend_from_slice(&buf[..len.min(8192 - detail.len())]),
+            Err(error)
+                if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
+            Err(error) => return Err(error),
+        }
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if Instant::now() >= deadline {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
