@@ -7,6 +7,8 @@ import {
   Button,
   Field,
   HelpPanel,
+  HelpPopover,
+  HelpTip,
   muted,
   noOutline,
   row,
@@ -179,6 +181,51 @@ function ArchiveActor({
   );
 }
 
+const MISSING_ARCHIVE_AUDIT_HELP =
+  "The actor, reason, and time of this archive could not be verified.";
+
+function MissingArchiveAudit({ c }: { c: Colors }) {
+  const r = roles(c);
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<View | null>(null);
+  return (
+    <View
+      ref={anchor}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: space.xxs,
+        paddingBottom: space.xs,
+      }}
+    >
+      <Text
+        style={{
+          color: r.warning,
+          fontSize: type.metadata.fontSize,
+          lineHeight: type.metadata.lineHeight,
+        }}
+      >
+        Archived · no audit record
+      </Text>
+      <HelpTip
+        c={c}
+        label="Archive audit"
+        text={MISSING_ARCHIVE_AUDIT_HELP}
+        open={open}
+        onOpenChange={setOpen}
+      />
+      {open && (
+        <HelpPopover
+          c={c}
+          anchor={anchor}
+          label="Archive audit"
+          text={MISSING_ARCHIVE_AUDIT_HELP}
+        />
+      )}
+    </View>
+  );
+}
+
 function ArchiveAudit({
   c,
   archive,
@@ -192,21 +239,7 @@ function ArchiveAudit({
     fontSize: type.metadata.fontSize,
     lineHeight: type.metadata.lineHeight,
   };
-  if (!archive) {
-    return (
-      <View style={{ paddingBottom: space.xs }}>
-        <Text
-          style={{
-            color: r.warning,
-            fontSize: type.metadata.fontSize,
-            lineHeight: type.metadata.lineHeight,
-          }}
-        >
-          Archived · Current archive audit unavailable (actor, reason, and time cannot be verified)
-        </Text>
-      </View>
-    );
-  }
+  if (!archive) return <MissingArchiveAudit c={c} />;
   const when = Number.isFinite(archive.atMs)
     ? formatLocalDateTime(new Date(archive.atMs).toISOString())
     : "at an unknown time";

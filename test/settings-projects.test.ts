@@ -354,9 +354,13 @@ test('archived project rows show current actor, reason and time, or unavailable 
   // 3. Re-archive with audit commit failure: project is archived, earlier archive is NOT shown, unavailable notice appears.
   failAuditCommit = true;
   ui.press('Archive Nucleus');
-  await settle(() => Boolean(ui.query('Restore Nucleus')) && ui.text().includes('Current archive audit unavailable'), 'failed commit archive');
+  await settle(() => Boolean(ui.query('Restore Nucleus')) && ui.text().includes('Archived · no audit record'), 'failed commit archive');
   assert.doesNotMatch(ui.text(), /First archive reason/, 'earlier archive must not appear as current');
-  assert.ok(ui.text().includes('Archived · Current archive audit unavailable (actor, reason, and time cannot be verified)'));
+  assert.ok(ui.text().includes('Archived · no audit record'));
+  assert.ok(ui.query('Archive audit help'), 'missing audit details have an accessible help button');
+  ui.press('Archive audit help');
+  assert.match(ui.text(), /The actor, reason, and time of this archive could not be verified\./);
+  assert.ok(ui.query('Archive audit help text'), 'the help button opens its explanation');
   assert.equal(alerts().length, 1, 'only the write refusal uses alert role');
   assert.match(alerts()[0]!, /Couldn't archive Nucleus/);
 
@@ -418,9 +422,10 @@ test('pre-binding archived project shows unavailable audit state in mounted Sett
   const ui = await screen(1024, invoke);
   await settle(() => ui.text().includes('Usage level'), 'limits');
   openProjects(ui, 1024);
-  await settle(() => Boolean(ui.query('Restore Legacy')) && ui.text().includes('Current archive audit unavailable'), 'pre-binding archived project');
-  assert.ok(ui.text().includes('Archived · Current archive audit unavailable (actor, reason, and time cannot be verified)'));
-  assert.doesNotMatch(ui.text(), /were not recorded/);
+  await settle(() => Boolean(ui.query('Restore Legacy')) && ui.text().includes('Archived · no audit record'), 'pre-binding archived project');
+  ui.press('Archive audit help');
+  assert.ok(ui.query('Archive audit help text'), 'the pre-binding archive has the same help popover');
+  assert.match(ui.text(), /The actor, reason, and time of this archive could not be verified\./);
   assert.deepEqual(ui.ofType('Text').filter(node => node.props.accessibilityRole === 'alert').map(textOf), []);
   done(ui);
 });
