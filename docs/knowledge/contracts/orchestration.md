@@ -307,10 +307,11 @@ Nucleus records each merge attempt before the PUT leaves: the task, PR, head and
 base tip, the count of unanswered attempts and the last attempt time. A write
 withheld before sending records nothing. A refusal or head mismatch clears the
 count. A rate-limit reply removes only its own attempt. A positive merge receipt
-(merged, with its merge commit) clears the unanswered count, records the merge
-commit before any later pass runs, and bars further merge PUTs for that PR and
-head. Any other unconfirmed result stays unanswered, including after a restart
-([Spec 070 ruling 77](../specs/070-small-engine.md#rulings),
+(merged, with its merge commit) clears the unanswered count and bars further
+merge PUTs for that PR and head. Nucleus commits the receipt against the exact
+claim before starting the follow-up read. A stale claim or a failed commit ends
+that pass without starting the read. Unconfirmed attempts stay unanswered,
+including after a restart ([Spec 070 ruling 77](../specs/070-small-engine.md#rulings),
 [attempt record](../../../engine/crates/nucleus-store/src/merge_attempt.rs)).
 
 Each later pass reads the PR first, and a confirmed merge completes the task.

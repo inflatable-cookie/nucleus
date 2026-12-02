@@ -148,7 +148,7 @@ impl Store {
     /// positive receipt stores the merge commit and blocks further writes.
     ///
     /// # Errors
-    /// Returns an error if the answer cannot be committed.
+    /// Returns an error on a failed commit or a receipt for a stale claim.
     pub fn answer_merge_attempt(
         &mut self,
         task: &str,
@@ -158,7 +158,11 @@ impl Store {
     ) -> Result<(), StoreError> {
         let tx = self.write_transaction()?;
         if read(&tx, task)?.as_ref() != Some(claimed) {
-            return Ok(());
+            return if matches!(answer, MergeAnswer::Merged { .. }) {
+                Err(StoreError::StaleTask)
+            } else {
+                Ok(())
+            };
         }
         let mut answered = claimed.clone();
         match answer {

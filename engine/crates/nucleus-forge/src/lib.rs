@@ -121,7 +121,25 @@ pub enum MergeWrite {
 #[derive(Debug)]
 pub struct MergeAttempt {
     pub write: MergeWrite,
-    pub observed: Result<Forge, ForgeError>,
+    readback: MergeReadback,
+}
+
+#[derive(Debug)]
+enum MergeReadback {
+    Ready(Result<Forge, ForgeError>),
+    Pending(PullTarget),
+}
+
+impl MergeAttempt {
+    /// Read the outcome independently of the write reply. Commit a positive
+    /// receipt to the task's journal before calling this method.
+    pub async fn readback(self, forge: &GitHub) -> (MergeWrite, Result<Forge, ForgeError>) {
+        let observed = match self.readback {
+            MergeReadback::Ready(observed) => observed,
+            MergeReadback::Pending(target) => forge.observe_for_merge(&target).await,
+        };
+        (self.write, observed)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -811,14 +829,13 @@ impl GitHub {
     }
 
     /// Recheck the merge decision against fresh GitHub facts, submit its exact
-    /// SHA once, then read back. Any later attempt starts with a new read.
+    /// SHA once. Return positive receipts before starting their follow-up read.
     /// The target and base are read again in the PUT's own account turn, after
     /// the account wait and write pacing. `admit` receives that base tip and is
     /// awaited immediately before the PUT leaves; `false` withholds it.
     ///
     /// # Errors
-    /// Returns an error if the preflight cannot verify the target. After a PUT,
-    /// the write outcome and subsequent observation are returned separately.
+    /// Returns an error if the preflight cannot verify the target.
     pub async fn merge<Admission: Future<Output = bool>>(
         &self,
         task: &Task,
@@ -852,7 +869,7 @@ impl GitHub {
             };
             return Ok(MergeAttempt {
                 write: MergeWrite::Skipped,
-                observed: Ok(forge),
+                readback: MergeReadback::Ready(Ok(forge)),
             });
         };
         // GitHub's PUT compares the supplied head SHA only. Read the target and
@@ -871,10 +888,11 @@ impl GitHub {
             drop((account, ancestors));
             return Ok(MergeAttempt {
                 write: MergeWrite::Skipped,
-                observed: self
-                    .confirm_merge_commit(target, latest)
-                    .await
-                    .and_then(|pull| pull.forge(CheckState::Unknown)),
+                readback: MergeReadback::Ready(
+                    self.confirm_merge_commit(target, latest)
+                        .await
+                        .and_then(|pull| pull.forge(CheckState::Unknown)),
+                ),
             });
         }
         let mut current = latest.base.sha == base;
@@ -888,7 +906,7 @@ impl GitHub {
         if !current {
             return Ok(MergeAttempt {
                 write: MergeWrite::Skipped,
-                observed: latest.forge(CheckState::BaseMoved),
+                readback: MergeReadback::Ready(latest.forge(CheckState::BaseMoved)),
             });
         }
         let url = format!("{}/{}/merge", self.origin, target.path());
@@ -902,12 +920,15 @@ impl GitHub {
             .await;
         drop(account);
         let write = classify_write(reply);
-        let observed = match write {
-            MergeWrite::Deferred { until } => Err(ForgeError::Deferred { until }),
-            MergeWrite::Withheld => Err(ForgeError::Withheld),
-            _ => self.merge_readback(target, &head, &base, &write).await,
+        let readback = match write {
+            MergeWrite::Deferred { until } => {
+                MergeReadback::Ready(Err(ForgeError::Deferred { until }))
+            }
+            MergeWrite::Withheld => MergeReadback::Ready(Err(ForgeError::Withheld)),
+            MergeWrite::Merged { .. } => MergeReadback::Pending(target.clone()),
+            _ => MergeReadback::Ready(self.merge_readback(target, &head, &base, &write).await),
         };
-        Ok(MergeAttempt { write, observed })
+        Ok(MergeAttempt { write, readback })
     }
 
     async fn merge_readback(

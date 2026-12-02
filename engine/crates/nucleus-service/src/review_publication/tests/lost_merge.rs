@@ -1,7 +1,7 @@
 //! Spec 070 ruling 77: a merge whose response was lost.
 
 use nucleus_core::{CommandError, OperatorDecline, Phase, Repair};
-use nucleus_store::{MergeAttempts, planning::DecisionAnswerInput};
+use nucleus_store::{MergeAttempts, MergeClaim, planning::DecisionAnswerInput};
 
 use super::*;
 use crate::planning::DecisionAnswerSource;
@@ -455,20 +455,132 @@ async fn a_positive_merge_receipt_followed_by_a_confirming_readback_completes() 
         };
         let (remote, _home, mut service, server) = approved(&[reply]).await;
         if !immediately {
+            let base = "e".repeat(40);
+            remote
+                .pull_changes
+                .lock()
+                .unwrap()
+                .push(("/base/sha", json!(base)));
+            // The pass observation, preflight and final target check come first.
+            remote.hold_nth("pull", 4);
+            {
+                let pass = advance(&service);
+                tokio::pin!(pass);
+                tokio::select! {
+                    result = &mut pass => panic!("merge readback should be blocked: {result:?}"),
+                    () = remote.held.notified() => {}
+                }
+                let head = &service.fixture().start;
+                assert_eq!(
+                    *remote.merges.lock().unwrap(),
+                    [json!({"sha": head, "merge_method": "merge"})]
+                );
+                assert_eq!(
+                    serde_json::from_str::<Value>(&journal_detail(&service, "merge_attempt"))
+                        .unwrap(),
+                    json!({
+                        "pullUrl": forge_pull(head)["html_url"],
+                        "head": head,
+                        "base": base,
+                        "unanswered": 0,
+                        "lastAttemptMs": START,
+                        "receipt": RECEIPT_SHA,
+                    })
+                );
+                // Dropping the pass interrupts the client while its GET is in flight.
+            }
+            remote.release.notify_one();
+            service = restarted(service, &remote, 59_999);
             assert_eq!(advance(&service).await.unwrap(), WAITING);
-            assert_eq!(sent(&remote), 1);
-            let stored = recorded(&service).await.unwrap();
-            assert_eq!(stored.unanswered, 0);
-            assert_eq!(
-                stored.receipt.as_ref().map(nucleus_core::Head::as_str),
-                Some(RECEIPT_SHA)
-            );
-            service = restarted(service, &remote, 30_000);
-            // Still stale inside the verification window: no second PUT.
-            assert_eq!(advance(&service).await.unwrap(), WAITING);
+            at(&service, 60_000);
+            assert_eq!(advance(&service).await.unwrap(), RECEIPT_CONTRADICTED);
             assert_eq!(sent(&remote), 1);
             remote.merged.store(true, Ordering::Relaxed);
+            assert_eq!(
+                advance(&service).await.unwrap(),
+                Action::Advance(Phase::Merging)
+            );
         }
+        assert_eq!(
+            advance(&service).await.unwrap(),
+            Action::Advance(Phase::Closing)
+        );
+        assert_eq!(sent(&remote), 1);
+        server.abort();
+    }
+}
+
+fn journal_detail(service: &Service, kind: &str) -> String {
+    rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
+        .unwrap()
+        .query_row(
+            "SELECT detail FROM events WHERE task_id = ?1 AND kind = ?2
+             ORDER BY sequence DESC LIMIT 1",
+            [TASK, kind],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_positive_reply_whose_receipt_cannot_be_saved_does_not_start_readback() {
+    for stale in [false, true] {
+        let (remote, _home, service, server) = approved(&[MergeReply::MergedReceiptStale]).await;
+        let database =
+            rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
+                .unwrap();
+        remote.hold_nth("merge", 1);
+        let result = {
+            let pass = advance(&service);
+            tokio::pin!(pass);
+            tokio::select! {
+                result = &mut pass => panic!("PUT reply should be blocked: {result:?}"),
+                () = remote.held.notified() => {}
+            }
+            if stale {
+                let binding = recorded(&service).await.unwrap().binding;
+                assert!(matches!(
+                    service
+                        .state
+                        .lock()
+                        .await
+                        .store
+                        .claim_merge_attempt(TASK, binding, START + 60_000)
+                        .unwrap(),
+                    MergeClaim::Claimed(_)
+                ));
+            } else {
+                database.execute_batch(
+                    "CREATE TRIGGER reject_receipt BEFORE INSERT ON events
+                     WHEN NEW.kind = 'merge_attempt' AND json_extract(NEW.detail, '$.receipt') IS NOT NULL
+                     BEGIN SELECT RAISE(ABORT, 'fixture rejects receipt'); END;"
+                ).unwrap();
+            }
+            remote.hold_nth("pull", 1);
+            remote.release.notify_one();
+            tokio::select! {
+                result = &mut pass => result,
+                () = remote.held.notified() => panic!("readback started without a durable receipt"),
+            }
+        };
+        assert!(
+            matches!(
+                (stale, &result),
+                (
+                    true,
+                    Err(ServiceError::Store(nucleus_store::StoreError::StaleTask))
+                ) | (
+                    false,
+                    Err(ServiceError::Store(nucleus_store::StoreError::Sqlite(_)))
+                )
+            ),
+            "stale={stale}: {result:?}"
+        );
+        let attempts = recorded(&service).await.unwrap();
+        assert_eq!(attempts.unanswered, if stale { 2 } else { 1 });
+        assert_eq!(attempts.receipt, None);
+        assert_eq!(remote.hold.lock().unwrap().take(), Some(("pull", 1)));
+        remote.merged.store(true, Ordering::Relaxed);
         assert_eq!(
             advance(&service).await.unwrap(),
             Action::Advance(Phase::Closing)
@@ -485,29 +597,6 @@ async fn a_positive_merge_receipt_contradicted_past_the_window_asks_the_operator
     assert_eq!(advance(&service).await.unwrap(), WAITING);
     assert_eq!(sent(&remote), 1);
 
-    // Receipt is durably stored with the task before any later pass runs.
-    let stored: String =
-        rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
-            .unwrap()
-            .query_row(
-                "SELECT detail FROM events WHERE task_id = ?1 AND kind = 'merge_attempt'
-             ORDER BY sequence DESC LIMIT 1",
-                [TASK],
-                |row| row.get(0),
-            )
-            .unwrap();
-    assert_eq!(
-        serde_json::from_str::<Value>(&stored).unwrap(),
-        json!({
-            "pullUrl": forge_pull(&head)["html_url"],
-            "head": head,
-            "base": head,
-            "unanswered": 0,
-            "lastAttemptMs": START,
-            "receipt": RECEIPT_SHA,
-        })
-    );
-
     // Inside the verification window after a restart: still waits, no second PUT.
     let service = restarted(service, &remote, 59_999);
     assert_eq!(advance(&service).await.unwrap(), WAITING);
@@ -518,16 +607,7 @@ async fn a_positive_merge_receipt_contradicted_past_the_window_asks_the_operator
     assert_eq!(advance(&service).await.unwrap(), RECEIPT_CONTRADICTED);
     assert_eq!(sent(&remote), 1);
 
-    let asked_detail: String =
-        rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
-            .unwrap()
-            .query_row(
-                "SELECT detail FROM events WHERE task_id = ?1 AND kind = 'question_asked'
-             ORDER BY sequence DESC LIMIT 1",
-                [TASK],
-                |row| row.get(0),
-            )
-            .unwrap();
+    let asked_detail = journal_detail(&service, "question_asked");
     let asked_detail: Value = serde_json::from_str(&asked_detail).unwrap();
     assert_eq!(asked_detail["receiptCommit"], json!(RECEIPT_SHA));
     assert_eq!(asked_detail["observedHead"], json!(head));

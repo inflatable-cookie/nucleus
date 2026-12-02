@@ -2323,8 +2323,9 @@ impl Service {
             defer(self, until);
             return Err(ForgeError::Deferred { until }.into());
         }
-        let observed = capture_forge(self, attempt.observed);
-        if attempt.write == MergeWrite::HeadMismatch {
+        let (write, observed) = attempt.readback(&self.forge).await;
+        let observed = capture_forge(self, observed);
+        if write == MergeWrite::HeadMismatch {
             // Persist the refused approval first. The next pass verifies a merged
             // readback against the base and source without that approval.
             observation.forge = match observed {
@@ -2360,15 +2361,13 @@ impl Service {
         let observed = observed?;
         self.verify_external_merge(task, target, &observed).await?;
         let observed = Observed::Known(observed);
-        if matches!(
-            attempt.write,
-            MergeWrite::Unknown | MergeWrite::Merged { .. }
-        ) && !matches!(observed, Observed::Known(Forge::Merged { .. }))
+        if matches!(write, MergeWrite::Unknown | MergeWrite::Merged { .. })
+            && !matches!(observed, Observed::Known(Forge::Merged { .. }))
         {
             return Ok(Action::Wait(WaitReason::ForgeUnknown));
         }
         observation.forge = observed;
-        if let MergeWrite::Refused { .. } = attempt.write
+        if let MergeWrite::Refused { .. } = write
             && let Observed::Known(Forge::Open {
                 checks: checks @ CheckState::Ready,
                 ..
@@ -2384,8 +2383,8 @@ impl Service {
     }
 
     /// Send the approved merge unless an earlier lost response bars it. The
-    /// attempt is recorded before the PUT leaves and stays unanswered until
-    /// GitHub answers it.
+    /// attempt is recorded before the PUT leaves. Commit a positive receipt
+    /// before handing the attempt back for readback.
     async fn send_merge(
         &self,
         row: &TaskRow,
