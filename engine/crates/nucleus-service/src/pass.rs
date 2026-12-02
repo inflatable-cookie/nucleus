@@ -397,7 +397,7 @@ impl Service {
             if matches!(&workspace, Workspace::Clean(local) if *local != head) {
                 return Err(retained());
             }
-            let (publication, _) = self.read_forge(task, &checkout).await?;
+            let publication = self.read_forge(task, &checkout).await?.0;
             if !matches!(publication, Forge::Merged { ref pr, .. } if Some(pr) == task.pull_request())
             {
                 return Err(ServiceError::CheckoutRetained(
@@ -543,12 +543,12 @@ impl Service {
         };
         let worktrees = self.worktrees();
         let checkout = worktrees.registered(&route.checkout, &identity.repository, &identity.id)?;
-        let (forge, target, forge_error) = if task.report_task().is_some() {
-            (Observed::Unknown, None, None)
+        let (forge, target, base_tip, forge_error) = if task.report_task().is_some() {
+            (Observed::Unknown, None, None, None)
         } else {
             match self.read_forge(task, &checkout).await {
-                Ok((forge, target)) => (Observed::Known(forge), target, None),
-                Err(error) => (Observed::Unknown, None, Some(error)),
+                Ok((forge, target, base)) => (Observed::Known(forge), target, base, None),
+                Err(error) => (Observed::Unknown, None, None, Some(error)),
             }
         };
         self.observe_commands(row, &forge).await?;
@@ -615,6 +615,7 @@ impl Service {
         let (host_state, mut host_error, limit) =
             run_host.unwrap_or((Observed::Unknown, None, None));
         observation.host = host_state;
+        let mut action = decide(task, &observation);
         if task.phase() == Phase::Merging
             && task.run().is_none()
             && task.hold().is_none()
@@ -627,15 +628,15 @@ impl Service {
                     if *head == pr.head
             )
         {
-            let block = self
-                .state
-                .lock()
-                .await
-                .store
-                .merge_attempts(&identity.id, &pr.url, &pr.head)?
-                .filter(nucleus_store::MergeAttempts::needs_handoff)
-                .and_then(|attempt| attempt.block(&pr.url, &pr.head, None, self.merge_now()));
-            if let Some(block) = block {
+            // Ready checks take the normal preflight, where ancestry can send
+            // the task back to work just as conflict or failed checks can here.
+            let base = base_tip.as_ref().filter(|_| {
+                !matches!(
+                    action,
+                    Action::Advance(Phase::Working) | Action::Merge { .. }
+                )
+            });
+            if let Some(block) = self.merge_handoff(task, pr, base).await? {
                 if block == MergeBlock::NotDue {
                     return Ok(Action::Wait(WaitReason::ForgeUnknown));
                 }
@@ -650,7 +651,6 @@ impl Service {
                 return self.hand_over_merge(row, &pr.head, block).await;
             }
         }
-        let mut action = decide(task, &observation);
         if task.run().is_none()
             && matches!(
                 action,
@@ -826,14 +826,14 @@ impl Service {
         let checkout = worktrees.registered(&route.checkout, &identity.repository, &identity.id)?;
         self.read_forge(task, &checkout)
             .await
-            .map(|(forge, _)| forge)
+            .map(|(forge, ..)| forge)
     }
 
     async fn read_forge(
         &self,
         task: &Task,
         checkout: &Checkout<'_>,
-    ) -> Result<(Forge, Option<PullTarget>), ServiceError> {
+    ) -> Result<(Forge, Option<PullTarget>, Option<Head>), ServiceError> {
         self.check_forge_ready()?;
         let _step = Step::enter("reading GitHub");
         let identity = task.identity();
@@ -850,16 +850,20 @@ impl Service {
         match target {
             Some(target) => {
                 let merge_gate = task.phase() == Phase::Merging && task.verdict().is_some();
-                let observed = if merge_gate || task.awaits_check_rerun() {
-                    self.forge.observe_for_merge(&target).await
+                let (forge, base) = if merge_gate || task.awaits_check_rerun() {
+                    let (forge, base) =
+                        capture_forge(self, self.forge.observe_merge_with_base(&target).await)?;
+                    (forge, Some(base))
                 } else {
-                    self.forge.observe(&target).await
+                    (
+                        capture_forge(self, self.forge.observe(&target).await)?,
+                        None,
+                    )
                 };
-                let forge = capture_forge(self, observed)?;
                 self.verify_external_merge(task, &target, &forge).await?;
-                Ok((forge, Some(target)))
+                Ok((forge, Some(target), base))
             }
-            None => Ok((Forge::Absent, None)),
+            None => Ok((Forge::Absent, None, None)),
         }
     }
 
@@ -2309,9 +2313,6 @@ impl Service {
         }
         let attempt = match self.send_merge(row, target, &route, head).await? {
             MergeSend::Sent(attempt) => attempt,
-            MergeSend::Blocked(MergeBlock::NotDue) => {
-                return Ok(Action::Wait(WaitReason::ForgeUnknown));
-            }
             MergeSend::Blocked(block) => return self.hand_over_merge(row, head, block).await,
         };
         if attempt.write == MergeWrite::Withheld {
@@ -2321,6 +2322,7 @@ impl Service {
             defer(self, until);
             return Err(ForgeError::Deferred { until }.into());
         }
+        let skipped_base = attempt.skipped_base.clone();
         let (write, observed) = attempt.readback(&self.forge).await;
         let observed = capture_forge(self, observed);
         if write == MergeWrite::HeadMismatch {
@@ -2374,6 +2376,17 @@ impl Service {
             *checks = CheckState::Blocked;
         }
         let next = decide(task, &observation);
+        if next != Action::Advance(Phase::Working)
+            && let Some(base) = skipped_base.as_ref()
+            && let Observed::Known(Forge::Open { pr, .. }) = &observation.forge
+            && task.pull_request() == Some(pr)
+            && let Some(block) = self.merge_handoff(task, pr, Some(base)).await?
+        {
+            if self.dispatch_mode().await == DispatchMode::Stopped {
+                return Ok(Action::Wait(WaitReason::DispatchPaused));
+            }
+            return self.hand_over_merge(row, head, block).await;
+        }
         if matches!(next, Action::Merge { .. }) {
             return Ok(Action::Wait(WaitReason::ForgeUnknown));
         }
@@ -2463,6 +2476,24 @@ impl Service {
         Ok(Some(state.store.claim_merge_attempt(task, binding, at)?))
     }
 
+    async fn merge_handoff(
+        &self,
+        task: &Task,
+        pr: &nucleus_core::PullRequest,
+        base: Option<&Head>,
+    ) -> Result<Option<MergeBlock>, ServiceError> {
+        Ok(self
+            .state
+            .lock()
+            .await
+            .store
+            .merge_attempts(&task.identity().id, &pr.url, &pr.head)?
+            .filter(|attempt| {
+                attempt.needs_handoff() || base.is_some_and(|tip| *tip != attempt.binding.base)
+            })
+            .and_then(|attempt| attempt.block(&pr.url, &pr.head, base, self.merge_now())))
+    }
+
     async fn hand_over_merge(
         &self,
         row: &TaskRow,
@@ -2488,13 +2519,14 @@ impl Service {
                     "reason": "The base moved after a merge response was lost.",
                 }),
             ),
-            MergeBlock::Exhausted | MergeBlock::NotDue => (
+            MergeBlock::Exhausted => (
                 updated.ask_operator_to_merge(head),
                 Repair::MergeUnanswered,
                 serde_json::json!({
                     "reason": "Three merge attempts went unanswered.",
                 }),
             ),
+            MergeBlock::NotDue => return Ok(Action::Wait(WaitReason::ForgeUnknown)),
         };
         if !asked {
             return Ok(Action::Wait(WaitReason::ForgeUnknown));
