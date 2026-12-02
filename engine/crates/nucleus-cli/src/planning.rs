@@ -90,6 +90,23 @@ pub(super) enum Action {
         #[arg(long)]
         reason: String,
     },
+    /// Preview open-task blockers and the confirmation digest that project.remove needs.
+    #[command(name = "project.remove-preview")]
+    ProjectRemovePreview {
+        /// Stable project ID, as shown by projects.get.
+        project: String,
+    },
+    /// Remove a project and its planning records on the operator's instruction.
+    #[command(name = "project.remove")]
+    ProjectRemove {
+        /// Stable project ID, as shown by projects.get.
+        project: String,
+        /// The confirmation digest from project.remove-preview.
+        digest: String,
+        /// Why the operator asked to remove the project.
+        #[arg(long)]
+        reason: String,
+    },
     /// Read the Dispatch settings and the revision that dispatch.set needs.
     #[command(name = "dispatch.get")]
     DispatchGet,
@@ -594,6 +611,30 @@ impl Action {
                     &json!({
                         "action": "clear-planner", "project": project,
                     }),
+                ));
+            }
+            A::ProjectRemovePreview { project } => {
+                return Ok((
+                    Method::GET,
+                    format!(
+                        "/v1/planner/settings/projects/{}/removal",
+                        segment(&project)?
+                    ),
+                    None,
+                ));
+            }
+            A::ProjectRemove {
+                project,
+                digest,
+                reason,
+            } => {
+                return Ok((
+                    Method::POST,
+                    format!(
+                        "/v1/planner/settings/projects/{}/removal",
+                        segment(&project)?
+                    ),
+                    Some(json!({"digest": digest, "reason": reason})),
                 ));
             }
             A::MergeHoldRelease {
@@ -1310,6 +1351,74 @@ mod tests {
             assert!(Cli::try_parse_from(["nucleus", command, "team / monthly", "60000"]).is_err());
         }
         assert!(Cli::try_parse_from(["nucleus", "profiles.set", "revision-1"]).is_err());
+    }
+
+    #[test]
+    fn project_removal_commands_use_the_delegated_endpoint() {
+        let parse = |args: &[&str]| {
+            let parsed =
+                Cli::try_parse_from(std::iter::once("nucleus").chain(args.iter().copied()))
+                    .expect("project removal command");
+            let Action::Planning(action) = parsed.action else {
+                panic!("expected a planning command");
+            };
+            action
+        };
+        assert_eq!(
+            parse(&["project.remove-preview", "project-a"])
+                .request()
+                .unwrap(),
+            (
+                Method::GET,
+                "/v1/planner/settings/projects/project-a/removal".into(),
+                None,
+            )
+        );
+        assert_eq!(
+            parse(&[
+                "project.remove",
+                "project-a",
+                "digest-1",
+                "--reason",
+                "Operator asked",
+            ])
+            .request()
+            .unwrap(),
+            (
+                Method::POST,
+                "/v1/planner/settings/projects/project-a/removal".into(),
+                Some(json!({"digest": "digest-1", "reason": "Operator asked"})),
+            )
+        );
+        assert!(
+            Cli::try_parse_from(["nucleus", "project.remove", "project-a", "digest-1"]).is_err()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "nucleus",
+                "project.remove",
+                "project-a",
+                "--reason",
+                "Operator asked",
+            ])
+            .is_err()
+        );
+        assert!(
+            parse(&["project.remove-preview", "../escape"])
+                .request()
+                .is_err()
+        );
+        assert!(
+            parse(&[
+                "project.remove",
+                "../escape",
+                "digest-1",
+                "--reason",
+                "Operator asked",
+            ])
+            .request()
+            .is_err()
+        );
     }
 
     #[test]

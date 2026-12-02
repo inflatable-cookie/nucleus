@@ -5,9 +5,12 @@
 use nucleus_core::{Authority, Command, Observed, profiles::BriefPolicy};
 use nucleus_store::{
     ActionOutcome, DispatchSettings, EngineSettings, Hosts, PlannerAction, PlannerActionIntent,
-    Profiles, ProjectSettings, Projects, SettingsSnapshot, SettingsValue, StorageError, StoreError,
-    TaskRow,
-    planning::{Decision, DecisionAnswerInput, DecisionAnswerOrigin},
+    Profiles, ProjectSettings, Projects, RemovedRepository, SettingsFile, SettingsSnapshot,
+    SettingsValue, StorageError, StoreError, TaskRow,
+    planning::{
+        Decision, DecisionAnswerInput, DecisionAnswerOrigin, ProjectRemoval,
+        ProjectRemovalConfirmation,
+    },
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
@@ -901,7 +904,154 @@ pub(crate) struct ProjectsChanged {
     changed: bool,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ProjectRemovalRequest {
+    digest: String,
+    reason: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProjectRemoved {
+    repositories: Vec<RemovedRepository>,
+    removed_at_ms: u64,
+    confirmed_by: String,
+    changed: bool,
+}
+
 impl Service {
+    pub(crate) async fn preview_project_removal_for_planner(
+        &self,
+        scope: &ControllerScope,
+        project: &str,
+    ) -> Result<ProjectRemoval, ServiceError> {
+        let actor = scope.actor().ok_or(ServiceError::PlannerActionAuthority)?;
+        if !Projects::valid_id(project) {
+            return Err(ServiceError::Input);
+        }
+        scope
+            .with_enrollment(|| async {
+                let mut state = self.state.lock().await;
+                self.require_controller(&mut state, actor)?;
+                if state.live_planner_project(actor).is_none() {
+                    return Err(ServiceError::PlannerActionAuthority);
+                }
+                self.storage.database().verify()?;
+                Ok(state
+                    .store
+                    .project_removal_preview(&self.settings, project, |task| {
+                        self.removal_task_live(task)
+                    })?)
+            })
+            .await
+    }
+
+    pub(crate) async fn remove_project_for_planner(
+        &self,
+        scope: &ControllerScope,
+        project: &str,
+        request: ProjectRemovalRequest,
+    ) -> Result<ProjectRemoved, ServiceError> {
+        let ProjectRemovalRequest { digest, reason } = request;
+        let (actor, reason) = validate_delegation_input(scope, &reason)?;
+        let digest = digest.trim();
+        if !Projects::valid_id(project) || digest.is_empty() {
+            return Err(ServiceError::Input);
+        }
+        let (_writes, mut delegation) = scope
+            .with_enrollment(|| async {
+                let writes = self.project_writes.write().await;
+                let delegation = self.prove_delegation(self.state.lock().await, actor, reason)?;
+                Ok((writes, delegation))
+            })
+            .await?;
+
+        let before = self.settings.read::<Projects>()?;
+        if let Some(removed) = before
+            .value
+            .removed
+            .get(project)
+            .filter(|removed| removed.digest == digest)
+            && removed.reason == reason
+            && removed.confirmed_by.as_deref() == Some(actor)
+            && !removed.cleanup_pending
+        {
+            return Ok(ProjectRemoved {
+                repositories: removed.repositories.clone(),
+                removed_at_ms: removed.removed_at_ms,
+                confirmed_by: actor.to_owned(),
+                changed: false,
+            });
+        }
+
+        let record = delegation.begin("project.remove", project, &json!({"digest": digest}))?;
+        let result = delegation.state.store.remove_project(
+            &self.settings,
+            project,
+            ProjectRemovalConfirmation {
+                digest: digest.to_owned(),
+                reason: reason.to_owned(),
+                confirmed_by: Some(actor.to_owned()),
+                removed_at_ms: now_ms(),
+            },
+            |task| self.removal_task_live(task),
+        );
+        match result {
+            Ok((saved, removed)) => {
+                if delegation.state.settings.projects.as_ref() != Some(&saved.value) {
+                    delegation.state.settings.projects = Some(saved.value);
+                    self.project_settings_changed(&mut delegation.state);
+                }
+                delegation.finish(record, ActionOutcome::Applied)?;
+                Ok(ProjectRemoved {
+                    repositories: removed.repositories,
+                    removed_at_ms: removed.removed_at_ms,
+                    confirmed_by: removed.confirmed_by.unwrap_or_else(|| actor.to_owned()),
+                    changed: true,
+                })
+            }
+            Err(error) => {
+                let mut recovered_cleanup = true;
+                let recovery_error =
+                    if matches!(error, StoreError::Storage(_) | StoreError::Sqlite(_)) {
+                        let recovered = delegation
+                            .state
+                            .store
+                            .clean_removed_projects(&self.settings);
+                        let value = recovered.as_ref().map_or_else(
+                            |_| {
+                                self.settings
+                                    .read::<Projects>()
+                                    .map_or_else(|_| Projects::default(), |saved| saved.value)
+                            },
+                            |saved| saved.value.clone(),
+                        );
+                        if delegation.state.settings.projects.as_ref() != Some(&value) {
+                            delegation.state.settings.projects = Some(value);
+                            self.project_settings_changed(&mut delegation.state);
+                        }
+                        recovered_cleanup = recovered.is_ok();
+                        recovered.err()
+                    } else {
+                        None
+                    };
+                let outcome = removal_failure_outcome(
+                    &self.settings,
+                    &before.revision,
+                    project,
+                    &error,
+                    recovered_cleanup,
+                );
+                let _ = delegation.finish(record, outcome);
+                if let Some(recovery) = recovery_error {
+                    return Err(recovery.into());
+                }
+                Err(error.into())
+            }
+        }
+    }
+
     pub(crate) async fn edit_projects_for_planner(
         &self,
         scope: &ControllerScope,
@@ -1067,4 +1217,45 @@ fn replaced_storage(
     change: &Map<String, Value>,
 ) -> Result<EngineSettings, StorageError> {
     replaced_fields(storage_fields(current), change, "Storage")
+}
+
+fn removal_failure_outcome(
+    settings: &SettingsFile,
+    before_revision: &str,
+    project: &str,
+    error: &StoreError,
+    recovered_cleanup: bool,
+) -> ActionOutcome {
+    match error {
+        StoreError::Storage(storage) if storage.may_have_published() => {
+            if !recovered_cleanup
+                && settings.read::<Projects>().is_ok_and(|saved| {
+                    saved
+                        .value
+                        .removed
+                        .get(project)
+                        .is_some_and(|removed| removed.cleanup_pending)
+                })
+            {
+                ActionOutcome::Incomplete
+            } else {
+                ActionOutcome::Uncertain
+            }
+        }
+        StoreError::Storage(_) | StoreError::Sqlite(_) => match settings.read::<Projects>() {
+            Ok(saved) if saved.revision == before_revision => ActionOutcome::Refused,
+            Ok(saved)
+                if saved
+                    .value
+                    .removed
+                    .get(project)
+                    .is_some_and(|removed| removed.cleanup_pending) =>
+            {
+                ActionOutcome::Incomplete
+            }
+            Ok(_) if !recovered_cleanup => ActionOutcome::Incomplete,
+            Ok(_) | Err(_) => ActionOutcome::Uncertain,
+        },
+        _ => ActionOutcome::Refused,
+    }
 }

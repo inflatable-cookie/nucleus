@@ -8,7 +8,8 @@ use nucleus_core::{Authority, Entry, Identity, Role, Task};
 use nucleus_store::{
     DispatchMode, DispatchSettings, EngineSettings, Hosts, Profiles, ProjectAction,
     ProjectSettings, Projects, RepositorySettings, SettingsFile, SettingsSnapshot, SettingsValue,
-    StorageError, StoreError, planning::ProjectRemoval,
+    StorageError, StoreError,
+    planning::{ProjectRemoval, ProjectRemovalConfirmation},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -641,9 +642,12 @@ pub(super) async fn remove_project(
         let result = state.store.remove_project(
             &service.settings,
             &project,
-            &digest,
-            reason,
-            removed_at_ms,
+            ProjectRemovalConfirmation {
+                digest,
+                reason,
+                confirmed_by: None,
+                removed_at_ms,
+            },
             |task| service.removal_task_live(task),
         );
         match result {
@@ -1058,7 +1062,7 @@ async fn save_projects(
 }
 
 impl Service {
-    fn removal_task_live(&self, task: &Task) -> bool {
+    pub(crate) fn removal_task_live(&self, task: &Task) -> bool {
         let identity = task.identity();
         let checkout = nucleus_work::checkout_path(
             self.storage.work().path(),

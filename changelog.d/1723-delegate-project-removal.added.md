@@ -1,0 +1,1 @@
+- Added delegated project removal preview and confirmation commands (`nucleus project.remove-preview` and `nucleus project.remove`) and authenticated planner routes (`/v1/planner/settings/projects/{project}/removal`) with durable audit records and confirming-planner receipt binding under ruling 78.

@@ -1,5 +1,7 @@
 #[path = "projects/archive_cases.rs"]
 mod archive_cases;
+#[path = "projects/delegated_removal_cases.rs"]
+mod delegated_removal_cases;
 #[path = "projects/dispatch_cases.rs"]
 mod dispatch_cases;
 #[path = "projects/enrollment_cases.rs"]
