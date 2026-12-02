@@ -1,0 +1,1 @@
+- Paired boards and other Settings readers are now notified when a Dispatch edit is installed or may have been published, even when the request returns a post-persistence Stop delivery error or an unconfirmed-publication error.

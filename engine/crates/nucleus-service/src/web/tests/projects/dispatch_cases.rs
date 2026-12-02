@@ -694,3 +694,85 @@ async fn a_dispatch_change_is_never_reported_done_without_its_record() {
     assert_eq!(json_body(retry).await["changed"], false);
     assert_eq!(audit(&registry).await.len(), 1);
 }
+
+#[tokio::test]
+async fn planner_dispatch_saves_wake_settings_readers_after_effect_and_stay_quiet_on_refusal() {
+    let registry = registry().await;
+    registry.enroll(PLANNER).await;
+    hold_run(&registry).await;
+    let initial = read(&registry, SETTINGS).await;
+    let mut settings_changes = registry.service.settings_changes.subscribe();
+    let storage_changes = registry.service.storage_changes.subscribe();
+
+    // Pre-publication refusals record refusal audit and never wake Settings readers.
+    let stale = change(
+        &registry,
+        PLANNER,
+        &json!("stale-rev"),
+        json!({"mode": "paused"}),
+    )
+    .await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    let invalid = change(
+        &registry,
+        PLANNER,
+        &initial["revision"],
+        json!({"heavySlots": 9, "totalSlots": 2}),
+    )
+    .await;
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+    assert!(!settings_changes.has_changed().unwrap());
+    assert!(!storage_changes.has_changed().unwrap());
+
+    // Post-persistence Stop delivery error wakes Settings readers, preserves planner error and audit.
+    rename_column(&registry, "run", "hidden_run");
+    let stop = json!({"mode": "stopped"});
+    assert_incomplete(change(&registry, PLANNER, &initial["revision"], stop.clone()).await).await;
+    assert!(settings_changes.has_changed().unwrap());
+    assert!(!storage_changes.has_changed().unwrap());
+    settings_changes.mark_unchanged();
+    assert_eq!(saved(&registry).mode, DispatchMode::Stopped);
+    assert_eq!(published(&registry).await, Some(saved(&registry)));
+
+    // Restore run column and deliver owed Stop on retry without extra settings wake.
+    rename_column(&registry, "hidden_run", "run");
+    let after_stop = read(&registry, SETTINGS).await;
+    let retry = change(&registry, PLANNER, &after_stop["revision"], stop.clone()).await;
+    assert_eq!(retry.status(), StatusCode::OK);
+    assert_eq!(json_body(retry).await["changed"], false);
+    assert!(run_is_woken(&registry).await);
+    assert!(!settings_changes.has_changed().unwrap());
+
+    // Uncertain publication wakes Settings readers, recovers state, and records uncertain audit.
+    registry
+        .service
+        .unconfirmed_settings_saves
+        .store(true, Ordering::Relaxed);
+    let pause = json!({"mode": "paused", "totalSlots": 10});
+    let uncertain = change(&registry, PLANNER, &after_stop["revision"], pause.clone()).await;
+    assert_eq!(uncertain.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let uncertain_error = json_body(uncertain).await["error"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        !uncertain_error.starts_with("The change was saved, but Stop has not reached every run.")
+    );
+    assert!(settings_changes.has_changed().unwrap());
+    assert!(!storage_changes.has_changed().unwrap());
+    assert_eq!(saved(&registry).mode, DispatchMode::Paused);
+    assert_eq!(saved(&registry).total_slots, 10);
+    assert_eq!(published(&registry).await, Some(saved(&registry)));
+    assert_eq!(
+        audit(&registry).await,
+        [
+            (json!({"mode": "paused"}), "refused".to_owned()),
+            (
+                json!({"heavySlots": 9, "totalSlots": 2}),
+                "refused".to_owned()
+            ),
+            (stop, "incomplete".to_owned()),
+            (pause, "uncertain".to_owned()),
+        ]
+    );
+}

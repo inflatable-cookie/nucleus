@@ -503,7 +503,7 @@ pub(super) async fn put(
         };
         if result.is_ok() {
             match domain {
-                Domain::Projects => {} // Registry publication already signals resync.
+                Domain::Dispatch | Domain::Projects => {} // Publication already signals resync.
                 Domain::Storage => service.storage_changes.send_replace(()),
                 _ => service.settings_changes.send_replace(()),
             }
@@ -880,21 +880,8 @@ impl Service {
         let edited = self.edit_settings(revision, patch).await;
         match edited {
             Ok((saved, changed)) => {
-                let mut stopped = false;
-                if changed {
-                    stopped = saved.value.mode == DispatchMode::Stopped
-                        && prior != Some(DispatchMode::Stopped);
-                    state.settings.dispatch = Some(saved.value.clone());
-                    if prior != Some(saved.value.mode) {
-                        state
-                            .schedule
-                            .dispatch_changed(saved.value.mode == DispatchMode::Running);
-                    }
-                    state.refresh_allowance_clock();
-                    self.title_wake.notify_one();
-                    state.stop_owed |= stopped;
-                    self.wake_settings_capacity(state);
-                }
+                let stopped = changed
+                    && self.apply_dispatch_settings(state, prior, Some(saved.value.clone()));
                 Ok(DispatchPublication {
                     saved,
                     changed,
@@ -905,26 +892,33 @@ impl Service {
                 if error.may_have_published() {
                     // Fall back to a read of the atomically replaced file before admitting more work.
                     let saved = read::<DispatchSettings>(&self.settings).await;
-                    state.settings.dispatch = saved.ok().map(|snapshot| snapshot.value);
-                    let mode = state
-                        .settings
-                        .dispatch
-                        .as_ref()
-                        .map(|dispatch| dispatch.mode);
-                    if prior != mode {
-                        state
-                            .schedule
-                            .dispatch_changed(mode == Some(DispatchMode::Running));
-                    }
-                    state.refresh_allowance_clock();
-                    self.title_wake.notify_one();
-                    state.stop_owed |=
-                        mode == Some(DispatchMode::Stopped) && prior != Some(DispatchMode::Stopped);
-                    self.wake_settings_capacity(state);
+                    self.apply_dispatch_settings(state, prior, saved.ok().map(|s| s.value));
                 }
                 Err(error)
             }
         }
+    }
+
+    fn apply_dispatch_settings(
+        &self,
+        state: &mut crate::State,
+        prior: Option<DispatchMode>,
+        dispatch: Option<DispatchSettings>,
+    ) -> bool {
+        let mode = dispatch.as_ref().map(|dispatch| dispatch.mode);
+        let stopped = mode == Some(DispatchMode::Stopped) && prior != Some(DispatchMode::Stopped);
+        state.settings.dispatch = dispatch;
+        if prior != mode {
+            state
+                .schedule
+                .dispatch_changed(mode == Some(DispatchMode::Running));
+        }
+        state.refresh_allowance_clock();
+        self.title_wake.notify_one();
+        state.stop_owed |= stopped;
+        self.wake_settings_capacity(state);
+        self.settings_changes.send_replace(());
+        stopped
     }
 }
 

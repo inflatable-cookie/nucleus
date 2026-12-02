@@ -2195,3 +2195,196 @@ async fn board_pairing_eviction_closes_stream_when_directory_sync_fails() {
     );
     assert_board_session(&api, &cookies[0], StatusCode::OK).await;
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercises two paired boards across refusal, stop delivery failure, and uncertain publication"
+)]
+async fn paired_boards_notify_when_a_dispatch_save_took_effect_before_returning_an_error() {
+    use std::time::Duration;
+
+    let (home, service, _planner_host) =
+        enrolled_fixture(GitHub::new("fixture").expect("client")).await;
+    let service = Arc::new(service);
+    let assets = home.path().join("board");
+    std::fs::create_dir(&assets).unwrap();
+    std::fs::write(assets.join("index.html"), "Board").unwrap();
+    std::fs::write(assets.join("app.js"), "").unwrap();
+    let api = router_with_board(
+        Arc::clone(&service),
+        [
+            Controller {
+                credential: BOARD_KEY,
+                authority: Authority::Operator {
+                    actor: "operator".into(),
+                },
+            },
+            Controller {
+                credential: PLANNER_KEY,
+                authority: Authority::Planner {
+                    actor: "planner".into(),
+                },
+            },
+        ],
+        &assets,
+    )
+    .unwrap();
+
+    // Seed a live run that won't be due for an hour so Stop must wake it.
+    {
+        let head: nucleus_core::Head = "a".repeat(40).parse().unwrap();
+        let (mut holder, _, _) = crate::tests::reservation("holder", Entry::Brief, &head);
+        let instance = holder.run().unwrap().launch().instance.clone();
+        holder.record_send(&instance, 1).unwrap();
+        let later = tokio::time::Instant::now() + Duration::from_hours(1);
+        let mut state = service.state.lock().await;
+        state
+            .store
+            .create_with_facts(
+                &holder,
+                &event("fixture"),
+                nucleus_store::TaskAdmissionFacts::default(),
+            )
+            .unwrap();
+        state
+            .schedule
+            .wake("holder", later, crate::schedule::Priority::Refresh);
+    }
+
+    let board_a = pair_board(&api, &BOARD_KEY).await;
+    let board_b = pair_board(&api, &BOARD_KEY).await;
+    let planner = pair_board(&api, &PLANNER_KEY).await;
+    let mut events_a = browser_request(
+        &api,
+        Method::GET,
+        "/api/engine/events",
+        Some(&board_a),
+        None,
+    )
+    .await
+    .into_body()
+    .into_data_stream();
+    let mut events_b = browser_request(
+        &api,
+        Method::GET,
+        "/api/engine/events",
+        Some(&board_b),
+        None,
+    )
+    .await
+    .into_body()
+    .into_data_stream();
+    assert_event(&mut events_a, &["event: refresh"]).await;
+    assert_event(&mut events_b, &["event: refresh"]).await;
+    let storage_changes = service.storage_changes.subscribe();
+
+    let path = "/api/engine/settings/dispatch";
+    let initial = read_paired_task(&api, path, &board_a).await;
+
+    // Pre-publication refusals (conflict, invalid, forbidden) keep both streams quiet.
+    let mut invalid = json!({"revision": initial["revision"], "value": initial["value"]});
+    invalid["value"]["totalSlots"] = json!(0);
+    assert_eq!(
+        browser_request(&api, Method::PUT, path, Some(&board_a), Some(&invalid))
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    let outdated = json!({"revision": "stale-rev", "value": initial["value"]});
+    assert_eq!(
+        browser_request(&api, Method::PUT, path, Some(&board_a), Some(&outdated))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        browser_request(
+            &api,
+            Method::PUT,
+            path,
+            Some(&planner),
+            Some(&json!({"revision": initial["revision"], "value": initial["value"]})),
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+    for stream in [&mut events_a, &mut events_b] {
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), stream.next())
+                .await
+                .is_err(),
+            "pre-publication refusal must not wake paired boards"
+        );
+    }
+
+    // Post-persistence Stop delivery error: save succeeds on disk and in state,
+    // operator gets 503 (distinct from planner incomplete error), and BOTH boards wake.
+    let db_path = service.storage.database().path().join("engine.sqlite");
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute_batch("ALTER TABLE tasks RENAME COLUMN run TO hidden_run")
+        .unwrap();
+    let mut stop = json!({"revision": initial["revision"], "value": initial["value"]});
+    stop["value"]["mode"] = json!("stopped");
+    let failed_stop = browser_request(&api, Method::PUT, path, Some(&board_a), Some(&stop)).await;
+    assert_eq!(failed_stop.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let stop_error = json_body(failed_stop).await["error"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        !stop_error.starts_with("The change was saved, but Stop has not reached every run."),
+        "operator error stays distinct from planner incomplete error: {stop_error}"
+    );
+    assert_event(&mut events_a, &["event: settings"]).await;
+    assert_event(&mut events_b, &["event: settings"]).await;
+    assert!(!storage_changes.has_changed().unwrap());
+
+    let after_stop = read_paired_task(&api, path, &board_b).await;
+    assert_eq!(after_stop["value"]["mode"], "stopped");
+    assert_ne!(after_stop["revision"], initial["revision"]);
+    assert!(service.state.lock().await.stop_owed);
+
+    // Restore the column and confirm Stop delivery retry clears stop_owed and wakes the run.
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute_batch("ALTER TABLE tasks RENAME COLUMN hidden_run TO run")
+        .unwrap();
+    {
+        let mut state = service.state.lock().await;
+        state.deliver_stop().unwrap();
+        assert!(!state.stop_owed);
+        assert!(state.schedule.due("holder").expect("held run") <= tokio::time::Instant::now());
+    }
+
+    // Uncertain publication / recovery: file is replaced but directory sync fails.
+    // Operator gets 503, in-memory state recovers the saved edit, and BOTH boards wake.
+    service
+        .unconfirmed_settings_saves
+        .store(true, Ordering::Relaxed);
+    let mut pause = json!({"revision": after_stop["revision"], "value": after_stop["value"]});
+    pause["value"]["mode"] = json!("paused");
+    pause["value"]["totalSlots"] = json!(12);
+    let uncertain = browser_request(&api, Method::PUT, path, Some(&board_a), Some(&pause)).await;
+    assert_eq!(uncertain.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_event(&mut events_a, &["event: settings"]).await;
+    assert_event(&mut events_b, &["event: settings"]).await;
+    assert!(!storage_changes.has_changed().unwrap());
+
+    let recovered = read_paired_task(&api, path, &board_b).await;
+    assert_eq!(recovered["value"]["mode"], "paused");
+    assert_eq!(recovered["value"]["totalSlots"], 12);
+    assert_ne!(recovered["revision"], after_stop["revision"]);
+    let installed = service
+        .state
+        .lock()
+        .await
+        .settings
+        .dispatch
+        .clone()
+        .unwrap();
+    assert_eq!(installed.mode, nucleus_store::DispatchMode::Paused);
+    assert_eq!(installed.total_slots, 12);
+}

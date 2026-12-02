@@ -312,7 +312,6 @@ impl Service {
         let recorded = delegation.finish(record, outcome);
         // A refusal explains itself even when its outcome stays pending.
         let published = published?;
-        self.settings_changes.send_replace(());
         recorded?;
         if published.stopped {
             delivered.map_err(ServiceError::PlannerActionIncomplete)?;

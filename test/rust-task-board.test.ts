@@ -1204,6 +1204,8 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     projectSlotOverrides: {},
     mode: "running",
   };
+  let dispatchSaveError: string | null = null;
+  let dispatchVersion = 0;
   let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
   let closeStream: (() => void) | undefined;
   const snap = <T>(value: T, revision: string) => ({ value, revision, configured: true });
@@ -1257,7 +1259,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       }],
       pausedGroups,
     }, "profiles-1"), effectiveGroups: { "fixture-worker": "fixture team" } }),
-    dispatch: () => snap(dispatch, "dispatch-" + dispatch.heavySlots),
+    dispatch: () => snap(dispatch, `dispatch-${dispatchVersion}-${dispatch.heavySlots}`),
     projects: () => ({
       settings: snap({ projects: projectRemoved ? {} : { fixture: fixtureProject() } },
         projectRemoved ? "projects-removed" : "projects-1"),
@@ -1491,7 +1493,10 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       if (init?.method === "PUT") {
         const body = JSON.parse(String(init.body));
         writes.push({ path, body });
-        if (domain === "dispatch") dispatch = body.value;
+        if (domain === "dispatch") {
+          dispatch = body.value;
+          dispatchVersion += 1;
+        }
         if (domain === "storage") storage = body.value;
         if (domain === "profiles") {
           pausedGroups = body.value.pausedGroups;
@@ -1511,6 +1516,11 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
             : null;
         }
         stream?.enqueue(new TextEncoder().encode("event: settings\ndata: {}\n\n"));
+        if (domain === "dispatch" && dispatchSaveError) {
+          const error = dispatchSaveError;
+          dispatchSaveError = null;
+          return Response.json({ error }, { status: 503 });
+        }
       }
       const view = views[domain]();
       if (domain === "projects" && init?.method !== "PUT" && damagedProject) {
@@ -1890,6 +1900,29 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   await eventually(() => writes.length === 1, "the hold is written to the Dispatch domain");
   assert.equal(writes[0]!.path, "/api/engine/settings/dispatch");
   assert.equal(writes[0]!.body.value.mode, "held");
+
+  // A Stop that persists and notifies before returning 503 still refreshes
+  // the board truthfully without touching Storage (#1753 isolation).
+  const storageBeforeFailedStop = count("/settings/storage");
+  const dispatchBeforeFailedStop = count("/settings/dispatch");
+  dispatchSaveError = "database unavailable during stop delivery";
+  await click("Queue controls menu");
+  await click("Stop");
+  await eventually(
+    () => text().includes("database unavailable during stop delivery"),
+    "the board presents the Dispatch Stop error truthfully",
+  );
+  await eventually(
+    () => Boolean(selector("Draining · 1 active · 0 unconfirmed")),
+    "the settings wake updates the board to the persisted Stopped mode",
+  );
+  assert.ok(count("/settings/dispatch") > dispatchBeforeFailedStop, "fresh Dispatch readback ran");
+  assert.equal(count("/settings/storage"), storageBeforeFailedStop, "Dispatch wake adds no Storage read (#1753)");
+  dispatch = { ...dispatch, mode: "held" };
+  dispatchVersion += 1;
+  emit("settings");
+  await eventually(() => Boolean(selector("Dispatch held")), "board restores held state before Settings");
+
   const beforeSettings = planningReads().length;
   await click("Settings");
   assert.equal(dom.window.location.pathname, "/settings");
@@ -1900,6 +1933,26 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   await eventually(() => text().includes("Normal in force"), "the built dark board refreshes at expiry");
   assert.ok(count("/settings/dispatch") > dispatchReadsBeforeExpiry);
   assert.equal(count("/settings/storage"), 1, "expiry adds no Storage read");
+
+  // In Settings -> Dispatch limits, an uncertain save that persists and notifies
+  // before returning 503 shows the error truthfully and reads back the saved value
+  // from Dispatch only (never Storage).
+  const storageBeforeUncertain = count("/settings/storage");
+  const dispatchBeforeUncertain = count("/settings/dispatch");
+  const profilesBeforeUncertain = count("/settings/profiles");
+  dispatchSaveError = "could not confirm dispatch settings save";
+  await click("Increase Per project dispatch limit (slots, 1–32)");
+  await eventually(
+    () => text().includes("could not confirm dispatch settings save"),
+    "Limits presents the unconfirmed save error truthfully",
+  );
+  await eventually(
+    () => (selector("Per project dispatch limit (slots, 1–32)") as HTMLInputElement | null)?.value === "3",
+    "Limits reads back the persisted Dispatch value",
+  );
+  assert.ok(count("/settings/dispatch") > dispatchBeforeUncertain, "domain-only Dispatch readback ran");
+  assert.equal(count("/settings/storage"), storageBeforeUncertain, "Dispatch save error adds no Storage read (#1753)");
+  assert.ok(count("/settings/profiles") >= profilesBeforeUncertain);
   const settings = selector("Standalone Nucleus settings");
   const back = selector("Back to board");
   assert.ok(settings && back);
