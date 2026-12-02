@@ -1,13 +1,12 @@
 import { RUST_PROFILE_USAGE_KEY, rustProfileUsage } from "./rust-contracts";
-import { errorText, errorText as failureText } from "./error-text";
-import { activeGroupLimit } from "../shared/pool";
+import { errorText } from "./error-text";
 import { ProfilesPanel } from "./settings-profiles";
 export {
   plainWords,
   hostCompatibilityNote,
   catalogAge,
 } from "./settings-profile-helpers";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import {
   replaceEqualDeep,
@@ -18,36 +17,17 @@ import { useRpc, type BoardSurfaceProps } from "./shell";
 import {
   ActionButton,
   Button,
-  StatusGlyph,
-  Disclosure,
-  DropdownSelect,
-  Field,
-  FieldCaption,
   LabelHelp,
-  NumberStepper,
-  Section,
-  StopSlider,
   TabRow,
-  controlText,
-  muted,
   row,
-  type Colors,
 } from "./controls";
-import { control, space, type as typeScale, radius } from "./design";
+import { space } from "./design";
 import { PopoverHost } from "./popover";
 import { BOARD_STATE_KEY, useBoardState } from "./board-state";
 import * as api from "../shared/contracts";
-import {
-  BACKUP_STALE_AFTER_MS,
-  type PoolEntry,
-  type Profile,
-  type RepositorySettings,
-  type UiQueueState,
-} from "../shared/contracts";
+import { BACKUP_STALE_AFTER_MS } from "../shared/contracts";
 import { settingsViews } from "../shared/queue-navigation";
 import { useSettingsSection } from "./settings-hint";
-import { SettingsTelemetry } from "./settings-telemetry";
-import { BackupsPanel } from "./backups-panel";
 import { StoragePanel } from "./storage-settings";
 import { DispatchLimits, type PendingOverrideRemovalPhase } from "./limits";
 import { HostsPanel } from "./hosts-settings";
@@ -57,9 +37,10 @@ import { DevicesSettings } from "./web/device-pairing";
 /** A board from a service that predates Spec 052 carries no dispatch routing policy. */
 
 /**
- * Queue's native Paseo settings screen (Spec 026 / nucleus#934): Dispatch limits,
- * Hosts (nucleus#1325), Profiles (with Subscriptions beneath them, nucleus#963), Projects, Backups and
- * Telemetry live here, one row of tabs at every width.
+ * Queue's native Settings screen (Spec 026 / nucleus#934, Spec 070 rulings 16 and 17):
+ * Dispatch limits, Profiles (with Subscriptions beneath them, nucleus#963), Projects,
+ * Hosts (nucleus#1325), Storage (including backup summaries), GitHub and Devices live here,
+ * one row of tabs at every width.
  * The header's Settings icon opens this screen through `openSettings`; the board
  * chooser's settings icon opens it at Projects through the section hint.
  */
@@ -84,8 +65,6 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
     setCapacity = useRpc(api.configureCapacity),
     setRepository = useRpc(api.repositorySet),
     setProjectLimit = useRpc(api.configureProjectDispatchLimit);
-  const fetchBackups = useRpc(api.backupList),
-    makeBackup = useRpc(api.backupNow);
   const fetchWorkStorage = useRpc(api.workStorage),
     saveWorkStorage = useRpc(api.saveWorkStorage);
   const repositoryBlockers = useRpc(api.projectRemovalBlockers),
@@ -139,16 +118,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
     queryFn: () => fetchProjectSettings({ project: focusKey! }),
     enabled: settingsTab === "projects" && focusKey !== null,
   });
-  // Spec 028: the listing is a Backups-tab read. The stale/failing warning on every
-  // other tab rides the board's snapshot health, so no surface polls this just to age a
-  // snapshot (2026-10-25 performance audit: the poll spawned a Node process per minute).
-  const backupsQuery = useQuery({
-    queryKey: ["nucleus", "backups"],
-    queryFn: () => fetchBackups({}),
-    enabled: settingsTab === "backups",
-    refetchInterval: 60_000,
-  });
-  // Rust Settings also uses this read for the backup health notice above its tabs.
+  // Settings uses this read for Storage and the backup health notice above its tabs.
   const storageQuery = useQuery({
     queryKey: ["nucleus", "work-storage"],
     queryFn: () => fetchWorkStorage({}),
@@ -180,15 +150,9 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
     queryFn: () => fetchHosts({}),
     enabled: settingsTab === "hosts",
   });
-  const listedNewest = backupsQuery.data?.snapshots
-    .filter((entry) => entry.verified)
-    .sort((a, b) => b.at.localeCompare(a.at))[0];
   const rustBackups = storageQuery.data?.backups;
   const newestBackupAt =
-    rustBackups?.newestAt ??
-    state?.backup?.newestSnapshotAt ??
-    listedNewest?.at ??
-    null;
+    rustBackups?.newestAt ?? state?.backup?.newestSnapshotAt ?? null;
   const backupAgeMs = newestBackupAt
     ? Date.now() - Date.parse(newestBackupAt)
     : Infinity;
@@ -323,7 +287,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
             )}
           </View>
         )}
-        {/* Six short tabs fit one line at Paseo's 640–700 point settings column (nucleus#963). */}
+        {/* Short tabs fit one line at the 640–700 point settings column (nucleus#963). */}
         <TabRow
           c={c}
           label="Settings sections"
@@ -335,17 +299,13 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
               label: view.label,
             }))
             .filter(
-              // Rust engine (Spec 070 rulings 16 and 17): no Telemetry, backups live in Storage.
-              (tab) =>
-                tab.id !== "backups" &&
-                tab.id !== "telemetry" &&
-                (tab.id !== "github-accounts" || canManageGitHub),
+              (tab) => tab.id !== "github-accounts" || canManageGitHub,
             )}
           value={settingsTab}
           onChange={setSettingsTab}
         />
         <View style={{ flex: 1, minWidth: 0, minHeight: 0, gap: space.sm }}>
-          {settingsTab !== "backups" && (backupStale || backupError) && (
+          {(backupStale || backupError) && (
             <View style={row}>
               {backupError ? (
                 <LabelHelp
@@ -533,22 +493,6 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
               }}
             />
           )}
-          {settingsTab === "backups" && (
-            <BackupsPanel
-              c={c}
-              inset={inset}
-              list={backupsQuery.data}
-              loading={backupsQuery.isPending}
-              loadError={backupsQuery.error}
-              health={state?.backup}
-              backUp={() =>
-                act(async () => {
-                  await makeBackup({});
-                  await backupsQuery.refetch();
-                })
-              }
-            />
-          )}
           {settingsTab === "storage" && (
             <StoragePanel
               c={c}
@@ -557,11 +501,8 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
               loading={storageQuery.isPending}
               loadError={storageQuery.error}
               save={(input) =>
-                saveWorkStorage(input).then(async (next) => {
+                saveWorkStorage(input).then((next) => {
                   queryClient.setQueryData(["nucleus", "work-storage"], next);
-                  await queryClient.invalidateQueries({
-                    queryKey: ["nucleus", "backups"],
-                  });
                   return next;
                 })
               }
@@ -571,9 +512,6 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
             <GitHubReviewerSettings c={c} inset={inset} />
           )}
           {settingsTab === "devices" && <DevicesSettings c={c} inset={inset} />}
-          {settingsTab === "telemetry" && (
-            <SettingsTelemetry c={c} compact={compact} />
-          )}
         </View>
       </View>
     </PopoverHost>

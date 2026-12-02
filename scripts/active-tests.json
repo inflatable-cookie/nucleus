@@ -2,7 +2,6 @@
   "test/action-buttons-ui.test.ts",
   "test/agent-observer.test.ts",
   "test/autosave.test.ts",
-  "test/backups-panel-ui.test.ts",
   "test/badge-tones.test.ts",
   "test/board-bootstrap.test.ts",
   "test/board-card-ui.test.ts",

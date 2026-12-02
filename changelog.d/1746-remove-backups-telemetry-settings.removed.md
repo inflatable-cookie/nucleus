@@ -1,0 +1,1 @@
+Removed the hidden standalone Backups and Telemetry screens and their Settings tab wiring; database and configuration backup summaries and health warnings remain in Settings → Storage and across Settings.
