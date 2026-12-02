@@ -68,6 +68,12 @@ pub struct MergeAttempts {
     /// The merge commit SHA from a positive merge receipt for this binding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receipt: Option<Head>,
+    #[serde(skip, default = "unrecorded_receipt_time")]
+    receipt_at_ms: i64,
+}
+
+const fn unrecorded_receipt_time() -> i64 {
+    -1
 }
 
 /// GitHub's definite answer to a claimed merge write.
@@ -110,9 +116,10 @@ impl MergeAttempts {
         base: Option<&Head>,
         now_ms: u64,
     ) -> Option<MergeBlock> {
+        let started_at = u64::try_from(self.receipt_at_ms).unwrap_or(self.last_attempt_ms);
         if !self.holds(pull_url, head) {
             None
-        } else if now_ms.saturating_sub(self.last_attempt_ms) < SPACING_MS {
+        } else if now_ms.saturating_sub(started_at) < SPACING_MS {
             Some(MergeBlock::NotDue)
         } else if let Some(commit) = &self.receipt {
             Some(MergeBlock::ReceiptContradicted {
@@ -176,14 +183,12 @@ impl Store {
         }) {
             return Ok(MergeClaim::Blocked(block));
         }
-        let unanswered = prior
-            .filter(|prior| prior.holds(&binding.pull_url, &binding.head))
-            .map_or(1, |prior| prior.unanswered.saturating_add(1));
         let claimed = MergeAttempts {
             binding,
-            unanswered,
+            unanswered: prior.map_or(1, |prior| prior.unanswered.saturating_add(1)),
             last_attempt_ms: now_ms,
             receipt: None,
+            receipt_at_ms: unrecorded_receipt_time(),
         };
         append(&tx, task, &audit(&claimed, now_ms)?)?;
         tx.commit()?;
@@ -236,23 +241,24 @@ fn read(
 ) -> Result<Option<MergeAttempts>, StoreError> {
     let target = (canonical_pull_url(pull_url), head.clone());
     let mut query = connection.prepare_cached(
-        "SELECT kind, detail FROM events WHERE task_id = ?1 AND kind IN (?2, ?3)
+        "SELECT kind, detail, at FROM events WHERE task_id = ?1 AND kind IN (?2, ?3)
          ORDER BY sequence ASC",
     )?;
-    let rows = query.query_map(params![task, EVENT, MERGE_RETRY_AUTHORIZED], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-    })?;
+    let mut rows = query.query(params![task, EVENT, MERGE_RETRY_AUTHORIZED])?;
     let mut effective: Option<MergeAttempts> = None;
     let mut last_key: Option<(String, Head)> = None;
-    for row in rows {
-        let (kind, detail) = row?;
+    while let Some(row) = rows.next()? {
+        let (kind, detail): (String, String) = (row.get(0)?, row.get(1)?);
         if kind == EVENT {
-            let attempt: MergeAttempts = serde_json::from_str(&detail)?;
+            let mut attempt: MergeAttempts = serde_json::from_str(&detail)?;
             let key = (
                 canonical_pull_url(&attempt.binding.pull_url),
                 attempt.binding.head.clone(),
             );
             if key == target {
+                if attempt.receipt.is_some() {
+                    attempt.receipt_at_ms = row.get(2)?;
+                }
                 effective = Some(attempt);
             }
             last_key = Some(key);

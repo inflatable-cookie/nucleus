@@ -230,6 +230,107 @@ fn observation() -> Observation {
 }
 
 #[test]
+fn merge_receipt_replay_uses_the_answer_event_time() {
+    use nucleus_store::{MergeBlock, MergeClaim};
+    use serde_json::json;
+
+    const ID: &str = "fixture";
+    const URL: &str = "https://github.com/example/fixture/pull/1";
+    let head = "a".repeat(40).parse().unwrap();
+    let commit = "c".repeat(40).parse().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(home.path());
+    let mut store = Store::open(&storage).unwrap();
+    store
+        .create_with_facts(
+            &task(ID, ID),
+            &event("admitted"),
+            TaskAdmissionFacts::default(),
+        )
+        .unwrap();
+
+    // A deferred reply left a previous write unanswered. Spacing follows the last PUT.
+    let mut detail = json!({
+        "pullUrl": URL, "head": head, "base": head,
+        "unanswered": 1, "lastAttemptMs": 1_000,
+    });
+    store
+        .record_task_effect(
+            ID,
+            &EventDraft {
+                at: 61_000,
+                kind: "merge_attempt".into(),
+                detail: detail.to_string(),
+            },
+        )
+        .unwrap();
+    let unanswered = store.merge_attempts(ID, URL, &head).unwrap().unwrap();
+    assert_eq!(
+        unanswered.block(URL, &head, Some(&head), 60_999),
+        Some(MergeBlock::NotDue)
+    );
+    assert_eq!(unanswered.block(URL, &head, Some(&head), 61_000), None);
+
+    // The positive answer arrives more than a minute after its claimed PUT.
+    detail["unanswered"] = json!(0);
+    detail["lastAttemptMs"] = json!(61_000);
+    detail["receipt"] = json!(commit);
+    store
+        .record_task_effect(
+            ID,
+            &EventDraft {
+                at: 131_000,
+                kind: "merge_attempt".into(),
+                detail: detail.to_string(),
+            },
+        )
+        .unwrap();
+    drop(store);
+    let mut store = Store::open(&storage).unwrap();
+    let receipt = store.merge_attempts(ID, URL, &head).unwrap().unwrap();
+    assert_eq!(serde_json::to_value(&receipt).unwrap(), detail);
+    for (now_ms, expected) in [
+        (131_000, MergeBlock::NotDue),
+        (190_999, MergeBlock::NotDue),
+        (191_000, MergeBlock::ReceiptContradicted { commit }),
+    ] {
+        assert_eq!(
+            store
+                .claim_merge_attempt(ID, receipt.binding.clone(), now_ms)
+                .unwrap(),
+            MergeClaim::Blocked(expected)
+        );
+    }
+
+    for (question, clears) in [
+        ("merge_unanswered", false),
+        ("merge_receipt_contradicted", true),
+    ] {
+        let detail = json!({"pullUrl": URL, "head": head, "question": question});
+        store
+            .record_task_effect(
+                ID,
+                &EventDraft {
+                    at: 191_001,
+                    kind: "merge_retry_authorized".into(),
+                    detail: detail.to_string(),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            store.merge_attempts(ID, URL, &head).unwrap().is_none(),
+            clears
+        );
+    }
+    assert!(matches!(
+        store
+            .claim_merge_attempt(ID, receipt.binding, 191_002)
+            .unwrap(),
+        MergeClaim::Claimed(_)
+    ));
+}
+
+#[test]
 fn board_activity_keeps_the_work_time_after_done_housekeeping() {
     let home = tempfile::tempdir().unwrap();
     let storage = fixture_storage(home.path());
