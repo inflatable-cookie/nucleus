@@ -738,7 +738,7 @@ fn gated_git(service: &mut Service, home: &std::path::Path) -> Arc<crate::projec
     crate::project::git_gate::install(home.to_path_buf())
 }
 
-async fn wait_for_git(gate: &crate::project::git_gate::Gate, count: usize) {
+pub(super) async fn wait_for_git(gate: &crate::project::git_gate::Gate, count: usize) {
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         while gate.entered.load(Ordering::SeqCst) < count {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;

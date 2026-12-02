@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 
-use nucleus_hosts::{HostError, PlannerIdentity, ThreadHint};
+use nucleus_hosts::{HostError, PlannerIdentity, RepositoryProject, ThreadHint};
 use nucleus_store::{ProjectSettings, Projects, RepositorySettings, StorageError};
 use sha2::{Digest, Sha256};
 use tokio::{sync::watch, time::Instant};
@@ -241,6 +241,7 @@ pub(crate) struct PlanningRepository {
     pub(crate) checkout: std::path::PathBuf,
     pub(crate) repository: String,
     pub(crate) base: String,
+    pub(super) host_project: String,
 }
 
 impl Service {
@@ -256,20 +257,6 @@ impl Service {
         }
     }
 
-    fn require_planning_checkout(&self, repo: &RepositorySettings) -> Result<(), ServiceError> {
-        if repo.host_project.as_ref().is_some_and(|host| {
-            self.host
-                .cached_project(host)
-                .is_ok_and(|project| std::path::Path::new(&project.root) == repo.path)
-        }) {
-            Ok(())
-        } else {
-            Err(ServiceError::PlannerEnrollmentUnavailable(
-                "The registered T3 checkout changed or is unavailable. Retry shortly.",
-            ))
-        }
-    }
-
     /// Resolve an admission's local route, or queue one proof for a new T3 caller.
     pub(crate) fn planning_repository(
         &self,
@@ -282,35 +269,20 @@ impl Service {
             self.require_controller(state, actor)?;
         }
         self.resolve_admission_route(state, scope, selector, origin)
-            .map_err(|error| {
-                let Some((id, project, repo)) =
-                    origin.and_then(|origin| state.settings.project_for_origin(origin))
-                else {
-                    return error;
-                };
-                match error {
-                    ServiceError::TellUnknownProject(selector) if !project.archived => {
-                        ServiceError::RepositoryOwner {
-                            selector,
-                            repository: repo.origin.clone(),
-                            project: project.name.clone(),
+            .map_err(|error| match error {
+                ServiceError::TellUnknownProject(selector) => {
+                    match origin.and_then(|origin| state.settings.project_for_origin(origin)) {
+                        Some((_, project, repo)) if !project.archived => {
+                            ServiceError::RepositoryOwner {
+                                selector,
+                                repository: repo.origin.clone(),
+                                project: project.name.clone(),
+                            }
                         }
+                        _ => ServiceError::TellUnknownProject(selector),
                     }
-                    ServiceError::Project
-                        if !project.archived
-                            && repo.host_project.is_none()
-                            && selector.is_none_or(|name| {
-                                state.settings.resolve_planning_project(name).ok() == Some(id)
-                            }) =>
-                    {
-                        ServiceError::UnboundCheckout {
-                            repository: repo.origin.clone(),
-                            project: project.name.clone(),
-                            planner: scope.actor().is_some(),
-                        }
-                    }
-                    other => other,
                 }
+                other => other,
             })
     }
 
@@ -338,19 +310,74 @@ impl Service {
         let own_repo = native
             .filter(|(project, _)| *project == id)
             .map(|(_, repo)| repo);
+        let planner = scope.actor().is_some();
+        let project = state
+            .settings
+            .projects
+            .as_ref()
+            .and_then(|registry| registry.projects.get(id))
+            .ok_or(ServiceError::Project)?;
         let origin = origin
             .or_else(|| own_repo.map(|repo| repo.origin.as_str()))
             .or_else(|| state.settings.only_bound_repository(id))
-            .ok_or(ServiceError::Project)?;
+            .or(match project.repositories.as_slice() {
+                [repo] => Some(repo.origin.as_str()),
+                _ => None,
+            })
+            .ok_or_else(|| {
+                if project.repositories.is_empty() {
+                    ServiceError::AdmissionNoRepository(project.name.clone())
+                } else {
+                    ServiceError::AdmissionRepositoryRequired(project.name.clone())
+                }
+            })?;
         let repo = state.settings.repository(id, origin)?;
-        if scope.actor().is_some() {
-            self.require_planning_checkout(repo)?;
-        }
+        let unavailable = || ServiceError::UnboundCheckout {
+            repository: repo.origin.clone(),
+            project: project.name.clone(),
+            planner,
+        };
+        let host_project = match &repo.host_project {
+            Some(host) => {
+                if planner
+                    && !self.host.cached_project(host).is_ok_and(|native| {
+                        std::path::Path::new(&native.root) == repo.path
+                            && native.origin_key.is_none_or(|key| {
+                                key.eq_ignore_ascii_case(&format!("github.com/{}", repo.origin))
+                            })
+                    })
+                {
+                    return Err(ServiceError::PlannerEnrollmentUnavailable(
+                        "The T3 project bound to the repository changed or is unavailable. Check its checkout and GitHub origin in T3, then retry.",
+                    ));
+                }
+                host.clone()
+            }
+            None if planner => match self
+                .host
+                .cached_repository_project(&repo.origin, &repo.path)
+            {
+                Ok(RepositoryProject::Found(host, _)) if !state.has_native_project(&host) => host,
+                Ok(RepositoryProject::Unidentified) => {
+                    return Err(ServiceError::PlannerEnrollmentUnavailable(
+                        "T3 has not identified the repository at the registered checkout yet. Retry once T3 shows its repository.",
+                    ));
+                }
+                Err(_) => {
+                    return Err(ServiceError::PlannerEnrollmentUnavailable(
+                        "The T3 project snapshot is unavailable. Retry shortly.",
+                    ));
+                }
+                Ok(_) => return Err(unavailable()),
+            },
+            None => return Err(unavailable()),
+        };
         Ok(PlanningRepository {
             project_id: id.into(),
             checkout: repo.path.clone(),
             repository: repo.origin.clone(),
             base: repo.base.clone(),
+            host_project,
         })
     }
 

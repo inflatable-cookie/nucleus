@@ -6,7 +6,7 @@ use nucleus_core::{
 };
 use nucleus_forge::Branches;
 use nucleus_store::{
-    EventDraft, StoreError, TaskAdmissionFacts, TaskRow, TellSubmission,
+    Projects, StorageError, Store, StoreError, TaskAdmissionFacts, TaskRow, TellSubmission,
     planning::{
         Decision, DecisionAnswerInput, DecisionAnswerOrigin, DecisionInput, DecisionKind, Item,
         ItemKind, ItemSource, ItemState, ItemWithTimes, PromotionCheck, USAGE_APPROVE,
@@ -16,7 +16,7 @@ use nucleus_store::{
 use serde::Deserialize;
 
 use crate::diagnostics::StateGuard;
-use crate::enrollment::PlanningRepository;
+use crate::enrollment::{PlanningRepository, host_project_title};
 use crate::{
     ControllerScope, Service, ServiceError, State, check_brief_size, event, now_ms,
     profiles::usage, schedule::Priority,
@@ -63,13 +63,36 @@ pub(super) enum DecisionAnswerSource<'a> {
 }
 
 impl AdmissionSource<'_> {
-    fn admitted_event(&self, caller: &Authority) -> Result<EventDraft, StoreError> {
+    fn admit(
+        self,
+        store: &mut Store,
+        task: &Task,
+        caller: &Authority,
+        facts: TaskAdmissionFacts<'_>,
+    ) -> Result<i64, StoreError> {
         let mut admitted = event("admitted");
-        admitted.detail = match self {
-            Self::Direct => stamp(caller).actor.into(),
-            Self::Item { source, .. } => serde_json::to_string(source)?,
-        };
-        Ok(admitted)
+        match self {
+            Self::Direct => {
+                admitted.detail = stamp(caller).actor.into();
+                store.create_with_facts(task, &admitted, facts)
+            }
+            Self::Item {
+                source,
+                item,
+                version,
+                rewrite,
+            } => {
+                admitted.detail = serde_json::to_string(source)?;
+                let check = PromotionCheck {
+                    body: &item.content.body,
+                    version,
+                    source_body: rewrite.then_some(task.brief().text.as_str()),
+                };
+                store
+                    .promote_item_with_facts(source, check, task, &admitted, stamp(caller), facts)
+                    .map(|(_, number)| number)
+            }
+        }
     }
 }
 
@@ -85,6 +108,7 @@ struct Admission<'a> {
     project: Option<&'a str>,
     repository: Option<&'a str>,
     route: PlanningRepository,
+    binding_revision: Option<String>,
     identity: Identity,
     brief: String,
     review: Option<PullRequest>,
@@ -142,10 +166,23 @@ impl Service {
         scope: &ControllerScope,
         project: Option<&str>,
         repository: Option<&str>,
-    ) -> Result<(StateGuard<'_>, PlanningRepository), ServiceError> {
+    ) -> Result<(StateGuard<'_>, PlanningRepository, Option<String>), ServiceError> {
+        let _projects = self.project_writes.read().await;
         let mut state = self.state.lock().await;
         let route = self.planning_repository(&mut state, scope, project, repository)?;
-        Ok((state, route))
+        let registered = state
+            .settings
+            .repository(&route.project_id, &route.repository)?;
+        let binding_revision = if registered.host_project.is_none() {
+            let before = self.settings.read::<Projects>()?;
+            if state.settings.projects.as_ref() != Some(&before.value) {
+                return Err(StorageError::SettingsConflict.into());
+            }
+            Some(before.revision)
+        } else {
+            None
+        };
+        Ok((state, route, binding_revision))
     }
 
     pub(crate) async fn add_planned_task(
@@ -157,7 +194,7 @@ impl Service {
     ) -> Result<TaskRow, ServiceError> {
         let policy = check_brief(&input.brief)?;
         self.storage.database().verify()?;
-        let (state, route) = self
+        let (state, route, binding_revision) = self
             .admission_route(scope, project, input.repository.as_deref())
             .await?;
         let id = match input.id {
@@ -191,6 +228,7 @@ impl Service {
                 project,
                 repository: input.repository.as_deref(),
                 route,
+                binding_revision,
                 identity,
                 brief: input.brief,
                 review: input.review,
@@ -287,7 +325,8 @@ impl Service {
             version,
         } = request;
         self.storage.database().verify()?;
-        let (state, route) = self.admission_route(scope, project, repository).await?;
+        let (state, route, binding_revision) =
+            self.admission_route(scope, project, repository).await?;
         let item = state
             .store
             .item(&route.project_id, id)?
@@ -331,6 +370,7 @@ impl Service {
             project,
             repository,
             route,
+            binding_revision,
             identity,
             brief,
             review: None,
@@ -358,6 +398,7 @@ impl Service {
             project,
             repository,
             route,
+            binding_revision,
             identity,
             brief,
             review,
@@ -372,7 +413,7 @@ impl Service {
         let task = if policy.report_only == Some(true) {
             let destination = if let Some(lane) = &lane {
                 let head = self
-                    .capture_report_base(&identity, planning_commit.as_ref())
+                    .capture_report_base(&identity, &route, planning_commit.as_ref())
                     .await?;
                 Some((lane.clone(), head))
             } else {
@@ -384,9 +425,23 @@ impl Service {
         };
         let task = self.attest_review_entry(task, author_declaration).await?;
         let affected_tests = self.affected_tests(&task, route.checkout.clone()).await;
+        if scope.actor().is_some() {
+            self.verify_registered_checkout(task.identity(), &route.checkout, &route.base)
+                .await
+                .map_err(|error| match error {
+                    ServiceError::Project => ServiceError::AdmissionGitCheckout {
+                        repository: route.repository.clone(),
+                        base: route.base.clone(),
+                    },
+                    other => other,
+                })?;
+        }
+        // Re-resolve after external proof, including the exact T3 project ID.
+        // A concurrent promotion can return its task before attempting to save the binding.
+        let _projects = self.project_writes.write().await;
         let mut state = self.state.lock().await;
         if self.planning_repository(&mut state, scope, project, repository)? != route {
-            return Err(ServiceError::Project);
+            return Err(StorageError::SettingsConflict.into());
         }
         let attached = match &source {
             AdmissionSource::Direct => &[][..],
@@ -402,7 +457,6 @@ impl Service {
         }
         let permission = usage_permission(&state, &route.project_id, &policy);
         let requested_permission = permission.is_some();
-        let admitted = source.admitted_event(caller)?;
         let (prerequisites, blocked) =
             self.resolve_dependencies(&state, task.identity(), &policy.depends_on, scope)?;
         let facts = TaskAdmissionFacts {
@@ -410,25 +464,13 @@ impl Service {
             usage_permission: permission,
             affected_tests,
         };
-        let number = match source {
-            AdmissionSource::Direct => state.store.create_with_facts(&task, &admitted, facts)?,
-            AdmissionSource::Item {
-                source,
-                item,
-                version,
-                rewrite,
-            } => {
-                let check = PromotionCheck {
-                    body: &item.content.body,
-                    version,
-                    source_body: rewrite.then_some(task.brief().text.as_str()),
-                };
-                state
-                    .store
-                    .promote_item_with_facts(source, check, &task, &admitted, stamp(caller), facts)?
-                    .1
+        if let Some(revision) = binding_revision {
+            self.bind_admission_checkout(&mut state, &route, &revision, caller)?;
+            if self.planning_repository(&mut state, scope, project, repository)? != route {
+                return Err(StorageError::SettingsConflict.into());
             }
-        };
+        }
+        let number = source.admit(&mut state.store, &task, caller, facts)?;
         let wait = admission_wait(blocked, requested_permission);
         state.apply_task_wait(&task, wait, true);
         if wait.is_none() && task.first_launch() {
@@ -446,6 +488,38 @@ impl Service {
                 number: Some(number),
             },
         ))
+    }
+
+    fn bind_admission_checkout(
+        &self,
+        state: &mut State,
+        route: &PlanningRepository,
+        revision: &str,
+        caller: &Authority,
+    ) -> Result<(), ServiceError> {
+        let native = self.host.cached_project(&route.host_project)?;
+        self.publish_projects(
+            state,
+            revision,
+            stamp(caller).actor,
+            "Verified T3 checkout at admission",
+            |registry| {
+                let repo = registry
+                    .projects
+                    .get_mut(&route.project_id)
+                    .filter(|project| !project.archived)
+                    .and_then(|project| {
+                        project.repositories.iter_mut().find(|repo| {
+                            repo.origin == route.repository && repo.host_project.is_none()
+                        })
+                    })
+                    .ok_or(StorageError::SettingsConflict)?;
+                repo.host_project = Some(route.host_project.clone());
+                repo.host_project_title = host_project_title(native.title);
+                Ok(())
+            },
+        )?;
+        Ok(())
     }
 
     async fn review_entry_base(&self, repository: &str, url: &str) -> Result<String, ServiceError> {

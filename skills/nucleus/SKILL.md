@@ -20,7 +20,8 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   on stdin. `lane.status` records the disposition.
 - List leads and papercuts with `item.list`. Use `item.add`, `item.edit`,
   `item.park`, `item.drop` or `item.reopen` to maintain them. Reopen a parked or dropped item with `item.reopen [PROJECT] ID [--note NOTE]`; a due revisit stays parked until reopened. Promote approved work with
-  `item.promote [PROJECT] ID`. A lead carries its complexity in the brief.
+  `item.promote [PROJECT] ID`. Use `--repository OWNER/REPO` to select a
+  repository explicitly. A lead carries its complexity in the brief.
   Supply `--complexity` when promoting a papercut. When you receive an item
   assessment message from the board, assess the lead or papercut and record the
   outcome on the item: drop it with the right disposition and reason
@@ -41,7 +42,8 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   - `nucleus project.update PROJECT REVISION --reason TEXT` reads one complete
     entry from `settings.value.projects` on stdin. Keep the existing repository
     entries in order. To re-register an explicitly removed origin, append its
-    `origin`, absolute `path` and `base`. T3 verifies it on first contact.
+    `origin`, absolute `path` and `base`. Nucleus verifies its T3 checkout
+    on planner first contact or dispatch.
   - `nucleus project.reassign ORIGIN DESTINATION REVISION --reason TEXT` moves
     a registered `owner/repo` to an active project by ID.
   - `nucleus project.clear-planner PROJECT REVISION --reason TEXT` clears the
@@ -102,6 +104,11 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   `nucleus planner.actions` before retrying. Keep sensitive data out of reasons.
 - Send an approved brief on stdin to `nucleus task.add [PROJECT]`. For a sweep
   from a scratch thread, run `nucleus task.add PROJECT` with each project's brief.
+  Verified planners can use `task.add` and `item.promote` in any active project
+  with a registered repository and matching T3 checkout. Nucleus binds that
+  checkout on dispatch if needed. A single registered repository can be
+  selected by default. Use `--repository OWNER/REPO` when the destination
+  is ambiguous. Send to planner is available when the item needs assessment.
   Direct admission through `task.add` requires `queue.complexity` in the
   brief front matter. This example uses medium.
 

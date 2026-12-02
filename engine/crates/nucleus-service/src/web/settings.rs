@@ -172,7 +172,7 @@ impl RuntimeSettings {
             .project_for_origin(origin)
             .ok_or_else(|| ServiceError::TellUnknownProject(origin.into()))?;
         self.require_active_project(id)?;
-        (id == project_id && repo.host_project.is_some())
+        (id == project_id)
             .then_some(repo)
             .ok_or(ServiceError::Project)
     }

@@ -1804,6 +1804,9 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
         )
         | ServiceError::Project
         | ServiceError::ProjectRequired
+        | ServiceError::AdmissionNoRepository(_)
+        | ServiceError::AdmissionRepositoryRequired(_)
+        | ServiceError::AdmissionGitCheckout { .. }
         | ServiceError::UnboundCheckout { planner: false, .. }
         | ServiceError::Settings(
             nucleus_store::StorageError::InvalidSettings(_)
