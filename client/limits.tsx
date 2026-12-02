@@ -706,6 +706,25 @@ function ProjectLimitRow({
 export function DispatchLimits(props: DispatchLimitsProps) {
   const { c, state, authority } = props;
   const values = authority?.effective ?? null;
+  const refreshBoard = useRef(props.refreshBoard);
+  refreshBoard.current = props.refreshBoard;
+  const { until, expired } = state.usage;
+  useEffect(() => {
+    if (!until || expired) return;
+    const deadline = Date.parse(until);
+    if (!Number.isFinite(deadline)) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        void refreshBoard.current().catch(() => {});
+      } else {
+        timer = setTimeout(schedule, Math.min(remaining, 2_147_483_647));
+      }
+    };
+    schedule();
+    return () => clearTimeout(timer);
+  }, [until, expired]);
   return (
     <View>
       <UsageSlider c={c} usage={state.usage} save={props.saveUsage} />

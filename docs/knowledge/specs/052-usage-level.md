@@ -137,7 +137,9 @@ Dispatch limits, or `queue.usage`): **low, normal, high, extra high and maximum*
 when it returns to Normal, picked from a calendar in local time. Settings offers
 the end time above Normal (High, Extra high and Maximum), as small text on the
 section's heading row ("No end" or "until <date>"), and moving to a lower level
-clears it (Tom, 2026-11-09). Dispatch limits has no save
+clears it (Tom, 2026-11-09). An open Dispatch limits screen refreshes the
+effective usage when the end time is reached, keeping unsaved edits intact.
+Dispatch limits has no save
 buttons: the level, its end time, task slots and project overrides
 save as they change, an invalid value is not sent, and each section shows
 a brief Saved or the reason it was not saved (Tom, 2026-10-22; Saving… stays quiet, Tom 2026-11-08).

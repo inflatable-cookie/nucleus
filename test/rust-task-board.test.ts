@@ -1200,7 +1200,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     lifecycle: { ...task("held-task", "queued").lifecycle, admittedAtMs: now - 3 * 3_600_000 - 60_000 },
   };
   let dispatch = {
-    usage: "normal", usageUntilMs: null, heavySlots: 2, totalSlots: 2, projectDefaultSlots: 2,
+    usage: "normal", usageUntilMs: null as number | null, heavySlots: 2, totalSlots: 2, projectDefaultSlots: 2,
     projectSlotOverrides: {},
     mode: "running",
   };
@@ -1884,6 +1884,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   await click("Working, 1");
 
   // Dispatch hold writes the Rust Dispatch mode through Settings.
+  dispatch = { ...dispatch, usage: "high", usageUntilMs: clock + 500 };
   await click("Queue controls menu");
   await click("Dispatch hold");
   await eventually(() => writes.length === 1, "the hold is written to the Dispatch domain");
@@ -1893,6 +1894,12 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   await click("Settings");
   assert.equal(dom.window.location.pathname, "/settings");
   await eventually(() => text().includes("Usage level"), "the shared Limits section renders");
+  assert.ok(selector("Usage level slider, High"));
+  const dispatchReadsBeforeExpiry = count("/settings/dispatch");
+  clock += 500;
+  await eventually(() => text().includes("Normal in force"), "the built dark board refreshes at expiry");
+  assert.ok(count("/settings/dispatch") > dispatchReadsBeforeExpiry);
+  assert.equal(count("/settings/storage"), 1, "expiry adds no Storage read");
   const settings = selector("Standalone Nucleus settings");
   const back = selector("Back to board");
   assert.ok(settings && back);
