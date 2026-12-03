@@ -12,7 +12,7 @@ use nucleus_store::StorageError;
 use nucleus_work::WorkError;
 use tokio::sync::{Mutex, mpsc};
 
-use crate::{Service, ServiceError, event};
+use crate::{Service, ServiceError, event, volume::Limit};
 
 pub(crate) struct Merges {
     landed: mpsc::UnboundedSender<(Identity, Head)>,
@@ -104,9 +104,12 @@ impl Service {
         let checkout = worktrees.registered(&route.checkout, &task.repository, &task.id)?;
         let base = task.base.clone();
         let turn = self.merges.fetch_turn(checkout.repository());
-        self.fetch_registered(&checkout, turn.lock_owned().await, move |checkout| {
-            checkout.check_landing(&base, &commit)
-        })
+        self.fetch_registered(
+            &checkout,
+            turn.lock_owned().await,
+            Limit::Check,
+            move |checkout| checkout.check_landing(&base, &commit),
+        )
         .await?;
         Ok(())
     }
