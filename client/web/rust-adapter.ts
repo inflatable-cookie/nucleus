@@ -377,15 +377,25 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
     };
   }
 
+  async function planningProjects() {
+    const [view, caller] = await Promise.all([readProjects(), session()]);
+    const rows = Object.entries(view.settings.value.projects).flatMap(([id, project]) =>
+      !project.archived && (caller.planningProjects === null || caller.planningProjects.includes(id))
+        ? [{ project, board: boardProject(keys.key(id), project) }] : [],
+    );
+    return {
+      projects: rows.map(({ board }) => board),
+      canEditSettings: caller.canEditSettings,
+      repositoryBadges: Object.fromEntries(rows.flatMap(({ project, board }) =>
+        project.repositories.map(repo => [repo.path, generatedProjectBadge(repo.hostProjectTitle?.trim() || board.name.trim() || board.key)]),
+      )),
+    };
+  }
+
   const handlers: Record<string, Handler> = {
     "queue.ui-snapshot": snapshot,
-    projects: async () => {
-      const [view, caller] = await Promise.all([readProjects(), session()]);
-      return Object.entries(view.settings.value.projects).flatMap(([id, project]) =>
-        !project.archived && (caller.planningProjects === null || caller.planningProjects.includes(id))
-          ? [boardProject(keys.key(id), project)] : [],
-      );
-    },
+    projects: async () => (await planningProjects()).projects,
+    "rust.planning-projects": planningProjects,
     "rust.profile-usage": async () => {
       const usage = await rust.profileUsage();
       return {

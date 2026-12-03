@@ -538,17 +538,17 @@ test("026-14b one header selector scopes every view through the selection alone"
   assert.match(ui, /filter=\{filter\}/);
   assert.match(
     ui,
-    /const selection = effectiveSelection\(state\?\.projects \?\? \[\], scope\.projects\)/,
+    /const selection = effectiveSelection\(scopeProjects, scope\.projects\)/,
     "stale keys drop out for every view",
   );
   assert.match(
     ui,
-    /const selection = effectiveSelection\(state\?\.projects \?\? \[\], scope\.projects\);/,
+    /const selection = effectiveSelection\(scopeProjects, scope\.projects\);/,
     "the selection scopes every view",
   );
   assert.match(
     ui,
-    /useInboxBoard\(\{\s*state,\s*selection,/,
+    /useInboxBoard\(\{\s*state,\s*projects:.*?\s*selection,/,
     "the inbox projection receives the selection",
   );
   assert.match(

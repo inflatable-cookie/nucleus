@@ -126,6 +126,8 @@ export function WebApp() {
           })
           .catch(refreshBoard);
       },
+      // The stream does not identify a Settings domain, so any settings event may
+      // be a registry change and must invalidate project-scoped collections.
       settingsChanged: () => {
         invalidateBoard({
           queryKey: ["nucleus"],

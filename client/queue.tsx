@@ -16,6 +16,7 @@ import {
   useProjectScope,
 } from "./project-scope-controls";
 import { useProjectSelectorActions } from "./project-selector-actions";
+import { rustPlanningProjects } from "./rust-contracts";
 import { ProjectManagementView } from "./project-management-view";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as api from "../shared/contracts";
@@ -164,14 +165,17 @@ export function MainSurface({
   // hook, so every surface hydrates from one projection and panel mounts never
   // wait for their own poll.
   const { stateQuery, state } = useBoardState(!(rustBoard && view === "planning"));
-  const fetchProjects = useRpc(api.projects);
+  const fetchProjects = useRpc(rustPlanningProjects);
   const planningProjectQuery = useQuery({
     queryKey: ["nucleus", "planning-projects"],
     queryFn: () => fetchProjects({}),
     enabled: Boolean(rustBoard && view === "planning"),
     staleTime: Infinity,
   });
-  const planningProjectRows = rustBoard ? planningProjectQuery.data : state?.projects;
+  const planningProjectRows = rustBoard ? planningProjectQuery.data?.projects : state?.projects;
+  const planningActive = Boolean(rustBoard && view === "planning");
+  const projectPermissions = planningActive ? planningProjectQuery.data?.canEditSettings : state?.canEditSettings;
+  const repositoryBadges = planningActive ? planningProjectQuery.data?.repositoryBadges : state?.repositoryBadges;
   const { surfaceScope, saveSurfaceScope, unresolvedScope } =
     useSavedScope(!workspaceBoard);
   const [panelScope, setPanelScope] = usePanelScope(
@@ -234,14 +238,14 @@ export function MainSurface({
   const selectorCounts = useMemo(
     () =>
       rustTasks.data
-        ? rustSelectorCounts(state?.projects ?? [], rustTasks.data)
+        ? rustSelectorCounts((planningActive ? planningProjectRows : state?.projects) ?? [], rustTasks.data)
         : (state?.queuedCounts ?? []),
-    [rustTasks.data, state?.projects, state?.queuedCounts],
+    [rustTasks.data, state?.projects, state?.queuedCounts, planningActive, planningProjectRows],
   );
   // The selector's row actions (nucleus#1430) refresh the board after each save; Remove opens the shared removal dialog below.
   const projectSelector = useProjectSelectorActions(
-    () => stateQuery.refetch(),
-    state?.canEditSettings === true,
+    () => planningActive ? planningProjectQuery.refetch() : stateQuery.refetch(),
+    projectPermissions === true,
   );
   const [removingProject, setRemovingProject] = useState<api.Project | null>(
     null,
@@ -346,9 +350,10 @@ export function MainSurface({
   // Stale saved keys (a removed project) drop out, so every view treats them alike.
   // The selection is the only filter state (nucleus#1476): an empty selection shows
   // all projects in every scoped view, and clearing the last project restores them.
-  const selection = effectiveSelection(state?.projects ?? [], scope.projects);
+  const scopeProjects = (planningActive ? planningProjectRows : state?.projects) ?? [];
+  const selection = effectiveSelection(scopeProjects, scope.projects);
   const projectForRepository = (repoPath: string, origin?: string | null) =>
-    state?.projects.find((project) =>
+    (planningActive ? planningProjectRows : state?.projects)?.find((project) =>
       projectHasRepository(project, repoPath, origin),
     );
   const [rustBusy, setRustBusy] = useState(false);
@@ -384,12 +389,13 @@ export function MainSurface({
       return {
         name: project?.name ?? origin ?? identity.repository,
         key: project?.key,
-        badge: (repo?.path && state?.repositoryBadges?.[repo.path]) || null,
+        badge: (repo?.path && repositoryBadges?.[repo.path]) || null,
       };
     },
   };
   const inbox = useInboxBoard({
     state,
+    projects: planningActive ? planningProjectRows : state?.projects,
     selection,
     lanes,
     boardLeads,
@@ -437,9 +443,9 @@ export function MainSurface({
     lanes.find((lane) => lane.key === key)?.title ?? key;
   /** A project's T3 badge, from its first repository with one. */
   const itemBadge = (key: string) => {
-    const project = state?.projects.find((candidate) => candidate.key === key);
+    const project = (planningActive ? planningProjectRows : state?.projects)?.find((candidate) => candidate.key === key);
     const path = project?.repositories.find(
-      (repo) => repo.path && state?.repositoryBadges?.[repo.path],
+      (repo) => repo.path && repositoryBadges?.[repo.path],
     )?.path;
     return (path && state?.repositoryBadges?.[path]) || null;
   };
@@ -569,7 +575,7 @@ export function MainSurface({
       c={c}
       view={view}
       counts={inbox.counts}
-      loaded={Boolean(state)}
+      loaded={Boolean(planningActive ? planningProjectRows : state)}
       pendingCounts={[
         ...(!decisionsQuery.data ? ["needs" as const] : []),
         ...(!planQuery.data ? ["planning" as const] : []),
@@ -603,7 +609,7 @@ export function MainSurface({
       }
       projectActions={{
         ...projectSelector.actions,
-        ...(state?.canEditSettings === true
+        ...(projectPermissions === true
           ? { remove: setRemovingProject }
           : {}),
       }}
@@ -764,7 +770,7 @@ export function MainSurface({
                   })
                 }
                 onCancel={dropPlanEdit}
-                repositoryBadges={state?.repositoryBadges}
+                repositoryBadges={repositoryBadges}
                 tasks={state?.tasks ?? []}
                 taskCounts={taskCounts}
                 queuedCounts={state?.queuedCounts ?? []}
