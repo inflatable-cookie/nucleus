@@ -351,6 +351,7 @@ pub(crate) mod git_gate {
     #[derive(Default)]
     pub struct Gate {
         pub entered: AtomicUsize,
+        pub entered_notify: tokio::sync::Notify,
         /// Hold only this many calls. Zero holds every call until release.
         pub holds: AtomicUsize,
         /// Count and hold only Git commands with this argument.
@@ -399,6 +400,7 @@ pub(crate) mod git_gate {
         let gate = gates().lock().unwrap().get(path).cloned();
         if let Some(gate) = gate.filter(|gate| gate.only.get().is_none_or(|only| matches(only))) {
             let earlier = gate.entered.fetch_add(1, Ordering::SeqCst);
+            gate.entered_notify.notify_one();
             let holds = gate.holds.load(Ordering::SeqCst);
             if earlier < gate.skip || (holds != 0 && earlier - gate.skip >= holds) {
                 return;

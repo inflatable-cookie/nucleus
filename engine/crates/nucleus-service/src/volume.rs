@@ -287,6 +287,13 @@ impl WorkVolume {
                     since: Instant::now(),
                 }),
             };
+            // Tests can start a shortened deadline only after their claim is ready.
+            #[cfg(test)]
+            if matches!(limit, Limit::Retire) {
+                self.gates
+                    .pause(owner, "starting the volume deadline")
+                    .await;
+            }
             let Ok(done) = time::timeout(deadline, answered).await else {
                 service_log!(
                     "{owner}: {step} did not return within {}s",
@@ -415,8 +422,8 @@ pub(crate) mod gates {
         // Dropping the sender also releases the call if a test unwinds.
         pub(crate) fn install(
             &self,
-            owner: &'static str,
-            step: &'static str,
+            owner: &str,
+            step: &str,
         ) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
             let (entered, waiting) = oneshot::channel();
             let (release, held) = oneshot::channel();

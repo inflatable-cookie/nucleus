@@ -19,9 +19,13 @@ impl Drop for ReleaseGit {
 
 impl ReleaseGit {
     async fn wait_for_call(&self, call: usize) {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while self.0.entered.load(Ordering::SeqCst) < call {
-                tokio::time::sleep(Duration::from_millis(5)).await;
+        tokio::time::timeout(Duration::from_mins(1), async {
+            loop {
+                let notified = self.0.entered_notify.notified();
+                if self.0.entered.load(Ordering::SeqCst) >= call {
+                    break;
+                }
+                notified.await;
             }
         })
         .await
@@ -309,8 +313,25 @@ async fn claimed_retirement_keeps_http_stop_and_shell_responsive_past_the_volume
         volume.unreturned = 1;
         let other = cancelled_cleanup_task(&fixture.service).await;
         let after = fixture.checkpoint("after-claim", 0);
+        let (deadline_ready, start_deadline) = fixture.service.volume.gates.install(
+            &fixture.row.task.identity().id,
+            "starting the volume deadline",
+        );
         fixture.wake().await;
-        let (outcome, ()) = tokio::join!(fixture.pass(), after.wait_for_call(1));
+        let pass = fixture.pass();
+        tokio::pin!(pass);
+        tokio::select! {
+            result = &mut pass => panic!("retirement finished before the claim: {result:?}"),
+            () = async {
+                after.wait_for_call(1).await;
+                tokio::time::timeout(Duration::from_mins(1), deadline_ready)
+                    .await
+                    .expect("volume deadline readiness timed out")
+                    .expect("volume deadline is ready");
+            } => {}
+        }
+        start_deadline.send(()).expect("volume deadline is waiting");
+        let outcome = pass.await;
         assert_call_held(&outcome);
         fixture.assert_untouched(operation);
         let progress = tokio::time::timeout(Duration::from_secs(2), async {
@@ -404,14 +425,17 @@ async fn a_path_replaced_after_the_move_claim_is_preserved() {
     let fixture = RemovalFixture::at(RetirementOperation::Move).await;
     let after = fixture.checkpoint("after-claim", 0);
     fixture.wake().await;
-    let replace = async {
-        after.wait_for_call(1).await;
-        fs::rename(&fixture.path, fixture.home.path().join("saved-checkout")).unwrap();
-        fs::create_dir(&fixture.path).unwrap();
-        fs::write(fixture.path.join("new-content"), "keep").unwrap();
-        after.0.release();
-    };
-    let (outcome, ()) = tokio::join!(fixture.pass(), replace);
+    let pass = fixture.pass();
+    tokio::pin!(pass);
+    tokio::select! {
+        result = &mut pass => panic!("retirement finished before the claim: {result:?}"),
+        () = after.wait_for_call(1) => {}
+    }
+    fs::rename(&fixture.path, fixture.home.path().join("saved-checkout")).unwrap();
+    fs::create_dir(&fixture.path).unwrap();
+    fs::write(fixture.path.join("new-content"), "keep").unwrap();
+    after.0.release();
+    let outcome = pass.await;
     assert!(
         matches!(outcome, Err(ServiceError::CheckoutRetained(_))),
         "{outcome:?}"
