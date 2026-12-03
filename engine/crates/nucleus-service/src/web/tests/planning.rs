@@ -1241,3 +1241,118 @@ async fn paired_item_authors_and_actors_have_labels_from_stored_rows() {
         assert_eq!(history[0]["actorLabel"], expected, "{id}");
     }
 }
+
+/// A plan of 205 steps is past the board's old 200-entry cap. The native store
+/// keeps every step in saved order through an edit that crosses the old cutoff.
+#[tokio::test]
+async fn native_plan_round_trips_more_than_two_hundred_steps() {
+    const STEPS: usize = 205;
+    const BODY_BOUND: usize = 6 * nucleus_store::planning::MAX_TEXT_BYTES + 64 * 1024;
+    let (_home, service, _planner_host) =
+        enrolled_fixture(GitHub::new("fixture").expect("client")).await;
+    let api = router(
+        Arc::new(service),
+        [planner_controller(PLANNER_KEY, "planner")],
+    );
+    let plan = format!("{PROJECT}/plan");
+    for index in 0..STEPS {
+        let path = format!("{PROJECT}/lanes/{}", plan_lane_key(index));
+        let doc = json!({"version": 0, "title": format!("Lane {index}"), "aim": "Ship", "document": "Release"});
+        assert_eq!(
+            put_as(&api, &path, &PLANNER_KEY, &doc).await.status(),
+            StatusCode::OK
+        );
+    }
+    let horizons = ["now", "next", "later"];
+    let seeded: Vec<Value> = (0..STEPS)
+        .map(|index| {
+            json!({
+                "key": plan_lane_key(index),
+                "horizon": horizons[index % 3],
+                "doneWhen": if index % 4 == 0 { format!("Shipped {index}") } else { String::new() },
+                "statusNote": format!("Note {index}"),
+            })
+        })
+        .collect();
+    let saved = put_as(
+        &api,
+        &plan,
+        &PLANNER_KEY,
+        &json!({"version": 0, "lanes": seeded}),
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    assert_eq!(json_body(saved).await["version"], 1);
+    let read = plan_view(&api, &plan).await;
+    assert_eq!(read["version"], 1);
+    assert_eq!(
+        read["lanes"],
+        json!(seeded),
+        "the first read is the saved order"
+    );
+
+    let mut edited = seeded.clone();
+    let moved = edited.remove(10);
+    edited.insert(202, moved);
+    edited[199]["statusNote"] = json!("Edited before the cutoff");
+    edited[201]["doneWhen"] = json!("Edited across the cutoff");
+    edited[202]["horizon"] = json!("next");
+    let body = json!({"version": 1, "lanes": edited});
+    assert!(
+        body.to_string().len() < BODY_BOUND,
+        "a 205-step save is within the native bound"
+    );
+    let save = put_as(&api, &plan, &PLANNER_KEY, &body).await;
+    assert_eq!(save.status(), StatusCode::OK);
+    assert_eq!(json_body(save).await["version"], 2);
+
+    let stored = plan_view(&api, &plan).await;
+    assert_eq!(stored["version"], 2);
+    assert_eq!(stored["lanes"].as_array().map(Vec::len), Some(STEPS));
+    assert_eq!(
+        stored["lanes"],
+        json!(edited),
+        "the readback is the saved order"
+    );
+    assert_eq!(stored["lanes"][202]["key"], json!(plan_lane_key(10)));
+
+    // The same route refuses what the store refuses, and a refused save changes nothing.
+    let current = json!(edited);
+    let stale = put_as(
+        &api,
+        &plan,
+        &PLANNER_KEY,
+        &json!({"version": 1, "lanes": current}),
+    )
+    .await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    let mut duplicate = edited.clone();
+    duplicate.push(edited[0].clone());
+    let mut unknown = edited.clone();
+    unknown[STEPS - 1]["key"] = json!("no_such_lane");
+    let mut newline = edited.clone();
+    newline[150]["doneWhen"] = json!("first\nsecond");
+    let mut too_long = edited.clone();
+    too_long[150]["doneWhen"] = json!("x".repeat(301));
+    for refused in [duplicate, unknown, newline, too_long] {
+        let response = put_as(
+            &api,
+            &plan,
+            &PLANNER_KEY,
+            &json!({"version": 2, "lanes": refused}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+    let after = plan_view(&api, &plan).await;
+    assert_eq!(after["version"], 2);
+    assert_eq!(after["lanes"], json!(edited));
+}
+
+fn plan_lane_key(index: usize) -> String {
+    format!("lane_{index:03}")
+}
+
+async fn plan_view(api: &Router, plan: &str) -> Value {
+    json_body(get_as(api, plan, &PLANNER_KEY).await).await
+}
