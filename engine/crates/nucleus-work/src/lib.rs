@@ -69,6 +69,8 @@ pub enum WorkError {
     Initializing,
     #[error("the task checkout has no published Git index")]
     MissingIndex,
+    #[error("the Git worktree is locked")]
+    Locked,
     #[error("the task checkout is missing")]
     MissingCheckout,
     #[error("a previous quarantine still needs its checkout or branch checked")]
@@ -133,6 +135,7 @@ pub enum Retirement {
 pub enum TerminalWorkspace {
     Workspace(Workspace),
     Detached,
+    DetachedWithFiles,
 }
 
 /// An in-memory request to claim one retirement mutation or confirm its result.
@@ -840,7 +843,7 @@ impl Checkout<'_> {
 
     /// Observe the owned checkout for terminal task retirement. A folder at the
     /// task path with no `.git` entry and no listing in `git worktree list` is
-    /// already detached.
+    /// already detached. Any contents in it lack Git custody evidence.
     ///
     /// # Errors
     /// Returns an error if the checkout cannot be verified or belongs elsewhere.
@@ -851,7 +854,11 @@ impl Checkout<'_> {
         if missing(&self.path.join(".git"))?
             && !self.listed_in_worktrees(&self.retirement_repository()?)?
         {
-            return Ok(TerminalWorkspace::Detached);
+            return Ok(if fs::read_dir(&self.path)?.next().transpose()?.is_some() {
+                TerminalWorkspace::DetachedWithFiles
+            } else {
+                TerminalWorkspace::Detached
+            });
         }
         self.observe_for_retirement()
             .map(TerminalWorkspace::Workspace)
@@ -889,6 +896,59 @@ impl Checkout<'_> {
             && (self.pending_trash()?.is_some() || self.prunable_identity()?.is_some()))
     }
 
+    /// Check for a remaining filesystem entry without following a foreign checkout.
+    ///
+    /// # Errors
+    /// Returns an error if the work root or path cannot be inspected.
+    pub fn retained_path_exists(&self) -> Result<bool, WorkError> {
+        self.worktrees.root.verify()?;
+        let exists = !missing(&self.path)?;
+        self.worktrees.root.verify()?;
+        Ok(exists)
+    }
+
+    /// Check for owned, finalized trash created since a cleanup obligation opened.
+    ///
+    /// # Errors
+    /// Returns an error if the work root or its trash cannot be inspected.
+    pub fn has_retired_checkout_since(&self, since_ms: u64) -> Result<bool, WorkError> {
+        self.worktrees.root.verify()?;
+        let root = self.worktrees.root.path().join(TRASH);
+        if missing(&root)? {
+            return Ok(false);
+        }
+        if root.canonicalize()? != root {
+            return Err(WorkError::WrongCheckout);
+        }
+        let prefix = self.trash_prefix();
+        for entry in fs::read_dir(root)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if !trash_name(name).is_some_and(|(task, at)| task == prefix && at >= since_ms) {
+                continue;
+            }
+            let path = entry.path();
+            let entry_info = path.symlink_metadata()?;
+            if !entry_info.is_dir() || !missing(&path.with_extension("pending"))? {
+                continue;
+            }
+            let moved = path.join(TRASH_CHECKOUT);
+            if !missing(&moved)? {
+                let info = moved.symlink_metadata()?;
+                if info.is_dir()
+                    && owns_stamp(
+                        &path.join(TRASH_MARKER),
+                        &trash_stamp(name, &entry_info, &info),
+                    )
+                {
+                    return missing(&self.path);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     fn retire_prunable_registration<'a>(
         &'a self,
         expected: Option<(&Path, RegistrationStamp)>,
@@ -915,7 +975,7 @@ impl Checkout<'_> {
         if expected.is_some_and(|(path, stamp)| path != admin || stamp != registration) {
             return Ok(Retirement::Retained);
         }
-        self.require_unlocked(&admin)?;
+        Self::require_unlocked(&admin)?;
         let common = admin
             .parent()
             .and_then(Path::parent)
@@ -1043,7 +1103,7 @@ impl Checkout<'_> {
             return Err(WorkError::WrongCheckout);
         }
         if let Some((admin, _, _)) = self.prunable_identity()? {
-            self.require_unlocked(&admin)?;
+            Self::require_unlocked(&admin)?;
             let _step = self.admit()?;
             self.remove(&["--force"])?;
         }
@@ -1349,7 +1409,7 @@ impl Checkout<'_> {
         self.retire_to_trash(published, deletions_only, &mut admission)
     }
 
-    /// Move an already-detached terminal task folder (no `.git` and not listed
+    /// Move an empty detached terminal task folder (no `.git` and not listed
     /// in `git worktree list`) into same-volume trash under the caller's
     /// admission guard, then admit cleanup of any stale registration separately.
     ///
@@ -1368,7 +1428,8 @@ impl Checkout<'_> {
             return Err(WorkError::WrongCheckout);
         }
         let link = self.path.join(".git");
-        if !missing(&link)? {
+        let empty = || Ok::<_, WorkError>(fs::read_dir(&self.path)?.next().transpose()?.is_none());
+        if !missing(&link)? || !empty()? {
             return Ok(Retirement::Retained);
         }
         let repository_link = self.repository.join(".git");
@@ -1384,7 +1445,8 @@ impl Checkout<'_> {
         self.retire_via_trash(&metadata, None, &mut admission, || {
             Ok(missing(&link)?
                 && path_stamp(&repository_link)? == repository_stamp
-                && path_stamp(&registrations)? == registrations_stamp)
+                && path_stamp(&registrations)? == registrations_stamp
+                && empty()?)
         })
     }
 
@@ -1402,7 +1464,7 @@ impl Checkout<'_> {
         if head != *published {
             return Ok(Retirement::Retained);
         }
-        self.require_unlocked(&admin)?;
+        Self::require_unlocked(&admin)?;
         self.retire_via_trash(
             &metadata,
             Some(PublishedCheckout {
@@ -1686,20 +1748,12 @@ impl Checkout<'_> {
         Ok(self.worktrees.custody.mutate()?)
     }
 
-    fn require_unlocked(&self, admin: &Path) -> Result<(), WorkError> {
+    fn require_unlocked(admin: &Path) -> Result<(), WorkError> {
         if initializing(admin)? {
             return Err(WorkError::Initializing);
         }
         if !missing(&admin.join("locked"))? {
-            return Err(self.git_failure(
-                &self.repository,
-                GitOperation::Other,
-                "git worktree remove".into(),
-                GitFailure::Refused {
-                    code: GitFailureCode::RepositoryUnavailable,
-                    detail: "worktree is locked".into(),
-                },
-            ));
+            return Err(WorkError::Locked);
         }
         Ok(())
     }

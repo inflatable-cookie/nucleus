@@ -5,6 +5,8 @@ mod backups;
 mod barge;
 mod board_state;
 pub use board_state::BoardTimes;
+mod checkout_cleanup;
+pub use checkout_cleanup::{CheckoutCleanup, CleanupDisposition, CleanupRecord, CleanupResolution};
 mod dependencies;
 mod github_accounts;
 mod inbox;
@@ -328,6 +330,7 @@ impl Store {
         let mut connection = Self::connect_database(&path, OpenFlags::SQLITE_OPEN_CREATE)?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         Self::prepare_schema(&tx, &path, storage.backup())?;
+        tx.execute_batch(checkout_cleanup::SCHEMA)?;
         let pending_project_import = tx.query_row(
             "SELECT EXISTS (SELECT 1 FROM legacy_project_import WHERE pending IS NOT NULL)",
             [],

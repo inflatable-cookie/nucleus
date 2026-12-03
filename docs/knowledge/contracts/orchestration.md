@@ -494,9 +494,32 @@ custody through its matching prunable Git registration. Git-ignored output goes
 with the checkout. Modified, added, non-ignored untracked or uncertain contents
 retain it. A cancelled task retires a clean or deletion-only checkout once its
 HEAD is proved published on an origin branch.
+
+A detached task directory with files and no Git registration stays in place.
+An empty detached directory can enter recoverable trash under the same guards
+when it has no unresolved cleanup obligation.
+When an observation shows that files remain and safe retirement cannot be
+proved, Nucleus records one cleanup obligation in task history. Temporary
+failures, including unavailable Git registration reads, stay on automatic
+retry. The obligation follows the task's responsible planner.
+
+Run `nucleus checkout.cleanup` to list your open obligations and
+`nucleus checkout.cleanup REF` to read the checkout location, reason, next
+action or recorded resolution. Nucleus settles an open obligation when it
+verifies retirement to owned trash and confirms Git registration cleanup.
+The responsible planner can also record the disposition with
+`nucleus checkout.dispose REF --obligation-id ID --reason TEXT --retained-at LOCATION`.
+Use the `obligationId` from the read, and supply the location of retained work
+or pass `--removed` in place of `--retained-at LOCATION` once the files are
+removed. The reason explains what happened. The command records the actor and
+evidence in task history, and ends automatic cleanup for that disposition.
+Deliberately reopening a terminal task lets its next closeout assess the
+checkout again. Earlier dispositions remain in task history.
+Acknowledging a notice leaves the obligation open.
+
 Already archived, absent and deleted threads count as settled for archival.
 Retirement waits while a listed task thread is active or has unknown activity.
-See [Spec 070 rulings 34, 58 and 84](../specs/070-small-engine.md#rulings)
+See [Spec 070 rulings 34, 58, 84 and 85](../specs/070-small-engine.md#rulings)
 and [worktree custody](../../../engine/crates/nucleus-work/src/lib.rs).
 
 ### Published source

@@ -216,6 +216,30 @@ pub(super) enum Action {
     /// List recent planner actions with their reasons and outcomes.
     #[command(name = "planner.actions")]
     PlannerActions,
+    /// List your open checkout cleanup obligations, or read one task's record.
+    #[command(name = "checkout.cleanup")]
+    CheckoutCleanup {
+        /// Task ID or public reference, such as repo#42.
+        id: Option<String>,
+    },
+    /// Record how you dealt with a retained task checkout.
+    #[command(name = "checkout.dispose")]
+    CheckoutDispose {
+        /// Task ID or public reference, such as repo#42.
+        id: String,
+        /// The obligationId from checkout.cleanup.
+        #[arg(long)]
+        obligation_id: i64,
+        /// What happened to the files.
+        #[arg(long)]
+        reason: String,
+        /// Where the retained work can be found.
+        #[arg(long, required_unless_present = "removed", conflicts_with = "removed")]
+        retained_at: Option<String>,
+        /// Confirm the files were removed.
+        #[arg(long)]
+        removed: bool,
+    },
     /// Release an operator-owned merge hold. Use only on the operator's instruction.
     #[command(name = "merge-hold.release")]
     MergeHoldRelease {
@@ -582,6 +606,39 @@ impl Action {
                 ));
             }
             A::PlannerActions => return Ok((Method::GET, "/v1/planner/actions".into(), None)),
+            A::CheckoutCleanup { id } => {
+                let path = if let Some(id) = id {
+                    format!(
+                        "/v1/planner/tasks/{}/checkout-cleanup",
+                        super::task_segment(&id)?
+                    )
+                } else {
+                    "/v1/planner/checkout-cleanup".into()
+                };
+                return Ok((Method::GET, path, None));
+            }
+            A::CheckoutDispose {
+                id,
+                obligation_id,
+                reason,
+                retained_at,
+                ..
+            } => {
+                let disposition = retained_at.map_or_else(
+                    || json!({"outcome": "removed"}),
+                    |location| json!({"outcome": "retained", "location": location}),
+                );
+                return Ok((
+                    Method::POST,
+                    format!(
+                        "/v1/planner/tasks/{}/checkout-cleanup",
+                        super::task_segment(&id)?
+                    ),
+                    Some(
+                        json!({"obligationId": obligation_id, "reason": reason, "disposition": disposition}),
+                    ),
+                ));
+            }
             A::ProjectsGet => return Ok((Method::GET, "/v1/settings/projects".into(), None)),
             A::ProjectUpdate {
                 project,
@@ -1219,6 +1276,7 @@ mod tests {
             (["hosts.get"], "/v1/settings/hosts"),
             (["storage.get"], "/v1/settings/storage"),
             (["planner.actions"], "/v1/planner/actions"),
+            (["checkout.cleanup"], "/v1/planner/checkout-cleanup"),
         ] {
             let (method, requested, body) = request(&args).request().expect("read request");
             assert_eq!(method, reqwest::Method::GET);
@@ -1787,6 +1845,43 @@ mod tests {
         let controller = Cli::try_parse_from(input.into_iter().chain(["QA", "Qualification"]))
             .expect("controller edit");
         assert!(matches!(controller.action, Action::Planning(action) if !action.uses_ticket()));
+    }
+
+    #[test]
+    fn checkout_disposition_requires_one_outcome_and_explains_the_files() {
+        let base = [
+            "nucleus",
+            "checkout.dispose",
+            "repo#42",
+            "--obligation-id",
+            "7",
+            "--reason",
+            "Saved the draft",
+        ];
+        assert!(Cli::try_parse_from(base).is_err());
+        assert!(
+            Cli::try_parse_from(
+                base.into_iter()
+                    .chain(["--removed", "--retained-at", "/saved"])
+            )
+            .is_err()
+        );
+        let parsed =
+            Cli::try_parse_from(base.into_iter().chain(["--retained-at", "/saved"])).unwrap();
+        let Action::Planning(action) = parsed.action else {
+            panic!("expected a planning command");
+        };
+        let (method, path, body) = action.request().unwrap();
+        assert_eq!(method, Method::POST);
+        assert_eq!(path, "/v1/planner/tasks/repo%2342/checkout-cleanup");
+        assert_eq!(
+            body,
+            Some(json!({
+                "obligationId": 7,
+                "reason": "Saved the draft",
+                "disposition": {"outcome": "retained", "location": "/saved"},
+            }))
+        );
     }
 
     #[test]

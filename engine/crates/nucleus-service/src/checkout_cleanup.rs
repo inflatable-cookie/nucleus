@@ -1,0 +1,277 @@
+use nucleus_core::Task;
+use nucleus_store::{
+    CheckoutCleanup, CleanupDisposition, CleanupRecord, CleanupResolution, StoreError, TaskRow,
+};
+use nucleus_work::Checkout;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    ControllerScope, Service, ServiceError, now_ms,
+    pass::{RetirementEvidence, checkout_retained, checkout_retirement_wait, retirement_deferred},
+    project_archive::MAX_REASON_CHARS,
+    schedule::Priority,
+    volume::Limit,
+};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CleanupView {
+    task: String,
+    obligation_id: i64,
+    #[serde(flatten)]
+    cleanup: CheckoutCleanup,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resolution: Option<CleanupResolution>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_action: Option<&'static str>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct DispositionRequest {
+    obligation_id: i64,
+    reason: String,
+    disposition: CleanupDisposition,
+}
+
+impl Service {
+    #[expect(
+        clippy::redundant_closure_for_method_calls,
+        reason = "the method path is not general over the checkout's lifetime"
+    )]
+    pub(super) async fn record_checkout_retention(
+        &self,
+        row: &TaskRow,
+        checkout: &Checkout<'_>,
+        error: ServiceError,
+    ) -> Result<ServiceError, ServiceError> {
+        let reason = match error {
+            ServiceError::CheckoutUnproved(reason) | ServiceError::ReportCheckout(reason) => reason,
+            ServiceError::Workspace(nucleus_work::WorkError::Locked) => {
+                "The Git worktree is locked."
+            }
+            error => return Ok(error),
+        };
+        let present = self
+            .checkout_job(
+                checkout,
+                "confirming the retained checkout path",
+                Limit::Check,
+                |checkout| checkout.retained_path_exists(),
+            )
+            .await?;
+        if !present {
+            return Ok(ServiceError::CheckoutRetained(
+                "The checkout changed during retirement. Checking again.".into(),
+            ));
+        }
+        let id = &row.task.identity().id;
+        let mut state = self.state.lock().await;
+        let cleanup = CheckoutCleanup {
+            checkout: checkout.path().display().to_string(),
+            reason: reason.into(),
+        };
+        if state.store.open_checkout_cleanup(id, &cleanup, now_ms())? {
+            self.publish(id, row.version);
+        }
+        Ok(match error {
+            ServiceError::CheckoutUnproved(_)
+            | ServiceError::Workspace(nucleus_work::WorkError::Locked) => checkout_retained(),
+            error => error,
+        })
+    }
+
+    pub(super) async fn confirm_checkout_cleanup(
+        &self,
+        row: &TaskRow,
+        checkout: &Checkout<'_>,
+        pending: &CleanupRecord,
+        evidence: Option<&RetirementEvidence>,
+    ) -> Result<(), ServiceError> {
+        let evidence = evidence.ok_or_else(retirement_deferred)?;
+        let since = u64::try_from(pending.opened_at).unwrap_or_default();
+        let trashed = self
+            .checkout_job(
+                checkout,
+                "verifying recoverable checkout trash",
+                Limit::Check,
+                move |checkout| checkout.has_retired_checkout_since(since),
+            )
+            .await?;
+        if !trashed {
+            return Err(ServiceError::CheckoutRetained(
+                "Cleanup could not be verified. The responsible planner can use checkout.cleanup."
+                    .into(),
+            ));
+        }
+        let mut state = self.state.lock().await;
+        evidence
+            .recheck(&state, &row.task)
+            .map_err(checkout_retirement_wait)?;
+        let id = &row.task.identity().id;
+        if state.store.resolve_checkout_cleanup(
+            id,
+            pending.id,
+            &CleanupResolution::Automatic,
+            now_ms(),
+        )? {
+            self.publish(id, row.version);
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn planner_checkout_cleanups(
+        &self,
+        scope: &ControllerScope,
+    ) -> Result<Vec<CleanupView>, ServiceError> {
+        let actor = scope.actor().ok_or(ServiceError::PlannerAuthorityRefused)?;
+        let ids = {
+            let state = self.state.lock().await;
+            state.store.pending_checkout_cleanup()?
+        };
+        let mut pending = Vec::new();
+        for id in ids {
+            if let Some(view) = self.read_checkout_cleanup(scope, &id, actor).await?
+                && view.resolution.is_none()
+            {
+                pending.push(view);
+            }
+        }
+        Ok(pending)
+    }
+
+    pub(crate) async fn planner_checkout_cleanup(
+        &self,
+        scope: &ControllerScope,
+        id: &str,
+    ) -> Result<CleanupView, ServiceError> {
+        let actor = scope.actor().ok_or(ServiceError::PlannerAuthorityRefused)?;
+        self.read_checkout_cleanup(scope, id, actor)
+            .await?
+            .ok_or(ServiceError::Missing)
+    }
+
+    async fn read_checkout_cleanup(
+        &self,
+        scope: &ControllerScope,
+        id: &str,
+        actor: &str,
+    ) -> Result<Option<CleanupView>, ServiceError> {
+        let settings = self.settings_changes.subscribe();
+        let routes = self.project_changes.subscribe();
+        let row = self.task(id).await?;
+        if !self.can_dispose_checkout(&row.task, actor).await? {
+            return Ok(None);
+        }
+        let state = self.state.lock().await;
+        scope.task(&state, row.task.identity())?;
+        if settings.has_changed().unwrap_or(true) || routes.has_changed().unwrap_or(true) {
+            return Err(StoreError::StaleTask.into());
+        }
+        let Some(cleanup) = state.store.checkout_cleanup(id)? else {
+            return Ok(None);
+        };
+        Ok(Some(cleanup_view(
+            &row,
+            cleanup,
+            state.store.checkout_cleanup_resolution(id)?,
+        )))
+    }
+
+    pub(crate) async fn dispose_checkout(
+        &self,
+        scope: &ControllerScope,
+        id: &str,
+        request: DispositionRequest,
+    ) -> Result<CleanupView, ServiceError> {
+        let actor = scope.actor().ok_or(ServiceError::PlannerAuthorityRefused)?;
+        let reason = disposition_text(&request.reason)?;
+        let disposition = match request.disposition {
+            CleanupDisposition::Retained { location } => CleanupDisposition::Retained {
+                location: disposition_text(&location)?,
+            },
+            CleanupDisposition::Removed => CleanupDisposition::Removed,
+        };
+        let settings = self.settings_changes.subscribe();
+        let routes = self.project_changes.subscribe();
+        let row = self.task(id).await?;
+        if !self.can_dispose_checkout(&row.task, actor).await? {
+            return Err(ServiceError::PlannerAuthorityRefused);
+        }
+        let _fence = self.effect(&row).await?;
+        let mut state = self.state.lock().await;
+        scope.task(&state, row.task.identity())?;
+        if settings.has_changed().unwrap_or(true)
+            || routes.has_changed().unwrap_or(true)
+            || !row.task.phase().is_terminal()
+        {
+            return Err(StoreError::StaleTask.into());
+        }
+        // A claimed retirement step can outlast the task fence after a deadline.
+        if let Some(error @ nucleus_store::StorageError::CallHeld { .. }) = self.volume.refusal(id)
+        {
+            return Err(nucleus_work::WorkError::from(error).into());
+        }
+        let cleanup = state
+            .store
+            .checkout_cleanup(id)?
+            .ok_or(ServiceError::Missing)?;
+        if cleanup.id != request.obligation_id {
+            return Err(StoreError::StaleTask.into());
+        }
+        let resolution = CleanupResolution::Planner {
+            actor: actor.into(),
+            reason,
+            disposition,
+        };
+        if state
+            .store
+            .resolve_checkout_cleanup(id, cleanup.id, &resolution, now_ms())?
+        {
+            self.wake_task(&mut state, id, row.version, Priority::Closeout);
+        } else if state.store.checkout_cleanup_resolution(id)?.as_ref() != Some(&resolution) {
+            return Err(ServiceError::CheckoutCleanupSettled);
+        }
+        Ok(cleanup_view(&row, cleanup, Some(resolution)))
+    }
+
+    async fn can_dispose_checkout(&self, task: &Task, actor: &str) -> Result<bool, ServiceError> {
+        let state = self.state.lock().await;
+        let eligible = state.verified_controller(actor)
+            && state
+                .settings
+                .project_for_task(task.identity())
+                .is_some_and(|(id, project, _)| {
+                    !project.archived
+                        && (task.identity().origin_thread.as_deref() == Some(actor)
+                            || state.live_planner_project(actor) == Some(id))
+                });
+        drop(state);
+        Ok(eligible && self.responsible_planner(task).await?.as_deref() == Some(actor))
+    }
+}
+
+fn disposition_text(text: &str) -> Result<String, ServiceError> {
+    let text = text.trim();
+    if text.is_empty() || text.chars().count() > MAX_REASON_CHARS {
+        return Err(ServiceError::CheckoutDispositionInput);
+    }
+    Ok(text.into())
+}
+
+fn cleanup_view(
+    row: &TaskRow,
+    cleanup: CleanupRecord,
+    resolution: Option<CleanupResolution>,
+) -> CleanupView {
+    let next_action = resolution.is_none().then_some(
+        "Inspect the checkout. Restore proof for automatic cleanup or record what happened using nucleus checkout.dispose.",
+    );
+    CleanupView {
+        task: row.reference().into_owned(),
+        obligation_id: cleanup.id,
+        cleanup: cleanup.finding,
+        resolution,
+        next_action,
+    }
+}

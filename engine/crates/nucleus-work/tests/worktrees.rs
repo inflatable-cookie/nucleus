@@ -1352,7 +1352,7 @@ fn a_missing_work_root_is_unavailable_rather_than_an_absent_checkout() {
 }
 
 #[test]
-fn terminal_retirement_trashes_detached_folder_without_git_metadata_and_keeps_listed_worktrees() {
+fn terminal_retirement_keeps_unproved_files_and_trashes_an_empty_detached_directory() {
     let root = tempfile::tempdir().unwrap();
     let repo = root.path().join("repo");
     let head = repository(&repo);
@@ -1387,6 +1387,28 @@ fn terminal_retirement_trashes_detached_folder_without_git_metadata_and_keeps_li
     assert!(checkout.observe_for_retirement().is_err());
     assert_eq!(
         checkout.observe_terminal_retirement().unwrap(),
+        nucleus_work::TerminalWorkspace::DetachedWithFiles
+    );
+    assert_eq!(
+        checkout
+            .retire_detached_guarded(|step| step.claim().map(Some))
+            .unwrap(),
+        Retirement::Retained
+    );
+    assert_eq!(
+        fs::read(checkout.path().join("CLAUDE.md")).unwrap(),
+        b"notes"
+    );
+    assert_eq!(
+        fs::read(checkout.path().join("apps/web/index.ts")).unwrap(),
+        b"export {};"
+    );
+    for name in [".gitignore", "README.md", "CLAUDE.md"] {
+        fs::remove_file(checkout.path().join(name)).unwrap();
+    }
+    fs::remove_dir_all(checkout.path().join("apps")).unwrap();
+    assert_eq!(
+        checkout.observe_terminal_retirement().unwrap(),
         nucleus_work::TerminalWorkspace::Detached
     );
     assert_eq!(
@@ -1405,14 +1427,7 @@ fn terminal_retirement_trashes_detached_folder_without_git_metadata_and_keeps_li
         .map(|entry| entry.unwrap().path())
         .collect();
     assert_eq!(entries.len(), 1);
-    assert_eq!(
-        fs::read_to_string(entries[0].join("checkout/CLAUDE.md")).unwrap(),
-        "notes"
-    );
-    assert_eq!(
-        fs::read_to_string(entries[0].join("checkout/apps/web/index.ts")).unwrap(),
-        "export {};"
-    );
+    assert!(entries[0].join("checkout").is_dir());
     nucleus_work::prune_trash(storage.work(), u64::MAX, |_| true).unwrap();
     assert_eq!(
         fs::read_dir(storage.work().path().join(".trash"))
@@ -1648,7 +1663,8 @@ fn detached_retirement_retains_when_metadata_registration_or_folder_changes_befo
         }
         fs::remove_file(checkout.path().join(".git")).unwrap();
         git(&repo, &["worktree", "prune"]);
-        fs::write(checkout.path().join("CLAUDE.md"), "keep").unwrap();
+        fs::remove_file(checkout.path().join(".gitignore")).unwrap();
+        fs::remove_file(checkout.path().join("README.md")).unwrap();
         assert_eq!(
             checkout.observe_terminal_retirement().unwrap(),
             nucleus_work::TerminalWorkspace::Detached
