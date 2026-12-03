@@ -308,9 +308,7 @@ async fn planning_routes_fence_document_versions_and_admit_tasks_without_host_io
         put_as(&api, &plan, &PLANNER_KEY, &updated).await.status(),
         StatusCode::CONFLICT
     );
-    let response = json_body(get_as(&api, &plan, &PLANNER_KEY).await).await;
-    assert_eq!(response["idle"], false);
-    assert_eq!(response["documents"][0]["note"], "Landed.");
+    assert_finished_projection(&api, &plan, &lane, &updated).await;
 
     let brief = "---\ntitle: From planning\n---\nAdd a fixture.";
     let items = format!("{PROJECT}/items");
@@ -347,6 +345,35 @@ async fn planning_routes_fence_document_versions_and_admit_tasks_without_host_io
     assert_eq!(task["identity"]["origin_thread"], "planner");
 
     assert_direct_admission_numbers(&api).await;
+}
+
+async fn assert_finished_projection(api: &Router, plan: &str, lane: &str, updated: &Value) {
+    let response = json_body(get_as(api, plan, &PLANNER_KEY).await).await;
+    assert_eq!(response["idle"], true);
+    assert_eq!(response["documents"][0]["note"], "Landed.");
+    assert_eq!(response["lanes"], updated["lanes"]);
+    assert_eq!(response["activeLanes"], json!([]));
+    assert_eq!(response["finishedLanes"][0]["key"], "ui");
+    assert_eq!(response["finishedLanes"][0]["status"], "done");
+    assert!(response["finishedLanes"][0]["closedAtMs"].is_number());
+    assert_eq!(
+        put_as(api, plan, &PLANNER_KEY, &json!({"version":1,"lanes":[]}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let omitted = json_body(get_as(api, plan, &PLANNER_KEY).await).await;
+    assert_eq!(omitted["finishedLanes"][0]["statusNote"], "Ready");
+    post_as(
+        api,
+        &format!("{lane}/status"),
+        &PLANNER_KEY,
+        &json!({"status":"open"}),
+    )
+    .await;
+    let reopened = json_body(get_as(api, plan, &PLANNER_KEY).await).await;
+    assert_eq!(reopened["finishedLanes"], json!([]));
+    assert_eq!(reopened["documents"][0]["status"], "open");
 }
 
 async fn assert_direct_admission_numbers(api: &Router) {

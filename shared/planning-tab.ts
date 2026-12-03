@@ -246,7 +246,7 @@ export function roadmapView(input: {
         title:
           input.lanes.find((lane) => lane.key === entry.lane)?.title ??
           entry.lane,
-        note: entry.note,
+        note: input.lanes.find((lane) => lane.key === entry.lane)?.note || entry.note,
         status: entry.status,
         closedAt: entry.closedAt,
       })),

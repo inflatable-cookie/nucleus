@@ -2388,3 +2388,83 @@ async fn paired_boards_notify_when_a_dispatch_save_took_effect_before_returning_
     assert_eq!(installed.mode, nucleus_store::DispatchMode::Paused);
     assert_eq!(installed.total_slots, 12);
 }
+
+#[tokio::test]
+async fn mounted_roadmap_tracks_native_lane_dispositions() {
+    let (home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    service.callback = address;
+    let assets = home.path().join("board");
+    std::fs::create_dir(&assets).unwrap();
+    std::fs::write(assets.join("index.html"), "Fixture Board").unwrap();
+    std::fs::write(assets.join("app.js"), "").unwrap();
+    let api = router_with_board(
+        Arc::new(service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+        &assets,
+    )
+    .unwrap();
+    let request = |method, path: &str, token: Option<&str>| {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(HOST, address.to_string())
+            .header(ORIGIN, format!("http://{address}"))
+            .header("x-nucleus-board", "1")
+            .header("content-type", "application/json");
+        if let Some(token) = token {
+            builder = builder.header(AUTHORIZATION, format!("Bearer {token}"));
+        }
+        builder.body(Body::from("{}")).unwrap()
+    };
+    let link = json_body(
+        api.clone()
+            .oneshot(request(
+                Method::POST,
+                "/v1/board/link",
+                Some(&hex::encode(BOARD_KEY)),
+            ))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let token = link["url"]
+        .as_str()
+        .unwrap()
+        .split("#token=")
+        .nth(1)
+        .unwrap();
+    let pair = api
+        .clone()
+        .oneshot(request(Method::POST, "/api/engine/pair", Some(token)))
+        .await
+        .unwrap();
+    assert_eq!(pair.status(), StatusCode::NO_CONTENT);
+    let cookie = pair.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let server = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+    let output = run_mounted_board(
+        "test/support/mounted-finished-roadmap.mjs",
+        address,
+        &cookie,
+    )
+    .await;
+    server.abort();
+    assert!(
+        output.status.success(),
+        "mounted roadmap failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

@@ -324,6 +324,13 @@ lane row and every retained version of its plan, and the Planning tab read one
   per project; plan and lane loading or failure stay distinct from an empty
   plan, and a row never reports zero counts before both reads are available.
   `plan.get` remains the exact saved-version read for callers that request one.
+  The Rust service keeps `lanes` as the canonical saved order for existing wire
+  callers and supplies `activeLanes` and `finishedLanes` for the current board
+  projection. Finished entries use the last retained save naming the lane and
+  the current lane disposition; native close times come from status history.
+  Retention keeps the latest occurrence of each plan lane and the latest lane
+  status so these projections survive history compaction. Reopening removes a
+  lane from Finished; a lane omitted from the latest save is unplanned.
 
 The cache rule itself is owned by
 [the service boundary](../contracts/service-boundary.md), "Responsiveness". The

@@ -1143,6 +1143,7 @@ export function ProjectRoadmapView({
                         {item.closedAt ? ` · ${item.closedAt.slice(0, 10)}` : ""}
                       </Text>
                     </Pressable>
+                    {item.note ? <Text style={{ ...body(c), color: r.muted }}>{item.note}</Text> : null}
                     {onReopenLane && (
                       <View style={row}>
                         <Button

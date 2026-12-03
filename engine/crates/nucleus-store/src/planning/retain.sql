@@ -22,4 +22,20 @@ AND (?2!='lane' OR NOT EXISTS (
     AND json_extract(report_task,'$.project')=?1 AND json_extract(report_task,'$.lane')=?3
     AND json_extract(report_task,'$.delivery.artifact.version')=json_extract(planning_history.snapshot,'$.version')
     AND sequence IN (SELECT sequence FROM versions)
+))
+
+-- Keep the latest saved occurrence of each lane even after old plan versions expire.
+AND (?2!='plan' OR NOT EXISTS (
+    SELECT 1 FROM json_each(coalesce(json_extract(planning_history.snapshot, '$.lanes'), json_extract(planning_history.snapshot, '$.entries'))) entry
+    WHERE NOT EXISTS (
+        SELECT 1 FROM planning_history newer, json_each(coalesce(json_extract(newer.snapshot, '$.lanes'), json_extract(newer.snapshot, '$.entries'))) newer_entry
+        WHERE newer.project=?1 AND newer.kind='plan' AND newer.id=?3
+          AND (CAST(json_extract(newer.snapshot, '$.version') AS INTEGER)>CAST(json_extract(planning_history.snapshot, '$.version') AS INTEGER)
+            OR (json_extract(newer.snapshot, '$.version')=json_extract(planning_history.snapshot, '$.version') AND newer.sequence>planning_history.sequence))
+          AND coalesce(json_extract(newer_entry.value, '$.key'), json_extract(newer_entry.value, '$.lane'))=coalesce(json_extract(entry.value, '$.key'), json_extract(entry.value, '$.lane'))
+    )
+))
+AND (?2!='lane' OR action!='status' OR EXISTS (
+    SELECT 1 FROM planning_history newer WHERE newer.project=?1 AND newer.kind='lane'
+      AND newer.id=?3 AND newer.action='status' AND newer.sequence>planning_history.sequence
 ));

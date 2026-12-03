@@ -106,11 +106,15 @@ function boardStep(entry: RustPlanView["lanes"][number]) {
   };
 }
 
-function boardPlan(key: string, plan: Pick<RustPlanView, "lanes" | "version">) {
+function boardPlan(key: string, plan: Pick<RustPlanView, "lanes" | "version"> & Partial<Pick<RustPlanView, "activeLanes" | "finishedLanes">>) {
   return {
     project: key,
     version: plan.version,
-    entries: plan.lanes.map(boardStep),
+    entries: (plan.activeLanes ?? plan.lanes).map(boardStep),
+    ...(plan.finishedLanes ? { done: plan.finishedLanes.map((entry) => ({
+      ...boardStep(entry), status: entry.status,
+      closedAt: entry.closedAtMs == null ? null : iso(entry.closedAtMs),
+    })) } : {}),
     author: null,
     createdAt: null,
   };
@@ -675,14 +679,13 @@ export function createRustPlanning(
                 boardLane(lane.parse(value), row.project, row.board.key),
               ),
           );
+          const projected = boardPlan(row.board.key, { ...plan, lanes: entries.map((entry) => ({
+            key: entry.lane, horizon: entry.horizon, doneWhen: entry.doneWhen ?? "", statusNote: entry.note,
+          })) });
           return [
             api.planningPlanSnapshotSchema.parse({
-              project: row.board.key,
-              version: plan.version,
-              entries,
+              ...projected,
               savedEntries: entries,
-              author: null,
-              createdAt: null,
               laneViews,
               laneViewsComplete: laneViews.length === plan.documents.length,
             }),

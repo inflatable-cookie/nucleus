@@ -1,7 +1,8 @@
 use nucleus_store::planning::{
     Decision, DecisionAnswerInput, DecisionAnswerOrigin, DecisionInput, DecisionKind,
     DecisionOption, DecisionTarget, Horizon, Item, ItemContent, ItemDisposition, ItemKind,
-    ItemSource, ItemState, LaneDocument, Plan, PlanLane, PromotionCheck, RecordKind, WriteAt,
+    ItemSource, ItemState, LaneDisposition, LaneDocument, Plan, PlanLane, PromotionCheck,
+    RecordKind, WriteAt,
 };
 
 use super::*;
@@ -97,6 +98,141 @@ fn plan_write_checks_completion_criteria_and_keeps_the_last_valid_order() {
         ));
     }
     assert_eq!(store.plan("project").expect("read back"), saved);
+}
+
+#[test]
+fn finished_plan_step_survives_later_saves_and_history_compaction() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).expect("store");
+    let document = LaneDocument {
+        title: "Delivery".into(),
+        aim: "Ship".into(),
+        document: "first".into(),
+    };
+    store
+        .put_lane("project", "delivery", 0, document.clone(), STAMP)
+        .unwrap();
+    let step = PlanLane {
+        key: "delivery".into(),
+        horizon: Horizon::Now,
+        done_when: "Shipped".into(),
+        status_note: "Last saved".into(),
+    };
+    store
+        .set_plan(
+            "project",
+            Plan {
+                version: 0,
+                lanes: vec![step.clone()],
+            },
+            STAMP,
+        )
+        .unwrap();
+    store
+        .set_lane_status(
+            "project",
+            "delivery",
+            LaneDisposition::Done {
+                note: "Landed".into(),
+            },
+            WriteAt { at_ms: 20, ..STAMP },
+        )
+        .unwrap();
+    let mut version = 1;
+    for _ in 0..25 {
+        version = store
+            .set_plan(
+                "project",
+                Plan {
+                    version,
+                    lanes: vec![],
+                },
+                STAMP,
+            )
+            .unwrap()
+            .version;
+    }
+    for version in 1..=25 {
+        let mut edit = document.clone();
+        edit.document = format!("edit {version}");
+        store
+            .put_lane("project", "delivery", version, edit, STAMP)
+            .unwrap();
+    }
+    Store::compact_planning_history(storage.database(), i64::MAX, 60 * 86_400_000).unwrap();
+    assert_eq!(
+        store
+            .finished_plan_lanes("project", &store.lanes("project").unwrap())
+            .unwrap(),
+        vec![(step, Some(20))]
+    );
+    store
+        .set_lane_status("project", "delivery", LaneDisposition::Open, STAMP)
+        .unwrap();
+    assert!(
+        store
+            .finished_plan_lanes("project", &store.lanes("project").unwrap())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn finished_plan_step_uses_saved_version_order_for_legacy_history() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).expect("store");
+    store
+        .put_lane(
+            "project",
+            "delivery",
+            0,
+            LaneDocument {
+                title: "Delivery".into(),
+                aim: "Ship".into(),
+                document: String::new(),
+            },
+            STAMP,
+        )
+        .unwrap();
+    store
+        .set_plan(
+            "project",
+            Plan {
+                version: 0,
+                lanes: vec![PlanLane {
+                    key: "delivery".into(),
+                    horizon: Horizon::Next,
+                    done_when: "New".into(),
+                    status_note: "Latest".into(),
+                }],
+            },
+            STAMP,
+        )
+        .unwrap();
+    store
+        .set_lane_status(
+            "project",
+            "delivery",
+            LaneDisposition::Dropped {
+                note: "Stopped".into(),
+            },
+            STAMP,
+        )
+        .unwrap();
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    db.execute("INSERT INTO planning_history (project,kind,id,actor,at_ms,action,snapshot) VALUES ('project','plan','project','import',100,'legacy_version',?1)", [r#"{"version":0,"entries":[{"lane":"delivery","horizon":"now","note":"Older"}]}"#]).unwrap();
+    let result = store
+        .finished_plan_lanes("project", &store.lanes("project").unwrap())
+        .unwrap();
+    assert_eq!(result[0].0.status_note, "Latest");
+    db.execute("INSERT INTO planning_history (project,kind,id,actor,at_ms,action,snapshot) VALUES ('project','plan','project','import',101,'legacy_version',?1)", [r#"{"version":2,"entries":[{"lane":"delivery","horizon":"later","note":"Imported"}]}"#]).unwrap();
+    let result = store
+        .finished_plan_lanes("project", &store.lanes("project").unwrap())
+        .unwrap();
+    assert_eq!(result[0].0.status_note, "Imported");
+    assert_eq!(result[0].0.horizon, Horizon::Later);
 }
 
 #[test]
