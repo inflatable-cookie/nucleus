@@ -329,7 +329,11 @@ lane row and every retained version of its plan, and the Planning tab read one
   projection. Finished entries use the last retained save naming the lane and
   the current lane disposition; native close times come from status history.
   Retention keeps the latest occurrence of each plan lane and the latest lane
-  status so these projections survive history compaction. A closed lane omitted
+  status so these projections survive history compaction. A committed board save
+  acknowledges the PUT revision and canonical order immediately; until a fresh
+  projection arrives, known finished lanes stay finished and out of active columns.
+  A newer observed revision is retained without changing the acknowledged revision.
+  A closed lane omitted
   from the latest save remains in Finished; reopening removes it from Finished
   and leaves it unplanned if that save omitted it. Idle counts only open Now lanes.
 

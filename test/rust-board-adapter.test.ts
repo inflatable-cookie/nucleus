@@ -4068,6 +4068,140 @@ test("built board acknowledges the committed plan independently of refresh and r
   }
 });
 
+test("plan settlement keeps canonical membership separate from finished projection", async () => {
+  const fake = engine();
+  const active = { key: "active", horizon: "now", doneWhen: "", statusNote: "Active" };
+  const closed = { key: "closed", horizon: "next", doneWhen: "Done", statusNote: "Before" };
+  const documents = [active, closed].map((lane) => ({ key: lane.key, version: 1, title: lane.key, aim: "Ship", document: "", status: lane.key === "closed" ? "done" : "open" }));
+  let writes = 0;
+  const adapter = createRustAdapter(createRustApi(async (url, init) => {
+    if (String(url).endsWith("/planning/lantern/plan")) {
+      if (init?.method === "PUT") {
+        writes++;
+        const body = JSON.parse(String(init.body));
+        return Response.json({ version: 2, lanes: body.lanes });
+      }
+      return Response.json({ version: 1, lanes: [active, closed], documents, activeLanes: [active], finishedLanes: [{ ...closed, status: "done", closedAtMs: 1000 }], idle: false });
+    }
+    return fake.fetcher(url, init);
+  }));
+  await adapter.rpc(api.plans, {});
+  const events: Array<{ project?: string; plan?: api.PlanningPlanSnapshot }> = [];
+  const stop = listenForPlanningProgress(adapter.rust, (event) => { if (event.kind === "settle") events.push(event); });
+  const entries = [{ lane: "closed", horizon: "later" as const, note: "Saved", doneWhen: "Done" }, { lane: "active", horizon: "now" as const, note: "Active" }];
+  const result = await adapter.rpc(api.planSet, { project: "lantern", version: 1, entries, author: "operator" });
+  const snapshot = events.find((event) => event.project === "lantern")?.plan;
+  assert.equal(result.version, 2);
+  assert.deepEqual(result.entries, entries);
+  assert.deepEqual(snapshot?.savedEntries, entries);
+  assert.deepEqual(snapshot?.entries, [entries[1]]);
+  assert.deepEqual(snapshot?.done, [{ ...entries[0], status: "done", closedAt: "1970-01-01T00:00:01.000Z" }]);
+  assert.equal(writes, 1);
+  stop();
+});
+
+test("a newer read during a plan write stays displayed while the write acknowledges its own version", async () => {
+  const fake = engine();
+  const lane = { key: "delivery", horizon: "now", doneWhen: "", statusNote: "In progress" };
+  const documents = [{ key: "delivery", version: 1, title: "Delivery", aim: "Ship", document: "", status: "open" }];
+  let version = 1, writes = 0;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const adapter = createRustAdapter(createRustApi(async (url, init) => {
+    if (String(url).endsWith("/planning/lantern/plan")) {
+      if (init?.method === "PUT") {
+        writes++;
+        await held;
+        return Response.json({ version: 2, lanes: [{ ...lane, horizon: "later" }] });
+      }
+      return Response.json({ version, lanes: [lane], documents, activeLanes: [lane], finishedLanes: [], idle: false });
+    }
+    return fake.fetcher(url, init);
+  }));
+  await adapter.rpc(api.plans, {});
+  const events: Array<{ project?: string; plan?: api.PlanningPlanSnapshot }> = [];
+  const stop = listenForPlanningProgress(adapter.rust, (event) => { if (event.kind === "settle") events.push(event); });
+  const write = adapter.rpc(api.planSet, { project: "lantern", version: 1, entries: [{ lane: "delivery", horizon: "later", note: "In progress" }], author: "operator" });
+  await waitFor(() => writes === 1, 4000, "write held");
+  version = 3;
+  await adapter.rpc(api.plans, {});
+  release();
+  const result = await write;
+  assert.equal(result.version, 2);
+  const snapshot = events.filter((event) => event.project === "lantern").at(-1)?.plan;
+  assert.equal(snapshot?.version, 3);
+  assert.equal(snapshot?.entries[0]?.horizon, "now");
+  assert.equal(writes, 1);
+  stop();
+});
+
+test("built board keeps a lane closed during editing in Finished after the save", async (t) => {
+  const output = join(process.env.TMPDIR!, "closed-plan-save-board");
+  const { buildEngineBoard } = await (new Function("return import('../scripts/build-web.mjs')")() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
+  await buildEngineBoard(output);
+  const bundle = await readFile(join(output, "app.js"), "utf8");
+  const fake = engine();
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: "http://127.0.0.1:4319/", runScripts: "dangerously", pretendToBeVisual: true });
+  t.after(() => dom.window.close());
+  let frames: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let closed = false, saved = false, writes = 0;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  t.after(() => release());
+  const delivery = { key: "delivery", horizon: "now", doneWhen: "", statusNote: "In progress" };
+  const other = { key: "other", horizon: "now", doneWhen: "", statusNote: "Active" };
+  const documents = [
+    { key: "delivery", version: 1, title: "Delivery", aim: "Ship", document: "", status: "open" },
+    { key: "other", version: 1, title: "Other", aim: "Ship", document: "", status: "open" },
+  ];
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = String(input);
+    if (path === "/api/engine/events") return new Response(new ReadableStream({ start(controller) {
+      frames = controller;
+      controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
+      init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
+    } }));
+    if (path === "/api/engine/theme") return Response.json({ theme: null });
+    if (path.endsWith("/planning/lantern/plan")) {
+      if (init?.method === "PUT") {
+        writes++;
+        const body = JSON.parse(String(init.body));
+        assert.deepEqual(body, { version: 1, lanes: [other, { ...delivery, horizon: "later" }] });
+        saved = true;
+        return Response.json({ version: 2, lanes: body.lanes });
+      }
+      if (saved) await held;
+      const lanes = saved ? [other, { ...delivery, horizon: "later" }] : [delivery, other];
+      return Response.json({ version: saved ? 2 : 1, lanes, documents: documents.map((doc) => doc.key === "delivery" && closed ? { ...doc, status: "done" } : doc), activeLanes: closed ? [other] : lanes, finishedLanes: closed ? [{ ...delivery, ...(saved ? { horizon: "later" } : {}), status: "done", closedAtMs: 1000 }] : [], idle: false });
+    }
+    return fake.fetcher(input, init);
+  };
+  Object.assign(dom.window, { innerWidth: 1280, matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }), fetch: fetcher, TextDecoder, TextEncoder, AbortController });
+  Object.defineProperty(dom.window, "crypto", { value: webcrypto });
+  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", { value: () => ({ fillStyle: "" }) });
+  const doc = dom.window.document;
+  const control = (label: string) => doc.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+  dom.window.eval(`(() => { ${bundle} })()`);
+  await waitFor(() => Boolean(doc.querySelector('[aria-label^="Planning,"]')), 10000, "board ready");
+  doc.querySelector<HTMLElement>('[aria-label^="Planning,"]')?.click();
+  await waitFor(() => Boolean(control("Edit Lantern plan")), 10000, "plan ready");
+  control("Edit Lantern plan")?.click();
+  await waitFor(() => Boolean(control("Move Delivery in Lantern")), 10000, "draft ready");
+  control("Move Delivery in Lantern")?.click();
+  await waitFor(() => Boolean(control("Move Delivery to Later in Lantern")), 10000, "move menu");
+  control("Move Delivery to Later in Lantern")?.click();
+  closed = true;
+  frames?.enqueue(new TextEncoder().encode("event: planning\ndata: {}\n\n"));
+  await waitFor(() => Boolean(doc.body.textContent?.includes("Done · 1")), 10000, "closed projection read");
+  control("Save Lantern plan")?.click();
+  await waitFor(() => Boolean(doc.body.textContent?.includes("Saved version 2.")), 10000, "save acknowledged");
+  assert.equal(writes, 1);
+  assert.ok(control("Now column")?.textContent?.includes("Other"));
+  assert.ok(!control("Later column")?.textContent?.includes("Delivery"));
+  assert.ok(doc.body.textContent?.includes("Finished lanes · 1"));
+  release();
+});
+
 test("built board refreshes and saves one project while another plan read is held", async (t) => {
   const fake = engine();
   const output = join(process.env.TMPDIR!, "planning-isolation-board");
