@@ -781,7 +781,7 @@ export function MainSurface({
                       lane={planningLaneRecord}
                       project={planningLaneRef.project}
                       compact={compact}
-                      projects={state?.projects ?? []}
+                      projects={planningProjectRows ?? []}
                       plans={(planQuery.data ?? []).filter(
                         ({ project }) =>
                           !planningLaneRecord.project ||
