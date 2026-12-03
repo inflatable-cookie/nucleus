@@ -9,7 +9,6 @@ import * as api from "../../shared/contracts";
 import {
   effectiveSelection,
   planningLaneLeads,
-  planningScopeLanes,
   projectHasRepository,
   scopedProjects,
   type ProjectScope,
@@ -172,39 +171,29 @@ export function usePlanningData({
     });
     return { lanes, members, taskCounts };
   }, [planQuery.data, projects, rustTasks]);
-  // A lane opened from Planning keeps the project context it was found in (#866): the
-  // search reaches past the chosen project, so the open lane stays in scope.
-  const [planningPin, setPlanningPin] = useState("");
   const planningProjects = effectiveSelection(
     projects ?? [],
     scope.projects,
   ).length
     ? scopedProjects(projects ?? [], scope.projects)
     : [...(projects ?? [])].sort((a, b) => a.name.localeCompare(b.name));
-  // A lane whose projects leave the selection closes; the compact view returns to the plan.
-  const planningInScope =
-    projects && planQuery.data
-      ? [
-          ...new Set([
-            ...planningScopeLanes(
-              projects,
-              scope.projects.length
-                ? scope.projects
-                : planningProjects.map((project) => project.key),
-              planQuery.data,
-              lanes,
-            ),
-            ...(planningPin ? [planningPin] : []),
-          ]),
-        ]
-      : null;
   const {
     lane: planningLane,
     project: planningLaneProject,
     setLane: setPlanningLane,
     step: planningStep,
     setStep: setPlanningStep,
-  } = usePlanningLane(planningInScope, onLeaveLane);
+  } = usePlanningLane(
+    scope.projects,
+    (project, key) => {
+      // An absent or partial project read cannot prove that a lane disappeared.
+      const plan = planQuery.data?.find((entry) => entry.project === project);
+      if (!plan || !plan.laneViews || plan.laneViewsComplete === false || planQuery.stale)
+        return null;
+      return plan.laneViews.some((lane) => lane.key === key);
+    },
+    onLeaveLane,
+  );
   const planningLaneRecord = lanes.find((lane) =>
     lane.key === planningLane &&
     Boolean(planningLaneProject) &&
@@ -216,7 +205,9 @@ export function usePlanningData({
       : null;
   const documentQuery = useQuery({
     queryKey: ["nucleus", "lane-document", planningLaneProject, planningLane],
-    queryFn: planningLaneRef ? () => fetchLaneDocument(planningLaneRef) : skipToken,
+    queryFn: planningLaneProject && planningLane
+      ? () => fetchLaneDocument({ project: planningLaneProject, key: planningLane })
+      : skipToken,
     enabled: tab === "planning" && Boolean(planningLaneRef),
     refetchInterval: false,
     staleTime: Infinity,
@@ -248,7 +239,6 @@ export function usePlanningData({
     setPlanningLane,
     planningStep,
     setPlanningStep,
-    setPlanningPin,
     documentQuery,
     planningLaneRecord,
     taskCounts,

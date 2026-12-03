@@ -579,6 +579,7 @@ export function createRustPlanning(
               author: null,
               createdAt: null,
               laneViews,
+              laneViewsComplete: laneViews.length === plan.documents.length,
             }),
           ];
         } catch (error) {

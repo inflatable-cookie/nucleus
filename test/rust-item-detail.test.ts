@@ -110,7 +110,7 @@ async function open(
           inline: true,
           c: colors,
           onClose: () => {},
-          laneName: (key: string) => ({ "marking-hub": "Marking Hub for December" })[key] ?? key,
+          laneName: (project: string, key: string) => project === "acowtancy" && key === "marking-hub" ? "Marking Hub for December" : key,
           badge: () => null,
           task: (taskId: string) => (options.task && taskId === options.task.identity.id ? options.task : undefined),
           onOpenTask: (taskId: string) => openedTasks.push(taskId),

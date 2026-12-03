@@ -4,7 +4,6 @@ import { readMigratedValue, type KeyValueStorage } from "./storage-migration";
 import {
   type LeadListFacts,
   type Project,
-  type ProjectPlan,
   type TaskSummary,
 } from "./contracts";
 import { projectPlanningCounts } from "./planning-tab";
@@ -323,36 +322,6 @@ export function openScopeLanes(
         seen.add(lane.key);
     }
   return [...seen];
-}
-
-/** Lanes the Planning tab may show for the selection: every lane in a selected
- * project's plan, plus lanes listing a selected project's repository. */
-export function planningScopeLanes(
-  projects: Project[],
-  selection: readonly string[],
-  plans: ProjectPlan[],
-  lanes: Array<{
-    key: string;
-    project?: string;
-    repositories: Array<{ origin: string; path: string }>;
-  }>,
-): string[] {
-  const keys = new Set(
-    scopedProjects(projects, selection).map((project) => project.key),
-  );
-  const contains = scopeContains(projects, selection);
-  return [
-    ...new Set([
-      ...plans
-        .filter((plan) => keys.has(plan.project))
-        .flatMap((plan) => plan.entries.map((entry) => entry.lane)),
-      ...lanes
-        .filter((lane) =>
-          lane.project ? keys.has(lane.project) : lane.repositories.some((repo) => contains(repo.path, repo.origin)),
-        )
-        .map((lane) => lane.key),
-    ]),
-  ];
 }
 
 /** Native items belong to their project. Older items identify their projects by repository. */

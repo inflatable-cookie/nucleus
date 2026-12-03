@@ -38,6 +38,7 @@ import {
   inboxMenuWidth,
 } from "../shared/inbox-board";
 import { normalizeRepositoryOrigin } from "../shared/lanes";
+import { laneProjects } from "../shared/lane-finder";
 import { errorText, readErrorText, storedBoardErrorText } from "./error-text";
 import { LaneScreen, isPapercut, type LaneDraft } from "./lane-screen";
 import { projectName } from "./board/text";
@@ -315,7 +316,6 @@ export function MainSurface({
     setPlanningLane,
     planningStep,
     setPlanningStep,
-    setPlanningPin,
     documentQuery,
     planningLaneRecord,
     rustLaneTasks,
@@ -423,7 +423,6 @@ export function MainSurface({
       setError("Select a project before opening this lane.");
       return;
     }
-    setPlanningPin(key);
     setPlanningLane(key, project);
     setLaneDraft(null);
     setPlanningStep("lane");
@@ -439,8 +438,12 @@ export function MainSurface({
     setView(next);
     setMenuOpen(false);
   };
-  const laneName = (key: string) =>
-    lanes.find((lane) => lane.key === key)?.title ?? key;
+  const laneName = (project: string, key: string) =>
+    lanes.find(
+      (lane) =>
+        lane.key === key &&
+        laneProjects(lane, scopeProjects).some((owner) => owner.key === project),
+    )?.title ?? key;
   /** A project's T3 badge, from its first repository with one. */
   const itemBadge = (key: string) => {
     const project = (planningActive ? planningProjectRows : state?.projects)?.find((candidate) => candidate.key === key);

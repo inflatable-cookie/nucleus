@@ -33,6 +33,7 @@ export const planningPlanSnapshotSchema = projectPlanSchema.extend({
   savedEntries: orderedEntries(planEntrySchema),
   triage: planningTriageSchema.optional(),
   laneViews: z.array(laneViewSchema).optional(),
+  laneViewsComplete: z.boolean().optional(),
 }).strict();
 
 export type PlanningPlanSnapshot = z.infer<typeof planningPlanSnapshotSchema>;

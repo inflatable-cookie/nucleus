@@ -692,7 +692,7 @@ test("026-13 the inbox menu has no Lanes or QA destination; Planning holds the l
   // A lane opened from Planning's lane search keeps the plan and lane panes.
   assert.match(
     ui,
-    /const selectPlanningLane = \(key: string, project\?: string\) => \{\s*if \(!project\) \{\s*setError\("Select a project before opening this lane\."\);\s*return;\s*\}\s*setPlanningPin\(key\);/,
+    /const selectPlanningLane = \(key: string, project\?: string\) => \{\s*if \(!project\) \{\s*setError\("Select a project before opening this lane\."\);\s*return;\s*\}\s*setPlanningLane\(key, project\);/,
   );
   assert.doesNotMatch(ui, /setPipelineTarget/);
   // The menu counts and every list read one derivation, then the Leads tag filter narrows a copy.
