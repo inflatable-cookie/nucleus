@@ -142,7 +142,7 @@ impl Service {
         owner: &str,
         project: PathBuf,
         checkout: PathBuf,
-    ) -> Result<bool, HostError> {
+    ) -> Result<bool, ServiceError> {
         let git = self.git.clone();
         self.volume
             .run(
@@ -152,7 +152,11 @@ impl Service {
                 move |_| linked_checkout(&project, &checkout, &git),
             )
             .await
-            .map_err(|_| HostError::Uncertain)?
+            .map_err(|error| match error {
+                StorageError::VolumeBusy => ServiceError::from(WorkError::from(error)),
+                _ => HostError::Uncertain.into(),
+            })?
+            .map_err(ServiceError::from)
     }
 
     pub(super) async fn check_project_route(

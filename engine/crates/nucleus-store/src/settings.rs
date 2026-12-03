@@ -40,6 +40,9 @@ pub enum StorageError {
     Disabled,
     #[error("the work volume is unavailable")]
     VolumeUnavailable,
+    /// The scheduler is already waiting on its quota of work-volume calls.
+    #[error("scheduler work-volume permits are occupied")]
+    VolumeBusy,
     /// A write or removal which outlived its caller and holds its owner.
     #[error(
         "The work volume or layout cannot be verified: {step} has not returned after {}. This waits until it does. If it never does, restart the engine.",

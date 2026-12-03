@@ -18,7 +18,7 @@ use longhorn_redact::{RedactionRules, Redactor};
 use nucleus_store::{StorageDirectory, StorageError};
 use nucleus_work::{Checkout, Custody, WorkError};
 use tokio::{
-    sync::{oneshot, watch},
+    sync::{Notify, Semaphore, SemaphorePermit, oneshot, watch},
     time,
 };
 
@@ -33,6 +33,50 @@ pub(crate) enum Limit {
     Check,
     /// Allocation and removal, longer than the ten minutes Git has to populate a worktree.
     Change,
+    /// Removal uses the change deadline and also takes the retirement permit.
+    Retire,
+}
+
+const CHECK_CALLERS: usize = 1;
+const CHANGE_CALLERS: usize = 2;
+const _: () = assert!(CHECK_CALLERS + CHANGE_CALLERS < crate::schedule::CONCURRENT_PASSES);
+
+#[derive(Clone, Copy)]
+pub(super) struct Available {
+    check: bool,
+    change: bool,
+    retire: bool,
+}
+
+impl Available {
+    pub(super) const fn allows(self, limit: Limit) -> bool {
+        match limit {
+            Limit::Check => self.check,
+            Limit::Change => self.change,
+            Limit::Retire => self.change && self.retire,
+        }
+    }
+}
+
+struct Permit<'a> {
+    permits: Option<(SemaphorePermit<'a>, Option<SemaphorePermit<'a>>)>,
+    wake: &'a Notify,
+}
+
+impl Drop for Permit<'_> {
+    fn drop(&mut self) {
+        drop(self.permits.take());
+        self.wake.notify_one();
+    }
+}
+
+tokio::task_local! {
+    /// Present only when a scheduler lane owns the call.
+    pub(super) static CONTENTION: Cell<Option<Limit>>;
+}
+
+pub(super) const fn busy(error: &WorkError) -> bool {
+    matches!(error, WorkError::Storage(StorageError::VolumeBusy))
 }
 
 pub(crate) struct WorkVolume {
@@ -48,6 +92,12 @@ pub(crate) struct WorkVolume {
     waiting: watch::Sender<BTreeMap<String, usize>>,
     /// Calls no caller waits for any more, by owner.
     abandoned: Mutex<BTreeMap<String, Hung>>,
+    check_slots: Semaphore,
+    change_slots: Semaphore,
+    retire_slots: Semaphore,
+    wake: Arc<Notify>,
+    #[cfg(test)]
+    pub(crate) gates: gates::Gates,
 }
 
 #[derive(Default)]
@@ -102,7 +152,7 @@ impl Drop for Waiting<'_> {
 }
 
 impl WorkVolume {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(wake: Arc<Notify>) -> Self {
         Self {
             check: Duration::from_mins(2),
             change: Duration::from_mins(12),
@@ -111,7 +161,47 @@ impl WorkVolume {
             stuck: STUCK,
             waiting: watch::Sender::default(),
             abandoned: Mutex::default(),
+            check_slots: Semaphore::new(CHECK_CALLERS),
+            change_slots: Semaphore::new(CHANGE_CALLERS),
+            retire_slots: Semaphore::new(1),
+            wake,
+            #[cfg(test)]
+            gates: gates::Gates::default(),
         }
+    }
+
+    pub(super) fn available(&self) -> Available {
+        Available {
+            check: self.check_slots.available_permits() != 0,
+            change: self.change_slots.available_permits() != 0,
+            retire: self.retire_slots.available_permits() != 0,
+        }
+    }
+
+    fn permit(&self, limit: Limit) -> Result<Permit<'_>, StorageError> {
+        let (slots, retire) = match limit {
+            Limit::Check => (&self.check_slots, None),
+            Limit::Change => (&self.change_slots, None),
+            Limit::Retire => (
+                &self.change_slots,
+                Some(
+                    self.retire_slots
+                        .try_acquire()
+                        .map_err(|_| StorageError::VolumeBusy)?,
+                ),
+            ),
+        };
+        let Ok(permit) = slots.try_acquire() else {
+            if retire.is_some() {
+                drop(retire);
+                self.wake.notify_one();
+            }
+            return Err(StorageError::VolumeBusy);
+        };
+        Ok(Permit {
+            permits: Some((permit, retire)),
+            wake: &self.wake,
+        })
     }
 
     fn abandoned(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Hung>> {
@@ -149,10 +239,19 @@ impl WorkVolume {
             if let Some(refusal) = self.refusal(owner) {
                 return Err(refusal);
             }
+            let _permit = CONTENTION
+                .try_with(|contention| {
+                    self.permit(limit)
+                        .inspect_err(|_| contention.set(Some(limit)))
+                })
+                .ok()
+                .transpose()?;
             let _step = Step::enter(step);
             let custody = Arc::new(Custody::default());
             let running = Arc::clone(&custody);
             let (answer, answered) = oneshot::channel();
+            #[cfg(test)]
+            let job = self.gates.hold(owner, step, job);
             // A hung call keeps its thread, so it must not take one from a shared pool.
             std::thread::Builder::new()
                 .name("nucleus-volume".into())
@@ -174,7 +273,7 @@ impl WorkVolume {
             };
             let limit = match limit {
                 Limit::Check => self.check,
-                Limit::Change => self.change,
+                Limit::Change | Limit::Retire => self.change,
             };
             let Ok(done) = time::timeout(limit, answered).await else {
                 service_log!("{owner}: {step} did not return within {}s", limit.as_secs());
@@ -278,6 +377,58 @@ impl Service {
 }
 
 #[cfg(test)]
+pub(crate) mod gates {
+    use std::{
+        collections::BTreeMap,
+        sync::{Arc, Mutex, mpsc},
+    };
+
+    use nucleus_work::Custody;
+    use tokio::sync::oneshot;
+
+    type Gate = (oneshot::Sender<()>, mpsc::Receiver<()>);
+
+    #[derive(Default)]
+    pub(crate) struct Gates(Mutex<BTreeMap<(String, String), Gate>>);
+
+    impl Gates {
+        // Dropping the sender also releases the call if a test unwinds.
+        pub(crate) fn install(
+            &self,
+            owner: &'static str,
+            step: &'static str,
+        ) -> (oneshot::Receiver<()>, mpsc::Sender<()>) {
+            let (entered, waiting) = oneshot::channel();
+            let (release, held) = mpsc::channel();
+            assert!(
+                self.0
+                    .lock()
+                    .unwrap()
+                    .insert((owner.into(), step.into()), (entered, held))
+                    .is_none()
+            );
+            (waiting, release)
+        }
+
+        pub(super) fn hold<T, Job: FnOnce(Arc<Custody>) -> T>(
+            &self,
+            owner: &str,
+            step: &str,
+            job: Job,
+        ) -> impl FnOnce(Arc<Custody>) -> T + use<T, Job> {
+            let gate = self.0.lock().unwrap().remove(&(owner.into(), step.into()));
+            move |custody| {
+                if let Some((entered, release)) = gate {
+                    let _ = entered.send(());
+                    let _ = release.recv();
+                }
+                job(custody)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use crate::tests::registry_fixture;
     use std::sync::mpsc;
@@ -288,6 +439,27 @@ mod tests {
 
     const OWNER: &str = "task";
     const SOON: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn change_contention_releases_partial_retirement_permit() {
+        let volume = WorkVolume::new(Arc::new(Notify::new()));
+        let first = volume.permit(Limit::Change).unwrap();
+        let second = volume.permit(Limit::Change).unwrap();
+        assert!(matches!(
+            volume.permit(Limit::Retire),
+            Err(StorageError::VolumeBusy)
+        ));
+        assert!(volume.available().allows(Limit::Check));
+        drop(second);
+        let retire = volume
+            .permit(Limit::Retire)
+            .expect("partial permit returned");
+        drop(first);
+        assert!(volume.available().allows(Limit::Change));
+        assert!(!volume.available().allows(Limit::Retire));
+        drop(retire);
+        assert!(volume.available().allows(Limit::Retire));
+    }
 
     async fn quick(volume: &WorkVolume, owner: &str) -> bool {
         volume
@@ -337,7 +509,8 @@ mod tests {
                 })
             )
         };
-        assert!(held(lost.await));
+        assert!(held(CONTENTION.scope(Cell::new(None), lost).await));
+        assert!(service.volume.available().allows(Limit::Check));
         let refused = service.volume.run(OWNER, "reading", Limit::Check, |_| ());
         assert!(held(refused.await), "the refusal names the held step");
         assert!(quick(&service.volume, "another").await);

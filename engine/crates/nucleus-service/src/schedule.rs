@@ -10,7 +10,10 @@ use nucleus_hosts::T3_RETRY_DELAY;
 use nucleus_store::{Store, StoreError};
 use tokio::time::Instant;
 
-use crate::{Service, ServiceError, State, occupied_slot, slot_limits};
+use crate::{
+    Service, ServiceError, State, occupied_slot, slot_limits,
+    volume::{Available, Limit},
+};
 
 /// Stable waiter keys. Live project usage is added when selecting a run.
 pub(crate) type CapacityWaiters = BTreeSet<(Reverse<bool>, QueuePriority, i64, String)>;
@@ -203,6 +206,23 @@ impl Priority {
 #[derive(Default)]
 struct Pending {
     deadlines: [Option<Instant>; Priority::ORDER.len()],
+    volume: Option<VolumeRetry>,
+}
+
+struct VolumeRetry {
+    limit: Limit,
+    priority: Priority,
+    fallback: Instant,
+}
+
+impl VolumeRetry {
+    fn due(&self, now: Instant, available: Available) -> Instant {
+        if available.allows(self.limit) {
+            self.fallback.min(now)
+        } else {
+            self.fallback
+        }
+    }
 }
 
 impl Pending {
@@ -211,16 +231,28 @@ impl Pending {
         *slot = Some(slot.map_or(due, |prior| prior.min(due)));
     }
 
-    fn ready(&self, now: Instant) -> Option<(Priority, Instant)> {
-        Priority::ORDER.into_iter().find_map(|priority| {
+    // Check availability at each pick. A release need not rewrite deadlines
+    // or make every waiter due after another lane has taken the permit.
+    fn ready(&self, now: Instant, available: Available) -> Option<(Priority, Instant)> {
+        let regular = Priority::ORDER.into_iter().find_map(|priority| {
             self.deadlines[priority as usize]
                 .filter(|due| *due <= now)
                 .map(|due| (priority, due))
-        })
+        });
+        let volume = self.volume.as_ref().and_then(|retry| {
+            let due = retry.due(now, available);
+            (due <= now).then_some((retry.priority, due))
+        });
+        regular.into_iter().chain(volume).min()
     }
 
     fn due(&self) -> Option<Instant> {
-        self.deadlines.iter().flatten().copied().min()
+        self.deadlines
+            .iter()
+            .flatten()
+            .copied()
+            .chain(self.volume.as_ref().map(|retry| retry.fallback))
+            .min()
     }
 }
 
@@ -324,6 +356,20 @@ impl Schedule {
             None => due,
         };
         self.tasks.entry(id.into()).or_default().wake(due, priority);
+    }
+
+    pub(super) fn defer_volume(
+        &mut self,
+        id: &str,
+        priority: Priority,
+        limit: Limit,
+        now: Instant,
+    ) {
+        self.tasks.entry(id.into()).or_default().volume = Some(VolumeRetry {
+            limit,
+            priority,
+            fallback: now + RETRY,
+        });
     }
 
     pub(crate) fn park(&mut self, id: &str) {
@@ -492,6 +538,7 @@ impl Schedule {
         now: Instant,
         waiters: &BTreeSet<&str>,
         independent_only: bool,
+        available: Available,
     ) -> (Ready<'a>, Ready<'a>) {
         let mut closeout = None;
         let mut ordinary = None;
@@ -500,7 +547,7 @@ impl Schedule {
             if running.contains(id) {
                 continue;
             }
-            let Some((priority, due)) = pending.ready(now) else {
+            let Some((priority, due)) = pending.ready(now, available) else {
                 continue;
             };
             let waiter = waiters.contains(id.as_str());
@@ -526,22 +573,34 @@ impl Schedule {
         (closeout.map(ready), ordinary.map(ready))
     }
 
-    fn capacity_ready(&self, id: &str, now: Instant) -> Option<Priority> {
+    fn capacity_ready(&self, id: &str, now: Instant, available: Available) -> Option<Priority> {
         if self.running.held().contains(id) {
             return None;
         }
-        let (priority, _) = self.tasks.get(id)?.ready(now)?;
+        let (priority, _) = self.tasks.get(id)?.ready(now, available)?;
         (priority != Priority::Closeout).then_some(priority)
     }
 
-    pub(crate) fn take(&mut self, priority: Priority, id: String) -> DueTask {
+    fn take(
+        &mut self,
+        priority: Priority,
+        id: String,
+        now: Instant,
+        available: Available,
+    ) -> DueTask {
         self.served_closeout = priority == Priority::Closeout;
         let depth = self.tasks.len();
         let pending = self.tasks.remove(&id).expect("selected due task");
-        let timing = crate::diagnostics::enabled().then(|| DueTiming {
-            due: pending.due().expect("selected task has a deadline"),
-            selected_due: pending.deadlines[priority as usize].expect("selected priority is due"),
-            depth,
+        let timing = crate::diagnostics::enabled().then(|| {
+            let selected_due = pending
+                .ready(now, available)
+                .expect("selected task is due")
+                .1;
+            DueTiming {
+                due: selected_due.min(pending.due().expect("selected task has a deadline")),
+                selected_due,
+                depth,
+            }
         });
         let claim = self.running.claim(&id).0;
         DueTask {
@@ -592,14 +651,23 @@ impl Schedule {
         self.tasks.get(id).and_then(Pending::due)
     }
 
-    fn can_wake_capacity(&self, id: &str, now: Instant) -> bool {
+    #[cfg(test)]
+    pub(crate) fn volume_fallback(&self, id: &str) -> Option<Instant> {
+        Some(self.tasks.get(id)?.volume.as_ref()?.fallback)
+    }
+
+    fn can_wake_capacity(&self, id: &str, now: Instant, available: Available) -> bool {
         if !self.capacity_due(now)
             || self.running.held().contains(id)
-            || self
-                .tasks
-                .get(id)
-                .and_then(|pending| pending.ready(now))
-                .is_some_and(|(priority, _)| priority == Priority::Closeout)
+            || self.tasks.get(id).is_some_and(|pending| {
+                pending
+                    .volume
+                    .as_ref()
+                    .is_some_and(|retry| retry.due(now, available) > now)
+                    || pending
+                        .ready(now, available)
+                        .is_some_and(|(priority, _)| priority == Priority::Closeout)
+            })
         {
             return false;
         }
@@ -625,7 +693,8 @@ impl Service {
             .map(|key| key.3.as_str())
             .collect();
         let schedule = &state.schedule;
-        let (closeout, ordinary) = schedule.ready(now, &waiters, failure.is_some());
+        let available = self.volume.available();
+        let (closeout, ordinary) = schedule.ready(now, &waiters, failure.is_some(), available);
         let mut wake_checked = false;
         let mut wake_candidate = false;
         let chosen = if closeout.is_some() && !schedule.served_closeout {
@@ -636,9 +705,9 @@ impl Service {
         {
             ordinary.or(closeout)
         } else {
-            let ready = |id: &str| schedule.capacity_ready(id, now);
+            let ready = |id: &str| schedule.capacity_ready(id, now, available);
             let candidate = self.capacity_candidate(state, |id| {
-                if schedule.can_wake_capacity(id, now) {
+                if schedule.can_wake_capacity(id, now, available) {
                     Some(Priority::Effect)
                 } else {
                     ready(id)
@@ -666,7 +735,7 @@ impl Service {
                     *failure = Some(error);
                     // Stop ranking for this pass. Closeout and independent work can
                     // still proceed while the failed decision waits for a retry.
-                    let (_, independent) = schedule.ready(now, &waiters, true);
+                    let (_, independent) = schedule.ready(now, &waiters, true, available);
                     independent.or(closeout)
                 }
             }
@@ -681,7 +750,7 @@ impl Service {
         let (priority, id) = chosen?;
         // Start a fresh pass before observing the same task again.
         (!visited.contains(&id)).then(|| {
-            let task = state.schedule.take(priority, id);
+            let task = state.schedule.take(priority, id, now, available);
             // One wake reaches one idle pass. Hand it on for any other due task.
             self.wake.notify_one();
             task

@@ -588,6 +588,10 @@ impl Service {
         {
             return self.stop_run(row, &checkout, observation, host).await;
         }
+        let workspace = match workspace {
+            Err(error) if crate::volume::busy(&error) => return Err(error.into()),
+            workspace => workspace,
+        };
         if task.hold().is_none()
             && let Some(
                 error @ ServiceError::Forge(
@@ -1827,7 +1831,7 @@ impl Service {
         let role = task.run().ok_or(ServiceError::Input)?.launch().role;
         if role == Role::Reviewer {
             observation.forge = Observed::Known(self.read_forge(task, checkout).await?.0);
-            observation.workspace = seen(self.observe_checkout(checkout).await);
+            observation.workspace = seen_workspace(self.observe_checkout(checkout).await)?;
         }
         let action = decide(task, &observation);
         if !matches!(
@@ -2219,7 +2223,7 @@ impl Service {
             StopProgress::ReplayDue => {
                 if head.is_some() {
                     observation.forge = Observed::Known(self.read_forge(task, checkout).await?.0);
-                    observation.workspace = seen(self.observe_checkout(checkout).await);
+                    observation.workspace = seen_workspace(self.observe_checkout(checkout).await)?;
                 }
                 if replay_policy(head, &observation).is_none() {
                     return Ok(stopping);
@@ -2887,7 +2891,7 @@ impl Service {
             .checkout_job(
                 checkout,
                 "removing the task checkout",
-                Limit::Change,
+                Limit::Retire,
                 move |checkout| {
                     let mut host_error = None;
                     let guard = |step: &mut dyn FnMut() -> Result<Retirement, WorkError>| {
@@ -2949,7 +2953,7 @@ impl Service {
         let mut observed = Observation {
             host: Observed::Unknown,
             forge: Observed::Known(forge),
-            workspace: seen(self.observe_checkout_for_retirement(checkout).await),
+            workspace: seen_workspace(self.observe_checkout_for_retirement(checkout).await)?,
         };
         let action = decide(task, &observed);
         let retirement = match &action {
@@ -2989,7 +2993,8 @@ impl Service {
             if outcome == Retirement::Deferred {
                 return Ok(Action::Wait(WaitReason::Stopping));
             }
-            observed.workspace = seen(self.observe_checkout_for_retirement(checkout).await);
+            observed.workspace =
+                seen_workspace(self.observe_checkout_for_retirement(checkout).await)?;
             if outcome == Retirement::Retained
                 && observed.workspace == Observed::Known(Workspace::Absent)
             {
@@ -3146,6 +3151,13 @@ fn defer(service: &Service, until: SystemTime) {
     service
         .forge_until
         .fetch_max(u64::try_from(millis).unwrap_or(u64::MAX), Ordering::Relaxed);
+}
+
+fn seen_workspace(value: Result<Workspace, WorkError>) -> Result<Observed<Workspace>, WorkError> {
+    match value {
+        Err(error) if crate::volume::busy(&error) => Err(error),
+        value => Ok(seen(value)),
+    }
 }
 
 fn seen<T, E>(value: Result<T, E>) -> Observed<T> {

@@ -178,6 +178,12 @@ call which never returns needs a restart; other tasks, the pass, API reads and
 run reports carry on (planner ruling, 2026-11-27). A quarantine stopped after
 its move stays pending for the owner to check.
 
+Of the four scheduler passes, at most two can wait on volume changes, and
+only one of those can wait on retirement. Checks have a separate permit,
+leaving a pass available for work that needs no volume. When a permit is
+occupied, the task returns to normal arbitration as soon as the needed permits
+are free or after three seconds, whichever comes first.
+
 A task whose work volume or layout, including its registered checkout, cannot be
 verified waits with that reason and retries with a delay that doubles to one
 minute. This wait never becomes a blocked checkout, and an absent path under an

@@ -687,9 +687,9 @@ impl Service {
             repo.path.clone()
         };
         if let Some(path) = &target.worktree_path {
-            return Ok(self
+            return self
                 .verify_linked_checkout(&row.id, root, path.into())
-                .await?);
+                .await;
         }
         Ok(true)
     }

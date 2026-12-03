@@ -75,6 +75,10 @@ async fn fixture_service(held: &'static str, skip: usize) -> Fixture {
         {
             return planner_thread(request);
         }
+        if request["tag"] == "orchestration.getArchivedShellSnapshot" {
+            return json!({"_tag":"Exit", "requestId":request["id"],
+                "exit":{"_tag":"Success", "value":{"snapshotSequence":16, "threads":[]}}});
+        }
         // The planner accepts any notice.
         if request["payload"]["type"] == "message.dispatch"
             && request["payload"]["threadId"] == PLANNER
@@ -400,7 +404,7 @@ async fn a_failed_held_allocation_is_shown_and_recovers() {
 }
 
 #[tokio::test]
-async fn a_held_observation_leaves_others_moving_and_discards_its_late_result() {
+async fn a_held_observation_allows_planner_requests_and_discards_its_late_result() {
     let mut fixture = fixture_service("status", 0).await;
     // The checkout already exists, so the first pass observes it.
     {
@@ -424,7 +428,8 @@ async fn a_held_observation_leaves_others_moving_and_discards_its_late_result() 
 
     fixture.admit(BY_PLANNER, true).await;
     fixture.admit(SECOND, false).await;
-    fixture.launched(SECOND).await;
+    fixture.volume_fallback(SECOND).await;
+    assert!(fixture.row(SECOND).await.task.run().is_none());
     fixture.wake_repeatedly(SLOW).await;
 
     // The task changes while its observation is held.
@@ -449,6 +454,7 @@ async fn a_held_observation_leaves_others_moving_and_discards_its_late_result() 
         "the late observation changed nothing"
     );
     assert_eq!(after.task.phase(), Phase::Queued);
+    fixture.launched(SECOND).await;
 
     fixture
         .service
@@ -633,3 +639,5 @@ async fn an_allocation_in_progress_counts_toward_the_workspace_budget() {
     assert!(matches!(slow.await.unwrap(), Ok(ControlFlow::Continue(_))));
     fixture.assert_one_checkout(SLOW);
 }
+
+mod volume_capacity;

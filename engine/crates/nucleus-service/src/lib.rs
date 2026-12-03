@@ -318,7 +318,7 @@ pub struct Service {
     planning_changes: watch::Sender<()>,
     /// The environment's board theme inputs, cached from the host's config stream.
     theme: watch::Sender<Option<serde_json::Value>>,
-    wake: Notify,
+    wake: Arc<Notify>,
     title_wake: Notify,
     enrollment_wake: Notify,
     /// Report saved settings edits as not confirmed durable.
@@ -508,9 +508,10 @@ impl Service {
             .is_some_and(|dispatch| dispatch.mode == DispatchMode::Stopped);
         host.use_held_shell();
         let github_accounts = Arc::new(github_accounts::GitHubAccounts::new(settings.clone()));
+        let wake = Arc::new(Notify::new());
         Ok(Self {
             storage,
-            volume: volume::WorkVolume::new(),
+            volume: volume::WorkVolume::new(Arc::clone(&wake)),
             git,
             settings,
             acp_provider,
@@ -559,7 +560,7 @@ impl Service {
             profile_usage_changes: watch::channel(()).0,
             planning_changes: watch::channel(()).0,
             theme: watch::channel(None).0,
-            wake: Notify::new(),
+            wake,
             title_wake: Notify::new(),
             enrollment_wake: Notify::new(),
             #[cfg(test)]
@@ -744,7 +745,24 @@ impl Service {
             };
             Box::pin(self.advance_due_task(&row, &host.for_task(&row.task, scratch))).await
         };
-        let result = volume::watched(id, advance).await;
+        let (result, contended) = volume::CONTENTION
+            .scope(std::cell::Cell::new(None), async {
+                let result = volume::watched(id, advance).await;
+                (result, volume::CONTENTION.with(std::cell::Cell::get))
+            })
+            .await;
+        if let Err(ServiceError::Workspace(error)) = &result
+            && volume::busy(error)
+            && let Some(limit) = contended
+        {
+            let now = Instant::now();
+            self.state
+                .lock()
+                .await
+                .schedule
+                .defer_volume(id, *priority, limit, now);
+            return Ok(None);
+        }
         self.schedule_result(&row, &result, *priority).await?;
         if let Err(error) = &result
             && let Some((wait, WaitDetail::Profile { detail, .. })) = profiles::refusal(error)
