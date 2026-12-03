@@ -4095,6 +4095,14 @@ test("built board refreshes and saves one project while another plan read is hel
       init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
     } }));
     if (path === "/api/engine/theme") return Response.json({ theme: null });
+    if (path === "/api/engine/settings/projects") {
+      const settings = await (await fake.fetcher(input, init)).json();
+      settings.settings.value.projects.nebula = {
+        name: "Nebula", archived: false,
+        repositories: [{ origin: "example/nebula", path: "/work/nebula", base: "main" }],
+      };
+      return Response.json(settings);
+    }
     if (path.endsWith("/planning/lantern/plan")) {
       lanternReads++;
       await readsHeld;
@@ -4121,7 +4129,7 @@ test("built board refreshes and saves one project while another plan read is hel
   Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", { value: () => ({ fillStyle: "" }) });
   const doc = dom.window.document;
   const control = (label: string) => doc.querySelector<HTMLElement>(`[aria-label="${label}"]`);
-  const frame = () => frames?.enqueue(new TextEncoder().encode("event: planning\ndata: {}\n\n"));
+  const framesTogether = () => frames?.enqueue(new TextEncoder().encode("event: planning\ndata: {}\n\nevent: planning\ndata: {}\n\n"));
   dom.window.eval(`(() => { ${bundle} })()`);
   await waitFor(() => Boolean(doc.querySelector('[aria-label^="Planning,"]')), 10000, "board ready");
   doc.querySelector<HTMLElement>('[aria-label^="Planning,"]')?.click();
@@ -4130,9 +4138,11 @@ test("built board refreshes and saves one project while another plan read is hel
   await waitFor(() => Boolean(control("Edit Orbit plan")), 10000, "Orbit selected");
   version = 2;
   horizon = "next";
-  frame(); frame();
+  framesTogether();
   await waitFor(() => orbitReads >= 2 && Boolean(control("Next column")?.textContent?.includes("Delivery")), 10000, "later Orbit revision while Lantern held");
-  assert.ok(lanternReads >= 2);
+  assert.equal(orbitReads, 2, "coalesced pushes trigger one Orbit read");
+  assert.equal(lanternReads, 2, "coalesced pushes trigger one Lantern read");
+  assert.doesNotMatch(doc.body.textContent ?? "", /CancelledError|could not be refreshed/);
   control("Edit Orbit plan")?.click();
   await waitFor(() => Boolean(control("Move Delivery in Orbit")), 10000, "Orbit draft");
   control("Move Delivery in Orbit")?.click();
@@ -4143,6 +4153,12 @@ test("built board refreshes and saves one project while another plan read is hel
   await waitFor(() => writes === 1, 10000, "write held");
   control("Save Orbit plan")?.click();
   assert.equal(writes, 1, "pending project cannot submit twice");
+  assert.doesNotMatch(doc.body.textContent ?? "", /CancelledError|could not be refreshed|Save when it reads again/);
+  doc.querySelector<HTMLElement>('[aria-label^="Status for Nebula:"]')?.click();
+  await waitFor(() => Boolean(control("Edit Nebula plan")), 10000, "Nebula selected while Orbit saves");
+  assert.equal((control("Edit Nebula plan") as HTMLButtonElement).disabled, false);
+  assert.doesNotMatch(doc.body.textContent ?? "", /CancelledError|could not be refreshed/);
+  doc.querySelector<HTMLElement>('[aria-label^="Status for Orbit:"]')?.click();
   releaseWrite();
   await waitFor(() => Boolean(doc.body.textContent?.includes("Saved version 3.")) && Boolean(control("Edit Orbit plan")), 10000, "save acknowledged and editing released");
   assert.equal((control("Edit Orbit plan") as HTMLButtonElement).disabled, false);

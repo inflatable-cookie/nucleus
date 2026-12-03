@@ -776,7 +776,6 @@ export function MainSurface({
                   setSavingPlans(new Set(planWrites.current));
                   void (async () => {
                     try {
-                      await queryClient.cancelQueries({ queryKey: ["nucleus", "plans"], exact: true }, { revert: false });
                       const saved = await savePlan(planSaveInput(project, edit, "operator (board)"));
                       setPlanSavedVersions((versions) => ({ ...versions, [project]: saved.version }));
                       dropPlanEdit(project);
