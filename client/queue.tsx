@@ -131,12 +131,14 @@ export function MainSurface({
   workspaceBoard,
   rustBoard,
   planningIssues,
+  failedPlans,
   boardTransport,
 }: BoardSurfaceProps & {
   workspaceBoard?: WorkspaceBoardScope;
   now?: number;
   rustBoard?: RustInvalidation;
   planningIssues?: string;
+  failedPlans?: Record<string, string>;
   boardTransport?: RustBoardTransport;
 }) {
   const c = theme.colors;
@@ -740,7 +742,7 @@ export function MainSurface({
                     saved: latest
                       ? { ...latest, entries: latest.savedEntries }
                       : undefined,
-                    error: planMessage(planQuery.error),
+                    error: failedPlans?.[project.key] ?? planMessage(planQuery.error),
                   };
                 })}
                 edits={planEdits}

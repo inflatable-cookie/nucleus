@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { webcrypto } from "node:crypto";
+import { JSDOM } from "jsdom";
 import { test } from "node:test";
 import { formatLocalDateTime } from "../shared/date-time";
 import assert from "node:assert/strict";
@@ -2135,6 +2139,119 @@ test("an unavailable project leaves the other project readable and clears its di
   assert.deepEqual(notices.get("Plans"), []);
   status = 401;
   await assert.rejects(adapter.rpc(api.plans, {}));
+});
+
+test("older failed plan reads cannot replace recovered project state", async () => {
+  const fake = engine();
+  let release: (() => void) | undefined;
+  let first = true;
+  const adapter = createRustAdapter(createRustApi(async (url, init) => {
+    if (String(url).endsWith("/planning/lantern/plan") && first) {
+      first = false;
+      await new Promise<void>((resolve) => { release = resolve; });
+      return Response.json({ lanes: "malformed" });
+    }
+    return fake.fetcher(url, init);
+  }));
+  let failures: Record<string, string> = {};
+  listenForPlanningIssues(adapter.rust, (collection, _issues, projects) => {
+    if (collection === "Plans") failures = projects;
+  });
+  const older = adapter.rpc(api.plans, {});
+  await waitFor(() => Boolean(release), 4000, "first plan read");
+  await adapter.rpc(api.plans, {});
+  release?.();
+  await older;
+  assert.deepEqual(failures, {});
+});
+
+test("Planning rows show a project read failure and recover through retry", async (t) => {
+  const fake = engine();
+  let mode: "pending" | "failed" | "healthy" = "pending";
+  let release: (() => void) | undefined;
+  const paths: string[] = [];
+  const adapter = createRustAdapter(createRustApi(async (url, init) => {
+    const path = String(url);
+    paths.push(path);
+    if (path.endsWith("/planning/lantern/plan")) {
+      if (mode === "pending") await new Promise<void>((resolve) => { release = resolve; });
+      if (mode !== "healthy") return Response.json({ error: "plan unavailable" }, { status: 500 });
+    }
+    return fake.fetcher(url, init);
+  }));
+  useNativeStubs();
+  const { MainSurface } = await import("../client/queue");
+  const { bindBoardShell } = await import("../client/shell");
+  const web = await import("../client/web/shell");
+  bindBoardShell({ ...web, Icon: () => null });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const h = React.createElement;
+  const boardTransport = createRustBoardTransport(async () => Response.json([]));
+  function Harness() {
+    const [failedPlans, setFailedPlans] = React.useState<Record<string, string>>({});
+    React.useEffect(() => listenForPlanningIssues(adapter.rust, (collection, _issues, failures) => {
+      if (collection === "Plans") setFailedPlans(failures);
+    }), []);
+    return h(MainSurface, {
+      theme: { colors: new Proxy({}, { get: () => "#123" }) as never },
+      layout: { compact: false }, rustBoard: () => {}, boardTransport, failedPlans,
+    });
+  }
+  const ui = mount(h(QueryClientProvider, { client, children: h(web.WebContext.Provider, {
+    value: { transport: adapter, settings: false }, children: h(Harness),
+  }) }));
+  t.after(() => { release?.(); ui.update(h(React.Fragment)); client.clear(); useNativeStubs(); });
+  ui.press(/^Planning/);
+  await waitFor(() => Boolean(ui.query("Loading plan for Lantern")) && Boolean(release), 4000, "pending plan");
+  paths.length = 0;
+  mode = "failed";
+  release?.();
+  await waitFor(() => Boolean(ui.query("Plan unavailable for Lantern")), 4000, "failed plan");
+  await waitFor(() => Boolean(ui.query(/^Status for Orbit:/)), 4000, "healthy plan");
+  assert.ok(!ui.query("Plan unavailable for Orbit"));
+  mode = "healthy";
+  ui.press("Retry plan and lane reads for Lantern");
+  await waitFor(() => Boolean(ui.query(/^Status for Lantern:/)), 4000, "recovered plan");
+  assert.ok(!ui.query("Plan unavailable for Lantern"));
+  assert.ok(!paths.some((path) => /\/settings\/(profiles|dispatch|hosts|storage)$/.test(path)));
+});
+
+test("built board recovers a failed project plan", async (t) => {
+  const fake = engine();
+  let failed = true;
+  const output = join(process.env.TMPDIR!, "planning-read-board");
+  const { buildEngineBoard } = await (new Function("return import('../scripts/build-web.mjs')")() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
+  await buildEngineBoard(output);
+  const bundle = await readFile(join(output, "app.js"), "utf8");
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', {
+    url: "http://127.0.0.1:4319/", runScripts: "dangerously", pretendToBeVisual: true,
+  });
+  t.after(() => dom.window.close());
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = String(input);
+    if (path === "/api/engine/events") return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
+        init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
+      },
+    }));
+    if (path === "/api/engine/theme") return Response.json({ theme: null });
+    if (failed && path.endsWith("/planning/lantern/plan"))
+      return Response.json({ error: "plan unavailable" }, { status: 500 });
+    return fake.fetcher(input, init);
+  };
+  Object.assign(dom.window, { innerWidth: 1280, matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }), fetch: fetcher, TextDecoder, TextEncoder, AbortController });
+  Object.defineProperty(dom.window, "crypto", { value: webcrypto });
+  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", { value: () => ({ fillStyle: "" }) });
+  const control = (label: string) => dom.window.document.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+  dom.window.eval(`(() => { ${bundle} })()`);
+  await waitFor(() => Boolean(dom.window.document.querySelector('[aria-label^="Planning,"]')), 10000, "built board ready");
+  dom.window.document.querySelector<HTMLElement>('[aria-label^="Planning,"]')?.click();
+  await waitFor(() => Boolean(control("Plan unavailable for Lantern")), 10000, "built board failure");
+  assert.ok(dom.window.document.querySelector('[aria-label^="Status for Orbit:"]'));
+  failed = false;
+  control("Retry plan and lane reads for Lantern")?.click();
+  await waitFor(() => Boolean(dom.window.document.querySelector('[aria-label^="Status for Lantern:"]')), 10000, "built board recovery");
 });
 
 test("Needs you uses the pending inventory and history retains older task decisions", async () => {
