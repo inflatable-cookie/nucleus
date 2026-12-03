@@ -1812,9 +1812,7 @@ impl Checkout<'_> {
             if missing(&gitdir_path)? {
                 continue;
             }
-            let Ok(backlink) = read_small_regular_file(&gitdir_path) else {
-                continue;
-            };
+            let backlink = read_small_regular_file(&gitdir_path)?;
             let target = candidate.join(backlink.trim_end_matches('\n'));
             if target.file_name() != Some(OsStr::new(".git")) {
                 continue;
