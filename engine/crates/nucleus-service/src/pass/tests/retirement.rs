@@ -1288,7 +1288,8 @@ async fn an_archived_descendant_blocks_sweep_and_retirement_with_all_bound_rows_
     let _project = service.project_writes.read().await;
     service
         .sweep_terminal_processes(&service.host.fixture_pass(), &row.task, &binding, &checkout)
-        .await;
+        .await
+        .unwrap();
     assert!(
         !service
             .history(&row.task.identity().id, None, 30)

@@ -783,9 +783,11 @@ async fn an_unreadable_waiter_is_skipped_but_a_failed_gate_fails_the_pass() {
         state
             .schedule
             .wake("closed", now, crate::Priority::Closeout);
-        state
-            .schedule
-            .take(crate::Priority::Closeout, "closed".into());
+        let closed = service
+            .take_ready(&mut state, now, &BTreeSet::new(), &mut None)
+            .expect("closeout is selected first");
+        assert_eq!(closed.id, "closed");
+        drop(closed);
         state
             .schedule
             .wake("closed", now, crate::Priority::Closeout);
