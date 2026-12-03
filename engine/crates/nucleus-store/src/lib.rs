@@ -323,6 +323,8 @@ pub type PruneOwners = BTreeMap<String, (String, Option<(i64, u32)>)>;
 
 pub struct Store {
     connection: Connection,
+    plan_steps:
+        std::cell::RefCell<std::collections::HashMap<String, (i64, Vec<planning::PlanLane>)>>,
 }
 
 /// Accept a guarded write only when it changed exactly one row.
@@ -365,7 +367,10 @@ impl Store {
         tx.commit()?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "foreign_keys", true)?;
-        Ok(Self { connection })
+        Ok(Self {
+            connection,
+            plan_steps: std::cell::RefCell::new(std::collections::HashMap::new()),
+        })
     }
 
     fn connect_database(path: &Path, flags: OpenFlags) -> Result<Connection, StoreError> {

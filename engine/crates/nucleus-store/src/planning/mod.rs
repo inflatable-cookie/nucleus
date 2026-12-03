@@ -39,6 +39,74 @@ impl Store {
         Ok(read(&self.connection, PlanRecord, project, project)?.unwrap_or_default())
     }
 
+    /// Find the last saved step and latest close time for each closed lane.
+    ///
+    /// # Errors
+    /// Returns an error if the retained planning records cannot be read.
+    pub fn finished_plan_lanes(
+        &self,
+        project: &str,
+        lanes: &[Lane],
+    ) -> Result<Vec<(PlanLane, Option<i64>)>, StoreError> {
+        let clock: i64 = self.connection.query_row(
+            "SELECT coalesce((SELECT version FROM planning_record_clocks WHERE project=?1 AND kind='plan' AND id=?1), 0)",
+            [project], |row| row.get(0),
+        )?;
+        if self
+            .plan_steps
+            .borrow()
+            .get(project)
+            .is_none_or(|(version, _)| *version != clock)
+        {
+            let mut query = self.connection.prepare_cached(
+                "SELECT json_object('key', coalesce(json_extract(entry.value, '$.key'), json_extract(entry.value, '$.lane')),
+                                    'horizon', coalesce(json_extract(entry.value, '$.horizon'), 'now'),
+                                    'doneWhen', coalesce(json_extract(entry.value, '$.doneWhen'), ''),
+                                    'statusNote', coalesce(json_extract(entry.value, '$.statusNote'), json_extract(entry.value, '$.note'), ''))
+                 FROM planning_history h, json_each(coalesce(json_extract(h.snapshot, '$.lanes'), json_extract(h.snapshot, '$.entries'))) entry
+                 WHERE h.project=?1 AND h.kind='plan' AND h.id=?1
+                 ORDER BY CAST(json_extract(h.snapshot, '$.version') AS INTEGER) DESC, h.sequence DESC",
+            )?;
+            let steps = query.query_map([project], |row| decode::<PlanLane>(row, 0))?;
+            let mut keys = BTreeSet::new();
+            let mut latest = Vec::new();
+            for step in steps {
+                let step = step?;
+                if keys.insert(step.key.clone()) {
+                    latest.push(step);
+                }
+            }
+            self.plan_steps
+                .borrow_mut()
+                .insert(project.to_owned(), (clock, latest));
+        }
+        let cache = self.plan_steps.borrow();
+        let Some((_, steps)) = cache.get(project) else {
+            return Ok(Vec::new());
+        };
+        let mut result = Vec::new();
+        for lane in lanes
+            .iter()
+            .filter(|lane| !matches!(lane.disposition, LaneDisposition::Open))
+        {
+            if let Some(step) = steps.iter().find(|step| step.key == lane.key) {
+                let closed_at = self.connection.query_row(
+                    "SELECT at_ms FROM planning_history WHERE project=?1 AND kind='lane' AND id=?2
+                     AND action='status' AND json_extract(snapshot, '$.status')=?3
+                     ORDER BY sequence DESC LIMIT 1",
+                    params![project, lane.key, match lane.disposition {
+                        LaneDisposition::Done { .. } => "done",
+                        LaneDisposition::Dropped { .. } => "dropped",
+                        LaneDisposition::Open => unreachable!(),
+                    }], |row| row.get(0),
+                ).optional()?;
+                result.push((step.clone(), closed_at));
+            }
+        }
+        result.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.key.cmp(&b.0.key)));
+        Ok(result)
+    }
+
     /// Replace the ordered plan if the supplied version is current.
     ///
     /// # Errors

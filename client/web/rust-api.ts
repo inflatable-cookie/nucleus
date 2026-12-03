@@ -249,6 +249,11 @@ export const lane = z.object({
 });
 export const planView = plan.extend({
   documents: z.array(lane),
+  activeLanes: plan.shape.lanes.optional(),
+  finishedLanes: z.array(plan.shape.lanes.element.extend({
+    status: z.enum(["done", "abandoned"]),
+    closedAtMs: z.number().int().nullable(),
+  })).optional(),
   idle: z.boolean(),
 });
 export const item = z.object({

@@ -2136,6 +2136,23 @@ test("a stored Rust plan note survives the aggregate board read in full", async 
   assert.equal(plan?.savedEntries?.[0]?.note, step.statusNote);
 });
 
+test("Rust projections keep saved membership and show finished lane metadata", async () => {
+  const fake = engine();
+  const step = { key: "delivery", horizon: "now", doneWhen: "Shipped", statusNote: "Saved note" };
+  const fetcher: typeof fetch = async (url, init) => {
+    const response = await fake.fetcher(url, init);
+    if (!String(url).endsWith("/planning/lantern/plan")) return response;
+    const current = await response.json();
+    return Response.json({ ...current, lanes: [step], activeLanes: [], finishedLanes: [{ ...step, status: "abandoned", closedAtMs: 1000 }], documents: [{ ...current.documents[0], status: "dropped", note: "Superseded" }], idle: true });
+  };
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  const plan = (await adapter.rpc(api.plans, {})).find((row) => row.project === "lantern");
+  assert.deepEqual(plan?.entries, []);
+  assert.deepEqual(plan?.savedEntries, [{ lane: "delivery", horizon: "now", doneWhen: "Shipped", note: "Saved note" }]);
+  assert.deepEqual(plan?.done, [{ lane: "delivery", horizon: "now", doneWhen: "Shipped", note: "Saved note", status: "abandoned", closedAt: "1970-01-01T00:00:01.000Z" }]);
+  assert.equal(plan?.laneViews?.[0]?.note, "Superseded");
+});
+
 test("an older completion criterion stays readable and can be corrected", async () => {
   const fake = engine();
   const doneWhen = "first line\n" + "📦".repeat(150);
@@ -2442,7 +2459,7 @@ test("a late plan read cannot replace a newer result for the same project", asyn
 });
 
 test("built board keeps a project's last plan through a delayed, then failed, refresh, disables its writes, and recovers on retry", async (t) => {
-  const fake = engine();
+  const fake = engine({ lantern: { key: "delivery", version: 1, title: "Delivery", aim: "Ship the change", document: "Fixture Markdown", status: "done", note: "Landed safely" } });
   let failing = false;
   let expired = false;
   let hold = false;
@@ -2470,6 +2487,11 @@ test("built board keeps a project's last plan through a delayed, then failed, re
       if (hold) await new Promise<void>((resolve) => { release = resolve; });
       if (expired) return Response.json({ error: "expired" }, { status: 401 });
       if (failing) return Response.json({ error: "plan unavailable" }, { status: 500 });
+      const response = await fake.fetcher(input, init);
+      const plan = await response.json();
+      const step = plan.lanes[0];
+      const closed = plan.documents[0].status === "done";
+      return Response.json({ ...plan, activeLanes: closed ? [] : [step], finishedLanes: closed ? [{ ...step, status: "done", closedAtMs: 1790985600000 }] : [], idle: closed });
     }
     return fake.fetcher(input, init);
   };
@@ -2490,6 +2512,10 @@ test("built board keeps a project's last plan through a delayed, then failed, re
   doc.querySelector<HTMLElement>('[aria-label^="Planning,"]')?.click();
   await waitFor(() => Boolean(status("Lantern")) && Boolean(status("Orbit")), 10000, "built board plans");
   assert.equal(disabled("Edit Lantern plan"), false);
+  await waitFor(() => Boolean(control("Finished lanes, 1")), 10000, "finished lane count");
+  control("Finished lanes, 1")?.click();
+  await waitFor(() => hasText("Landed safely") && hasText("2026-10-03"), 10000, "finished lane details");
+  assert.ok(control("Reopen lane Delivery"));
 
   // A refresh held open shows the last plan and keeps its writes available until it fails.
   hold = true;
@@ -2514,6 +2540,13 @@ test("built board keeps a project's last plan through a delayed, then failed, re
   control("Retry refreshing Lantern plan")?.click();
   await waitFor(() => !hasText("The latest plan could not be refreshed"), 10000, "refresh recovered");
   assert.equal(disabled("Edit Lantern plan"), false);
+  if (!control("Reopen lane Delivery")) control("Finished lanes, 1")?.click();
+  await waitFor(() => Boolean(control("Reopen lane Delivery")), 10000, "reopen available");
+  control("Reopen lane Delivery")?.click();
+  await waitFor(() => fake.dispositions.length === 1, 10000, "reopen reaches engine");
+  planFrame();
+  await waitFor(() => Boolean(control("Now column")?.textContent?.includes("Delivery")), 10000, "reopened lane returns to plan");
+  assert.equal(control("Finished lanes, 1"), null);
 
   // An expired authorization drops the kept plans with the rest of the lost pairing.
   expired = true;

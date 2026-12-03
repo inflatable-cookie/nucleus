@@ -12,7 +12,7 @@ use nucleus_core::{
 use nucleus_store::planning::{
     Decision, DecisionAnswerInput, DecisionInput, History, Horizon, Item, ItemContent,
     ItemDisposition, ItemKind, ItemState, ItemWithTimes, Lane, LaneDisposition, LaneDocument,
-    MAX_TEXT_BYTES, Plan, RecordKind,
+    MAX_TEXT_BYTES, Plan, PlanLane, RecordKind,
 };
 use serde::{Deserialize, Serialize};
 
@@ -255,7 +255,18 @@ struct PlanView {
     #[serde(flatten)]
     plan: Plan,
     documents: Vec<Lane>,
+    active_lanes: Vec<PlanLane>,
+    finished_lanes: Vec<FinishedPlanLane>,
     idle: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FinishedPlanLane {
+    #[serde(flatten)]
+    step: PlanLane,
+    status: &'static str,
+    closed_at_ms: Option<i64>,
 }
 
 async fn plan(
@@ -265,11 +276,43 @@ async fn plan(
 ) -> Result<Json<PlanView>, ApiError> {
     let (state, project) = reading_in(&api, project.as_deref(), &scope).await?;
     let plan = state.store.plan(&project)?;
-    let idle = !plan.lanes.iter().any(|entry| entry.horizon == Horizon::Now);
     let documents = state.store.lanes(&project)?;
+    let active_lanes: Vec<_> = plan
+        .lanes
+        .iter()
+        .filter(|entry| {
+            documents.iter().any(|lane| {
+                lane.key == entry.key && matches!(lane.disposition, LaneDisposition::Open)
+            })
+        })
+        .cloned()
+        .collect();
+    let idle = !active_lanes
+        .iter()
+        .any(|entry| entry.horizon == Horizon::Now);
+    let finished_lanes = state
+        .store
+        .finished_plan_lanes(&project, &documents)?
+        .into_iter()
+        .filter_map(|(step, closed_at_ms)| {
+            let lane = documents.iter().find(|lane| lane.key == step.key)?;
+            let status = match lane.disposition {
+                LaneDisposition::Done { .. } => "done",
+                LaneDisposition::Dropped { .. } => "abandoned",
+                LaneDisposition::Open => return None,
+            };
+            Some(FinishedPlanLane {
+                step,
+                status,
+                closed_at_ms,
+            })
+        })
+        .collect();
     Ok(Json(PlanView {
         plan,
         documents,
+        active_lanes,
+        finished_lanes,
         idle,
     }))
 }
