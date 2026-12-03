@@ -362,7 +362,7 @@ impl Service {
             return Ok(Action::Nothing);
         }
         self.sweep_terminal_processes(host, task, &binding, &checkout)
-            .await;
+            .await?;
         let TerminalWorkspace::Workspace(workspace) = workspace else {
             return terminal_retirement(
                 self.retire_guarded_if_idle(task, &binding, &checkout, RetireMode::Detached)
@@ -2621,8 +2621,11 @@ impl Service {
         task: &Task,
         binding: &Binding,
         checkout: &Checkout<'_>,
-    ) {
+    ) -> Result<(), ServiceError> {
+        const SWEEP: &str = "checkout_process_sweep";
         let id = &task.identity().id;
+        #[cfg(test)]
+        self.volume.gates.pause(id, "before process sweep").await;
         let sweep = async {
             if self.dispatch_mode().await != DispatchMode::Running {
                 return Ok(());
@@ -2635,45 +2638,65 @@ impl Service {
             else {
                 return Ok(());
             };
+            let detail = task
+                .settled_scratch()
+                .map_or_else(String::new, |(instance, _)| instance);
+            {
+                let state = self.state.lock().await;
+                if state.dispatch_mode() != DispatchMode::Running
+                    || state.store.task_effect_recorded(id, SWEEP, &detail)?
+                {
+                    return Ok(());
+                }
+            }
+            // A busy permit means the lookup never started. Keep the sweep
+            // available for the scheduler retry before the checkout moves.
+            let roots = match self.retirement_roots(task, checkout).await {
+                Err(ServiceError::Workspace(error)) if crate::volume::busy(&error) => {
+                    return Err(error.into());
+                }
+                roots => roots,
+            };
             let mut state = self.state.lock().await;
             if state.dispatch_mode() != DispatchMode::Running
                 || quiet.with_quiet_shell(|| ()).is_err()
             {
                 return Ok(());
             }
-            let mut claim = event("checkout_process_sweep");
-            if let Some((instance, _)) = task.settled_scratch() {
-                claim.detail = instance;
-            }
+            let mut claim = event(SWEEP);
+            claim.detail = detail;
             if state.store.claim_task_effect(id, &claim, false)?.is_none() {
                 return Ok(());
             }
             drop(state);
-            self.stop_checkout_processes(host, task, checkout, &quiet)
+            self.stop_checkout_processes(host, task, &roots?, &quiet)
                 .await
         };
         let error = match tokio::time::timeout(Duration::from_secs(20), sweep).await {
-            Ok(Ok(())) => return,
+            Ok(Ok(())) => return Ok(()),
+            Ok(Err(ServiceError::Workspace(error))) if crate::volume::busy(&error) => {
+                return Err(error.into());
+            }
             Ok(Err(error)) => error.to_string(),
             Err(_) => "Process cleanup timed out.".into(),
         };
         self.record_process_result(id, "checkout_process_sweep_failed", &error)
             .await;
+        Ok(())
     }
 
     async fn stop_checkout_processes(
         &self,
         host: &impl TaskHost,
         task: &Task,
-        checkout: &Checkout<'_>,
+        roots: &[PathBuf],
         quiet: &QuietCheckout,
     ) -> Result<(), ServiceError> {
         let scratch = self.storage.scratch().path();
-        let roots = self.retirement_roots(task, checkout).await?;
         let id = &task.identity().id;
         let mut targets = Vec::new();
         let mut retained = Vec::new();
-        for root in &roots {
+        for root in roots {
             match host.terminal_orphans(root, scratch).await {
                 Ok(scan) => {
                     targets.extend(scan.targets);
@@ -2697,7 +2720,7 @@ impl Service {
             )
             .await;
         }
-        match host.terminal_helpers(&roots, scratch).await {
+        match host.terminal_helpers(roots, scratch).await {
             Ok(helpers) => targets.extend(helpers),
             Err(error) => {
                 self.record_process_result(id, "checkout_process_sweep_failed", &error.to_string())
@@ -2722,7 +2745,7 @@ impl Service {
                 quiet.with_quiet_shell(|| ())?;
                 state.store.claim_task_effect(id, &intent, false)?;
             }
-            targets = nucleus_hosts::verify_orphans(&targets, &roots, scratch, force).await?;
+            targets = nucleus_hosts::verify_orphans(&targets, roots, scratch, force).await?;
             if targets.is_empty() {
                 break;
             }
@@ -2978,7 +3001,7 @@ impl Service {
                 .await?;
             if head.is_some() {
                 self.sweep_terminal_processes(host, task, binding, checkout)
-                    .await;
+                    .await?;
             }
             let initial = head.map_or(Workspace::Absent, |head| Workspace::Clean(head.clone()));
             let outcome = self

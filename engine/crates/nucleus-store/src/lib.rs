@@ -1207,6 +1207,25 @@ impl Store {
         Ok(usage::profile_usage(&self.connection)?)
     }
 
+    /// Check whether the task journal contains this effect and detail.
+    ///
+    /// # Errors
+    /// Returns an error if the journal cannot be read.
+    pub fn task_effect_recorded(
+        &self,
+        id: &str,
+        kind: &str,
+        detail: &str,
+    ) -> Result<bool, StoreError> {
+        Ok(task_effect_recorded(
+            &self.connection,
+            id,
+            kind,
+            detail,
+            None,
+        )?)
+    }
+
     /// Record a task effect once and return its journal sequence when newly inserted.
     ///
     /// # Errors
@@ -1231,12 +1250,7 @@ impl Store {
         not_sent: Option<&str>,
     ) -> Result<Option<i64>, StoreError> {
         let tx = self.write_transaction()?;
-        let recorded: bool = tx.query_row(
-            "SELECT coalesce((SELECT kind = ?2 FROM events WHERE task_id = ?1
-               AND kind IN (?2, ?4) AND detail = ?3 ORDER BY sequence DESC LIMIT 1), 0)",
-            params![id, event.kind, event.detail, not_sent],
-            |row| row.get(0),
-        )?;
+        let recorded = task_effect_recorded(&tx, id, &event.kind, &event.detail, not_sent)?;
         let sequence = if recorded {
             None
         } else {
@@ -1731,6 +1745,21 @@ fn persist(tx: &Transaction<'_>, task: &Task, update: bool) -> Result<(), StoreE
         },
     )?;
     Ok(())
+}
+
+fn task_effect_recorded(
+    connection: &Connection,
+    id: &str,
+    kind: &str,
+    detail: &str,
+    not_sent: Option<&str>,
+) -> rusqlite::Result<bool> {
+    connection.query_row(
+        "SELECT coalesce((SELECT kind = ?2 FROM events WHERE task_id = ?1
+           AND kind IN (?2, ?4) AND detail = ?3 ORDER BY sequence DESC LIMIT 1), 0)",
+        params![id, kind, detail, not_sent],
+        |row| row.get(0),
+    )
 }
 
 fn append(tx: &Transaction<'_>, id: &str, event: &EventDraft) -> rusqlite::Result<()> {

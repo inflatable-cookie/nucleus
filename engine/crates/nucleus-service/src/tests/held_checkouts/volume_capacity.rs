@@ -1,3 +1,5 @@
+use std::os::unix::fs::PermissionsExt;
+
 use super::*;
 use crate::volume::Limit;
 
@@ -8,7 +10,9 @@ const RETIRE: &str = "removing the task checkout";
 impl Fixture {
     async fn detached_retirement(&self, id: &str) {
         self.admit(id, false).await;
-        std::fs::create_dir_all(self.checkout(id)).unwrap();
+        let checkout = self.checkout(id);
+        std::fs::create_dir_all(&checkout).unwrap();
+        std::fs::set_permissions(checkout, std::fs::Permissions::from_mode(0o700)).unwrap();
         self.service
             .command(
                 id,
@@ -176,6 +180,55 @@ async fn stalled_changes_leave_room_for_observation_and_non_volume_work() {
     fixture
         .drive("other-retirement", "checkout removed", |_, _| {
             !fixture.checkout("other-retirement").exists()
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn check_contention_defers_retirement_before_claiming_the_process_sweep() {
+    let mut fixture = fixture_service("never", 0).await;
+    let gates = &fixture.service.volume.gates;
+    let (before_sweep, resume_sweep) = gates.install("retiring", "before process sweep");
+    let (mut retiring, release_retirement) = gates.install("retiring", RETIRE);
+    let (checking, release_check) = gates.install("checking", OBSERVE);
+    fixture.detached_retirement("retiring").await;
+    fixture.start();
+    entered(before_sweep).await;
+
+    fixture.admit("checking", false).await;
+    entered(checking).await;
+    resume_sweep.send(()).unwrap();
+    tokio::select! {
+        _ = fixture.volume_fallback("retiring") => {}
+        result = &mut retiring => panic!("retirement reached its volume call during contention: {result:?}"),
+    }
+    assert!(fixture.checkout("retiring").is_dir());
+    let sweep_events = || async {
+        fixture
+            .service
+            .history("retiring", None, 30)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|entry| entry.content.kind.starts_with("checkout_process_sweep"))
+            .map(|entry| (entry.content.kind, entry.content.detail))
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        sweep_events().await.is_empty(),
+        "contention leaves the sweep unclaimed"
+    );
+
+    release_check.send(()).unwrap();
+    entered(retiring).await;
+    assert_eq!(
+        sweep_events().await,
+        [("checkout_process_sweep".into(), String::new())]
+    );
+    release_retirement.send(()).unwrap();
+    fixture
+        .drive("retiring", "checkout removed", |_, _| {
+            !fixture.checkout("retiring").exists()
         })
         .await;
 }

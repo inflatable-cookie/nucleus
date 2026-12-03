@@ -380,13 +380,13 @@ impl Service {
 pub(crate) mod gates {
     use std::{
         collections::BTreeMap,
-        sync::{Arc, Mutex, mpsc},
+        sync::{Arc, Mutex},
     };
 
     use nucleus_work::Custody;
     use tokio::sync::oneshot;
 
-    type Gate = (oneshot::Sender<()>, mpsc::Receiver<()>);
+    type Gate = (oneshot::Sender<()>, oneshot::Receiver<()>);
 
     #[derive(Default)]
     pub(crate) struct Gates(Mutex<BTreeMap<(String, String), Gate>>);
@@ -397,9 +397,9 @@ pub(crate) mod gates {
             &self,
             owner: &'static str,
             step: &'static str,
-        ) -> (oneshot::Receiver<()>, mpsc::Sender<()>) {
+        ) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
             let (entered, waiting) = oneshot::channel();
-            let (release, held) = mpsc::channel();
+            let (release, held) = oneshot::channel();
             assert!(
                 self.0
                     .lock()
@@ -410,17 +410,28 @@ pub(crate) mod gates {
             (waiting, release)
         }
 
+        fn take(&self, owner: &str, step: &str) -> Option<Gate> {
+            self.0.lock().unwrap().remove(&(owner.into(), step.into()))
+        }
+
+        pub(crate) async fn pause(&self, owner: &str, step: &str) {
+            if let Some((entered, release)) = self.take(owner, step) {
+                let _ = entered.send(());
+                let _ = release.await;
+            }
+        }
+
         pub(super) fn hold<T, Job: FnOnce(Arc<Custody>) -> T>(
             &self,
             owner: &str,
             step: &str,
             job: Job,
         ) -> impl FnOnce(Arc<Custody>) -> T + use<T, Job> {
-            let gate = self.0.lock().unwrap().remove(&(owner.into(), step.into()));
+            let gate = self.take(owner, step);
             move |custody| {
                 if let Some((entered, release)) = gate {
                     let _ = entered.send(());
-                    let _ = release.recv();
+                    let _ = release.blocking_recv();
                 }
                 job(custody)
             }
