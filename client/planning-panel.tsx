@@ -1,4 +1,4 @@
-import React, { type ReactNode, useState } from "react";
+import React, { type ReactNode, useEffect, useState } from "react";
 import {
   Modal,
   Pressable,
@@ -161,13 +161,21 @@ function PlanEditor({
   const editing = Boolean(edit);
   const pending = edit?.entries ?? basePlan;
   const stale = Boolean(edit && planDraftStale(edit.version, latest));
+  // A kept version whose refresh failed: lane writes and Save wait until it reads again.
+  const readStale = Boolean(latest && error);
+  // A confirmation opened on a fresh plan closes once the plan is kept stale: its save would act on the stale plan.
+  useEffect(() => {
+    if (readStale) setConfirmLane(null);
+  }, [readStale]);
   const changed = Boolean(edit && !sameOrder(edit.entries, basePlan));
   const saveError = saveErrors?.[project.key];
   // Save is refused, with the reason shown, rather than sent and failed.
   const saveBlock = !edit
     ? ""
-    : stale
-      ? "The plan changed. Reapply or reload before saving."
+    : readStale
+      ? "The plan could not be refreshed. Save when it reads again."
+      : stale
+        ? "The plan changed. Reapply or reload before saving."
       : !changed
         ? "No changes to save."
         : "";
@@ -578,7 +586,7 @@ function PlanEditor({
                         c={c}
                         text="Reopen"
                         label={`Reopen lane ${item.title}`}
-                        disabled={busy}
+                        disabled={busy || readStale}
                         onPress={() => onReopenLane(item.lane)}
                       />
                       <ReopenHelp c={c} laneTitle={item.title} />
@@ -654,7 +662,7 @@ function PlanEditor({
                           c={c}
                           text="Mark done"
                           label={`Mark done ${item.title}`}
-                          disabled={busy}
+                          disabled={busy || readStale}
                           onPress={() => setConfirmLane(item.lane)}
                         />
                       )}
@@ -666,7 +674,7 @@ function PlanEditor({
         </>
       )}
 
-      {confirmLane && onCloseLane && (
+      {confirmLane && onCloseLane && !readStale && (
         <MarkDoneConfirm
           c={c}
           lane={
@@ -1129,7 +1137,9 @@ export function PlanningTab({
       })(),
     };
     const planError = section.error ?? plansError;
-    if (planError)
+    // A plan that was read and whose refresh failed still shows its status, marked as possibly out of date.
+    const kept = Boolean(planError && section.latest);
+    if (planError && !kept)
       return {
         ...base,
         state: { kind: "error", subject: "the plan", error: planError },
@@ -1150,7 +1160,16 @@ export function PlanningTab({
         queuedCounts,
       }), ...taskCounts?.get(section.project.key) },
     );
-    return { ...base, state: { kind: "ready", ...parts } };
+    return {
+      ...base,
+      state: {
+        kind: "ready",
+        ...parts,
+        ...(kept
+          ? { attention: ["Plan may be out of date", parts.attention].filter(Boolean).join(" · ") }
+          : {}),
+      },
+    };
   };
   const clearSearch = () => {
     setQuery("");

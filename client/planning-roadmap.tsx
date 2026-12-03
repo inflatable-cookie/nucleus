@@ -809,6 +809,8 @@ export function ProjectRoadmapView({
     setHistoryFor(open ? section.project.key : null);
   const [finished, setFinished] = useState(false);
   const { project, latest, error } = section;
+  // The kept version of a plan whose refresh failed: writes against it wait for a fresh read.
+  const stale = Boolean(latest && error);
   const name = project.name;
   const scopedLanes = lanes.filter((lane) => !lane.project || lane.project === project.key);
   const roadmap = roadmapView({
@@ -991,7 +993,7 @@ export function ProjectRoadmapView({
                 c={c}
                 action="edit"
                 label={`Edit ${name} plan`}
-                disabled={busy}
+                disabled={busy || stale}
                 onPress={onEditPlan}
               />
             )}
@@ -1038,7 +1040,7 @@ export function ProjectRoadmapView({
         >
           <Text style={{ ...meta(c), color: r.warning }}>
             The latest plan could not be refreshed: {error}. This may be out of
-            date.
+            date. Edit and Reopen wait until it reads again.
           </Text>
           {onRetry && (
             <View style={row}>
@@ -1145,7 +1147,7 @@ export function ProjectRoadmapView({
                           c={c}
                           text="Reopen"
                           label={`Reopen lane ${item.title}`}
-                          disabled={busy}
+                          disabled={busy || stale}
                           onPress={() => onReopenLane(item.lane)}
                         />
                         <ReopenHelp c={c} laneTitle={item.title} />

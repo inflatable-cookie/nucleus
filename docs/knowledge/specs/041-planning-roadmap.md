@@ -149,8 +149,14 @@ Replaces the Plan column in Spec 026's Planning tab.
   to get there and offers Move all to Later. Saving a changed plan or finishing
   new work ends the mark.
 - **Failures:** a plan that cannot be read is an error with Retry, never an
-  empty plan. A refresh failure keeps the last version and says it may be out of
-  date. Loading shows its own state.
+  empty plan. Once a project's plan has been read, a failed refresh keeps its last
+  readable version, shown as possibly out of date with Retry refreshing. Edit plan,
+  Reopen, Mark done and Save wait until a fresh read succeeds; the draft is kept.
+  The kept version is per project and per pairing. Other projects stay editable,
+  and an expired authorization, an archived or removed project or a new pairing
+  drops it. Each project's plan publishes as its own read settles, so a stalled or
+  failing project holds only itself, on a cold load as well as a refresh. A late
+  read never replaces a newer result. Loading shows its own state.
 - **Done:** the "Finished lanes" row, collapsed, with a count, newest first.
 - Milestone qualifications live in the task's lane document
   ([milestone QA](../contracts/milestone-qa.md)).
@@ -225,3 +231,4 @@ Times are first guesses and are settings, not constants (Tom, 2026-10-03).
 | 10 | Project with no `now` or `next` step drains | Notice asks for a plan |
 | 11 | Pipeline view | Unchanged; existing pipeline tests pass as they are |
 | 15 | The plan's latest QA: a queued run, a failed run, a loading read, a failed read, a refresh failure and no run | Each says its own state; the queued run reads as waiting and never as running; Planning offers no QA launch, cancel, teardown retry or removed Runs-tab link |
+| 16 | Two healthy projects; one's refresh fails, then recovers; a first read fails; a late older read; an expired authorization; an archived project | The failed project keeps its last readable plan, marked possibly out of date, with its Edit, Reopen and Save off while the other stays editable; a first failure is an error with Retry; a late read changes nothing; expiry and archive drop the kept plan; a fresh read clears the mark |

@@ -212,6 +212,22 @@ type ReportPlanningIssues = (
 ) => void;
 const listeners = new WeakMap<RustApi, ReportPlanningIssues>();
 
+/**
+ * Each pairing's kept results, by project id. A new pairing starts empty, so one
+ * session's last readable plans never show in another.
+ */
+function readableByPairing<T>() {
+  const byPairing = new WeakMap<RustBrowserSession, Map<string, T[]>>();
+  return (caller: RustBrowserSession) => {
+    let kept = byPairing.get(caller);
+    if (!kept) {
+      kept = new Map();
+      byPairing.set(caller, kept);
+    }
+    return kept;
+  };
+}
+
 export function listenForPlanningIssues(
   rust: RustApi,
   report: ReportPlanningIssues,
@@ -219,6 +235,32 @@ export function listenForPlanningIssues(
   listeners.set(rust, report);
   return () => {
     listeners.delete(rust);
+  };
+}
+
+/**
+ * A plan read publishes as each project settles: `begin` names the projects it
+ * reads, then each `settle` carries that project's plan (if any) and its failure.
+ * Only the latest read publishes, so a late read cannot replace a newer one.
+ */
+export type PlanningProgress =
+  | { kind: "begin"; projects: string[] }
+  | {
+      kind: "settle";
+      project: string;
+      plan: api.PlanningPlanSnapshot | undefined;
+      failure: string | undefined;
+    };
+type ReportPlanningProgress = (event: PlanningProgress) => void;
+const progressListeners = new WeakMap<RustApi, ReportPlanningProgress>();
+
+export function listenForPlanningProgress(
+  rust: RustApi,
+  report: ReportPlanningProgress,
+) {
+  progressListeners.set(rust, report);
+  return () => {
+    progressListeners.delete(rust);
   };
 }
 
@@ -404,37 +446,93 @@ export function createRustPlanning(
   // Publish diagnostics with the read that produced them. A late read from
   // an older pairing or an earlier refresh cannot replace the current notice.
   const latestRead = new Map<PlanningCollection, symbol>();
+  const plansReadable = readableByPairing<api.PlanningPlanSnapshot>();
+  const emitPlanning = (event: PlanningProgress) =>
+    progressListeners.get(rust)?.(event);
+  // A project's last readable result, kept per pairing. Only the current read
+  // writes it, so a late read cannot replace a newer result. A failed read of a
+  // project serves its kept result and reports it as failed. Access loss, an
+  // absent project and authorization loss clear it.
   async function collectProjects<T>(
     collection: PlanningCollection,
     read: (row: ProjectRow, issues: string[]) => Promise<T[]>,
+    readable?: (caller: RustBrowserSession) => Map<string, T[]>,
+    progress?: {
+      begin(keys: string[]): void;
+      settle(key: string, values: T[], failure: string | undefined): void;
+    },
   ) {
     const ticket = Symbol();
     latestRead.set(collection, ticket);
-    const [rows, caller] = await Promise.all([projects(), session()]);
-    const results = await Promise.all(
-      rows.map(async (row) => {
-        const issues: string[] = [];
-        try {
-          return { row, values: await read(row, issues), issues };
-        } catch (error) {
-          if (isRustHttpError(error, 401)) throw error;
-          issues.push(`${row.id} ${collection}: ${errorText(error)}`);
-          return { row, values: [], issues };
-        }
-      }),
-    );
-    if (latestRead.get(collection) === ticket && caller === (await session()))
-      listeners.get(rust)?.(
-        collection,
-        results.flatMap((result) => result.issues),
-        Object.fromEntries(
-          collection === "Plans"
-            ? results.filter((result) => !result.values.length && result.issues.length)
-                .map((result) => [result.row.board.key, result.issues.join("\n")])
-            : [],
-        ),
+    const caller = await session();
+    const kept = readable?.(caller);
+    let aborted = false;
+    // A read publishes only while it is the latest one for this pairing and has not lost authorization.
+    const current = async () =>
+      !aborted &&
+      latestRead.get(collection) === ticket &&
+      caller === (await session());
+    try {
+      const rows = await projects();
+      if (kept && (await current())) {
+        const present = new Set(rows.map((row) => row.id));
+        for (const id of [...kept.keys()]) if (!present.has(id)) kept.delete(id);
+      }
+      if (progress && (await current()))
+        progress.begin(rows.map((row) => row.board.key));
+      // Each project stores and publishes as its own read settles, so a slow or stalled project holds only itself.
+      const results = await Promise.all(
+        rows.map(async (row) => {
+          const issues: string[] = [];
+          let values: T[] = [];
+          let failed = false;
+          try {
+            values = await read(row, issues);
+            failed = values.length === 0 && issues.length > 0;
+          } catch (error) {
+            if (isRustHttpError(error, 401)) {
+              aborted = true;
+              throw error;
+            }
+            issues.push(`${row.id} ${collection}: ${errorText(error)}`);
+            failed = true;
+          }
+          const last = failed ? kept?.get(row.id) : undefined;
+          const result = { row, values: last ?? values, issues, failed };
+          if ((kept || progress) && (await current())) {
+            if (kept && !failed) {
+              if (result.values.length) kept.set(row.id, result.values);
+              else kept.delete(row.id);
+            }
+            progress?.settle(
+              row.board.key,
+              result.values,
+              failed ? issues.join("\n") : undefined,
+            );
+          }
+          return result;
+        }),
       );
-    return results.flatMap((result) => result.values);
+      if (await current())
+        listeners.get(rust)?.(
+          collection,
+          results.flatMap((result) => result.issues),
+          Object.fromEntries(
+            collection === "Plans"
+              ? results
+                  .filter((result) => result.failed)
+                  .map((result) => [result.row.board.key, result.issues.join("\n")])
+              : [],
+          ),
+        );
+      return results.flatMap((result) => result.values);
+    } catch (error) {
+      if (isRustHttpError(error, 401)) {
+        aborted = true;
+        kept?.clear();
+      }
+      throw error;
+    }
   }
 
   async function findRecord<T>(
@@ -593,6 +691,10 @@ export function createRustPlanning(
           issues.push(`${row.id} plan: ${errorText(error)}`);
           return [];
         }
+      }, plansReadable, {
+        begin: (projects) => emitPlanning({ kind: "begin", projects }),
+        settle: (project, values, failure) =>
+          emitPlanning({ kind: "settle", project, plan: values[0], failure }),
       }),
     "plan.get": async (input: { project?: string; version?: number }) => {
       const row = (await projects()).find(
