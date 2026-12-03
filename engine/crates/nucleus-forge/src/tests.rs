@@ -2250,3 +2250,173 @@ async fn partial_graphql_data_with_errors_still_rejects_identity_disagreements()
         }
     }
 }
+
+#[tokio::test]
+async fn merge_write_redirects_stay_unknown_while_client_errors_remain_refusals() {
+    let target = branches().target(PR_URL).expect("target");
+    for (status, headers, expected) in [
+        (301, "Location: /redirected/merge\r\n", MergeWrite::Unknown),
+        (302, "Location: /redirected/merge\r\n", MergeWrite::Unknown),
+        (303, "Location: /redirected/merge\r\n", MergeWrite::Unknown),
+        (304, "", MergeWrite::Unknown),
+        (307, "Location: /redirected/merge\r\n", MergeWrite::Unknown),
+        (308, "Location: /redirected/merge\r\n", MergeWrite::Unknown),
+        (408, "", MergeWrite::Unknown),
+        (
+            403,
+            "",
+            MergeWrite::Refused {
+                status: StatusCode::FORBIDDEN,
+            },
+        ),
+        (
+            405,
+            "",
+            MergeWrite::Refused {
+                status: StatusCode::METHOD_NOT_ALLOWED,
+            },
+        ),
+        (
+            422,
+            "",
+            MergeWrite::Refused {
+                status: StatusCode::UNPROCESSABLE_ENTITY,
+            },
+        ),
+    ] {
+        let mut responses = ready_preflight();
+        responses.extend([
+            Some(FixtureReply {
+                status,
+                headers,
+                body: json!({"message": "fixture outcome"}),
+            }),
+            Some(FixtureReply::ok(pull('a', false))),
+            Some(FixtureReply::ok(checks('a', "SUCCESS"))),
+        ]);
+        let (forge, calls) = scripted(responses);
+        let attempt = forge
+            .merge_and_readback(&task_with_approval(), &target, false, admit_merge)
+            .await
+            .expect("merge and readback");
+        assert_eq!(attempt.write, expected, "status {status}");
+        assert!(
+            matches!(
+                attempt.observed,
+                Ok(Forge::Open {
+                    checks: CheckState::Ready,
+                    ..
+                })
+            ),
+            "status {status}: {:?}",
+            attempt.observed
+        );
+        let requests = calls.join().expect("HTTP requests");
+        assert_eq!(requests.len(), 6, "status {status}");
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|request| request
+                    .method_and_path
+                    .starts_with(&format!("PUT {PR_PATH}/merge ")))
+                .count(),
+            1,
+            "status {status}"
+        );
+        assert!(
+            requests
+                .iter()
+                .all(|request| !request.method_and_path.contains("/redirected/merge")),
+            "status {status} must not follow redirect"
+        );
+    }
+}
+
+#[tokio::test]
+async fn unreadable_redirect_merge_reply_stays_unknown_without_following() {
+    let socket = TcpListener::bind("127.0.0.1:0").expect("bind HTTP fixture");
+    let addr = socket.local_addr().expect("fixture address");
+    let expected_replies = [
+        (200, pull('a', false).to_string()),
+        (200, checks('a', "SUCCESS").to_string()),
+        (200, pull('a', false).to_string()),
+        (307, String::new()),
+        (200, pull('a', false).to_string()),
+        (200, checks('a', "SUCCESS").to_string()),
+    ];
+    let calls = thread::spawn(move || {
+        expected_replies
+            .into_iter()
+            .map(|(status, body)| {
+                let (mut stream, _) = socket.accept().expect("accept fixture request");
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .expect("read timeout");
+                let mut reader = BufReader::new(&stream);
+                let mut method_and_path = String::new();
+                reader
+                    .read_line(&mut method_and_path)
+                    .expect("read request line");
+                let mut length = 0;
+                loop {
+                    let mut header = String::new();
+                    assert_ne!(reader.read_line(&mut header).expect("read header"), 0);
+                    if header == "\r\n" {
+                        break;
+                    }
+                    if let Some((name, value)) = header.split_once(':')
+                        && name.eq_ignore_ascii_case("Content-Length")
+                    {
+                        length = value.trim().parse().expect("content length");
+                    }
+                }
+                let mut req_body = vec![0; length];
+                reader.read_exact(&mut req_body).expect("read body");
+                if status == 307 {
+                    stream
+                        .write_all(
+                            b"HTTP/1.1 307 Temporary Redirect\r\nLocation: /redirected/merge\r\nContent-Length: 64\r\nConnection: close\r\n\r\n{\"truncated\":",
+                        )
+                        .expect("write truncated redirect");
+                } else {
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .expect("write fixture response");
+                }
+                method_and_path
+            })
+            .collect::<Vec<_>>()
+    });
+    let forge = GitHub::with_origin("synthetic-token", format!("http://{addr}"))
+        .expect("HTTP fixture client");
+    let target = branches().target(PR_URL).expect("target");
+    let attempt = forge
+        .merge_and_readback(&task_with_approval(), &target, false, admit_merge)
+        .await
+        .expect("unreadable redirect stays unknown");
+    assert_eq!(attempt.write, MergeWrite::Unknown);
+    assert!(matches!(
+        attempt.observed,
+        Ok(Forge::Open {
+            checks: CheckState::Ready,
+            ..
+        })
+    ));
+    let requests = calls.join().expect("HTTP requests");
+    assert_eq!(requests.len(), 6);
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|line| line.starts_with(&format!("PUT {PR_PATH}/merge ")))
+            .count(),
+        1
+    );
+    assert!(
+        requests
+            .iter()
+            .all(|line| !line.contains("/redirected/merge"))
+    );
+}

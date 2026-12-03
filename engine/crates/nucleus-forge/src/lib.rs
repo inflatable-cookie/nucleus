@@ -1018,7 +1018,7 @@ fn classify_write(reply: Result<(StatusCode, Vec<u8>), ForgeError>) -> MergeWrit
         Err(ForgeError::Withheld) => MergeWrite::Withheld,
         Err(ForgeError::Status(StatusCode::CONFLICT)) => MergeWrite::HeadMismatch,
         Err(ForgeError::Status(status))
-            if !status.is_server_error() && status != StatusCode::REQUEST_TIMEOUT =>
+            if status.is_client_error() && status != StatusCode::REQUEST_TIMEOUT =>
         {
             MergeWrite::Refused { status }
         }

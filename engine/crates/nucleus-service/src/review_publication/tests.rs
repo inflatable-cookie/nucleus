@@ -62,6 +62,7 @@ struct ForgeFixture {
     reads: AtomicUsize,
     traffic: Mutex<Vec<&'static str>>,
     merges: Mutex<Vec<Value>>,
+    redirect_hits: AtomicUsize,
     /// Replies to the next merge PUTs. Later ones are refused.
     merge_replies: Mutex<VecDeque<MergeReply>>,
     /// JSON pointers and values written over the PR REST reply.
@@ -91,6 +92,7 @@ impl ForgeFixture {
             reads: AtomicUsize::new(0),
             traffic: Mutex::default(),
             merges: Mutex::default(),
+            redirect_hits: AtomicUsize::new(0),
             merge_replies: Mutex::default(),
             pull_changes: Mutex::default(),
             checks_pending: AtomicBool::new(false),
@@ -317,6 +319,13 @@ async fn create_service(
                     lost_merge::reply(&remote, reply)
                 },
             ),
+        )
+        .route(
+            "/redirected/merge",
+            axum::routing::any(|State(remote): State<Arc<ForgeFixture>>| async move {
+                remote.redirect_hits.fetch_add(1, Ordering::Relaxed);
+                StatusCode::OK
+            }),
         )
         .with_state(remote.clone());
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();

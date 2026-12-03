@@ -21,6 +21,8 @@ pub(super) enum MergeReply {
     /// GitHub answered 200 OK with a positive merge receipt, while readback stays open.
     MergedReceiptStale,
     Answer(StatusCode),
+    Redirect(StatusCode),
+    RedirectThenUnreadableReadback(StatusCode),
     RateLimited,
 }
 
@@ -58,6 +60,21 @@ pub(super) fn reply(remote: &ForgeFixture, reply: Option<MergeReply>) -> axum::r
         )
             .into_response(),
         Some(MergeReply::Answer(status)) => status.into_response(),
+        Some(MergeReply::Redirect(status)) => (
+            status,
+            [(axum::http::header::LOCATION, "/redirected/merge")],
+            Json(json!({"message": "Moved"})),
+        )
+            .into_response(),
+        Some(MergeReply::RedirectThenUnreadableReadback(status)) => {
+            remote.pull_unreadable.store(true, Ordering::Relaxed);
+            (
+                status,
+                [(axum::http::header::LOCATION, "/redirected/merge")],
+                Json(json!({"message": "Moved"})),
+            )
+                .into_response()
+        }
         Some(MergeReply::RateLimited) => {
             (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "1")]).into_response()
         }
@@ -1559,4 +1576,116 @@ async fn a_malformed_envelope_cannot_hide_disagreement_or_rate_limits_at_a_moved
         server.abort();
         assert!(server.await.unwrap_err().is_cancelled());
     }
+}
+
+#[tokio::test]
+async fn redirected_merge_replies_stay_unanswered_and_never_hit_redirect_target() {
+    for status in [
+        StatusCode::MOVED_PERMANENTLY,
+        StatusCode::FOUND,
+        StatusCode::TEMPORARY_REDIRECT,
+        StatusCode::PERMANENT_REDIRECT,
+    ] {
+        let (remote, _home, service, server) = approved(&[
+            MergeReply::Lost,
+            MergeReply::Lost,
+            MergeReply::Redirect(status),
+            MergeReply::Lost,
+        ])
+        .await;
+        for attempt in 1..=3 {
+            at(&service, u64::from(attempt - 1) * 60_000);
+            assert_eq!(
+                advance(&service).await.unwrap(),
+                WAITING,
+                "status {status} attempt {attempt}"
+            );
+            assert_eq!(
+                unanswered(&service).await,
+                Some(attempt),
+                "status {status} attempt {attempt}"
+            );
+            assert_eq!(
+                sent(&remote),
+                usize::from(attempt),
+                "status {status} attempt {attempt}"
+            );
+            assert_eq!(
+                remote.redirect_hits.load(Ordering::Relaxed),
+                0,
+                "status {status} attempt {attempt}"
+            );
+        }
+        assert!(
+            service.task(TASK).await.unwrap().task.question().is_none(),
+            "status {status} must not raise MergeBlocked"
+        );
+        at(&service, 179_999);
+        assert_eq!(advance(&service).await.unwrap(), WAITING, "status {status}");
+        assert_eq!(sent(&remote), 3, "status {status}");
+        at(&service, 180_000);
+        assert_eq!(
+            advance(&service).await.unwrap(),
+            HANDED_OVER,
+            "status {status}"
+        );
+        let service = restarted(service, &remote, 240_000);
+        assert_eq!(
+            advance(&service).await.unwrap(),
+            Action::Wait(WaitReason::Question),
+            "status {status}"
+        );
+        assert_eq!(sent(&remote), 3, "status {status} must not send fourth PUT");
+        assert_eq!(
+            remote.redirect_hits.load(Ordering::Relaxed),
+            0,
+            "status {status} must not hit redirect target"
+        );
+        server.abort();
+        assert!(server.await.unwrap_err().is_cancelled());
+    }
+}
+
+#[tokio::test]
+async fn redirected_merge_with_failed_readback_still_blocks_fourth_put() {
+    let (remote, _home, service, server) = approved(&[
+        MergeReply::Lost,
+        MergeReply::Lost,
+        MergeReply::RedirectThenUnreadableReadback(StatusCode::PERMANENT_REDIRECT),
+        MergeReply::Lost,
+    ])
+    .await;
+    for attempt in 1_u8..=2 {
+        at(&service, u64::from(attempt - 1) * 60_000);
+        assert_eq!(advance(&service).await.unwrap(), WAITING);
+    }
+    at(&service, 120_000);
+    let result = advance(&service).await;
+    assert!(
+        matches!(
+            result,
+            Err(ServiceError::Forge(ForgeError::Status(
+                StatusCode::INTERNAL_SERVER_ERROR
+            )))
+        ),
+        "expected 500 readback failure, got {result:?}"
+    );
+    assert_eq!(unanswered(&service).await, Some(3));
+    assert_eq!(sent(&remote), 3);
+    assert_eq!(remote.redirect_hits.load(Ordering::Relaxed), 0);
+    assert!(service.task(TASK).await.unwrap().task.question().is_none());
+
+    remote.pull_unreadable.store(false, Ordering::Relaxed);
+    let service = restarted(service, &remote, 179_999);
+    assert_eq!(advance(&service).await.unwrap(), WAITING);
+    assert_eq!(unanswered(&service).await, Some(3));
+    assert_eq!(sent(&remote), 3);
+    assert_eq!(remote.redirect_hits.load(Ordering::Relaxed), 0);
+
+    at(&service, 180_000);
+    assert_eq!(advance(&service).await.unwrap(), HANDED_OVER);
+    assert_eq!(sent(&remote), 3);
+    assert_eq!(remote.redirect_hits.load(Ordering::Relaxed), 0);
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
 }
