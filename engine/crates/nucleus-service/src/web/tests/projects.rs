@@ -22,6 +22,8 @@ mod registration_cases;
 mod removal_cases;
 #[path = "projects/routing_cases.rs"]
 mod routing_cases;
+#[path = "projects/worker_notices.rs"]
+mod worker_notices;
 
 use std::{
     collections::{BTreeMap, BTreeSet},

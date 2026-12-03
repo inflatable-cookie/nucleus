@@ -417,7 +417,7 @@ impl Service {
         } else {
             admitted_code_task(identity, brief, review, &policy, caller)?
         };
-        let task = self.attest_review_entry(task, author_declaration).await?;
+        let mut task = self.attest_review_entry(task, author_declaration).await?;
         let affected_tests = self.affected_tests(&task, route.checkout.clone()).await;
         if scope.actor().is_some() {
             self.verify_registered_checkout(task.identity(), &route.checkout, &route.base)
@@ -452,9 +452,8 @@ impl Service {
                 &item.content.lanes
             }
         };
-        if let Some(lane) = &lane {
-            require_report_lanes(&state, &route, &policy, attached, lane)?;
-        }
+        let delivery = lane.as_deref();
+        check_brief_routes(&state, &mut task, &route, &policy, attached, delivery)?;
         let permission = usage_permission(&state, &route.project_id, &policy);
         let requested_permission = permission.is_some();
         let (prerequisites, blocked) =
@@ -1112,6 +1111,23 @@ fn delivery_lane(
         return Err(ServiceError::ReportInput("multiple lanes are attached; choose one with queue.reportLane and include it in queue.lanes".into()));
     }
     Ok(lanes.first().map(|lane| (*lane).clone()))
+}
+
+fn check_brief_routes(
+    state: &State,
+    task: &mut Task,
+    route: &PlanningRepository,
+    policy: &BriefPolicy,
+    attached: &[String],
+    lane: Option<&str>,
+) -> Result<(), ServiceError> {
+    if let Some(lane) = lane {
+        require_report_lanes(state, route, policy, attached, lane)?;
+    }
+    let selectors = policy.worker_notice_projects.iter().map(String::as_str);
+    let recipients = crate::tell::named_projects(state, selectors)?;
+    task.set_worker_notice_projects(recipients.into_iter().map(str::to_owned).collect());
+    Ok(())
 }
 
 fn require_report_lanes(

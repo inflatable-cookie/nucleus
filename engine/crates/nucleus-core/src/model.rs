@@ -102,6 +102,8 @@ pub struct Brief {
     pub text: String,
     pub version: u64,
     pub digest: [u8; 32],
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worker_notice_projects: Vec<String>,
 }
 
 impl Brief {
@@ -111,6 +113,7 @@ impl Brief {
             text,
             version,
             digest,
+            worker_notice_projects: Vec::new(),
         }
     }
 
@@ -967,6 +970,11 @@ impl Task {
             report_state: None,
             queue_priority,
         }
+    }
+
+    /// Pin the registered destinations resolved by the admitting service.
+    pub fn set_worker_notice_projects(&mut self, projects: Vec<String>) {
+        self.brief.worker_notice_projects = projects;
     }
 
     /// Bind an author declaration to this review entry's original PR head.

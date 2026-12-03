@@ -55,6 +55,24 @@ See [run tickets](../../../engine/crates/nucleus-service/src/ticket.rs),
 [report-only delivery](../../../engine/crates/nucleus-service/src/report_only.rs)
 and [callback custody](orchestration.md#runs-and-callbacks).
 
+### Worker notices
+
+`nucleus worker-notice PROJECT TEXT` uses the run ticket at
+`POST /v1/runs/{task}/{instance}/notice`. The admitting planner may declare up to
+four destinations in `queue.workerNoticeProjects`. Admission resolves each to
+an active registry project ID and saves the IDs with the task. The field is
+fixed at admission. Existing tasks without destinations grant no send access.
+
+Only the current unrevoked worker for that task and run can send to one allowed
+active project. The body contains `to` and `text`. The limit is 4,000 UTF-16 code
+units after trimming and three distinct admitted notices per run across all
+destinations. Identical text for the same project and run returns the existing
+receipt. The existing planner claim and mail queue determine delivery. An
+unavailable destination returns an error before queueing, with no planner
+launch. Delivery includes the explicit text, canonical task and run identity,
+and the source planner route for follow-up. Worker tickets grant no broadcast,
+reply, controller or task-mutation authority through this path.
+
 ### Host identity registry
 
 T3 is the integrated host. Planner first contact verifies the exact thread and

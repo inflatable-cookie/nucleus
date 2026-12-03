@@ -176,6 +176,8 @@ pub enum ServiceError {
     BriefPolicy(#[from] nucleus_core::profiles::BriefPolicyError),
     #[error("tell requires project recipients and between 1 and 4000 characters of text")]
     TellInput,
+    #[error("the destination is outside this worker run's brief authorization")]
+    WorkerNoticeDenied,
     #[error("This reply route is unavailable. Nothing was sent.")]
     TellReply,
     #[error("watching a task requires a verified planner thread or active run ticket")]

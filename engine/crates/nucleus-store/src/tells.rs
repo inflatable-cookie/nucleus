@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS project_tell_requests (
 
 const WINDOW_MS: i64 = 3_600_000;
 const RECIPIENT_LIMIT: u32 = 20;
+pub const WORKER_NOTICE_PREFIX: &str = "worker-notice-";
 const SELECT_DELIVERY: &str =
     "SELECT id, request_key, sender, from_project, to_project, text, recorded_at, state, retry_at,
     CASE WHEN gone = 0 THEN thread END, CASE WHEN gone = 1 THEN thread END
@@ -96,7 +97,7 @@ pub struct TellSubmission<'a> {
     pub no_live_planners: &'a [TellProject],
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct TellProject {
     pub id: String,
     pub name: String,
@@ -209,7 +210,8 @@ impl Store {
             return Ok(None);
         };
         let deliveries = self.tell_deliveries(&ids)?;
-        if recorded > now.saturating_sub(WINDOW_MS)
+        if key.starts_with(WORKER_NOTICE_PREFIX)
+            || recorded > now.saturating_sub(WINDOW_MS)
             || deliveries.iter().any(|row| row.retry_at.is_some())
         {
             Ok(Some(StoredTell {
@@ -257,6 +259,18 @@ impl Store {
     ) -> Result<Vec<TellDelivery>, StoreError> {
         let cutoff = tell.recorded_at.saturating_sub(WINDOW_MS);
         let tx = self.connection.transaction()?;
+        if tell.key.starts_with(WORKER_NOTICE_PREFIX)
+            && let Some((run, _)) = tell.key.rsplit_once(':')
+        {
+            let count: u32 = tx.query_row(
+                "SELECT count(*) FROM project_tell_requests WHERE key GLOB ?1",
+                [format!("{run}:*")],
+                |row| row.get(0),
+            )?;
+            if count >= 3 {
+                return Err(StoreError::WorkerNoticeRateLimit);
+            }
+        }
         let mut output = Vec::with_capacity(recipients.len());
         for (project, id) in recipients {
             let prior = tx
@@ -264,7 +278,8 @@ impl Store {
                     &format!(
                         "{SELECT_DELIVERY}
                     WHERE to_project = ?1 AND from_project = ?2 AND text = ?3
-                    AND (?6 IS NULL OR request_key = ?7) AND sender = ?5
+                    AND ((?6 IS NULL AND request_key NOT GLOB 'worker-notice-*'
+                         AND ?7 NOT GLOB 'worker-notice-*') OR request_key = ?7) AND sender = ?5
                     AND thread IS ?6
                     AND (recorded_at > ?4 OR retry_at IS NOT NULL)
                     ORDER BY retry_at IS NOT NULL DESC, recorded_at DESC, id LIMIT 1"
@@ -316,27 +331,7 @@ impl Store {
                 state: TellState::Pending,
                 retry_at: Some(tell.recorded_at),
             };
-            tx.execute(
-                "INSERT INTO project_tell_deliveries
-                    (id, sender, from_project, to_project, text, recorded_at, state, retry_at, request_key)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?6, ?8)",
-                params![
-                    row.id,
-                    row.sender,
-                    row.from_project,
-                    row.to_project,
-                    row.text,
-                    row.recorded_at,
-                    serde_json::to_string(&row.state)?,
-                    tell.key
-                ],
-            )?;
-            if let Some(thread) = tell.direct {
-                tx.execute(
-                    "INSERT INTO tell_direct_targets (delivery, thread) VALUES (?1, ?2)",
-                    params![id, thread],
-                )?;
-            }
+            insert_delivery(&tx, project, tell, id)?;
             output.push(row);
         }
         let ids: Vec<_> = output.iter().map(|row| &row.id).collect();
@@ -470,6 +465,26 @@ pub(crate) fn insert_tell_in_tx(
     tell: &TellSubmission<'_>,
     tell_id: &str,
 ) -> Result<(), StoreError> {
+    insert_delivery(tx, project, tell, tell_id)?;
+    tx.execute(
+        "INSERT INTO project_tell_requests (key, recorded_at, deliveries, no_live_planners)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![
+            tell.key,
+            tell.recorded_at,
+            serde_json::to_string(&[tell_id])?,
+            serde_json::to_string(tell.no_live_planners)?,
+        ],
+    )?;
+    Ok(())
+}
+
+fn insert_delivery(
+    tx: &Transaction<'_>,
+    project: &str,
+    tell: &TellSubmission<'_>,
+    tell_id: &str,
+) -> Result<(), StoreError> {
     let state = serde_json::to_string(&TellState::Pending)?;
     tx.execute(
         "INSERT INTO project_tell_deliveries
@@ -492,16 +507,6 @@ pub(crate) fn insert_tell_in_tx(
             params![tell_id, thread],
         )?;
     }
-    tx.execute(
-        "INSERT INTO project_tell_requests (key, recorded_at, deliveries, no_live_planners)
-         VALUES (?1, ?2, ?3, ?4)",
-        params![
-            tell.key,
-            tell.recorded_at,
-            serde_json::to_string(&[tell_id])?,
-            serde_json::to_string(tell.no_live_planners)?,
-        ],
-    )?;
     Ok(())
 }
 

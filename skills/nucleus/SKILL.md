@@ -138,6 +138,10 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   Completion notices arrive by default: the dispatching thread gets one queued notice when the task reaches Done or Cancelled, after its current turn. Set `queue.notifyOriginOnCloseout: false` on admission or amend to turn them off.
   Set `queue.priority: promoted` under `queue` at admission only to dispatch ahead of normal tasks when slots free (brief amendments cannot change `queue.priority`; use `promote` or `demote` instead).
   Add `dependsOn: ['repo#42']` under `queue` when a task has prerequisites.
+  To let the worker notify a dependency's planner, set
+  `queue.workerNoticeProjects: [dependency-project-id]` on admission. Supply up
+  to four project IDs, unambiguous names or registered repositories. Nucleus
+  saves their registry IDs at admission. Use IDs to keep routing through renames.
   To put a task on a specific or stronger model, add a profile request under
   `queue` with the profile ID from Settings → Profiles and a reason:
   `profileRequests: {worker: {profileId: ID, reason: "why", required: true}}`
@@ -286,6 +290,14 @@ or observed provider error and any exact retry timestamp. Report-only runs use
 their supplied `blocked` or `error` result when they cannot deliver.
 
 ### Worker
+
+If the brief names a dependency destination in `queue.workerNoticeProjects`,
+send an informational notice with `nucleus worker-notice PROJECT 'message'`.
+Use `-` for stdin and `--ticket PATH` if neither `NUCLEUS_TICKET` nor
+`NUCLEUS_CONTINUATION_TICKET` is set. A queued receipt means Nucleus recorded it
+for planner delivery. An unavailable planner means no new notice was queued.
+Retry with the same destination and text to read the original receipt. The
+notice names the task and run and leaves your report and task state alone.
 
 Confirm the assigned branch before editing. Keep the held brief unchanged and
 preserve unrelated work. Own implementation and validation within scope. Use

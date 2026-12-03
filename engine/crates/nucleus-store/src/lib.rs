@@ -59,6 +59,7 @@ pub use settings_domains::{
 pub use task_rows::{RowSnooze, SnoozeOutcome, StoredDeliverySnooze};
 pub use tells::{
     StoredTell, TellDelivery, TellDispatch, TellProject, TellRows, TellState, TellSubmission,
+    WORKER_NOTICE_PREFIX,
 };
 pub use titles::{StoredTitle, TitleReceipt};
 pub use usage::{ProfileUsage, SubscriptionPause, UsageWindow};
@@ -132,6 +133,8 @@ pub enum StoreError {
     PlanningConflict,
     #[error("project {0:?} has already received 20 tells in the last hour. Send later.")]
     TellRateLimit(String),
+    #[error("this worker run has already queued three notices")]
+    WorkerNoticeRateLimit,
     #[error(
         "the offline project import is pending. Recover the Projects settings before starting this profile"
     )]

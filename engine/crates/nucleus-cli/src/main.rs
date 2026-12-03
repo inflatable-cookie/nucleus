@@ -205,6 +205,14 @@ enum Action {
     SetDependencies(DependencyArgs),
     /// Wait for prerequisites after dispatch. Omit references to clear the wait.
     SetPrerequisiteWait(PrerequisiteWaitArgs),
+    /// Queue an informational notice for a project allowed by this worker's brief.
+    WorkerNotice {
+        project: String,
+        /// Notice text, or - to read it from stdin.
+        text: String,
+        #[arg(long)]
+        ticket: Option<PathBuf>,
+    },
     /// Send a run report as JSON from stdin.
     Report {
         #[arg(long)]
@@ -359,23 +367,33 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Action::Report { ticket } => report(&ticket).await,
+        Action::WorkerNotice {
+            project,
+            text,
+            ticket,
+        } => {
+            let path =
+                ticket_path(ticket.as_deref()).ok_or("worker-notice requires a run ticket")?;
+            let text = planning::reply_text(text, io::stdin().lock())?;
+            ticket_post(&path, "notice", json!({"to": project, "text": text})).await
+        }
         Action::Next { id, ticket } => {
             if let Some(path) = ticket_path(ticket.as_deref()) {
-                ticket_post(&path, &id, "watchers").await
+                ticket_post(&path, "watchers", json!({"task": id})).await
             } else {
                 next_control(endpoint, &id).await
             }
         }
         Action::Watch { id, ticket } => {
             if let Some(path) = ticket_path(ticket.as_deref()) {
-                ticket_post(&path, &id, "watch").await
+                ticket_post(&path, "watch", json!({"task": id})).await
             } else {
                 control(endpoint, Action::Watch { id, ticket }).await
             }
         }
         Action::Unwatch { id, ticket } => {
             if let Some(path) = ticket_path(ticket.as_deref()) {
-                ticket_post(&path, &id, "unwatch").await
+                ticket_post(&path, "unwatch", json!({"task": id})).await
             } else {
                 control(endpoint, Action::Unwatch { id, ticket }).await
             }
@@ -665,8 +683,8 @@ fn ticket_path(explicit: Option<&Path>) -> Option<PathBuf> {
         })
 }
 
-async fn ticket_post(ticket: &Path, id: &str, suffix: &str) -> Result<()> {
-    let response = run_ticket_request(ticket, Method::POST, suffix, Some(json!({ "task": id })))?
+async fn ticket_post(ticket: &Path, suffix: &str, body: Value) -> Result<()> {
+    let response = run_ticket_request(ticket, Method::POST, suffix, Some(body))?
         .send()
         .await?;
     print_control_response(response, false).await

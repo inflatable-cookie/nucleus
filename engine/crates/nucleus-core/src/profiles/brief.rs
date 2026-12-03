@@ -34,6 +34,8 @@ pub struct BriefPolicy {
     pub lane_documents: Vec<String>,
     #[serde(deserialize_with = "lane_keys")]
     pub depends_on: Vec<String>,
+    #[serde(deserialize_with = "lane_keys")]
+    pub worker_notice_projects: Vec<String>,
     #[serde(default, deserialize_with = "present")]
     interactive: Option<()>,
     #[serde(flatten)]
@@ -130,6 +132,7 @@ pub enum BriefPolicyError {
     InvalidFrontmatter(yaml_serde::Error),
     UnjustifiedRequest(Role),
     ReportPolicy(&'static str),
+    WorkerNoticeProjects(&'static str),
 }
 
 impl fmt::Display for BriefPolicyError {
@@ -147,7 +150,7 @@ impl fmt::Display for BriefPolicyError {
                 f.write_str("brief frontmatter is missing its closing delimiter")
             }
             Self::InvalidFrontmatter(error) => write!(f, "invalid routing frontmatter: {error}"),
-            Self::ReportPolicy(message) => f.write_str(message),
+            Self::ReportPolicy(message) | Self::WorkerNoticeProjects(message) => f.write_str(message),
             Self::UnjustifiedRequest(role) => write!(
                 f,
                 "{role:?} profile request needs a profile ID and a reason of 1 to 4000 characters"
@@ -179,7 +182,13 @@ impl BriefPolicy {
     /// # Errors
     /// Returns an error for new or changed unknown keys or invalid policy.
     pub fn amended(&self, brief: &str) -> Result<Self, BriefPolicyError> {
-        Self::parse(brief)?.validate(self)
+        let next = Self::parse(brief)?.validate(self)?;
+        if next.worker_notice_projects != self.worker_notice_projects {
+            return Err(BriefPolicyError::WorkerNoticeProjects(
+                "queue.workerNoticeProjects is set at admission",
+            ));
+        }
+        Ok(next)
     }
 
     /// The declared task weight, `normal` when the brief names none.
@@ -192,6 +201,11 @@ impl BriefPolicy {
     }
 
     fn validate(self, stored: &Self) -> Result<Self, BriefPolicyError> {
+        if self.worker_notice_projects.len() > 4 {
+            return Err(BriefPolicyError::WorkerNoticeProjects(
+                "queue.workerNoticeProjects accepts up to four registered projects",
+            ));
+        }
         if self.preferred_profile_id.is_some() {
             return Err(BriefPolicyError::RetiredProfile);
         }
@@ -365,6 +379,26 @@ impl BriefPolicy {
 #[cfg(test)]
 mod submission_tests {
     use super::{BriefPolicy, TaskWeight};
+
+    #[test]
+    fn worker_notice_destinations_are_optional_and_fixed_at_admission() {
+        let brief =
+            |queue: &str| format!("---\nqueue:\n  complexity: low\n{queue}\n---\nHeld work");
+        let empty = brief("");
+        let named = brief("  workerNoticeProjects: [Dependency, another]");
+        let legacy = BriefPolicy::submitted(&empty).unwrap();
+        assert!(legacy.worker_notice_projects.is_empty());
+        assert!(legacy.amended(&named).is_err());
+        let policy = BriefPolicy::submitted(&named).unwrap();
+        assert_eq!(policy.amended(&named).unwrap(), policy);
+        assert!(policy.amended(&empty).is_err());
+        for invalid in ["Dependency", "[true]", "[one, two, three, four, five]"] {
+            assert!(
+                BriefPolicy::submitted(&brief(&format!("  workerNoticeProjects: {invalid}")))
+                    .is_err()
+            );
+        }
+    }
 
     #[test]
     fn retired_selector_only_refuses_new_or_amended_input() {

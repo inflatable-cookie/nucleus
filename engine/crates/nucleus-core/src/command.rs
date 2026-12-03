@@ -1140,7 +1140,9 @@ impl Task {
                 bound.complexity.get_or_insert(before);
             }
         }
+        let projects = std::mem::take(&mut self.brief.worker_notice_projects);
         self.brief = Brief::new(text, version);
+        self.set_worker_notice_projects(projects);
         Ok(())
     }
 
