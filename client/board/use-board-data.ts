@@ -15,7 +15,7 @@ import {
 } from "../../shared/project-scope";
 import { lanePlaces, laneProjects } from "../../shared/lane-finder";
 import { useRpc } from "../shell";
-import type { RustTask } from "../web/rust-board";
+import { isRustHttpError, type RustTask } from "../web/rust-board";
 import { useRetainedRead } from "../retained-read";
 import { clearDecisionRead } from "../decision-read";
 import { errorText } from "../error-text";
@@ -68,8 +68,9 @@ export function useRecordQueries() {
     staleTime,
     placeholderData: keepPreviousData,
   });
+  // An expired authorization drops the kept plans: they belong to the lost pairing.
   const planQuery = {
-    ...useRetainedRead(planFetch),
+    ...useRetainedRead(planFetch, { retain: !isRustHttpError(planFetch.error, 401) }),
     isLoading: planFetch.isLoading,
     refetch: planFetch.refetch,
   };

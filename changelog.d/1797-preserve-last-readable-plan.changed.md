@@ -1,0 +1,1 @@
+A failed plan refresh no longer blanks a project's Planning roadmap. The last plan read stays on screen, marked as possibly out of date, with Retry refreshing. Edit plan, Reopen and Save wait until a fresh read succeeds, and other projects stay editable. The kept plan is dropped when access expires, a project is archived or removed, or the pairing changes.

@@ -212,6 +212,22 @@ type ReportPlanningIssues = (
 ) => void;
 const listeners = new WeakMap<RustApi, ReportPlanningIssues>();
 
+/**
+ * Each pairing's kept results, by project id. A new pairing starts empty, so one
+ * session's last readable plans never show in another.
+ */
+function readableByPairing<T>() {
+  const byPairing = new WeakMap<RustBrowserSession, Map<string, T[]>>();
+  return (caller: RustBrowserSession) => {
+    let kept = byPairing.get(caller);
+    if (!kept) {
+      kept = new Map();
+      byPairing.set(caller, kept);
+    }
+    return kept;
+  };
+}
+
 export function listenForPlanningIssues(
   rust: RustApi,
   report: ReportPlanningIssues,
@@ -404,37 +420,67 @@ export function createRustPlanning(
   // Publish diagnostics with the read that produced them. A late read from
   // an older pairing or an earlier refresh cannot replace the current notice.
   const latestRead = new Map<PlanningCollection, symbol>();
+  const plansReadable = readableByPairing<api.PlanningPlanSnapshot>();
+  // A project's last readable result, kept per pairing. Only the current read
+  // writes it, so a late read cannot replace a newer result. A failed read of a
+  // project serves its kept result and reports it as failed. Access loss, an
+  // absent project and authorization loss clear it.
   async function collectProjects<T>(
     collection: PlanningCollection,
     read: (row: ProjectRow, issues: string[]) => Promise<T[]>,
+    readable?: (caller: RustBrowserSession) => Map<string, T[]>,
   ) {
     const ticket = Symbol();
     latestRead.set(collection, ticket);
-    const [rows, caller] = await Promise.all([projects(), session()]);
-    const results = await Promise.all(
-      rows.map(async (row) => {
-        const issues: string[] = [];
-        try {
-          return { row, values: await read(row, issues), issues };
-        } catch (error) {
-          if (isRustHttpError(error, 401)) throw error;
-          issues.push(`${row.id} ${collection}: ${errorText(error)}`);
-          return { row, values: [], issues };
-        }
-      }),
-    );
-    if (latestRead.get(collection) === ticket && caller === (await session()))
-      listeners.get(rust)?.(
-        collection,
-        results.flatMap((result) => result.issues),
-        Object.fromEntries(
-          collection === "Plans"
-            ? results.filter((result) => !result.values.length && result.issues.length)
-                .map((result) => [result.row.board.key, result.issues.join("\n")])
-            : [],
-        ),
+    const caller = await session();
+    const kept = readable?.(caller);
+    try {
+      const rows = await projects();
+      const results = await Promise.all(
+        rows.map(async (row) => {
+          const issues: string[] = [];
+          let values: T[] = [];
+          let failed = false;
+          try {
+            values = await read(row, issues);
+            failed = values.length === 0 && issues.length > 0;
+          } catch (error) {
+            if (isRustHttpError(error, 401)) throw error;
+            issues.push(`${row.id} ${collection}: ${errorText(error)}`);
+            failed = true;
+          }
+          const last = failed ? kept?.get(row.id) : undefined;
+          return { row, values: last ?? values, issues, failed };
+        }),
       );
-    return results.flatMap((result) => result.values);
+      const current =
+        latestRead.get(collection) === ticket && caller === (await session());
+      if (current && kept) {
+        const present = new Set(rows.map((row) => row.id));
+        for (const id of [...kept.keys()]) if (!present.has(id)) kept.delete(id);
+        for (const result of results) {
+          if (result.failed) continue;
+          if (result.values.length) kept.set(result.row.id, result.values);
+          else kept.delete(result.row.id);
+        }
+      }
+      if (current)
+        listeners.get(rust)?.(
+          collection,
+          results.flatMap((result) => result.issues),
+          Object.fromEntries(
+            collection === "Plans"
+              ? results
+                  .filter((result) => result.failed)
+                  .map((result) => [result.row.board.key, result.issues.join("\n")])
+              : [],
+          ),
+        );
+      return results.flatMap((result) => result.values);
+    } catch (error) {
+      if (isRustHttpError(error, 401)) kept?.clear();
+      throw error;
+    }
   }
 
   async function findRecord<T>(
@@ -593,7 +639,7 @@ export function createRustPlanning(
           issues.push(`${row.id} plan: ${errorText(error)}`);
           return [];
         }
-      }),
+      }, plansReadable),
     "plan.get": async (input: { project?: string; version?: number }) => {
       const row = (await projects()).find(
         (entry) => entry.board.key === input.project,

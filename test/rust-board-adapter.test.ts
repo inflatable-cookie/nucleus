@@ -2254,6 +2254,207 @@ test("built board recovers a failed project plan", async (t) => {
   await waitFor(() => Boolean(dom.window.document.querySelector('[aria-label^="Status for Lantern:"]')), 10000, "built board recovery");
 });
 
+test("a failed plan refresh keeps that project's last readable plan, reported as failed, while the other project stays fresh", async () => {
+  const fake = engine();
+  let mode: "healthy" | "failed" = "healthy";
+  const adapter = createRustAdapter(createRustApi(async (url, init) => {
+    if (String(url).endsWith("/planning/lantern/plan") && mode === "failed")
+      return Response.json({ error: "plan unavailable" }, { status: 500 });
+    return fake.fetcher(url, init);
+  }));
+  let failures: Record<string, string> = {};
+  listenForPlanningIssues(adapter.rust, (collection, _issues, failed) => {
+    if (collection === "Plans") failures = failed;
+  });
+  const orbit = projectKey("Orbit_Main");
+  const plan = <T extends { project: string }>(plans: T[], project: string) =>
+    plans.find((entry) => entry.project === project);
+  const healthy = await adapter.rpc(api.plans, {});
+  assert.ok(plan(healthy, "lantern")?.laneViews?.length);
+  assert.deepEqual(failures, {});
+
+  mode = "failed";
+  const stale = await adapter.rpc(api.plans, {});
+  assert.deepEqual(plan(stale, "lantern"), plan(healthy, "lantern"), "the last readable plan is kept as read");
+  assert.deepEqual(Object.keys(failures), ["lantern"]);
+  assert.match(failures.lantern ?? "", /lantern/);
+  assert.deepEqual(plan(stale, orbit), plan(healthy, orbit), "the other project reads fresh");
+
+  mode = "healthy";
+  const recovered = await adapter.rpc(api.plans, {});
+  assert.deepEqual(failures, {}, "a fresh read clears the failure");
+  assert.deepEqual(plan(recovered, "lantern"), plan(healthy, "lantern"));
+});
+
+test("a project whose first plan read fails has no kept plan to show", async () => {
+  const fake = engine();
+  const adapter = createRustAdapter(createRustApi(async (url, init) =>
+    String(url).endsWith("/planning/lantern/plan")
+      ? Response.json({ error: "plan unavailable" }, { status: 500 })
+      : fake.fetcher(url, init),
+  ));
+  let failures: Record<string, string> = {};
+  listenForPlanningIssues(adapter.rust, (collection, _issues, failed) => {
+    if (collection === "Plans") failures = failed;
+  });
+  const plans = await adapter.rpc(api.plans, {});
+  assert.equal(plans.some((plan) => plan.project === "lantern"), false);
+  assert.deepEqual(Object.keys(failures), ["lantern"]);
+});
+
+test("authorization loss clears the kept plans, so a later failure shows none of the lost pairing's plan", async () => {
+  const fake = engine();
+  let mode: "healthy" | "expired" | "failed" = "healthy";
+  const adapter = createRustAdapter(createRustApi(async (url, init) => {
+    if (String(url).endsWith("/planning/lantern/plan")) {
+      if (mode === "expired") return Response.json({ error: "expired" }, { status: 401 });
+      if (mode === "failed") return Response.json({ error: "plan unavailable" }, { status: 500 });
+    }
+    return fake.fetcher(url, init);
+  }));
+  const hasLantern = (plans: { project: string }[]) => plans.some((plan) => plan.project === "lantern");
+  assert.ok(hasLantern(await adapter.rpc(api.plans, {})));
+  mode = "expired";
+  await assert.rejects(adapter.rpc(api.plans, {}));
+  mode = "failed";
+  assert.equal(hasLantern(await adapter.rpc(api.plans, {})), false);
+});
+
+test("an archived project leaves the plans, and its kept plan does not return when it fails", async () => {
+  const fake = engine();
+  let archived = false;
+  let failing = false;
+  const adapter = createRustAdapter(createRustApi(async (url, init) => {
+    const path = String(url);
+    if (path.endsWith("/planning/lantern/plan") && failing)
+      return Response.json({ error: "plan unavailable" }, { status: 500 });
+    if (path.endsWith("/settings/projects") && archived) {
+      const settings = await (await fake.fetcher(url, init)).json();
+      settings.settings.value.projects.lantern.archived = true;
+      return Response.json(settings);
+    }
+    return fake.fetcher(url, init);
+  }));
+  const hasLantern = (plans: { project: string }[]) => plans.some((plan) => plan.project === "lantern");
+  assert.ok(hasLantern(await adapter.rpc(api.plans, {})));
+  archived = true;
+  assert.equal(hasLantern(await adapter.rpc(api.plans, {})), false);
+  archived = false;
+  failing = true;
+  assert.equal(hasLantern(await adapter.rpc(api.plans, {})), false, "the archived project's kept plan was dropped");
+});
+
+test("a late plan read cannot replace a newer result for the same project", async () => {
+  const fake = engine();
+  let mode: "healthy" | "failed" = "healthy";
+  let holdNext = false;
+  let release: (() => void) | undefined;
+  const adapter = createRustAdapter(createRustApi(async (url, init) => {
+    if (String(url).endsWith("/planning/lantern/plan")) {
+      const requested = mode;
+      if (holdNext) {
+        holdNext = false;
+        await new Promise<void>((resolve) => { release = resolve; });
+      }
+      if (requested === "failed")
+        return Response.json({ error: "plan unavailable" }, { status: 500 });
+    }
+    return fake.fetcher(url, init);
+  }));
+  let failures: Record<string, string> = {};
+  listenForPlanningIssues(adapter.rust, (collection, _issues, failed) => {
+    if (collection === "Plans") failures = failed;
+  });
+  await adapter.rpc(api.plans, {});
+  holdNext = true;
+  const late = adapter.rpc(api.plans, {});
+  await waitFor(() => Boolean(release), 4000, "held plan read");
+  mode = "failed";
+  const newer = await adapter.rpc(api.plans, {});
+  assert.ok(newer.some((plan) => plan.project === "lantern"));
+  assert.deepEqual(Object.keys(failures), ["lantern"]);
+  release?.();
+  await late;
+  assert.deepEqual(Object.keys(failures), ["lantern"], "the late read did not clear the newer failure");
+});
+
+test("built board keeps a project's last plan through a delayed, then failed, refresh, disables its writes, and recovers on retry", async (t) => {
+  const fake = engine();
+  let failing = false;
+  let expired = false;
+  let hold = false;
+  let release: (() => void) | undefined;
+  let frames: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const output = join(process.env.TMPDIR!, "planning-stale-board");
+  const { buildEngineBoard } = await (new Function("return import('../scripts/build-web.mjs')")() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
+  await buildEngineBoard(output);
+  const bundle = await readFile(join(output, "app.js"), "utf8");
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', {
+    url: "http://127.0.0.1:4319/", runScripts: "dangerously", pretendToBeVisual: true,
+  });
+  t.after(() => dom.window.close());
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = String(input);
+    if (path === "/api/engine/events") return new Response(new ReadableStream({
+      start(controller) {
+        frames = controller;
+        controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
+        init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
+      },
+    }));
+    if (path === "/api/engine/theme") return Response.json({ theme: null });
+    if (path.endsWith("/planning/lantern/plan")) {
+      if (hold) await new Promise<void>((resolve) => { release = resolve; });
+      if (expired) return Response.json({ error: "expired" }, { status: 401 });
+      if (failing) return Response.json({ error: "plan unavailable" }, { status: 500 });
+    }
+    return fake.fetcher(input, init);
+  };
+  Object.assign(dom.window, { innerWidth: 1280, matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }), fetch: fetcher, TextDecoder, TextEncoder, AbortController });
+  Object.defineProperty(dom.window, "crypto", { value: webcrypto });
+  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", { value: () => ({ fillStyle: "" }) });
+  const doc = dom.window.document;
+  const control = (label: string) => doc.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+  const status = (name: string) => doc.querySelector(`[aria-label^="Status for ${name}:"]`);
+  const disabled = (label: string) => {
+    const el = control(label);
+    return Boolean(el && (el.getAttribute("aria-disabled") === "true" || (el as HTMLButtonElement).disabled));
+  };
+  const planFrame = () => frames?.enqueue(new TextEncoder().encode("event: planning\ndata: {}\n\n"));
+  const hasText = (text: string) => doc.body.textContent?.includes(text) ?? false;
+  dom.window.eval(`(() => { ${bundle} })()`);
+  await waitFor(() => Boolean(doc.querySelector('[aria-label^="Planning,"]')), 10000, "built board ready");
+  doc.querySelector<HTMLElement>('[aria-label^="Planning,"]')?.click();
+  await waitFor(() => Boolean(status("Lantern")) && Boolean(status("Orbit")), 10000, "built board plans");
+  assert.equal(disabled("Edit Lantern plan"), false);
+
+  // A refresh held open shows the last plan and keeps its writes available until it fails.
+  hold = true;
+  failing = true;
+  planFrame();
+  await waitFor(() => Boolean(release), 10000, "held refresh");
+  assert.ok(status("Lantern"), "the last plan stays on screen while the refresh waits");
+  assert.equal(hasText("could not be refreshed"), false);
+  hold = false;
+  release?.();
+  await waitFor(() => hasText("The latest plan could not be refreshed"), 10000, "stale plan");
+  assert.ok(status("Lantern"), "the kept plan is still on screen");
+  assert.equal(disabled("Edit Lantern plan"), true, "a stale plan takes no edits");
+  assert.equal(disabled("Edit Orbit plan"), false, "the other project stays editable");
+  assert.ok(status("Orbit"));
+
+  failing = false;
+  control("Retry refreshing Lantern plan")?.click();
+  await waitFor(() => !hasText("The latest plan could not be refreshed"), 10000, "refresh recovered");
+  assert.equal(disabled("Edit Lantern plan"), false);
+
+  // An expired authorization drops the kept plans with the rest of the lost pairing.
+  expired = true;
+  planFrame();
+  await waitFor(() => !status("Lantern") && hasText("Couldn’t load this plan"), 10000, "expired pairing");
+  assert.equal(hasText("The latest plan could not be refreshed"), false);
+});
+
 test("Needs you uses the pending inventory and history retains older task decisions", async () => {
   const fake = engine();
   const fetcher: typeof fetch = async (url, init) => {
@@ -2563,9 +2764,16 @@ test("unreadable planning records leave healthy siblings readable in lists and d
   );
   badStep = true;
   const intact = await adapter.rpc(api.plans, {});
+  // The unreadable step withholds this read; the last readable plan stays, and the failure is reported.
   assert.deepEqual(
-    intact.map((plan) => plan.project),
-    [projectKey("Orbit_Main")],
+    intact.map((plan) => plan.project).sort(),
+    [projectKey("Orbit_Main"), "lantern"].sort(),
+  );
+  assert.deepEqual(
+    intact
+      .find((plan) => plan.project === "lantern")
+      ?.laneViews?.map((l) => l.key),
+    ["delivery"],
   );
   assert.match(
     notices.get("Plans")?.join() ?? "",

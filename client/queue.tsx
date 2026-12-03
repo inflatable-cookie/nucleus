@@ -718,7 +718,7 @@ export function MainSurface({
                 projectActivity={projectActivity}
                 selection={scope.projects}
                 plans={planQuery.data ?? []}
-                plansError={planMessage(planQuery.error)}
+                plansError={planMessage(planQuery.error ?? planQuery.stale)}
                 lanesLoading={
                   planQuery.isLoading ||
                   (rustBoard ? planningProjectQuery.isLoading : !state && !stateQuery.error) ||
@@ -745,7 +745,9 @@ export function MainSurface({
                     saved: latest
                       ? { ...latest, entries: latest.savedEntries }
                       : undefined,
-                    error: failedPlans?.[project.key] ?? planMessage(planQuery.error),
+                    // A failed refresh marks only the projects it failed for; a whole-list
+                    // failure marks every project, and each keeps its last version.
+                    error: failedPlans?.[project.key] ?? planMessage(planQuery.error ?? planQuery.stale),
                   };
                 })}
                 edits={planEdits}

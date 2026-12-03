@@ -767,6 +767,36 @@ test("a plan that could not be read is an error with a retry, never an empty pla
   assert.equal(retries, 2);
 });
 
+test("a kept plan whose refresh failed takes no writes: Edit, Reopen and Save are off, the row says so, and a fresh read turns them back on", async () => {
+  const onRetryPlans = () => {};
+  const kept = await mountTab({
+    sections: [
+      { project: projects[0], latest, saved, error: "Timed out" },
+      { project: projects[1], latest, saved },
+    ],
+    onRetryPlans,
+  });
+  assert.equal(kept.ui.get("Edit alpha plan").props.disabled, true);
+  assert.ok(kept.ui.query(/^Status for alpha: Plan may be out of date/), "the row marks the kept plan");
+  assert.match(kept.ui.text(), /Edit and Reopen wait until it reads again/);
+  kept.ui.press("Finished lanes, 2");
+  assert.equal(kept.ui.get("Reopen lane Title d-old").props.disabled, true);
+  kept.ui.press("Retry refreshing alpha plan");
+
+  const draft = await mountDraft(
+    [{ project: projects[0], latest, saved, error: "Timed out" }],
+    movedDraft,
+  );
+  assert.ok(draft.ui.get("Draft plan for alpha"), "the draft is kept");
+  assert.equal(draft.ui.get("Save alpha plan").props.disabled, true);
+  assert.match(draft.ui.text(), /The plan could not be refreshed\. Save when it reads again\./);
+  assert.equal(draft.calls.saves.length, 0);
+
+  const fresh = await mountTab({ sections: [{ project: projects[0], latest, saved }] });
+  assert.notEqual(fresh.ui.get("Edit alpha plan").props.disabled, true);
+  assert.equal(fresh.ui.query(/Plan may be out of date/), undefined);
+});
+
 test("a draft based on an older version is kept, cannot be saved, and offers Reapply or Reload", async () => {
   // Someone saved version 5 while the draft sat on version 4: n2 was dropped and joined was added at Later.
   const v5: ProjectPlan = {
