@@ -254,7 +254,10 @@ the first frame never arrives. Reconnection resynchronizes open views and stops
 those periodic reads. A browser view, Settings read or ordinary planning read
 consumes the store and cached host facts.
 Opening a view does not refresh native threads. The typed browser adapter keeps
-shared views behind the Rust boundary. See the [paired planning handlers](../../../engine/crates/nucleus-service/src/web/planning.rs),
+shared views behind the Rust boundary. A failed or malformed project plan read
+shows an error and retry on that project while healthy projects remain usable.
+A successful refresh clears the error; older reads cannot replace newer diagnostics.
+Authentication failures retain the board's global handling. See the [paired planning handlers](../../../engine/crates/nucleus-service/src/web/planning.rs),
 [board adapter](../../../client/web/rust-adapter.ts) and
 [live board transport](../../../client/web/rust-board.ts). See the
 [engine board guide](../../../engine/README.md#board) and

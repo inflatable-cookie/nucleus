@@ -23,10 +23,12 @@ export function WebApp() {
   const [planningIssues, setPlanningIssues] = useState<Record<string, string>>(
     {},
   );
+  const [failedPlans, setFailedPlans] = useState<Record<string, string>>({});
   const adapter = useMemo(() => createRustAdapter(), []);
   useEffect(
     () =>
-      listenForPlanningIssues(adapter.rust, (collection, issues) => {
+      listenForPlanningIssues(adapter.rust, (collection, issues, failedProjects) => {
+        if (collection === "Plans") setFailedPlans(failedProjects);
         const message = issues.join("\n");
         setPlanningIssues((previous) =>
           (previous[collection] ?? "") === message
@@ -121,6 +123,7 @@ export function WebApp() {
             if (controller.signal.aborted) return;
             if (changed) {
               setPlanningIssues({});
+              setFailedPlans({});
               setSessionEpoch((value) => value + 1);
             } else refreshBoard();
           })
@@ -248,6 +251,7 @@ export function WebApp() {
                     theme={theme}
                     layout={{ compact: false }}
                     rustBoard={invalidateRust}
+                    failedPlans={failedPlans}
                     planningIssues={Object.values(planningIssues)
                       .filter(Boolean)
                       .join("\n")}

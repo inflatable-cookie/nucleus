@@ -208,6 +208,7 @@ type PlanningCollection = "Plans" | "Items" | "Decisions";
 type ReportPlanningIssues = (
   collection: PlanningCollection,
   issues: string[],
+  failedProjects: Record<string, string>,
 ) => void;
 const listeners = new WeakMap<RustApi, ReportPlanningIssues>();
 
@@ -414,11 +415,11 @@ export function createRustPlanning(
       rows.map(async (row) => {
         const issues: string[] = [];
         try {
-          return { values: await read(row, issues), issues };
+          return { row, values: await read(row, issues), issues };
         } catch (error) {
           if (isRustHttpError(error, 401)) throw error;
           issues.push(`${row.id} ${collection}: ${errorText(error)}`);
-          return { values: [], issues };
+          return { row, values: [], issues };
         }
       }),
     );
@@ -426,6 +427,12 @@ export function createRustPlanning(
       listeners.get(rust)?.(
         collection,
         results.flatMap((result) => result.issues),
+        Object.fromEntries(
+          collection === "Plans"
+            ? results.filter((result) => !result.values.length && result.issues.length)
+                .map((result) => [result.row.board.key, result.issues.join("\n")])
+            : [],
+        ),
       );
     return results.flatMap((result) => result.values);
   }
