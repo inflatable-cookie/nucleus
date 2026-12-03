@@ -853,7 +853,8 @@ impl Service {
         {
             return Ok(Action::Nothing);
         }
-        let action = self.archive_done_in_pass(row, host).await?;
+        let _fence = self.effect(row).await?;
+        let (action, evidence) = self.archive_done_in_pass(row, host).await?;
         if action == Action::Nothing {
             let identity = task.identity();
             let checkout = checkout_path(
@@ -869,6 +870,11 @@ impl Service {
             ];
             // A new shell hint either precedes this read or can rearm the receipt.
             let state = self.state.lock().await;
+            if let Some(evidence) = evidence {
+                evidence
+                    .recheck(&state, task)
+                    .map_err(pass::checkout_retirement_wait)?;
+            }
             if !self
                 .host
                 .archive_threads_closed(threads.into_iter().flatten())
@@ -2175,11 +2181,21 @@ impl Service {
         .await
     }
 
-    async fn save(
+    fn save<'a>(
+        &'a self,
+        prior: &'a TaskRow,
+        task: Task,
+        audit: &'a EventDraft,
+    ) -> impl std::future::Future<Output = Result<TaskRow, ServiceError>> + 'a {
+        self.save_with(prior, task, audit, |_| Ok(()))
+    }
+
+    async fn save_with(
         &self,
         prior: &TaskRow,
         task: Task,
         audit: &EventDraft,
+        before_commit: impl FnOnce(&State) -> Result<(), ServiceError>,
     ) -> Result<TaskRow, ServiceError> {
         if prior.task == task {
             return Ok(prior.clone());
@@ -2187,6 +2203,7 @@ impl Service {
         self.storage.database().verify()?;
         let version = {
             let mut state = self.state.lock().await;
+            before_commit(&state)?;
             self.commit(&mut state, prior, &task, audit, None)?
         };
         if task.run().is_none()

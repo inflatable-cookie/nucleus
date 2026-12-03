@@ -30,7 +30,7 @@ impl RetirementFixture for Checkout<'_> {
         initial: Workspace,
         published: &Head,
     ) -> Result<Retirement, WorkError> {
-        self.finish_retirement_guarded(initial, Some(published), |step| step())
+        self.finish_retirement_guarded(initial, Some(published), |step| step.claim().map(Some))
     }
 }
 
@@ -816,7 +816,19 @@ fn retire_stages_same_volume_trash_removes_git_registration_and_prunes_only_owne
     let name = entries[0].file_name().unwrap().to_str().unwrap();
     let (_, suffix) = name.split_once("task-trash-").unwrap();
     let (timestamp, _) = suffix.rsplit_once('-').unwrap();
-    let retirement_ms: u64 = timestamp.parse().unwrap();
+    let reserved_ms: u64 = timestamp.parse().unwrap();
+    let retirement_ms = u64::try_from(
+        fs::metadata(&entries[0])
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+            .div_ceil(1_000_000),
+    )
+    .unwrap()
+    .max(reserved_ms);
     let expiry = retirement_ms + 24 * 60 * 60 * 1000;
     nucleus_work::prune_trash(storage.work(), expiry - 1, |_| panic!("entry is too young"))
         .unwrap();
@@ -1326,7 +1338,9 @@ fn terminal_retirement_trashes_detached_folder_without_git_metadata_and_keeps_li
         nucleus_work::TerminalWorkspace::Workspace(Workspace::Dirty)
     );
     assert_eq!(
-        checkout.retire_detached_guarded(|step| step()).unwrap(),
+        checkout
+            .retire_detached_guarded(|step| step.claim().map(Some))
+            .unwrap(),
         Retirement::Retained
     );
     assert!(checkout.path().is_dir());
@@ -1340,7 +1354,9 @@ fn terminal_retirement_trashes_detached_folder_without_git_metadata_and_keeps_li
         nucleus_work::TerminalWorkspace::Detached
     );
     assert_eq!(
-        checkout.retire_detached_guarded(|step| step()).unwrap(),
+        checkout
+            .retire_detached_guarded(|step| step.claim().map(Some))
+            .unwrap(),
         Retirement::Removed
     );
     assert!(!checkout.path().exists());
@@ -1371,8 +1387,8 @@ fn terminal_retirement_trashes_detached_folder_without_git_metadata_and_keeps_li
 }
 
 #[test]
-fn guarded_retirement_preserves_changes_after_git_preparation() {
-    for move_ref in [false, true] {
+fn guarded_retirement_preserves_late_edits_and_ref_changes_at_both_moves() {
+    for (claim, move_ref) in [(1, false), (1, true), (2, false), (2, true)] {
         let root = tempfile::tempdir().unwrap();
         let repo = root.path().join("repo");
         let published = repository(&repo);
@@ -1391,18 +1407,33 @@ fn guarded_retirement_preserves_changes_after_git_preparation() {
         let changed = changed.trim();
         let branch = format!("refs/heads/{}", checkout.branch());
         let tracked = checkout.path().join("README.md");
-        let mut first = true;
+        let mut claims = 0;
         let outcome = checkout.finish_retirement_guarded(initial, Some(&published), |step| {
-            if std::mem::take(&mut first) {
+            let permit = step.claim()?;
+            claims += 1;
+            if claims == claim {
                 if move_ref {
                     git(&repo, &["update-ref", &branch, changed, published.as_str()]);
+                } else if claims == 2 {
+                    let storage = SettingsFile::open(root.path()).unwrap().storage().unwrap();
+                    let pending = fs::read_dir(storage.work().path().join(".trash"))
+                        .unwrap()
+                        .map(|entry| entry.unwrap().path())
+                        .find(|path| path.extension().is_some_and(|ext| ext == "pending"))
+                        .unwrap();
+                    fs::write(pending.join("README.md"), b"late edit").unwrap();
                 } else {
                     fs::write(&tracked, b"late edit").unwrap();
                 }
             }
-            step()
+            Ok(Some(permit))
         });
         assert_eq!(outcome.unwrap(), Retirement::Retained);
+        if claim == 2 {
+            assert!(!checkout.path().exists());
+            assert!(checkout.has_retirement_cleanup().unwrap());
+            assert_eq!(checkout.retire(&published).unwrap(), Retirement::Retained);
+        }
         assert_eq!(fs::read(admin.join("HEAD")).unwrap(), symbolic);
         let (tip, bytes) = if move_ref {
             (changed, "fixture")
@@ -1435,7 +1466,7 @@ fn retirement_retains_a_directory_recreated_during_registration_cleanup() {
                 fs::create_dir(checkout.path()).unwrap();
                 fs::write(checkout.path().join("new-notes.md"), "keep").unwrap();
             }
-            step()
+            step.claim().map(Some)
         })
         .unwrap();
 
@@ -1508,7 +1539,7 @@ fn detached_retirement_retains_when_metadata_registration_or_folder_changes_befo
                         fs::write(path.join("CLAUDE.md"), "fresh").unwrap();
                     }
                 }
-                step()
+                step.claim().map(Some)
             })
             .unwrap();
 

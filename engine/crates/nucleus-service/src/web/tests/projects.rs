@@ -657,7 +657,7 @@ async fn assert_workspace_limit(registry: &Registry, tasks: [&Task; 2]) {
         .expect("observe fixture checkout");
     assert!(matches!(
         checkout
-            .finish_retirement_guarded(initial, Some(&head), |step| step())
+            .finish_retirement_guarded(initial, Some(&head), |step| step.claim().map(Some))
             .expect("retire the fixture checkout"),
         nucleus_work::Retirement::Removed
     ));
