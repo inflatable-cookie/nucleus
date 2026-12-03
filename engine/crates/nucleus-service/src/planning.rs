@@ -335,19 +335,13 @@ impl Service {
             project_id: route.project_id.clone(),
             item_id: id.into(),
         };
-        if let ItemState::Promoted { task_id } = &item.state
-            && state.store.task_source(task_id)?.as_ref() == Some(&source)
-        {
-            return Ok((false, self.lookup(&state, task_id)?));
+        if let Some(row) = self.promotion_state(&state, &source, &item)? {
+            return Ok((false, row));
         }
-        if !matches!(item.state, ItemState::Open | ItemState::Parked { .. }) {
-            return Err(StoreError::PlanningConflict.into());
-        }
-        // A lead's body is its brief: a different level is written into it, and the item keeps
-        // that brief when (and only when) the task is admitted. A papercut's body stays as filed.
+        // Only a lead's chosen complexity updates its body upon admission.
         let declared = (item.kind == ItemKind::Lead)
-            .then(|| BriefPolicy::parse(&item.content.body).ok())
-            .flatten()
+            .then(|| BriefPolicy::parse(&item.content.body))
+            .and_then(Result::ok)
             .and_then(|policy| policy.complexity);
         let rewrite = item.kind == ItemKind::Lead
             && complexity.is_some_and(|complexity| declared != Some(complexity));
@@ -446,8 +440,14 @@ impl Service {
         let attached = match &source {
             AdmissionSource::Direct => &[][..],
             AdmissionSource::Item { source, item, .. } => {
-                if let Some(row) = self.existing_promotion(&state, source, item)? {
-                    return Ok((false, row));
+                let current = state.store.item(&source.project_id, &source.item_id)?;
+                if current.as_ref() != Some(item) {
+                    let current = current.ok_or(StoreError::PlanningConflict)?;
+                    return Ok((
+                        false,
+                        self.promotion_state(&state, source, &current)?
+                            .ok_or(StoreError::PlanningConflict)?,
+                    ));
                 }
                 &item.content.lanes
             }
@@ -606,25 +606,19 @@ impl Service {
         })
     }
 
-    fn existing_promotion(
+    fn promotion_state(
         &self,
         state: &State,
         source: &ItemSource,
         item: &Item,
     ) -> Result<Option<TaskRow>, ServiceError> {
-        let current = state.store.item(&source.project_id, &source.item_id)?;
-        if current.as_ref() == Some(item) {
-            return Ok(None);
+        match (&item.state, state.store.source_task(source)?) {
+            (ItemState::Promoted { task_id }, Some(link)) if *task_id == link => {
+                Ok(Some(self.lookup(state, task_id)?))
+            }
+            (ItemState::Open | ItemState::Parked { .. }, None) => Ok(None),
+            _ => Err(StoreError::PlanningConflict.into()),
         }
-        if let Some(Item {
-            state: ItemState::Promoted { task_id },
-            ..
-        }) = current
-            && state.store.task_source(&task_id)?.as_ref() == Some(source)
-        {
-            return Ok(Some(self.lookup(state, &task_id)?));
-        }
-        Err(StoreError::PlanningConflict.into())
     }
 
     /// Read the same project decisions used by the operator Inbox.

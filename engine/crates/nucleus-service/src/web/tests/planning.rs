@@ -749,6 +749,132 @@ pub(super) async fn wait_for_git(gate: &crate::project::git_gate::Gate, count: u
 }
 
 #[tokio::test]
+async fn reopened_promoted_item_conflicts_without_another_admission() {
+    let (_home, service, _planner_host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [planner_controller(PLANNER_KEY, "planner")],
+    );
+    let items = format!("{PROJECT}/items");
+    let item = json_body(
+        post_as(
+            &api,
+            &items,
+            &PLANNER_KEY,
+            &json!({
+                "kind":"papercut", "title":"Reopen", "body":"A fixture."
+            }),
+        )
+        .await,
+    )
+    .await;
+    let id = item["id"].as_str().unwrap();
+    let path = format!("{items}/{id}/promote");
+    let first = post_as(&api, &path, &PLANNER_KEY, &json!({"complexity":"low"})).await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let task = json_body(first).await;
+    let task_id = task["identity"]["id"].as_str().unwrap();
+    let retry = post_as(&api, &path, &PLANNER_KEY, &json!({})).await;
+    assert_eq!(retry.status(), StatusCode::OK);
+    assert_eq!(json_body(retry).await["identity"], task["identity"]);
+    assert_eq!(
+        post_as(
+            &api,
+            &format!("/v1/tasks/{task_id}/commands"),
+            &PLANNER_KEY,
+            &json!("cancel")
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        post_as(
+            &api,
+            &format!("{items}/{id}/drop"),
+            &PLANNER_KEY,
+            &json!({"reason":"Cancelled", "disposition":"deprecated"})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        post_as(
+            &api,
+            &format!("{items}/{id}/reopen"),
+            &PLANNER_KEY,
+            &json!({"note":"Again"})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let history_path = format!("{PROJECT}/history/item/{id}");
+    let history = json_body(get_as(&api, &history_path, &PLANNER_KEY).await).await;
+    let before = json_body(get_as(&api, &format!("/v1/tasks/{task_id}"), &PLANNER_KEY).await).await;
+    let response = post_as(&api, &path, &PLANNER_KEY, &json!({})).await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json_body(get_as(&api, &history_path, &PLANNER_KEY).await).await,
+        history
+    );
+    assert_eq!(
+        json_body(get_as(&api, &format!("/v1/tasks/{task_id}"), &PLANNER_KEY).await).await,
+        before
+    );
+    let listed = json_body(get_as(&api, &items, &PLANNER_KEY).await).await;
+    assert_eq!(
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == id)
+            .unwrap()["state"],
+        "open"
+    );
+    {
+        let state = service.state.lock().await;
+        assert_eq!(state.store.list().unwrap().readable.len(), 1);
+        assert_eq!(
+            state
+                .store
+                .source_task(&nucleus_store::planning::ItemSource {
+                    project_id: "fixture-product".into(),
+                    item_id: id.into()
+                })
+                .unwrap()
+                .as_deref(),
+            Some(task_id)
+        );
+    }
+    assert_next_promotion_number(&api, &items).await;
+}
+
+async fn assert_next_promotion_number(api: &Router, items: &str) {
+    let other = json_body(
+        post_as(
+            api,
+            items,
+            &PLANNER_KEY,
+            &json!({"kind":"papercut", "title":"Next", "body":"Another fixture."}),
+        )
+        .await,
+    )
+    .await;
+    let next = post_as(
+        api,
+        &format!("{items}/{}/promote", other["id"].as_str().unwrap()),
+        &PLANNER_KEY,
+        &json!({"complexity":"low"}),
+    )
+    .await;
+    assert_eq!(next.status(), StatusCode::CREATED);
+    assert_eq!(json_body(next).await["number"], 2);
+}
+
+#[tokio::test]
 async fn concurrent_promotions_return_one_task_and_publish_one_wake() {
     let (home, mut service, _planner_host) =
         enrolled_fixture(GitHub::new("fixture").unwrap()).await;
