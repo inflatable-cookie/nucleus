@@ -831,7 +831,14 @@ async fn archive_preserves_compare_errors_and_the_forge_retry_deadline() {
     let checkout = worktrees
         .checkout(&project.checkout, REPOSITORY, TASK)
         .unwrap();
-    let verify = || service.is_published_checkout(task.identity(), &checkout, &project.start);
+    let verify = || {
+        service.is_published_checkout(
+            task.identity(),
+            &checkout,
+            &project.start,
+            nucleus_work::CommitGraph::Local,
+        )
+    };
     assert!(matches!(
         verify().await,
         Err(ServiceError::Forge(nucleus_forge::ForgeError::Status(
