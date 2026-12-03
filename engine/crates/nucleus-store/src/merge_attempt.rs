@@ -93,7 +93,7 @@ pub enum MergeBlock {
     NotDue,
     BaseMoved,
     Exhausted,
-    /// A positive merge receipt was recorded, but readback still shows the PR open.
+    /// A verified readback contradicts a durable positive merge receipt.
     ReceiptContradicted {
         commit: Head,
     },
@@ -106,18 +106,12 @@ pub enum MergeClaim {
 }
 
 impl MergeAttempts {
-    /// What stops another write of `head`. The base is unknown until the
-    /// forge preflight reads it. A new head or PR starts afresh.
+    /// What stops another write for this record's canonical PR and exact head.
+    /// The base is unknown until the forge preflight reads it.
     #[must_use]
-    pub fn block(
-        &self,
-        pull_url: &str,
-        head: &Head,
-        base: Option<&Head>,
-        now_ms: u64,
-    ) -> Option<MergeBlock> {
+    pub fn block(&self, base: Option<&Head>, now_ms: u64) -> Option<MergeBlock> {
         let started_at = u64::try_from(self.receipt_at_ms).unwrap_or(self.last_attempt_ms);
-        if !self.holds(pull_url, head) {
+        if self.unanswered == 0 && self.receipt.is_none() {
             None
         } else if now_ms.saturating_sub(started_at) < SPACING_MS {
             Some(MergeBlock::NotDue)
@@ -125,10 +119,11 @@ impl MergeAttempts {
             Some(MergeBlock::ReceiptContradicted {
                 commit: commit.clone(),
             })
-        } else if base.is_some_and(|base| *base != self.binding.base) {
-            Some(MergeBlock::BaseMoved)
+        } else if self.unanswered >= UNANSWERED_LIMIT {
+            Some(MergeBlock::Exhausted)
         } else {
-            (self.unanswered >= UNANSWERED_LIMIT).then_some(MergeBlock::Exhausted)
+            base.filter(|base| **base != self.binding.base)
+                .map(|_| MergeBlock::BaseMoved)
         }
     }
 
@@ -138,15 +133,17 @@ impl MergeAttempts {
     pub const fn needs_handoff(&self) -> bool {
         self.receipt.is_some() || self.unanswered >= UNANSWERED_LIMIT
     }
-
-    fn holds(&self, pull_url: &str, head: &Head) -> bool {
-        (self.unanswered > 0 || self.receipt.is_some())
-            && self.binding.head == *head
-            && canonical_pull_url(&self.binding.pull_url) == canonical_pull_url(pull_url)
-    }
 }
 
 impl Store {
+    /// Read the observation recorded for the current receipt contradiction.
+    ///
+    /// # Errors
+    /// Returns an error if the task journal is unreadable.
+    pub fn merge_question_readback(&self, task: &str) -> Result<Option<String>, StoreError> {
+        self.last_event_text(task, "$.mergeReadback", Some("question_asked"))
+    }
+
     /// Read the task's effective merge attempts for one canonical PR and head,
     /// unless the operator has since authorized a matching retry.
     ///
@@ -173,14 +170,10 @@ impl Store {
     ) -> Result<MergeClaim, StoreError> {
         let tx = self.write_transaction()?;
         let prior = read(&tx, task, &binding.pull_url, &binding.head)?;
-        if let Some(block) = prior.as_ref().and_then(|prior| {
-            prior.block(
-                &binding.pull_url,
-                &binding.head,
-                Some(&binding.base),
-                now_ms,
-            )
-        }) {
+        if let Some(block) = prior
+            .as_ref()
+            .and_then(|prior| prior.block(Some(&binding.base), now_ms))
+        {
             return Ok(MergeClaim::Blocked(block));
         }
         let claimed = MergeAttempts {

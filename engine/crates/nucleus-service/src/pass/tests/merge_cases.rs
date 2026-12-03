@@ -922,7 +922,7 @@ async fn fallback_merge_gate_waits_pending_and_returns_failing_to_worker() {
     ];
     for (merge_state, rollup_state, nodes, expected) in cases {
         if expected == Action::Advance(Phase::Working) {
-            seed_unanswered_merge(&service, &task, "e".repeat(40).parse().unwrap()).await;
+            seed_unanswered_merge(&service, &task, "e".repeat(40).parse().unwrap(), 1).await;
         }
         let puts = Arc::new(AtomicUsize::new(0));
         let mut reply = forge_checks(&head);
@@ -974,23 +974,23 @@ async fn fallback_merge_gate_waits_pending_and_returns_failing_to_worker() {
     );
 }
 
-async fn seed_unanswered_merge(service: &Service, task: &Task, base: Head) {
+async fn seed_unanswered_merge(service: &Service, task: &Task, base: Head, attempts: u64) {
     let pr = task.pull_request().unwrap();
     let binding = nucleus_store::MergeBinding {
         pull_url: pr.url.clone(),
         head: pr.head.clone(),
         base,
     };
-    assert!(matches!(
-        service
-            .state
-            .lock()
-            .await
-            .store
-            .claim_merge_attempt(&task.identity().id, binding, 0)
-            .unwrap(),
-        nucleus_store::MergeClaim::Claimed(_)
-    ));
+    let mut state = service.state.lock().await;
+    for attempt in 0..attempts {
+        assert!(matches!(
+            state
+                .store
+                .claim_merge_attempt(&task.identity().id, binding.clone(), attempt * 60_000)
+                .unwrap(),
+            nucleus_store::MergeClaim::Claimed(_)
+        ));
+    }
 }
 
 #[tokio::test]
@@ -1121,9 +1121,9 @@ async fn up_to_date_base_merge_gate_checks_compare_and_passes_pre_merge_check() 
 
     // 1. Opted-in project with head behind or diverged from base returns to worker
     //    with the named pre-merge check and skips the merge write.
-    for (id, status) in [
-        ("behind-opted-in", "behind"),
-        ("diverged-opted-in", "diverged"),
+    for (id, status, attempts) in [
+        ("behind-opted-in", "behind", 1),
+        ("diverged-opted-in", "diverged", 2),
     ] {
         let task = seed_merge_task(&service, id);
         service
@@ -1137,7 +1137,7 @@ async fn up_to_date_base_merge_gate_checks_compare_and_passes_pre_merge_check() 
                 nucleus_store::TaskAdmissionFacts::default(),
             )
             .unwrap();
-        seed_unanswered_merge(&service, &task, head.clone()).await;
+        seed_unanswered_merge(&service, &task, head.clone(), attempts).await;
         let mut pull = forge_pull(&head);
         pull["head"]["ref"] = json!(format!("ns-{id}"));
         pull["base"]["sha"] = json!(base_sha);

@@ -40,12 +40,6 @@ use crate::{
 
 const MAX_FORGE_RETRY: Duration = Duration::from_mins(4);
 
-enum MergeSend {
-    Sent(MergeAttempt),
-    /// An earlier unanswered attempt bars this one.
-    Blocked(MergeBlock),
-}
-
 fn write_prompt_artifacts(
     root: &nucleus_store::StorageDirectory,
     run: &Run,
@@ -627,40 +621,17 @@ impl Service {
             run_host.unwrap_or((Observed::Unknown, None, None));
         observation.host = host_state;
         let mut action = decide(task, &observation);
-        if task.phase() == Phase::Merging
-            && task.run().is_none()
-            && task.hold().is_none()
-            && task.question().is_none()
-            && let Observed::Known(Forge::Open { pr, .. }) = &observation.forge
-            && task.pull_request() == Some(pr)
-            && matches!(
-                task.verdict(),
-                Some(Verdict::Reviewed { head, decision: nucleus_core::Review::Approve, .. })
-                    if *head == pr.head
-            )
+        if let Some(target) = target.as_ref()
+            && let Some(block) = self
+                .merge_handoff(task, &observation.forge, base_tip.as_ref(), &action)
+                .await?
         {
-            // Ready checks take the normal preflight, where ancestry can send
-            // the task back to work just as conflict or failed checks can here.
-            let base = base_tip.as_ref().filter(|_| {
-                !matches!(
-                    action,
-                    Action::Advance(Phase::Working) | Action::Merge { .. }
-                )
-            });
-            if let Some(block) = self.merge_handoff(task, pr, base).await? {
-                if block == MergeBlock::NotDue {
-                    return Ok(Action::Wait(WaitReason::ForgeUnknown));
-                }
-                let _fence = self.effect(row).await?;
-                let _projects = self.project_writes.read().await;
-                if self.project_for(identity).await?.slots.is_none() {
-                    return Ok(Action::Wait(WaitReason::ProjectArchived));
-                }
-                if self.dispatch_mode().await == DispatchMode::Stopped {
-                    return Ok(Action::Wait(WaitReason::DispatchPaused));
-                }
-                return self.hand_over_merge(row, &pr.head, block).await;
+            if task.question().is_some() {
+                return self.notify_question(row).await;
             }
+            return self
+                .merge(row, target, observation, ControlFlow::Break(block))
+                .await;
         }
         if task.run().is_none()
             && matches!(
@@ -754,7 +725,8 @@ impl Service {
                     .await
             }
             Action::Merge { head } if let Some(target) = target.as_ref() => {
-                self.merge(row, target, observation, &head).await
+                self.merge(row, target, observation, ControlFlow::Continue(&head))
+                    .await
             }
             Action::Close { workspace, .. } if let Some(target) = target.as_ref() => {
                 self.close(host, row, &checkout, &binding, target, workspace)
@@ -858,24 +830,22 @@ impl Service {
             None if task.phase() == Phase::Queued => None,
             None => capture_forge(self, self.forge.find_open(&branches).await)?,
         };
-        match target {
-            Some(target) => {
-                let merge_gate = task.phase() == Phase::Merging && task.verdict().is_some();
-                let (forge, base) = if merge_gate || task.awaits_check_rerun() {
-                    let (forge, base) =
-                        capture_forge(self, self.forge.observe_merge_with_base(&target).await)?;
-                    (forge, Some(base))
-                } else {
-                    (
-                        capture_forge(self, self.forge.observe(&target).await)?,
-                        None,
-                    )
-                };
-                self.verify_external_merge(task, &target, &forge).await?;
-                Ok((forge, Some(target), base))
-            }
-            None => Ok((Forge::Absent, None, None)),
-        }
+        let Some(target) = target else {
+            return Ok((Forge::Absent, None, None));
+        };
+        let merge_gate = task.phase() == Phase::Merging && task.verdict().is_some();
+        let (forge, base) = if merge_gate || task.awaits_check_rerun() {
+            let (forge, base) =
+                capture_forge(self, self.forge.observe_merge_with_base(&target).await)?;
+            (forge, Some(base))
+        } else {
+            (
+                capture_forge(self, self.forge.observe(&target).await)?,
+                None,
+            )
+        };
+        self.verify_external_merge(task, &target, &forge).await?;
+        Ok((forge, Some(target), base))
     }
 
     async fn verify_external_merge(
@@ -2306,8 +2276,11 @@ impl Service {
         row: &TaskRow,
         target: &PullTarget,
         mut observation: Observation,
-        head: &Head,
+        intent: ControlFlow<MergeBlock, &Head>,
     ) -> Result<Action, ServiceError> {
+        if intent == ControlFlow::Break(MergeBlock::NotDue) {
+            return Ok(Action::Wait(WaitReason::ForgeUnknown));
+        }
         let _fence = self.effect(row).await?;
         let _projects = self.project_writes.read().await;
         let task = &row.task;
@@ -2315,6 +2288,12 @@ impl Service {
         if route.slots.is_none() {
             return Ok(Action::Wait(WaitReason::ProjectArchived));
         }
+        let head = match intent {
+            ControlFlow::Break(block) => {
+                return self.hand_over_merge(row, &observation.forge, block).await;
+            }
+            ControlFlow::Continue(head) => head,
+        };
         if self.dependencies_blocked(row).await? {
             return Ok(Action::Wait(WaitReason::Prerequisite));
         }
@@ -2322,16 +2301,17 @@ impl Service {
         if self.dispatch_mode().await == DispatchMode::Stopped {
             return Ok(Action::Wait(WaitReason::DispatchPaused));
         }
-        let attempt = match self.send_merge(row, target, &route, head).await? {
-            MergeSend::Sent(attempt) => attempt,
-            MergeSend::Blocked(block) => return self.hand_over_merge(row, head, block).await,
+        let attempt = match self
+            .send_merge(task, target, route.require_up_to_date_base, head)
+            .await?
+        {
+            ControlFlow::Continue(attempt) => attempt,
+            ControlFlow::Break(block) => {
+                return self.hand_over_merge(row, &observation.forge, block).await;
+            }
         };
         if attempt.write == MergeWrite::Withheld {
             return Ok(Action::Wait(WaitReason::DispatchPaused));
-        }
-        if let MergeWrite::Deferred { until } = attempt.write {
-            defer(self, until);
-            return Err(ForgeError::Deferred { until }.into());
         }
         let skipped_base = attempt.skipped_base.clone();
         let (write, observed) = attempt.readback(&self.forge).await;
@@ -2343,18 +2323,10 @@ impl Service {
                 Ok(Forge::Merged { .. }) => Observed::Unknown,
                 other => seen(other),
             };
-            if matches!(
-                &observation.forge,
-                Observed::Known(Forge::Open {
-                    checks: CheckState::Conflict | CheckState::BaseMoved,
-                    ..
-                })
-            ) && decide(task, &observation) == Action::Advance(Phase::Working)
-            {
+            let next = decide(task, &observation);
+            if next == Action::Advance(Phase::Working) {
                 // Returning to work retires the same approval as the mismatch path.
-                return self
-                    .apply(row, &observation, Action::Advance(Phase::Working))
-                    .await;
+                return self.apply(row, &observation, next).await;
             }
             let mut updated = task.clone();
             if updated.merge_head_mismatched(head) {
@@ -2371,13 +2343,7 @@ impl Service {
         }
         let observed = observed?;
         self.verify_external_merge(task, target, &observed).await?;
-        let observed = Observed::Known(observed);
-        if matches!(write, MergeWrite::Unknown | MergeWrite::Merged { .. })
-            && !matches!(observed, Observed::Known(Forge::Merged { .. }))
-        {
-            return Ok(Action::Wait(WaitReason::ForgeUnknown));
-        }
-        observation.forge = observed;
+        observation.forge = Observed::Known(observed);
         if let MergeWrite::Refused { .. } = write
             && let Observed::Known(Forge::Open {
                 checks: checks @ CheckState::Ready,
@@ -2387,18 +2353,16 @@ impl Service {
             *checks = CheckState::Blocked;
         }
         let next = decide(task, &observation);
-        if next != Action::Advance(Phase::Working)
-            && let Some(base) = skipped_base.as_ref()
-            && let Observed::Known(Forge::Open { pr, .. }) = &observation.forge
-            && task.pull_request() == Some(pr)
-            && let Some(block) = self.merge_handoff(task, pr, Some(base)).await?
+        if let Some(block) = self
+            .merge_handoff(task, &observation.forge, skipped_base.as_ref(), &next)
+            .await?
         {
-            if self.dispatch_mode().await == DispatchMode::Stopped {
-                return Ok(Action::Wait(WaitReason::DispatchPaused));
-            }
-            return self.hand_over_merge(row, head, block).await;
+            return self.hand_over_merge(row, &observation.forge, block).await;
         }
-        if matches!(next, Action::Merge { .. }) {
+        if matches!(next, Action::Merge { .. })
+            || (matches!(write, MergeWrite::Unknown | MergeWrite::Merged { .. })
+                && !matches!(observation.forge, Observed::Known(Forge::Merged { .. })))
+        {
             return Ok(Action::Wait(WaitReason::ForgeUnknown));
         }
         self.apply(row, &observation, next).await
@@ -2409,12 +2373,11 @@ impl Service {
     /// before handing the attempt back for readback.
     async fn send_merge(
         &self,
-        row: &TaskRow,
+        task: &Task,
         target: &PullTarget,
-        route: &ProjectRoute,
+        require_up_to_date_base: bool,
         head: &Head,
-    ) -> Result<MergeSend, ServiceError> {
-        let task = &row.task;
+    ) -> Result<ControlFlow<MergeBlock, MergeAttempt>, ServiceError> {
         let id = &task.identity().id;
         let url = &task.pull_request().ok_or(ServiceError::Input)?.url;
         let earlier = self
@@ -2423,31 +2386,26 @@ impl Service {
             .await
             .store
             .merge_attempts(id, url, head)?;
-        if let Some(block) =
-            earlier.and_then(|earlier| earlier.block(url, head, None, self.merge_now()))
-        {
-            return Ok(MergeSend::Blocked(block));
+        if let Some(block) = earlier.and_then(|earlier| earlier.block(None, self.merge_now())) {
+            return Ok(ControlFlow::Break(block));
         }
-        let mut claim = None;
+        let mut claim = Ok(None);
         let slot = &mut claim;
-        let up_to_date = route.require_up_to_date_base;
         let attempt = self
             .forge
-            .merge(task, target, up_to_date, |base| async move {
+            .merge(task, target, require_up_to_date_base, |base| async move {
                 let binding = MergeBinding {
                     pull_url: url.clone(),
                     head: head.clone(),
                     base,
                 };
-                matches!(
-                    slot.insert(self.claim_merge(id, binding).await),
-                    Ok(Some(MergeClaim::Claimed(_)))
-                )
+                *slot = self.claim_merge(id, binding).await;
+                matches!(slot, Ok(Some(MergeClaim::Claimed(_))))
             })
             .await
             .inspect_err(|error| record_forge_failure(self, error))?;
-        match claim.transpose()?.flatten() {
-            Some(MergeClaim::Blocked(block)) => return Ok(MergeSend::Blocked(block)),
+        match claim? {
+            Some(MergeClaim::Blocked(block)) => return Ok(ControlFlow::Break(block)),
             Some(MergeClaim::Claimed(claimed)) => {
                 let answer = match &attempt.write {
                     MergeWrite::Refused { .. } | MergeWrite::HeadMismatch => {
@@ -2468,7 +2426,7 @@ impl Service {
             }
             None => {}
         }
-        Ok(MergeSend::Sent(attempt))
+        Ok(ControlFlow::Continue(attempt))
     }
 
     /// The last check before the merge PUT leaves: Dispatch permits it, and the
@@ -2487,57 +2445,120 @@ impl Service {
         Ok(Some(state.store.claim_merge_attempt(task, binding, at)?))
     }
 
+    // Both callers bind the observation to the task's canonical PR via PullTarget.
     async fn merge_handoff(
         &self,
         task: &Task,
-        pr: &nucleus_core::PullRequest,
+        forge: &Observed<Forge>,
         base: Option<&Head>,
+        ordinary: &Action,
     ) -> Result<Option<MergeBlock>, ServiceError> {
-        Ok(self
-            .state
-            .lock()
-            .await
-            .store
-            .merge_attempts(&task.identity().id, &pr.url, &pr.head)?
-            .filter(|attempt| {
-                attempt.needs_handoff() || base.is_some_and(|tip| *tip != attempt.binding.base)
-            })
-            .and_then(|attempt| attempt.block(&pr.url, &pr.head, base, self.merge_now())))
+        let pr = match forge {
+            Observed::Known(Forge::Open { pr, .. }) if task.question().is_none() => pr,
+            Observed::Known(Forge::Merged { pr, .. } | Forge::Closed(pr))
+                if matches!(
+                    task.question(),
+                    None | Some(Question::Repair(Repair::MergeReceiptContradicted))
+                ) =>
+            {
+                pr
+            }
+            _ => return Ok(None),
+        };
+        let Some(Verdict::Reviewed {
+            head,
+            decision: nucleus_core::Review::Approve,
+            ..
+        }) = task.verdict()
+        else {
+            return Ok(None);
+        };
+        if task.phase() != Phase::Merging
+            || task.run().is_some()
+            || task.hold().is_some()
+            || head != &pr.head
+            || task
+                .pull_request()
+                .is_none_or(|current| current.head != *head)
+        {
+            return Ok(None);
+        }
+        // Ready checks still need preflight. A moved base alone yields to worker recovery.
+        let base = match ordinary {
+            Action::Advance(Phase::Working) | Action::Merge { .. } => None,
+            _ => base,
+        };
+        let attempts =
+            self.state
+                .lock()
+                .await
+                .store
+                .merge_attempts(&task.identity().id, &pr.url, head)?;
+        Ok(attempts.and_then(|attempt| match forge {
+            Observed::Known(Forge::Open { .. }) => {
+                let moved = base.is_some_and(|tip| *tip != attempt.binding.base);
+                (attempt.needs_handoff() || moved)
+                    .then(|| attempt.block(base, self.merge_now()))
+                    .flatten()
+            }
+            Observed::Known(Forge::Merged { commit, .. })
+                if attempt.receipt.as_ref() == Some(commit) =>
+            {
+                None
+            }
+            _ => attempt
+                .receipt
+                .map(|commit| MergeBlock::ReceiptContradicted { commit }),
+        }))
     }
 
     async fn hand_over_merge(
         &self,
         row: &TaskRow,
-        head: &Head,
+        forge: &Observed<Forge>,
         block: MergeBlock,
     ) -> Result<Action, ServiceError> {
+        let head = &row.task.pull_request().ok_or(ServiceError::Input)?.head;
+        if block == MergeBlock::NotDue || superseded(Some(head), forge) {
+            return Ok(Action::Wait(WaitReason::ForgeUnknown));
+        }
+        if self.dispatch_mode().await == DispatchMode::Stopped {
+            return Ok(Action::Wait(WaitReason::DispatchPaused));
+        }
         let mut updated = row.task.clone();
         let (asked, repair, detail) = match block {
-            MergeBlock::ReceiptContradicted { commit } => (
-                updated.ask_operator_about_merge_receipt(head),
-                Repair::MergeReceiptContradicted,
-                serde_json::json!({
-                    "reason": "GitHub returned a merge receipt, but readback still shows the PR open at the same head.",
-                    "receiptCommit": commit,
-                    "observedHead": head,
-                    "observedState": "open",
-                }),
-            ),
-            MergeBlock::BaseMoved => (
+            MergeBlock::ReceiptContradicted { commit } => {
+                let (state, observed) = match forge {
+                    Observed::Known(Forge::Merged { commit, .. }) => ("merged", Some(commit)),
+                    Observed::Known(Forge::Closed(_)) => ("closed", None),
+                    Observed::Known(Forge::Open { .. }) => ("open", None),
+                    _ => return Ok(Action::Wait(WaitReason::ForgeUnknown)),
+                };
+                let readback = observed.map_or_else(
+                    || format!("shows the PR {state}"),
+                    |commit| format!("shows merge commit {commit}"),
+                );
+                (
+                    updated.ask_operator_about_merge_receipt(head),
+                    Repair::MergeReceiptContradicted,
+                    serde_json::json!({
+                        "reason": format!("GitHub returned a merge receipt, but readback {readback} at the same head."),
+                        "receiptCommit": commit, "observedHead": head,
+                        "observedState": state, "observedCommit": observed, "mergeReadback": readback,
+                    }),
+                )
+            }
+            block => (
                 updated.ask_operator_to_merge(head),
                 Repair::MergeUnanswered,
                 serde_json::json!({
-                    "reason": "The base moved after a merge response was lost.",
+                    "reason": if block == MergeBlock::BaseMoved {
+                        "The base moved after a merge response was lost."
+                    } else {
+                        "Three merge attempts went unanswered."
+                    },
                 }),
             ),
-            MergeBlock::Exhausted => (
-                updated.ask_operator_to_merge(head),
-                Repair::MergeUnanswered,
-                serde_json::json!({
-                    "reason": "Three merge attempts went unanswered.",
-                }),
-            ),
-            MergeBlock::NotDue => return Ok(Action::Wait(WaitReason::ForgeUnknown)),
         };
         if !asked {
             return Ok(Action::Wait(WaitReason::ForgeUnknown));

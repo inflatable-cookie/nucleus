@@ -266,10 +266,10 @@ fn merge_receipt_replay_uses_the_answer_event_time() {
         .unwrap();
     let unanswered = store.merge_attempts(ID, URL, &head).unwrap().unwrap();
     assert_eq!(
-        unanswered.block(URL, &head, Some(&head), 60_999),
+        unanswered.block(Some(&head), 60_999),
         Some(MergeBlock::NotDue)
     );
-    assert_eq!(unanswered.block(URL, &head, Some(&head), 61_000), None);
+    assert_eq!(unanswered.block(Some(&head), 61_000), None);
 
     // The positive answer arrives more than a minute after its claimed PUT.
     detail["unanswered"] = json!(0);
