@@ -1,0 +1,1 @@
+The built-board project-removal fixture waits for a connected, enabled Delete control after refreshing cleanup state, verifies the successful removal POST carries the fresh digest and retained reason, and reports bounded confirmation and POST-order details when a wait times out.
