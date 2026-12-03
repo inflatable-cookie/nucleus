@@ -6,7 +6,9 @@ mod barge;
 mod board_state;
 pub use board_state::BoardTimes;
 mod checkout_cleanup;
-pub use checkout_cleanup::{CheckoutCleanup, CleanupDisposition, CleanupRecord, CleanupResolution};
+pub use checkout_cleanup::{
+    CheckoutCleanup, CheckoutObject, CleanupDisposition, CleanupRecord, CleanupResolution,
+};
 mod dependencies;
 mod github_accounts;
 mod inbox;

@@ -1209,9 +1209,13 @@ impl Service {
         loop {
             let runtime = tokio::runtime::Handle::current();
             let census_root = self.storage.scratch().clone();
+            let cleanup_released = self.checkout_trash_prune_guard();
             self.prune("checkout trash", self.storage.work(), move |work, now| {
                 let mut census = None;
                 nucleus_work::prune_trash(work, now, |entry| {
+                    if !cleanup_released(entry) {
+                        return false;
+                    }
                     // Capture once, only when a verified entry has reached its expiry.
                     if census.is_none() {
                         census = Some(runtime.block_on(async {

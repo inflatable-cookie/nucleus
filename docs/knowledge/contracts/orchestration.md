@@ -501,12 +501,18 @@ when it has no unresolved cleanup obligation.
 When an observation shows that files remain and safe retirement cannot be
 proved, Nucleus records one cleanup obligation in task history. Temporary
 failures, including unavailable Git registration reads, stay on automatic
-retry. The obligation follows the task's responsible planner.
+retry. The obligation follows the task's responsible planner. Nucleus records
+the original directory's filesystem identity at opening. An older obligation
+without that identity, or a different directory at the same path, requires
+inspection by the planner. Nucleus leaves the files in place.
 
 Run `nucleus checkout.cleanup` to list your open obligations and
 `nucleus checkout.cleanup REF` to read the checkout location, reason, next
-action or recorded resolution. Nucleus settles an open obligation when it
-verifies retirement to owned trash and confirms Git registration cleanup.
+action or recorded resolution. Automatic settlement requires finalized trash
+for that exact obligation and directory, plus confirmed Git registration
+cleanup. Pruning keeps that proof while the obligation is open, even after
+the 24-hour minimum. After the resolution is recorded in task history, the
+ordinary trash rules apply.
 The responsible planner can also record the disposition with
 `nucleus checkout.dispose REF --obligation-id ID --reason TEXT --retained-at LOCATION`.
 Use the `obligationId` from the read, and supply the location of retained work

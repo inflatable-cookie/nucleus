@@ -23,13 +23,17 @@ use nucleus_store::{
     CriticalReviewFallback, DispatchMode, MergeAnswer, MergeBinding, MergeBlock, MergeClaim,
     ParentDelivery, ParentResult, StoreError, TaskRow,
 };
-use nucleus_work::{Checkout, Retirement, RetirementStep, TerminalWorkspace, WorkError};
+use nucleus_work::{
+    Checkout, CheckoutEntry, Retirement, RetirementStep, TerminalWorkspace, WorkError,
+};
 use tokio::sync::{OwnedMutexGuard, RwLockReadGuard};
 
 use crate::{
     Service, ServiceError,
     acp::{ParentRecovery, StoredParent},
-    active, event, now_ms,
+    active,
+    checkout_cleanup::cleanup_unverified,
+    event, now_ms,
     profiles::{LaunchSelection, SelectedLaunch},
     project::ProjectRoute,
     prompt::{Assignment, LaneContext, Prompt, PromptSize, report_reminder},
@@ -349,16 +353,26 @@ impl Service {
         let id = &task.identity().id;
         let pending = {
             let state = self.state.lock().await;
-            match state.store.checkout_cleanup_resolution(id)? {
-                Some(nucleus_store::CleanupResolution::Planner { .. }) => {
-                    return Ok((Action::Nothing, None));
-                }
-                Some(nucleus_store::CleanupResolution::Automatic) => None,
-                None => state.store.checkout_cleanup(id)?,
+            if state.store.checkout_cleanup_resolution(id)?.is_some() {
+                return Ok((Action::Nothing, None));
             }
+            state.store.checkout_cleanup(id)?
         };
         let worktrees = self.worktrees();
         let checkout = worktrees.registered(&route.checkout, &task.identity().repository, id)?;
+        let observed = self.retained_checkout_entry(&checkout).await?;
+        let checkout = if let Some(pending) = &pending {
+            let object = pending.object.ok_or_else(cleanup_unverified)?;
+            if checkout.path().to_str() != Some(&pending.finding.checkout)
+                || (observed != CheckoutEntry::Absent
+                    && observed != CheckoutEntry::Identified(object))
+            {
+                return Err(cleanup_unverified());
+            }
+            checkout.for_cleanup(pending.id, object)
+        } else {
+            checkout
+        };
         let result = self
             .retire_terminal_checkout(row, &route, host, &checkout, pending.is_some())
             .await;
@@ -366,12 +380,12 @@ impl Service {
             Ok(evidence) => evidence,
             Err(error) => {
                 return Err(self
-                    .record_checkout_retention(row, &checkout, error)
+                    .record_checkout_retention(row, &checkout, observed, error)
                     .await?);
             }
         };
         if let Some(pending) = pending {
-            self.confirm_checkout_cleanup(row, &checkout, &pending, evidence.as_ref())
+            self.confirm_checkout_cleanup(row, &checkout, pending.id, evidence.as_ref())
                 .await?;
         }
         Ok((Action::Nothing, evidence))
@@ -3037,10 +3051,6 @@ impl Service {
         Ok((outcome, Some(evidence)))
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "keep retirement custody and the terminal commit together"
-    )]
     async fn close(
         &self,
         host: &impl TaskHost,
