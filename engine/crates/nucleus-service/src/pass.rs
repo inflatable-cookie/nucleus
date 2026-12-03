@@ -32,7 +32,7 @@ use crate::{
     Service, ServiceError,
     acp::{ParentRecovery, StoredParent},
     active,
-    checkout_cleanup::cleanup_unverified,
+    checkout_cleanup::{cleanup_unverified, locked_checkout_cleanup},
     event, now_ms,
     profiles::{LaunchSelection, SelectedLaunch},
     project::ProjectRoute,
@@ -220,6 +220,7 @@ fn parent_hold_write(
 
 enum RetireMode {
     Checkout(Workspace, Option<Head>),
+    Closing(Option<Head>),
     Detached,
 }
 
@@ -3036,8 +3037,18 @@ impl Service {
                         RetireMode::Checkout(initial, head) => {
                             checkout.finish_retirement_guarded(initial, head.as_ref(), admit)?
                         }
+                        RetireMode::Closing(head) => {
+                            checkout.finish_closeout_retirement_guarded(head.as_ref(), admit)?
+                        }
                         RetireMode::Detached => checkout.retire_detached_guarded(admit)?,
                     };
+                    #[cfg(test)]
+                    if matches!(outcome, Retirement::Locked(_)) {
+                        crate::project::git_gate::retirement_checkpoint(
+                            &checkpoint_path,
+                            "locked-checkout",
+                        );
+                    }
                     Ok((outcome, evidence, host_error))
                 },
             )
@@ -3051,6 +3062,10 @@ impl Service {
         Ok((outcome, Some(evidence)))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keep the task fence alive from retirement through the closeout commit"
+    )]
     async fn close(
         &self,
         host: &impl TaskHost,
@@ -3069,7 +3084,7 @@ impl Service {
             forge: Observed::Known(forge),
             workspace: seen_workspace(self.observe_checkout_for_retirement(checkout).await)?,
         };
-        let action = decide(task, &observed);
+        let mut action = decide(task, &observed);
         if let Some(block) = self
             .merge_handoff(task, &observed.forge, None, &action)
             .await?
@@ -3089,7 +3104,7 @@ impl Service {
             } if self.has_retirement_cleanup(checkout).await? => Some(None),
             _ => None,
         };
-        let (_fence, eligibility) = if let Some(head) = retirement {
+        let (retirement, locked) = if let Some(head) = retirement {
             let fence = self.effect(row).await?;
             let route = self.project_for(task.identity()).await?;
             if self.checkout_binding(task.identity(), &route, checkout)? != *binding {
@@ -3102,33 +3117,41 @@ impl Service {
                 self.sweep_terminal_processes(host, task, binding, checkout)
                     .await?;
             }
-            let initial = head.map_or(Workspace::Absent, |head| Workspace::Clean(head.clone()));
             let (outcome, evidence) = self
                 .retire_with_evidence(
                     task,
                     &route,
                     binding,
                     checkout,
-                    RetireMode::Checkout(initial, head.cloned()),
+                    RetireMode::Closing(head.cloned()),
                 )
                 .await
                 .map_err(|error| self.closeout_wait(error, task, binding, &stopped))?;
-            if outcome == Retirement::Deferred {
+            let Some(evidence) = evidence.filter(|_| outcome != Retirement::Deferred) else {
                 return Ok(Action::Wait(WaitReason::Stopping));
-            }
-            observed.workspace =
-                seen_workspace(self.observe_checkout_for_retirement(checkout).await)?;
-            if outcome == Retirement::Retained
-                && observed.workspace == Observed::Known(Workspace::Absent)
-            {
-                return Ok(Action::Wait(WaitReason::WorkspaceUnknown));
-            }
-            (Some(fence), evidence.map(|evidence| (evidence, stopped)))
+            };
+            let locked = if let Retirement::Locked(object) = outcome {
+                Some(object)
+            } else {
+                observed.workspace =
+                    seen_workspace(self.observe_checkout_for_retirement(checkout).await)?;
+                if outcome == Retirement::Retained
+                    && observed.workspace == Observed::Known(Workspace::Absent)
+                {
+                    return Ok(Action::Wait(WaitReason::WorkspaceUnknown));
+                }
+                None
+            };
+            (Some((fence, evidence, stopped)), locked)
         } else {
             (None, None)
         };
         let mut updated = task.clone();
-        if !updated.finish_close(&observed) {
+        if locked.is_some() {
+            action = updated
+                .finish_close_with_locked_checkout(&observed)
+                .ok_or(WorkError::Locked)?;
+        } else if !updated.finish_close(&observed) {
             return Ok(decide(task, &observed));
         }
         let mut audit = event(match (&observed.workspace, workspace) {
@@ -3142,11 +3165,14 @@ impl Service {
         self.note_close_fallbacks(task, &mut audit).await?;
         match self
             .save_with(row, updated, &audit, |state| {
-                eligibility.as_ref().map_or(Ok(()), |(evidence, stopped)| {
+                if let Some((_fence, evidence, stopped)) = &retirement {
                     evidence
                         .recheck(state, task)
-                        .map_err(|error| self.closeout_wait(error, task, binding, stopped))
-                })
+                        .map_err(|error| self.closeout_wait(error, task, binding, stopped))?;
+                }
+                locked
+                    .map(|object| locked_checkout_cleanup(state, checkout, object))
+                    .transpose()
             })
             .await
         {
@@ -3366,6 +3392,7 @@ fn terminal_retirement(
     let (outcome, evidence) = result.map_err(checkout_retirement_wait)?;
     match outcome {
         Retirement::Retained => Err(checkout_retained()),
+        Retirement::Locked(_) => Err(WorkError::Locked.into()),
         Retirement::Deferred => Err(retirement_deferred()),
         Retirement::Removed | Retirement::Absent => Ok(evidence),
     }

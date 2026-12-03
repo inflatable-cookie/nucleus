@@ -175,14 +175,33 @@ pub struct Event {
 struct AccountedUpdate<'a> {
     allowance: AllowanceObservation,
     board_state_changed: bool,
-    notice: Option<(&'a str, &'a TellSubmission<'a>, &'a str)>,
+    effect: Option<AccountedEffect<'a>>,
+}
+
+enum AccountedEffect<'a> {
+    Notice(&'a str, &'a TellSubmission<'a>, &'a str),
+    CheckoutCleanup(CheckoutCleanup, CheckoutObject),
 }
 
 impl AccountedUpdate<'_> {
     fn apply(self, tx: &Transaction<'_>, task: &Task, at: i64) -> Result<(), StoreError> {
         allowance::observe(tx, task, self.allowance)?;
-        if let Some((project, tell, id)) = self.notice {
-            tells::insert_tell_in_tx(tx, project, tell, id)?;
+        match self.effect {
+            Some(AccountedEffect::Notice(project, tell, id)) => {
+                tells::insert_tell_in_tx(tx, project, tell, id)?;
+            }
+            Some(AccountedEffect::CheckoutCleanup(finding, object)) => {
+                let id = &task.identity().id;
+                let opened = checkout_cleanup::open(tx, id, finding, Some(object), at)?;
+                if !opened && !tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM task_checkout_cleanup WHERE task_id = ?1 AND resolved IS NULL)",
+                    [id],
+                    |row| row.get(0),
+                )? {
+                    return Err(StoreError::StaleTask);
+                }
+            }
+            None => {}
         }
         if self.board_state_changed {
             board_state::record(tx, &task.identity().id, at)?;
@@ -1170,7 +1189,7 @@ impl Store {
         let update = AccountedUpdate {
             allowance: observation,
             board_state_changed,
-            notice: None,
+            effect: None,
         };
         self.save(expected, task, event, group, None, Some(update))
     }
@@ -1191,7 +1210,31 @@ impl Store {
         let update = AccountedUpdate {
             allowance: observation,
             board_state_changed,
-            notice: Some(notice),
+            effect: Some(AccountedEffect::Notice(notice.0, notice.1, notice.2)),
+        };
+        self.save(expected, task, event, None, None, Some(update))
+    }
+
+    /// Save closeout and open its exact-directory cleanup obligation in the same transaction.
+    ///
+    /// # Errors
+    /// Returns an error if the task is stale or either write fails.
+    pub fn save_accounted_with_checkout_cleanup(
+        &mut self,
+        expected: &TaskRow,
+        task: &Task,
+        event: &EventDraft,
+        observation: AllowanceObservation,
+        board_state_changed: bool,
+        cleanup: (CheckoutCleanup, CheckoutObject),
+    ) -> Result<i64, StoreError> {
+        if expected.task.phase() != Phase::Closing || task.phase() != Phase::Done {
+            return Err(StoreError::StaleTask);
+        }
+        let update = AccountedUpdate {
+            allowance: observation,
+            board_state_changed,
+            effect: Some(AccountedEffect::CheckoutCleanup(cleanup.0, cleanup.1)),
         };
         self.save(expected, task, event, None, None, Some(update))
     }

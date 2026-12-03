@@ -65,8 +65,9 @@ use nucleus_core::{
 use nucleus_forge::{Branches, ForgeError, GitHub};
 use nucleus_hosts::{HostCalls, HostError, RunActivity, T3, T3_RETRY_DELAY, ThreadHint};
 use nucleus_store::{
-    DispatchMode, EngineStorage, Event, EventDraft, LockedProfile, MERGE_RETRY_AUTHORIZED,
-    MergeAttempts, SettingsFile, StorageDirectory, StorageError, Store, StoreError, TaskRow,
+    CheckoutCleanup, CheckoutObject, DispatchMode, EngineStorage, Event, EventDraft, LockedProfile,
+    MERGE_RETRY_AUTHORIZED, MergeAttempts, SettingsFile, StorageDirectory, StorageError, Store,
+    StoreError, TaskRow,
 };
 use nucleus_work::{Checkout, WorkError, Worktrees, checkout_path};
 use schedule::{DueTask, PASS_BATCH, Priority, Schedule};
@@ -2231,7 +2232,7 @@ impl Service {
         task: Task,
         audit: &'a EventDraft,
     ) -> impl std::future::Future<Output = Result<TaskRow, ServiceError>> + 'a {
-        self.save_with(prior, task, audit, |_| Ok(()))
+        self.save_with(prior, task, audit, |_| Ok(None))
     }
 
     async fn save_with(
@@ -2239,7 +2240,10 @@ impl Service {
         prior: &TaskRow,
         task: Task,
         audit: &EventDraft,
-        before_commit: impl FnOnce(&State) -> Result<(), ServiceError>,
+        before_commit: impl FnOnce(
+            &State,
+        )
+            -> Result<Option<(CheckoutCleanup, CheckoutObject)>, ServiceError>,
     ) -> Result<TaskRow, ServiceError> {
         if prior.task == task {
             return Ok(prior.clone());
@@ -2247,8 +2251,8 @@ impl Service {
         self.storage.database().verify()?;
         let version = {
             let mut state = self.state.lock().await;
-            before_commit(&state)?;
-            self.commit(&mut state, prior, &task, audit, None)?
+            let cleanup = before_commit(&state)?;
+            self.commit_with_cleanup(&mut state, prior, &task, audit, None, cleanup)?
         };
         if task.run().is_none()
             && let Some(run) = prior.task.run()
@@ -2308,17 +2312,40 @@ impl Service {
         audit: &EventDraft,
         subscription_group: Option<&str>,
     ) -> Result<i64, ServiceError> {
+        self.commit_with_cleanup(state, prior, task, audit, subscription_group, None)
+    }
+
+    fn commit_with_cleanup(
+        &self,
+        state: &mut State,
+        prior: &TaskRow,
+        task: &Task,
+        audit: &EventDraft,
+        subscription_group: Option<&str>,
+        cleanup: Option<(CheckoutCleanup, CheckoutObject)>,
+    ) -> Result<i64, ServiceError> {
         let audit = presentation::decorate(&prior.task, task, audit, &state.store);
         let allowance = state.allowance_transition(&prior.task, task, &audit.kind);
         let (wait, state_changed) = state.task_wait_transition(&prior.task, task)?;
-        let version = state.store.save_accounted(
-            prior,
-            task,
-            &audit,
-            subscription_group,
-            allowance,
-            state_changed,
-        )?;
+        let version = if let Some(cleanup) = cleanup {
+            state.store.save_accounted_with_checkout_cleanup(
+                prior,
+                task,
+                &audit,
+                allowance,
+                state_changed,
+                cleanup,
+            )?
+        } else {
+            state.store.save_accounted(
+                prior,
+                task,
+                &audit,
+                subscription_group,
+                allowance,
+                state_changed,
+            )?
+        };
         state.apply_task_wait(task, wait, state_changed);
         if subscription_group.is_some() {
             self.profile_usage_changes.send_replace(());

@@ -1,4 +1,4 @@
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::time::SystemTime;
 
@@ -154,29 +154,15 @@ impl Store {
         at: u64,
     ) -> Result<bool, StoreError> {
         let tx = self.write_transaction()?;
-        let opened = tx
-            .query_row(
-                "INSERT INTO events (task_id, at, kind, detail) SELECT ?1, ?2, ?3, ?4
-             WHERE NOT EXISTS (SELECT 1 FROM task_checkout_cleanup WHERE task_id = ?1)
-               AND NOT EXISTS (SELECT 1 FROM events WHERE task_id = ?1 AND kind = 'project_removed')
-             RETURNING sequence",
-                params![
-                    id,
-                    i64::try_from(at).unwrap_or(i64::MAX),
-                    OPENED,
-                    serde_json::to_string(&CleanupOpening { finding, object })?
-                ],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()?;
-        if let Some(opened) = opened {
-            tx.execute(
-                "INSERT INTO task_checkout_cleanup (task_id, opened) VALUES (?1, ?2)",
-                params![id, opened],
-            )?;
-        }
+        let opened = open(
+            &tx,
+            id,
+            finding,
+            object,
+            i64::try_from(at).unwrap_or(i64::MAX),
+        )?;
         tx.commit()?;
-        Ok(opened.is_some())
+        Ok(opened)
     }
 
     /// Write the resolution and its history atomically, only for an open obligation.
@@ -217,4 +203,35 @@ impl Store {
         tx.commit()?;
         Ok(true)
     }
+}
+
+pub(super) fn open(
+    tx: &Transaction<'_>,
+    id: &str,
+    finding: CheckoutCleanup,
+    object: Option<CheckoutObject>,
+    at: i64,
+) -> Result<bool, StoreError> {
+    let opened = tx
+        .query_row(
+            "INSERT INTO events (task_id, at, kind, detail) SELECT ?1, ?2, ?3, ?4
+             WHERE NOT EXISTS (SELECT 1 FROM task_checkout_cleanup WHERE task_id = ?1)
+               AND NOT EXISTS (SELECT 1 FROM events WHERE task_id = ?1 AND kind = 'project_removed')
+             RETURNING sequence",
+            params![
+                id,
+                at,
+                OPENED,
+                serde_json::to_string(&CleanupOpening { finding, object })?
+            ],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?;
+    if let Some(opened) = opened {
+        tx.execute(
+            "INSERT INTO task_checkout_cleanup (task_id, opened) VALUES (?1, ?2)",
+            params![id, opened],
+        )?;
+    }
+    Ok(opened.is_some())
 }
