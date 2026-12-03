@@ -1353,6 +1353,306 @@ fn plan_lane_key(index: usize) -> String {
     format!("lane_{index:03}")
 }
 
+fn native_lane_title(index: usize) -> String {
+    format!("Lane {index:03}")
+}
+
 async fn plan_view(api: &Router, plan: &str) -> Value {
     json_body(get_as(api, plan, &PLANNER_KEY).await).await
+}
+
+/// The built board, driven in Chrome against the native router on loopback.
+///
+/// Ignored by default: it needs a built board (`NUCLEUS_BOARD_ASSETS`), an
+/// installed Chrome, Playwright Core (`NUCLEUS_PLAYWRIGHT_CORE`), and the driver
+/// named by `NUCLEUS_BOARD_DRIVER`, which is `scripts/acceptance/native-board-round-trip.mjs`.
+/// The driver pairs, edits and saves through the board's own routes. This test
+/// checks the saved request and the board's read-back against the order it
+/// computes itself, and the native store against the same order.
+#[tokio::test]
+#[ignore = "drives Chrome against the built board; see scripts/acceptance/native-board-round-trip.mjs"]
+async fn built_board_round_trips_a_plan_of_more_than_two_hundred_steps() {
+    const STEPS: usize = 205;
+    const BODY_BOUND: usize = 6 * nucleus_store::planning::MAX_TEXT_BYTES + 64 * 1024;
+    let assets = std::path::PathBuf::from(
+        std::env::var("NUCLEUS_BOARD_ASSETS").expect("NUCLEUS_BOARD_ASSETS names the built board"),
+    );
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("loopback listener");
+    let address = listener.local_addr().expect("loopback address");
+    let (_home, service) = built_board_fixture(address, STEPS).await;
+    let service = Arc::new(service);
+    let api = router_with_board(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "operator".into(),
+            },
+        }],
+        &assets,
+    )
+    .expect("board router");
+
+    let seeded = seeded_plan(STEPS);
+    let first = request_at(
+        &api,
+        Method::PUT,
+        "/v1/planning/local-fixture/plan",
+        &BOARD_KEY,
+        Some(&json!({"version": 0, "lanes": seeded})),
+        address,
+    )
+    .await;
+    let first_status = first.status();
+    let first_body = json_body(first).await;
+    assert_eq!(
+        first_status,
+        StatusCode::OK,
+        "seed the first native plan: {first_body}"
+    );
+    let link = json_body(
+        request_at(
+            &api,
+            Method::POST,
+            "/v1/board/link",
+            &BOARD_KEY,
+            Some(&json!({})),
+            address,
+        )
+        .await,
+    )
+    .await;
+    let url = link["url"].as_str().expect("one-use board link").to_owned();
+    assert!(
+        url.starts_with(&format!("http://{address}/#token=")),
+        "link names the served address"
+    );
+
+    let app = api.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let report = run_board_driver(&url).await;
+    server.abort();
+
+    let expected = expected_after_native_edits(&seeded);
+    let saved_bytes = assert_board_save(&report, &expected, BODY_BOUND);
+    let stored = service
+        .state
+        .lock()
+        .await
+        .store
+        .plan("local-fixture")
+        .expect("stored native plan");
+    let native = serde_json::to_value(&stored).expect("plan wire shape");
+    assert_eq!(
+        native["version"], 2,
+        "the native store holds the save: {native}"
+    );
+    assert_eq!(native["lanes"].as_array().map(Vec::len), Some(STEPS));
+    assert_eq!(
+        native["lanes"],
+        json!(expected),
+        "the native read-back is the saved order and fields"
+    );
+    std::fs::write(
+        std::env::temp_dir().join("native-board-evidence.json"),
+        serde_json::to_vec_pretty(&json!({
+            "savedRequestBytes": saved_bytes,
+            "bodyBound": BODY_BOUND,
+            "steps": STEPS,
+            "version": native["version"],
+            "lanesAfterEdit": native["lanes"],
+        }))
+        .expect("evidence JSON"),
+    )
+    .expect("evidence file");
+}
+
+/// The isolated native project the board edits: 205 lanes, a registered
+/// project, and this service's loopback address for its one-use board link.
+async fn built_board_fixture(
+    address: std::net::SocketAddr,
+    steps: usize,
+) -> (tempfile::TempDir, Service) {
+    let (home, mut service) = registry_fixture(GitHub::new("fixture").expect("client"));
+    service.callback = address;
+    service.host.fixture_project_shell(
+        &json!({
+            "projects": [{"id": "local-fixture", "workspaceRoot": service.fixture().checkout}],
+            "threads": [],
+        }),
+        "fixture-acp",
+    );
+    let current = service.settings.read::<nucleus_store::Projects>().unwrap();
+    let (updated, _) = service
+        .settings
+        .edit(
+            &current.revision,
+            |projects: &mut nucleus_store::Projects| {
+                projects.projects.insert(
+                    "local-fixture".into(),
+                    nucleus_store::ProjectSettings {
+                        planner_claim: None,
+                        claimed_planner_threads: Vec::new(),
+                        name: "Longhorn".into(),
+                        archived: false,
+                        archive_event: None,
+                        repositories: Vec::new(),
+                        require_up_to_date_base: false,
+                        pre_merge_check: None,
+                    },
+                );
+                Ok(())
+            },
+        )
+        .unwrap();
+    service.state.lock().await.settings.projects = Some(updated.value);
+    let mut state = service.state.lock().await;
+    for index in 0..steps {
+        state
+            .store
+            .put_lane(
+                "local-fixture",
+                &plan_lane_key(index),
+                0,
+                nucleus_store::planning::LaneDocument {
+                    title: native_lane_title(index),
+                    aim: "Ship the step".into(),
+                    document: "Release notes".into(),
+                },
+                nucleus_store::planning::WriteAt {
+                    actor: "operator",
+                    at_ms: 42,
+                },
+            )
+            .expect("seed lane");
+    }
+    drop(state);
+    (home, service)
+}
+
+/// The starting plan: every step Now, with a completion criterion on every
+/// fourth step and a status note on each.
+fn seeded_plan(steps: usize) -> Vec<Value> {
+    (0..steps)
+        .map(|index| {
+            json!({
+                "key": plan_lane_key(index),
+                "horizon": "now",
+                "doneWhen": if index % 4 == 0 { format!("Shipped {index}") } else { String::new() },
+                "statusNote": format!("Note {index}"),
+            })
+        })
+        .collect()
+}
+
+/// Run the Chrome driver against the served board and return its report.
+async fn run_board_driver(url: &str) -> Value {
+    let driver =
+        std::env::var("NUCLEUS_BOARD_DRIVER").expect("NUCLEUS_BOARD_DRIVER names the driver");
+    let output = std::env::temp_dir().join(format!("native-board-{}.json", std::process::id()));
+    let run = tokio::process::Command::new("node")
+        .arg(&driver)
+        .env("NUCLEUS_BOARD_URL", url)
+        .env("NUCLEUS_BOARD_OUTPUT", &output)
+        .env("NUCLEUS_BOARD_PROJECT", "Longhorn")
+        .output()
+        .await
+        .expect("driver runs");
+    assert!(
+        run.status.success(),
+        "driver failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let report = serde_json::from_slice(&std::fs::read(&output).expect("driver report"))
+        .expect("driver JSON");
+    let _ = std::fs::remove_file(&output);
+    report
+}
+
+/// A request addressed to the served loopback address, as the board's own browser requests are.
+async fn request_at(
+    api: &Router,
+    method: Method,
+    path: &str,
+    key: &[u8; 32],
+    body: Option<&Value>,
+    address: std::net::SocketAddr,
+) -> Response {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(HOST, address.to_string())
+        .header(AUTHORIZATION, format!("Bearer {}", hex::encode(key)));
+    if key == &PLANNER_KEY {
+        request = request.header("x-nucleus-t3-caller", "planner");
+    }
+    let body = match body {
+        Some(body) => {
+            request = request.header("content-type", "application/json");
+            Body::from(body.to_string())
+        }
+        None => Body::empty(),
+    };
+    api.clone()
+        .oneshot(request.body(body).expect("request"))
+        .await
+        .expect("response")
+}
+
+/// Check the board's saved request and its read-back. Returns the request size.
+fn assert_board_save(report: &Value, expected: &[Value], bound: usize) -> usize {
+    let bytes = usize::try_from(
+        report["savedRequest"]["bytes"]
+            .as_u64()
+            .expect("saved request bytes"),
+    )
+    .expect("request size fits");
+    assert!(
+        bytes < bound,
+        "the board's save is {bytes} bytes, within {bound}"
+    );
+    assert_eq!(
+        report["savedRequest"]["status"], 200,
+        "the board's save was accepted"
+    );
+    assert_eq!(
+        report["savedRequest"]["body"]["version"], 1,
+        "the board saved at the version it read"
+    );
+    assert_eq!(
+        report["savedRequest"]["body"]["lanes"],
+        json!(expected),
+        "the board sent the exact order"
+    );
+    assert_eq!(report["boardReadBack"]["version"], 2);
+    assert_eq!(
+        report["boardReadBack"]["lanes"],
+        json!(expected),
+        "the board re-read the saved order"
+    );
+    bytes
+}
+
+/// The order the board's edits must produce: lane 198 moves down six places,
+/// across the old cutoff at 200; then lane 000 moves to Next. With no Later
+/// steps in the plan, a step moved to Next lands at the end.
+fn expected_after_native_edits(seeded: &[Value]) -> Vec<Value> {
+    let position = |lanes: &[Value], key: &str| {
+        lanes
+            .iter()
+            .position(|lane| lane["key"] == key)
+            .expect("lane in plan")
+    };
+    let mut lanes = seeded.to_vec();
+    for _ in 0..6 {
+        let index = position(&lanes, &plan_lane_key(198));
+        lanes.swap(index, index + 1);
+    }
+    let index = position(&lanes, &plan_lane_key(0));
+    let mut moved = lanes.remove(index);
+    moved["horizon"] = json!("next");
+    lanes.push(moved);
+    lanes
 }
