@@ -291,13 +291,32 @@ impl Store {
         state: ItemState,
         stamp: WriteAt<'_>,
     ) -> Result<Item, StoreError> {
+        self.set_item_state_at_version(project, id, state, None, stamp)
+    }
+
+    /// Set an item state only if its current history version matches, when supplied.
+    ///
+    /// # Errors
+    /// Returns a conflict for a stale version or invalid transition, or a store error.
+    pub fn set_item_state_at_version(
+        &mut self,
+        project: &str,
+        id: &str,
+        state: ItemState,
+        version: Option<i64>,
+        stamp: WriteAt<'_>,
+    ) -> Result<Item, StoreError> {
         let action = match &state {
             ItemState::Parked { reason, .. } if !reason.trim().is_empty() => "park",
             ItemState::Dropped { .. } => "drop",
             _ => return Err(StoreError::PlanningInput),
         };
         let tx = self.write_transaction()?;
-        let mut item: Item = required(&tx, ItemRecord, project, id)?;
+        let saved = item_row(&tx, project, id)?;
+        if version.is_some_and(|version| version != saved.version) {
+            return Err(StoreError::PlanningConflict);
+        }
+        let mut item = saved.item;
         match (&item.state, &state) {
             (ItemState::Promoted { task_id }, ItemState::Dropped { .. })
                 if cancelled(&tx, project, id, task_id)? => {}

@@ -826,8 +826,9 @@ export function createRustPlanning(
         record.id,
         input.note || null,
         input.disposition,
+        input.version,
       );
-      return itemDetail(row, await savedItem(row, record.id));
+      return true;
     },
     "item.reopen": async (input: output<typeof api.itemReopen.input>) => {
       const { row, record } = await itemOwner(input);

@@ -91,10 +91,10 @@ async function open(
   id: string,
   project: string,
   kind: "lead" | "papercut",
-  options: { task?: RustTask } = {},
+  options: { task?: RustTask; fetcher?: typeof fetch } = {},
 ) {
   const [{ RustItemDialog }, { createRustAdapter }, { createRustApi }, web] = await load();
-  const adapter = createRustAdapter(createRustApi(engine.fetcher));
+  const adapter = createRustAdapter(createRustApi(options.fetcher ?? engine.fetcher));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const openedTasks: string[] = [];
   const h = React.createElement;
@@ -356,7 +356,7 @@ test("papercut · parked and due: warning state; changing the revisit day parks 
   assert.deepEqual(engine.writes.at(-1), {
     method: "POST",
     path: "/planning/nucleus/items/i-twice/drop",
-    body: { reason: "Superseded by the next view.", disposition: "deprecated" },
+    body: { reason: "Superseded by the next view.", disposition: "deprecated", version: 3 },
   });
   assert.deepEqual(panels(ui), ["Deprecated"]);
   assert.match(ui.text(), /Superseded by the next view\./);
@@ -392,7 +392,7 @@ test("lead drop records deprecated with the note; leads offer no disposition", a
   ui.type("Note", "Not worth it.");
   ui.press("Drop lead");
   await waitFor(() => state(ui) === "State: Dropped · deprecated", 4000, "dropped");
-  assert.deepEqual(engine.writes.at(-1)?.body, { reason: "Not worth it.", disposition: "deprecated" });
+  assert.deepEqual(engine.writes.at(-1)?.body, { reason: "Not worth it.", disposition: "deprecated", version: 1 });
 });
 
 test("edit saves at the opened version; after a refusal the saved version is shown before anything is replaced", async () => {
@@ -498,4 +498,44 @@ test("item authors and activity actors use engine labels with raw IDs in tooltip
   assert.match(archivedTitle.ui.text(), /Archived collaborator/);
   const operator = await open(configured, "operator-author", "acowtancy", "papercut");
   assert.match(operator.ui.text(), /Operator/);
+});
+
+
+test("drop keeps the opened version despite an intervening edit", async () => {
+  const engine = planningEngine();
+  const item = papercut({ id: "stale", title: "Original" });
+  engine.seed("nucleus", item, { actor: "planner", atMs: now });
+  const { ui } = await open(engine, "stale", "nucleus", "papercut");
+  ui.press("Open drop for papercut");
+  await engine.fetcher("/api/engine/planning/nucleus/items/stale", {
+    method: "PUT", body: JSON.stringify({ version: 1, title: "Edited", body: item.body, lanes: [] }),
+  });
+  ui.press("Drop papercut");
+  await waitFor(() => /conflict/i.test(ui.text()), 4000, "stale drop rejected");
+  assert.equal(state(ui), "State: Open");
+  assert.equal((engine.writes.at(-1)?.body as { version: number }).version, 1);
+});
+
+test("an acknowledged drop retries only the failed detail refresh", async () => {
+  const engine = planningEngine();
+  engine.seed("nucleus", papercut({ id: "refresh", title: "Refresh" }), { actor: "planner", atMs: now });
+  let failHistory = false;
+  const fetcher: typeof fetch = async (input, init) => {
+    if (failHistory && String(input).includes("history/item/refresh")) {
+      return new Response("unavailable", { status: 503 });
+    }
+    const response = await engine.fetcher(input, init);
+    if (String(input).endsWith("/refresh/drop") && response.ok) failHistory = true;
+    return response;
+  };
+  const { ui } = await open(engine, "refresh", "nucleus", "papercut", { fetcher });
+  ui.press("Open drop for papercut");
+  ui.press("Drop papercut");
+  await waitFor(() => Boolean(ui.query("Retry refresh")), 4000, "refresh retry offered");
+  assert.match(ui.text(), /Dropped, but the item could not be refreshed/);
+  assert.equal(engine.writes.filter((write) => write.path.endsWith("/drop")).length, 1);
+  failHistory = false;
+  ui.press("Retry refresh");
+  await waitFor(() => state(ui) === "State: Dropped · completed", 4000, "drop refreshed");
+  assert.equal(engine.writes.filter((write) => write.path.endsWith("/drop")).length, 1);
 });

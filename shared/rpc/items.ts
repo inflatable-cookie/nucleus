@@ -96,9 +96,10 @@ export const itemDrop = defineRpc({
       ...address,
       disposition: itemDisposition,
       note: z.string().trim().max(4000),
+      version: z.number().int().positive(),
     })
     .strict(),
-  output: itemDetailSchema,
+  output: z.boolean(),
 });
 
 export const itemReopen = defineRpc({

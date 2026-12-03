@@ -62,6 +62,77 @@ async fn dropped_items_keep_the_disposition_and_note_on_readback() {
 }
 
 #[tokio::test]
+async fn drop_rejects_an_intervening_edit_without_history_or_state_changes() {
+    let (_home, service, _planner_host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
+    let api = router(
+        Arc::new(service),
+        [planner_controller(PLANNER_KEY, "planner")],
+    );
+    let items = format!("{PROJECT}/items");
+    let created = json_body(
+        post_as(
+            &api,
+            &items,
+            &PLANNER_KEY,
+            &json!({"kind":"papercut", "title":"Original", "body":"Body"}),
+        )
+        .await,
+    )
+    .await;
+    let id = created["id"].as_str().unwrap();
+    let history_path = format!("{PROJECT}/history/item/{id}");
+    let history = json_body(get_as(&api, &history_path, &PLANNER_KEY).await).await;
+    let version = history[0]["sequence"].as_i64().unwrap();
+    let edit = json!({"version":version, "title":"Edited", "body":"Body", "lanes":[]});
+    assert_eq!(
+        put_as(&api, &format!("{items}/{id}"), &PLANNER_KEY, &edit)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let before = json_body(get_as(&api, &history_path, &PLANNER_KEY).await).await;
+    let drop_path = format!("{items}/{id}/drop");
+    let drop = json!({"version":version, "disposition":"completed", "reason":"Done"});
+    assert_eq!(
+        post_as(&api, &drop_path, &PLANNER_KEY, &drop)
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        json_body(get_as(&api, &history_path, &PLANNER_KEY).await).await,
+        before
+    );
+    let listed = json_body(get_as(&api, &items, &PLANNER_KEY).await).await;
+    let item = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap();
+    assert_eq!(item["state"], "open");
+    assert_eq!(item["title"], "Edited");
+    let current = before.as_array().unwrap().last().unwrap()["sequence"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(
+        post_as(
+            &api,
+            &drop_path,
+            &PLANNER_KEY,
+            &json!({"version":current, "disposition":"completed", "reason":"Done"})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let history = json_body(get_as(&api, &history_path, &PLANNER_KEY).await).await;
+    assert_eq!(history.as_array().unwrap().len(), 3);
+    assert_eq!(history[2]["snapshot"]["state"], "dropped");
+    assert_eq!(history[2]["snapshot"]["reason"], "Done");
+}
+
+#[tokio::test]
 async fn a_lead_promotes_at_the_version_seen_and_keeps_a_chosen_level_only_with_its_task() {
     let (_home, service, _planner_host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
     let api = router(
