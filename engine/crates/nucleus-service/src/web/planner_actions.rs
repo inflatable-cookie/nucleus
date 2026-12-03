@@ -35,11 +35,6 @@ struct MergeHoldChanged {
 pub(super) fn routes() -> Router<Api> {
     Router::new()
         .route("/v1/planner/actions", get(actions))
-        .route("/v1/planner/checkout-cleanup", get(checkout_cleanups))
-        .route(
-            "/v1/planner/tasks/{id}/checkout-cleanup",
-            get(checkout_cleanup).post(dispose_checkout),
-        )
         .route("/v1/planner/settings/dispatch", post(set_dispatch))
         .route("/v1/planner/settings/hosts", post(set_hosts))
         .route("/v1/planner/settings/storage", post(set_storage))
@@ -65,6 +60,15 @@ pub(super) fn routes() -> Router<Api> {
         )
 }
 
+pub(super) fn cleanup_routes() -> Router<Api> {
+    Router::new()
+        .route("/v1/planner/checkout-cleanup", get(checkout_cleanups))
+        .route(
+            "/v1/planner/tasks/{id}/checkout-cleanup",
+            get(checkout_cleanup).post(dispose_checkout),
+        )
+}
+
 async fn checkout_cleanups(
     State(api): State<Api>,
     Extension(scope): Extension<ControllerScope>,
@@ -75,8 +79,12 @@ async fn checkout_cleanups(
 async fn checkout_cleanup(
     State(api): State<Api>,
     Extension(scope): Extension<ControllerScope>,
-    TaskPath(id): TaskPath,
+    Path(selector): Path<String>,
 ) -> Result<Json<CleanupView>, ApiError> {
+    let id = api
+        .service
+        .resolve_cleanup_reference(&selector, &scope)
+        .await?;
     Ok(Json(
         api.service.planner_checkout_cleanup(&scope, &id).await?,
     ))
@@ -85,9 +93,13 @@ async fn checkout_cleanup(
 async fn dispose_checkout(
     State(api): State<Api>,
     Extension(scope): Extension<ControllerScope>,
-    TaskPath(id): TaskPath,
+    Path(selector): Path<String>,
     input: Result<Json<DispositionRequest>, JsonRejection>,
 ) -> Result<Json<CleanupView>, ApiError> {
+    let id = api
+        .service
+        .resolve_cleanup_reference(&selector, &scope)
+        .await?;
     Ok(Json(
         api.service
             .dispose_checkout(&scope, &id, body(input)?)

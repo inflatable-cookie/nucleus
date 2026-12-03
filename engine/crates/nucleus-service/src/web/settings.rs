@@ -98,11 +98,19 @@ fn repository_matches(origin: &str, selector: &str) -> bool {
 
 impl RuntimeSettings {
     pub(crate) fn planner_route(&self, actor: &str) -> Option<(&str, &RepositorySettings)> {
+        let route = self.registered_planner_route(actor)?;
+        self.require_active_project(route.0).ok()?;
+        Some(route)
+    }
+
+    pub(crate) fn registered_planner_route(
+        &self,
+        actor: &str,
+    ) -> Option<(&str, &RepositorySettings)> {
         self.projects
             .as_ref()?
             .projects
             .iter()
-            .filter(|(_, project)| !project.archived)
             .find_map(|(id, project)| {
                 project
                     .repositories

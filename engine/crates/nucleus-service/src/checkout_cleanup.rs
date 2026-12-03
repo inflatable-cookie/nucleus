@@ -160,6 +160,32 @@ impl Service {
         }
     }
 
+    pub(crate) async fn authorize_checkout_cleanup(
+        &self,
+        scope: &ControllerScope,
+    ) -> Result<(), ServiceError> {
+        let actor = scope.actor().ok_or(ServiceError::PlannerAuthorityRefused)?;
+        let archived = {
+            let state = self.state.lock().await;
+            state.settings.registered_planner_route(actor).is_some()
+                && state.settings.planner_route(actor).is_none()
+        };
+        if archived {
+            if !self.host.planner_routable(actor).await?
+                || !self.check_cleanup_planner(actor).await?
+            {
+                return Err(ServiceError::PlannerAuthorityRefused);
+            }
+            return Ok(());
+        }
+        scope
+            .with_enrollment(|| async {
+                let mut state = self.state.lock().await;
+                self.require_controller(&mut state, actor)
+            })
+            .await
+    }
+
     pub(crate) async fn planner_checkout_cleanups(
         &self,
         scope: &ControllerScope,
@@ -171,7 +197,7 @@ impl Service {
         };
         let mut pending = Vec::new();
         for id in ids {
-            if let Some(view) = self.read_checkout_cleanup(scope, &id, actor).await?
+            if let Some(view) = self.read_checkout_cleanup(&id, actor).await?
                 && view.resolution.is_none()
             {
                 pending.push(view);
@@ -186,14 +212,13 @@ impl Service {
         id: &str,
     ) -> Result<CleanupView, ServiceError> {
         let actor = scope.actor().ok_or(ServiceError::PlannerAuthorityRefused)?;
-        self.read_checkout_cleanup(scope, id, actor)
+        self.read_checkout_cleanup(id, actor)
             .await?
             .ok_or(ServiceError::Missing)
     }
 
     async fn read_checkout_cleanup(
         &self,
-        scope: &ControllerScope,
         id: &str,
         actor: &str,
     ) -> Result<Option<CleanupView>, ServiceError> {
@@ -204,7 +229,6 @@ impl Service {
             return Ok(None);
         }
         let state = self.state.lock().await;
-        scope.task(&state, row.task.identity())?;
         if settings.has_changed().unwrap_or(true) || routes.has_changed().unwrap_or(true) {
             return Err(StoreError::StaleTask.into());
         }
@@ -240,7 +264,6 @@ impl Service {
         }
         let _fence = self.effect(&row).await?;
         let mut state = self.state.lock().await;
-        scope.task(&state, row.task.identity())?;
         if settings.has_changed().unwrap_or(true)
             || routes.has_changed().unwrap_or(true)
             || !row.task.phase().is_terminal()
@@ -277,17 +300,28 @@ impl Service {
 
     async fn can_dispose_checkout(&self, task: &Task, actor: &str) -> Result<bool, ServiceError> {
         let state = self.state.lock().await;
-        let eligible = state.verified_controller(actor)
-            && state
-                .settings
-                .project_for_task(task.identity())
-                .is_some_and(|(id, project, _)| {
-                    !project.archived
-                        && (task.identity().origin_thread.as_deref() == Some(actor)
-                            || state.live_planner_project(actor) == Some(id))
-                });
+        let Some((id, project, _)) = state.settings.project_for_task(task.identity()) else {
+            return Ok(false);
+        };
+        let verified = if project.archived {
+            state.verified_cleanup_controller(actor)
+        } else {
+            state.verified_controller(actor)
+        };
+        if !verified
+            || (task.identity().origin_thread.as_deref() != Some(actor)
+                && state.registered_planner_project(actor) != Some(id))
+            || state.retired_with_project(task)?
+        {
+            return Ok(false);
+        }
+        let (id, archived) = (id.to_owned(), project.archived);
         drop(state);
-        Ok(eligible && self.responsible_planner(task).await?.as_deref() == Some(actor))
+        Ok(self
+            .responsible_planner_for(task, &id, archived)
+            .await?
+            .as_deref()
+            == Some(actor))
     }
 }
 

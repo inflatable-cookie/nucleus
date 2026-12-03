@@ -65,10 +65,15 @@ export const projectManagementItemSchema = z.object({
   kind: projectRemovalBlockerKindSchema, id: z.string(), label: z.string(), shared: z.boolean(),
 }).strict();
 
+export const projectRemovalCleanupSchema = z.object({
+  taskId: z.string(), obligationId: z.number().int().positive(), label: z.string(),
+}).strict();
+
 export const projectManagementPreviewSchema = z.object({
   project: projectSchema, target: projectSchema.nullable(), digest: z.string(),
   items: z.array(projectManagementItemSchema),
   tasks: z.array(z.object({ taskId: z.string(), version: z.number().int().positive() }).strict()),
+  checkoutCleanups: z.array(projectRemovalCleanupSchema).optional(),
 }).strict();
 
 export type ProjectManagementPreview = z.infer<typeof projectManagementPreviewSchema>;

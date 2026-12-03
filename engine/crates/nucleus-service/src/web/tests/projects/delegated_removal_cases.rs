@@ -202,6 +202,94 @@ async fn delegated_removal_previews_confirms_binds_receipt_replays_and_audits() 
 }
 
 #[tokio::test]
+async fn delegated_removal_requires_fresh_preview_after_checkout_cleanup() {
+    let (registry, alpha, beta) = setup().await;
+    let task = registry.task("alpha-planner", "retained-checkout").await;
+    let id = &task.identity().id;
+    finish_removal_task(&registry, id, None).await;
+    let clean = json_body(preview(&registry, PLANNER, &alpha).await).await;
+    let clean_digest = clean["digest"].as_str().unwrap();
+    let reason = "Operator asked to retire alpha";
+    let request = |digest: &Value| json!({"digest":digest, "reason":reason});
+
+    let open = {
+        let mut state = registry.service.state.lock().await;
+        assert!(
+            state
+                .store
+                .open_checkout_cleanup(
+                    id,
+                    nucleus_store::CheckoutCleanup {
+                        checkout: "/fixture/retained-checkout".into(),
+                        reason: "The checkout contains local changes.".into(),
+                    },
+                    None,
+                    now_ms(),
+                )
+                .unwrap()
+        );
+        state.store.checkout_cleanup(id).unwrap().unwrap()
+    };
+    let blocked = json_body(preview(&registry, PLANNER, &alpha).await).await;
+    assert_eq!(blocked["checkoutCleanups"][0]["obligationId"], open.id);
+    assert_eq!(
+        json_body(preview(&registry, PLANNER, &beta).await).await["checkoutCleanups"],
+        json!([])
+    );
+    let refusal = confirm(&registry, PLANNER, &alpha, request(&clean["digest"])).await;
+    assert_eq!(refusal.status(), StatusCode::CONFLICT);
+    assert!(
+        json_body(refusal).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("checkout cleanup")
+    );
+    assert_record(
+        &audit_rows(&registry).await[0],
+        &alpha,
+        clean_digest,
+        reason,
+        "refused",
+    );
+    assert!(
+        removal_settings(&registry)
+            .value
+            .projects
+            .contains_key(&alpha)
+    );
+
+    let disposition = caller_request(
+        &registry.api,
+        Method::POST,
+        &format!("/v1/planner/tasks/{id}/checkout-cleanup"),
+        "alpha-planner",
+        json!({
+            "obligationId":open.id, "reason":"Moved the files to a retained directory",
+            "disposition":{"outcome":"retained","location":"/fixture/recovered"},
+        }),
+    )
+    .await;
+    assert_eq!(disposition.status(), StatusCode::OK);
+    for stale in [&clean["digest"], &blocked["digest"]] {
+        assert_eq!(
+            confirm(&registry, PLANNER, &alpha, request(stale))
+                .await
+                .status(),
+            StatusCode::CONFLICT
+        );
+    }
+    let fresh = json_body(preview(&registry, PLANNER, &alpha).await).await;
+    assert_eq!(fresh["checkoutCleanups"], json!([]));
+    assert_eq!(
+        confirm(&registry, PLANNER, &alpha, request(&fresh["digest"]))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert!(removal_settings(&registry).value.removed_origin(ALPHA_REPO));
+}
+
+#[tokio::test]
 async fn delegated_removal_enforces_blockers_fresh_digest_and_preserves_operator_route() {
     let (registry, alpha, _) = setup().await;
     let task = registry.task("alpha-planner", "delegated-blocker").await;

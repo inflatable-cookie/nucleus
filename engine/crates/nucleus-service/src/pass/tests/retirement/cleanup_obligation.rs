@@ -2,6 +2,7 @@ use axum::{
     body::{Body, to_bytes},
     http::{Method, Request},
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 use tower::ServiceExt;
 
 use super::*;
@@ -12,6 +13,9 @@ const DETAIL: &str = "/v1/planner/tasks/settled-custody/checkout-cleanup";
 const CLAIM: &str = "/v1/planning/claim";
 const FIRST: &str = "cleanup-first";
 const NEXT: &str = "cleanup-next";
+const OUTSIDE: &str = "outside-planner";
+const OPERATOR: &str = "fixture-operator";
+const OPERATOR_KEY: [u8; 32] = [37; 32];
 const CONTENTS: &[u8] = b"unpublished\0\xff\n";
 
 struct CleanupFixture {
@@ -21,6 +25,7 @@ struct CleanupFixture {
     row: TaskRow,
     shell: Value,
     path: PathBuf,
+    closed_first: Arc<AtomicBool>,
 }
 
 impl CleanupFixture {
@@ -48,16 +53,28 @@ impl CleanupFixture {
             "snapshotSequence":5,"projects":[{"id":host_project,"workspaceRoot":registered.checkout}],
             "threads":[], "archivedThreads":roles
         }});
+        let closed_first = Arc::new(AtomicBool::new(false));
+        let closed = closed_first.clone();
         let (host, host_server) = native_fixture(move |request| {
             if request["tag"] == "orchestration.getArchivedShellSnapshot" {
                 return archive_snapshot_reply(request, 5, &roles);
             }
             assert_eq!(request["tag"], "orchestration.subscribeThread");
             let id = request["payload"]["threadId"].as_str().unwrap();
-            assert!(matches!(id, FIRST | NEXT), "unexpected planner {id}");
+            assert!(
+                matches!(id, FIRST | NEXT | OUTSIDE),
+                "unexpected planner {id}"
+            );
+            let project = if id == OUTSIDE {
+                "unregistered-host"
+            } else {
+                &host_project
+            };
+            let archived_at =
+                (id == FIRST && closed.load(Ordering::Relaxed)).then_some("2026-12-03T14:00:00Z");
             json!({"_tag":"Chunk","requestId":request["id"],"values":[
                 {"kind":"snapshot","projection":{"thread":{
-                    "id":id,"projectId":host_project,"archivedAt":null
+                    "id":id,"projectId":project,"archivedAt":archived_at
                 }}},
                 {"kind":"synchronized"}
             ]})
@@ -72,6 +89,7 @@ impl CleanupFixture {
             row,
             shell,
             path: checkout_path,
+            closed_first,
         }
     }
 
@@ -83,6 +101,7 @@ impl CleanupFixture {
             row,
             shell,
             path,
+            closed_first,
         } = self;
         let mut service = Arc::into_inner(service).expect("all requests have finished");
         let endpoint = service.host.endpoint().to_owned();
@@ -106,6 +125,7 @@ impl CleanupFixture {
             row,
             shell,
             path,
+            closed_first,
         }
     }
 
@@ -116,16 +136,31 @@ impl CleanupFixture {
         actor: &str,
         body: Value,
     ) -> (StatusCode, Value) {
-        let api = crate::router_with_t3_callers(self.service.clone(), [], Some(T3_KEY));
-        let request = Request::builder()
+        let api = crate::router_with_t3_callers(
+            self.service.clone(),
+            [crate::Controller {
+                credential: OPERATOR_KEY,
+                authority: Authority::Operator {
+                    actor: OPERATOR.into(),
+                },
+            }],
+            Some(T3_KEY),
+        );
+        let key = if actor == OPERATOR {
+            OPERATOR_KEY
+        } else {
+            T3_KEY
+        };
+        let mut request = Request::builder()
             .method(method)
             .uri(path)
             .header("host", "127.0.0.1:9")
-            .header("authorization", format!("Bearer {}", hex::encode(T3_KEY)))
-            .header("x-nucleus-t3-caller", actor)
-            .header("content-type", "application/json")
-            .body(Body::from(body.to_string()))
-            .unwrap();
+            .header("authorization", format!("Bearer {}", hex::encode(key)))
+            .header("content-type", "application/json");
+        if actor != OPERATOR {
+            request = request.header("x-nucleus-t3-caller", actor);
+        }
+        let request = request.body(Body::from(body.to_string())).unwrap();
         let service = self.service.clone();
         let enrollments = tokio::spawn(async move { service.watch_enrollments().await });
         let response = api.oneshot(request).await.unwrap();
@@ -255,6 +290,160 @@ impl Drop for Servers {
             server.abort();
         }
     }
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one archived obligation through handover and removal"
+)]
+async fn archived_checkout_cleanup_follows_the_live_planner_and_blocks_removal() {
+    let mut fixture = CleanupFixture::new().await;
+    let id = &fixture.row.task.identity().id;
+    let project = fixture
+        .service
+        .project_for(fixture.row.task.identity())
+        .await
+        .unwrap()
+        .project_id;
+    let removal = format!("/v1/settings/projects/{project}/removal");
+    let reason = "Retire the fixture project";
+    let clean = fixture.get(&removal, OPERATOR).await;
+    assert_eq!(clean["checkoutCleanups"], json!([]));
+
+    // Register a fallback without replacing the current claim. Then close out a dirty checkout.
+    fixture.get("/v1/health", NEXT).await;
+    let open = fixture.open_dirty().await;
+    let reference = open["task"].as_str().unwrap();
+    assert!(reference.contains('#'), "{reference}");
+    let detail = format!(
+        "/v1/planner/tasks/{}/checkout-cleanup",
+        reference.replace('#', "%23")
+    );
+    let retired = fixture
+        .request(
+            Method::POST,
+            &removal,
+            OPERATOR,
+            json!({
+                "digest":clean["digest"], "reason":reason
+            }),
+        )
+        .await;
+    assert_eq!(retired.0, StatusCode::CONFLICT, "{retired:?}");
+    assert!(
+        retired.1["error"]
+            .as_str()
+            .unwrap()
+            .contains("checkout cleanup")
+    );
+
+    let (status, archived) = fixture
+        .request(
+            Method::POST,
+            &format!("/v1/planning/{project}/archive"),
+            FIRST,
+            json!({"reason":"Finished dispatching work"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{archived}");
+    assert_eq!(archived["archived"], true);
+    let blocked = fixture.get(&removal, OPERATOR).await;
+    assert_eq!(blocked["tasks"], json!([]));
+    assert_eq!(
+        blocked["checkoutCleanups"],
+        json!([{
+            "taskId": id, "obligationId": open["obligationId"], "label": reference
+        }])
+    );
+    assert_eq!(fixture.get(LIST, FIRST).await, json!([open]));
+    assert_eq!(fixture.get(&detail, FIRST).await, open);
+    assert_ne!(
+        fixture
+            .request(Method::GET, "/v1/health", FIRST, Value::Null)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(fixture.get(LIST, NEXT).await, json!([]));
+
+    // The original claimed thread closes in T3. After a restart, the registered
+    // fallback proves its own binding and becomes responsible while still archived.
+    fixture.closed_first.store(true, Ordering::Relaxed);
+    fixture = fixture.restart();
+    assert_eq!(fixture.get(LIST, NEXT).await, json!([open]));
+    assert_eq!(fixture.get(&detail, NEXT).await, open);
+    assert_eq!(fixture.get(LIST, OUTSIDE).await, json!([]));
+    assert_eq!(
+        fixture
+            .request(Method::GET, &detail, OUTSIDE, Value::Null)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let disposition = json!({
+        "obligationId":open["obligationId"], "reason":"Reviewed and kept the draft",
+        "disposition":{"outcome":"retained","location":fixture.path},
+    });
+    for actor in [FIRST, OUTSIDE, OPERATOR] {
+        assert_eq!(
+            fixture
+                .request(Method::POST, &detail, actor, disposition.clone())
+                .await
+                .0,
+            StatusCode::FORBIDDEN,
+            "{actor}"
+        );
+    }
+    let (status, settled) = fixture
+        .request(Method::POST, &detail, NEXT, disposition)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{settled}");
+    assert_eq!(settled["resolution"]["actor"], NEXT);
+    assert_eq!(fixture.get(LIST, NEXT).await, json!([]));
+
+    let stale = fixture
+        .request(
+            Method::POST,
+            &removal,
+            OPERATOR,
+            json!({
+                "digest":blocked["digest"], "reason":reason
+            }),
+        )
+        .await;
+    assert_eq!(stale.0, StatusCode::CONFLICT, "{stale:?}");
+    let fresh = fixture.get(&removal, OPERATOR).await;
+    assert_eq!(fresh["checkoutCleanups"], json!([]));
+    assert_ne!(fresh["digest"], blocked["digest"]);
+    let prior = fixture.history().await;
+    let removed = fixture
+        .request(
+            Method::POST,
+            &removal,
+            OPERATOR,
+            json!({
+                "digest":fresh["digest"], "reason":reason
+            }),
+        )
+        .await;
+    assert_eq!(removed.0, StatusCode::OK, "{removed:?}");
+    assert_eq!(
+        fixture
+            .request(Method::GET, &removal, OPERATOR, Value::Null)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let history = fixture.history().await;
+    assert_eq!(history[0].content.kind, "project_removed");
+    assert_eq!(&history[1..], prior);
+    assert_eq!(
+        fixture.service.task("settled-custody").await.unwrap(),
+        fixture.row
+    );
+    assert_eq!(fixture.get(LIST, OUTSIDE).await, json!([]));
+    assert_eq!(fs::read(fixture.path.join("draft.bin")).unwrap(), CONTENTS);
 }
 
 #[tokio::test]

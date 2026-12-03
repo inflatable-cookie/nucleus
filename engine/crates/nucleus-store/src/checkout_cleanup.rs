@@ -158,6 +158,7 @@ impl Store {
             .query_row(
                 "INSERT INTO events (task_id, at, kind, detail) SELECT ?1, ?2, ?3, ?4
              WHERE NOT EXISTS (SELECT 1 FROM task_checkout_cleanup WHERE task_id = ?1)
+               AND NOT EXISTS (SELECT 1 FROM events WHERE task_id = ?1 AND kind = 'project_removed')
              RETURNING sequence",
                 params![
                     id,

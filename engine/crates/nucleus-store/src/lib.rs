@@ -135,6 +135,8 @@ pub enum StoreError {
     DuplicateDecisionOptionLabel,
     #[error("planning record conflicts with the current state")]
     PlanningConflict,
+    #[error("Resolve the project's checkout cleanup obligations before removing it.")]
+    ProjectCleanupPending,
     #[error("project {0:?} has already received 20 tells in the last hour. Send later.")]
     TellRateLimit(String),
     #[error("this worker run has already queued three notices")]

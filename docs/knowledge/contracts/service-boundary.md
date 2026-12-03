@@ -184,14 +184,16 @@ through normal first-contact verification before it can dispatch again.
 `project.reassign ORIGIN DESTINATION REVISION --reason TEXT` moves a registered
 repository and its bindings to an active project. `project.clear-planner PROJECT
 REVISION --reason TEXT` clears the message preference and retains claim history
-and replacement notices. `project.remove-preview PROJECT` reads open-task
-blockers and a fresh confirmation digest (`GET
+and replacement notices. `project.remove-preview PROJECT` reads open tasks,
+unresolved checkout obligations and a fresh confirmation digest (`GET
 /v1/planner/settings/projects/{project}/removal`), and `project.remove PROJECT
 DIGEST --reason TEXT` confirms removal (`POST` on the same path) with the same
-active-task, repository-binding, tombstone, replay and cleanup checks. The
-removal receipt durably binds the confirming planner thread alongside the
-reason, and the audit records only the project ID, confirmation digest and
-reason. These commands use project IDs from `projects.get`.
+active-task, repository-binding, tombstone and replay checks as operator
+removal. Both routes bind the digest to the observed checkout obligations and
+recheck them in the removal transaction. After resolving cleanup, read a fresh
+preview before confirming removal. The removal receipt binds the confirming
+planner thread and reason. The audit records the project ID, confirmation
+digest and reason. These commands use project IDs from `projects.get`.
 
 Projects writes use the board's revision and publication fence. A request that
 already holds returns `changed: false` and leaves any earlier audit as recorded.

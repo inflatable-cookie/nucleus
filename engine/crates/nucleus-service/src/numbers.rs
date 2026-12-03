@@ -54,6 +54,27 @@ impl Service {
         )
     }
 
+    pub(crate) async fn resolve_cleanup_reference(
+        &self,
+        selector: &str,
+        scope: &ControllerScope,
+    ) -> Result<String, ServiceError> {
+        if !selector.contains('#') {
+            return Ok(selector.into());
+        }
+        self.storage.database().verify()?;
+        let state = self.state.lock().await;
+        let project = scope
+            .actor()
+            .and_then(|actor| state.registered_planner_project(actor));
+        self.resolve_reference(
+            &state,
+            selector,
+            single_repository(&state, project),
+            |identity| state.settings.project_for_task(identity).is_some(),
+        )
+    }
+
     pub(super) fn resolve_watch_reference(
         &self,
         state: &State,
@@ -100,13 +121,17 @@ fn reference_repository<'a>(
     state: &'a State,
     scope: &ControllerScope,
 ) -> Result<&'a str, ServiceError> {
-    if let Some(project) = scope
+    let project = scope
         .actor()
-        .and_then(|actor| state.live_planner_project(actor))
-        .and_then(|id| state.settings.projects.as_ref()?.projects.get(id))
+        .and_then(|actor| state.live_planner_project(actor));
+    single_repository(state, project).ok_or(ServiceError::TaskReferenceNeedsRepository)
+}
+
+fn single_repository<'a>(state: &'a State, project: Option<&str>) -> Option<&'a str> {
+    if let Some(project) = project.and_then(|id| state.settings.projects.as_ref()?.projects.get(id))
         && let [repository] = project.repositories.as_slice()
     {
-        return Ok(&repository.origin);
+        return Some(&repository.origin);
     }
-    Err(ServiceError::TaskReferenceNeedsRepository)
+    None
 }

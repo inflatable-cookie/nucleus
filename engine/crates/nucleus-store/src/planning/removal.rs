@@ -6,9 +6,12 @@ use sha2::{Digest, Sha256};
 
 use crate::settings_domains::{RemovedProject, RemovedRepository};
 use crate::{
-    ProjectSettings, Projects, SettingsFile, SettingsSnapshot, StorageError, Store, StoreError,
-    TASK_COLUMNS, decode_task,
+    PUBLIC_NUMBER, ProjectSettings, Projects, SettingsFile, SettingsSnapshot, StorageError, Store,
+    StoreError, TASK_COLUMNS, decode_task, numbers,
 };
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,6 +19,7 @@ pub struct ProjectRemoval {
     pub project: ProjectSettings,
     pub digest: String,
     pub tasks: Vec<RemovalTask>,
+    pub checkout_cleanups: Vec<RemovalCleanup>,
 }
 
 #[derive(Debug, Serialize)]
@@ -24,6 +28,15 @@ pub struct RemovalTask {
     pub task_id: String,
     pub version: i64,
     pub label: String,
+}
+
+/// The task and obligation a planner must settle before removal can proceed.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovalCleanup {
+    task_id: String,
+    obligation_id: i64,
+    label: String,
 }
 
 /// Confirmed removal parameters bound to the durable removal receipt.
@@ -37,7 +50,7 @@ pub struct ProjectRemovalConfirmation {
 }
 
 impl Store {
-    /// Preview open work against the current registry revision.
+    /// Preview open work and unresolved checkout cleanup against the current registry revision.
     ///
     /// # Errors
     /// Returns an error if the project is missing or the preview cannot be read.
@@ -47,14 +60,15 @@ impl Store {
         project: &str,
         live: impl Fn(&Task) -> bool,
     ) -> Result<ProjectRemoval, StoreError> {
-        preview(&self.connection, &settings.read()?, project, &live)
+        let tx = self.connection.unchecked_transaction()?;
+        preview(&tx, &settings.read()?, project, &live)
     }
 
     /// Recheck blockers and confirmation in the planning deletion transaction.
     ///
     /// # Errors
-    /// Returns a conflict when confirmation is stale or tasks are open, or an error
-    /// if storage cannot publish the removal.
+    /// Returns a conflict when confirmation is stale, tasks are open or cleanup
+    /// is unresolved, or an error if storage cannot publish the removal.
     pub fn remove_project(
         &mut self,
         settings: &SettingsFile,
@@ -90,6 +104,9 @@ impl Store {
         let confirmed = preview(&tx, &current, project, &live)?;
         if !confirmed.tasks.is_empty() {
             return Err(StoreError::PlanningConflict);
+        }
+        if !confirmed.checkout_cleanups.is_empty() {
+            return Err(StoreError::ProjectCleanupPending);
         }
         if confirmed.digest != digest {
             return Err(StorageError::SettingsConflict.into());
@@ -207,6 +224,7 @@ fn preview(
         .iter()
         .map(|repo| &repo.origin)
         .collect();
+    let origins = serde_json::to_string(&origins)?;
     let mut query = connection.prepare_cached(&format!(
         "SELECT {TASK_COLUMNS}, version FROM tasks
          WHERE {PROJECT_TASK} AND (phase NOT IN ('done','cancelled') OR run IS NOT NULL
@@ -214,7 +232,7 @@ fn preview(
                OR json_extract(threads, '$.reviewer') IS NOT NULL)
          ORDER BY id",
     ))?;
-    let mut rows = query.query(params![serde_json::to_string(&origins)?, id])?;
+    let mut rows = query.query(params![origins, id])?;
     let mut tasks = Vec::new();
     while let Some(row) = rows.next()? {
         let task = decode_task(row)?;
@@ -223,6 +241,32 @@ fn preview(
                 task_id: task.identity().id.clone(),
                 version: row.get("version")?,
                 label: task.identity().reference.clone(),
+            });
+        }
+    }
+    let mut query = connection.prepare_cached(&format!(
+        "SELECT id, repository, reference, {PUBLIC_NUMBER}, opened, resolved
+         FROM tasks JOIN task_checkout_cleanup ON task_id = tasks.id
+         WHERE {PROJECT_TASK}
+           AND NOT EXISTS (SELECT 1 FROM events WHERE task_id = tasks.id AND kind = 'project_removed')
+         ORDER BY opened",
+    ))?;
+    let mut rows = query.query(params![origins, id])?;
+    let mut checkout_cleanups = Vec::new();
+    let mut latest_cleanup = None;
+    while let Some(row) = rows.next()? {
+        let opened: i64 = row.get("opened")?;
+        let resolved: Option<i64> = row.get("resolved")?;
+        latest_cleanup = latest_cleanup.max(Some(resolved.unwrap_or(opened)));
+        if resolved.is_none() {
+            let label = match row.get::<_, Option<i64>>("public_number")? {
+                Some(number) => numbers::reference(&row.get::<_, String>("repository")?, number),
+                None => row.get("reference")?,
+            };
+            checkout_cleanups.push(RemovalCleanup {
+                task_id: row.get("id")?,
+                obligation_id: opened,
+                label,
             });
         }
     }
@@ -236,11 +280,14 @@ fn preview(
         id,
         newest,
         &tasks,
+        latest_cleanup,
+        &checkout_cleanups,
     ))?));
     Ok(ProjectRemoval {
         project: project.clone(),
         digest,
         tasks,
+        checkout_cleanups,
     })
 }
 

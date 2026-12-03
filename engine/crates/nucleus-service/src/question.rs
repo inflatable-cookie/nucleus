@@ -249,15 +249,28 @@ impl Service {
         task: &Task,
     ) -> Result<Option<String>, ServiceError> {
         let route = self.project_for(task.identity()).await?;
+        self.responsible_planner_for(task, &route.project_id, false)
+            .await
+    }
+
+    pub(super) async fn responsible_planner_for(
+        &self,
+        task: &Task,
+        project: &str,
+        archived: bool,
+    ) -> Result<Option<String>, ServiceError> {
         if let Some(origin) = &task.identity().origin_thread
             && self.host.planner_routable(origin).await?
         {
             return Ok(Some(origin.clone()));
         }
-        let project = route.project_id.as_str();
         let candidates = {
             let state = self.state.lock().await;
-            let mut candidates = state.planner_candidates_for(project);
+            let mut candidates = if archived {
+                state.registered_planner_candidates(project)
+            } else {
+                state.planner_candidates_for(project)
+            };
             let claimed = state
                 .settings
                 .projects
@@ -268,9 +281,19 @@ impl Service {
             candidates
         };
         for actor in candidates {
-            if self.check_registered_planner(&actor).await?
-                && self.state.lock().await.live_planner_project(&actor) == Some(project)
-            {
+            let verified = if archived {
+                self.host.planner_routable(&actor).await?
+                    && self.check_cleanup_planner(&actor).await?
+            } else {
+                self.check_registered_planner(&actor).await?
+            };
+            let state = self.state.lock().await;
+            let current = if archived {
+                state.registered_planner_project(&actor)
+            } else {
+                state.live_planner_project(&actor)
+            };
+            if verified && current == Some(project) {
                 return Ok(Some(actor));
             }
         }

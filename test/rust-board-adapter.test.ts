@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { webcrypto } from "node:crypto";
 import { JSDOM } from "jsdom";
@@ -251,7 +251,7 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
     if (path === "/settings/projects/Orbit_Main/removal") {
       const project = projects.projects.Orbit_Main;
       if (init?.method !== "POST") {
-        return json({ project, digest: "confirmed-revision", tasks: [] });
+        return json({ project, digest: "confirmed-revision", tasks: [], checkoutCleanups: [] });
       }
       assert.deepEqual(JSON.parse(String(init.body)), {
         digest: "confirmed-revision",
@@ -1512,6 +1512,69 @@ test("the Rust adapter ports project removal through one native resource", async
       "POST /settings/projects/Orbit_Main/removal",
     ],
   );
+});
+
+test("built board blocks project removal until checkout cleanup settles and the preview refreshes", async (t) => {
+  const fake = engine();
+  const output = await mkdtemp(join(process.env.TMPDIR!, "checkout-removal-board-"));
+  t.after(() => rm(output, { recursive: true, force: true }));
+  const { buildEngineBoard } = await (new Function("return import('../scripts/build-web.mjs')")() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
+  await buildEngineBoard(output);
+  const bundle = await readFile(join(output, "app.js"), "utf8");
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', {
+    url: "http://127.0.0.1:4319/", runScripts: "dangerously", pretendToBeVisual: true,
+  });
+  t.after(() => dom.window.close());
+  let pending = true;
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = String(input);
+    if (path === "/api/engine/events") return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
+        init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
+      },
+    }));
+    if (path === "/api/engine/theme") return Response.json({ theme: null });
+    const response = await fake.fetcher(input, init);
+    if (path.endsWith("/Orbit_Main/removal") && init?.method !== "POST" && pending) {
+      return Response.json({
+        ...await response.json(), digest: "unresolved-revision",
+        checkoutCleanups: [{ taskId: "retained-checkout", obligationId: 42, label: "orbit#12" }],
+      });
+    }
+    return response;
+  };
+  Object.assign(dom.window, {
+    innerWidth: 1280, matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }),
+    fetch: fetcher, TextDecoder, TextEncoder, AbortController,
+  });
+  Object.defineProperty(dom.window, "crypto", { value: webcrypto });
+  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", { value: () => ({ fillStyle: "" }) });
+  const doc = dom.window.document;
+  const control = (label: string) => doc.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+  dom.window.eval(`(() => { ${bundle} })()`);
+  await waitFor(() => Boolean(control("Projects, All projects")), 10000, "built board projects");
+  control("Projects, All projects")?.click();
+  await waitFor(() => Boolean(control("Project actions for Orbit")), 10000, "project actions");
+  control("Project actions for Orbit")?.click();
+  await waitFor(() => Boolean(control("Remove Orbit from Nucleus")), 10000, "project removal action");
+  control("Remove Orbit from Nucleus")?.click();
+  await waitFor(() => Boolean(doc.body.textContent?.includes("Checkout cleanup · orbit#12")), 10000, "checkout cleanup visible");
+  const reason = doc.querySelector<HTMLInputElement>('input[aria-label="Reason"]');
+  assert.ok(reason);
+  const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")?.set;
+  setValue?.call(reason, "Retired");
+  reason.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  assert.equal(control("Delete project")?.getAttribute("aria-disabled"), "true");
+  assert.ok(!fake.reads.some((read) => read.startsWith("POST ") && read.endsWith("/removal")));
+  pending = false;
+  control("Refresh open work")?.click();
+  await waitFor(() => control("Delete project")?.getAttribute("aria-disabled") !== "true"
+    && Boolean(doc.body.textContent?.includes("No open work")), 10000, "refreshed preview permits removal");
+  control("Delete project")?.click();
+  await waitFor(() => Boolean(control("Delete project Orbit")), 10000, "final removal confirmation");
+  control("Delete project Orbit")?.click();
+  await waitFor(() => fake.reads.includes("POST /settings/projects/Orbit_Main/removal"), 10000, "fresh digest submitted");
 });
 
 test("moving a repository in the shared Projects editor reassigns it in the engine", async () => {

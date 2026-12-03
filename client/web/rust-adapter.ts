@@ -538,11 +538,11 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
     "project.management-preview": async (input: { key: string; target?: string }) => {
       if (input.target) throw new RustUnsupported("Project reassignment preview");
       const id = keys.id(input.key);
-      const { project, digest, tasks } = await rust.previewProjectRemoval(id);
+      const { project, digest, tasks, checkoutCleanups } = await rust.previewProjectRemoval(id);
       const current = boardProject(input.key, project);
       if (!current) throw new Error("The project has no repository for this board.");
       return {
-        project: current, target: null, digest,
+        project: current, target: null, digest, checkoutCleanups,
         tasks: tasks.map(({ taskId, version }) => ({ taskId, version })),
         items: tasks.map(({ taskId, label }) => ({ kind: "task", id: taskId, label, shared: false })),
       } satisfies api.ProjectManagementPreview;
