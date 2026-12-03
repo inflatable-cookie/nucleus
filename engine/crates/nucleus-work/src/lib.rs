@@ -1296,6 +1296,8 @@ impl Checkout<'_> {
             }) => return Ok(true),
             Err(error) => return Err(error),
         };
+        // Declare custody first so it also covers the tempfile's destructor.
+        let _custody = self.admit()?;
         self.worktrees.scratch.ensure()?;
         let mut temp = tempfile::NamedTempFile::new_in(self.worktrees.scratch.path())?;
         temp.write_all(ignore.as_bytes())?;
@@ -1458,14 +1460,14 @@ impl Checkout<'_> {
                 (device, inode) == (entry_info.dev(), entry_info.ino())
             }) && entry.canonicalize()? == entry)
         };
+        let marker_path = entry.join(TRASH_MARKER);
+        let name = entry
+            .file_name()
+            .and_then(OsStr::to_str)
+            .ok_or(WorkError::WrongCheckout)?;
+        let proof = trash_stamp(name, &entry_info, checkout_info);
         let result = (|| {
-            let marker_path = entry.join(TRASH_MARKER);
             let mut marker = fs::File::create_new(&marker_path)?;
-            let name = entry
-                .file_name()
-                .and_then(OsStr::to_str)
-                .ok_or(WorkError::WrongCheckout)?;
-            let proof = trash_stamp(name, &entry_info, checkout_info);
             marker.write_all(proof.as_bytes())?;
             marker.sync_all()?;
             drop(staging);
@@ -1486,7 +1488,11 @@ impl Checkout<'_> {
             )
         })();
         if !matches!(result, Ok(Retirement::Removed)) {
-            if missing(target)? && entry_is_ours()? {
+            if let Ok(_cleanup) = self.admit()
+                && matches!(entry_is_ours(), Ok(true))
+                && owns_stamp(&marker_path, &proof)
+                && matches!(missing(target), Ok(true))
+            {
                 clear_trash_marker(&entry);
             }
             return result;

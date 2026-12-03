@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::*;
 use crate::project::{LocalGit, git_gate};
-use crate::tests::{archive_snapshot_reply, git};
+use crate::tests::{archive_snapshot_reply, create_fixture_commit, git};
 
 struct ReleaseGit(Arc<git_gate::Gate>);
 
@@ -518,6 +518,160 @@ impl RemovalFixture {
         })
         .await
         .expect("late work released custody");
+    }
+}
+
+#[tokio::test]
+async fn retirement_proof_holds_same_owner_work_until_tempfile_cleanup() {
+    for fail in [false, true] {
+        let mut fixture = RemovalFixture::at(RetirementOperation::Move).await;
+        let volume = &mut Arc::get_mut(&mut fixture.service).unwrap().volume;
+        volume.check = Duration::from_secs(3);
+        volume.unreturned = 1;
+        fs::write(fixture.path.join(".gitignore"), "ignored.txt\n").unwrap();
+        git(&fixture.path, &["add", ".gitignore"]);
+        create_fixture_commit(&fixture.path, "Ignore generated output");
+        let head: Head = git(&fixture.path, &["rev-parse", "HEAD"])
+            .trim()
+            .parse()
+            .unwrap();
+        for file in [".git", ".gitignore"] {
+            fs::remove_file(fixture.path.join(file)).unwrap();
+        }
+        fs::write(fixture.path.join("ignored.txt"), "generated").unwrap();
+
+        let registered = fixture.service.fixture();
+        let worktrees = fixture.service.worktrees();
+        let checkout = worktrees
+            .checkout(
+                &registered.checkout,
+                REPOSITORY,
+                &fixture.row.task.identity().id,
+            )
+            .unwrap();
+        if !fail {
+            assert_eq!(
+                fixture.service.deletion_only_head(&checkout).await.unwrap(),
+                Some(head.clone())
+            );
+            let draft = fixture.path.join("draft.txt");
+            fs::write(&draft, "keep").unwrap();
+            assert_eq!(
+                fixture.service.deletion_only_head(&checkout).await.unwrap(),
+                None
+            );
+            fs::remove_file(draft).unwrap();
+        }
+
+        let gate = fixture.checkpoint("ls-files", 0);
+        let scratch = fixture.service.storage.scratch().path();
+        let (finished, late_result) = tokio::sync::oneshot::channel();
+        let outcome = fixture.service.checkout_job(
+            &checkout,
+            "checking for deleted files",
+            Limit::Check,
+            move |checkout| {
+                let result = checkout.deletion_only_head();
+                let _ = finished.send(result);
+                Ok(())
+            },
+        );
+        let (outcome, ()) = tokio::join!(outcome, gate.wait_for_call(1));
+        for result in [
+            outcome.map_err(ServiceError::from),
+            fixture.competing_work().await,
+        ] {
+            assert!(
+                matches!(
+                    result,
+                    Err(ServiceError::Workspace(WorkError::Storage(
+                        nucleus_store::StorageError::CallHeld {
+                            step: "checking for deleted files",
+                            ..
+                        }
+                    )))
+                ),
+                "{result:?}"
+            );
+        }
+        let proof = fs::read_dir(scratch)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.is_file())
+            .expect("retirement proof file");
+        assert_eq!(fs::read_to_string(&proof).unwrap(), "ignored.txt");
+        if fail {
+            fs::rename(&fixture.path, fixture.home.path().join("saved-checkout")).unwrap();
+        }
+        gate.0.release();
+        let result = tokio::time::timeout(Duration::from_secs(5), late_result)
+            .await
+            .unwrap()
+            .unwrap();
+        if fail {
+            assert!(
+                matches!(&result, Err(WorkError::Git { command, .. })
+                    if command == "git ls-files --others"),
+                "{result:?}"
+            );
+        } else {
+            assert_eq!(result.unwrap(), Some(head));
+        }
+        fixture.wait_for_custody().await;
+        assert!(!proof.exists());
+    }
+}
+
+#[tokio::test]
+async fn refused_move_cleans_staging_only_while_the_caller_waits() {
+    for abandon in [false, true] {
+        let mut fixture = RemovalFixture::at(RetirementOperation::Move).await;
+        let volume = &mut Arc::get_mut(&mut fixture.service).unwrap().volume;
+        volume.change = Duration::from_secs(3);
+        volume.unreturned = 1;
+        let gate = fixture.checkpoint("before-claim", 0);
+        let trash = fixture.service.storage.work().path().join(".trash");
+        let refuse = async {
+            gate.wait_for_call(1).await;
+            let entry = fs::read_dir(&trash)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+            let marker = entry.join(".nucleus-trash");
+            assert!(marker.is_file());
+            assert!(!entry.with_extension("pending").exists());
+            if !abandon {
+                fixture.stop().await;
+                gate.0.release();
+            }
+            marker
+        };
+        fixture.wake().await;
+        let (outcome, marker) = tokio::join!(fixture.pass(), refuse);
+        if abandon {
+            assert!(
+                matches!(
+                    outcome,
+                    Err(ServiceError::Workspace(WorkError::Storage(
+                        nucleus_store::StorageError::VolumeUnavailable
+                    )))
+                ),
+                "{outcome:?}"
+            );
+            gate.0.release();
+            fixture.wait_for_custody().await;
+            assert!(marker.is_file());
+        } else {
+            assert!(
+                matches!(outcome, Err(ServiceError::CheckoutRetained(_))),
+                "{outcome:?}"
+            );
+            assert!(!marker.parent().unwrap().exists());
+        }
+        fixture.assert_untouched(RetirementOperation::Move);
+        assert!(fixture.pending().await);
     }
 }
 

@@ -1090,6 +1090,42 @@ impl GitPolicy for AbandonAt {
     }
 }
 
+#[test]
+#[expect(
+    clippy::redundant_closure_for_method_calls,
+    reason = "the method path is not general over the checkout's lifetime"
+)]
+fn abandonment_during_cat_file_does_not_create_proof_scratch() {
+    let home = tempfile::tempdir().unwrap();
+    let repo = home.path().join("repository");
+    let head = repository(&repo);
+    let worktrees = worktrees(home.path());
+    let checkout = worktrees
+        .checkout(&repo, "example/fixture", "proof")
+        .unwrap();
+    checkout.allocate(&head).unwrap();
+    for file in [".git", ".gitignore"] {
+        fs::remove_file(checkout.path().join(file)).unwrap();
+    }
+    fs::write(checkout.path().join("local.settings"), "ignored").unwrap();
+    let storage = SettingsFile::open(home.path()).unwrap().storage().unwrap();
+    let scratch = storage.scratch().path();
+    assert!(!scratch.exists());
+
+    let custody = Arc::new(Custody::default());
+    let job = checkout.job(
+        AbandonAt(Arc::clone(&custody), "cat-file"),
+        Redactor::new([], RedactionRules::common()),
+        |checkout| checkout.deletion_only_head(),
+    );
+    let result = job(custody);
+    assert!(
+        !scratch.exists(),
+        "late proof created its scratch directory"
+    );
+    assert!(matches!(result, Err(WorkError::Storage(_))), "{result:?}");
+}
+
 /// Records whether each fetch started as an admitted mutation.
 struct Fetches(Arc<Custody>, Arc<Mutex<Vec<bool>>>);
 
@@ -1443,6 +1479,103 @@ fn guarded_retirement_preserves_late_edits_and_ref_changes_at_both_moves() {
         assert_eq!(git(&repo, &["rev-parse", &branch]).trim(), tip);
         assert_eq!(fs::read_to_string(tracked).unwrap(), bytes);
         assert!(git(&repo, &["worktree", "list", "--porcelain"]).contains(&branch));
+    }
+}
+
+#[test]
+fn refused_staging_cleanup_preserves_substitutes_and_provisional_checkout() {
+    #[derive(Clone, Copy, Debug)]
+    enum Change {
+        Directory,
+        Marker,
+        OccupiedTarget,
+        RecoverableSibling,
+    }
+
+    for change in [
+        Change::Directory,
+        Change::Marker,
+        Change::OccupiedTarget,
+        Change::RecoverableSibling,
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let repo = home.path().join("repository");
+        let head = repository(&repo);
+        let worktrees = worktrees(home.path());
+        let storage = SettingsFile::open(home.path()).unwrap().storage().unwrap();
+        let trash = storage.work().path().join(".trash");
+        let checkout = worktrees
+            .checkout(&repo, "example/fixture", "staging")
+            .unwrap();
+        let initial = checkout.allocate(&head).unwrap();
+        let saved = home.path().join("saved-staging");
+        let mut staged = None;
+        let result = checkout.finish_retirement_guarded(initial, Some(&head), |step| {
+            let permit = step.claim()?;
+            let entry = fs::read_dir(&trash)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+            let marker = entry.join(".nucleus-trash");
+            let pending = entry.with_extension("pending");
+            let proof = fs::read(&marker).unwrap();
+            match change {
+                Change::Directory => {
+                    fs::rename(&entry, &saved).unwrap();
+                    fs::create_dir(&entry).unwrap();
+                    fs::write(&marker, &proof).unwrap();
+                }
+                Change::Marker => fs::write(&marker, "foreign marker").unwrap(),
+                Change::OccupiedTarget => {
+                    fs::create_dir(&pending).unwrap();
+                    fs::write(pending.join("keep"), "occupied").unwrap();
+                }
+                Change::RecoverableSibling => fs::rename(checkout.path(), &pending).unwrap(),
+            }
+            assert!(staged.replace((entry, proof)).is_none());
+            Ok(Some(permit))
+        });
+        let (entry, proof) = staged.unwrap();
+        let marker = entry.join(".nucleus-trash");
+        let pending = entry.with_extension("pending");
+        let wanted = if matches!(change, Change::Marker) {
+            b"foreign marker".as_slice()
+        } else {
+            proof.as_slice()
+        };
+        assert_eq!(fs::read(&marker).unwrap(), wanted, "{change:?}");
+        match change {
+            Change::Directory => {
+                assert_eq!(result.unwrap(), Retirement::Retained);
+                assert_eq!(fs::read(saved.join(".nucleus-trash")).unwrap(), proof);
+            }
+            Change::Marker => assert_eq!(result.unwrap(), Retirement::Retained),
+            Change::OccupiedTarget => {
+                assert!(matches!(result, Err(WorkError::Filesystem(error))
+                    if error.kind() == std::io::ErrorKind::AlreadyExists));
+                assert_eq!(
+                    fs::read_to_string(pending.join("keep")).unwrap(),
+                    "occupied"
+                );
+            }
+            Change::RecoverableSibling => {
+                assert_eq!(result.unwrap(), Retirement::Retained);
+                assert!(checkout.has_retirement_cleanup().unwrap());
+                nucleus_work::prune_trash(storage.work(), u64::MAX, |_| true).unwrap();
+                assert!(pending.join(".git").is_file());
+                assert_eq!(
+                    checkout
+                        .finish_retirement(Workspace::Absent, &head)
+                        .unwrap(),
+                    Retirement::Retained
+                );
+                assert!(!pending.exists());
+                assert!(!entry.exists());
+            }
+        }
+        assert_eq!(checkout.observe().unwrap(), Workspace::Clean(head));
     }
 }
 
