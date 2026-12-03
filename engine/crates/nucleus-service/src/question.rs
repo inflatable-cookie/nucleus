@@ -249,21 +249,19 @@ impl Service {
         task: &Task,
     ) -> Result<Option<String>, ServiceError> {
         let route = self.project_for(task.identity()).await?;
-        self.responsible_planner_for(task, &route.project_id, false)
-            .await
-    }
-
-    pub(super) async fn responsible_planner_for(
-        &self,
-        task: &Task,
-        project: &str,
-        archived: bool,
-    ) -> Result<Option<String>, ServiceError> {
         if let Some(origin) = &task.identity().origin_thread
             && self.host.planner_routable(origin).await?
         {
             return Ok(Some(origin.clone()));
         }
+        self.project_planner_for(&route.project_id, false).await
+    }
+
+    pub(super) async fn project_planner_for(
+        &self,
+        project: &str,
+        archived: bool,
+    ) -> Result<Option<String>, ServiceError> {
         let candidates = {
             let state = self.state.lock().await;
             let mut candidates = if archived {

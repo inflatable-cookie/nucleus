@@ -2,6 +2,8 @@
 mod admission_cases;
 #[path = "projects/archive_cases.rs"]
 mod archive_cases;
+#[path = "projects/checkout_cleanup_cases.rs"]
+mod checkout_cleanup_cases;
 #[path = "projects/delegated_removal_cases.rs"]
 mod delegated_removal_cases;
 #[path = "projects/dispatch_cases.rs"]
@@ -85,7 +87,7 @@ impl NoticeFixture {
         let project = launched
             .and_then(|launch| launch["projectId"].as_str())
             .unwrap_or(match id {
-                "beta-planner" => "beta-native",
+                "beta-planner" | "beta-successor" => "beta-native",
                 "missing-root" => "missing-native",
                 "standalone-agent" => "external-native",
                 SCRATCH_AGENT => "scratch-native",
