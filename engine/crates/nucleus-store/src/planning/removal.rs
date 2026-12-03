@@ -81,6 +81,7 @@ impl Store {
             }
             clear_removed_project(&tx, project, &receipt)?;
             tx.commit()?;
+            self.plan_steps.get_mut().remove(project);
             let saved = publish_cleanup(settings, &current.revision, [project])?;
             return Ok((saved, receipt));
         }
@@ -132,6 +133,7 @@ impl Store {
         })?;
         // The registry commits first, so a restart can finish the SQLite deletion.
         tx.commit()?;
+        self.plan_steps.get_mut().remove(project);
         let saved = publish_cleanup(settings, &saved.revision, [project])?;
         Ok((saved, receipt))
     }
@@ -157,6 +159,9 @@ impl Store {
             }
         }
         tx.commit()?;
+        for project in &cleaned {
+            self.plan_steps.get_mut().remove(*project);
+        }
         publish_cleanup(settings, &current.revision, cleaned)
     }
 

@@ -1,8 +1,8 @@
 use nucleus_store::planning::{
     Decision, DecisionAnswerInput, DecisionAnswerOrigin, DecisionInput, DecisionKind,
     DecisionOption, DecisionTarget, Horizon, Item, ItemContent, ItemDisposition, ItemKind,
-    ItemSource, ItemState, LaneDisposition, LaneDocument, Plan, PlanLane, PromotionCheck,
-    RecordKind, WriteAt,
+    ItemSource, ItemState, LaneDisposition, LaneDocument, Plan, PlanLane,
+    ProjectRemovalConfirmation, PromotionCheck, RecordKind, WriteAt,
 };
 
 use super::*;
@@ -98,6 +98,159 @@ fn plan_write_checks_completion_criteria_and_keeps_the_last_valid_order() {
         ));
     }
     assert_eq!(store.plan("project").expect("read back"), saved);
+}
+
+fn save_finished_step(store: &mut Store, note: &str) -> i64 {
+    store
+        .put_lane(
+            "project",
+            "delivery",
+            0,
+            LaneDocument {
+                title: "Delivery".into(),
+                aim: "Ship".into(),
+                document: String::new(),
+            },
+            STAMP,
+        )
+        .unwrap();
+    store
+        .set_plan(
+            "project",
+            Plan {
+                version: 0,
+                lanes: vec![PlanLane {
+                    key: "delivery".into(),
+                    horizon: Horizon::Now,
+                    done_when: "Done".into(),
+                    status_note: note.into(),
+                }],
+            },
+            STAMP,
+        )
+        .unwrap();
+    let clock = store
+        .planning_history("project", RecordKind::Plan, "project")
+        .unwrap()[0]
+        .sequence;
+    store
+        .set_lane_status(
+            "project",
+            "delivery",
+            LaneDisposition::Done {
+                note: "Closed".into(),
+            },
+            STAMP,
+        )
+        .unwrap();
+    clock
+}
+
+#[derive(Clone, Copy)]
+enum RemovalPath {
+    Initial,
+    Retry,
+    Recovery,
+}
+
+fn assert_removal_evicts_finished_steps(path: RemovalPath) {
+    use nucleus_store::{ProjectSettings, Projects, RemovedProject};
+    let scratch = tempfile::tempdir().expect("scratch");
+    let storage = fixture_storage(scratch.path());
+    let settings = SettingsFile::open(scratch.path()).unwrap();
+    let project: ProjectSettings =
+        serde_json::from_value(serde_json::json!({"name":"Fixture", "repositories":[]})).unwrap();
+    let revision = settings.read::<Projects>().unwrap().revision;
+    settings
+        .edit::<Projects>(&revision, |registry| {
+            registry.projects.insert("project".into(), project.clone());
+            Ok(())
+        })
+        .unwrap();
+    let mut store = Store::open(&storage).unwrap();
+    let old_clock = save_finished_step(&mut store, "Old");
+    assert_eq!(
+        store
+            .finished_plan_lanes("project", &store.lanes("project").unwrap())
+            .unwrap()[0]
+            .0
+            .status_note,
+        "Old"
+    );
+    let digest = store
+        .project_removal_preview(&settings, "project", |_| false)
+        .unwrap()
+        .digest;
+    if matches!(path, RemovalPath::Retry | RemovalPath::Recovery) {
+        let revision = settings.read::<Projects>().unwrap().revision;
+        settings
+            .edit::<Projects>(&revision, |registry| {
+                registry.projects.remove("project");
+                registry.removed.insert(
+                    "project".into(),
+                    RemovedProject {
+                        repositories: vec![],
+                        blocked_origins: std::collections::BTreeSet::new(),
+                        cleanup_pending: true,
+                        digest: digest.clone(),
+                        reason: "Retired".into(),
+                        removed_at_ms: 20,
+                        confirmed_by: None,
+                    },
+                );
+                Ok(())
+            })
+            .unwrap();
+    }
+    if matches!(path, RemovalPath::Recovery) {
+        store.clean_removed_projects(&settings).unwrap();
+    } else {
+        store
+            .remove_project(
+                &settings,
+                "project",
+                ProjectRemovalConfirmation {
+                    digest,
+                    reason: "Retired".into(),
+                    removed_at_ms: 20,
+                    confirmed_by: None,
+                },
+                |_| false,
+            )
+            .unwrap();
+    }
+    let revision = settings.read::<Projects>().unwrap().revision;
+    settings
+        .edit::<Projects>(&revision, |registry| {
+            registry.projects.insert("project".into(), project);
+            Ok(())
+        })
+        .unwrap();
+    let new_clock = save_finished_step(&mut store, "New");
+    assert_eq!(new_clock, old_clock, "fixture must reproduce clock reuse");
+    assert_eq!(
+        store
+            .finished_plan_lanes("project", &store.lanes("project").unwrap())
+            .unwrap()[0]
+            .0
+            .status_note,
+        "New"
+    );
+}
+
+#[test]
+fn project_removal_forgets_cached_finished_steps() {
+    assert_removal_evicts_finished_steps(RemovalPath::Initial);
+}
+
+#[test]
+fn interrupted_project_removal_forgets_cached_finished_steps() {
+    assert_removal_evicts_finished_steps(RemovalPath::Recovery);
+}
+
+#[test]
+fn retried_project_removal_forgets_cached_finished_steps() {
+    assert_removal_evicts_finished_steps(RemovalPath::Retry);
 }
 
 #[test]
