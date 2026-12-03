@@ -505,8 +505,11 @@ export function createRustPlanning(
           }
           const last = failed ? kept?.get(row.id) : undefined;
           const result = { row, values: last ?? values, issues, failed, writeAtStart };
+          const newerThanKept = collection === "Plans" && !failed &&
+            (snapshotVersion.safeParse(values[0]).data?.version ?? -1) >
+              (snapshotVersion.safeParse(kept?.get(row.id)?.[0]).data?.version ?? -1);
           if ((kept || progress) && (await current()) &&
-              (collection !== "Plans" || planWrites.get(row.id) === writeAtStart)) {
+              (collection !== "Plans" || planWrites.get(row.id) === writeAtStart || newerThanKept)) {
             if (kept && !failed) {
               if (result.values.length) kept.set(row.id, result.values);
               else kept.delete(row.id);
@@ -759,27 +762,32 @@ export function createRustPlanning(
         })),
       });
       const result = boardPlan(row.board.key, saved);
-      // Do not publish a write from a lost pairing or a removed project.
-      if (caller !== await session() || !(await projects()).some((entry) => entry.id === row.id))
-        return result;
-      // A committed write is the newest known plan, even if the next read fails.
-      planWrites.set(row.id, Symbol());
-      const kept = plansReadable(caller);
-      const previous = kept.get(row.id)?.[0];
-      // PUT returns the canonical saved order, not the live projection. Keep
-      // known finished lanes out of active columns until a fresh read settles.
-      const finished = new Map((previous?.done ?? []).map((entry) => [entry.lane, entry]));
-      const savedByLane = new Map(result.entries.map((entry) => [entry.lane, entry]));
-      const snapshot = previous && previous.version > result.version ? previous : {
-        ...previous,
-        ...result,
-        savedEntries: result.entries,
-        entries: result.entries.filter((entry) => !finished.has(entry.lane)),
-        done: [...finished.values()].map((entry) => ({ ...entry, ...savedByLane.get(entry.lane) })),
-      };
-      kept.set(row.id, [snapshot]);
-      emitPlanning({
-        kind: "settle", project: row.board.key, plan: snapshot, failure: undefined,
+      // Scope verification and publication must not delay or reject the PUT acknowledgment.
+      void (async () => {
+        // Check the pairing again after the registry read, which can itself be held.
+        if (caller !== await session() || !(await projects()).some((entry) => entry.id === row.id) || caller !== await session())
+          return;
+        // A committed write is the newest known plan, even if the next read fails.
+        planWrites.set(row.id, Symbol());
+        const kept = plansReadable(caller);
+        const previous = kept.get(row.id)?.[0];
+        // PUT returns the canonical saved order, not the live projection. Keep
+        // known finished lanes out of active columns until a fresh read settles.
+        const finished = new Map((previous?.done ?? []).map((entry) => [entry.lane, entry]));
+        const savedByLane = new Map(result.entries.map((entry) => [entry.lane, entry]));
+        const snapshot = previous && previous.version > result.version ? previous : {
+          ...previous,
+          ...result,
+          savedEntries: result.entries,
+          entries: result.entries.filter((entry) => !finished.has(entry.lane)),
+          done: [...finished.values()].map((entry) => ({ ...entry, ...savedByLane.get(entry.lane) })),
+        };
+        kept.set(row.id, [snapshot]);
+        emitPlanning({
+          kind: "settle", project: row.board.key, plan: snapshot, failure: undefined,
+        });
+      })().catch(() => {
+        // A later refresh can recover publication; the write has already committed.
       });
       return result;
     },
