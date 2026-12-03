@@ -133,7 +133,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
   const keys = { key: projectKey, id: projectId };
   let currentSession: RustBrowserSession | undefined;
   let sessionRead: Promise<RustBrowserSession> | undefined;
-  const planning = createRustPlanning(rust, settings, () => keys, session);
+  const planning = createRustPlanning(rust, readProjects, () => keys, session);
 
   function loadSession() {
     sessionRead ??= rust.session()
@@ -161,9 +161,8 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
   }
   const profilesAdapter = createRustProfiles(rust);
 
-  async function readSettings() {
-    const all = await rust.settings();
-    const registry = all.projects.settings;
+  function parseProjects(view: Awaited<ReturnType<RustApi["projects"]>>) {
+    const registry = view.settings;
     const projectIssues = new Map<string, string>();
     const projects = Object.fromEntries(Object.entries(registry.value.projects).flatMap(([id, raw]) => {
       try {
@@ -176,6 +175,16 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
         return [];
       }
     }));
+    return { projects: { ...view, settings: { ...registry, value: { ...registry.value, projects } } }, projectIssues };
+  }
+
+  async function readProjects() {
+    return parseProjects(await rust.projects()).projects;
+  }
+
+  async function readSettings() {
+    const all = await rust.settings();
+    const { projects, projectIssues } = parseProjects(all.projects);
     const profileIssues: string[] = [];
     const profiles = all.profiles.value.profiles.flatMap((raw, index) => {
       try {
@@ -192,7 +201,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
     });
     return {
       ...all, projectIssues, profileIssues,
-      projects: { ...all.projects, settings: { ...registry, value: { ...registry.value, projects } } },
+      projects,
       profiles: { ...all.profiles, value: { ...all.profiles.value, profiles } },
     };
   }
@@ -368,8 +377,25 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
     };
   }
 
+  async function planningProjects() {
+    const [view, caller] = await Promise.all([readProjects(), session()]);
+    const rows = Object.entries(view.settings.value.projects).flatMap(([id, project]) =>
+      !project.archived && (caller.planningProjects === null || caller.planningProjects.includes(id))
+        ? [{ project, board: boardProject(keys.key(id), project) }] : [],
+    );
+    return {
+      projects: rows.map(({ board }) => board),
+      canEditSettings: caller.canEditSettings,
+      repositoryBadges: Object.fromEntries(rows.flatMap(({ project, board }) =>
+        project.repositories.map(repo => [repo.path, generatedProjectBadge(repo.hostProjectTitle?.trim() || board.name.trim() || board.key)]),
+      )),
+    };
+  }
+
   const handlers: Record<string, Handler> = {
     "queue.ui-snapshot": snapshot,
+    projects: async () => (await planningProjects()).projects,
+    "rust.planning-projects": planningProjects,
     "rust.profile-usage": async () => {
       const usage = await rust.profileUsage();
       return {

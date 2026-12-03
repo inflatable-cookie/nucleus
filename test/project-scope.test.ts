@@ -538,17 +538,17 @@ test("026-14b one header selector scopes every view through the selection alone"
   assert.match(ui, /filter=\{filter\}/);
   assert.match(
     ui,
-    /const selection = effectiveSelection\(state\?\.projects \?\? \[\], scope\.projects\)/,
+    /const selection = effectiveSelection\(scopeProjects, scope\.projects\)/,
     "stale keys drop out for every view",
   );
   assert.match(
     ui,
-    /const selection = effectiveSelection\(state\?\.projects \?\? \[\], scope\.projects\);/,
+    /const selection = effectiveSelection\(scopeProjects, scope\.projects\);/,
     "the selection scopes every view",
   );
   assert.match(
     ui,
-    /useInboxBoard\(\{\s*state,\s*selection,/,
+    /useInboxBoard\(\{\s*state,\s*projects:.*?\s*selection,/,
     "the inbox projection receives the selection",
   );
   assert.match(
@@ -579,13 +579,13 @@ test("026-14b one header selector scopes every view through the selection alone"
   assert.match(ui, /const planningProjects = effectiveSelection/, "Planning");
   assert.match(
     ui,
-    /planningLaneLeads\(\s*boardLeads,\s*planningLane,\s*state\?\.projects \?\? \[\],/,
+    /planningLaneLeads\(\s*boardLeads,\s*planningLane,\s*projects \?\? \[\],/,
     "Planning lane leads",
   );
   assert.match(ui, /usePlanningLane\(planningInScope,/);
   assert.match(
     ui,
-    /<ProjectSelector\s+projects=\{state\?\.projects \?\? \[\]\}/,
+    /<ProjectSelector\s+projects=\{\(view === "planning" \? planningProjectRows : state\?\.projects\) \?\? \[\]\}/,
     "the selector holds the selection, with no second filter switch",
   );
   assert.doesNotMatch(

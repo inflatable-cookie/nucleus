@@ -74,6 +74,7 @@ export type PipelineState = ReturnType<typeof usePipelineState>;
 
 export type InboxBoardInput = {
   state: UiQueueState | undefined;
+  projects?: UiQueueState["projects"];
   selection: string[];
   lanes?: UiQueueState["lanes"];
   boardLeads: readonly BoardLead[];
@@ -89,6 +90,7 @@ export type InboxBoardInput = {
  */
 export function useInboxBoard({
   state,
+  projects = state?.projects,
   selection,
   lanes = state?.lanes,
   boardLeads,
@@ -100,7 +102,7 @@ export function useInboxBoard({
   const columns = useMemo(
     () =>
       pipelineBoard({
-        projects: state?.projects ?? [],
+        projects: projects ?? [],
         selection,
         leads: boardLeads,
         linkedLeads: leadLinks,
@@ -111,7 +113,7 @@ export function useInboxBoard({
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
-      state?.projects,
+      projects,
       lanes,
       selectionKey,
       boardLeads,
@@ -163,9 +165,9 @@ export function useInboxBoard({
   // lists, counted once (nucleus#1546). The tag filter never narrows it,
   // like the rest of the menu counts.
   const planning = useMemo(
-    () => openScopeLanes(state?.projects ?? [], lanes ?? [], selection).length,
+    () => openScopeLanes(projects ?? [], lanes ?? [], selection).length,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [state?.projects, lanes, selectionKey],
+    [projects, lanes, selectionKey],
   );
   // The menu counts ignore the tag filter: it narrows the list, not the inbox. The list's
   // own header counts what it shows.

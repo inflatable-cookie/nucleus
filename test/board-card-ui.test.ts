@@ -1378,6 +1378,8 @@ test("Planning lists its projects as inbox rows, grouped, with the selected surf
     };
     mounted = mountRustBoard(async (method: string) => {
       if (method === "queue.ui-snapshot") return snapshot;
+      if (method === "projects") return snapshot.projects;
+      if (method === "rust.planning-projects") return { projects: snapshot.projects, canEditSettings: true };
       if (method === "queue.service-state") return serviceState;
       if (method === "queue.detail") return undefined;
       if (method === "task.next") return null;

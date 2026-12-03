@@ -6,7 +6,6 @@ import { decision, item, lane, plan, planView } from "./rust-api";
 import { errorText } from "../error-text";
 import type {
   RustApi,
-  RustAllSettings,
   RustBrowserSession,
   RustDecision,
   RustItem,
@@ -294,7 +293,7 @@ function collectRows<T>(
 
 export function createRustPlanning(
   rust: RustApi,
-  settings: () => Promise<RustAllSettings>,
+  projectsView: () => Promise<{ settings: { value: { projects: Record<string, RustProject> } } }>,
   keys: () => Keys,
   session: () => Promise<RustBrowserSession>,
 ) {
@@ -302,14 +301,14 @@ export function createRustPlanning(
   const scopes = new WeakMap<RustBrowserSession, PlanningScope>();
 
   async function projects(): Promise<ProjectRow[]> {
-    const [caller, view] = await Promise.all([session(), settings()]);
+    const [caller, view] = await Promise.all([session(), projectsView()]);
     let scope = scopes.get(caller);
     if (!scope) {
       scope = { denied: new Set() };
       scopes.set(caller, scope);
     }
     const access = scope;
-    return Object.entries(view.projects.settings.value.projects).flatMap(
+    return Object.entries(view.settings.value.projects).flatMap(
       ([id, project]) => {
         if (
           project.archived ||

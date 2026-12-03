@@ -167,11 +167,12 @@ export function commitBoardRead(
  * cached board immediately, and an unchanged four-second refresh transfers only
  * counters, never another complete board.
  */
-export function useBoardState() {
+export function useBoardState(enabled = true) {
   const fetchState = useRpc(api.uiSnapshot);
   const queryClient = useQueryClient();
   const stateQuery = useQuery({
     queryKey: BOARD_STATE_KEY,
+    enabled,
     refetchInterval: false,
     staleTime: Infinity,
     queryFn: async (): Promise<UiBoard> => {

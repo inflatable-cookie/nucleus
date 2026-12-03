@@ -8,6 +8,12 @@ import { uiStateSchema } from "../shared/schema/state";
  * engine, so its screens show these controls directly.
  */
 
+export const rustPlanningProjects = defineRpc({
+  name: "rust.planning-projects",
+  input: z.object({}).strict(),
+  output: uiStateSchema.pick({ projects: true, canEditSettings: true, repositoryBadges: true }),
+});
+
 /** Ruling 8: an archived project takes no new work. */
 export const rustProjectArchive = defineRpc({
   name: "rust.project.archive",

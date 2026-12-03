@@ -23,7 +23,7 @@ import {
 } from "../client/web/rust-adapter";
 import { readProjectScope, writeProjectScope } from "../shared/project-scope";
 import { listenForPlanningIssues } from "../client/web/rust-planning";
-import { rustProfileUsage, rustProjectArchive } from "../client/rust-contracts";
+import { rustPlanningProjects, rustProfileUsage, rustProjectArchive } from "../client/rust-contracts";
 import { profileUsage } from "../client/settings-profile-helpers";
 import { nightlyProviders } from "./support/pool-shapes";
 import type { HostList } from "../client/hosts-settings";
@@ -701,6 +701,116 @@ test("board and Planning reads finish without Storage, even when its inventory i
   } finally {
     releaseSlowStorage?.();
   }
+});
+
+test("Planning discovers and edits through Projects while other settings fail or stall", async () => {
+  const lane: RustLane = { key: "delivery", version: 1, title: "Delivery", aim: "Ship", document: "Before", status: "open" };
+  const fake = engine({ Orbit_Main: lane });
+  fake.setSession({ id: "scoped", canEditSettings: false, planningProjects: ["Orbit_Main"] });
+  const blocked: string[] = [];
+  const fetcher: typeof fetch = async (url, init) => {
+    const path = String(url);
+    if (/\/settings\/(profiles|dispatch|hosts|storage)$/.test(path)) {
+      blocked.push(path);
+      return new Response("unavailable", { status: 503 });
+    }
+    return fake.fetcher(url, init);
+  };
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  const projects = await adapter.rpc(api.projects, {});
+  assert.deepEqual(projects.map(p => p.name), ["Orbit"]);
+  const plans = await adapter.rpc(api.plans, {});
+  assert.deepEqual(plans.map(p => p.project), [projectKey("Orbit_Main")]);
+  assert.equal((await adapter.rpc(api.leadBoard, {})).cards[0]?.title, "An idea");
+  assert.equal((await adapter.rpc(api.decisionList, { status: "open" })).length, 1);
+  await adapter.rpc(api.laneDocumentEdit, { project: projectKey("Orbit_Main"), key: "delivery", version: 1, text: "After", author: "fixture" });
+  assert.equal(lane.document, "After");
+  assert.equal(blocked.length, 0);
+  assert.ok(fake.reads.includes("PUT /planning/Orbit_Main/lanes/delivery"));
+  assert.ok(!fake.reads.some(path => path.includes("/planning/lantern/")));
+  await assert.rejects(adapter.rpc(api.uiSnapshot, {}));
+  assert.ok(blocked.some(path => path.endsWith("/settings/profiles")));
+});
+
+test("a stalled board snapshot cannot hold Planning reads and writes", async () => {
+  const lane: RustLane = { key: "delivery", version: 1, title: "Delivery", aim: "Ship", document: "Before", status: "open" };
+  const fake = engine({ Orbit_Main: lane });
+  const pending: Array<() => void> = [];
+  const requests: string[] = [];
+  const adapter = createRustAdapter(createRustApi(async (url, init) => {
+    const path = String(url);
+    requests.push(`${init?.method ?? "GET"} ${path}`);
+    if (/\/settings\/(profiles|dispatch|hosts|storage)$/.test(path))
+      await new Promise<void>(resolve => pending.push(resolve));
+    return fake.fetcher(url, init);
+  }));
+  const snapshot = adapter.rpc(api.uiSnapshot, {});
+  try {
+    await waitFor(() => pending.length === 3, 2000, "stalled Settings requests");
+    const before = requests.length;
+    const outcome = await Promise.race([
+      (async () => {
+        await adapter.rpc(api.plans, {});
+        await adapter.rpc(api.laneDocumentEdit, { project: projectKey("Orbit_Main"), key: "delivery", version: 1, text: "After", author: "fixture" });
+        return "complete";
+      })(),
+      new Promise<string>(resolve => setTimeout(() => resolve("stalled"), 2000)),
+    ]);
+    assert.equal(outcome, "complete");
+    assert.equal(lane.document, "After");
+    assert.ok(!requests.slice(before).some(path => /\/settings\/(profiles|dispatch|hosts|storage)$/.test(path)));
+  } finally {
+    pending.forEach(release => release());
+    await snapshot;
+  }
+});
+
+for (const mode of ["failed", "stalled"] as const) test(`Planning selector renames and archives with Settings ${mode}`, async (t) => {
+  const fake = engine();
+  const blocked: string[] = [];
+  const releases: Array<() => void> = [];
+  const adapter = createRustAdapter(createRustApi(async (url, init) => {
+    const path = String(url);
+    if (/\/settings\/(profiles|dispatch|hosts|storage)$/.test(path)) {
+      blocked.push(path);
+      if (mode === "stalled") await new Promise<void>(resolve => releases.push(resolve));
+      return new Response("unavailable", { status: 503 });
+    }
+    return fake.fetcher(url, init);
+  }));
+  useNativeStubs();
+  const { MainSurface } = await import("../client/queue");
+  const { bindBoardShell } = await import("../client/shell");
+  const web = await import("../client/web/shell");
+  bindBoardShell({ ...web, Icon: () => null });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const h = React.createElement;
+  const boardTransport = createRustBoardTransport(async () => Response.json([]));
+  const ui = mount(h(QueryClientProvider, { client, children: h(web.WebContext.Provider, {
+    value: { transport: adapter, settings: false }, children: h(MainSurface, {
+      theme: { colors: new Proxy({}, { get: () => "#123" }) as never },
+      layout: { compact: false }, rustBoard: () => {}, boardTransport,
+    }),
+  }) }));
+  t.after(() => { releases.forEach(release => release()); ui.update(h(React.Fragment)); client.clear(); useNativeStubs(); });
+  await waitFor(() => blocked.length === 3, 4000, "failed initial board snapshot");
+  ui.press(/^Planning/);
+  await waitFor(() => Boolean(ui.query("Project row Orbit")), 4000, "Planning projects");
+  const before = blocked.length;
+  ui.press("Projects, All projects");
+  ui.press("Project actions for Orbit");
+  assert.ok(ui.query("Archive Orbit"));
+  assert.ok(ui.query("Remove Orbit from Nucleus"));
+  ui.press("Rename Orbit");
+  ui.type("Name for Orbit", "Orbit renamed");
+  ui.press("Save name for Orbit");
+  await waitFor(() => Boolean(ui.query("Project actions for Orbit renamed")), 4000, "renamed project");
+  ui.press("Project actions for Orbit renamed");
+  ui.press("Archive Orbit renamed");
+  await waitFor(() => !ui.query("Project row Orbit renamed"), 4000, "archived project hidden");
+  assert.equal(blocked.length, before, "selector writes do not fetch unrelated Settings");
+  assert.deepEqual((await adapter.rpc(api.projects, {})).map(p => p.name), ["Lantern"]);
+  assert.deepEqual((await adapter.rpc(api.plans, {})).map(p => p.project), ["lantern"]);
 });
 
 test("the Rust Hosts panel shows the running T3 endpoint and keeps saved overrides separate", async () => {
@@ -3020,12 +3130,14 @@ test("a project refusal settles lists until the paired session changes", async (
     fake.planningReads().filter((path) => path.includes("/lantern/")).length,
     1,
   );
+  assert.equal((await adapter.rpc(rustPlanningProjects, {})).canEditSettings, true);
   fake.setSession({
     id: "new-operator-session",
-    canEditSettings: true,
+    canEditSettings: false,
     planningProjects: null,
   });
   assert.equal(await adapter.refreshSession(), true);
+  assert.equal((await adapter.rpc(rustPlanningProjects, {})).canEditSettings, false);
   assert.deepEqual(
     (await decisions()).map(({ id }) => id),
     ["d-Orbit_Main", "d-lantern"],
