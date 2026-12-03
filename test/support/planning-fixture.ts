@@ -211,6 +211,7 @@ export function planningFixture() {
       lanes.push(lane(input));
     },
     invoke: async (method: string, input: unknown) => {
+      if (method === "projects") return projects;
       if (method === "queue.ui-snapshot") return uiSnapshot.output.parse({
         revision: 1,
         connected: true,

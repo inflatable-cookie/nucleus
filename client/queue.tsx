@@ -257,9 +257,9 @@ export function MainSurface({
   } = records;
   const projectActivity = useMemo(
     () =>
-      state && rustTasks.data
+      (view === "planning" ? planningProjectRows : state?.projects) && rustTasks.data
         ? rustProjectActivity(
-            state.projects,
+            (view === "planning" ? planningProjectRows : state?.projects) ?? [],
             rustTasks.data,
             leadsQuery.data?.activity ?? [],
           )
@@ -267,6 +267,8 @@ export function MainSurface({
     [
       state?.projects,
       state?.projectActivity,
+      planningProjectRows,
+      view,
       rustTasks.data,
       leadsQuery.data?.activity,
     ],

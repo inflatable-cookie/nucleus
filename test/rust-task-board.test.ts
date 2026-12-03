@@ -1607,7 +1607,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   await wait(150);
   const routes = ["/tasks", "/profiles/usage", "/settings/projects", "/settings/storage"];
   const beforeIdle = routes.map(count);
-  assert.deepEqual(beforeIdle, [1, 0, 1, 0], "entry reads the task list and the board's settings domains once, never Storage");
+  assert.deepEqual(beforeIdle, [1, 0, 4, 0], "entry reads the task list and discovers projects independently for each Planning collection, never Storage");
   for (let i = 0; i < 5; i++) {
     emit("invalidate", { taskId: "board-task", version: 8, detailOnly: true });
     await wait(1000);
