@@ -238,6 +238,32 @@ export function listenForPlanningIssues(
   };
 }
 
+/**
+ * A plan read publishes as each project settles: `begin` names the projects it
+ * reads, then each `settle` carries that project's plan (if any) and its failure.
+ * Only the latest read publishes, so a late read cannot replace a newer one.
+ */
+export type PlanningProgress =
+  | { kind: "begin"; projects: string[] }
+  | {
+      kind: "settle";
+      project: string;
+      plan: api.PlanningPlanSnapshot | undefined;
+      failure: string | undefined;
+    };
+type ReportPlanningProgress = (event: PlanningProgress) => void;
+const progressListeners = new WeakMap<RustApi, ReportPlanningProgress>();
+
+export function listenForPlanningProgress(
+  rust: RustApi,
+  report: ReportPlanningProgress,
+) {
+  progressListeners.set(rust, report);
+  return () => {
+    progressListeners.delete(rust);
+  };
+}
+
 const history = z.array(
   z.object({
     sequence: z.number().int(),
@@ -421,6 +447,8 @@ export function createRustPlanning(
   // an older pairing or an earlier refresh cannot replace the current notice.
   const latestRead = new Map<PlanningCollection, symbol>();
   const plansReadable = readableByPairing<api.PlanningPlanSnapshot>();
+  const emitPlanning = (event: PlanningProgress) =>
+    progressListeners.get(rust)?.(event);
   // A project's last readable result, kept per pairing. Only the current read
   // writes it, so a late read cannot replace a newer result. A failed read of a
   // project serves its kept result and reports it as failed. Access loss, an
@@ -429,13 +457,30 @@ export function createRustPlanning(
     collection: PlanningCollection,
     read: (row: ProjectRow, issues: string[]) => Promise<T[]>,
     readable?: (caller: RustBrowserSession) => Map<string, T[]>,
+    progress?: {
+      begin(keys: string[]): void;
+      settle(key: string, values: T[], failure: string | undefined): void;
+    },
   ) {
     const ticket = Symbol();
     latestRead.set(collection, ticket);
     const caller = await session();
     const kept = readable?.(caller);
+    let aborted = false;
+    // A read publishes only while it is the latest one for this pairing and has not lost authorization.
+    const current = async () =>
+      !aborted &&
+      latestRead.get(collection) === ticket &&
+      caller === (await session());
     try {
       const rows = await projects();
+      if (kept && (await current())) {
+        const present = new Set(rows.map((row) => row.id));
+        for (const id of [...kept.keys()]) if (!present.has(id)) kept.delete(id);
+      }
+      if (progress && (await current()))
+        progress.begin(rows.map((row) => row.board.key));
+      // Each project stores and publishes as its own read settles, so a slow or stalled project holds only itself.
       const results = await Promise.all(
         rows.map(async (row) => {
           const issues: string[] = [];
@@ -445,26 +490,30 @@ export function createRustPlanning(
             values = await read(row, issues);
             failed = values.length === 0 && issues.length > 0;
           } catch (error) {
-            if (isRustHttpError(error, 401)) throw error;
+            if (isRustHttpError(error, 401)) {
+              aborted = true;
+              throw error;
+            }
             issues.push(`${row.id} ${collection}: ${errorText(error)}`);
             failed = true;
           }
           const last = failed ? kept?.get(row.id) : undefined;
-          return { row, values: last ?? values, issues, failed };
+          const result = { row, values: last ?? values, issues, failed };
+          if ((kept || progress) && (await current())) {
+            if (kept && !failed) {
+              if (result.values.length) kept.set(row.id, result.values);
+              else kept.delete(row.id);
+            }
+            progress?.settle(
+              row.board.key,
+              result.values,
+              failed ? issues.join("\n") : undefined,
+            );
+          }
+          return result;
         }),
       );
-      const current =
-        latestRead.get(collection) === ticket && caller === (await session());
-      if (current && kept) {
-        const present = new Set(rows.map((row) => row.id));
-        for (const id of [...kept.keys()]) if (!present.has(id)) kept.delete(id);
-        for (const result of results) {
-          if (result.failed) continue;
-          if (result.values.length) kept.set(result.row.id, result.values);
-          else kept.delete(result.row.id);
-        }
-      }
-      if (current)
+      if (await current())
         listeners.get(rust)?.(
           collection,
           results.flatMap((result) => result.issues),
@@ -478,7 +527,10 @@ export function createRustPlanning(
         );
       return results.flatMap((result) => result.values);
     } catch (error) {
-      if (isRustHttpError(error, 401)) kept?.clear();
+      if (isRustHttpError(error, 401)) {
+        aborted = true;
+        kept?.clear();
+      }
       throw error;
     }
   }
@@ -639,7 +691,11 @@ export function createRustPlanning(
           issues.push(`${row.id} plan: ${errorText(error)}`);
           return [];
         }
-      }, plansReadable),
+      }, plansReadable, {
+        begin: (projects) => emitPlanning({ kind: "begin", projects }),
+        settle: (project, values, failure) =>
+          emitPlanning({ kind: "settle", project, plan: values[0], failure }),
+      }),
     "plan.get": async (input: { project?: string; version?: number }) => {
       const row = (await projects()).find(
         (entry) => entry.board.key === input.project,

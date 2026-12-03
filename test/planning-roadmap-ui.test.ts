@@ -797,6 +797,38 @@ test("a kept plan whose refresh failed takes no writes: Edit, Reopen and Save ar
   assert.equal(fresh.ui.query(/Plan may be out of date/), undefined);
 });
 
+test("an open Mark done confirmation closes when the plan goes stale and cannot close the lane", async () => {
+  const { PlanningTab } = await import("../client/planning-panel");
+  const closed: string[] = [];
+  const page = (error?: string) =>
+    h(PlanningTab, {
+      sections: [{ project: projects[0], latest, saved, ...(error ? { error } : {}) }],
+      lanes,
+      edits: { alpha: movedDraft },
+      selectedLane: "",
+      step: "plan",
+      compact: false,
+      busy: false,
+      lanePanel: null,
+      onStep: () => {},
+      onOpenLane: () => {},
+      onEdit: () => {},
+      onSave: () => {},
+      onCancel: () => {},
+      onCloseLane: (lane: string) => closed.push(lane),
+      c,
+      projectActivity: recentProjectActivity(projects),
+    });
+  const ui = mount(page());
+  ui.press("1 unplanned lanes");
+  ui.press("Mark done Title unplanned");
+  assert.ok(ui.all("Mark Title unplanned done confirmation").length > 0);
+  ui.update(page("Timed out"));
+  assert.equal(ui.all("Mark Title unplanned done confirmation").length, 0, "the confirmation closes");
+  assert.equal(ui.all("Mark Title unplanned done").length, 0, "its confirm button goes with it");
+  assert.deepEqual(closed, []);
+});
+
 test("a draft based on an older version is kept, cannot be saved, and offers Reapply or Reload", async () => {
   // Someone saved version 5 while the draft sat on version 4: n2 was dropped and joined was added at Later.
   const v5: ProjectPlan = {

@@ -154,7 +154,9 @@ Replaces the Plan column in Spec 026's Planning tab.
   Reopen, Mark done and Save wait until a fresh read succeeds; the draft is kept.
   The kept version is per project and per pairing. Other projects stay editable,
   and an expired authorization, an archived or removed project or a new pairing
-  drops it. A late read never replaces a newer result. Loading shows its own state.
+  drops it. Each project's plan publishes as its own read settles, so a stalled or
+  failing project holds only itself, on a cold load as well as a refresh. A late
+  read never replaces a newer result. Loading shows its own state.
 - **Done:** the "Finished lanes" row, collapsed, with a count, newest first.
 - Milestone qualifications live in the task's lane document
   ([milestone QA](../contracts/milestone-qa.md)).

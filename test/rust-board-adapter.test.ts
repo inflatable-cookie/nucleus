@@ -26,7 +26,7 @@ import {
   RustUnsupported,
 } from "../client/web/rust-adapter";
 import { readProjectScope, writeProjectScope } from "../shared/project-scope";
-import { listenForPlanningIssues } from "../client/web/rust-planning";
+import { listenForPlanningIssues, listenForPlanningProgress } from "../client/web/rust-planning";
 import { rustPlanningProjects, rustProfileUsage, rustProjectArchive } from "../client/rust-contracts";
 import { profileUsage } from "../client/settings-profile-helpers";
 import { nightlyProviders } from "./support/pool-shapes";
@@ -2440,8 +2440,12 @@ test("built board keeps a project's last plan through a delayed, then failed, re
   await waitFor(() => hasText("The latest plan could not be refreshed"), 10000, "stale plan");
   assert.ok(status("Lantern"), "the kept plan is still on screen");
   assert.equal(disabled("Edit Lantern plan"), true, "a stale plan takes no edits");
+  // Selecting the other project's row shows its own roadmap, whose Edit stays enabled.
+  (status("Orbit") as HTMLElement | null)?.click();
+  await waitFor(() => Boolean(control("Edit Orbit plan")), 10000, "orbit roadmap");
   assert.equal(disabled("Edit Orbit plan"), false, "the other project stays editable");
-  assert.ok(status("Orbit"));
+  (status("Lantern") as HTMLElement | null)?.click();
+  await waitFor(() => Boolean(control("Retry refreshing Lantern plan")), 10000, "lantern roadmap");
 
   failing = false;
   control("Retry refreshing Lantern plan")?.click();
@@ -2453,6 +2457,76 @@ test("built board keeps a project's last plan through a delayed, then failed, re
   planFrame();
   await waitFor(() => !status("Lantern") && hasText("Couldn’t load this plan"), 10000, "expired pairing");
   assert.equal(hasText("The latest plan could not be refreshed"), false);
+});
+
+test("a stalled project's plan read does not hold a healthy project back: each plan publishes as its read settles", async () => {
+  const fake = engine();
+  let hold = false;
+  let release: (() => void) | undefined;
+  const adapter = createRustAdapter(createRustApi(async (url, init) => {
+    if (String(url).endsWith("/planning/lantern/plan") && hold)
+      await new Promise<void>((resolve) => { release = resolve; });
+    return fake.fetcher(url, init);
+  }));
+  const settled: string[] = [];
+  listenForPlanningProgress(adapter.rust, (event) => {
+    if (event.kind === "settle") settled.push(`${event.project}:${event.plan ? "plan" : "none"}`);
+  });
+  const orbit = projectKey("Orbit_Main");
+  hold = true;
+  const pending = adapter.rpc(api.plans, {});
+  await waitFor(() => settled.includes(`${orbit}:plan`), 4000, "healthy project settles first");
+  assert.equal(settled.includes("lantern:plan"), false, "the stalled project has not settled");
+  await waitFor(() => Boolean(release), 4000, "stalled read held");
+  release?.();
+  const plans = await pending;
+  assert.ok(plans.some((plan) => plan.project === "lantern"));
+  assert.ok(settled.includes("lantern:plan"));
+});
+
+test("built board shows a healthy project's plan while another project's first plan read is still held, then the held project joins", async (t) => {
+  const fake = engine();
+  let hold = true;
+  let release: (() => void) | undefined;
+  let frames: ReadableStreamDefaultController<Uint8Array> | undefined;
+  const output = join(process.env.TMPDIR!, "planning-cold-board");
+  const { buildEngineBoard } = await (new Function("return import('../scripts/build-web.mjs')")() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
+  await buildEngineBoard(output);
+  const bundle = await readFile(join(output, "app.js"), "utf8");
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', {
+    url: "http://127.0.0.1:4319/", runScripts: "dangerously", pretendToBeVisual: true,
+  });
+  t.after(() => dom.window.close());
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = String(input);
+    if (path === "/api/engine/events") return new Response(new ReadableStream({
+      start(controller) {
+        frames = controller;
+        controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
+        init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
+      },
+    }));
+    if (path === "/api/engine/theme") return Response.json({ theme: null });
+    if (path.endsWith("/planning/lantern/plan") && hold)
+      await new Promise<void>((resolve) => { release = resolve; });
+    return fake.fetcher(input, init);
+  };
+  Object.assign(dom.window, { innerWidth: 1280, matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }), fetch: fetcher, TextDecoder, TextEncoder, AbortController });
+  Object.defineProperty(dom.window, "crypto", { value: webcrypto });
+  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", { value: () => ({ fillStyle: "" }) });
+  const doc = dom.window.document;
+  const status = (name: string) => doc.querySelector(`[aria-label^="Status for ${name}:"]`);
+  dom.window.eval(`(() => { ${bundle} })()`);
+  await waitFor(() => Boolean(doc.querySelector('[aria-label^="Planning,"]')), 10000, "built board ready");
+  doc.querySelector<HTMLElement>('[aria-label^="Planning,"]')?.click();
+  await waitFor(() => Boolean(status("Orbit")), 10000, "healthy project while the other is held");
+  assert.ok(doc.querySelector('[aria-label="Loading plan for Lantern"]'), "the held project still reads");
+  assert.equal(status("Lantern"), null);
+  await waitFor(() => Boolean(release), 10000, "held first read");
+  hold = false;
+  release?.();
+  await waitFor(() => Boolean(status("Lantern")), 10000, "held project joins");
+  void frames;
 });
 
 test("Needs you uses the pending inventory and history retains older task decisions", async () => {

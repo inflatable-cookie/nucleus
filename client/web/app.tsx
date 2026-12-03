@@ -14,10 +14,14 @@ import {
   listenForRustChanges,
   isRustHttpError,
 } from "./rust-board";
-import { listenForPlanningIssues } from "./rust-planning";
+import {
+  listenForPlanningIssues,
+  listenForPlanningProgress,
+} from "./rust-planning";
 import { createRustAdapter } from "./rust-adapter";
 import { DevicePairPrompt } from "./device-pairing";
 import { boardThemeFromT3 } from "../../hosts/t3code/board-theme";
+import type * as api from "../../shared/contracts";
 
 export function WebApp() {
   const [planningIssues, setPlanningIssues] = useState<Record<string, string>>(
@@ -74,6 +78,31 @@ export function WebApp() {
         },
       }),
     [sessionEpoch],
+  );
+  // Each project's plan reaches the board as its own read settles, so a slow project
+  // never holds the others back. The final list from the read replaces these results.
+  useEffect(
+    () =>
+      listenForPlanningProgress(adapter.rust, (event) => {
+        if (event.kind === "begin") {
+          const reading = event.projects;
+          query.setQueryData<api.PlanningPlanSnapshot[]>(["nucleus", "plans"], (plans) =>
+            plans?.filter((plan) => reading.includes(plan.project)),
+          );
+          return;
+        }
+        query.setQueryData<api.PlanningPlanSnapshot[]>(["nucleus", "plans"], (plans) => [
+          ...(plans ?? []).filter((plan) => plan.project !== event.project),
+          ...(event.plan ? [event.plan] : []),
+        ]);
+        setFailedPlans((previous) => {
+          const next = { ...previous };
+          if (event.failure) next[event.project] = event.failure;
+          else delete next[event.project];
+          return next;
+        });
+      }),
+    [adapter, query],
   );
   const invalidateRust = useMemo(() => createRustInvalidator(query), [query]);
   const context = useMemo(

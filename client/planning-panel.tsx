@@ -1,4 +1,4 @@
-import React, { type ReactNode, useState } from "react";
+import React, { type ReactNode, useEffect, useState } from "react";
 import {
   Modal,
   Pressable,
@@ -163,6 +163,10 @@ function PlanEditor({
   const stale = Boolean(edit && planDraftStale(edit.version, latest));
   // A kept version whose refresh failed: lane writes and Save wait until it reads again.
   const readStale = Boolean(latest && error);
+  // A confirmation opened on a fresh plan closes once the plan is kept stale: its save would act on the stale plan.
+  useEffect(() => {
+    if (readStale) setConfirmLane(null);
+  }, [readStale]);
   const changed = Boolean(edit && !sameOrder(edit.entries, basePlan));
   const saveError = saveErrors?.[project.key];
   // Save is refused, with the reason shown, rather than sent and failed.
@@ -670,7 +674,7 @@ function PlanEditor({
         </>
       )}
 
-      {confirmLane && onCloseLane && (
+      {confirmLane && onCloseLane && !readStale && (
         <MarkDoneConfirm
           c={c}
           lane={
