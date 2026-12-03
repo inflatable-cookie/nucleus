@@ -11,6 +11,7 @@ use crate::tests::{archive_snapshot_reply, create_fixture_commit, git};
 
 mod cleanup_obligation;
 mod locked_closing;
+mod registration_alias;
 
 struct ReleaseGit(Arc<git_gate::Gate>);
 

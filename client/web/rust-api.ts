@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { capabilityLevels } from "../../shared/schema/settings/capability";
 import { plannerModelSchema } from "../../shared/schema/settings/capacity";
+import { projectRemovalCleanupSchema } from "../../shared/schema/project-management";
 import {
   CANONICAL_PROVIDERS,
   THINKING_LEVELS,
@@ -383,6 +384,7 @@ export function createRustApi(fetcher: typeof fetch = fetch) {
         z.object({
           project,
           digest: z.string(),
+          checkoutCleanups: z.array(projectRemovalCleanupSchema),
           tasks: z.array(
             z.object({
               taskId: z.string(),

@@ -290,6 +290,12 @@ fn routes(
         .route("/v1/planning/tell", post(tell))
         .route("/v1/tasks/{id}/watch", post(watch_task))
         .route("/v1/tasks/{id}/unwatch", post(unwatch_task))
+        .merge(
+            planner_actions::cleanup_routes().route_layer(middleware::from_fn_with_state(
+                api.clone(),
+                authorize_checkout_cleanup,
+            )),
+        )
         .route("/v1/tasks/{id}/watchers", get(watchers_task))
         .route(
             "/v1/runs/{task}/{instance}/watch",
@@ -524,6 +530,19 @@ async fn authorize(
     let caller =
         request_controller(&api, &supplied, request.headers()).ok_or(ApiError::Unauthorized)?;
     reauthorize_controller(&api, &caller.scope).await?;
+    caller.extend(&mut request);
+    Ok(next.run(request).await)
+}
+
+async fn authorize_checkout_cleanup(
+    State(api): State<Api>,
+    mut request: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    let caller = controller_caller(&api, request.headers())?;
+    api.service
+        .authorize_checkout_cleanup(&caller.scope)
+        .await?;
     caller.extend(&mut request);
     Ok(next.run(request).await)
 }
@@ -1873,7 +1892,8 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
             | nucleus_store::StoreError::DependencyCycle { .. }
             | nucleus_store::StoreError::AllowanceNotExhausted
             | nucleus_store::StoreError::NumbersNeedSeed
-            | nucleus_store::StoreError::PlanningConflict,
+            | nucleus_store::StoreError::PlanningConflict
+            | nucleus_store::StoreError::ProjectCleanupPending,
         ) => StatusCode::CONFLICT,
         _ => StatusCode::SERVICE_UNAVAILABLE,
     }

@@ -135,6 +135,8 @@ pub enum StoreError {
     DuplicateDecisionOptionLabel,
     #[error("planning record conflicts with the current state")]
     PlanningConflict,
+    #[error("Resolve the project's checkout cleanup obligations before removing it.")]
+    ProjectCleanupPending,
     #[error("project {0:?} has already received 20 tells in the last hour. Send later.")]
     TellRateLimit(String),
     #[error("this worker run has already queued three notices")]
@@ -189,7 +191,15 @@ impl AccountedUpdate<'_> {
                 tells::insert_tell_in_tx(tx, project, tell, id)?;
             }
             Some(AccountedEffect::CheckoutCleanup(finding, object)) => {
-                checkout_cleanup::open(tx, &task.identity().id, finding, Some(object), at)?;
+                let id = &task.identity().id;
+                let opened = checkout_cleanup::open(tx, id, finding, Some(object), at)?;
+                if !opened && !tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM task_checkout_cleanup WHERE task_id = ?1 AND resolved IS NULL)",
+                    [id],
+                    |row| row.get(0),
+                )? {
+                    return Err(StoreError::StaleTask);
+                }
             }
             None => {}
         }

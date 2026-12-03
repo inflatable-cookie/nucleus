@@ -766,6 +766,7 @@ export type RoadmapSection = {
  */
 export function ProjectRoadmapView({
   section,
+  savedVersion,
   group,
   badge,
   lanes,
@@ -782,6 +783,7 @@ export function ProjectRoadmapView({
   c,
 }: {
   section: RoadmapSection;
+  savedVersion?: number;
   group: ProjectGroup;
   badge?: ProjectBadge | null;
   lanes: LaneView[];
@@ -974,6 +976,7 @@ export function ProjectRoadmapView({
             </Text>
           </View>
           <Text style={{ ...body(c), color: r.muted }}>
+            {savedVersion !== undefined ? `Saved version ${savedVersion}. ` : ""}
             {planUpdatedLine(latest, (at) => decisionAge(at))}
           </Text>
         </View>
@@ -1040,7 +1043,7 @@ export function ProjectRoadmapView({
         >
           <Text style={{ ...meta(c), color: r.warning }}>
             The latest plan could not be refreshed: {error}. This may be out of
-            date. Edit and Reopen wait until it reads again.
+            date. Edit and Reopen wait until it reads again. Showing version {latest.version}.
           </Text>
           {onRetry && (
             <View style={row}>

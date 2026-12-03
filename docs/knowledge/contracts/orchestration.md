@@ -477,7 +477,9 @@ the result if cleanup cannot run.
 The task keeps custody until the claimed step settles, including after a volume
 deadline. A late call cannot claim a further step. An absent checkout counts as
 retired only once Nucleus can rule out a matching Git registration, including
-after Git exits. An unreadable backlink leaves retirement pending for retry.
+after Git exits. An unreadable backlink or an unresolved parent alias for a
+registration with the task checkout's basename leaves retirement pending for
+retry. A parent that resolves elsewhere rules out that candidate.
 Nucleus rechecks eligibility before recording retirement. The trash is
 recoverable for at least 24 hours after the move into it.
 The background prune keeps an entry while the process census
@@ -494,6 +496,11 @@ custody through its matching prunable Git registration. Git-ignored output goes
 with the checkout. Modified, added, non-ignored untracked or uncertain contents
 retain it. A cancelled task retires a clean or deletion-only checkout once its
 HEAD is proved published on an origin branch.
+
+For Cancelled and no-PR Done tasks, a busy local ancestry check leaves retirement
+pending until the check permit returns or the scheduler retry comes due. The
+forge can prove ancestry when Git lacks the advertised commit. After either
+proof, Nucleus rereads the branch tip before retiring the checkout.
 
 A detached task directory with files and no Git registration stays in place.
 An empty detached directory can enter recoverable trash under the same guards
@@ -527,9 +534,14 @@ Deliberately reopening a terminal task lets its next closeout assess the
 checkout again. Earlier dispositions remain in task history.
 Acknowledging a notice leaves the obligation open.
 
+Archiving a project leaves its checkout obligations actionable. The responsible
+planner can list, inspect and record a disposition while the project is archived.
+The task's routable origin keeps responsibility, with the current claimed planner
+and other verified project planners as fallbacks. See [project removal](service-boundary.md#planner-actions).
+
 Already archived, absent and deleted threads count as settled for archival.
 Retirement waits while a listed task thread is active or has unknown activity.
-See [Spec 070 rulings 34, 58, 84 and 85](../specs/070-small-engine.md#rulings)
+See [Spec 070 rulings 34, 58 and 84–86](../specs/070-small-engine.md#rulings)
 and [worktree custody](../../../engine/crates/nucleus-work/src/lib.rs).
 
 ### Published source

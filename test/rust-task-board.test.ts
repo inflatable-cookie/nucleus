@@ -1435,7 +1435,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       assert.ok(operator);
       const project = fixtureProject();
       if (init?.method !== "POST") {
-        return Response.json({ project, digest: "confirmed-project-revision", tasks: [] });
+        return Response.json({ project, digest: "confirmed-project-revision", tasks: [], checkoutCleanups: [] });
       }
       const body = JSON.parse(String(init.body));
       assert.deepEqual(body, { digest: "confirmed-project-revision", reason: "Fixture retired" });

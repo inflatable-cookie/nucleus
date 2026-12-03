@@ -4,7 +4,7 @@ use nucleus_core::{
     Action, Authority, CommandError, Head, Identity, Phase, ReportArtifact, Role, Task, WaitReason,
     Workspace,
 };
-use nucleus_forge::{Branches, ForgeError};
+use nucleus_forge::Branches;
 use nucleus_hosts::{HostError, NoticeOutcome, NoticeState, T3};
 use nucleus_store::{
     DispatchMode, EventDraft, StoreError, TaskRow,
@@ -950,8 +950,11 @@ impl Service {
         let branches = report_branches(identity, checkout)?;
         self.verify_published_head(checkout, head, &branches, &identity.base)
             .await
-            .inspect_err(|error| crate::pass::record_forge_failure(self, error))
-            .map_err(Into::into)
+            .inspect_err(|error| {
+                if let ServiceError::Forge(error) = error {
+                    crate::pass::record_forge_failure(self, error);
+                }
+            })
     }
 
     async fn verify_published_head(
@@ -960,7 +963,7 @@ impl Service {
         head: &Head,
         branches: &Branches,
         base: &str,
-    ) -> Result<bool, ForgeError> {
+    ) -> Result<bool, ServiceError> {
         let mut advertised = self.forge.published_branches(branches).await?;
         advertised.sort_by_key(|(branch, _)| {
             if branch == checkout.branch() {
@@ -972,6 +975,11 @@ impl Service {
             }
         });
         for (branch, tip) in advertised {
+            #[cfg(test)]
+            self.volume
+                .gates
+                .pause(checkout.task(), "before comparing published heads")
+                .await;
             let (ancestor, descendant) = (head.clone(), tip.clone());
             let local = self
                 .checkout_job(
@@ -983,6 +991,7 @@ impl Service {
                 .await;
             let contained = match local {
                 Ok(contained) => contained,
+                Err(error) if crate::volume::busy(&error) => return Err(error.into()),
                 Err(_) => self.forge.contains(branches, head, &tip).await?,
             };
             if contained && self.forge.branch_head(branches, &branch).await? == tip {

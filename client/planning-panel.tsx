@@ -988,6 +988,7 @@ export function PlanningTab({
   lanesError,
   edits,
   saveErrors,
+  savedVersions,
   selectedLane,
   selectedLaneProject,
   step,
@@ -1019,6 +1020,7 @@ export function PlanningTab({
   lanes: LaneView[];
   edits: Record<string, PlanEdit>;
   saveErrors?: Record<string, string>;
+  savedVersions?: Record<string, number>;
   selectedLane: string;
   selectedLaneProject?: string;
   step: PlanningStep;
@@ -1225,6 +1227,7 @@ export function PlanningTab({
         // Each project's roadmap keeps its own History and Finished state.
         key={section.project.key}
         section={section}
+        savedVersion={savedVersions?.[project]}
         group={groupOf(section)}
         badge={badgeFor(section.project)}
         lanes={lanes}

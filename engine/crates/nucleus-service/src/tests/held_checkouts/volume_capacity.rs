@@ -8,6 +8,7 @@ const ALLOCATE: &str = "allocating the task checkout";
 const RETIRE: &str = "removing the task checkout";
 
 mod published_fetch;
+mod terminal_comparison;
 
 impl Fixture {
     async fn detached_retirement(&self, id: &str) {

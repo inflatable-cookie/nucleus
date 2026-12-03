@@ -9,8 +9,9 @@ export const planEntrySchema = z.object({ lane: laneKeySchema, note: z.string().
 /** A plan entry whose lane is now done or abandoned, as read from the plan's history (Spec 041 Done band). */
 export const planDoneEntrySchema = planEntrySchema.extend({ status: z.enum(["done", "abandoned"]), closedAt: z.string().nullable() }).strict();
 
+/** The saved order has no count cap: the native store checks lanes, repeats and completion criteria (Spec 041). */
 function orderedEntries(entry: typeof planEntrySchema) {
-  return z.array(entry).max(200)
+  return z.array(entry)
     .refine(entries => new Set(entries.map(step => step.lane)).size === entries.length, "Duplicate lane key");
 }
 

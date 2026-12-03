@@ -48,6 +48,10 @@ A project's plan is its roadmap: an ordered list of lanes, each a step.
   `now`, `next` or `later`; existing entries keep their value. `doneWhen` is one
   line (no CR or LF, at most 300 characters; Tom, 2026-10-04: multi-part criteria
   and lists belong in the lane document) saying what finishes the step; existing entries have none.
+- A plan has no step-count cap. The board reads every saved step and saves every
+  reorder; the native store is the one validator (known lanes, no repeats,
+  `doneWhen`, the expected version, and the request byte bound). A board-side
+  limit must not stand in for the store's checks (nucleus#1803).
 - **Done** is not a horizon. A plan entry whose lane is `done` or `abandoned`
   shows in a collapsed Done band with its close date and note, and leaves the
   order.
@@ -139,7 +143,9 @@ Replaces the Plan column in Spec 026's Planning tab.
   reorders steps or changes a horizon: accessible Up and Down, Move to Now /
   Next / Later, Add to plan for unplanned lanes, a visible draft with Save plan
   and Cancel (Tom, 2026-11-07: no drag-only ordering). A save writes a plan
-  version against the version the draft was based on.
+  version against the version the draft was based on. The board acknowledges the
+  version returned by the committed write. A later refresh is a separate read;
+  its failure keeps the committed version and never retries the write.
 - **Conflict:** when the saved plan moves past the draft's version, the draft
   stays on screen and cannot be saved. Reapply moves its order and horizons onto
   the saved plan (steps the saved plan no longer has leave the draft); Reload
