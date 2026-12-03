@@ -309,6 +309,33 @@ async fn worker_notice_pins_destinations_and_limits_new_admissions() {
 }
 
 #[tokio::test]
+async fn worker_notice_replays_the_receipt_after_destination_archival_and_removal() {
+    let case = NoticeCase::new().await;
+    let first = case.send(&case.beta).await;
+    assert_eq!(first["deliveries"][0]["status"], "queued");
+
+    for removed in [false, true] {
+        {
+            let mut state = case.registry.service.state.lock().await;
+            let projects = &mut state.settings.projects.as_mut().unwrap().projects;
+            if removed {
+                projects.remove(&case.beta).unwrap();
+            } else {
+                projects.get_mut(&case.beta).unwrap().archived = true;
+            }
+        }
+        assert_eq!(case.send(&case.beta).await, first);
+        let response = case.request(json!(&case.beta), "A new notice").await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            json_body(response).await["error"],
+            "Destination planner is unavailable. Nothing was queued."
+        );
+    }
+    assert!(case.registry.notices.lock().unwrap().sends.is_empty());
+}
+
+#[tokio::test]
 async fn worker_notice_requires_the_current_worker_ticket() {
     let case = NoticeCase::new().await;
     let service = &case.registry.service;

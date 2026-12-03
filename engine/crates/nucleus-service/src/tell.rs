@@ -144,6 +144,14 @@ impl Service {
         if !allowed.iter().any(|id| id == project) {
             return Err(ServiceError::WorkerNoticeDenied);
         }
+        let digest = Sha256::digest(
+            serde_json::to_vec(&(project, text)).map_err(nucleus_store::StoreError::from)?,
+        );
+        let key = format!("{WORKER_NOTICE_PREFIX}{instance}:{}", hex::encode(digest));
+        let now = tell_clock();
+        if let Some(replay) = state.store.tell_replay(&key, now)? {
+            return Ok(replay.into());
+        }
         let unavailable = || {
             ServiceError::PlannerEnrollmentUnavailable(
                 "Destination planner is unavailable. Nothing was queued.",
@@ -157,14 +165,6 @@ impl Service {
             .is_none_or(|project| project.archived)
         {
             return Err(unavailable());
-        }
-        let digest = Sha256::digest(
-            serde_json::to_vec(&(project, text)).map_err(nucleus_store::StoreError::from)?,
-        );
-        let key = format!("{WORKER_NOTICE_PREFIX}{instance}:{}", hex::encode(digest));
-        let now = tell_clock();
-        if let Some(replay) = state.store.tell_replay(&key, now)? {
-            return Ok(replay.into());
         }
         let projects = vec![project.to_owned()];
         let (routed, _) = self.project_recipients(&mut state, projects, "")?;
