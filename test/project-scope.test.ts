@@ -582,7 +582,7 @@ test("026-14b one header selector scopes every view through the selection alone"
     /planningLaneLeads\(\s*boardLeads,\s*planningLane,\s*projects \?\? \[\],/,
     "Planning lane leads",
   );
-  assert.match(ui, /usePlanningLane\(planningInScope,/);
+  assert.match(ui, /usePlanningLane\(scope.projects,/);
   assert.match(
     ui,
     /<ProjectSelector\s+projects=\{\(view === "planning" \? planningProjectRows : state\?\.projects\) \?\? \[\]\}/,

@@ -121,7 +121,9 @@ Replaces the Plan column in Spec 026's Planning tab.
   aim and status, and each project that lists it with the lane's horizon there.
   Opening one opens the lane page and keeps the originating plan context: the
   search stays in the list pane, and a lane found outside the selected projects
-  stays open. A shared lane has no single global order, so no step counter is
+  stays open until the project filter changes or a complete read confirms it is gone.
+  Lane selection and item labels use the project and lane key together; an incomplete
+  read does not clear the selection. A shared lane has no single global order, so no step counter is
   shown. Loading, a failed read and a stale plan stay distinct from an empty
   result, and no first page is presented as a total.
 - **Now**, **Next** and **Later** are columns of lane cards (nucleus#1531, Tom

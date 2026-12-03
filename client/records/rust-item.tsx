@@ -159,7 +159,7 @@ export function RustItemDialog({
   compact?: boolean;
   c: Colors;
   onClose: () => void;
-  laneName: (key: string) => string;
+  laneName: (project: string, key: string) => string;
   badge: (projectKey: string) => ProjectBadge | null;
   /** The promoted task's board summary, joined from the board's task list. */
   task: (id: string) => RustTask | undefined;
@@ -813,7 +813,7 @@ function EditForm({
 }
 
 /** Lanes, repositories and author under the body. */
-function ContextLine({ c, item, laneName }: { c: Colors; item: ItemDetail; laneName: (key: string) => string }) {
+function ContextLine({ c, item, laneName }: { c: Colors; item: ItemDetail; laneName: (project: string, key: string) => string }) {
   const r = roles(c);
   const label = (text: string) => <Text style={{ ...metaText(c), fontWeight: "600" }}>{text}</Text>;
   return (
@@ -823,7 +823,7 @@ function ContextLine({ c, item, laneName }: { c: Colors; item: ItemDetail; laneN
           {label(item.lanes.length > 1 ? "Lanes" : "Lane")}
           {item.lanes.map((lane) => (
             <Text key={lane} style={{ ...metaText(c), paddingHorizontal: space.xs, borderRadius: radius.full, backgroundColor: r.raised }}>
-              {laneName(lane)}
+              {laneName(item.projectKey, lane)}
             </Text>
           ))}
         </View>

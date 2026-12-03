@@ -88,24 +88,26 @@ export function usePanelScope(
   return [scope, setScope];
 }
 
-/** The Planning tab's open lane. `inScope` lists the lanes the selection reaches, or
- * null while loading; a lane that leaves scope closes and the compact view returns to the plan. */
+/** Keep the project and lane together, including when search opens outside the filter. */
 export function usePlanningLane(
-  inScope: string[] | null,
+  scope: readonly string[],
+  exists: (project: string, lane: string) => boolean | null,
   onLeave: () => void = () => {},
 ) {
-  const [selection, setSelection] = useState<{ lane: string; project?: string }>({ lane: "" });
+  const [selection, setSelection] = useState<{ lane: string; project?: string; scope: string }>({ lane: "", scope: "" });
   const [step, setStep] = useState<PlanningStep>("plan");
   const { lane, project } = selection;
-  const scopeKey = inScope?.join("\n") ?? null;
+  const scopeKey = JSON.stringify([...scope].sort());
+  const present = project && lane ? exists(project, lane) : null;
   useEffect(() => {
-    if (lane && inScope && !inScope.includes(lane)) {
-      setSelection({ lane: "" });
+    const outsideChangedScope = selection.scope !== scopeKey && scope.length > 0 && project && !scope.includes(project);
+    if (lane && (outsideChangedScope || present === false)) {
+      setSelection({ lane: "", scope: scopeKey });
       setStep("plan");
       onLeave();
     }
-  }, [lane, scopeKey]);
-  const setLane = (key: string, project?: string) => setSelection({ lane: key, project });
+  }, [lane, project, scopeKey, present]);
+  const setLane = (key: string, project?: string) => setSelection({ lane: key, project, scope: scopeKey });
   return { lane, project, setLane, step, setStep };
 }
 

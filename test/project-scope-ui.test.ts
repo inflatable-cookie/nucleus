@@ -402,31 +402,27 @@ test("Spec 027 #11 retired 2026-11-22: the rendered selector has no Parked heade
   assert.ok(planning.get("Plan for project-a-accelerator"));
 });
 
-test("026-14a rendered: a planning lane that leaves the selection closes and the compact view returns to the plan", async () => {
+test("planning selection keeps the project with a lane across scope and partial reads", async () => {
   const { usePlanningLane } = await load();
-  let api: ReturnType<typeof usePlanningLane> | null = null,
-    left = 0;
-  function Harness({ inScope }: { inScope: string[] | null }) {
-    api = usePlanningLane(inScope, () => {
-      left++;
-    });
+  let api: ReturnType<typeof usePlanningLane> | null = null, left = 0;
+  function Harness({ scope, records }: { scope: string[]; records: Record<string, string[] | null> }) {
+    api = usePlanningLane(scope, (project, key) => records[project]?.includes(key) ?? null, () => { left++; });
     return null;
   }
-  const ui = mount(h(Harness, { inScope: ["a-only", "shared"] }));
-  api!.setLane("a-only");
+  const both = { a: ["shared"], b: ["shared"] };
+  const ui = mount(h(Harness, { scope: ["a"], records: both }));
+  api!.setLane("shared", "a");
   api!.setStep("lane");
-  assert.equal(api!.lane, "a-only");
-  ui.update(h(Harness, { inScope: null }));
-  assert.equal(api!.lane, "a-only", "loading keeps the lane");
-  ui.update(h(Harness, { inScope: ["b-only", "shared"] }));
-  assert.equal(api!.lane, "");
+  ui.update(h(Harness, { scope: ["b"], records: both }));
+  assert.equal(api!.lane, "", "a namesake in the new scope does not retain the selection");
   assert.equal(api!.step, "plan");
-  assert.equal(left, 1);
-  api!.setLane("shared");
+  api!.setLane("shared", "a");
   api!.setStep("lane");
-  ui.update(h(Harness, { inScope: ["shared"] }));
-  assert.equal(api!.lane, "shared", "a shared lane stays open");
-  assert.equal(api!.step, "lane");
+  ui.update(h(Harness, { scope: ["b"], records: { a: null, b: ["shared"] } }));
+  assert.equal(api!.project, "a", "an incomplete read keeps a cross-scope search selection");
+  ui.update(h(Harness, { scope: ["b"], records: { a: [], b: ["shared"] } }));
+  assert.equal(api!.lane, "", "a complete missing record clears the selected project, even with a namesake");
+  assert.equal(left, 2);
 });
 
 test("026-14a a lane shared by two projects shows only the selected projects' leads", () => {
@@ -460,7 +456,7 @@ test("026-14a a lane shared by two projects shows only the selected projects' le
 test("026-14a/14b rendered Planning: two selected projects show both plans, none shows all, compact opens the lane in a modal over the plan", async () => {
   const { ProjectSelector, usePlanningLane, useProjectScope } = await load();
   const { PlanningTab } = await import("../client/planning-panel");
-  const { planningScopeLanes, scopedProjects } = await import(
+  const { scopedProjects } = await import(
     "../shared/project-scope"
   );
   const entry = (lane: string, horizon: "now" | "next" | "later" = "now") => ({
@@ -512,9 +508,7 @@ test("026-14a/14b rendered Planning: two selected projects show both plans, none
     const [edits, setEdits] = React.useState<
       Record<string, { entries: ReturnType<typeof entry>[]; version: number }>
     >({});
-    const planning = usePlanningLane(
-      planningScopeLanes(projects, scope.projects, plans as never, lanes),
-    );
+    const planning = usePlanningLane(scope.projects, () => true);
     return h(
       React.Fragment,
       null,
@@ -536,8 +530,8 @@ test("026-14a/14b rendered Planning: two selected projects show both plans, none
         step: planning.step,
         onStep: planning.setStep,
         selectedLane: planning.lane,
-        onOpenLane: (lane) => {
-          planning.setLane(lane);
+        onOpenLane: (lane, project) => {
+          planning.setLane(lane, project);
           planning.setStep("lane");
         },
         lanes: lanes as never,
