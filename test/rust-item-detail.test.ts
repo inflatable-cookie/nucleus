@@ -612,6 +612,11 @@ test("an acknowledged edit keeps its save when the item read is lost; the retry 
   assert.equal(engine.item("acowtancy", "i-edit-lost").title, "After the lost read");
   assert.equal(writesTo(engine, "/items/i-edit-lost"), 1);
   assert.equal(await eventCount(engine, "i-edit-lost", "edit", "acowtancy"), 1);
+  const reloaded = await open(engine, "i-edit-lost", "acowtancy", "lead");
+  assert.equal(state(reloaded.ui), "State: Open");
+  assert.match(reloaded.ui.text(), /After the lost read/);
+  assert.equal(writesTo(engine, "/items/i-edit-lost"), 1, "a reload writes nothing");
+  assert.equal(await eventCount(engine, "i-edit-lost", "edit", "acowtancy"), 1, "a reload appends nothing");
 });
 
 test("an acknowledged reopen keeps one event when the item read is lost; the retry only reads", async () => {
@@ -630,6 +635,10 @@ test("an acknowledged reopen keeps one event when the item read is lost; the ret
   await waitFor(() => state(ui) === "State: Open", 4000, "reopened after the retry read");
   assert.equal(writesTo(engine, "/reopen"), 1);
   assert.equal(await eventCount(engine, "i-reopen-lost", "reopen"), 1);
+  const reloaded = await open(engine, "i-reopen-lost", "nucleus", "papercut");
+  assert.equal(state(reloaded.ui), "State: Open");
+  assert.equal(writesTo(engine, "/reopen"), 1, "a reload writes nothing");
+  assert.equal(await eventCount(engine, "i-reopen-lost", "reopen"), 1, "a reload appends nothing");
 });
 
 test("an acknowledged send to planner keeps one assessment when the item read is lost", async () => {
@@ -646,6 +655,10 @@ test("an acknowledged send to planner keeps one assessment when the item read is
   await waitFor(() => /With planner since /.test(ui.text()), 4000, "sent after the retry read");
   assert.equal(writesTo(engine, "/assess"), 1);
   assert.equal(await eventCount(engine, "i-assess-lost", "assess", "acowtancy"), 1);
+  const reloaded = await open(engine, "i-assess-lost", "acowtancy", "lead");
+  assert.match(reloaded.ui.text(), /With planner since /);
+  assert.equal(writesTo(engine, "/assess"), 1, "a reload writes nothing");
+  assert.equal(await eventCount(engine, "i-assess-lost", "assess", "acowtancy"), 1, "a reload appends nothing");
 });
 
 test("a delayed item read holds the view on its pending write until it answers, then shows the saved item", async () => {
@@ -755,4 +768,113 @@ test("an unconfirmed park response with a readable item shows the saved state at
   assert.equal(ui.query("Retry refresh"), undefined);
   assert.equal(writesTo(engine, "/park"), 1);
   assert.equal(await eventCount(engine, "i-readable", "park"), 1);
+});
+
+/** An edit whose response is lost: the engine applies it when `applied` is true, and the response never arrives. */
+function editResponseLost(engine: ReturnType<typeof planningEngine>, id: string, applied: boolean) {
+  let lost = false;
+  return async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (!lost && init?.method === "PUT" && path.endsWith(`/items/${id}`)) {
+      lost = true;
+      if (applied) await engine.fetcher(input, init);
+      throw new TypeError("Failed to fetch");
+    }
+    return engine.fetcher(input, init);
+  };
+}
+
+test("an unconfirmed edit that the engine applied closes the draft and shows the stored text", async () => {
+  const engine = planningEngine();
+  engine.seed("acowtancy", lead({ id: "i-edit-applied", title: "Before" }), { actor: "planner", atMs: now - DAY });
+  const { ui } = await open(engine, "i-edit-applied", "acowtancy", "lead", { fetcher: editResponseLost(engine, "i-edit-applied", true) });
+  ui.press("Edit lead");
+  await waitFor(() => Boolean(ui.query("Title")), 2000, "editor");
+  ui.type("Title", "Applied edit");
+  ui.press("Save changes");
+  await waitFor(() => /did not confirm the change/.test(ui.text()) && state(ui) === "State: Open", 4000, "read shows the applied edit");
+  assert.equal(ui.query("Title"), undefined, "the draft is closed");
+  assert.equal(ui.query("Save changes"), undefined, "no save is offered over the stored text");
+  assert.match(ui.text(), /Applied edit/);
+  assert.equal(writesTo(engine, "/items/i-edit-applied"), 1);
+  assert.equal(await eventCount(engine, "i-edit-applied", "edit", "acowtancy"), 1);
+});
+
+test("an unconfirmed edit the engine did not apply keeps the draft beside the stored version, and nothing is sent again", async () => {
+  const engine = planningEngine();
+  engine.seed("acowtancy", lead({ id: "i-edit-unapplied", title: "Before" }), { actor: "planner", atMs: now - DAY });
+  const { ui } = await open(engine, "i-edit-unapplied", "acowtancy", "lead", { fetcher: editResponseLost(engine, "i-edit-unapplied", false) });
+  ui.press("Edit lead");
+  await waitFor(() => Boolean(ui.query("Title")), 2000, "editor");
+  ui.type("Title", "Unapplied edit");
+  ui.press("Save changes");
+  await waitFor(() => /did not confirm the edit/.test(ui.text()), 4000, "draft kept with the compare");
+  assert.ok(ui.query("Title"), "the draft is still open");
+  assert.ok(ui.query("Saved version"), "the stored version is shown beside the draft");
+  assert.equal(engine.item("acowtancy", "i-edit-unapplied").title, "Before");
+  assert.equal(writesTo(engine, "/items/i-edit-unapplied"), 0, "the lost write never reached the engine");
+  assert.equal(await eventCount(engine, "i-edit-unapplied", "edit", "acowtancy"), 0);
+});
+
+test("an unconfirmed applied edit with a lost read closes the draft once the retry reads the item", async () => {
+  const engine = planningEngine();
+  engine.seed("acowtancy", lead({ id: "i-edit-retry", title: "Before" }), { actor: "planner", atMs: now - DAY });
+  const lost = readsLostAfter(engine, "i-edit-retry", "");
+  let lostWrite = false;
+  // The engine applies the edit and the response is lost; the reads that follow answer 503 until the retry.
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = String(input);
+    if (!lostWrite && init?.method === "PUT" && path.endsWith("/items/i-edit-retry")) {
+      lostWrite = true;
+      lost.outage.down = true;
+      await engine.fetcher(input, init);
+      throw new TypeError("Failed to fetch");
+    }
+    return lost.fetcher(input, init);
+  };
+  const { ui } = await open(engine, "i-edit-retry", "acowtancy", "lead", { fetcher });
+  ui.press("Edit lead");
+  await waitFor(() => Boolean(ui.query("Title")), 2000, "editor");
+  ui.type("Title", "Retried read");
+  ui.press("Save changes");
+  await waitFor(() => Boolean(ui.query("Retry refresh")), 4000, "retry offered");
+  assert.match(ui.text(), /did not confirm the change/);
+  assert.equal(writesTo(engine, "/items/i-edit-retry"), 1);
+  lost.outage.down = false;
+  ui.press("Retry refresh");
+  await waitFor(() => /Retried read/.test(ui.text()) && !ui.query("Title"), 4000, "the retry closes the draft");
+  assert.equal(ui.query("Save changes"), undefined);
+  assert.equal(writesTo(engine, "/items/i-edit-retry"), 1, "the retry only reads");
+  assert.equal(await eventCount(engine, "i-edit-retry", "edit", "acowtancy"), 1);
+});
+
+test("an unconfirmed unapplied edit with a lost read keeps the draft beside the saved version after retry", async () => {
+  const engine = planningEngine();
+  engine.seed("acowtancy", lead({ id: "i-edit-retry-unapplied", title: "Before" }), { actor: "planner", atMs: now - DAY });
+  const lost = readsLostAfter(engine, "i-edit-retry-unapplied", "");
+  let lostWrite = false;
+  // The edit never reaches the engine; the reads that follow answer 503 until the retry.
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = String(input);
+    if (!lostWrite && init?.method === "PUT" && path.endsWith("/items/i-edit-retry-unapplied")) {
+      lostWrite = true;
+      lost.outage.down = true;
+      throw new TypeError("Failed to fetch");
+    }
+    return lost.fetcher(input, init);
+  };
+  const { ui } = await open(engine, "i-edit-retry-unapplied", "acowtancy", "lead", { fetcher });
+  ui.press("Edit lead");
+  await waitFor(() => Boolean(ui.query("Title")), 2000, "editor");
+  ui.type("Title", "Lost before engine");
+  ui.press("Save changes");
+  await waitFor(() => Boolean(ui.query("Retry refresh")), 4000, "retry offered");
+  assert.match(ui.text(), /did not confirm the change/);
+  lost.outage.down = false;
+  ui.press("Retry refresh");
+  await waitFor(() => /did not confirm the edit/.test(ui.text()) && Boolean(ui.query("Saved version")), 4000, "the retry keeps draft beside saved version");
+  assert.ok(ui.query("Title"), "the draft stays open");
+  assert.equal(ui.get("Title").props.value, "Lost before engine");
+  assert.equal(writesTo(engine, "/items/i-edit-retry-unapplied"), 0);
+  assert.equal(await eventCount(engine, "i-edit-retry-unapplied", "edit", "acowtancy"), 0);
 });

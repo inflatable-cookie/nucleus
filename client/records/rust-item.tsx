@@ -29,7 +29,10 @@ import { clockTime, type TimelineTone } from "../task/rust-timeline";
 type Footer = "park" | "drop" | null;
 
 /** What the view shows while an acknowledged or unconfirmed write waits for its item read. */
-type RefreshPending = { failure: string; note: string | null };
+type RefreshPending = { failure: string; note: string | null; edit?: EditSettlement };
+
+/** An edit's submitted text, and whether the engine acknowledged it or it is unconfirmed. */
+type EditSettlement = { title: string; body: string; acknowledged: boolean };
 
 const UNCONFIRMED_FAILURE = "The engine did not confirm the change. Retry refresh.";
 const UNCONFIRMED_NOTE = "The engine did not confirm the change. The item shows what is saved.";
@@ -205,15 +208,40 @@ export function RustItemDialog({
   const word = (item?.kind ?? kind) === "papercut" ? "Papercut" : "Lead";
   const bodyTitle = word === "Papercut" ? "What happened" : "Lead";
 
+  /**
+   * An edit settles the draft once the item is read again: an acknowledged save closes it, and an
+   * unconfirmed one closes it only if the stored text is the submitted text. Otherwise the draft
+   * stays beside the stored version, the same compare a refused save shows, so nothing is sent again
+   * from the old version without the operator seeing what is stored.
+   */
+  const settleEdit = (edit: EditSettlement, fresh: ItemDetail | undefined): string | null => {
+    if (edit.acknowledged) {
+      setDraft(null);
+      return null;
+    }
+    if (fresh && fresh.title === edit.title && fresh.body === edit.body) {
+      setDraft(null);
+      return UNCONFIRMED_NOTE;
+    }
+    if (fresh)
+      setDraft((current) =>
+        current && { ...current, saved: { title: fresh.title, body: fresh.body, version: fresh.version } },
+      );
+    return "The engine did not confirm the edit. Your draft is kept; compare the saved version below before saving again.";
+  };
+
   /** Reads the item and its history again. A failed read keeps the settled write in view and offers a retry. */
   const readItem = async (pending: RefreshPending) => {
+    let fresh: ItemDetail | undefined;
     try {
-      await query.refetch({ throwOnError: true });
-      setRefreshPending(null);
-      setNotice(pending.note ? { text: pending.note, tone: "warning" } : null);
+      fresh = (await query.refetch({ throwOnError: true })).data;
     } catch {
       setRefreshPending(pending);
+      return;
     }
+    setRefreshPending(null);
+    const note = pending.edit ? settleEdit(pending.edit, fresh) : pending.note;
+    setNotice(note ? { text: note, tone: "warning" } : null);
   };
 
   const retryRefresh = async () => {
@@ -237,6 +265,7 @@ export function RustItemDialog({
     write: () => Promise<unknown>,
     saved: string,
     onRefused?: (error: unknown) => Promise<void> | void,
+    edit?: Omit<EditSettlement, "acknowledged">,
   ): Promise<boolean> => {
     if (busy) return false;
     setBusy(true);
@@ -251,13 +280,17 @@ export function RustItemDialog({
           return false;
         }
         setFooter(null);
-        await readItem({ failure: UNCONFIRMED_FAILURE, note: UNCONFIRMED_NOTE });
+        await readItem({ failure: UNCONFIRMED_FAILURE, note: UNCONFIRMED_NOTE, edit: edit && { ...edit, acknowledged: false } });
         return false;
       }
       setFooter(null);
       void queryClient.invalidateQueries({ queryKey: ["nucleus", "leads"] });
       void queryClient.invalidateQueries({ queryKey: ["nucleus", "plans"] });
-      await readItem({ failure: `${saved}, but the item could not be refreshed. Retry refresh.`, note: null });
+      await readItem({
+        failure: `${saved}, but the item could not be refreshed. Retry refresh.`,
+        note: null,
+        edit: edit && { ...edit, acknowledged: true },
+      });
       return true;
     } finally {
       setBusy(false);
@@ -532,9 +565,8 @@ export function RustItemDialog({
                         current && { ...current, saved: { title: fresh.title, body: fresh.body, version: fresh.version } },
                       );
                   },
-                ).then((ok) => {
-                  if (ok) setDraft(null);
-                });
+                  { title: opened.title.trim(), body: opened.body },
+                );
               }}
             />
           ) : (
