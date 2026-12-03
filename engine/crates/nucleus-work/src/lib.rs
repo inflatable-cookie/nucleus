@@ -16,7 +16,7 @@ use longhorn_git_workspace::{
 };
 use longhorn_redact::Redactor;
 use nucleus_core::{Head, InvalidHead, Workspace};
-use nucleus_store::{EngineStorage, StorageDirectory, StorageError};
+use nucleus_store::{CheckoutObject, EngineStorage, StorageDirectory, StorageError};
 use rustix::fs::{CWD, Mode, OFlags, RenameFlags, fcntl_setfl, open, renameat_with};
 use rustix::process::{Pid, Signal, kill_process_group};
 use sha2::{Digest, Sha256};
@@ -136,6 +136,13 @@ pub enum TerminalWorkspace {
     Workspace(Workspace),
     Detached,
     DetachedWithFiles,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckoutEntry {
+    Absent,
+    Unidentified,
+    Identified(CheckoutObject),
 }
 
 /// An in-memory request to claim one retirement mutation or confirm its result.
@@ -285,6 +292,13 @@ pub struct Checkout<'a> {
     repository: PathBuf,
     path: PathBuf,
     branch: String,
+    cleanup: Option<CleanupTarget>,
+}
+
+#[derive(Clone, Copy)]
+struct CleanupTarget {
+    obligation: i64,
+    object: CheckoutObject,
 }
 
 // An unreadable registered checkout is an unverified layout, which can return.
@@ -367,6 +381,22 @@ fn trash_name(name: &str) -> Option<(&str, u64)> {
     let (prefix, _) = name.rsplit_once('-')?;
     let (task, at) = prefix.rsplit_once('-')?;
     Some((task, at.parse().ok()?))
+}
+
+/// Return the obligation whose resolution must be durable before trash is pruned.
+#[must_use]
+pub fn trash_cleanup_obligation(entry: &Path) -> Option<i64> {
+    let (prefix, _) = trash_name(entry.file_name()?.to_str()?)?;
+    prefix.rsplit_once('~')?.1.parse().ok()
+}
+
+fn checkout_object(info: &fs::Metadata) -> Option<CheckoutObject> {
+    let created = info.created().ok()?;
+    (info.is_dir() && created >= UNIX_EPOCH).then(|| CheckoutObject {
+        device: info.dev(),
+        inode: info.ino(),
+        created,
+    })
 }
 
 fn move_directory(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -602,6 +632,7 @@ impl<'a> Worktrees<'a> {
             repository: repository.into(),
             path: checkout_path(self.root.path(), repository_id, task_id),
             branch,
+            cleanup: None,
         })
     }
 }
@@ -647,6 +678,7 @@ impl Checkout<'_> {
         let repository = self.repository.clone();
         let path = self.path.clone();
         let branch = self.branch.clone();
+        let cleanup = self.cleanup;
         move |custody| {
             let worktrees = Worktrees {
                 root,
@@ -661,6 +693,7 @@ impl Checkout<'_> {
                 repository,
                 path,
                 branch,
+                cleanup,
             };
             let result =
                 require_registered(&checkout.repository).and_then(|()| operation(&checkout));
@@ -896,36 +929,78 @@ impl Checkout<'_> {
             && (self.pending_trash()?.is_some() || self.prunable_identity()?.is_some()))
     }
 
-    /// Check for a remaining filesystem entry without following a foreign checkout.
+    /// Read the retained directory identity without adopting a foreign path.
     ///
     /// # Errors
     /// Returns an error if the work root or path cannot be inspected.
-    pub fn retained_path_exists(&self) -> Result<bool, WorkError> {
+    pub fn retained_entry(&self) -> Result<CheckoutEntry, WorkError> {
         self.worktrees.root.verify()?;
-        let exists = !missing(&self.path)?;
+        let entry = match self.path.symlink_metadata() {
+            Ok(info) => match checkout_object(&info) {
+                Some(object) if self.path.canonicalize()? == self.path => {
+                    CheckoutEntry::Identified(object)
+                }
+                _ => CheckoutEntry::Unidentified,
+            },
+            Err(error) if error.kind() == ErrorKind::NotFound => CheckoutEntry::Absent,
+            Err(error) => return Err(error.into()),
+        };
         self.worktrees.root.verify()?;
-        Ok(exists)
+        Ok(entry)
     }
 
-    /// Check for owned, finalized trash created since a cleanup obligation opened.
+    /// Bind retirement and its retries to one cleanup obligation and directory.
+    #[must_use]
+    pub fn for_cleanup(mut self, obligation: i64, object: CheckoutObject) -> Self {
+        self.cleanup = Some(CleanupTarget { obligation, object });
+        self
+    }
+
+    /// Verify finalized trash and durably confirm registration cleanup before settlement.
     ///
     /// # Errors
-    /// Returns an error if the work root or its trash cannot be inspected.
-    pub fn has_retired_checkout_since(&self, since_ms: u64) -> Result<bool, WorkError> {
-        self.worktrees.root.verify()?;
-        let root = self.worktrees.root.path().join(TRASH);
-        if missing(&root)? {
+    /// Returns an error if the trash proof cannot be inspected or synced.
+    pub fn confirm_cleanup_trash(&self) -> Result<bool, WorkError> {
+        if self.cleanup_trash()?.is_none() || !missing(&self.path)? {
             return Ok(false);
         }
-        if root.canonicalize()? != root {
-            return Err(WorkError::WrongCheckout);
+        let repository = self.retirement_repository()?;
+        let common = repository.common_dir();
+        if self.find_worktree_admin(common)?.is_some() {
+            return Ok(false);
         }
+        let registrations = common.join("worktrees");
+        if !missing(&registrations)? {
+            fs::File::open(registrations)?.sync_all()?;
+        }
+        fs::File::open(common)?.sync_all()?;
+        self.worktrees.root.verify()?;
+        missing(&self.path)
+    }
+
+    fn sync_cleanup_trash(&self, entry: &Path) -> Result<(), WorkError> {
+        let bucket = self.path.parent().expect("checkout repository bucket");
+        let trash = entry.parent().expect("checkout trash root");
+        for directory in [entry, trash, bucket, self.worktrees.root.path()] {
+            fs::File::open(directory)?.sync_all()?;
+        }
+        Ok(())
+    }
+
+    fn cleanup_trash(&self) -> Result<Option<PathBuf>, WorkError> {
+        let Some(target) = self.cleanup else {
+            return Ok(None);
+        };
+        self.worktrees.root.verify()?;
+        let Some(root) = self.trash_root()? else {
+            return Ok(None);
+        };
         let prefix = self.trash_prefix();
         for entry in fs::read_dir(root)? {
             let entry = entry?;
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
-            if !trash_name(name).is_some_and(|(task, at)| task == prefix && at >= since_ms) {
+            if trash_name(name).is_none_or(|(task, _)| task != prefix) {
                 continue;
             }
             let path = entry.path();
@@ -936,17 +1011,17 @@ impl Checkout<'_> {
             let moved = path.join(TRASH_CHECKOUT);
             if !missing(&moved)? {
                 let info = moved.symlink_metadata()?;
-                if info.is_dir()
+                if checkout_object(&info) == Some(target.object)
                     && owns_stamp(
                         &path.join(TRASH_MARKER),
                         &trash_stamp(name, &entry_info, &info),
                     )
                 {
-                    return missing(&self.path);
+                    return Ok(Some(path));
                 }
             }
         }
-        Ok(false)
+        Ok(None)
     }
 
     fn retire_prunable_registration<'a>(
@@ -962,6 +1037,13 @@ impl Checkout<'_> {
             && let Some(entry) = self.pending_trash()?
         {
             return self.settle_pending(&entry, None, admission);
+        }
+        if self.cleanup.is_some() {
+            let Some(entry) = self.cleanup_trash()? else {
+                return Ok(Retirement::Retained);
+            };
+            // Persist the final rename before removing the Git registration.
+            self.sync_cleanup_trash(&entry)?;
         }
         let repository_link = self.repository.join(".git");
         let repository_stamp = path_stamp(&repository_link)?;
@@ -1419,6 +1501,9 @@ impl Checkout<'_> {
         &'a self,
         mut admission: impl FnMut(RetirementStep<'a>) -> Result<Option<RetirementPermit<'a>>, WorkError>,
     ) -> Result<Retirement, WorkError> {
+        if self.cleanup.is_some() {
+            return Ok(Retirement::Retained);
+        }
         self.worktrees.root.verify()?;
         if missing(&self.path)? {
             return self.retire_prunable_registration(None, &mut admission);
@@ -1457,6 +1542,12 @@ impl Checkout<'_> {
         admission: &mut RetirementAdmission<'a, '_>,
     ) -> Result<Retirement, WorkError> {
         let metadata = self.path.symlink_metadata()?;
+        if self
+            .cleanup
+            .is_some_and(|target| checkout_object(&metadata) != Some(target.object))
+        {
+            return Ok(Retirement::Retained);
+        }
         let link = self.path.join(".git");
         let link_stamp = path_stamp(&link)?;
         let (admin, head, registration) =
@@ -1532,6 +1623,10 @@ impl Checkout<'_> {
             let mut marker = fs::File::create_new(&marker_path)?;
             marker.write_all(proof.as_bytes())?;
             marker.sync_all()?;
+            if self.cleanup.is_some() {
+                // The reservation must survive a crash after the first rename.
+                self.sync_cleanup_trash(&entry)?;
+            }
             drop(staging);
             self.retirement_step(
                 admission,
@@ -1545,6 +1640,9 @@ impl Checkout<'_> {
                 },
                 || {
                     move_directory(&self.path, target)?;
+                    if self.cleanup.is_some() {
+                        self.sync_cleanup_trash(&entry)?;
+                    }
                     Ok(Retirement::Removed)
                 },
             )
@@ -1560,7 +1658,7 @@ impl Checkout<'_> {
             return result;
         }
         let registration = if let Some(proof) = published {
-            Self::verify_pending(&entry)?;
+            self.verify_pending(&entry)?;
             let checked = self.pending_matches(&pending, proof);
             let approval = matches!(checked, Ok(true)).then_some(proof);
             let outcome = self.settle_pending(&entry, approval, admission)?;
@@ -1584,10 +1682,14 @@ impl Checkout<'_> {
             .parent()
             .and_then(Path::file_name)
             .expect("checkout repository bucket");
-        format!("{}-{}", bucket.to_string_lossy(), self.task())
+        let prefix = format!("{}-{}", bucket.to_string_lossy(), self.task());
+        match self.cleanup {
+            Some(target) => format!("{prefix}~{}", target.obligation),
+            None => prefix,
+        }
     }
 
-    fn pending_trash(&self) -> Result<Option<PathBuf>, WorkError> {
+    fn trash_root(&self) -> Result<Option<PathBuf>, WorkError> {
         let root = self.worktrees.root.path().join(TRASH);
         if missing(&root)? {
             return Ok(None);
@@ -1595,6 +1697,13 @@ impl Checkout<'_> {
         if root.canonicalize()? != root {
             return Err(WorkError::WrongCheckout);
         }
+        Ok(Some(root))
+    }
+
+    fn pending_trash(&self) -> Result<Option<PathBuf>, WorkError> {
+        let Some(root) = self.trash_root()? else {
+            return Ok(None);
+        };
         let prefix = self.trash_prefix();
         let mut pending = None;
         for entry in fs::read_dir(&root)? {
@@ -1611,7 +1720,7 @@ impl Checkout<'_> {
         Ok(pending)
     }
 
-    fn verify_pending(entry: &Path) -> Result<(), WorkError> {
+    fn verify_pending(&self, entry: &Path) -> Result<(), WorkError> {
         let pending = entry.with_extension("pending").symlink_metadata()?;
         let info = entry.symlink_metadata()?;
         let name = entry
@@ -1620,6 +1729,9 @@ impl Checkout<'_> {
             .ok_or(WorkError::WrongCheckout)?;
         if !pending.is_dir()
             || !info.is_dir()
+            || self
+                .cleanup
+                .is_some_and(|target| checkout_object(&pending) != Some(target.object))
             || entry.canonicalize()? != entry
             || !owns_stamp(
                 &entry.join(TRASH_MARKER),
@@ -1642,7 +1754,7 @@ impl Checkout<'_> {
             if !missing(&self.path)? || !unlocked_registration(registration)? {
                 return Ok(false);
             }
-            Self::verify_pending(entry)?;
+            self.verify_pending(entry)?;
             let bucket = self.path.parent().expect("checkout repository bucket");
             Ok(approval.is_some() || bucket.canonicalize()? == bucket)
         };
@@ -1656,6 +1768,9 @@ impl Checkout<'_> {
                 return Ok(Retirement::Removed);
             }
             move_directory(&pending, &self.path)?;
+            if self.cleanup.is_some() {
+                self.sync_cleanup_trash(entry)?;
+            }
             clear_trash_marker(entry);
             Ok(Retirement::Retained)
         })

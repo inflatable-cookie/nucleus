@@ -1,5 +1,6 @@
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use std::time::SystemTime;
 
 use crate::{EventDraft, Store, StoreError, append};
 
@@ -29,8 +30,26 @@ pub struct CheckoutCleanup {
 
 pub struct CleanupRecord {
     pub id: i64,
-    pub opened_at: i64,
     pub finding: CheckoutCleanup,
+    pub object: Option<CheckoutObject>,
+}
+
+/// The directory identity survives edits and renames, and includes birth time
+/// to distinguish a later allocation which reused its inode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckoutObject {
+    pub device: u64,
+    pub inode: u64,
+    pub created: SystemTime,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CleanupOpening {
+    #[serde(flatten)]
+    finding: CheckoutCleanup,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    object: Option<CheckoutObject>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,7 +71,7 @@ pub enum CleanupResolution {
 }
 
 impl Store {
-    /// Read this task's obligation and the time at which it opened.
+    /// Read this task's obligation and any directory identity recorded at opening.
     ///
     /// # Errors
     /// Returns an error if the journal cannot be read or decoded.
@@ -60,17 +79,18 @@ impl Store {
         let row = self
             .connection
             .query_row(
-                "SELECT e.sequence, e.at, e.detail FROM task_checkout_cleanup c
+                "SELECT e.sequence, e.detail FROM task_checkout_cleanup c
              JOIN events e ON e.sequence = c.opened WHERE c.task_id = ?1",
                 [id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, String>(2)?)),
+                |row| Ok((row.get(0)?, row.get::<_, String>(1)?)),
             )
             .optional()?;
-        row.map(|(id, opened_at, detail)| {
+        row.map(|(id, detail)| {
+            let CleanupOpening { finding, object } = serde_json::from_str(&detail)?;
             Ok(CleanupRecord {
                 id,
-                opened_at,
-                finding: serde_json::from_str(&detail)?,
+                finding,
+                object,
             })
         })
         .transpose()
@@ -109,6 +129,19 @@ impl Store {
             .collect::<Result<_, _>>()?)
     }
 
+    /// Check whether trash still carries the only proof for an open obligation.
+    ///
+    /// # Errors
+    /// Returns an error if the journal cannot be read.
+    pub fn checkout_cleanup_pending(&self, opened: i64) -> Result<bool, StoreError> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM task_checkout_cleanup
+                WHERE opened = ?1 AND resolved IS NULL)",
+            [opened],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Journal retention once per cleanup obligation without changing the task phase or version.
     ///
     /// # Errors
@@ -116,7 +149,8 @@ impl Store {
     pub fn open_checkout_cleanup(
         &mut self,
         id: &str,
-        cleanup: &CheckoutCleanup,
+        finding: CheckoutCleanup,
+        object: Option<CheckoutObject>,
         at: u64,
     ) -> Result<bool, StoreError> {
         let tx = self.write_transaction()?;
@@ -129,7 +163,7 @@ impl Store {
                     id,
                     i64::try_from(at).unwrap_or(i64::MAX),
                     OPENED,
-                    serde_json::to_string(cleanup)?
+                    serde_json::to_string(&CleanupOpening { finding, object })?
                 ],
                 |row| row.get::<_, i64>(0),
             )

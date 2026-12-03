@@ -171,6 +171,57 @@ impl CleanupFixture {
             .unwrap()
     }
 
+    async fn open_dirty(&self) -> Value {
+        self.claim(FIRST).await;
+        fs::write(self.path.join("draft.bin"), CONTENTS).unwrap();
+        assert!(matches!(
+            self.pass().await,
+            Err(ServiceError::CheckoutRetained(_))
+        ));
+        let open = self.get(DETAIL, FIRST).await;
+        assert!(
+            open.get("object").is_none(),
+            "the planner wire format is unchanged"
+        );
+        open
+    }
+
+    fn trash_entries(&self) -> Vec<PathBuf> {
+        fs::read_dir(self.service.storage.work().path().join(".trash"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect()
+    }
+
+    async fn prune_expired(&self) {
+        let work = self.service.storage.work().clone();
+        let guard = self.service.checkout_trash_prune_guard();
+        tokio::task::spawn_blocking(move || {
+            nucleus_work::prune_trash(&work, now_ms() + 25 * 60 * 60 * 1000, guard)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    }
+
+    async fn interrupt_retirement(&mut self, checkpoint: &'static str, skip: usize) {
+        let root = self.home.path().join("cleanup-interrupt");
+        fs::create_dir(&root).unwrap();
+        Arc::get_mut(&mut self.service).unwrap().git = LocalGit(root.clone());
+        let gate = ReleaseGit(git_gate::install_after(root, skip));
+        gate.0.only.set(checkpoint).unwrap();
+        let stop = async {
+            gate.wait_for_call(skip + 1).await;
+            change_retirement_dispatch(&self.service, DispatchMode::Stopped).await;
+            gate.0.release();
+        };
+        let (result, ()) = tokio::join!(self.pass(), stop);
+        assert!(
+            matches!(result, Err(ServiceError::CheckoutRetained(_))),
+            "{result:?}"
+        );
+    }
+
     async fn assert_history(&self, prior: &[nucleus_store::Event]) {
         let history = self.history().await;
         assert!(
@@ -420,4 +471,245 @@ async fn restored_git_proof_settles_checkout_cleanup_to_recoverable_trash() {
         json!({"source":"automatic"})
     );
     fixture.assert_history(&prior).await;
+}
+
+#[tokio::test]
+async fn retiring_a_clean_replacement_cannot_settle_the_original_obligation() {
+    let mut fixture = CleanupFixture::new().await;
+    let open = fixture.open_dirty().await;
+    let aside = fixture.home.path().join("original-checkout");
+    fs::rename(&fixture.path, &aside).unwrap();
+    let registered = fixture.service.fixture();
+    git(&registered.checkout, &["worktree", "prune"]);
+    let route = fixture
+        .service
+        .project_for(fixture.row.task.identity())
+        .await
+        .unwrap();
+    {
+        let worktrees = fixture.service.worktrees();
+        let checkout = worktrees
+            .checkout(
+                &registered.checkout,
+                REPOSITORY,
+                &fixture.row.task.identity().id,
+            )
+            .unwrap();
+        checkout.allocate(&registered.start).unwrap();
+        let workspace = checkout.observe_for_retirement().unwrap();
+        assert_eq!(workspace, Workspace::Clean(registered.start.clone()));
+        assert!(matches!(
+            fixture.pass().await,
+            Err(ServiceError::CheckoutRetained(_))
+        ));
+        assert!(fixture.path.is_dir());
+        let binding = route
+            .thread_binding(&fixture.path, "ns-settled-custody")
+            .unwrap();
+        assert_eq!(
+            fixture
+                .service
+                .retire_guarded_if_idle(
+                    &fixture.row.task,
+                    &binding,
+                    &checkout,
+                    RetireMode::Checkout(workspace, Some(registered.start)),
+                )
+                .await
+                .unwrap(),
+            Retirement::Removed
+        );
+    }
+    assert!(!fixture.path.exists());
+    assert_eq!(fixture.trash_entries().len(), 1);
+    fixture = fixture.restart();
+    assert!(matches!(
+        fixture.pass().await,
+        Err(ServiceError::CheckoutRetained(_))
+    ));
+    assert_eq!(fixture.get(DETAIL, FIRST).await, open);
+    fixture.prune_expired().await;
+    assert!(fixture.trash_entries().is_empty());
+    assert_eq!(fs::read(aside.join("draft.bin")).unwrap(), CONTENTS);
+    assert_eq!(fixture.get(LIST, FIRST).await, json!([open]));
+}
+
+#[tokio::test]
+async fn finalized_original_survives_expiry_and_settles_once_across_restart() {
+    // Interrupt both after the final rename and after the durable proof read.
+    for (checkpoint, skip) in [("before-claim", 2), ("cleanup-proof", 0)] {
+        let mut fixture = CleanupFixture::new().await;
+        let prior = fixture.history().await;
+        let open = fixture.open_dirty().await;
+        fs::remove_file(fixture.path.join("draft.bin")).unwrap();
+        fixture.interrupt_retirement(checkpoint, skip).await;
+        assert!(!fixture.path.exists());
+        let entries = fixture.trash_entries();
+        assert_eq!(entries.len(), 1);
+        let entry = &entries[0];
+        assert!(entry.join("checkout").is_dir());
+        assert_eq!(
+            nucleus_work::trash_cleanup_obligation(entry),
+            open["obligationId"].as_i64()
+        );
+        fixture.prune_expired().await;
+        assert_eq!(fixture.trash_entries(), entries);
+        assert_eq!(fixture.get(DETAIL, FIRST).await, open);
+
+        fixture = fixture.restart();
+        assert!(matches!(
+            fixture.pass().await,
+            Err(ServiceError::CheckoutRetained(_))
+        ));
+        change_retirement_dispatch(&fixture.service, DispatchMode::Running).await;
+        assert_eq!(fixture.pass().await.unwrap(), Action::Nothing);
+        assert_eq!(fixture.trash_entries(), entries);
+        assert_eq!(
+            fixture.get(DETAIL, FIRST).await["resolution"],
+            json!({"source":"automatic"})
+        );
+        fixture.assert_history(&prior).await;
+        fixture.prune_expired().await;
+        assert!(fixture.trash_entries().is_empty());
+
+        fixture = fixture.restart();
+        fs::create_dir(&fixture.path).unwrap();
+        assert_eq!(
+            fixture.service.archive_done(&fixture.row).await.unwrap(),
+            Action::Nothing
+        );
+        assert!(fixture.path.is_dir());
+        assert!(fixture.trash_entries().is_empty());
+        fixture.assert_history(&prior).await;
+    }
+}
+
+#[tokio::test]
+async fn a_staged_original_returns_for_reverification_after_restart() {
+    let mut fixture = CleanupFixture::new().await;
+    let prior = fixture.history().await;
+    let open = fixture.open_dirty().await;
+    fs::remove_file(fixture.path.join("draft.bin")).unwrap();
+    fixture.interrupt_retirement("before-claim", 1).await;
+    assert!(!fixture.path.exists());
+    assert!(fixture.trash_entries().iter().any(|entry| {
+        entry
+            .extension()
+            .is_some_and(|extension| extension == "pending")
+    }));
+    fixture.prune_expired().await;
+
+    fixture = fixture.restart();
+    change_retirement_dispatch(&fixture.service, DispatchMode::Running).await;
+    assert!(matches!(
+        fixture.pass().await,
+        Err(ServiceError::CheckoutRetained(_))
+    ));
+    assert!(fixture.path.join(".git").is_file());
+    assert!(fixture.trash_entries().is_empty());
+    assert_eq!(fixture.get(DETAIL, FIRST).await, open);
+    assert_eq!(fixture.pass().await.unwrap(), Action::Nothing);
+    assert_eq!(
+        fixture.get(DETAIL, FIRST).await["resolution"],
+        json!({"source":"automatic"})
+    );
+    fixture.assert_history(&prior).await;
+}
+
+#[tokio::test]
+async fn legacy_opening_preserves_checkout_and_requires_explicit_disposition() {
+    let mut fixture = CleanupFixture::new().await;
+    let prior = fixture.history().await;
+    fixture.claim(FIRST).await;
+    let id = &fixture.row.task.identity().id;
+    let finding = nucleus_store::CheckoutCleanup {
+        checkout: fixture.path.display().to_string(),
+        reason: "The checkout contains local changes.".into(),
+    };
+    assert!(
+        fixture
+            .service
+            .state
+            .lock()
+            .await
+            .store
+            .open_checkout_cleanup(id, finding, None, now_ms())
+            .unwrap()
+    );
+    let open = fixture.get(DETAIL, FIRST).await;
+    fixture = fixture.restart();
+    assert!(matches!(
+        fixture.pass().await,
+        Err(ServiceError::CheckoutRetained(_))
+    ));
+    assert_eq!(fixture.get(DETAIL, FIRST).await, open);
+    assert!(fixture.path.join(".git").is_file());
+
+    let disposition = json!({
+        "obligationId":open["obligationId"], "reason":"Reviewed the checkout and kept it in place",
+        "disposition":{"outcome":"retained","location":fixture.path},
+    });
+    let (status, resolved) = fixture
+        .request(Method::POST, DETAIL, FIRST, disposition.clone())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{resolved}");
+    assert_eq!(resolved["resolution"]["source"], "planner");
+    assert_eq!(
+        fixture
+            .request(Method::POST, DETAIL, FIRST, disposition)
+            .await,
+        (status, resolved)
+    );
+    assert_eq!(fixture.pass().await.unwrap(), Action::Nothing);
+    assert!(fixture.path.join(".git").is_file());
+    fixture.assert_history(&prior).await;
+}
+
+#[tokio::test]
+async fn an_obsolete_obligations_trash_cannot_settle_the_same_directory_again() {
+    let mut fixture = CleanupFixture::new().await;
+    let old = fixture.open_dirty().await;
+    fs::remove_file(fixture.path.join("draft.bin")).unwrap();
+    fixture.interrupt_retirement("cleanup-proof", 0).await;
+    let old_trash = fixture.trash_entries()[0].join("checkout");
+    fs::rename(&old_trash, &fixture.path).unwrap();
+    let (status, _) = fixture
+        .request(
+            Method::POST,
+            DETAIL,
+            FIRST,
+            json!({
+                "obligationId":old["obligationId"], "reason":"Restored the original checkout",
+                "disposition":{"outcome":"retained","location":fixture.path},
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let owner = Authority::Operator {
+        actor: "fixture".into(),
+    };
+    for command in [Command::Move(Phase::Queued), Command::Cancel] {
+        fixture
+            .service
+            .command(&fixture.row.task.identity().id, &owner, command)
+            .await
+            .unwrap();
+    }
+    change_retirement_dispatch(&fixture.service, DispatchMode::Running).await;
+    fs::remove_file(fixture.path.join(".git")).unwrap();
+    fs::write(fixture.path.join("draft.bin"), CONTENTS).unwrap();
+    assert!(matches!(
+        fixture.pass().await,
+        Err(ServiceError::CheckoutRetained(_))
+    ));
+    let new = fixture.get(DETAIL, FIRST).await;
+    assert_ne!(new["obligationId"], old["obligationId"]);
+    fs::rename(&fixture.path, &old_trash).unwrap();
+    fixture = fixture.restart();
+    assert!(matches!(
+        fixture.pass().await,
+        Err(ServiceError::CheckoutRetained(_))
+    ));
+    assert_eq!(fixture.get(DETAIL, FIRST).await, new);
+    assert_eq!(fs::read(old_trash.join("draft.bin")).unwrap(), CONTENTS);
 }

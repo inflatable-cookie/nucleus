@@ -1,8 +1,10 @@
+use std::path::Path;
+
 use nucleus_core::Task;
 use nucleus_store::{
     CheckoutCleanup, CleanupDisposition, CleanupRecord, CleanupResolution, StoreError, TaskRow,
 };
-use nucleus_work::Checkout;
+use nucleus_work::{Checkout, CheckoutEntry};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -39,10 +41,25 @@ impl Service {
         clippy::redundant_closure_for_method_calls,
         reason = "the method path is not general over the checkout's lifetime"
     )]
+    pub(super) async fn retained_checkout_entry(
+        &self,
+        checkout: &Checkout<'_>,
+    ) -> Result<CheckoutEntry, ServiceError> {
+        Ok(self
+            .checkout_job(
+                checkout,
+                "identifying the retained checkout",
+                Limit::Check,
+                |checkout| checkout.retained_entry(),
+            )
+            .await?)
+    }
+
     pub(super) async fn record_checkout_retention(
         &self,
         row: &TaskRow,
         checkout: &Checkout<'_>,
+        observed: CheckoutEntry,
         error: ServiceError,
     ) -> Result<ServiceError, ServiceError> {
         let reason = match error {
@@ -52,26 +69,27 @@ impl Service {
             }
             error => return Ok(error),
         };
-        let present = self
-            .checkout_job(
-                checkout,
-                "confirming the retained checkout path",
-                Limit::Check,
-                |checkout| checkout.retained_path_exists(),
-            )
-            .await?;
-        if !present {
+        if observed == CheckoutEntry::Absent
+            || observed != self.retained_checkout_entry(checkout).await?
+        {
             return Ok(ServiceError::CheckoutRetained(
                 "The checkout changed during retirement. Checking again.".into(),
             ));
         }
+        let object = match observed {
+            CheckoutEntry::Identified(object) => Some(object),
+            _ => None,
+        };
         let id = &row.task.identity().id;
         let mut state = self.state.lock().await;
         let cleanup = CheckoutCleanup {
             checkout: checkout.path().display().to_string(),
             reason: reason.into(),
         };
-        if state.store.open_checkout_cleanup(id, &cleanup, now_ms())? {
+        if state
+            .store
+            .open_checkout_cleanup(id, cleanup, object, now_ms())?
+        {
             self.publish(id, row.version);
         }
         Ok(match error {
@@ -85,39 +103,61 @@ impl Service {
         &self,
         row: &TaskRow,
         checkout: &Checkout<'_>,
-        pending: &CleanupRecord,
+        obligation: i64,
         evidence: Option<&RetirementEvidence>,
     ) -> Result<(), ServiceError> {
         let evidence = evidence.ok_or_else(retirement_deferred)?;
-        let since = u64::try_from(pending.opened_at).unwrap_or_default();
+        #[cfg(test)]
+        let checkpoint = self.git.0.clone();
         let trashed = self
             .checkout_job(
                 checkout,
                 "verifying recoverable checkout trash",
                 Limit::Check,
-                move |checkout| checkout.has_retired_checkout_since(since),
+                move |checkout| {
+                    let proved = checkout.confirm_cleanup_trash()?;
+                    #[cfg(test)]
+                    crate::project::git_gate::retirement_checkpoint(&checkpoint, "cleanup-proof");
+                    Ok(proved)
+                },
             )
             .await?;
         if !trashed {
-            return Err(ServiceError::CheckoutRetained(
-                "Cleanup could not be verified. The responsible planner can use checkout.cleanup."
-                    .into(),
-            ));
+            return Err(cleanup_unverified());
         }
         let mut state = self.state.lock().await;
         evidence
             .recheck(&state, &row.task)
             .map_err(checkout_retirement_wait)?;
         let id = &row.task.identity().id;
-        if state.store.resolve_checkout_cleanup(
+        if !state.store.resolve_checkout_cleanup(
             id,
-            pending.id,
+            obligation,
             &CleanupResolution::Automatic,
             now_ms(),
         )? {
-            self.publish(id, row.version);
+            return Err(StoreError::StaleTask.into());
         }
+        self.publish(id, row.version);
         Ok(())
+    }
+
+    pub(super) fn checkout_trash_prune_guard(&self) -> impl Fn(&Path) -> bool + use<> {
+        let state = self.state.clone();
+        let runtime = tokio::runtime::Handle::current();
+        move |entry| {
+            nucleus_work::trash_cleanup_obligation(entry).is_none_or(|opened| {
+                runtime.block_on(async {
+                    match state.lock().await.store.checkout_cleanup_pending(opened) {
+                        Ok(pending) => !pending,
+                        Err(error) => {
+                            service_log!("reading checkout cleanup obligation {opened}: {error}");
+                            false
+                        }
+                    }
+                })
+            })
+        }
     }
 
     pub(crate) async fn planner_checkout_cleanups(
@@ -251,6 +291,13 @@ impl Service {
     }
 }
 
+pub(super) fn cleanup_unverified() -> ServiceError {
+    ServiceError::CheckoutRetained(
+        "Cleanup of the original checkout could not be verified. The responsible planner can use checkout.cleanup."
+            .into(),
+    )
+}
+
 fn disposition_text(text: &str) -> Result<String, ServiceError> {
     let text = text.trim();
     if text.is_empty() || text.chars().count() > MAX_REASON_CHARS {
@@ -264,9 +311,11 @@ fn cleanup_view(
     cleanup: CleanupRecord,
     resolution: Option<CleanupResolution>,
 ) -> CleanupView {
-    let next_action = resolution.is_none().then_some(
-        "Inspect the checkout. Restore proof for automatic cleanup or record what happened using nucleus checkout.dispose.",
-    );
+    let next_action = resolution.is_none().then_some(if cleanup.object.is_some() {
+        "Inspect the checkout. Restore proof for automatic cleanup or record what happened using nucleus checkout.dispose."
+    } else {
+        "Inspect the retained files and record what happened using nucleus checkout.dispose."
+    });
     CleanupView {
         task: row.reference().into_owned(),
         obligation_id: cleanup.id,
