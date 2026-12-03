@@ -338,7 +338,9 @@ level; tasks hold the detail.
 
 - Markdown text with version history: each save is a new version with author and
   time. A save against a version that is no longer the latest is refused with a
-  prompt to reload, as for drafts.
+  prompt to reload, as for drafts. The board reads the matching stored revision
+  for the current document’s author and time. If metadata is unavailable or a
+  legacy timestamp is unusable, it still shows the document without that metadata.
 - The lane's short `aim` stays what prompts carry. A document reaches a role when
   a brief links it (`queue.laneDocuments: [key]` in brief frontmatter) or names
   its key in prose or a `## Read` list. Nucleus pins the current version at task

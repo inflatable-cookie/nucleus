@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { randomBytes, webcrypto } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -1129,6 +1129,8 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   let workerRunning = false;
   const now = 1_800_000_000_000;
   let clock = now;
+  let laneDocument = { key: "delivery", version: 1, title: "Delivery", aim: "Ship the fixture", document: "# First fixture", status: "open" };
+  const laneHistory: Array<{ sequence: number; actor: string; atMs: number; action: string; snapshot: unknown }> = [{ sequence: 1, actor: "First planner", atMs: now - 120_000, action: "put", snapshot: { ...laneDocument } }];
   dom.window.Date.now = () => clock;
   let operator = true;
   let pausedGroups = ["fixture team"];
@@ -1535,8 +1537,16 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       return Response.json({
         version: 1, idle: false,
         lanes: [{ key: "delivery", horizon: "now", doneWhen: "", statusNote: "In progress" }],
-        documents: [{ key: "delivery", version: 1, title: "Delivery", aim: "Ship the fixture", document: "", status: "open" }],
+        documents: [laneDocument],
       });
+    if (path === "/api/engine/planning/fixture/history/lane/delivery") return Response.json(laneHistory);
+    if (path === "/api/engine/planning/fixture/lanes/delivery" && init?.method === "PUT") {
+      const input = JSON.parse(String(init.body)) as { version: number; document: string };
+      assert.equal(input.version, laneDocument.version);
+      laneDocument = { ...laneDocument, version: laneDocument.version + 1, document: input.document };
+      laneHistory.push({ sequence: 2, actor: "Second planner", atMs: clock, action: "put", snapshot: { ...laneDocument } });
+      return Response.json(laneDocument);
+    }
     if (path === "/api/engine/planning/fixture/items") return Response.json([
       leadItem("unbound", longLead, "example/board-fixture"),
       { ...leadItem("parked-lead", parkedLead, boundRepository), state: "parked", reason: parkReason },
@@ -1576,6 +1586,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     TextEncoder,
     AbortController,
   });
+  Object.defineProperty(dom.window, "crypto", { value: webcrypto });
   // The fixture uses literal hex colours. JSDOM has no canvas implementation.
   Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", {
     value: () => ({ fillStyle: "" }),
@@ -2407,6 +2418,28 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   assert.equal(count("/settings/storage"), storageBeforePlanning, "Planning and an off-screen expiry add no Storage reads");
   const beforeOpenLane = requests.length;
   await click("Open lane Delivery");
+  await eventually(() => text().includes("Version 1 · edited 2m ago"), "current lane revision age");
+  await click("Edit the Delivery document");
+  const laneText = selector("Lane document text") as HTMLTextAreaElement;
+  const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value")!.set!;
+  setter.call(laneText, "# Revised fixture");
+  laneText.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  await click("Save the Delivery document");
+  await eventually(() => text().includes("Version 2 · edited just now"), "saved lane revision age");
+  await click("Read full document for Delivery");
+  await click("Show the earlier version of Delivery");
+  await eventually(() => text().includes("First planner") && text().includes("First fixture"), "history author, time and text");
+  assert.match(text(), /Version 1 · First planner · .+ · not the latest/);
+  await click("Back to lane Delivery");
+  const historyBeforeRefresh = count("/planning/fixture/history/lane/delivery");
+  emit("refresh");
+  await eventually(() => count("/planning/fixture/history/lane/delivery") > historyBeforeRefresh, "reload reads revision metadata");
+  await eventually(() => text().includes("Version 2 · edited just now"), "reloaded lane revision age");
+  laneHistory.push({ sequence: 3, actor: "importer", atMs: clock, action: "legacy_version", snapshot: { key: "delivery", version: 2, text: laneDocument.document, digest: `sha256:${"0".repeat(64)}`, author: "Original planner", createdAt: "" } });
+  const historyBeforeLegacy = count("/planning/fixture/history/lane/delivery");
+  emit("refresh");
+  await eventually(() => count("/planning/fixture/history/lane/delivery") > historyBeforeLegacy && !text().includes("Version 2 · edited"), "legacy revision has no fabricated age");
+  assert.doesNotMatch(text(), /NaNd|Invalid Date/);
   await eventually(() => selector("Recently finished")?.textContent?.includes("Completed fixture") === true,
     "the terminal cards appear in their lane");
   const flight = selector("In flight")!.textContent!;

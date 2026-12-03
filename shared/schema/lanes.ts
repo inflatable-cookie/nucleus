@@ -103,6 +103,6 @@ export type ProjectCloseout = z.infer<typeof projectCloseoutSchema>;
 /** Spec 041: keep answers a lane's drain prompt; the required reason ends the episode. */
 export const laneKeepInputSchema = z.object({ key: laneKeySchema, reason: z.string().trim().min(1).max(4000), author: z.string().trim().min(1).max(240).default("operator") }).strict();
 
-export const laneDocumentVersionSchema = z.object({ key: laneKeySchema, version: z.number().int().positive(), text: z.string(), digest: briefDigestSchema, author: z.string().min(1), createdAt: z.string() }).strict();
+export const laneDocumentVersionSchema = z.object({ key: laneKeySchema, version: z.number().int().positive(), text: z.string(), digest: briefDigestSchema, author: z.string().min(1).optional(), createdAt: z.string().optional() }).strict();
 
 export type LaneDocumentVersion = z.infer<typeof laneDocumentVersionSchema>;

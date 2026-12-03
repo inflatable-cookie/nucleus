@@ -192,6 +192,17 @@ test("a stale document says which version it shows and that it may be out of dat
   assert.ok(stale.ui.get("Lane document"), "the last read stays on screen");
 });
 
+test("unknown revision times do not produce an invalid displayed age", async () => {
+  const { ui } = await mountLane({ doc: { data: { ...latest, createdAt: "" } }, readVersion: async () => ({ ...earlier, createdAt: "" }) });
+  assert.match(textOf(ui.get("Lane document")), /Version\s+3/);
+  assert.doesNotMatch(ui.text(), /edited|NaN/);
+  ui.press("Read full document for Alpha lane");
+  ui.press("Show the earlier version of Alpha lane");
+  await settle();
+  assert.match(ui.text(), /Version 2 · operator \(board\) · not the latest/);
+  assert.doesNotMatch(ui.text(), /NaN|Invalid Date/);
+});
+
 test("reading the full document shows every line, and older versions are read on demand", async () => {
   const { ui, log } = await mountLane();
   ui.press("Read full document for Alpha lane");
