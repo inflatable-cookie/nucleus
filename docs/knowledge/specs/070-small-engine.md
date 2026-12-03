@@ -1239,8 +1239,9 @@ source link and the item history, and it never reopens or redispatches the
 task. An active, resumed, Done or mismatched link refuses the drop with a
 conflict. A dropped item is never promoted again, so a cancelled task cannot be
 joined by a second active task from the same item. Reopening a dropped item does
-not free its source link: the link's unique item key still refuses a second
-admission, and that attempt rolls back.
+not free its source link: the promotion route returns HTTP 409 PlanningConflict
+before admission proof or checkout binding. The store checks the link again in
+its admission transaction, with UNIQUE(project, item_id) as a backstop.
 
 **Verbs:** `plan.get` and `plan.set`; `lane.put` and `lane.status`; `item.add`, `item.edit`, `item.park`, `item.drop`, `item.reopen` and `item.promote`; `task.add`; `decision.add` and `decision.answer`; `project.archive` and `project.restore` (ruling 75).
 
