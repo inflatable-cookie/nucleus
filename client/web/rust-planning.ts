@@ -765,7 +765,17 @@ export function createRustPlanning(
       planWrites.set(row.id, Symbol());
       const kept = plansReadable(caller);
       const previous = kept.get(row.id)?.[0];
-      const snapshot = { ...previous, ...result, savedEntries: result.entries };
+      // PUT returns the canonical saved order, not the live projection. Keep
+      // known finished lanes out of active columns until a fresh read settles.
+      const finished = new Map((previous?.done ?? []).map((entry) => [entry.lane, entry]));
+      const savedByLane = new Map(result.entries.map((entry) => [entry.lane, entry]));
+      const snapshot = previous && previous.version > result.version ? previous : {
+        ...previous,
+        ...result,
+        savedEntries: result.entries,
+        entries: result.entries.filter((entry) => !finished.has(entry.lane)),
+        done: [...finished.values()].map((entry) => ({ ...entry, ...savedByLane.get(entry.lane) })),
+      };
       kept.set(row.id, [snapshot]);
       emitPlanning({
         kind: "settle", project: row.board.key, plan: snapshot, failure: undefined,
