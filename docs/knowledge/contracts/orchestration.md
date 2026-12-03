@@ -530,9 +530,14 @@ Deliberately reopening a terminal task lets its next closeout assess the
 checkout again. Earlier dispositions remain in task history.
 Acknowledging a notice leaves the obligation open.
 
+Archiving a project leaves its checkout obligations actionable. The responsible
+planner can list, inspect and record a disposition while the project is archived.
+The task's routable origin keeps responsibility, with the current claimed planner
+and other verified project planners as fallbacks. See [project removal](service-boundary.md#planner-actions).
+
 Already archived, absent and deleted threads count as settled for archival.
 Retirement waits while a listed task thread is active or has unknown activity.
-See [Spec 070 rulings 34, 58, 84 and 85](../specs/070-small-engine.md#rulings)
+See [Spec 070 rulings 34, 58 and 84–86](../specs/070-small-engine.md#rulings)
 and [worktree custody](../../../engine/crates/nucleus-work/src/lib.rs).
 
 ### Published source

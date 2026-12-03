@@ -8,7 +8,7 @@ import { withoutHostPaths } from './project-helpers';
 
 const message=(error:unknown)=>withoutHostPaths(errorText(error));
 
-/** Remove's preview and delete calls. The engine refuses removal while tasks are open (Spec 070). */
+/** Remove's preview and delete calls. The engine checks blockers in both. */
 export type ProjectManagementApi = {
   previewRpc:(input:{key:string;target?:string})=>Promise<api.ProjectManagementPreview>;
   removeRpc:(input:api.ProjectManageInput)=>Promise<api.ProjectTombstone>;
@@ -29,8 +29,7 @@ const metadata=(c:Colors)=>({...muted(c),fontSize:type.metadata.fontSize,lineHei
  * dialog behind the opened project's trash icon. It only removes; moving lives in
  * Move into (nucleus#969, #982). Every destructive choice is made from a fresh
  * server preview; the danger button asks once more, and a new preview withdraws
- * that confirmation. A project with open tasks is refused until they finish or
- * are cancelled through Nucleus.
+ * that confirmation.
  */
 export function ProjectManagementView({project,c,onClose,onRemoved,rpc}:{rpc:ProjectManagementApi}&ProjectManagementProps) {
   const {previewRpc,removeRpc}=rpc;
@@ -39,6 +38,9 @@ export function ProjectManagementView({project,c,onClose,onRemoved,rpc}:{rpc:Pro
   const [preview,setPreview]=useState<api.ProjectManagementPreview|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [reason,setReason]=useState(''),[confirming,setConfirming]=useState(false);
   const [loading,setLoading]=useState(false),[refresh,setRefresh]=useState(0);
+  const checkoutCleanups = preview?.checkoutCleanups ?? [];
+  const refusingOpenTasks = Boolean(preview?.tasks.length);
+  const recordCount = (preview?.items.length ?? 0) + checkoutCleanups.length;
   useEffect(()=>{
     let alive=true;setPreview(null);setError('');setConfirming(false);setLoading(true);
     void previewRpc({key}).then(value=>{if(alive)setPreview(value)}).catch(err=>{if(alive)setError(message(err))}).finally(()=>{if(alive)setLoading(false)});
@@ -46,21 +48,18 @@ export function ProjectManagementView({project,c,onClose,onRemoved,rpc}:{rpc:Pro
   },[key,refresh]);
   const run=async()=>{
     setConfirming(false);
-    if (!preview||!reason.trim()) return;
+    if (!preview||!reason.trim()||refusingOpenTasks||checkoutCleanups.length) return;
     setBusy(true);setError('');
     try {
-      if (preview.tasks.length) return;
       await removeRpc({key,version:preview.project.version,digest:preview.digest,reason:reason.trim()});
       onRemoved();
     }catch(err){setError(message(err))}finally{setBusy(false)}
   };
   const blocked=Boolean(preview?.items.some(item=>['qa','submission','operation'].includes(item.kind)));
   const overLimit=Boolean(preview&&preview.tasks.length>256);
-  const openTasks = preview?.tasks.length ?? 0;
-  const refusingOpenTasks = openTasks > 0;
   const effect='Delete project';
   const name=preview?.project.name??project.name;
-  const unavailable=busy||loading||!preview||!reason.trim()||blocked||overLimit||refusingOpenTasks;
+  const unavailable=busy||loading||!preview||!reason.trim()||blocked||overLimit||refusingOpenTasks||checkoutCleanups.length>0;
   const question=`Delete ${name}? Repository files and task history stay.`;
   const alert={fontSize:type.body.fontSize,lineHeight:type.body.lineHeight};
   return <Dialog c={c} title={`Remove ${name}`} label={`Remove ${project.name} dialog`} closeLabel={`Close Remove ${project.name}`} closeDisabled={busy} onClose={onClose} bodyLabel="Remove project fields"
@@ -74,13 +73,14 @@ export function ProjectManagementView({project,c,onClose,onRemoved,rpc}:{rpc:Pro
     {preview&&<View style={{gap:space.xs}}>
       {/* Refresh sits by the count it refreshes, clear of the Close tooltip's corner. */}
       <View style={{...row,flexWrap:'nowrap'}}>
-        <Text style={{color:r.foreground,fontWeight:'600',...alert,flexShrink:1,minWidth:0}}>{preview.items.length?`${preview.items.length} open ${preview.items.length===1?'record':'records'}`:'No open work'}</Text>
+        <Text style={{color:r.foreground,fontWeight:'600',...alert,flexShrink:1,minWidth:0}}>{recordCount?`${recordCount} open ${recordCount===1?'record':'records'}`:'No open work'}</Text>
         <ActionButton c={c} action="refresh" label="Refresh open work" disabled={busy||loading} onPress={()=>setRefresh(value=>value+1)}/>
       </View>
       {preview.items.map(item=><Text key={`${item.kind}:${item.id}`} numberOfLines={2} style={metadata(c)}>{item.kind} · {item.label}{item.shared?' · shared':''}</Text>)}
-      <Text style={metadata(c)}>{refusingOpenTasks
-        ? 'Finish or cancel the open tasks before deleting this project.'
-        : 'Deleting this project also deletes its planning records.'}</Text>
+      {checkoutCleanups.map(cleanup=><Text key={cleanup.obligationId} numberOfLines={2} style={metadata(c)}>Checkout cleanup · {cleanup.label}</Text>)}
+      {checkoutCleanups.length > 0 && <Text style={metadata(c)}>The responsible planner can resolve checkout cleanup with nucleus checkout.cleanup. Refresh to check again.</Text>}
+      {refusingOpenTasks && <Text style={metadata(c)}>Finish or cancel the open tasks before deleting this project.</Text>}
+      {!refusingOpenTasks && checkoutCleanups.length === 0 && <Text style={metadata(c)}>Deleting this project also deletes its planning records.</Text>}
       {blocked&&<Text accessibilityRole="alert" style={{color:r.warning,...alert}}>Pending operations or QA must settle first. Nothing was removed.</Text>}
       {overLimit&&<Text accessibilityRole="alert" style={{color:r.warning,...alert}}>Over the 256-task cancellation limit. Cancel tasks through Nucleus first.</Text>}
     </View>}

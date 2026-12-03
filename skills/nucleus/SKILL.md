@@ -49,7 +49,7 @@ intent. Dispatch, scope changes and outward actions require their own authority.
     a registered `owner/repo` to an active project by ID.
   - `nucleus project.clear-planner PROJECT REVISION --reason TEXT` clears the
     project's message preference by ID and keeps its claim history.
-  - `nucleus project.remove-preview PROJECT` reads open-task blockers and the
+  - `nucleus project.remove-preview PROJECT` reads open tasks, checkout cleanup and the
     confirmation digest, and `nucleus project.remove PROJECT DIGEST --reason TEXT`
     confirms removal of the project and its planning records while binding the
     confirming planner and reason to the removal receipt.
@@ -237,7 +237,8 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   `nucleus checkout.dispose REF --obligation-id ID --reason TEXT --retained-at LOCATION`.
   Use the `obligationId` from the read, and pass `--removed` in place of
   `--retained-at LOCATION` once the files are removed. An acknowledgement
-  leaves cleanup open. See the [checkout contract](../../docs/knowledge/contracts/orchestration.md#terminal-workspace-cleanup).
+  leaves cleanup open. These commands also work for obligations you own in
+  archived projects. See the [checkout contract](../../docs/knowledge/contracts/orchestration.md#terminal-workspace-cleanup).
 - Ask the operator with `decision.add [PROJECT] QUESTION --option id=label`
   and repeat `--option` for each choice. Keep the context, consequences and
   recommendation with the question. `decision.list --pending` reads open

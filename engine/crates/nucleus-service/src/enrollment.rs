@@ -117,7 +117,7 @@ impl State {
     }
 
     fn planner_binding(&self, actor: &str) -> Option<PlannerBinding> {
-        let (project, repo) = self.settings.planner_route(actor)?;
+        let (project, repo) = self.settings.registered_planner_route(actor)?;
         Some(PlannerBinding {
             project: project.into(),
             native_project: repo.host_project.clone()?,
@@ -127,13 +127,24 @@ impl State {
         })
     }
 
+    fn active_planner_binding(&self, actor: &str) -> Option<PlannerBinding> {
+        self.settings.planner_route(actor)?;
+        self.planner_binding(actor)
+    }
+
     pub(super) fn planner_candidates_for(&self, project: &str) -> Vec<String> {
+        if self.settings.require_active_project(project).is_err() {
+            return Vec::new();
+        }
+        self.registered_planner_candidates(project)
+    }
+
+    pub(super) fn registered_planner_candidates(&self, project: &str) -> Vec<String> {
         let Some(project) = self
             .settings
             .projects
             .as_ref()
             .and_then(|s| s.projects.get(project))
-            .filter(|project| !project.archived)
         else {
             return Vec::new();
         };
@@ -181,13 +192,30 @@ impl State {
     }
 
     pub(super) fn verified_controller(&self, actor: &str) -> bool {
-        self.enrolled_planners.get(actor).is_some_and(|proof| {
-            if proof.binding.is_some() {
-                self.live_planner_route(actor).is_some()
-            } else {
-                self.settings.planner_route(actor).is_none()
+        self.settings
+            .registered_planner_route(actor)
+            .is_none_or(|(id, _)| self.settings.require_active_project(id).is_ok())
+            && self.verified_cleanup_controller(actor)
+    }
+
+    pub(super) fn verified_cleanup_controller(&self, actor: &str) -> bool {
+        match self.enrolled_planners.get(actor) {
+            Some(proof) if proof.binding.is_some() => {
+                self.registered_planner_project(actor).is_some()
             }
-        })
+            Some(_) => self.settings.registered_planner_route(actor).is_none(),
+            None => false,
+        }
+    }
+
+    pub(super) fn registered_planner_project(&self, actor: &str) -> Option<&str> {
+        let (id, repo) = self.settings.registered_planner_route(actor)?;
+        self.enrolled_planners
+            .get(actor)?
+            .binding
+            .as_ref()?
+            .matches(id, repo)
+            .then_some(id)
     }
 
     pub(crate) fn live_planner_project(&self, actor: &str) -> Option<&str> {
@@ -405,7 +433,7 @@ impl Service {
             }
             _ => {}
         }
-        let binding = state.planner_binding(actor).map(Box::new);
+        let binding = state.active_planner_binding(actor).map(Box::new);
         let contacts = &mut state.enrollments.0;
         if contacts.len() >= MAX_PENDING {
             contacts.retain(
@@ -481,7 +509,7 @@ impl Service {
             (
                 binding
                     .clone()
-                    .or_else(|| state.planner_binding(actor).map(Box::new)),
+                    .or_else(|| state.active_planner_binding(actor).map(Box::new)),
                 *requested_ms,
             )
         };
@@ -520,6 +548,26 @@ impl Service {
 
     /// A persisted route is a candidate until checked against the exact thread and checkout.
     pub(super) async fn check_registered_planner(&self, actor: &str) -> Result<bool, ServiceError> {
+        if self
+            .state
+            .lock()
+            .await
+            .settings
+            .planner_route(actor)
+            .is_none()
+        {
+            return Ok(false);
+        }
+        Ok(self.check_cleanup_planner(actor).await?
+            && self
+                .state
+                .lock()
+                .await
+                .live_planner_project(actor)
+                .is_some())
+    }
+
+    pub(super) async fn check_cleanup_planner(&self, actor: &str) -> Result<bool, ServiceError> {
         let requested_ms = crate::now_ms();
         let binding = {
             let mut state = self.state.lock().await;
@@ -549,7 +597,7 @@ impl Service {
         let mut state = self.state.lock().await;
         state.enrollments.0.remove(actor);
         if result.is_ok() {
-            return Ok(state.live_planner_project(actor) == Some(binding.project.as_str()));
+            return Ok(state.registered_planner_project(actor) == Some(binding.project.as_str()));
         }
         if state.enrolled_planners.remove(actor).is_some() {
             self.planner_routes_changed(&mut state);
