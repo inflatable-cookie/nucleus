@@ -318,7 +318,9 @@ an earlier receipt or attempt record
 ([Spec 070 ruling 77](../specs/070-small-engine.md#rulings),
 [attempt record](../../../engine/crates/nucleus-store/src/merge_attempt.rs)).
 
-Each later pass reads the PR first, and a confirmed merge completes the task.
+Each later pass reads the PR first. Before retiring the checkout or recording
+Done, closeout checks its fresh PR read against any durable receipt for that PR
+and head, even when an earlier read already confirmed the merge.
 Another PUT needs no positive receipt on record, the PR open at the recorded
 head and base, every merge gate passing, and 60 seconds since the last attempt.
 A new head starts afresh after its own review. A changed base branch follows
@@ -332,9 +334,10 @@ applies before and after merge preflight.
 
 A verified readback showing the PR closed without a merge or naming a different
 merge commit reaches the operator with the receipt and the readback as soon as
-the discrepancy is observed. An open readback reaches the operator with the
-receipt commit and the observed head 60 seconds after the receipt was durably
-recorded. Pending checks and unreadable GraphQL check
+the discrepancy is observed. A contradiction during closeout returns the task
+to Merging with its approval and checkout custody intact. An open readback
+reaches the operator with the receipt commit and the observed head 60 seconds
+after the receipt was durably recorded. Pending checks and unreadable GraphQL check
 enrichment still allow open-PR handoffs when REST verifies the recorded head
 and base branch. A moved base tip comes from that same REST observation. A
 definite disagreement with GraphQL or a rate limit defers the handoff. Any new

@@ -339,7 +339,7 @@ pub enum Repair {
     MergeUnconfirmed,
     /// A lost merge response bars another send. The operator answers.
     MergeUnanswered,
-    /// GitHub returned a merge receipt, but readback still shows the PR open.
+    /// GitHub returned a merge receipt that conflicts with the verified PR state.
     MergeReceiptContradicted,
 }
 
@@ -1209,13 +1209,18 @@ impl Task {
     }
 
     fn ask_operator_merge(&mut self, head: &Head, repair: Repair) -> bool {
-        if self.phase != Phase::Merging
+        let closing_receipt = self.phase == Phase::Closing
+            && repair == Repair::MergeReceiptContradicted
+            && self.approves(head);
+        if !(self.phase == Phase::Merging || closing_receipt)
             || self.run.is_some()
             || self.question.is_some()
             || self.pr.as_ref().is_none_or(|pr| pr.head != *head)
         {
             return false;
         }
+        // Contradicted closeout returns to the existing merge question and retry path.
+        self.phase = Phase::Merging;
         self.question = Some(OpenQuestion {
             head: Some(head.clone()),
             question: Question::Repair(repair),

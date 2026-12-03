@@ -2445,7 +2445,7 @@ impl Service {
         Ok(Some(state.store.claim_merge_attempt(task, binding, at)?))
     }
 
-    // Both callers bind the observation to the task's canonical PR via PullTarget.
+    // Callers bind the observation to the task's canonical PR via PullTarget.
     async fn merge_handoff(
         &self,
         task: &Task,
@@ -2473,7 +2473,7 @@ impl Service {
         else {
             return Ok(None);
         };
-        if task.phase() != Phase::Merging
+        if !matches!(task.phase(), Phase::Merging | Phase::Closing)
             || task.run().is_some()
             || task.hold().is_some()
             || head != &pr.head
@@ -2495,6 +2495,7 @@ impl Service {
                 .store
                 .merge_attempts(&task.identity().id, &pr.url, head)?;
         Ok(attempts.and_then(|attempt| match forge {
+            _ if task.phase() == Phase::Closing && attempt.receipt.is_none() => None,
             Observed::Known(Forge::Open { .. }) => {
                 let moved = base.is_some_and(|tip| *tip != attempt.binding.base);
                 (attempt.needs_handoff() || moved)
@@ -2952,6 +2953,14 @@ impl Service {
             workspace: seen(self.observe_checkout_for_retirement(checkout).await),
         };
         let action = decide(task, &observed);
+        if let Some(block) = self
+            .merge_handoff(task, &observed.forge, None, &action)
+            .await?
+        {
+            return self
+                .merge(row, target, observed, ControlFlow::Break(block))
+                .await;
+        }
         let retirement = match &action {
             Action::Close {
                 workspace: CloseWorkspace::RemoveClean { head },

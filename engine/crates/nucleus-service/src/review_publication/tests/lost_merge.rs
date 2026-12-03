@@ -8,6 +8,7 @@ use crate::planning::DecisionAnswerSource;
 
 const START: u64 = 1_900_000_000_000;
 const RECEIPT_SHA: &str = "ffffffffffffffffffffffffffffffffffffffff";
+const OTHER_MERGE_SHA: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 
 #[derive(Clone, Copy)]
 pub(super) enum MergeReply {
@@ -36,7 +37,7 @@ pub(super) fn reply(remote: &ForgeFixture, reply: Option<MergeReply>) -> axum::r
         Some(MergeReply::MergedReceipt | MergeReply::MismatchedReceipt) => {
             remote.merged.store(true, Ordering::Relaxed);
             let commit = if matches!(reply, Some(MergeReply::MismatchedReceipt)) {
-                "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+                OTHER_MERGE_SHA
             } else {
                 RECEIPT_SHA
             };
@@ -599,6 +600,194 @@ async fn a_verified_different_merge_commit_hands_off_the_durable_receipt() {
     assert_eq!(sent(&remote), 1);
     server.abort();
     assert!(server.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
+async fn the_final_closeout_read_hands_off_a_conflicting_receipt_before_touching_custody() {
+    for with_checkout in [false, true] {
+        let (remote, _home, service, server) = approved(&[MergeReply::MergedReceipt]).await;
+        assert_eq!(scheduled(&service).await, Action::Advance(Phase::Closing));
+        let before = service.task(TASK).await.unwrap();
+        let stored = recorded(&service).await.unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&journal_detail(&service, "merge_attempt")).unwrap(),
+            json!({
+                "pullUrl": stored.binding.pull_url,
+                "head": stored.binding.head,
+                "base": stored.binding.base,
+                "unanswered": 0,
+                "lastAttemptMs": START,
+                "receipt": RECEIPT_SHA,
+            })
+        );
+        let checkout_path = {
+            let worktrees = service.worktrees();
+            let checkout = worktrees
+                .checkout(&service.fixture().checkout, REPOSITORY, TASK)
+                .unwrap();
+            if with_checkout {
+                checkout.allocate(&stored.binding.head).unwrap();
+            }
+            checkout.path().to_owned()
+        };
+
+        let service = restarted(service, &remote, 1);
+        // The scheduler sees the matching commit. Only the fresh closeout GET sees the change.
+        let result = final_read(&service, &remote, || {
+            set_merge_commit(&remote, OTHER_MERGE_SHA);
+        })
+        .await;
+        assert_eq!(result.unwrap(), RECEIPT_CONTRADICTED);
+        assert_eq!(checkout_path.exists(), with_checkout);
+        let trash = service.storage.work().path().join(".trash");
+        assert!(!trash.exists() || trash.read_dir().unwrap().next().is_none());
+        let row = service.task(TASK).await.unwrap();
+        assert_eq!(row.task.phase(), Phase::Merging);
+        assert_eq!(row.task.verdict(), before.task.verdict());
+        assert_eq!(row.task.operator_question(), Some(&stored.binding.head));
+        let detail: Value =
+            serde_json::from_str(&journal_detail(&service, "question_asked")).unwrap();
+        assert_eq!(detail["receiptCommit"], RECEIPT_SHA);
+        assert_eq!(detail["observedCommit"], OTHER_MERGE_SHA);
+        assert_eq!(detail["observedState"], "merged");
+        assert_eq!(detail["observedHead"], stored.binding.head.as_str());
+
+        let service = restarted(service, &remote, 180_000);
+        assert_eq!(
+            scheduled(&service).await,
+            Action::Wait(WaitReason::Question)
+        );
+        service.native_task_decision(&row).await.unwrap();
+        {
+            let state = service.state.lock().await;
+            let project = state.settings.planning_projects().next().unwrap();
+            let decision = state.store.decisions(project, true).unwrap().remove(0);
+            assert!(decision.input.question.contains(RECEIPT_SHA));
+            assert!(decision.input.question.contains(OTHER_MERGE_SHA));
+        }
+        assert_eq!(
+            *remote.merges.lock().unwrap(),
+            [json!({"sha": stored.binding.head, "merge_method": "merge"})]
+        );
+        assert_eq!(recorded(&service).await, Some(stored));
+        assert_eq!(checkout_path.exists(), with_checkout);
+        server.abort();
+        assert!(server.await.unwrap_err().is_cancelled());
+    }
+}
+
+#[tokio::test]
+async fn closeout_waits_for_available_receipt_confirmation_and_accepts_a_merge_without_receipt() {
+    for reply in [MergeReply::MergedReceipt, MergeReply::LostAfterMerging] {
+        let (remote, _home, mut service, server) = approved(&[reply]).await;
+        assert_eq!(scheduled(&service).await, Action::Advance(Phase::Closing));
+        let stored = recorded(&service).await.unwrap();
+        let expected = if stored.receipt.is_some() {
+            assert!(matches!(
+                final_read(&service, &remote, || {
+                    remote.pull_unreadable.store(true, Ordering::Relaxed);
+                })
+                .await,
+                Err(ServiceError::Forge(_))
+            ));
+            let task = service.task(TASK).await.unwrap().task;
+            assert_eq!(task.phase(), Phase::Closing);
+            assert!(task.question().is_none());
+            remote.pull_unreadable.store(false, Ordering::Relaxed);
+            service = restarted(service, &remote, 1);
+            RECEIPT_SHA
+        } else {
+            OTHER_MERGE_SHA
+        };
+        assert!(matches!(
+            final_read(&service, &remote, || set_merge_commit(&remote, expected)).await.unwrap(),
+            Action::Close { commit, .. } if commit.as_str() == expected
+        ));
+        assert_eq!(service.task(TASK).await.unwrap().task.phase(), Phase::Done);
+        let detail: Value =
+            serde_json::from_str(&journal_detail(&service, "closed_checkout_absent")).unwrap();
+        assert_eq!(detail["mergeCommit"], expected);
+        assert_eq!(recorded(&service).await, Some(stored));
+        assert_eq!(sent(&remote), 1);
+        server.abort();
+        assert!(server.await.unwrap_err().is_cancelled());
+    }
+}
+
+#[tokio::test]
+async fn a_reopened_pr_at_closeout_keeps_the_receipt_window_and_retry_binding() {
+    let (remote, _home, service, server) = approved(&[MergeReply::MergedReceipt]).await;
+    assert_eq!(scheduled(&service).await, Action::Advance(Phase::Closing));
+    let stored = recorded(&service).await.unwrap();
+    at(&service, 59_999);
+    assert_eq!(
+        final_read(&service, &remote, || remote
+            .merged
+            .store(false, Ordering::Relaxed))
+        .await
+        .unwrap(),
+        WAITING
+    );
+    assert!(service.task(TASK).await.unwrap().task.question().is_none());
+    at(&service, 60_000);
+    assert_eq!(scheduled(&service).await, RECEIPT_CONTRADICTED);
+
+    let service = restarted(service, &remote, 120_000);
+    let retry = nucleus_core::Command::Answer(nucleus_core::Answer::Retry);
+    remote
+        .pull_changes
+        .lock()
+        .unwrap()
+        .push(("/head/sha", json!(OTHER_MERGE_SHA)));
+    assert!(matches!(
+        service.command(TASK, &operator(), retry.clone()).await,
+        Err(ServiceError::Core(
+            CommandError::AnswerDoesNotMatch | CommandError::HeadChanged
+        ))
+    ));
+    assert_eq!(recorded(&service).await, Some(stored.clone()));
+    remote.pull_changes.lock().unwrap().clear();
+    service.command(TASK, &operator(), retry).await.unwrap();
+    let clearance: Value =
+        serde_json::from_str(&journal_detail(&service, "merge_retry_authorized")).unwrap();
+    assert_eq!(
+        clearance,
+        json!({
+            "pullUrl": stored.binding.pull_url,
+            "head": stored.binding.head,
+            "question": "merge_receipt_contradicted",
+        })
+    );
+    assert_eq!(recorded(&service).await, None);
+    assert_eq!(sent(&remote), 1);
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+}
+
+async fn final_read(
+    service: &Service,
+    remote: &ForgeFixture,
+    change: impl FnOnce(),
+) -> Result<Action, ServiceError> {
+    remote.hold_nth("pull", 2);
+    let pass = advance(service);
+    tokio::pin!(pass);
+    tokio::select! {
+        result = &mut pass => panic!("closeout finished before its fresh GET: {result:?}"),
+        () = remote.held.notified() => {}
+    }
+    change();
+    remote.release.notify_one();
+    pass.await
+}
+
+fn set_merge_commit(remote: &ForgeFixture, commit: &str) {
+    remote.merged.store(false, Ordering::Relaxed);
+    *remote.pull_changes.lock().unwrap() = vec![
+        ("/merged", json!(true)),
+        ("/state", json!("closed")),
+        ("/merge_commit_sha", json!(commit)),
+    ];
 }
 
 #[tokio::test]
