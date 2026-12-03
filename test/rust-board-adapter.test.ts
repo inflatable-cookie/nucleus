@@ -30,6 +30,7 @@ import { listenForPlanningIssues, listenForPlanningProgress } from "../client/we
 import { rustPlanningProjects, rustProfileUsage, rustProjectArchive } from "../client/rust-contracts";
 import { profileUsage } from "../client/settings-profile-helpers";
 import { nightlyProviders } from "./support/pool-shapes";
+import { z } from "zod";
 import type { HostList } from "../client/hosts-settings";
 import type {
   RustCachedCatalog,
@@ -1526,6 +1527,14 @@ test("built board blocks project removal until checkout cleanup settles and the 
   });
   t.after(() => dom.window.close());
   let pending = true;
+  const removalPreviewDigestSchema = z.object({ digest: z.string().min(1).max(128) }).passthrough();
+  const removalPostBodySchema = z.object({
+    digest: z.string().min(1).max(128),
+    reason: z.string().trim().min(1).max(80),
+  }).strict();
+  let freshRemovalDigest: string | null = null;
+  let submittedRemovalBody: z.infer<typeof removalPostBodySchema> | null = null;
+  let acceptedRemovalPost: { body: z.infer<typeof removalPostBodySchema>; status: number } | null = null;
   const fetcher: typeof fetch = async (input, init) => {
     const path = String(input);
     if (path === "/api/engine/events") return new Response(new ReadableStream({
@@ -1535,8 +1544,19 @@ test("built board blocks project removal until checkout cleanup settles and the 
       },
     }));
     if (path === "/api/engine/theme") return Response.json({ theme: null });
+    const isRemovalPath = path.endsWith("/Orbit_Main/removal");
+    const isRemovalPost = isRemovalPath && init?.method === "POST";
+    if (isRemovalPost) {
+      submittedRemovalBody = removalPostBodySchema.parse(JSON.parse(String(init?.body)));
+    }
     const response = await fake.fetcher(input, init);
-    if (path.endsWith("/Orbit_Main/removal") && init?.method !== "POST" && pending) {
+    if (isRemovalPath && init?.method !== "POST" && !pending) {
+      freshRemovalDigest = removalPreviewDigestSchema.parse(await response.clone().json()).digest;
+    }
+    if (isRemovalPost && response.ok && submittedRemovalBody) {
+      acceptedRemovalPost = { body: submittedRemovalBody, status: response.status };
+    }
+    if (isRemovalPath && init?.method !== "POST" && pending) {
       return Response.json({
         ...await response.json(), digest: "unresolved-revision",
         checkoutCleanups: [{ taskId: "retained-checkout", obligationId: 42, label: "orbit#12" }],
@@ -1556,7 +1576,7 @@ test("built board blocks project removal until checkout cleanup settles and the 
   const deleteControl = () =>
     removalDialog()?.querySelector<HTMLButtonElement>('button[aria-label="Delete project"]') ?? null;
   const finalConfirmationControl = () =>
-    removalDialog()?.querySelector<HTMLButtonElement>('button[aria-label="Delete project Orbit"]') ?? null;
+    removalDialog()?.querySelector<HTMLElement>('[aria-label="Delete project Orbit"]') ?? null;
   const reasonControl = () =>
     removalDialog()?.querySelector<HTMLInputElement>('input[aria-label="Reason"]') ?? null;
   const ariaOnlyReady = (button: HTMLButtonElement | null) =>
@@ -1566,6 +1586,12 @@ test("built board blocks project removal until checkout cleanup settles and the 
       button?.isConnected &&
         !button.disabled &&
         button.getAttribute("aria-disabled") !== "true",
+    );
+  const isActionableConfirmation = (control: HTMLElement | null): control is HTMLElement =>
+    Boolean(
+      control?.isConnected &&
+        !control.hasAttribute("disabled") &&
+        control.getAttribute("aria-disabled") !== "true",
     );
   const nativeDisabledProbe = doc.createElement("button");
   doc.body.append(nativeDisabledProbe);
@@ -1594,10 +1620,16 @@ test("built board blocks project removal until checkout cleanup settles and the 
         ariaDisabled: button.getAttribute("aria-disabled"),
       },
       confirmation: confirmation && {
+        tagName: confirmation.tagName,
+        role: confirmation.getAttribute("role"),
         connected: confirmation.isConnected,
-        disabled: confirmation.disabled,
+        disabled: confirmation.hasAttribute("disabled"),
         ariaDisabled: confirmation.getAttribute("aria-disabled"),
       },
+      freshRemovalDigest: freshRemovalDigest?.slice(0, 128) ?? null,
+      submittedRemovalBody,
+      acceptedRemovalPost,
+      removalError: dialog?.querySelector('[role="alert"]')?.textContent?.slice(0, 120) ?? null,
       removalReads: removalReads().slice(-4),
     };
   };
@@ -1639,20 +1671,29 @@ test("built board blocks project removal until checkout cleanup settles and the 
       && !dialog?.textContent?.includes("Checkout cleanup · orbit#12")
       && currentReason?.isConnected === true
       && currentReason.value === "Retired"
+      && freshRemovalDigest !== null
       && isActionable(deleteControl());
   }, "refreshed preview permits removal");
   const readyDelete = deleteControl();
   assert.ok(isActionable(readyDelete), "the current connected Delete control is actionable");
   readyDelete.click();
-  await waitForFixture(() => isActionable(finalConfirmationControl()), "final removal confirmation");
+  await waitForFixture(() => isActionableConfirmation(finalConfirmationControl()), "final removal confirmation");
   assert.deepEqual(removalReads(), [
     "GET /settings/projects/Orbit_Main/removal",
     "GET /settings/projects/Orbit_Main/removal",
   ], "the first confirmation does not submit a removal");
   const finalConfirmation = finalConfirmationControl();
-  assert.ok(isActionable(finalConfirmation));
+  assert.ok(isActionableConfirmation(finalConfirmation));
   finalConfirmation.click();
-  await waitForFixture(() => fake.reads.includes("POST /settings/projects/Orbit_Main/removal"), "fresh digest submitted");
+  await waitForFixture(() =>
+    acceptedRemovalPost !== null && fake.reads.includes("POST /settings/projects/Orbit_Main/removal"),
+  "successful fresh removal POST");
+  assert.ok(freshRemovalDigest, `the refreshed preview has a digest; fixture=${JSON.stringify(fixtureState())}`);
+  const expectedRemovalBody = { digest: freshRemovalDigest, reason: "Retired" };
+  assert.deepEqual(submittedRemovalBody, expectedRemovalBody,
+    `the submitted body carries the fresh digest and retained reason; fixture=${JSON.stringify(fixtureState())}`);
+  assert.deepEqual(acceptedRemovalPost, { body: expectedRemovalBody, status: 200 },
+    `the fake accepted the fresh digest and retained reason; fixture=${JSON.stringify(fixtureState())}`);
   assert.deepEqual(removalReads(), [
     "GET /settings/projects/Orbit_Main/removal",
     "GET /settings/projects/Orbit_Main/removal",
