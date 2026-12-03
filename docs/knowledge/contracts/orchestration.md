@@ -508,10 +508,11 @@ A detached task directory with files and no Git registration stays in place.
 An empty detached directory can enter recoverable trash under the same guards
 when it has no unresolved cleanup obligation.
 When an observation shows that files remain and safe retirement cannot be
-proved, Nucleus records one cleanup obligation in task history. When a Git lock
-prevents removal of an otherwise removable checkout at the exact merged PR
-head, Nucleus rechecks current task custody and records Done and the obligation
-together, preserving the files, lock and Git registration.
+proved, Nucleus records one cleanup obligation in task history. Closing a
+merged task with local changes or a Git lock at the exact merged PR head
+records Done and the obligation for that directory in one transaction.
+Nucleus rechecks the task, route, Dispatch and checkout evidence before closing.
+The retained files and Git registration stay in place.
 After unlock, terminal housekeeping can retry retirement. Temporary
 failures, including unavailable Git registration reads, stay on automatic
 retry. Nucleus records the original directory's filesystem identity at opening.
@@ -542,6 +543,10 @@ and other verified planners in the task's current project. An origin in an
 archived project is ineligible for cleanup in an active destination. The same
 authority governs list, detail and disposition, and Nucleus rechecks it when
 recording a disposition. See [project removal](service-boundary.md#planner-actions).
+
+The permanent removal transaction blocks on unresolved obligations bound to a
+retained merged close. Cleanup findings first opened during ordinary terminal
+housekeeping stay in task history and do not block removal.
 
 Already archived, absent and deleted threads count as settled for archival.
 Retirement waits while a listed task thread is active or has unknown activity.

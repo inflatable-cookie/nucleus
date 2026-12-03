@@ -53,7 +53,7 @@ fn removal_rechecks_cleanup_after_a_competing_writer_commits() {
         )
         .unwrap();
 
-    // Stage the two writes of a legacy opening on a separate connection.
+    // Stage the journal shape of the earlier locked close on a separate connection.
     let mut writer = Connection::open(store.connection.path().unwrap()).unwrap();
     let tx = writer
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -62,12 +62,20 @@ fn removal_rechecks_cleanup_after_a_competing_writer_commits() {
         "INSERT INTO events (task_id, at, kind, detail)
         VALUES ('finished', 2, 'checkout_cleanup_opened', ?1)",
         [json!({
-            "checkout":"/fixture/retained", "reason":"Retained file"
+            "checkout":"/fixture/retained", "reason":"The Git worktree is locked.",
+            "object":{"device":1,"inode":2,"created":{"secs_since_epoch":1,"nanos_since_epoch":0}}
         })
         .to_string()],
     )
     .unwrap();
     let obligation = tx.last_insert_rowid();
+    tx.execute_batch(
+        "INSERT INTO events (task_id, at, kind, detail) VALUES
+         ('finished', 2, 'entered_done', ''),
+         ('finished', 2, 'closed_checkout_retained', '{}'),
+         ('finished', 2, 'phase_transition', '{\"from\":\"closing\",\"to\":\"done\"}');",
+    )
+    .unwrap();
     tx.execute(
         "INSERT INTO task_checkout_cleanup (task_id, opened) VALUES ('finished', ?1)",
         [obligation],
@@ -96,12 +104,6 @@ fn removal_rechecks_cleanup_after_a_competing_writer_commits() {
     ));
     assert!(store.checkout_cleanup_pending(obligation).unwrap());
     assert!(!store.task_project_removed("finished").unwrap());
-    assert!(
-        settings
-            .read::<Projects>()
-            .unwrap()
-            .value
-            .projects
-            .contains_key(project)
-    );
+    let current = settings.read::<Projects>().unwrap();
+    assert!(current.value.projects.contains_key(project));
 }

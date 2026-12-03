@@ -20,8 +20,8 @@ use nucleus_hosts::{
     RoleLeftover, RoleStop, SendOutcome, StopProgress, T3, TaskHost, launch_diagnostic,
 };
 use nucleus_store::{
-    CriticalReviewFallback, DispatchMode, MergeAnswer, MergeBinding, MergeBlock, MergeClaim,
-    ParentDelivery, ParentResult, StoreError, TaskRow,
+    CheckoutObject, CriticalReviewFallback, DispatchMode, MergeAnswer, MergeBinding, MergeBlock,
+    MergeClaim, ParentDelivery, ParentResult, StoreError, TaskRow,
 };
 use nucleus_work::{
     Checkout, CheckoutEntry, CommitGraph, Retirement, RetirementStep, TerminalWorkspace, WorkError,
@@ -32,7 +32,9 @@ use crate::{
     Service, ServiceError,
     acp::{ParentRecovery, StoredParent},
     active,
-    checkout_cleanup::{cleanup_unverified, locked_checkout_cleanup},
+    checkout_cleanup::{
+        DIRTY_CHECKOUT, LOCKED_CHECKOUT, cleanup_unverified, closeout_checkout_cleanup,
+    },
     event, now_ms,
     profiles::{LaunchSelection, SelectedLaunch},
     project::ProjectRoute,
@@ -459,9 +461,7 @@ impl Service {
         if workspace == Workspace::Dirty
             && self.deletion_only_head(checkout).await?.as_ref() != Some(&head)
         {
-            return Err(ServiceError::CheckoutUnproved(
-                "The checkout contains local changes.",
-            ));
+            return Err(ServiceError::CheckoutUnproved(DIRTY_CHECKOUT));
         }
         if !published_only && task.phase() == Phase::Done && task.report_task().is_none() {
             if matches!(&workspace, Workspace::Clean(local) if *local != head) {
@@ -801,7 +801,7 @@ impl Service {
                     .await
             }
             Action::Close { workspace, .. } if let Some(target) = target.as_ref() => {
-                Box::pin(self.close(host, row, &checkout, &binding, target, workspace)).await
+                Box::pin(self.close(host, row, &checkout, &route, target, workspace)).await
             }
             Action::Wait(WaitReason::ForgeUnknown) if let Some(error) = forge_error => Err(error),
             Action::Wait(_) if forge_requested && let Some(error) = forge_error => Err(error),
@@ -3071,7 +3071,7 @@ impl Service {
         host: &impl TaskHost,
         row: &TaskRow,
         checkout: &Checkout<'_>,
-        binding: &Binding,
+        route: &ProjectRoute,
         target: &PullTarget,
         workspace: CloseWorkspace,
     ) -> Result<Action, ServiceError> {
@@ -3104,29 +3104,35 @@ impl Service {
             } if self.has_retirement_cleanup(checkout).await? => Some(None),
             _ => None,
         };
+        let _fence =
+            if retirement.is_some() || observed.workspace == Observed::Known(Workspace::Dirty) {
+                Some(self.effect(row).await?)
+            } else {
+                None
+            };
+        let binding = route.binding(checkout)?;
         let (retirement, locked) = if let Some(head) = retirement {
-            let fence = self.effect(row).await?;
-            let route = self.project_for(task.identity()).await?;
-            if self.checkout_binding(task.identity(), &route, checkout)? != *binding {
+            let current = self.project_for(task.identity()).await?;
+            if self.checkout_binding(task.identity(), &current, checkout)? != binding {
                 return Err(HostError::Binding.into());
             }
             let stopped = self
-                .stop_role_leftovers(task, binding, checkout, merged)
+                .stop_role_leftovers(task, &binding, checkout, merged)
                 .await?;
             if head.is_some() {
-                self.sweep_terminal_processes(host, task, binding, checkout)
+                self.sweep_terminal_processes(host, task, &binding, checkout)
                     .await?;
             }
             let (outcome, evidence) = self
                 .retire_with_evidence(
                     task,
-                    &route,
-                    binding,
+                    &current,
+                    &binding,
                     checkout,
                     RetireMode::Closing(head.cloned()),
                 )
                 .await
-                .map_err(|error| self.closeout_wait(error, task, binding, &stopped))?;
+                .map_err(|error| self.closeout_wait(error, task, &binding, &stopped))?;
             let Some(evidence) = evidence.filter(|_| outcome != Retirement::Deferred) else {
                 return Ok(Action::Wait(WaitReason::Stopping));
             };
@@ -3142,7 +3148,7 @@ impl Service {
                 }
                 None
             };
-            (Some((fence, evidence, stopped)), locked)
+            (Some((evidence, stopped)), locked)
         } else {
             (None, None)
         };
@@ -3163,15 +3169,44 @@ impl Service {
         });
         crate::presentation::note_merge(&mut audit, &observed.forge);
         self.note_close_fallbacks(task, &mut audit).await?;
+        let cleanup = if let Some(object) = locked {
+            Some((object, LOCKED_CHECKOUT))
+        } else if observed.workspace == Observed::Known(Workspace::Dirty) {
+            let Observed::Known(forge @ Forge::Merged { pr, .. }) = &observed.forge else {
+                return Ok(Action::Wait(WaitReason::ForgeUnknown));
+            };
+            if task.pull_request() != Some(pr) {
+                return Ok(Action::Wait(WaitReason::ForgeUnknown));
+            }
+            self.checkout_binding(task.identity(), route, checkout)?;
+            let object = match self
+                .dirty_closeout_object(checkout, target, forge, &pr.head)
+                .await?
+            {
+                ControlFlow::Continue(object) => object,
+                ControlFlow::Break(wait) => return Ok(Action::Wait(wait)),
+            };
+            action = decide(task, &observed);
+            Some((object, DIRTY_CHECKOUT))
+        } else {
+            None
+        };
         match self
             .save_with(row, updated, &audit, |state| {
-                if let Some((_fence, evidence, stopped)) = &retirement {
+                if let Some((evidence, stopped)) = &retirement {
                     evidence
                         .recheck(state, task)
-                        .map_err(|error| self.closeout_wait(error, task, binding, stopped))?;
+                        .map_err(|error| self.closeout_wait(error, task, &binding, stopped))?;
                 }
-                locked
-                    .map(|object| locked_checkout_cleanup(state, checkout, object))
+                if observed.workspace == Observed::Known(Workspace::Dirty)
+                    && !route.allows_retirement(state, task.identity())
+                {
+                    return Err(retirement_deferred());
+                }
+                cleanup
+                    .map(|(object, reason)| {
+                        closeout_checkout_cleanup(state, checkout, object, reason)
+                    })
                     .transpose()
             })
             .await
@@ -3179,6 +3214,51 @@ impl Service {
             Err(ServiceError::CheckoutRetained(_)) => Ok(Action::Wait(WaitReason::Stopping)),
             result => result.map(|_| action),
         }
+    }
+
+    async fn dirty_closeout_object(
+        &self,
+        checkout: &Checkout<'_>,
+        target: &PullTarget,
+        forge: &Forge,
+        head: &Head,
+    ) -> Result<ControlFlow<WaitReason, CheckoutObject>, ServiceError> {
+        #[cfg(test)]
+        let checkpoint = self.git.0.clone();
+        let expected = head.clone();
+        let object = self
+            .checkout_job(
+                checkout,
+                "identifying the dirty checkout",
+                Limit::Check,
+                move |checkout| {
+                    let object = checkout.dirty_closeout_object(&expected)?;
+                    #[cfg(test)]
+                    crate::project::git_gate::retirement_checkpoint(&checkpoint, "dirty-closeout");
+                    Ok(object)
+                },
+            )
+            .await?;
+        let Some(object) = object else {
+            return Ok(ControlFlow::Break(WaitReason::WorkspaceUnknown));
+        };
+        if capture_forge(self, self.forge.observe(target).await)? != *forge {
+            return Ok(ControlFlow::Break(WaitReason::ForgeUnknown));
+        }
+        let expected = head.clone();
+        let current = self
+            .checkout_job(
+                checkout,
+                "rechecking the dirty checkout",
+                Limit::Check,
+                move |checkout| checkout.dirty_closeout_object(&expected),
+            )
+            .await?;
+        Ok(if current == Some(object) {
+            ControlFlow::Continue(object)
+        } else {
+            ControlFlow::Break(WaitReason::WorkspaceUnknown)
+        })
     }
 
     async fn note_close_fallbacks(

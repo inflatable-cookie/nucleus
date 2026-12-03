@@ -185,7 +185,8 @@ through normal first-contact verification before it can dispatch again.
 repository and its bindings to an active project. `project.clear-planner PROJECT
 REVISION --reason TEXT` clears the message preference and retains claim history
 and replacement notices. `project.remove-preview PROJECT` reads open tasks,
-unresolved checkout obligations and a fresh confirmation digest (`GET
+unresolved [retained closeout obligations](orchestration.md#terminal-workspace-cleanup)
+and a fresh confirmation digest (`GET
 /v1/planner/settings/projects/{project}/removal`), and `project.remove PROJECT
 DIGEST --reason TEXT` confirms removal (`POST` on the same path) with the same
 active-task, repository-binding, tombstone and replay checks as operator

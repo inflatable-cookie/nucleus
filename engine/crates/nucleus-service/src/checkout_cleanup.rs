@@ -17,12 +17,14 @@ use crate::{
     volume::Limit,
 };
 
-const LOCKED_CHECKOUT: &str = "The Git worktree is locked.";
+pub(super) const LOCKED_CHECKOUT: &str = "The Git worktree is locked.";
+pub(super) const DIRTY_CHECKOUT: &str = "The checkout contains local changes.";
 
-pub(super) fn locked_checkout_cleanup(
+pub(super) fn closeout_checkout_cleanup(
     state: &State,
     checkout: &Checkout<'_>,
     object: CheckoutObject,
+    reason: &str,
 ) -> Result<(CheckoutCleanup, CheckoutObject), ServiceError> {
     let path = checkout.path().to_str().ok_or(WorkError::InvalidPath)?;
     if let Some(existing) = state.store.checkout_cleanup(checkout.task())?
@@ -33,7 +35,7 @@ pub(super) fn locked_checkout_cleanup(
     Ok((
         CheckoutCleanup {
             checkout: path.into(),
-            reason: LOCKED_CHECKOUT.into(),
+            reason: reason.into(),
         },
         object,
     ))

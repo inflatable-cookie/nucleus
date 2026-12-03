@@ -1,4 +1,5 @@
 use super::*;
+use nucleus_core::{Action, Forge, Observed, Phase, Task};
 use nucleus_store::{CheckoutCleanup, CheckoutObject};
 use std::os::unix::fs::MetadataExt;
 
@@ -36,18 +37,17 @@ impl CrossProjectCleanup {
         .await;
         let status = response.status();
         assert_eq!(status, StatusCode::CREATED, "{}", json_body(response).await);
-        finish_removal_task(&registry, TASK, None).await;
         let row = registry.service.task(TASK).await.unwrap();
         assert_eq!(row.task.identity().origin_thread.as_deref(), Some(ORIGIN));
-        assert_eq!(
-            registry
-                .service
-                .project_for(row.task.identity())
-                .await
-                .unwrap()
-                .project_id,
-            destination_project
-        );
+        let route = registry
+            .service
+            .project_for(row.task.identity())
+            .await
+            .unwrap();
+        assert_eq!(route.project_id, destination_project);
+        let head = git(&route.checkout, &["rev-parse", "HEAD"])
+            .parse()
+            .unwrap();
 
         let checkout = registry.home.path().join("retained-checkout");
         std::fs::create_dir(&checkout).unwrap();
@@ -58,24 +58,16 @@ impl CrossProjectCleanup {
             inode: metadata.ino(),
             created: metadata.created().unwrap(),
         };
-        let obligation = {
-            let mut state = registry.service.state.lock().await;
-            assert!(
-                state
-                    .store
-                    .open_checkout_cleanup(
-                        TASK,
-                        CheckoutCleanup {
-                            checkout: checkout.to_str().unwrap().into(),
-                            reason: "The checkout contains local changes.".into(),
-                        },
-                        Some(object),
-                        now_ms(),
-                    )
-                    .unwrap()
-            );
-            state.store.checkout_cleanup(TASK).unwrap().unwrap().id
-        };
+        let obligation = record_retained_closeout(
+            &registry.service,
+            &head,
+            CheckoutCleanup {
+                checkout: checkout.to_str().unwrap().into(),
+                reason: "The checkout contains local changes.".into(),
+            },
+            object,
+        )
+        .await;
         let reference = row.reference();
         assert!(reference.contains('#'), "{reference}");
         Self {
@@ -208,6 +200,50 @@ impl CrossProjectCleanup {
             assert_eq!(after, before);
         }
     }
+}
+
+async fn record_retained_closeout(
+    service: &Service,
+    head: &Head,
+    cleanup: CheckoutCleanup,
+    object: CheckoutObject,
+) -> i64 {
+    let mut state = service.state.lock().await;
+    let admitted = state.store.row(TASK).unwrap().unwrap();
+    let (merged, mut observation) = crate::tests::code_task_at_merge(TASK, head);
+    let mut stored = serde_json::to_value(merged).unwrap();
+    stored["identity"] = json!(admitted.task.identity());
+    stored["brief"] = json!(admitted.task.brief());
+    stored["pr"]["url"] = json!(format!("https://github.com/{BETA_REPO}/pull/1"));
+    let mut task: Task = serde_json::from_value(stored).unwrap();
+    observation.forge = Observed::Known(Forge::Merged {
+        pr: task.pull_request().unwrap().clone(),
+        commit: head.clone(),
+    });
+    observation.workspace = Observed::Known(Workspace::Dirty);
+    assert_eq!(
+        task.reconcile(&observation),
+        Action::Advance(Phase::Closing)
+    );
+    let mut merging = event("fixture_merge_observed");
+    crate::presentation::note_merge(&mut merging, &observation.forge);
+    crate::tests::save_row(&mut state.store, &admitted, &task, &merging).unwrap();
+
+    let closing = state.store.row(TASK).unwrap().unwrap();
+    assert!(task.finish_close(&observation));
+    let mut closed = event("closed_checkout_retained");
+    crate::presentation::note_merge(&mut closed, &observation.forge);
+    service
+        .commit_with_cleanup(
+            &mut state,
+            &closing,
+            &task,
+            &closed,
+            None,
+            Some((cleanup, object)),
+        )
+        .unwrap();
+    state.store.checkout_cleanup(TASK).unwrap().unwrap().id
 }
 
 #[tokio::test]
