@@ -465,10 +465,11 @@ stays outside trash pruning and keeps its registration. A later pass restores it
 without overwriting a recreated checkout. Git can remove only an absent
 checkout's verified registration.
 The task keeps custody until the claimed step settles, including after a volume
-deadline. A late call cannot claim a further step. After Git exits, Nucleus checks
-again for an absent path and registration, and rechecks eligibility before
-recording retirement. A deferred or failed removal can retry from fresh checkout
-evidence. The trash is recoverable for at least 24 hours after the move into it.
+deadline. A late call cannot claim a further step. An absent checkout counts as
+retired only once Nucleus can rule out a matching Git registration, including
+after Git exits. An unreadable backlink leaves retirement pending for retry.
+Nucleus rechecks eligibility before recording retirement. The trash is
+recoverable for at least 24 hours after the move into it.
 The background prune keeps an entry while the process census
 lists a process working inside it, and keeps every entry when the census cannot
 be read. A single process with an unreadable working directory keeps nothing.

@@ -1,4 +1,7 @@
-use std::{fs, os::unix::fs::PermissionsExt as _};
+use std::{
+    fs,
+    os::unix::fs::{PermissionsExt as _, symlink},
+};
 
 use serde_json::Value;
 
@@ -641,6 +644,91 @@ async fn late_removal_completion_cannot_settle_a_recreated_checkout() {
         assert!(fixture.admin.is_dir());
         assert_eq!(fixture.starts(), 1);
     }
+}
+
+#[tokio::test]
+async fn unreadable_gitdir_keeps_absent_checkout_retirement_pending() {
+    assert_unreadable_gitdir_keeps_retirement_pending(false).await;
+}
+
+#[tokio::test]
+async fn unreadable_gitdir_keeps_retirement_pending_after_git_exits() {
+    assert_unreadable_gitdir_keeps_retirement_pending(true).await;
+}
+
+async fn assert_unreadable_gitdir_keeps_retirement_pending(after_remove: bool) {
+    let fixture = RemovalFixture::new().await;
+    let registered = fixture.service.fixture().checkout;
+    // Even the same checkout basename can belong to a different registration.
+    let unrelated = fixture.home.path().join(fixture.path.file_name().unwrap());
+    git(
+        &registered,
+        &["worktree", "add", "--detach", unrelated.to_str().unwrap()],
+    );
+    let gitdir = fixture.admin.join("gitdir");
+    let saved = fixture.home.path().join("saved-gitdir");
+    let worktrees = fixture.service.worktrees();
+    let checkout = worktrees
+        .registered(&registered, REPOSITORY, &fixture.row.task.identity().id)
+        .unwrap();
+    let hide_backlink = || {
+        fs::rename(&gitdir, &saved).unwrap();
+        // The existing entry now fails the no-follow read, regardless of uid.
+        symlink(&saved, &gitdir).unwrap();
+    };
+
+    if after_remove {
+        fs::write(fixture.gate.join("after-remove"), []).unwrap();
+    } else {
+        hide_backlink();
+    }
+    fixture.wake().await;
+    let interrupt = async {
+        if after_remove {
+            fixture.started().await;
+            assert!(!fixture.admin.exists(), "Git removed the old registration");
+            assert!(!checkout.has_retirement_cleanup().unwrap());
+            git(
+                &registered,
+                &[
+                    "worktree",
+                    "add",
+                    fixture.path.to_str().unwrap(),
+                    "ns-settled-custody",
+                ],
+            );
+            fs::rename(&fixture.path, fixture.home.path().join("second-checkout")).unwrap();
+            hide_backlink();
+        }
+        fixture.release();
+    };
+    let (outcome, ()) = tokio::join!(fixture.pass(), interrupt);
+    assert!(
+        fixture.pending().await,
+        "retirement settled with {outcome:?}"
+    );
+    assert!(
+        matches!(
+            outcome,
+            Err(ServiceError::Workspace(WorkError::Filesystem(_)))
+        ),
+        "{outcome:?}"
+    );
+    assert!(!fixture.path.exists());
+    assert_eq!(fixture.starts(), usize::from(after_remove));
+
+    fs::rename(&saved, &gitdir).unwrap();
+    fixture.wake().await;
+    assert_eq!(fixture.pass().await.unwrap(), Action::Nothing);
+    assert!(!fixture.pending().await);
+    assert!(!fixture.path.exists());
+    assert!(!checkout.has_retirement_cleanup().unwrap());
+    assert_eq!(fixture.starts(), 1 + usize::from(after_remove));
+    assert!(unrelated.join(".git").is_file());
+    let listing = git(&registered, &["worktree", "list", "--porcelain", "-z"]);
+    assert!(listing.split('\0').any(|entry| {
+        entry.strip_prefix("worktree ").map(Path::new) == Some(unrelated.as_path())
+    }));
 }
 
 #[tokio::test]
