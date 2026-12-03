@@ -330,7 +330,10 @@ lane row and every retained version of its plan, and the Planning tab read one
   the current lane disposition; native close times come from status history.
   Retention keeps the latest occurrence of each plan lane and the latest lane
   status so these projections survive history compaction. A committed board save
-  acknowledges the PUT revision and canonical order immediately; until a fresh
+  acknowledges the PUT revision and canonical order without waiting for registry or
+  session verification. Cache publication still requires the same pairing and
+  project access; a failed verification leaves publication to a later refresh.
+  Until a fresh
   projection arrives, known finished lanes stay finished and out of active columns.
   A newer observed revision is retained without changing the acknowledged revision.
   A closed lane omitted

@@ -3991,7 +3991,7 @@ test("built board acknowledges the committed plan independently of refresh and r
   const { buildEngineBoard } = await (new Function("return import('../scripts/build-web.mjs')")() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
   await buildEngineBoard(output);
   const bundle = await readFile(join(output, "app.js"), "utf8");
-  for (const scenario of ["failed refresh", "later writer", "refused"] as const) {
+  for (const scenario of ["failed refresh", "later writer", "refused", "registry 503", "registry held"] as const) {
     const fake = engine();
     const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: "http://127.0.0.1:4319/", runScripts: "dangerously", pretendToBeVisual: true });
     t.after(() => dom.window.close());
@@ -3999,6 +3999,7 @@ test("built board acknowledges the committed plan independently of refresh and r
     let saved = false;
     let refused = false;
     let release: (() => void) | undefined;
+    let releaseRegistry: (() => void) | undefined;
     const initial = { version: 1, lanes: [{ key: "delivery", horizon: "now", doneWhen: "", statusNote: "In progress" }] };
     const committed = { version: 2, lanes: [{ key: "delivery", horizon: "later", doneWhen: "", statusNote: "In progress" }] };
     const documents = [{ key: "delivery", version: 1, title: "Delivery", aim: "Ship the change", document: "Fixture Markdown", status: "open" }];
@@ -4006,6 +4007,10 @@ test("built board acknowledges the committed plan independently of refresh and r
       const path = String(input);
       if (path === "/api/engine/events") return new Response(new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n")); init?.signal?.addEventListener("abort", () => controller.close(), { once: true }); } }));
       if (path === "/api/engine/theme") return Response.json({ theme: null });
+      if (saved && path === "/api/engine/settings/projects") {
+        if (scenario === "registry 503") return Response.json({ error: "registry unavailable" }, { status: 503 });
+        if (scenario === "registry held") await new Promise<void>((resolve) => { releaseRegistry = resolve; });
+      }
       if (path.endsWith("/planning/lantern/plan")) {
         if (init?.method === "PUT") {
           writes++;
@@ -4051,6 +4056,13 @@ test("built board acknowledges the committed plan independently of refresh and r
       assert.ok(control("Draft plan for Lantern"));
       assert.ok(control("Reapply my changes to Lantern plan"));
       assert.equal(hasText("Saved version 2."), false);
+    } else if (scenario === "registry 503" || scenario === "registry held") {
+      await waitFor(() => hasText("Saved version 2."), 10000, "committed acknowledgment despite registry");
+      assert.equal(control("Draft plan for Lantern"), null);
+      if (scenario === "registry held") {
+        assert.ok(releaseRegistry);
+        releaseRegistry();
+      }
     } else {
       await waitFor(() => Boolean(release) && hasText("Saved version 2."), 10000, "committed acknowledgment while refresh waits");
       assert.ok(control("Later column")?.textContent?.includes("Delivery"));
@@ -4090,6 +4102,7 @@ test("plan settlement keeps canonical membership separate from finished projecti
   const stop = listenForPlanningProgress(adapter.rust, (event) => { if (event.kind === "settle") events.push(event); });
   const entries = [{ lane: "closed", horizon: "later" as const, note: "Saved", doneWhen: "Done" }, { lane: "active", horizon: "now" as const, note: "Active" }];
   const result = await adapter.rpc(api.planSet, { project: "lantern", version: 1, entries, author: "operator" });
+  await waitFor(() => events.some((event) => event.project === "lantern"), 4000, "saved plan published");
   const snapshot = events.find((event) => event.project === "lantern")?.plan;
   assert.equal(result.version, 2);
   assert.deepEqual(result.entries, entries);
@@ -4128,6 +4141,7 @@ test("a newer read during a plan write stays displayed while the write acknowled
   release();
   const result = await write;
   assert.equal(result.version, 2);
+  await waitFor(() => events.filter((event) => event.project === "lantern").length >= 2, 4000, "saved plan publication");
   const snapshot = events.filter((event) => event.project === "lantern").at(-1)?.plan;
   assert.equal(snapshot?.version, 3);
   assert.equal(snapshot?.entries[0]?.horizon, "now");
@@ -4322,9 +4336,94 @@ test("a committed plan wins over an overlapping read without suppressing another
   const reading = adapter.rpc(api.plans, {});
   await waitFor(() => lanternRead && events.some((event) => event.project === projectKey("Orbit_Main")), 4000, "overlapping read");
   await adapter.rpc(api.planSet, { project: projectKey("Orbit_Main"), version: 1, entries: [{ lane: "delivery", note: "In progress", horizon: "later", doneWhen: "" }], author: "operator" });
+  await waitFor(() => events.some((event) => event.project === projectKey("Orbit_Main") && event.plan?.version === 2), 4000, "saved plan published");
   release();
   const plans = await reading;
   assert.equal(plans.find((plan) => plan.project === projectKey("Orbit_Main"))?.version, 2);
   assert.ok(events.some((event) => event.project === "lantern" && event.plan?.version === 1));
+  stop();
+});
+
+test("plan acknowledgment does not wait for scope verification or publish into changed scope", async () => {
+  for (const scenario of ["allowed", "removed", "repaired", "failed"] as const) {
+    const fake = engine();
+    let committed = false, writes = 0, registryStarted = false, registryFinished = false;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const adapter = createRustAdapter(createRustApi(async (url, init) => {
+      const path = String(url);
+      if (path.endsWith("/planning/lantern/plan") && init?.method === "PUT") {
+        writes++;
+        committed = true;
+        return Response.json({ version: 2, lanes: [{ key: "delivery", horizon: "later", doneWhen: "", statusNote: "Saved" }] });
+      }
+      if (committed && path === "/api/engine/settings/projects") {
+        registryStarted = true;
+        await held;
+        registryFinished = true;
+        if (scenario === "failed") return Response.json({ error: "unavailable" }, { status: 503 });
+        const response = await fake.fetcher(url, init);
+        const body = await response.json();
+        if (scenario === "removed") delete body.settings.value.projects.lantern;
+        return Response.json(body);
+      }
+      return fake.fetcher(url, init);
+    }));
+    await adapter.rpc(api.plans, {});
+    const events: Array<{ project?: string; plan?: api.PlanningPlanSnapshot }> = [];
+    const stop = listenForPlanningProgress(adapter.rust, (event) => { if (event.kind === "settle") events.push(event); });
+    const saved = await adapter.rpc(api.planSet, { project: "lantern", version: 1, entries: [{ lane: "delivery", horizon: "later", note: "Saved" }], author: "operator" });
+    assert.equal(saved.version, 2);
+    await waitFor(() => registryStarted, 4000, "scope verification held");
+    assert.equal(events.length, 0);
+    if (scenario === "repaired") {
+      fake.setSession({ id: "new-session", canEditSettings: true, planningProjects: null });
+      await adapter.refreshSession();
+    }
+    release();
+    await waitFor(() => registryFinished, 4000, "scope verification released");
+    if (scenario === "allowed") {
+      await waitFor(() => events.some((event) => event.project === "lantern"), 4000, "authorized publication");
+      assert.equal(events[0]?.plan?.version, 2);
+    } else {
+      // Let the verification continuation settle before checking for publication.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(events.length, 0, scenario);
+    }
+    assert.equal(writes, 1);
+    stop();
+  }
+});
+
+test("a newer plan read held across save publication is retained", async () => {
+  const fake = engine();
+  let holdRead = false, readStarted = false;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const lane = { key: "delivery", horizon: "now", doneWhen: "", statusNote: "Newer" };
+  const documents = [{ key: "delivery", version: 1, title: "Delivery", aim: "Ship", document: "", status: "open" }];
+  const adapter = createRustAdapter(createRustApi(async (url, init) => {
+    if (String(url).endsWith("/planning/lantern/plan")) {
+      if (init?.method === "PUT") return Response.json({ version: 2, lanes: [{ ...lane, horizon: "later" }] });
+      if (holdRead) {
+        readStarted = true;
+        await held;
+        return Response.json({ version: 3, lanes: [lane], documents, idle: false });
+      }
+    }
+    return fake.fetcher(url, init);
+  }));
+  await adapter.rpc(api.plans, {});
+  const events: Array<{ project?: string; plan?: api.PlanningPlanSnapshot }> = [];
+  const stop = listenForPlanningProgress(adapter.rust, (event) => { if (event.kind === "settle") events.push(event); });
+  holdRead = true;
+  const reading = adapter.rpc(api.plans, {});
+  await waitFor(() => readStarted, 4000, "newer read held");
+  await adapter.rpc(api.planSet, { project: "lantern", version: 1, entries: [{ lane: "delivery", horizon: "later", note: "Newer" }], author: "operator" });
+  await waitFor(() => events.some((event) => event.project === "lantern" && event.plan?.version === 2), 4000, "save published");
+  release();
+  const plans = await reading;
+  assert.equal(plans.find((plan) => plan.project === "lantern")?.version, 3);
+  assert.equal(events.filter((event) => event.project === "lantern").at(-1)?.plan?.version, 3);
   stop();
 });
