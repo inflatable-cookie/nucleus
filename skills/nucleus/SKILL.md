@@ -230,6 +230,14 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   The operator owns review-entry acceptance without an exact-head approving
   review, and the question about a merge GitHub never answered. On the operator's
   instruction, a verified planner may answer these Inbox decisions as below.
+- Use `nucleus checkout.cleanup` to list open checkout obligations you own and
+  `nucleus checkout.cleanup REF` to read a task's checkout location, reason
+  and current resolution. Inspect retained work. If you handle the files
+  yourself, record what happened with
+  `nucleus checkout.dispose REF --obligation-id ID --reason TEXT --retained-at LOCATION`.
+  Use the `obligationId` from the read, and pass `--removed` in place of
+  `--retained-at LOCATION` once the files are removed. An acknowledgement
+  leaves cleanup open. See the [checkout contract](../../docs/knowledge/contracts/orchestration.md#terminal-workspace-cleanup).
 - Ask the operator with `decision.add [PROJECT] QUESTION --option id=label`
   and repeat `--option` for each choice. Keep the context, consequences and
   recommendation with the question. `decision.list --pending` reads open

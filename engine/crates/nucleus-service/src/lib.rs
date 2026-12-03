@@ -9,6 +9,7 @@ macro_rules! service_log {
 mod acp;
 mod allowance;
 mod attention;
+mod checkout_cleanup;
 mod checkout_update;
 mod dependencies;
 mod diagnostics;
@@ -93,6 +94,12 @@ pub enum ServiceError {
     /// A checkout stays until its changes, publication, roles or Dispatch move.
     #[error("{0}")]
     CheckoutRetained(String),
+    #[error("{0}")]
+    CheckoutUnproved(&'static str),
+    #[error("Explain what happened to the files and supply a location for retained work.")]
+    CheckoutDispositionInput,
+    #[error("The checkout cleanup obligation is already settled. Read it before retrying.")]
+    CheckoutCleanupSettled,
     #[error("T3 has yet to show that all task threads are idle")]
     CloseoutQuiet,
     #[error(
@@ -2191,7 +2198,7 @@ impl Service {
     async fn observe_checkout_for_terminal_retirement(
         &self,
         checkout: &Checkout<'_>,
-    ) -> Result<nucleus_work::TerminalWorkspace, WorkError> {
+    ) -> Result<nucleus_work::TerminalWorkspace, ServiceError> {
         self.checkout_job(
             checkout,
             "observing the task checkout",
@@ -2199,6 +2206,19 @@ impl Service {
             |checkout| checkout.observe_terminal_retirement(),
         )
         .await
+        .map_err(|error| match error {
+            WorkError::WrongCheckout => ServiceError::CheckoutUnproved(
+                "The checkout's Git ownership could not be verified.",
+            ),
+            WorkError::MissingIndex => {
+                ServiceError::CheckoutUnproved("The checkout's Git index is missing.")
+            }
+            WorkError::Git {
+                source: longhorn_git_workspace::GitFailure::NotWorktree { .. },
+                ..
+            } => ServiceError::CheckoutUnproved("The checkout is not usable as a Git worktree."),
+            error => error.into(),
+        })
     }
 
     fn save<'a>(

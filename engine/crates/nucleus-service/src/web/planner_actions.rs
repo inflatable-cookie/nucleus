@@ -1,4 +1,4 @@
-//! The controller API's planner routes for operator actions.
+//! Recorded actions available through the controller API's planner routes.
 
 use axum::{
     Extension, Json, Router,
@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use super::{Api, ApiError, ControllerScope, Summary, TaskPath, body, brief_json, summary_after};
 use crate::{
     ServiceError,
+    checkout_cleanup::{CleanupView, DispositionRequest},
     planner_action::{
         DispatchChanged, InboxAnswerRequest, MergeHoldAmendRequest, MergeHoldReleaseRequest,
         PauseChange, ProjectRemovalRequest, ProjectRemoved, ProjectsChanged, ProjectsRequest,
@@ -34,6 +35,11 @@ struct MergeHoldChanged {
 pub(super) fn routes() -> Router<Api> {
     Router::new()
         .route("/v1/planner/actions", get(actions))
+        .route("/v1/planner/checkout-cleanup", get(checkout_cleanups))
+        .route(
+            "/v1/planner/tasks/{id}/checkout-cleanup",
+            get(checkout_cleanup).post(dispose_checkout),
+        )
         .route("/v1/planner/settings/dispatch", post(set_dispatch))
         .route("/v1/planner/settings/hosts", post(set_hosts))
         .route("/v1/planner/settings/storage", post(set_storage))
@@ -57,6 +63,36 @@ pub(super) fn routes() -> Router<Api> {
             "/v1/planner/tasks/{id}/merge-hold/amend",
             post(amend_merge_hold),
         )
+}
+
+async fn checkout_cleanups(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+) -> Result<Json<Vec<CleanupView>>, ApiError> {
+    Ok(Json(api.service.planner_checkout_cleanups(&scope).await?))
+}
+
+async fn checkout_cleanup(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    TaskPath(id): TaskPath,
+) -> Result<Json<CleanupView>, ApiError> {
+    Ok(Json(
+        api.service.planner_checkout_cleanup(&scope, &id).await?,
+    ))
+}
+
+async fn dispose_checkout(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    TaskPath(id): TaskPath,
+    input: Result<Json<DispositionRequest>, JsonRejection>,
+) -> Result<Json<CleanupView>, ApiError> {
+    Ok(Json(
+        api.service
+            .dispose_checkout(&scope, &id, body(input)?)
+            .await?,
+    ))
 }
 
 async fn answer_inbox(

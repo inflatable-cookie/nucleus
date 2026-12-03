@@ -884,7 +884,7 @@ impl Service {
             || task.hold().is_some()
             || self.dispatch_mode().await != DispatchMode::Running
         {
-            return Err(ServiceError::ReportCheckout("archival is paused"));
+            return Err(crate::pass::retirement_deferred());
         }
         let head = match self.observe_checkout_for_retirement(checkout).await? {
             Workspace::Absent => return Ok(None),

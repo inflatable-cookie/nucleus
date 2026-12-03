@@ -346,9 +346,35 @@ impl Service {
                 }
             }
         };
-        self.retire_terminal_checkout(row, &route, host)
-            .await
-            .map(|evidence| (Action::Nothing, evidence))
+        let id = &task.identity().id;
+        let pending = {
+            let state = self.state.lock().await;
+            match state.store.checkout_cleanup_resolution(id)? {
+                Some(nucleus_store::CleanupResolution::Planner { .. }) => {
+                    return Ok((Action::Nothing, None));
+                }
+                Some(nucleus_store::CleanupResolution::Automatic) => None,
+                None => state.store.checkout_cleanup(id)?,
+            }
+        };
+        let worktrees = self.worktrees();
+        let checkout = worktrees.registered(&route.checkout, &task.identity().repository, id)?;
+        let result = self
+            .retire_terminal_checkout(row, &route, host, &checkout, pending.is_some())
+            .await;
+        let evidence = match result {
+            Ok(evidence) => evidence,
+            Err(error) => {
+                return Err(self
+                    .record_checkout_retention(row, &checkout, error)
+                    .await?);
+            }
+        };
+        if let Some(pending) = pending {
+            self.confirm_checkout_cleanup(row, &checkout, &pending, evidence.as_ref())
+                .await?;
+        }
+        Ok((Action::Nothing, evidence))
     }
 
     async fn retire_terminal_checkout(
@@ -356,23 +382,23 @@ impl Service {
         row: &TaskRow,
         route: &ProjectRoute,
         host: &impl TaskHost,
+        checkout: &Checkout<'_>,
+        pending: bool,
     ) -> Result<Option<RetirementEvidence>, ServiceError> {
         let task = &row.task;
         let identity = task.identity();
-        let worktrees = self.worktrees();
-        let checkout = worktrees.registered(&route.checkout, &identity.repository, &identity.id)?;
-        let binding = self.checkout_binding(identity, route, &checkout)?;
+        let binding = self.checkout_binding(identity, route, checkout)?;
         let workspace = self
-            .observe_checkout_for_terminal_retirement(&checkout)
+            .observe_checkout_for_terminal_retirement(checkout)
             .await?;
         if workspace == TerminalWorkspace::Workspace(Workspace::Absent) {
-            if self.has_retirement_cleanup(&checkout).await? {
+            if pending || self.has_retirement_cleanup(checkout).await? {
                 return terminal_retirement(
                     self.retire_with_evidence(
                         task,
                         route,
                         &binding,
-                        &checkout,
+                        checkout,
                         RetireMode::Checkout(Workspace::Absent, None),
                     )
                     .await,
@@ -380,11 +406,22 @@ impl Service {
             }
             return Ok(None);
         }
-        self.sweep_terminal_processes(host, task, &binding, &checkout)
+        self.sweep_terminal_processes(host, task, &binding, checkout)
             .await?;
+        if workspace == TerminalWorkspace::DetachedWithFiles {
+            return Err(ServiceError::CheckoutUnproved(
+                "The task directory contains files without a Git worktree registration.",
+            ));
+        }
         let TerminalWorkspace::Workspace(workspace) = workspace else {
+            if pending {
+                return Err(ServiceError::CheckoutRetained(
+                    "The detached directory is empty, but cleanup of its retained files could not be verified."
+                        .into(),
+                ));
+            }
             return terminal_retirement(
-                self.retire_with_evidence(task, route, &binding, &checkout, RetireMode::Detached)
+                self.retire_with_evidence(task, route, &binding, checkout, RetireMode::Detached)
                     .await,
             );
         };
@@ -397,30 +434,31 @@ impl Service {
                     .store
                     .done_without_pr(&identity.id)?);
         let head = self
-            .archive_retirement_head(row, route, &checkout, &workspace, published_only)
+            .archive_retirement_head(row, route, checkout, &workspace, published_only)
             .await?;
-        let retained = || {
-            ServiceError::CheckoutRetained(
-                "The task checkout was retained. Inspect its local changes.".into(),
-            )
-        };
         let Some(head) = head else {
-            return Err(retained());
+            return Err(ServiceError::CheckoutUnproved(
+                "The checkout could not be verified at a published head.",
+            ));
         };
         if workspace == Workspace::Dirty
-            && self.deletion_only_head(&checkout).await?.as_ref() != Some(&head)
+            && self.deletion_only_head(checkout).await?.as_ref() != Some(&head)
         {
-            return Err(retained());
+            return Err(ServiceError::CheckoutUnproved(
+                "The checkout contains local changes.",
+            ));
         }
         if !published_only && task.phase() == Phase::Done && task.report_task().is_none() {
             if matches!(&workspace, Workspace::Clean(local) if *local != head) {
-                return Err(retained());
+                return Err(ServiceError::CheckoutUnproved(
+                    "The local head differs from the task's recorded merge head.",
+                ));
             }
-            let publication = self.read_forge(task, &checkout).await?.0;
+            let publication = self.read_forge(task, checkout).await?.0;
             if !matches!(publication, Forge::Merged { ref pr, .. } if Some(pr) == task.pull_request())
             {
-                return Err(ServiceError::CheckoutRetained(
-                    "The merged pull request does not confirm the retained checkout's recorded head.".into(),
+                return Err(ServiceError::CheckoutUnproved(
+                    "The merged pull request does not confirm the checkout's recorded head.",
                 ));
             }
         }
@@ -429,15 +467,10 @@ impl Service {
                 task,
                 route,
                 &binding,
-                &checkout,
+                checkout,
                 RetireMode::Checkout(workspace, Some(head)),
             )
             .await;
-        if task.report_task().is_some() && matches!(retired, Ok((Retirement::Retained, _))) {
-            return Err(ServiceError::ReportCheckout(
-                "the checkout changed after publication was proved",
-            ));
-        }
         terminal_retirement(retired)
     }
 
@@ -3002,6 +3035,10 @@ impl Service {
         Ok((outcome, Some(evidence)))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keep retirement custody and the terminal commit together"
+    )]
     async fn close(
         &self,
         host: &impl TaskHost,
@@ -3307,15 +3344,19 @@ fn terminal_retirement(
 ) -> Result<Option<RetirementEvidence>, ServiceError> {
     let (outcome, evidence) = result.map_err(checkout_retirement_wait)?;
     match outcome {
-        Retirement::Retained => Err(ServiceError::CheckoutRetained(
-            "The task checkout was retained. Inspect its local changes.".into(),
-        )),
+        Retirement::Retained => Err(checkout_retained()),
         Retirement::Deferred => Err(retirement_deferred()),
         Retirement::Removed | Retirement::Absent => Ok(evidence),
     }
 }
 
-fn retirement_deferred() -> ServiceError {
+pub(super) fn checkout_retained() -> ServiceError {
+    ServiceError::CheckoutRetained(
+        "The task checkout was retained. Inspect its local changes.".into(),
+    )
+}
+
+pub(super) fn retirement_deferred() -> ServiceError {
     ServiceError::CheckoutRetained(
         "Waiting for running Dispatch before removing the checkout.".into(),
     )

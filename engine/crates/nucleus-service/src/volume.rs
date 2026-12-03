@@ -213,7 +213,7 @@ impl WorkVolume {
     /// Why earlier calls keep this owner from starting another, if they do. A
     /// running mutation always does. Hung reads only slow it: past the limit
     /// each new one makes the owner wait, and calls which return cost nothing.
-    fn refusal(&self, owner: &str) -> Option<StorageError> {
+    pub(super) fn refusal(&self, owner: &str) -> Option<StorageError> {
         let mut owners = self.abandoned();
         let hung = owners.get_mut(owner)?;
         // A call which has returned no longer shares its custody.

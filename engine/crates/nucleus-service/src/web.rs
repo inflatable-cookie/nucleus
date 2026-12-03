@@ -1812,6 +1812,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
         | ServiceError::TellArchivedProject(_)
         | ServiceError::ProjectArchiveReason
         | ServiceError::PlannerActionReason
+        | ServiceError::CheckoutDispositionInput
         | ServiceError::ReportInput(_)
         | ServiceError::ComplexityRequired
         | ServiceError::BriefTooLarge { .. }
@@ -1860,6 +1861,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
         | ServiceError::EffectInProgress
         | ServiceError::BriefConflict
         | ServiceError::MergeHoldUnchanged
+        | ServiceError::CheckoutCleanupSettled
         | ServiceError::ReportOpenPullRequest
         | ServiceError::ReportWorkerBusy
         | ServiceError::DoneOpenPullRequest
