@@ -10,6 +10,7 @@ use crate::project::{LocalGit, git_gate};
 use crate::tests::{archive_snapshot_reply, create_fixture_commit, git};
 
 mod cleanup_obligation;
+mod registration_alias;
 
 struct ReleaseGit(Arc<git_gate::Gate>);
 
