@@ -477,7 +477,9 @@ the result if cleanup cannot run.
 The task keeps custody until the claimed step settles, including after a volume
 deadline. A late call cannot claim a further step. An absent checkout counts as
 retired only once Nucleus can rule out a matching Git registration, including
-after Git exits. An unreadable backlink leaves retirement pending for retry.
+after Git exits. An unreadable backlink or an unresolved parent alias for a
+registration with the task checkout's basename leaves retirement pending for
+retry. A parent that resolves elsewhere rules out that candidate.
 Nucleus rechecks eligibility before recording retirement. The trash is
 recoverable for at least 24 hours after the move into it.
 The background prune keeps an entry while the process census

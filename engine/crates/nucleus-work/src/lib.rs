@@ -1885,7 +1885,8 @@ impl Checkout<'_> {
                     || (parent.file_name() == self.path.file_name()
                         && parent
                             .parent()
-                            .and_then(|bucket| bucket.canonicalize().ok())
+                            .map(Path::canonicalize)
+                            .transpose()?
                             .as_deref()
                             == self.path.parent())
             } else {
