@@ -27,6 +27,19 @@ pub(super) struct ProjectRoute {
 }
 
 impl ProjectRoute {
+    pub(super) fn allows_retirement(&self, state: &State, identity: &Identity) -> bool {
+        state.dispatch_mode() == nucleus_store::DispatchMode::Running
+            && state
+                .settings
+                .project_for_task(identity)
+                .is_some_and(|(id, _, repo)| {
+                    id == self.project_id
+                        && repo.path == self.checkout
+                        && repo.base == self.registered_base
+                        && repo.host_project.as_deref() == Some(&self.host_project)
+                })
+    }
+
     pub(super) fn binding(&self, checkout: &Checkout<'_>) -> Result<Binding, ServiceError> {
         if checkout.repository() != self.checkout {
             return Err(HostError::Binding.into());
@@ -369,12 +382,18 @@ pub(crate) mod git_gate {
     }
 
     pub fn enter(path: &PathBuf, command: &std::process::Command) {
+        hold(path, |only| {
+            command.get_args().any(|argument| argument == only)
+        });
+    }
+
+    pub fn retirement_checkpoint(path: &PathBuf, checkpoint: &str) {
+        hold(path, |only| only == checkpoint);
+    }
+
+    fn hold(path: &PathBuf, matches: impl FnOnce(&str) -> bool) {
         let gate = gates().lock().unwrap().get(path).cloned();
-        if let Some(gate) = gate.filter(|gate| {
-            gate.only
-                .get()
-                .is_none_or(|only| command.get_args().any(|argument| argument == *only))
-        }) {
+        if let Some(gate) = gate.filter(|gate| gate.only.get().is_none_or(|only| matches(only))) {
             let earlier = gate.entered.fetch_add(1, Ordering::SeqCst);
             let holds = gate.holds.load(Ordering::SeqCst);
             if earlier < gate.skip || (holds != 0 && earlier - gate.skip >= holds) {

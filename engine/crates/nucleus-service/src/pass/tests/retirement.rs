@@ -22,32 +22,51 @@ impl ReleaseGit {
             }
         })
         .await
-        .expect("retirement reached the gated Git call");
+        .expect("retirement reached the gated checkpoint");
     }
 }
 
 struct RemovalFixture {
     service: Arc<Service>,
     row: TaskRow,
+    binding: Binding,
     path: PathBuf,
     admin: PathBuf,
     gate: PathBuf,
-    native: tokio::task::JoinHandle<()>,
+    servers: Vec<tokio::task::JoinHandle<()>>,
     home: tempfile::TempDir,
 }
 
 impl Drop for RemovalFixture {
     fn drop(&mut self) {
         self.release();
-        self.native.abort();
+        for server in &self.servers {
+            server.abort();
+        }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RetirementOperation {
+    Move,
+    RemoveRegistration,
 }
 
 impl RemovalFixture {
     /// The real worktree has moved away and its Git registration still needs removal.
     async fn new() -> Self {
+        Self::at(RetirementOperation::RemoveRegistration).await
+    }
+
+    async fn at(operation: RetirementOperation) -> Self {
         let (home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
         let (row, _) = settled_cleanup_task(&service, home.path(), false).await;
+        let mut servers = Vec::new();
+        if operation == RetirementOperation::Move {
+            let (forge, server) = publish_checkout_forge(service.fixture().start).await;
+            service.forge = forge;
+            servers.push(server);
+        }
         let gate = home.path().join("removal");
         fs::create_dir_all(gate.join("bin")).unwrap();
         let wrapper = gate.join("bin/git");
@@ -86,9 +105,12 @@ fi
         let binding = route.binding(&checkout).unwrap();
         let roles = archived_checkout_rows(&binding, &row.task);
         let path = checkout.path().to_owned();
-        fs::rename(&path, home.path().join("saved-checkout")).unwrap();
+        if operation == RetirementOperation::RemoveRegistration {
+            fs::rename(&path, home.path().join("saved-checkout")).unwrap();
+        }
         let (host, native) =
             native_fixture(move |request| archive_snapshot_reply(request, 1, &roles)).await;
+        servers.push(native);
         service.host = host;
         service
             .host
@@ -98,10 +120,11 @@ fi
         Self {
             service: Arc::new(service),
             row,
+            binding,
             path,
             admin,
             gate,
-            native,
+            servers,
             home,
         }
     }
@@ -157,21 +180,341 @@ fi
     }
 
     async fn stop(&self) {
-        let revision = self
-            .service
-            .settings
-            .read::<nucleus_store::DispatchSettings>()
-            .unwrap()
-            .revision;
-        let mut state = self.service.state.lock().await;
-        self.service
-            .publish_dispatch(&mut state, revision, |dispatch| {
-                dispatch.mode = DispatchMode::Stopped;
+        change_retirement_dispatch(&self.service, DispatchMode::Stopped).await;
+    }
+
+    fn checkpoint(&self, name: &'static str, skip: usize) -> ReleaseGit {
+        let gate = git_gate::install_after(self.gate.clone(), skip);
+        gate.only.set(name).unwrap();
+        ReleaseGit(gate)
+    }
+
+    fn assert_untouched(&self, operation: RetirementOperation) {
+        assert_eq!(self.path.is_dir(), operation == RetirementOperation::Move);
+        assert!(self.admin.is_dir());
+        assert_eq!(self.starts(), 0);
+    }
+}
+
+#[tokio::test]
+async fn retirement_claim_refuses_stop_route_change_and_shell_wake_for_both_operations() {
+    for operation in [
+        RetirementOperation::Move,
+        RetirementOperation::RemoveRegistration,
+    ] {
+        for interruption in [
+            Interruption::DispatchStop,
+            Interruption::RouteChange,
+            Interruption::RoleStart,
+        ] {
+            let fixture = RemovalFixture::at(operation).await;
+            let before = fixture.checkpoint("before-claim", 0);
+            fixture.wake().await;
+            let interrupt = async {
+                before.wait_for_call(1).await;
+                match interruption {
+                    Interruption::DispatchStop => fixture.stop().await,
+                    Interruption::RouteChange => change_retirement_route(&fixture.service).await,
+                    Interruption::RoleStart => {
+                        let mut worker = live_checkout_rows(&fixture.binding, &fixture.row.task)
+                            .into_iter()
+                            .find(|thread| thread["id"] == "worker")
+                            .unwrap();
+                        worker["status"] = json!("running");
+                        worker["activeRunId"] = json!("new-run");
+                        fixture.service.host.fixture_held_shell(&json!({
+                            "kind":"thread.updated","location":"active","sequence":2,"thread":worker
+                        }));
+                    }
+                    Interruption::ArchiveChange => unreachable!(),
+                }
+                before.0.release();
+            };
+            let (outcome, ()) = tokio::join!(fixture.pass(), interrupt);
+            assert!(
+                matches!(outcome, Err(ServiceError::CheckoutRetained(_))),
+                "{operation:?}: {outcome:?}"
+            );
+            fixture.assert_untouched(operation);
+            assert!(fixture.pending().await);
+        }
+    }
+}
+
+async fn change_retirement_route(service: &Service) {
+    let revision = service
+        .settings
+        .read::<nucleus_store::Projects>()
+        .unwrap()
+        .revision;
+    let _projects = service.project_writes.write().await;
+    let mut state = service.state.lock().await;
+    service
+        .publish_projects(
+            &mut state,
+            &revision,
+            "fixture",
+            "Change route",
+            |current| {
+                current.projects.values_mut().next().unwrap().repositories[0].host_project =
+                    Some("replacement-fixture-project".into());
                 Ok(())
+            },
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn retirement_claim_refuses_abandoned_calls_for_both_operations() {
+    for operation in [
+        RetirementOperation::Move,
+        RetirementOperation::RemoveRegistration,
+    ] {
+        let mut fixture = RemovalFixture::at(operation).await;
+        let volume = &mut Arc::get_mut(&mut fixture.service).unwrap().volume;
+        volume.change = Duration::from_secs(3);
+        volume.unreturned = 1;
+        let before = fixture.checkpoint("before-claim", 0);
+        fixture.wake().await;
+        let (outcome, ()) = tokio::join!(fixture.pass(), before.wait_for_call(1));
+        assert!(
+            matches!(
+                outcome,
+                Err(ServiceError::Workspace(WorkError::Storage(
+                    nucleus_store::StorageError::VolumeUnavailable
+                )))
+            ),
+            "{operation:?}: {outcome:?}"
+        );
+        fixture.assert_untouched(operation);
+        before.0.release();
+        fixture.wait_for_custody().await;
+        fixture.assert_untouched(operation);
+        assert!(fixture.pending().await);
+    }
+}
+
+#[tokio::test]
+async fn claimed_retirement_keeps_http_stop_and_shell_responsive_past_the_volume_deadline() {
+    for operation in [
+        RetirementOperation::Move,
+        RetirementOperation::RemoveRegistration,
+    ] {
+        let mut fixture = RemovalFixture::at(operation).await;
+        let volume = &mut Arc::get_mut(&mut fixture.service).unwrap().volume;
+        volume.change = Duration::from_secs(3);
+        volume.unreturned = 1;
+        let other = cancelled_cleanup_task(&fixture.service).await;
+        let after = fixture.checkpoint("after-claim", 0);
+        fixture.wake().await;
+        let (outcome, ()) = tokio::join!(fixture.pass(), after.wait_for_call(1));
+        assert_call_held(&outcome);
+        fixture.assert_untouched(operation);
+        let progress = tokio::time::timeout(Duration::from_secs(2), async {
+            fixture.read_task(&other).await;
+            let service = Arc::clone(&fixture.service);
+            tokio::task::spawn_blocking(move || {
+                assert!(service.host.archive_threads_closed(["worker"]));
             })
             .await
             .unwrap();
-        state.deliver_stop().unwrap();
+            fixture.stop().await;
+        })
+        .await;
+        progress.expect("unrelated HTTP, shell and Stop progressed during the held claim");
+        assert_call_held(&fixture.competing_work().await);
+
+        after.0.release();
+        if operation == RetirementOperation::RemoveRegistration {
+            fixture.started().await;
+            assert_call_held(&fixture.competing_work().await);
+            fixture.release();
+        }
+        fixture.wait_for_custody().await;
+        assert!(fixture.pending().await);
+        assert!(!fixture.path.exists());
+        if operation == RetirementOperation::Move {
+            let trash = fixture.service.storage.work().path().join(".trash");
+            let pending = fs::read_dir(&trash)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| path.extension().is_some_and(|ext| ext == "pending"))
+                .unwrap();
+            assert_eq!(fixture.starts(), 0);
+            assert!(fixture.admin.is_dir());
+            nucleus_work::prune_trash(fixture.service.storage.work(), u64::MAX, |_| true).unwrap();
+            assert!(pending.join(".git").is_file());
+            change_retirement_dispatch(&fixture.service, DispatchMode::Running).await;
+            fixture.wake().await;
+            let restored = fixture.pass().await;
+            assert!(
+                matches!(restored, Err(ServiceError::CheckoutRetained(_))),
+                "{restored:?}"
+            );
+            assert!(fixture.path.join(".git").is_file(), "{restored:?}");
+            assert!(!pending.exists());
+        } else {
+            assert_eq!(fixture.starts(), 1);
+            assert!(!fixture.admin.exists());
+        }
+    }
+}
+
+#[tokio::test]
+async fn stop_after_claim_allows_only_the_admitted_move_or_git_spawn() {
+    for operation in [
+        RetirementOperation::Move,
+        RetirementOperation::RemoveRegistration,
+    ] {
+        let fixture = RemovalFixture::at(operation).await;
+        let after = fixture.checkpoint("after-claim", 0);
+        fixture.wake().await;
+        let stop = async {
+            after.wait_for_call(1).await;
+            fixture.assert_untouched(operation);
+            let stopped = tokio::time::timeout(Duration::from_secs(2), fixture.stop()).await;
+            fixture.release();
+            after.0.release();
+            stopped.expect("Stop committed while the admitted step was stalled");
+        };
+        let (outcome, ()) = tokio::join!(fixture.pass(), stop);
+        assert!(
+            matches!(outcome, Err(ServiceError::CheckoutRetained(_))),
+            "{operation:?}: {outcome:?}"
+        );
+        assert!(fixture.pending().await);
+        assert!(!fixture.path.exists());
+        assert_eq!(
+            fixture.admin.is_dir(),
+            operation == RetirementOperation::Move
+        );
+        assert_eq!(
+            fixture.starts(),
+            usize::from(operation == RetirementOperation::RemoveRegistration)
+        );
+        assert_eq!(after.0.entered.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_path_replaced_after_the_move_claim_is_preserved() {
+    let fixture = RemovalFixture::at(RetirementOperation::Move).await;
+    let after = fixture.checkpoint("after-claim", 0);
+    fixture.wake().await;
+    let replace = async {
+        after.wait_for_call(1).await;
+        fs::rename(&fixture.path, fixture.home.path().join("saved-checkout")).unwrap();
+        fs::create_dir(&fixture.path).unwrap();
+        fs::write(fixture.path.join("new-content"), "keep").unwrap();
+        after.0.release();
+    };
+    let (outcome, ()) = tokio::join!(fixture.pass(), replace);
+    assert!(
+        matches!(outcome, Err(ServiceError::CheckoutRetained(_))),
+        "{outcome:?}"
+    );
+    assert!(fixture.pending().await);
+    assert!(fixture.admin.is_dir());
+    assert!(fixture.home.path().join("saved-checkout/.git").is_file());
+    assert_eq!(
+        fs::read_to_string(fixture.path.join("new-content")).unwrap(),
+        "keep"
+    );
+    assert_eq!(
+        fs::read_dir(fixture.service.storage.work().path().join(".trash"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn stop_after_git_confirmation_leaves_terminal_cleanup_outstanding() {
+    let fixture = RemovalFixture::new().await;
+    let confirmed = fixture.checkpoint("after-claim", 1);
+    fixture.release();
+    fixture.wake().await;
+    let stop = async {
+        confirmed.wait_for_call(2).await;
+        assert!(!fixture.admin.exists());
+        fixture.stop().await;
+        confirmed.0.release();
+    };
+    let (outcome, ()) = tokio::join!(fixture.pass(), stop);
+    assert!(
+        matches!(outcome, Err(ServiceError::CheckoutRetained(_))),
+        "{outcome:?}"
+    );
+    assert!(fixture.pending().await);
+    assert_eq!(fixture.starts(), 1);
+}
+
+fn assert_call_held<T: std::fmt::Debug>(outcome: &Result<T, ServiceError>) {
+    assert!(
+        matches!(
+            outcome,
+            Err(ServiceError::Workspace(WorkError::Storage(
+                nucleus_store::StorageError::CallHeld {
+                    step: "removing the task checkout",
+                    ..
+                }
+            )))
+        ),
+        "{outcome:?}"
+    );
+}
+
+impl RemovalFixture {
+    async fn read_task(&self, other: &TaskRow) {
+        use axum::{
+            body::Body,
+            http::{Request, StatusCode},
+        };
+        use tower::ServiceExt as _;
+
+        let credential = [7; 32];
+        let api = crate::router(
+            Arc::clone(&self.service),
+            [crate::Controller {
+                credential,
+                authority: Authority::Operator {
+                    actor: "fixture".into(),
+                },
+            }],
+        );
+        let request = Request::get(format!("/v1/tasks/{}", other.task.identity().id))
+            .header("host", "127.0.0.1:9")
+            .header(
+                "authorization",
+                format!("Bearer {}", hex::encode(credential)),
+            )
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(api.oneshot(request).await.unwrap().status(), StatusCode::OK);
+    }
+
+    async fn competing_work(&self) -> Result<(), ServiceError> {
+        self.service
+            .volume
+            .run(
+                &self.row.task.identity().id,
+                "competing checkout work",
+                Limit::Check,
+                |_| (),
+            )
+            .await
+            .map_err(WorkError::from)?;
+        Ok(())
+    }
+
+    async fn wait_for_custody(&self) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while self.competing_work().await.is_err() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("late work released custody");
     }
 }
 
@@ -227,8 +570,7 @@ async fn removing_a_registration_leaves_the_scheduler_task_commands_and_shell_fr
 async fn an_acknowledged_stop_or_changed_registration_before_spawn_prevents_git_removal() {
     for stop in [true, false] {
         let fixture = RemovalFixture::new().await;
-        let preparation = ReleaseGit(git_gate::install(fixture.gate.clone()));
-        preparation.0.only.set("remove").unwrap();
+        let preparation = fixture.checkpoint(if stop { "before-claim" } else { "after-claim" }, 0);
         fixture.wake().await;
         let interrupt = async {
             preparation.wait_for_call(1).await;
@@ -601,22 +943,22 @@ async fn interrupted_registration_cleanup(detached: bool) {
 }
 
 #[tokio::test]
-async fn retirement_refuses_a_dispatch_stop_after_admission() {
+async fn retirement_refuses_a_dispatch_stop_after_quiet_preparation() {
     interrupted_retirement(Interruption::DispatchStop).await;
 }
 
 #[tokio::test]
-async fn retirement_refuses_a_role_start_after_admission() {
+async fn retirement_refuses_a_role_start_after_quiet_preparation() {
     interrupted_retirement(Interruption::RoleStart).await;
 }
 
 #[tokio::test]
-async fn retirement_refuses_an_archive_change_after_admission() {
+async fn retirement_refuses_an_archive_change_after_quiet_preparation() {
     interrupted_retirement(Interruption::ArchiveChange).await;
 }
 
 #[tokio::test]
-async fn retirement_refuses_a_project_route_change_after_admission() {
+async fn retirement_refuses_a_project_route_change_after_quiet_preparation() {
     interrupted_retirement(Interruption::RouteChange).await;
 }
 
@@ -1446,6 +1788,46 @@ impl MergedCloseout {
             .await
     }
 
+    async fn assert_restore_refuses_recreated_path(&mut self) {
+        // Recreate the original path after recovery has proved it absent.
+        // The pending checkout and its Git registration must survive.
+        let git_root = self.home.path().join("restore-gate");
+        fs::create_dir(&git_root).unwrap();
+        self.service.git = LocalGit(git_root.clone());
+        let gate = ReleaseGit(git_gate::install(git_root));
+        gate.0.only.set("after-claim").unwrap();
+        let recreate = async {
+            gate.wait_for_call(1).await;
+            fs::create_dir(&self.checkout_path).unwrap();
+            fs::write(self.checkout_path.join("keep"), "recreated").unwrap();
+            gate.0.release();
+        };
+        let worktrees = self.service.worktrees();
+        let checkout = worktrees
+            .checkout(
+                &self.service.fixture().checkout,
+                REPOSITORY,
+                &self.row.task.identity().id,
+            )
+            .unwrap();
+        let _fence = self.service.effect(&self.row).await.unwrap();
+        let (result, ()) = tokio::join!(
+            self.service.retire_guarded_if_idle(
+                &self.row.task,
+                &self.binding,
+                &checkout,
+                RetireMode::Checkout(Workspace::Absent, None),
+            ),
+            recreate
+        );
+        assert_eq!(result.unwrap(), Retirement::Retained);
+        assert_eq!(
+            fs::read_to_string(self.checkout_path.join("keep")).unwrap(),
+            "recreated"
+        );
+        fs::rename(&self.checkout_path, self.home.path().join("recreated")).unwrap();
+    }
+
     fn stops(&self) -> Vec<Value> {
         self.commands.lock().unwrap().clone()
     }
@@ -1457,6 +1839,36 @@ fn background_leftover(worker: &mut Value) {
 
 fn request_leftover(worker: &mut Value) {
     worker["pendingRuntimeRequest"] = json!({"kind":"user-input","requestId":"report-ticket"});
+}
+
+#[tokio::test]
+async fn stop_after_git_confirmation_keeps_a_merged_task_closing() {
+    let mut closeout = MergedCloseout::new("closing").await;
+    closeout.publish(1, |_| ());
+    let git_root = closeout.home.path().join("confirmed-removal");
+    fs::create_dir(&git_root).unwrap();
+    closeout.service.git = LocalGit(git_root.clone());
+    // Move to pending, finalize the trash move, remove the registration, then confirm.
+    let gate = ReleaseGit(git_gate::install_after(git_root, 3));
+    gate.0.only.set("after-claim").unwrap();
+    let stop = async {
+        gate.wait_for_call(4).await;
+        change_retirement_dispatch(&closeout.service, DispatchMode::Stopped).await;
+        gate.0.release();
+    };
+    let (result, ()) = tokio::join!(closeout.advance(), stop);
+    assert!(
+        matches!(result, Ok(Action::Wait(WaitReason::Stopping))),
+        "{result:?}"
+    );
+    assert_eq!(
+        closeout.service.task("closing").await.unwrap().task.phase(),
+        Phase::Closing
+    );
+    assert!(!closeout.checkout_path.exists());
+    for server in closeout.servers {
+        server.abort();
+    }
 }
 
 #[tokio::test]
@@ -1540,7 +1952,7 @@ async fn interrupted_retirement_recovers_late_source_changes_after_restart() {
         nucleus_work::prune_trash(closeout.service.storage.work(), u64::MAX, |_| true).unwrap();
         assert_eq!(fs::read_to_string(pending.join("source")).unwrap(), bytes);
 
-        let closeout = closeout.restart().await;
+        let mut closeout = closeout.restart().await;
         closeout.publish(2, |_| ());
         assert_eq!(
             closeout.service.dispatch_mode().await,
@@ -1549,6 +1961,10 @@ async fn interrupted_retirement_recovers_late_source_changes_after_restart() {
         assert_eq!(fs::read_to_string(pending.join("source")).unwrap(), bytes);
         assert_git();
         change_retirement_dispatch(&closeout.service, DispatchMode::Running).await;
+        if advance_ref {
+            closeout.assert_restore_refuses_recreated_path().await;
+            assert_eq!(fs::read_to_string(pending.join("source")).unwrap(), bytes);
+        }
         let result = closeout.advance().await;
         assert!(matches!(result, Ok(Action::Close { .. })), "{result:?}");
         assert_eq!(

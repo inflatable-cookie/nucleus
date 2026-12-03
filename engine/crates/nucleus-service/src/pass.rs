@@ -23,7 +23,7 @@ use nucleus_store::{
     CriticalReviewFallback, DispatchMode, MergeAnswer, MergeBinding, MergeBlock, MergeClaim,
     ParentDelivery, ParentResult, StoreError, TaskRow,
 };
-use nucleus_work::{Checkout, Retirement, TerminalWorkspace, WorkError};
+use nucleus_work::{Checkout, Retirement, RetirementStep, TerminalWorkspace, WorkError};
 use tokio::sync::{OwnedMutexGuard, RwLockReadGuard};
 
 use crate::{
@@ -219,6 +219,21 @@ enum RetireMode {
     Detached,
 }
 
+pub(super) struct RetirementEvidence {
+    route: ProjectRoute,
+    quiet: QuietCheckout,
+}
+
+impl RetirementEvidence {
+    pub(super) fn recheck(&self, state: &crate::State, task: &Task) -> Result<(), ServiceError> {
+        if !self.route.allows_retirement(state, task.identity()) {
+            return Err(retirement_deferred());
+        }
+        self.quiet.with_quiet_shell(|| ())?;
+        Ok(())
+    }
+}
+
 enum SendAttempt {
     Deferred,
     Prerequisite,
@@ -293,21 +308,22 @@ impl Service {
     pub(super) async fn archive_done(&self, row: &TaskRow) -> Result<Action, ServiceError> {
         let pass = self.host.pass(self.storage.scratch().path());
         let scratch = self.existing_run_scratch(&row.task).await?;
+        let _fence = self.effect(row).await?;
         self.archive_done_in_pass(row, &pass.for_task(&row.task, scratch))
             .await
+            .map(|(action, _)| action)
     }
 
     pub(super) async fn archive_done_in_pass(
         &self,
         row: &TaskRow,
         host: &impl TaskHost,
-    ) -> Result<Action, ServiceError> {
+    ) -> Result<(Action, Option<RetirementEvidence>), ServiceError> {
         let task = &row.task;
         if !task.phase().is_terminal() || task.hold().is_some() {
-            return Ok(Action::Nothing);
+            return Ok((Action::Nothing, None));
         }
         let identity = task.identity();
-        let _fence = self.effect(row).await?;
         let route = {
             let _projects = self.project_writes.read().await;
             let route = self.project_for(identity).await?;
@@ -326,11 +342,13 @@ impl Service {
                         ));
                     }
                     self.recheck_effect(row, WaitReason::Stopping).await;
-                    return Ok(Action::Wait(WaitReason::Stopping));
+                    return Ok((Action::Wait(WaitReason::Stopping), None));
                 }
             }
         };
-        self.retire_terminal_checkout(row, &route, host).await
+        self.retire_terminal_checkout(row, &route, host)
+            .await
+            .map(|evidence| (Action::Nothing, evidence))
     }
 
     async fn retire_terminal_checkout(
@@ -338,7 +356,7 @@ impl Service {
         row: &TaskRow,
         route: &ProjectRoute,
         host: &impl TaskHost,
-    ) -> Result<Action, ServiceError> {
+    ) -> Result<Option<RetirementEvidence>, ServiceError> {
         let task = &row.task;
         let identity = task.identity();
         let worktrees = self.worktrees();
@@ -350,8 +368,9 @@ impl Service {
         if workspace == TerminalWorkspace::Workspace(Workspace::Absent) {
             if self.has_retirement_cleanup(&checkout).await? {
                 return terminal_retirement(
-                    self.retire_guarded_if_idle(
+                    self.retire_with_evidence(
                         task,
+                        route,
                         &binding,
                         &checkout,
                         RetireMode::Checkout(Workspace::Absent, None),
@@ -359,13 +378,13 @@ impl Service {
                     .await,
                 );
             }
-            return Ok(Action::Nothing);
+            return Ok(None);
         }
         self.sweep_terminal_processes(host, task, &binding, &checkout)
             .await;
         let TerminalWorkspace::Workspace(workspace) = workspace else {
             return terminal_retirement(
-                self.retire_guarded_if_idle(task, &binding, &checkout, RetireMode::Detached)
+                self.retire_with_evidence(task, route, &binding, &checkout, RetireMode::Detached)
                     .await,
             );
         };
@@ -406,14 +425,15 @@ impl Service {
             }
         }
         let retired = self
-            .retire_guarded_if_idle(
+            .retire_with_evidence(
                 task,
+                route,
                 &binding,
                 &checkout,
                 RetireMode::Checkout(workspace, Some(head)),
             )
             .await;
-        if task.report_task().is_some() && matches!(retired, Ok(Retirement::Retained)) {
+        if task.report_task().is_some() && matches!(retired, Ok((Retirement::Retained, _))) {
             return Err(ServiceError::ReportCheckout(
                 "the checkout changed after publication was proved",
             ));
@@ -729,8 +749,7 @@ impl Service {
                     .await
             }
             Action::Close { workspace, .. } if let Some(target) = target.as_ref() => {
-                self.close(host, row, &checkout, &binding, target, workspace)
-                    .await
+                Box::pin(self.close(host, row, &checkout, &binding, target, workspace)).await
             }
             Action::Wait(WaitReason::ForgeUnknown) if let Some(error) = forge_error => Err(error),
             Action::Wait(_) if forge_requested && let Some(error) = forge_error => Err(error),
@@ -2856,8 +2875,7 @@ impl Service {
         closeout_quiet_wait(error)
     }
 
-    // Callers hold the task fence through retirement. Each destructive step
-    // rechecks Dispatch and the project route under the state lock.
+    #[cfg(test)]
     async fn retire_guarded_if_idle(
         &self,
         task: &Task,
@@ -2865,62 +2883,85 @@ impl Service {
         checkout: &Checkout<'_>,
         mode: RetireMode,
     ) -> Result<Retirement, ServiceError> {
+        let route = self.project_for(task.identity()).await?;
+        self.retire_with_evidence(task, &route, binding, checkout, mode)
+            .await
+            .map(|(outcome, _)| outcome)
+    }
+
+    // Callers keep the task fence through retirement and closeout. Shared locks
+    // cover only the checks and the in-memory claim of one volume step.
+    async fn retire_with_evidence(
+        &self,
+        task: &Task,
+        route: &ProjectRoute,
+        binding: &Binding,
+        checkout: &Checkout<'_>,
+        mode: RetireMode,
+    ) -> Result<(Retirement, Option<RetirementEvidence>), ServiceError> {
         let identity = task.identity().clone();
-        let (project, base) = {
+        {
             let state = self.state.lock().await;
-            if state.dispatch_mode() != DispatchMode::Running {
-                return Ok(Retirement::Deferred);
+            if !route.allows_retirement(&state, &identity) {
+                return Ok((Retirement::Deferred, None));
             }
-            let Some((project, _, route)) = state.settings.project_for_task(&identity) else {
-                return Ok(Retirement::Deferred);
-            };
-            (project.to_owned(), route.base.clone())
-        };
-        let host_project = binding.project_id.clone();
+        }
         let stopped = self.role_stops(&task.identity().id).await?;
-        let quiet = self
-            .host
-            .prepare_quiet_checkout(binding, task, &stopped)
-            .await?;
+        let evidence = RetirementEvidence {
+            route: route.clone(),
+            quiet: self
+                .host
+                .prepare_quiet_checkout(binding, task, &stopped)
+                .await?,
+        };
         let state = self.state.clone();
-        let (outcome, host_error) = self
+        #[cfg(test)]
+        let checkpoint_path = self.git.0.clone();
+        let (outcome, evidence, host_error) = self
             .checkout_job(
                 checkout,
                 "removing the task checkout",
                 Limit::Change,
                 move |checkout| {
                     let mut host_error = None;
-                    let guard = |step: &mut dyn FnMut() -> Result<Retirement, WorkError>| {
-                        let Ok(state) = state.try_lock() else {
-                            return Ok(Retirement::Deferred);
-                        };
-                        if state.dispatch_mode() != DispatchMode::Running
-                            || state.settings.project_for_task(&identity).is_none_or(
-                                |(id, _, route)| {
-                                    id != project
-                                        || route.path != checkout.repository()
-                                        || route.base != base
-                                        || route.host_project.as_deref() != Some(&host_project)
-                                },
-                            )
-                        {
-                            return Ok(Retirement::Deferred);
-                        }
-                        match quiet.with_quiet_shell(step) {
-                            Ok(result) => result,
-                            Err(error) => {
-                                host_error = Some(error);
-                                Ok(Retirement::Deferred)
+                    let admit = |step| {
+                        #[cfg(test)]
+                        crate::project::git_gate::retirement_checkpoint(
+                            &checkpoint_path,
+                            "before-claim",
+                        );
+                        let permit = {
+                            let Ok(state) = state.try_lock() else {
+                                return Ok(None);
+                            };
+                            if !evidence.route.allows_retirement(&state, &identity) {
+                                return Ok(None);
                             }
-                        }
+                            match evidence
+                                .quiet
+                                .with_quiet_shell(|| RetirementStep::claim(step))
+                            {
+                                Ok(result) => result?,
+                                Err(error) => {
+                                    host_error = Some(error);
+                                    return Ok(None);
+                                }
+                            }
+                        };
+                        #[cfg(test)]
+                        crate::project::git_gate::retirement_checkpoint(
+                            &checkpoint_path,
+                            "after-claim",
+                        );
+                        Ok(Some(permit))
                     };
                     let outcome = match mode {
                         RetireMode::Checkout(initial, head) => {
-                            checkout.finish_retirement_guarded(initial, head.as_ref(), guard)?
+                            checkout.finish_retirement_guarded(initial, head.as_ref(), admit)?
                         }
-                        RetireMode::Detached => checkout.retire_detached_guarded(guard)?,
+                        RetireMode::Detached => checkout.retire_detached_guarded(admit)?,
                     };
-                    Ok((outcome, host_error))
+                    Ok((outcome, evidence, host_error))
                 },
             )
             .await?;
@@ -2930,7 +2971,7 @@ impl Service {
         if let Some(error) = host_error {
             return Err(error.into());
         }
-        Ok(outcome)
+        Ok((outcome, Some(evidence)))
     }
 
     async fn close(
@@ -2963,7 +3004,7 @@ impl Service {
             } if self.has_retirement_cleanup(checkout).await? => Some(None),
             _ => None,
         };
-        let _fence = if let Some(head) = retirement {
+        let (_fence, eligibility) = if let Some(head) = retirement {
             let fence = self.effect(row).await?;
             let route = self.project_for(task.identity()).await?;
             if self.checkout_binding(task.identity(), &route, checkout)? != *binding {
@@ -2977,9 +3018,10 @@ impl Service {
                     .await;
             }
             let initial = head.map_or(Workspace::Absent, |head| Workspace::Clean(head.clone()));
-            let outcome = self
-                .retire_guarded_if_idle(
+            let (outcome, evidence) = self
+                .retire_with_evidence(
                     task,
+                    &route,
                     binding,
                     checkout,
                     RetireMode::Checkout(initial, head.cloned()),
@@ -2995,22 +3037,21 @@ impl Service {
             {
                 return Ok(Action::Wait(WaitReason::WorkspaceUnknown));
             }
-            Some(fence)
+            (Some(fence), evidence.map(|evidence| (evidence, stopped)))
         } else {
-            None
+            (None, None)
         };
         let mut updated = task.clone();
         if !updated.finish_close(&observed) {
             return Ok(decide(task, &observed));
         }
-        let record = match (&observed.workspace, workspace) {
+        let mut audit = event(match (&observed.workspace, workspace) {
             (Observed::Known(Workspace::Absent), CloseWorkspace::RemoveClean { .. }) => {
                 "closed_checkout_removed"
             }
             (Observed::Known(Workspace::Absent), _) => "closed_checkout_absent",
             _ => "closed_checkout_retained",
-        };
-        let mut audit = event(record);
+        });
         crate::presentation::note_merge(&mut audit, &observed.forge);
         let fallbacks = self
             .state
@@ -3027,8 +3068,19 @@ impl Service {
             );
             audit.detail = serde_json::Value::Object(detail).to_string();
         }
-        self.save(row, updated, &audit).await?;
-        Ok(action)
+        match self
+            .save_with(row, updated, &audit, |state| {
+                eligibility.as_ref().map_or(Ok(()), |(evidence, stopped)| {
+                    evidence
+                        .recheck(state, task)
+                        .map_err(|error| self.closeout_wait(error, task, binding, stopped))
+                })
+            })
+            .await
+        {
+            Err(ServiceError::CheckoutRetained(_)) => Ok(Action::Wait(WaitReason::Stopping)),
+            result => result.map(|_| action),
+        }
     }
 }
 
@@ -3206,19 +3258,26 @@ fn closeout_quiet_wait(error: ServiceError) -> ServiceError {
     }
 }
 
-fn terminal_retirement(result: Result<Retirement, ServiceError>) -> Result<Action, ServiceError> {
-    match result.map_err(checkout_retirement_wait)? {
+fn terminal_retirement(
+    result: Result<(Retirement, Option<RetirementEvidence>), ServiceError>,
+) -> Result<Option<RetirementEvidence>, ServiceError> {
+    let (outcome, evidence) = result.map_err(checkout_retirement_wait)?;
+    match outcome {
         Retirement::Retained => Err(ServiceError::CheckoutRetained(
             "The task checkout was retained. Inspect its local changes.".into(),
         )),
-        Retirement::Deferred => Err(ServiceError::CheckoutRetained(
-            "Waiting for running Dispatch before removing the checkout.".into(),
-        )),
-        Retirement::Removed | Retirement::Absent => Ok(Action::Nothing),
+        Retirement::Deferred => Err(retirement_deferred()),
+        Retirement::Removed | Retirement::Absent => Ok(evidence),
     }
 }
 
-fn checkout_retirement_wait(error: ServiceError) -> ServiceError {
+fn retirement_deferred() -> ServiceError {
+    ServiceError::CheckoutRetained(
+        "Waiting for running Dispatch before removing the checkout.".into(),
+    )
+}
+
+pub(super) fn checkout_retirement_wait(error: ServiceError) -> ServiceError {
     let cause = match error {
         ServiceError::Host(HostError::RowChildBusy) => {
             "Waiting for T3 to show every task thread is idle."

@@ -441,23 +441,25 @@ what that leaves behind. See
 [provider helpers](../../../engine/crates/nucleus-hosts/src/process/orphans/helpers.rs).
 For a retained Done code checkout, read the merged PR again and match its
 head to the task’s recorded head. An unavailable read leaves the checkout in
-place. The task fence spans removal, and each destructive step rechecks
-Dispatch and the task’s project route. A registered worktree first moves to
-provisional same-volume trash. Git checks the moved files and resolves HEAD
-again outside the shared locks. A clean tree, or one with only unstaged tracked
-deletions, can enter the 24-hour trash at the exact published head. A stale or
-unavailable proof returns the tree to its original path when the retirement
-guards permit it. An interrupted provisional move stays outside trash pruning
-and keeps its registration. A later pass restores it without overwriting a
-recreated checkout. Git registration removal follows admitted retirement and
-requires the original path to be absent. Start Git under the Dispatch, route and quiet
-shell checks, then release the shared locks before waiting for it. The checkout
-stays in the task's custody until Git exits, including after a volume deadline.
-Git can remove only an absent checkout's registration. A successful exit needs
-fresh absence and admission evidence before the pass can record retirement.
-A deferred or failed removal can retry from fresh checkout evidence. The trash
-is recoverable for at least 24 hours. The background prune
-keeps an entry while the process census
+place. The task fence spans removal and closeout. Before each checkout move or
+Git registration removal, Nucleus checks running Dispatch, the current route
+and quiet T3 shell evidence while claiming custody. The shared state and shell
+locks are released before volume I/O or child spawn. Stop prevents new claims.
+A step claimed before Stop can enter and finish. A registered worktree first
+moves to provisional same-volume trash. Git checks the moved files and resolves
+HEAD before and after the claim to finalize that move. A clean tree, or one with
+only unstaged tracked deletions, can enter the 24-hour trash at the exact
+published head. A stale or unavailable proof returns the tree to its original
+path when the retirement guards permit it. An interrupted provisional move
+stays outside trash pruning and keeps its registration. A later pass restores it
+without overwriting a recreated checkout. Git can remove only an absent
+checkout's verified registration.
+The task keeps custody until the claimed step settles, including after a volume
+deadline. A late call cannot claim a further step. After Git exits, Nucleus checks
+again for an absent path and registration, and rechecks eligibility before
+recording retirement. A deferred or failed removal can retry from fresh checkout
+evidence. The trash is recoverable for at least 24 hours after the move into it.
+The background prune keeps an entry while the process census
 lists a process working inside it, and keeps every entry when the census cannot
 be read. A single process with an unreadable working directory keeps nothing.
 Pruning reports each failure and continues with the other entries. It preserves
@@ -472,7 +474,7 @@ retain it. A cancelled task retires a clean or deletion-only checkout once its
 HEAD is proved published on an origin branch.
 Already archived, absent and deleted threads count as settled for archival.
 Retirement waits while a listed task thread is active or has unknown activity.
-See [Spec 070 rulings 34 and 58](../specs/070-small-engine.md#rulings)
+See [Spec 070 rulings 34, 58 and 84](../specs/070-small-engine.md#rulings)
 and [worktree custody](../../../engine/crates/nucleus-work/src/lib.rs).
 
 ### Published source

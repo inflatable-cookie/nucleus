@@ -135,9 +135,55 @@ pub enum TerminalWorkspace {
     Detached,
 }
 
-type RetirementStep<'a> = &'a mut dyn FnMut() -> Result<Retirement, WorkError>;
+/// An in-memory request to claim one retirement mutation or confirm its result.
+pub struct RetirementStep<'a> {
+    custody: &'a Custody,
+    mutation: bool,
+}
+
+/// Keeps a claimed mutation in custody until the operation settles.
+pub struct RetirementPermit<'a> {
+    _mutation: Option<Mutation<'a>>,
+}
+
+type RetirementAdmission<'custody, 'guard> = dyn FnMut(RetirementStep<'custody>) -> Result<Option<RetirementPermit<'custody>>, WorkError>
+    + 'guard;
+
+impl<'a> RetirementStep<'a> {
+    /// Claim while the caller holds its Dispatch, route and shell guards.
+    ///
+    /// # Errors
+    /// Refuses if the volume caller has stopped waiting.
+    pub fn claim(self) -> Result<RetirementPermit<'a>, WorkError> {
+        let mutation = if self.mutation {
+            Some(self.custody.mutate()?)
+        } else if self.custody.claim().abandoned {
+            return Err(StorageError::VolumeUnavailable.into());
+        } else {
+            None
+        };
+        Ok(RetirementPermit {
+            _mutation: mutation,
+        })
+    }
+}
+
 type FileStamp = (u64, u64, i64, i64);
 type RegistrationStamp = [Option<FileStamp>; 5];
+
+#[derive(Clone, Copy)]
+struct PublishedCheckout<'a> {
+    admin: &'a Path,
+    stamp: RegistrationStamp,
+    head: &'a Head,
+    deletions_only: bool,
+}
+
+impl PublishedCheckout<'_> {
+    fn registration(&self) -> (&Path, RegistrationStamp) {
+        (self.admin, self.stamp)
+    }
+}
 
 fn stamp(info: &fs::Metadata) -> FileStamp {
     (info.dev(), info.ino(), info.ctime(), info.ctime_nsec())
@@ -448,12 +494,22 @@ fn prune_trash_entry(
         Ok(_) => return Ok(()),
         Err(error) => return Err(error),
     };
+    // The reservation may be much older than the rename into this directory.
+    let settled = entry_info
+        .modified()?
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    if Duration::from_millis(now_ms).saturating_sub(settled)
+        < Duration::from_millis(TRASH_RETENTION_MS)
+    {
+        return Ok(());
+    }
     let marker = entry_path.join(TRASH_MARKER);
-    let Some(stamp) = verified_trash_stamp(&marker, name, &entry_info, checkout_info.as_ref())
+    let Some(proof) = verified_trash_stamp(&marker, name, &entry_info, checkout_info.as_ref())
     else {
         return Ok(());
     };
-    if !can_remove(&entry_path) {
+    if !can_remove(&entry_path) || path_stamp(&entry_path)? != Some(stamp(&entry_info)) {
         return Ok(());
     }
     if checkout_info.is_some() {
@@ -472,7 +528,7 @@ fn prune_trash_entry(
         if entry_path.symlink_metadata().is_ok_and(|info| {
             info.is_dir() && info.dev() == entry_info.dev() && info.ino() == entry_info.ino()
         }) && let Err(restore) =
-            fs::File::create_new(&marker).and_then(|mut file| file.write_all(&stamp))
+            fs::File::create_new(&marker).and_then(|mut file| file.write_all(&proof))
         {
             return Err(std::io::Error::other(format!(
                 "{error}. Could not restore the trash marker: {restore}"
@@ -833,10 +889,10 @@ impl Checkout<'_> {
             && (self.pending_trash()?.is_some() || self.prunable_identity()?.is_some()))
     }
 
-    fn retire_prunable_registration(
-        &self,
+    fn retire_prunable_registration<'a>(
+        &'a self,
         expected: Option<(&Path, RegistrationStamp)>,
-        mut guard: impl FnMut(RetirementStep<'_>) -> Result<Retirement, WorkError>,
+        admission: &mut RetirementAdmission<'a, '_>,
     ) -> Result<Retirement, WorkError> {
         self.worktrees.root.verify()?;
         if !missing(&self.path)? {
@@ -845,16 +901,16 @@ impl Checkout<'_> {
         if expected.is_none()
             && let Some(entry) = self.pending_trash()?
         {
-            return self.settle_pending(&entry, None, guard);
+            return self.settle_pending(&entry, None, admission);
         }
         let repository_link = self.repository.join(".git");
         let repository_stamp = path_stamp(&repository_link)?;
-        let Some((admin, _, registration)) = self.prunable_identity()? else {
-            return Ok(if missing(&self.path)? {
-                Retirement::Absent
+        let Some((admin, head, registration)) = self.prunable_identity()? else {
+            return if missing(&self.path)? {
+                self.confirm_retirement(admission, Retirement::Absent)
             } else {
-                Retirement::Retained
-            });
+                Ok(Retirement::Retained)
+            };
         };
         if expected.is_some_and(|(path, stamp)| path != admin || stamp != registration) {
             return Ok(Retirement::Retained);
@@ -868,54 +924,38 @@ impl Checkout<'_> {
             Ok(path_stamp(common)?.map(|(device, inode, _, _)| (device, inode)))
         };
         let common_id = common_identity()?.ok_or(WorkError::WrongCheckout)?;
-        // Prepare policy and arguments before entering the caller's guards.
         let mut command = self.registration_removal(common);
-        let mut child = None;
-        let outcome = guard(&mut || {
-            self.worktrees.root.verify()?;
-            if path_stamp(&repository_link)? != repository_stamp
-                || common_identity()? != Some(common_id)
-                || !unlocked_registration(Some((&admin, registration)))?
-                || !missing(&self.path)?
-            {
+        let verify = || {
+            Ok(path_stamp(&repository_link)? == repository_stamp
+                && common_identity()? == Some(common_id)
+                && unlocked_registration(Some((&admin, registration)))?
+                && missing(&self.path)?)
+        };
+        let outcome = self.retirement_step(admission, verify, || {
+            if self.admin_head(&admin)? != head || !verify()? {
                 return Ok(Retirement::Retained);
             }
-            let step = self.worktrees.custody.mutate()?;
-            child = Some((
-                command.spawn().map_err(|error| {
-                    self.removal_error(GitFailure::Unavailable {
-                        code: GitFailureCode::CommandUnavailable,
-                        detail: redact_git_detail(
-                            &self.worktrees.redactor,
-                            &error.to_string(),
-                            None,
-                        ),
-                    })
-                })?,
-                step,
-            ));
-            Ok(Retirement::Deferred)
-        });
-        let Some((child, step)) = child else {
-            return outcome;
-        };
-        let result = self.wait_for_registration_removal(child);
-        drop(step);
-        result?;
-        outcome?;
+            let child = command.spawn().map_err(|error| {
+                self.removal_error(GitFailure::Unavailable {
+                    code: GitFailureCode::CommandUnavailable,
+                    detail: redact_git_detail(&self.worktrees.redactor, &error.to_string(), None),
+                })
+            })?;
+            self.wait_for_registration_removal(child)?;
+            Ok(Retirement::Removed)
+        })?;
+        if outcome != Retirement::Removed {
+            return Ok(outcome);
+        }
         self.worktrees.root.verify()?;
-        if self.find_worktree_admin(common)?.is_some() {
+        if self.find_worktree_admin(common)?.is_some()
+            || common_identity()? != Some(common_id)
+            || (common != repository_link && path_stamp(&repository_link)? != repository_stamp)
+            || !missing(&self.path)?
+        {
             return Ok(Retirement::Retained);
         }
-        guard(&mut || {
-            if common_identity()? != Some(common_id)
-                || (common != repository_link && path_stamp(&repository_link)? != repository_stamp)
-                || !missing(&self.path)?
-            {
-                return Ok(Retirement::Retained);
-            }
-            Ok(Retirement::Removed)
-        })
+        self.confirm_retirement(admission, Retirement::Removed)
     }
 
     fn registration_removal(&self, common: &Path) -> Command {
@@ -1288,14 +1328,14 @@ impl Checkout<'_> {
     ///
     /// # Errors
     /// Returns an error if the recheck, guarded mutation or Git removal fails.
-    pub fn finish_retirement_guarded(
-        &self,
+    pub fn finish_retirement_guarded<'a>(
+        &'a self,
         initial: Workspace,
         published: Option<&Head>,
-        guard: impl FnMut(RetirementStep<'_>) -> Result<Retirement, WorkError>,
+        mut admission: impl FnMut(RetirementStep<'a>) -> Result<Option<RetirementPermit<'a>>, WorkError>,
     ) -> Result<Retirement, WorkError> {
         if initial == Workspace::Absent || missing(&self.path)? {
-            return self.retire_prunable_registration(None, guard);
+            return self.retire_prunable_registration(None, &mut admission);
         }
         let Some(published) = published else {
             return Ok(Retirement::Retained);
@@ -1304,7 +1344,7 @@ impl Checkout<'_> {
         if matches!(initial, Workspace::Clean(head) if head != *published) {
             return Ok(Retirement::Retained);
         }
-        self.retire_to_trash(published, deletions_only, guard)
+        self.retire_to_trash(published, deletions_only, &mut admission)
     }
 
     /// Move an already-detached terminal task folder (no `.git` and not listed
@@ -1313,13 +1353,13 @@ impl Checkout<'_> {
     ///
     /// # Errors
     /// Returns an error if verification, guarded trash move, or cleanup fails.
-    pub fn retire_detached_guarded(
-        &self,
-        guard: impl FnMut(RetirementStep<'_>) -> Result<Retirement, WorkError>,
+    pub fn retire_detached_guarded<'a>(
+        &'a self,
+        mut admission: impl FnMut(RetirementStep<'a>) -> Result<Option<RetirementPermit<'a>>, WorkError>,
     ) -> Result<Retirement, WorkError> {
         self.worktrees.root.verify()?;
         if missing(&self.path)? {
-            return self.retire_prunable_registration(None, guard);
+            return self.retire_prunable_registration(None, &mut admission);
         }
         let metadata = self.path.symlink_metadata()?;
         if !metadata.is_dir() || self.path.canonicalize()? != self.path {
@@ -1339,18 +1379,18 @@ impl Checkout<'_> {
         }
         // A Git worktree add creates an admin entry and a repair of an existing
         // registration needs the checkout's .git link. Check these at the move.
-        self.retire_via_trash(&metadata, None, guard, || {
+        self.retire_via_trash(&metadata, None, &mut admission, || {
             Ok(missing(&link)?
                 && path_stamp(&repository_link)? == repository_stamp
                 && path_stamp(&registrations)? == registrations_stamp)
         })
     }
 
-    fn retire_to_trash(
-        &self,
+    fn retire_to_trash<'a>(
+        &'a self,
         published: &Head,
         deletions_only: bool,
-        guard: impl FnMut(RetirementStep<'_>) -> Result<Retirement, WorkError>,
+        admission: &mut RetirementAdmission<'a, '_>,
     ) -> Result<Retirement, WorkError> {
         let metadata = self.path.symlink_metadata()?;
         let link = self.path.join(".git");
@@ -1363,17 +1403,22 @@ impl Checkout<'_> {
         self.require_unlocked(&admin)?;
         self.retire_via_trash(
             &metadata,
-            Some((&admin, registration, published, deletions_only)),
-            guard,
+            Some(PublishedCheckout {
+                admin: &admin,
+                stamp: registration,
+                head: published,
+                deletions_only,
+            }),
+            admission,
             || Ok(path_stamp(&link)? == link_stamp),
         )
     }
 
-    fn retire_via_trash(
-        &self,
+    fn retire_via_trash<'a>(
+        &'a self,
         checkout_info: &fs::Metadata,
-        registration: Option<(&Path, RegistrationStamp, &Head, bool)>,
-        mut guard: impl FnMut(RetirementStep<'_>) -> Result<Retirement, WorkError>,
+        published: Option<PublishedCheckout<'_>>,
+        admission: &mut RetirementAdmission<'a, '_>,
         recheck: impl Fn() -> Result<bool, WorkError>,
     ) -> Result<Retirement, WorkError> {
         {
@@ -1401,62 +1446,65 @@ impl Checkout<'_> {
         // Keep relative Git links at the original depth until proof completes.
         // The sibling also prevents pruning the entry while its proof is owed.
         let pending = entry.with_extension("pending");
-        let target = if registration.is_some() {
+        let target = if published.is_some() {
             &pending
         } else {
             &moved
         };
-        let expected = registration.map(|(admin, stamp, ..)| (admin, stamp));
+        let expected = published.as_ref().map(PublishedCheckout::registration);
+        let entry_info = entry.symlink_metadata()?;
+        let entry_is_ours = || -> Result<bool, WorkError> {
+            Ok(path_stamp(&entry)?.is_some_and(|(device, inode, ..)| {
+                (device, inode) == (entry_info.dev(), entry_info.ino())
+            }) && entry.canonicalize()? == entry)
+        };
         let result = (|| {
-            let entry_info = entry.symlink_metadata()?;
-            let mut marker = fs::File::create_new(entry.join(TRASH_MARKER))?;
+            let marker_path = entry.join(TRASH_MARKER);
+            let mut marker = fs::File::create_new(&marker_path)?;
             let name = entry
                 .file_name()
                 .and_then(OsStr::to_str)
                 .ok_or(WorkError::WrongCheckout)?;
-            marker.write_all(trash_stamp(name, &entry_info, checkout_info).as_bytes())?;
+            let proof = trash_stamp(name, &entry_info, checkout_info);
+            marker.write_all(proof.as_bytes())?;
             marker.sync_all()?;
             drop(staging);
-            guard(&mut || {
-                let _step = self.admit()?;
-                if path_stamp(&self.path)? != Some(stamp(checkout_info))
-                    || self.path.canonicalize()? != self.path
-                    || !recheck()?
-                    || !unlocked_registration(expected)?
-                {
-                    return Ok(Retirement::Retained);
-                }
-                move_directory(&self.path, target)?;
-                Ok(Retirement::Removed)
-            })
+            self.retirement_step(
+                admission,
+                || {
+                    Ok(path_stamp(&self.path)? == Some(stamp(checkout_info))
+                        && self.path.canonicalize()? == self.path
+                        && recheck()?
+                        && unlocked_registration(expected)?
+                        && entry_is_ours()?
+                        && owns_stamp(&marker_path, &proof))
+                },
+                || {
+                    move_directory(&self.path, target)?;
+                    Ok(Retirement::Removed)
+                },
+            )
         })();
         if !matches!(result, Ok(Retirement::Removed)) {
-            if missing(target)? {
+            if missing(target)? && entry_is_ours()? {
                 clear_trash_marker(&entry);
             }
             return result;
         }
-        let registration = if let Some((admin, stamp, published, deletions_only)) = registration {
+        let registration = if let Some(proof) = published {
             Self::verify_pending(&entry)?;
-            let checked = (|| {
-                let clean = if deletions_only {
-                    self.deletion_only_contents(&pending, Some(admin))?
-                } else {
-                    self.clean_contents(&pending, Some(admin), "--untracked-files=all")?
-                };
-                Ok::<_, WorkError>(clean && self.admin_head(admin)? == *published)
-            })();
-            let approval = matches!(checked, Ok(true)).then_some((admin, stamp));
-            let outcome = self.settle_pending(&entry, approval, &mut guard)?;
+            let checked = self.pending_matches(&pending, proof);
+            let approval = matches!(checked, Ok(true)).then_some(proof);
+            let outcome = self.settle_pending(&entry, approval, admission)?;
             checked?;
             if outcome != Retirement::Removed {
                 return Ok(outcome);
             }
-            approval
+            expected
         } else {
             None
         };
-        match self.retire_prunable_registration(registration, guard)? {
+        match self.retire_prunable_registration(registration, admission)? {
             Retirement::Absent => Ok(Retirement::Removed),
             outcome => Ok(outcome),
         }
@@ -1515,20 +1563,27 @@ impl Checkout<'_> {
         Ok(())
     }
 
-    fn settle_pending(
-        &self,
+    fn settle_pending<'a>(
+        &'a self,
         entry: &Path,
-        approval: Option<(&Path, RegistrationStamp)>,
-        mut guard: impl FnMut(RetirementStep<'_>) -> Result<Retirement, WorkError>,
+        approval: Option<PublishedCheckout<'_>>,
+        admission: &mut RetirementAdmission<'a, '_>,
     ) -> Result<Retirement, WorkError> {
-        guard(&mut || {
-            let _step = self.admit()?;
-            if !missing(&self.path)? || !unlocked_registration(approval)? {
-                return Ok(Retirement::Retained);
+        let registration = approval.as_ref().map(PublishedCheckout::registration);
+        let verify = || {
+            if !missing(&self.path)? || !unlocked_registration(registration)? {
+                return Ok(false);
             }
             Self::verify_pending(entry)?;
+            let bucket = self.path.parent().expect("checkout repository bucket");
+            Ok(approval.is_some() || bucket.canonicalize()? == bucket)
+        };
+        self.retirement_step(admission, verify, || {
             let pending = entry.with_extension("pending");
-            if approval.is_some() {
+            if let Some(proof) = approval {
+                if !self.pending_matches(&pending, proof)? || !verify()? {
+                    return Ok(Retirement::Retained);
+                }
                 move_directory(&pending, &entry.join(TRASH_CHECKOUT))?;
                 return Ok(Retirement::Removed);
             }
@@ -1536,6 +1591,58 @@ impl Checkout<'_> {
             clear_trash_marker(entry);
             Ok(Retirement::Retained)
         })
+    }
+
+    fn pending_matches(
+        &self,
+        pending: &Path,
+        proof: PublishedCheckout<'_>,
+    ) -> Result<bool, WorkError> {
+        let admin = Some(proof.admin);
+        let clean = if proof.deletions_only {
+            self.deletion_only_contents(pending, admin)?
+        } else {
+            self.clean_contents(pending, admin, "--untracked-files=all")?
+        };
+        Ok(clean && self.admin_head(proof.admin)? == *proof.head)
+    }
+
+    fn retirement_step<'a>(
+        &'a self,
+        admission: &mut RetirementAdmission<'a, '_>,
+        verify: impl Fn() -> Result<bool, WorkError>,
+        mutate: impl FnOnce() -> Result<Retirement, WorkError>,
+    ) -> Result<Retirement, WorkError> {
+        self.worktrees.root.verify()?;
+        if !verify()? {
+            return Ok(Retirement::Retained);
+        }
+        let Some(_permit) = admission(RetirementStep {
+            custody: &self.worktrees.custody,
+            mutation: true,
+        })?
+        else {
+            return Ok(Retirement::Deferred);
+        };
+        // Admission proves policy and custody. Recheck disk identity again
+        // outside the shared locks before using any of the prepared paths.
+        self.worktrees.root.verify()?;
+        if !verify()? {
+            return Ok(Retirement::Retained);
+        }
+        mutate()
+    }
+
+    fn confirm_retirement<'a>(
+        &'a self,
+        admission: &mut RetirementAdmission<'a, '_>,
+        outcome: Retirement,
+    ) -> Result<Retirement, WorkError> {
+        let permit = admission(RetirementStep {
+            custody: &self.worktrees.custody,
+            mutation: false,
+        })?;
+        Ok(permit.map_or(Retirement::Deferred, |_| outcome))
     }
 
     fn retirement_repository(&self) -> Result<WorktreeIdentity, WorkError> {
