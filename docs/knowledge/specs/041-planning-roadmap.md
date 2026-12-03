@@ -145,7 +145,9 @@ Replaces the Plan column in Spec 026's Planning tab.
   and Cancel (Tom, 2026-11-07: no drag-only ordering). A save writes a plan
   version against the version the draft was based on. The board acknowledges the
   version returned by the committed write. A later refresh is a separate read;
-  its failure keeps the committed version and never retries the write.
+  its failure keeps the committed version and never retries the write. An overlapping
+  older read cannot replace that version, including across a session refresh; a
+  genuinely newer read still publishes.
 - **Conflict:** when the saved plan moves past the draft's version, the draft
   stays on screen and cannot be saved. Reapply moves its order and horizons onto
   the saved plan (steps the saved plan no longer has leave the draft); Reload
