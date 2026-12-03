@@ -459,13 +459,10 @@ impl Store {
         Ok(Some(id))
     }
 
-    /// Promote the item, including its prerequisites and any required Low usage permission, in one transaction.
-    /// A changed source body (a lead's chosen complexity) is saved with the promotion, so the
-    /// item's brief changes only when its task is admitted.
+    /// Promote the item and its admission facts atomically, saving any changed source body.
     ///
     /// # Errors
-    /// Returns an error if the item is ineligible, the task has a different brief, the item
-    /// moved past the expected version, or any part of admission fails.
+    /// Returns an error if the item is ineligible, stale, or admission fails.
     pub fn promote_item_with_facts(
         &mut self,
         source: &ItemSource,
@@ -484,6 +481,7 @@ impl Store {
             mut item, version, ..
         } = item_row(&tx, project, id)?;
         if !matches!(item.state, ItemState::Open | ItemState::Parked { .. })
+            || source_task(&tx, source)?.is_some()
             || item.content.body != check.body
             || check.version.is_some_and(|expected| expected != version)
         {
@@ -518,23 +516,28 @@ impl Store {
             .collect::<Result<_, _>>()?)
     }
 
+    /// Read the task permanently linked to a planning item.
+    ///
+    /// # Errors
+    /// Returns an error if the link cannot be read.
+    pub fn source_task(&self, source: &ItemSource) -> Result<Option<String>, StoreError> {
+        source_task(&self.connection, source)
+    }
+
     /// Read the planning source of a task admitted by promotion.
     ///
     /// # Errors
     /// Returns an error if the source cannot be read.
     pub fn task_source(&self, task: &str) -> Result<Option<ItemSource>, StoreError> {
+        let sql = "SELECT project, item_id FROM planning_task_sources WHERE task_id = ?1";
         Ok(self
             .connection
-            .query_row(
-                "SELECT project, item_id FROM planning_task_sources WHERE task_id = ?1",
-                [task],
-                |row| {
-                    Ok(ItemSource {
-                        project_id: row.get(0)?,
-                        item_id: row.get(1)?,
-                    })
-                },
-            )
+            .query_row(sql, [task], |row| {
+                Ok(ItemSource {
+                    project_id: row.get(0)?,
+                    item_id: row.get(1)?,
+                })
+            })
             .optional()?)
     }
 
@@ -712,6 +715,13 @@ fn record_history(
 fn cancelled(tx: &Transaction, project: &str, id: &str, task: &str) -> Result<bool, StoreError> {
     let sql = "SELECT count(*) FROM planning_task_sources s JOIN tasks t ON t.id = s.task_id WHERE s.task_id = ?1 AND s.project = ?2 AND s.item_id = ?3 AND t.phase = 'cancelled' AND t.run IS NULL";
     Ok(tx.query_row(sql, params![task, project, id], |row| row.get::<_, i64>(0))? == 1)
+}
+
+fn source_task(db: &Connection, source: &ItemSource) -> Result<Option<String>, StoreError> {
+    let sql = "SELECT task_id FROM planning_task_sources WHERE project = ?1 AND item_id = ?2";
+    Ok(db
+        .query_row(sql, [&source.project_id, &source.item_id], |r| r.get(0))
+        .optional()?)
 }
 
 fn link_task(tx: &Transaction<'_>, source: &ItemSource, task: &str) -> Result<(), StoreError> {

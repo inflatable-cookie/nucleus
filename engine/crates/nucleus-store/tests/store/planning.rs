@@ -826,7 +826,10 @@ fn a_promoted_item_drops_only_after_its_linked_task_is_cancelled() {
     store
         .reopen_item("project", "idea", None, None, STAMP)
         .expect("reopen");
-    assert!(promote_item(&mut store, &source, &repeat, &event("admitted"), STAMP).is_err());
+    assert!(matches!(
+        promote_item(&mut store, &source, &repeat, &event("admitted"), STAMP),
+        Err(StoreError::PlanningConflict)
+    ));
     assert_eq!(stored(&store, "2").expect("read"), None);
     assert_eq!(store.task_source("2").expect("link"), None);
     assert_eq!(store.task_source("1").expect("link"), Some(source.clone()));
