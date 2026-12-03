@@ -94,20 +94,27 @@ export function usePlanningLane(
   exists: (project: string, lane: string) => boolean | null,
   onLeave: () => void = () => {},
 ) {
-  const [selection, setSelection] = useState<{ lane: string; project?: string; scope: string }>({ lane: "", scope: "" });
+  const [selection, setSelection] = useState<{ lane: string; project?: string }>({
+    lane: "",
+  });
   const [step, setStep] = useState<PlanningStep>("plan");
   const { lane, project } = selection;
   const scopeKey = JSON.stringify([...scope].sort());
+  const previousScope = useRef(scopeKey);
   const present = project && lane ? exists(project, lane) : null;
   useEffect(() => {
-    const outsideChangedScope = selection.scope !== scopeKey && scope.length > 0 && project && !scope.includes(project);
+    const scopeChanged = previousScope.current !== scopeKey;
+    previousScope.current = scopeKey;
+    const outsideChangedScope =
+      scopeChanged && scope.length > 0 && project && !scope.includes(project);
     if (lane && (outsideChangedScope || present === false)) {
-      setSelection({ lane: "", scope: scopeKey });
+      setSelection({ lane: "" });
       setStep("plan");
       onLeave();
     }
   }, [lane, project, scopeKey, present]);
-  const setLane = (key: string, project?: string) => setSelection({ lane: key, project, scope: scopeKey });
+  const setLane = (key: string, project?: string) =>
+    setSelection({ lane: key, project });
   return { lane, project, setLane, step, setStep };
 }
 

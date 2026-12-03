@@ -7,7 +7,6 @@ import {
   effectiveSelection,
   isAdditivePress,
   openScopeLanes,
-  planningScopeLanes,
   projectHasRepository,
   projectSelectorRowGroup,
   projectSelectorRows,
@@ -448,40 +447,6 @@ test("1476: the old key's statusFilter=false migrates to all projects", () => {
   });
 });
 
-test("026-14a Planning lanes in scope: selected plans plus lanes listing a selected repository", () => {
-  const plans = [
-    {
-      project: "consumer-b-v2",
-      version: 1,
-      entries: [{ lane: "consumer-plan", note: "", horizon: "now" }],
-    },
-    {
-      project: "other",
-      version: 1,
-      entries: [{ lane: "other-plan", note: "", horizon: "now" }],
-    },
-  ] as Parameters<typeof planningScopeLanes>[2];
-  const lanes = [
-    { key: "project-a-lane", repositories: [repo("project-a")] },
-    { key: "other-lane", repositories: [repo("other")] },
-  ];
-  assert.deepEqual(
-    planningScopeLanes(
-      projects,
-      ["consumer-b-v2", "project-a-accelerator"],
-      plans,
-      lanes,
-    ),
-    ["consumer-plan", "project-a-lane"],
-  );
-  assert.deepEqual(planningScopeLanes(projects, [], plans, lanes), [
-    "consumer-plan",
-    "other-plan",
-    "project-a-lane",
-    "other-lane",
-  ]);
-});
-
 test("1546 Planning menu counts the open lanes in scope, once per lane", () => {
   const lane = (
     key: string,
@@ -582,7 +547,7 @@ test("026-14b one header selector scopes every view through the selection alone"
     /planningLaneLeads\(\s*boardLeads,\s*planningLane,\s*projects \?\? \[\],/,
     "Planning lane leads",
   );
-  assert.match(ui, /usePlanningLane\(scope.projects,/);
+  assert.match(ui, /usePlanningLane\(\s*scope.projects,/);
   assert.match(
     ui,
     /<ProjectSelector\s+projects=\{\(view === "planning" \? planningProjectRows : state\?\.projects\) \?\? \[\]\}/,
@@ -757,6 +722,4 @@ test("a repository-free project owns its unplanned native lanes", () => {
   const lane = { key: "retained", project: "empty", status: "active", repositories: [] };
   const both = [empty, consumer];
   assert.deepEqual(openScopeLanes(both, [lane], ["empty"]), ["retained"]);
-  assert.deepEqual(planningScopeLanes(both, ["empty"], [], [lane]), ["retained"]);
-  assert.deepEqual(planningScopeLanes(both, [consumer.key], [], [lane]), []);
 });

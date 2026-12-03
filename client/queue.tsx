@@ -439,7 +439,11 @@ export function MainSurface({
     setMenuOpen(false);
   };
   const laneName = (project: string, key: string) =>
-    lanes.find((lane) => lane.key === key && laneProjects(lane, scopeProjects).some((owner) => owner.key === project))?.title ?? key;
+    lanes.find(
+      (lane) =>
+        lane.key === key &&
+        laneProjects(lane, scopeProjects).some((owner) => owner.key === project),
+    )?.title ?? key;
   /** A project's T3 badge, from its first repository with one. */
   const itemBadge = (key: string) => {
     const project = (planningActive ? planningProjectRows : state?.projects)?.find((candidate) => candidate.key === key);

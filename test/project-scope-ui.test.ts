@@ -423,6 +423,16 @@ test("planning selection keeps the project with a lane across scope and partial 
   ui.update(h(Harness, { scope: ["b"], records: { a: [], b: ["shared"] } }));
   assert.equal(api!.lane, "", "a complete missing record clears the selected project, even with a namesake");
   assert.equal(left, 2);
+
+  ui.update(h(Harness, { scope: ["a"], records: both }));
+  api!.setLane("shared", "b");
+  api!.setStep("lane");
+  ui.update(h(Harness, { scope: ["b"], records: both }));
+  assert.equal(api!.project, "b", "moving into the searched project keeps the lane");
+  ui.update(h(Harness, { scope: ["a"], records: both }));
+  assert.equal(api!.lane, "", "returning to the original scope closes the outside lane");
+  assert.equal(api!.step, "plan");
+  assert.equal(left, 3);
 });
 
 test("026-14a a lane shared by two projects shows only the selected projects' leads", () => {

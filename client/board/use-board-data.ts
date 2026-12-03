@@ -172,7 +172,8 @@ export function usePlanningData({
     return { lanes, members, taskCounts };
   }, [planQuery.data, projects, rustTasks]);
   const planningProjects = effectiveSelection(
-    projects ?? [], scope.projects,
+    projects ?? [],
+    scope.projects,
   ).length
     ? scopedProjects(projects ?? [], scope.projects)
     : [...(projects ?? [])].sort((a, b) => a.name.localeCompare(b.name));
@@ -182,12 +183,17 @@ export function usePlanningData({
     setLane: setPlanningLane,
     step: planningStep,
     setStep: setPlanningStep,
-  } = usePlanningLane(scope.projects, (project, key) => {
-    // An absent or partial project read cannot prove that a lane disappeared.
-    const plan = planQuery.data?.find((entry) => entry.project === project);
-    if (!plan || !plan.laneViews || plan.laneViewsComplete === false || planQuery.stale) return null;
-    return plan.laneViews.some((lane) => lane.key === key);
-  }, onLeaveLane);
+  } = usePlanningLane(
+    scope.projects,
+    (project, key) => {
+      // An absent or partial project read cannot prove that a lane disappeared.
+      const plan = planQuery.data?.find((entry) => entry.project === project);
+      if (!plan || !plan.laneViews || plan.laneViewsComplete === false || planQuery.stale)
+        return null;
+      return plan.laneViews.some((lane) => lane.key === key);
+    },
+    onLeaveLane,
+  );
   const planningLaneRecord = lanes.find((lane) =>
     lane.key === planningLane &&
     Boolean(planningLaneProject) &&
