@@ -495,6 +495,11 @@ with the checkout. Modified, added, non-ignored untracked or uncertain contents
 retain it. A cancelled task retires a clean or deletion-only checkout once its
 HEAD is proved published on an origin branch.
 
+For Cancelled and no-PR Done tasks, a busy local ancestry check leaves retirement
+pending until the check permit returns or the scheduler retry comes due. The
+forge can prove ancestry when Git lacks the advertised commit. After either
+proof, Nucleus rereads the branch tip before retiring the checkout.
+
 A detached task directory with files and no Git registration stays in place.
 An empty detached directory can enter recoverable trash under the same guards
 when it has no unresolved cleanup obligation.
