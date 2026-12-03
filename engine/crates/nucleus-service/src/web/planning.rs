@@ -610,6 +610,7 @@ struct DropItem {
     #[serde(default)]
     disposition: ItemDisposition,
     reason: Option<String>,
+    version: Option<i64>,
 }
 
 async fn drop_item(
@@ -623,15 +624,17 @@ async fn drop_item(
     let DropItem {
         reason,
         disposition,
+        version,
     } = body(input)?;
     let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
-    let saved = state.store.set_item_state(
+    let saved = state.store.set_item_state_at_version(
         &project,
         &id,
         ItemState::Dropped {
             reason,
             disposition,
         },
+        version,
         stamp(&caller),
     )?;
     let author_label = item_author_label(&api, state.settings.projects.as_ref(), &project, &saved);

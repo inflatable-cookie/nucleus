@@ -1445,16 +1445,13 @@ test("026-15a bundled records show the result of an action in their detail", asy
     updatedAtMs: null,
     history: [],
   };
+  let dropped = false;
   const rpc = async (method: string, input: unknown): Promise<unknown> => {
-    if (method === "item.get") return item;
+    if (method === "item.get") return dropped ? { ...item, state: "dropped", disposition: "deprecated", version: 2 } : item;
     if (method === "item.drop") {
       writes.push(input);
-      return {
-        ...item,
-        state: "dropped",
-        disposition: "deprecated",
-        version: 2,
-      };
+      dropped = true;
+      return true;
     }
     return invoke(method, input);
   };
@@ -1496,6 +1493,7 @@ test("026-15a bundled records show the result of an action in their detail", asy
         project: "app",
         disposition: "deprecated",
         note: "No longer needed",
+        version: 1,
       },
     ]);
     assertDarkTheme(ui);

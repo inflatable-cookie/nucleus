@@ -480,12 +480,13 @@ export function createRustApi(fetcher: typeof fetch = fetch) {
       project: string,
       id: string,
       reason: string | null,
-      disposition?: RustItem["disposition"],
+      disposition: RustItem["disposition"],
+      version: number,
     ) =>
       board.read(
         item,
         planning(project, `/items/${encodeURIComponent(id)}/drop`),
-        json("POST", { reason, disposition }),
+        json("POST", { reason, disposition, version }),
       ),
     assessItem: (
       project: string,

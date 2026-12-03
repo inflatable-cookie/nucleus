@@ -229,7 +229,7 @@ export function planningEngine(now: () => number = Date.now) {
         save({ ...base(current), state: "parked", reason: body.reason, revisitAt: body.revisitAt ?? null }, "park");
         return json(entry.item);
       case "drop":
-        if (current.state === "promoted") return conflict();
+        if (current.state === "promoted" || (body.version !== undefined && body.version !== withTimes(project, id).version)) return conflict();
         save({ ...base(current), state: "dropped", disposition: body.disposition ?? "deprecated", reason: body.reason ?? null }, "drop");
         return json(entry.item);
       case "reopen": {

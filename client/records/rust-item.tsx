@@ -192,6 +192,8 @@ export function RustItemDialog({
   const [revisitDay, setRevisitDay] = useState<string | null>(null);
   const [disposition, setDisposition] = useState<"completed" | "deprecated">("completed");
   const [dropNote, setDropNote] = useState("");
+  const [dropVersion, setDropVersion] = useState<number | null>(null);
+  const [dropRefreshPending, setDropRefreshPending] = useState(false);
 
   const r = roles(c);
   const word = (item?.kind ?? kind) === "papercut" ? "Papercut" : "Lead";
@@ -218,6 +220,41 @@ export function RustItemDialog({
     }
   };
 
+  const refreshDroppedItem = async () => {
+    setBusy(true);
+    try {
+      await query.refetch({ throwOnError: true });
+      setDropRefreshPending(false);
+      setNotice(null);
+    } catch {
+      setNotice({ text: "Dropped, but the item could not be refreshed. Retry refresh.", tone: "warning" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const drop = async () => {
+    if (busy || dropVersion === null || !item) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      await dropItem({
+        id: item.id, project: item.projectKey, version: dropVersion,
+        disposition: item.kind === "papercut" ? disposition : "deprecated",
+        note: dropNote.trim(),
+      });
+      setFooter(null);
+      setDropRefreshPending(true);
+      void queryClient.invalidateQueries({ queryKey: ["nucleus", "leads"] });
+      void queryClient.invalidateQueries({ queryKey: ["nucleus", "plans"] });
+      await refreshDroppedItem();
+    } catch (error) {
+      setNotice({ text: errorText(error), tone: "warning" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const projectKey = item?.projectKey ?? project ?? "";
   const projectName = item?.projectName ?? "";
   const mark = badge(projectKey) ?? (projectName || projectKey ? generatedProjectBadge(projectName.trim() || projectKey) : null);
@@ -235,7 +272,7 @@ export function RustItemDialog({
       <Text accessibilityRole="header" style={{ ...typeScale.section, fontWeight: "600", color: r.foreground }}>
         {item?.title ?? word}
       </Text>
-      {state && (
+      {state && !dropRefreshPending && (
         <View accessibilityLabel={`State: ${state.label}`} style={{ ...row, flexWrap: "nowrap", gap: space.xs }}>
           <Dot c={c} tone={state.tone} />
           <Text style={{ ...typeScale.body, color: metaText(c).color }}>{state.label}</Text>
@@ -269,6 +306,16 @@ export function RustItemDialog({
         ) : (
           <Text style={metaText(c)}>{`Loading ${word.toLowerCase()}…`}</Text>
         )}
+      </Dialog>
+    );
+  }
+
+  if (dropRefreshPending) {
+    return (
+      <Dialog {...frame} footer={<Button c={c} small text="Retry refresh" disabled={busy} onPress={() => void refreshDroppedItem()} />}>
+        <Text accessibilityRole="alert" style={{ ...typeScale.body, color: r.warning }}>
+          Dropped, but the item could not be refreshed. Retry refresh.
+        </Text>
       </Dialog>
     );
   }
@@ -322,16 +369,7 @@ export function RustItemDialog({
             text="Drop"
             label={`Drop ${word.toLowerCase()}`}
             disabled={busy}
-            onPress={() =>
-              void act(() =>
-                dropItem({
-                  ...address,
-                  // Leads have no completed outcome to record (Spec 071).
-                  disposition: item.kind === "papercut" ? disposition : "deprecated",
-                  note: dropNote.trim(),
-                }),
-              )
-            }
+            onPress={() => void drop()}
           />
           <Button c={c} small text="Keep" label={`Keep ${word.toLowerCase()}`} onPress={() => setFooter(null)} />
         </View>
@@ -342,7 +380,7 @@ export function RustItemDialog({
           )}
           <View style={{ flex: 1 }} />
           <QuietButton c={c} danger text="Drop" label={`Open drop for ${word.toLowerCase()}`} disabled={busy}
-            onPress={() => setFooter("drop")} />
+            onPress={() => { setDropVersion(item.version); setFooter("drop"); }} />
         </>
       )}
     </View>

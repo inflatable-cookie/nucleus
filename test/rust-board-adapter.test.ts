@@ -2466,7 +2466,7 @@ test("a board click and action address the selected project's colliding decision
   await waitFor(() => dropped.size > 0, 4000, "papercut closed");
   assert.deepEqual(
     [...dropped],
-    [["lantern", { reason: null, disposition: "completed" }]],
+    [["lantern", { reason: null, disposition: "completed", version: 1 }]],
   );
   const saved = await adapter.rpc(api.itemGet, {
     id: "cut",
@@ -3075,13 +3075,14 @@ test("the selected item's project scopes detail, drop, reopen and assessment", a
     id,
     disposition: "completed",
     note: "Resolved",
+    version: 1,
   });
   await adapter.rpc(api.itemReopen, { project, id, version: 1 });
   await adapter.rpc(api.itemAssess, { project, id, version: 1 });
   assert.deepEqual(writes, [
     {
       path: "/api/engine/planning/lantern/items/shared/drop",
-      body: { reason: "Resolved", disposition: "completed" },
+      body: { reason: "Resolved", disposition: "completed", version: 1 },
     },
     {
       path: "/api/engine/planning/lantern/items/shared/reopen",

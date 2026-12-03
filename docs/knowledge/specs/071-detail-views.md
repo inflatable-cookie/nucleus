@@ -356,7 +356,9 @@ history, and writes through `item.edit`, `item.park`, `item.drop`,
 | Linked task card | `taskId` joined with the board's task list | exists (client join) |
 | Edit | `PUT …/items/{id}` with `version` | exists (both kinds since nucleus#1604) |
 | Park, re-park | `POST …/items/{id}/park {reason, revisitAt}` | exists |
-| Drop | `POST …/items/{id}/drop {disposition, reason}` | exists |
+| Drop | `POST …/items/{id}/drop {disposition, reason, version}` | board binds the version when the form opens; the API also accepts legacy requests without a version |
 | Reopen (parked or dropped) | `POST …/items/{id}/reopen {note, version}` | exists; version and note are optional |
 | Revisit date | Due indication while parked | exists; reopening is explicit |
 | Activity | `history/{kind}/{id}` | exists |
+
+A drop acknowledged by the engine is complete even if the detail or history refresh fails. The board offers a refresh retry without sending another drop.
