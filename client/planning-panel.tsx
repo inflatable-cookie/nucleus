@@ -989,6 +989,7 @@ export function PlanningTab({
   edits,
   saveErrors,
   savedVersions,
+  savingPlans,
   selectedLane,
   selectedLaneProject,
   step,
@@ -1021,6 +1022,7 @@ export function PlanningTab({
   edits: Record<string, PlanEdit>;
   saveErrors?: Record<string, string>;
   savedVersions?: Record<string, number>;
+  savingPlans?: ReadonlySet<string>;
   selectedLane: string;
   selectedLaneProject?: string;
   step: PlanningStep;
@@ -1209,7 +1211,7 @@ export function PlanningTab({
         edits={edits}
         saveErrors={saveErrors}
         selectedLane={selectedLaneProject === project ? selectedLane : ""}
-        busy={busy}
+        busy={busy || Boolean(savingPlans?.has(project))}
         onOpenLane={openLane}
         onOpenTask={onOpenTask}
         onEdit={onEdit}
@@ -1236,7 +1238,7 @@ export function PlanningTab({
         width={twoPane ? detailWidth : 0}
         stacked={!twoPane}
         readPlanVersion={readPlanVersion}
-        busy={busy}
+        busy={busy || Boolean(savingPlans?.has(project))}
         onOpenLane={openLane}
         onEditPlan={section.latest ? () => startEdit(section) : undefined}
         onRetry={onRetryPlans}

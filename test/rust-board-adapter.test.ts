@@ -4067,3 +4067,114 @@ test("built board acknowledges the committed plan independently of refresh and r
     dom.window.close();
   }
 });
+
+test("built board refreshes and saves one project while another plan read is held", async (t) => {
+  const fake = engine();
+  const output = join(process.env.TMPDIR!, "planning-isolation-board");
+  const { buildEngineBoard } = await (new Function("return import('../scripts/build-web.mjs')")() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
+  await buildEngineBoard(output);
+  const bundle = await readFile(join(output, "app.js"), "utf8");
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: "http://127.0.0.1:4319/", runScripts: "dangerously", pretendToBeVisual: true });
+  t.after(() => dom.window.close());
+  let frames: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let releaseReads!: () => void;
+  const readsHeld = new Promise<void>((resolve) => { releaseReads = resolve; });
+  t.after(() => releaseReads());
+  let releaseWrite!: () => void;
+  const writeHeld = new Promise<void>((resolve) => { releaseWrite = resolve; });
+  t.after(() => releaseWrite());
+  let lanternReads = 0, orbitReads = 0, writes = 0;
+  let version = 1;
+  let horizon = "now";
+  const documents = [{ key: "delivery", version: 1, title: "Delivery", aim: "Ship the change", document: "Fixture Markdown", status: "open" }];
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = String(input);
+    if (path === "/api/engine/events") return new Response(new ReadableStream({ start(controller) {
+      frames = controller;
+      controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
+      init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
+    } }));
+    if (path === "/api/engine/theme") return Response.json({ theme: null });
+    if (path.endsWith("/planning/lantern/plan")) {
+      lanternReads++;
+      await readsHeld;
+      return fake.fetcher(input, init);
+    }
+    if (path.endsWith("/planning/Orbit_Main/plan")) {
+      if (init?.method === "PUT") {
+        writes++;
+        const body = JSON.parse(String(init.body));
+        assert.equal(body.version, 2);
+        await writeHeld;
+        version = 3;
+        horizon = body.lanes[0].horizon;
+        return Response.json({ version, lanes: body.lanes });
+      }
+      orbitReads++;
+      const snapshot = { version, lanes: [{ key: "delivery", horizon, doneWhen: "", statusNote: "In progress" }], documents, idle: false };
+      return Response.json(snapshot);
+    }
+    return fake.fetcher(input, init);
+  };
+  Object.assign(dom.window, { innerWidth: 1280, matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }), fetch: fetcher, TextDecoder, TextEncoder, AbortController });
+  Object.defineProperty(dom.window, "crypto", { value: webcrypto });
+  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", { value: () => ({ fillStyle: "" }) });
+  const doc = dom.window.document;
+  const control = (label: string) => doc.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+  const frame = () => frames?.enqueue(new TextEncoder().encode("event: planning\ndata: {}\n\n"));
+  dom.window.eval(`(() => { ${bundle} })()`);
+  await waitFor(() => Boolean(doc.querySelector('[aria-label^="Planning,"]')), 10000, "board ready");
+  doc.querySelector<HTMLElement>('[aria-label^="Planning,"]')?.click();
+  await waitFor(() => lanternReads >= 1 && Boolean(doc.querySelector('[aria-label^="Status for Orbit:"]')), 10000, "first project held and Orbit ready");
+  doc.querySelector<HTMLElement>('[aria-label^="Status for Orbit:"]')?.click();
+  await waitFor(() => Boolean(control("Edit Orbit plan")), 10000, "Orbit selected");
+  version = 2;
+  horizon = "next";
+  frame(); frame();
+  await waitFor(() => orbitReads >= 2 && Boolean(control("Next column")?.textContent?.includes("Delivery")), 10000, "later Orbit revision while Lantern held");
+  assert.ok(lanternReads >= 2);
+  control("Edit Orbit plan")?.click();
+  await waitFor(() => Boolean(control("Move Delivery in Orbit")), 10000, "Orbit draft");
+  control("Move Delivery in Orbit")?.click();
+  await waitFor(() => Boolean(control("Move Delivery to Later in Orbit")), 10000, "move menu");
+  control("Move Delivery to Later in Orbit")?.click();
+  await waitFor(() => Boolean(control("Save Orbit plan")), 10000, "save control");
+  control("Save Orbit plan")?.click();
+  await waitFor(() => writes === 1, 10000, "write held");
+  control("Save Orbit plan")?.click();
+  assert.equal(writes, 1, "pending project cannot submit twice");
+  releaseWrite();
+  await waitFor(() => Boolean(doc.body.textContent?.includes("Saved version 3.")) && Boolean(control("Edit Orbit plan")), 10000, "save acknowledged and editing released");
+  assert.equal((control("Edit Orbit plan") as HTMLButtonElement).disabled, false);
+  assert.equal(writes, 1);
+  releaseReads();
+  await waitFor(() => Boolean(doc.querySelector('[aria-label^="Status for Lantern:"]')), 10000, "held project settles after release");
+  assert.ok(control("Later column")?.textContent?.includes("Delivery"));
+});
+
+test("a committed plan wins over an overlapping read without suppressing another project", async () => {
+  const fake = engine();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let lanternRead = false;
+  const adapter = createRustAdapter(createRustApi(async (url, init) => {
+    const path = String(url);
+    if (path.endsWith("/planning/lantern/plan")) {
+      lanternRead = true;
+      await held;
+    }
+    if (path.endsWith("/planning/Orbit_Main/plan") && init?.method === "PUT")
+      return Response.json({ version: 2, lanes: [{ key: "delivery", horizon: "later", doneWhen: "", statusNote: "In progress" }] });
+    return fake.fetcher(url, init);
+  }));
+  const events: Array<{ kind: string; project?: string; plan?: { version: number } }> = [];
+  const stop = listenForPlanningProgress(adapter.rust, (event) => events.push(event));
+  const reading = adapter.rpc(api.plans, {});
+  await waitFor(() => lanternRead && events.some((event) => event.project === projectKey("Orbit_Main")), 4000, "overlapping read");
+  await adapter.rpc(api.planSet, { project: projectKey("Orbit_Main"), version: 1, entries: [{ lane: "delivery", note: "In progress", horizon: "later", doneWhen: "" }], author: "operator" });
+  release();
+  const plans = await reading;
+  assert.equal(plans.find((plan) => plan.project === projectKey("Orbit_Main"))?.version, 2);
+  assert.ok(events.some((event) => event.project === "lantern" && event.plan?.version === 1));
+  stop();
+});

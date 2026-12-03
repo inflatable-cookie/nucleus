@@ -259,6 +259,9 @@ Opening a view does not refresh native threads. The typed browser adapter keeps
 shared views behind the Rust boundary. A failed or malformed project plan read
 shows an error and retry on that project while healthy projects remain usable.
 A successful refresh clears the error; older reads cannot replace newer diagnostics.
+A stalled project plan read does not hold later Planning pushes or another
+project’s save and editing controls. Pending saves are scoped to their project;
+committed writes win over reads started before them.
 Authentication failures retain the board's global handling. See the [paired planning handlers](../../../engine/crates/nucleus-service/src/web/planning.rs),
 [board adapter](../../../client/web/rust-adapter.ts) and
 [live board transport](../../../client/web/rust-board.ts). See the

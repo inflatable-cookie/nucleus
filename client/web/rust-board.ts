@@ -652,6 +652,13 @@ export function createPushInvalidator(client: QueryClient) {
   return (filters: QueryFilters) => {
     const queries = client.getQueryCache().findAll(filters);
     for (const query of queries) {
+      // Plans publish project results as they arrive. Restart their aggregate
+      // read immediately so a stalled project cannot hold a later push.
+      if (query.queryKey[1] === "plans" && query.state.fetchStatus === "fetching") {
+        void client.cancelQueries({ queryKey: query.queryKey, exact: true }, { revert: false })
+          .then(() => client.invalidateQueries({ queryKey: query.queryKey, exact: true }));
+        continue;
+      }
       if (waiting.has(query.queryHash)) continue;
       const refresh = () => {
         waiting.delete(query.queryHash);

@@ -451,6 +451,7 @@ export function createRustPlanning(
   // an older pairing or an earlier refresh cannot replace the current notice.
   const latestRead = new Map<PlanningCollection, symbol>();
   const plansReadable = readableByPairing<api.PlanningPlanSnapshot>();
+  const planWrites = new Map<string, symbol>();
   const emitPlanning = (event: PlanningProgress) =>
     progressListeners.get(rust)?.(event);
   // A project's last readable result, kept per pairing. Only the current read
@@ -487,6 +488,7 @@ export function createRustPlanning(
       // Each project stores and publishes as its own read settles, so a slow or stalled project holds only itself.
       const results = await Promise.all(
         rows.map(async (row) => {
+          const writeAtStart = planWrites.get(row.id);
           const issues: string[] = [];
           let values: T[] = [];
           let failed = false;
@@ -502,8 +504,9 @@ export function createRustPlanning(
             failed = true;
           }
           const last = failed ? kept?.get(row.id) : undefined;
-          const result = { row, values: last ?? values, issues, failed };
-          if ((kept || progress) && (await current())) {
+          const result = { row, values: last ?? values, issues, failed, writeAtStart };
+          if ((kept || progress) && (await current()) &&
+              (collection !== "Plans" || planWrites.get(row.id) === writeAtStart)) {
             if (kept && !failed) {
               if (result.values.length) kept.set(row.id, result.values);
               else kept.delete(row.id);
@@ -517,19 +520,26 @@ export function createRustPlanning(
           return result;
         }),
       );
+      // A write may have committed while another project's read was stalled.
+      // Use the committed snapshot in the aggregate as well as in progress.
+      const settled = results.map((result) =>
+        collection === "Plans" && planWrites.get(result.row.id) !== result.writeAtStart
+          ? { ...result, values: kept?.get(result.row.id) ?? [], issues: [], failed: false }
+          : result,
+      );
       if (await current())
         listeners.get(rust)?.(
           collection,
-          results.flatMap((result) => result.issues),
+          settled.flatMap((result) => result.issues),
           Object.fromEntries(
             collection === "Plans"
-              ? results
+              ? settled
                   .filter((result) => result.failed)
                   .map((result) => [result.row.board.key, result.issues.join("\n")])
               : [],
           ),
         );
-      return results.flatMap((result) => result.values);
+      return settled.flatMap((result) => result.values);
     } catch (error) {
       if (isRustHttpError(error, 401)) {
         aborted = true;
@@ -748,8 +758,11 @@ export function createRustPlanning(
         })),
       });
       const result = boardPlan(row.board.key, saved);
+      // Do not publish a write from a lost pairing or a removed project.
+      if (caller !== await session() || !(await projects()).some((entry) => entry.id === row.id))
+        return result;
       // A committed write is the newest known plan, even if the next read fails.
-      latestRead.set("Plans", Symbol());
+      planWrites.set(row.id, Symbol());
       const kept = plansReadable(caller);
       const previous = kept.get(row.id)?.[0];
       const snapshot = { ...previous, ...result, savedEntries: result.entries };
