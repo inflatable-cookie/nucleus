@@ -512,8 +512,8 @@ head, Nucleus rechecks current task custody and records Done and the obligation
 together, preserving the files, lock and Git registration.
 After unlock, terminal housekeeping can retry retirement. Temporary
 failures, including unavailable Git registration reads, stay on automatic
-retry. The obligation follows the task's responsible planner. Nucleus records
-the original directory's filesystem identity at opening. An older obligation
+retry. Nucleus records the original directory's filesystem identity at opening.
+An older obligation
 without that identity, or a different directory at the same path, requires
 inspection by the planner. Nucleus leaves the files in place.
 
@@ -534,10 +534,12 @@ Deliberately reopening a terminal task lets its next closeout assess the
 checkout again. Earlier dispositions remain in task history.
 Acknowledging a notice leaves the obligation open.
 
-Archiving a project leaves its checkout obligations actionable. The responsible
-planner can list, inspect and record a disposition while the project is archived.
-The task's routable origin keeps responsibility, with the current claimed planner
-and other verified project planners as fallbacks. See [project removal](service-boundary.md#planner-actions).
+Archiving the task's project leaves its checkout obligations actionable. Cleanup
+prefers the verified, routable origin when eligible, then the eligible claimant
+and other verified planners in the task's current project. An origin in an
+archived project is ineligible for cleanup in an active destination. The same
+authority governs list, detail and disposition, and Nucleus rechecks it when
+recording a disposition. See [project removal](service-boundary.md#planner-actions).
 
 Already archived, absent and deleted threads count as settled for archival.
 Retirement waits while a listed task thread is active or has unknown activity.

@@ -7,6 +7,7 @@ use nucleus_store::{
 };
 use nucleus_work::{Checkout, CheckoutEntry, WorkError};
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 
 use crate::{
     ControllerScope, Service, ServiceError, State, now_ms,
@@ -57,6 +58,29 @@ pub(crate) struct DispositionRequest {
     obligation_id: i64,
     reason: String,
     disposition: CleanupDisposition,
+}
+
+struct CleanupAuthority {
+    settings: watch::Receiver<()>,
+    projects: watch::Receiver<()>,
+    origin_verified: bool,
+}
+
+impl CleanupAuthority {
+    fn recheck(&self, state: &State, task: &Task, actor: &str) -> Result<(), ServiceError> {
+        if self.settings.has_changed().unwrap_or(true)
+            || self.projects.has_changed().unwrap_or(true)
+        {
+            return Err(StoreError::StaleTask.into());
+        }
+        // An unregistered origin can gain controller proof without a Projects edit.
+        if let Some((_, archived)) = state.cleanup_project(task, actor)?
+            && state.verified_cleanup_origin(task, archived) == self.origin_verified
+        {
+            return Ok(());
+        }
+        Err(StoreError::StaleTask.into())
+    }
 }
 
 impl Service {
@@ -244,16 +268,12 @@ impl Service {
         id: &str,
         actor: &str,
     ) -> Result<Option<CleanupView>, ServiceError> {
-        let settings = self.settings_changes.subscribe();
-        let routes = self.project_changes.subscribe();
         let row = self.task(id).await?;
-        if !self.can_dispose_checkout(&row.task, actor).await? {
+        let Some(authority) = self.checkout_authority(&row.task, actor).await? else {
             return Ok(None);
-        }
+        };
         let state = self.state.lock().await;
-        if settings.has_changed().unwrap_or(true) || routes.has_changed().unwrap_or(true) {
-            return Err(StoreError::StaleTask.into());
-        }
+        authority.recheck(&state, &row.task, actor)?;
         let Some(cleanup) = state.store.checkout_cleanup(id)? else {
             return Ok(None);
         };
@@ -278,18 +298,14 @@ impl Service {
             },
             CleanupDisposition::Removed => CleanupDisposition::Removed,
         };
-        let settings = self.settings_changes.subscribe();
-        let routes = self.project_changes.subscribe();
         let row = self.task(id).await?;
-        if !self.can_dispose_checkout(&row.task, actor).await? {
+        let Some(authority) = self.checkout_authority(&row.task, actor).await? else {
             return Err(ServiceError::PlannerAuthorityRefused);
-        }
+        };
         let _fence = self.effect(&row).await?;
         let mut state = self.state.lock().await;
-        if settings.has_changed().unwrap_or(true)
-            || routes.has_changed().unwrap_or(true)
-            || !row.task.phase().is_terminal()
-        {
+        authority.recheck(&state, &row.task, actor)?;
+        if !row.task.phase().is_terminal() {
             return Err(StoreError::StaleTask.into());
         }
         // A claimed retirement step can outlast the task fence after a deadline.
@@ -320,30 +336,73 @@ impl Service {
         Ok(cleanup_view(&row, cleanup, Some(resolution)))
     }
 
-    async fn can_dispose_checkout(&self, task: &Task, actor: &str) -> Result<bool, ServiceError> {
+    async fn checkout_authority(
+        &self,
+        task: &Task,
+        actor: &str,
+    ) -> Result<Option<CleanupAuthority>, ServiceError> {
         let state = self.state.lock().await;
-        let Some((id, project, _)) = state.settings.project_for_task(task.identity()) else {
-            return Ok(false);
+        let Some((project, archived)) = state.cleanup_project(task, actor)? else {
+            return Ok(None);
         };
-        let verified = if project.archived {
-            state.verified_cleanup_controller(actor)
-        } else {
-            state.verified_controller(actor)
+        let project = project.to_owned();
+        let authority = CleanupAuthority {
+            settings: self.settings_changes.subscribe(),
+            projects: self.project_changes.subscribe(),
+            origin_verified: state.verified_cleanup_origin(task, archived),
         };
-        if !verified
-            || (task.identity().origin_thread.as_deref() != Some(actor)
-                && state.registered_planner_project(actor) != Some(id))
-            || state.retired_with_project(task)?
-        {
-            return Ok(false);
-        }
-        let (id, archived) = (id.to_owned(), project.archived);
+        let origin = task.identity().origin_thread.as_deref().filter(|origin| {
+            authority.origin_verified
+                || if archived {
+                    state.settings.registered_planner_route(origin).is_some()
+                } else {
+                    state.settings.planner_route(origin).is_some()
+                }
+        });
         drop(state);
-        Ok(self
-            .responsible_planner_for(task, &id, archived)
-            .await?
+        if let Some(origin) = origin
+            && self.host.planner_routable(origin).await?
+            && (authority.origin_verified || self.check_cleanup_planner(origin).await?)
+        {
+            return Ok((origin == actor).then_some(authority));
+        }
+        let planner = self.project_planner_for(&project, archived).await?;
+        Ok((planner.as_deref() == Some(actor)).then_some(authority))
+    }
+}
+
+impl State {
+    fn cleanup_project(
+        &self,
+        task: &Task,
+        actor: &str,
+    ) -> Result<Option<(&str, bool)>, StoreError> {
+        let Some((id, project, _)) = self.settings.project_for_task(task.identity()) else {
+            return Ok(None);
+        };
+        if !self.cleanup_controller(actor, project.archived)
+            || (task.identity().origin_thread.as_deref() != Some(actor)
+                && self.registered_planner_project(actor) != Some(id))
+            || self.retired_with_project(task)?
+        {
+            return Ok(None);
+        }
+        Ok(Some((id, project.archived)))
+    }
+
+    fn verified_cleanup_origin(&self, task: &Task, archived: bool) -> bool {
+        task.identity()
+            .origin_thread
             .as_deref()
-            == Some(actor))
+            .is_some_and(|origin| self.cleanup_controller(origin, archived))
+    }
+
+    fn cleanup_controller(&self, actor: &str, archived: bool) -> bool {
+        if archived {
+            self.verified_cleanup_controller(actor)
+        } else {
+            self.verified_controller(actor)
+        }
     }
 }
 
