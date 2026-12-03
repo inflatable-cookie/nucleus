@@ -467,6 +467,13 @@ path when the retirement guards permit it. An interrupted provisional move
 stays outside trash pruning and keeps its registration. A later pass restores it
 without overwriting a recreated checkout. Git can remove only an absent
 checkout's verified registration.
+
+The tracked-deletion proof claims task custody after reading the committed
+ignore rules and holds it from scratch setup through temporary file removal.
+Cleanup after a refused move takes a fresh claim and requires the same staging
+directory, its ownership marker and an absent move target. The refusal remains
+the result if cleanup cannot run.
+
 The task keeps custody until the claimed step settles, including after a volume
 deadline. A late call cannot claim a further step. An absent checkout counts as
 retired only once Nucleus can rule out a matching Git registration, including
