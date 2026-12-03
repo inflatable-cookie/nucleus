@@ -7,12 +7,15 @@ jobs:
   qa:
     runs-on: macos-15
     timeout-minutes: 90
-    env:
-      NUCLEUS_SCRATCH_ROOT: ${{ runner.temp }}
-      OXIDE_TASK_SCRATCH_ROOT: ${{ runner.temp }}
-      OXIDE_POOL: ${{ runner.temp }}/oxide-pool
-      OXIDE_POOL_CREATE: '1'
     steps:
+      - name: Configure scratch paths
+        run: |
+          {
+            printf 'NUCLEUS_SCRATCH_ROOT=%s\n' "$RUNNER_TEMP"
+            printf 'OXIDE_TASK_SCRATCH_ROOT=%s\n' "$RUNNER_TEMP"
+            printf 'OXIDE_POOL=%s/oxide-pool\n' "$RUNNER_TEMP"
+            printf 'OXIDE_POOL_CREATE=1\n'
+          } >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.sha }}
