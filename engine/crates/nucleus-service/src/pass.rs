@@ -3037,10 +3037,6 @@ impl Service {
         Ok((outcome, Some(evidence)))
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "keep retirement custody and the terminal commit together"
-    )]
     async fn close(
         &self,
         host: &impl TaskHost,

@@ -60,11 +60,15 @@ fn planner_thread(request: &Value) -> Value {
 
 /// Hold the engine's first Git command carrying `held`, after `skip` others.
 async fn fixture_service(held: &'static str, skip: usize) -> Fixture {
-    let (forge, forge_server) = serve_forge(Router::new().route(
+    let api = Router::new().route(
         &format!("/repos/{REPOSITORY}/pulls"),
         get(|| async { Json(Vec::<Value>::new()) }),
-    ))
-    .await;
+    );
+    fixture_service_with_forge(held, skip, api).await
+}
+
+async fn fixture_service_with_forge(held: &'static str, skip: usize, api: Router) -> Fixture {
+    let (forge, forge_server) = serve_forge(api).await;
     let (home, mut service) = registry_fixture(forge);
     let root = service.fixture().checkout.clone();
     let runs = Arc::new(std::sync::Mutex::new(NativeRuns::default()));
