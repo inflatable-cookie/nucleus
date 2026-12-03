@@ -1,0 +1,1 @@
+Lead and papercut actions no longer look failed when the item refresh fails after the engine saved the change. Edit, park, reopen and send to planner now show that the change was saved, with a retry that only reloads the item. An unconfirmed response is read before any further action, so a park is never sent twice.

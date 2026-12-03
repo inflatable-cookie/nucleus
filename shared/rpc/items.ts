@@ -56,6 +56,18 @@ export type ItemHistoryEntry = z.infer<typeof itemHistoryEntrySchema>;
 
 const address = { id: z.string().min(1), project: z.string().min(1) };
 
+/**
+ * An engine-acknowledged item write. The write's success is the acknowledgment; the
+ * view reads the item and its history with `item.get` as a separate step, so a failed
+ * read never makes an applied write look refused or invites it to be sent again.
+ */
+export const itemAckSchema = z.object({
+  id: z.string().min(1),
+  projectKey: z.string().min(1),
+});
+
+export type ItemAck = z.infer<typeof itemAckSchema>;
+
 export const itemGet = defineRpc({
   name: "item.get",
   input: z.object({ id: z.string().min(1), project: z.string().min(1).optional() }).strict(),
@@ -73,7 +85,7 @@ export const itemEdit = defineRpc({
       body: z.string().refine((text) => text.trim().length > 0, "A body is required."),
     })
     .strict(),
-  output: itemDetailSchema,
+  output: itemAckSchema,
 });
 
 /** Parks an open item, or parks a parked one again with a new date. */
@@ -86,7 +98,7 @@ export const itemPark = defineRpc({
       revisitAt: z.string().nullable(),
     })
     .strict(),
-  output: itemDetailSchema,
+  output: itemAckSchema,
 });
 
 export const itemDrop = defineRpc({
@@ -105,13 +117,13 @@ export const itemDrop = defineRpc({
 export const itemReopen = defineRpc({
   name: "item.reopen",
   input: z.object({ ...address, version: z.number().int().positive() }).strict(),
-  output: itemDetailSchema,
+  output: itemAckSchema,
 });
 
 export const itemAssess = defineRpc({
   name: "item.assess",
   input: z.object({ ...address, version: z.number().int().positive() }).strict(),
-  output: itemDetailSchema,
+  output: itemAckSchema,
 });
 
 /** A promoted or dropped item, for the Leads and Papercuts lists' Closed filter. */

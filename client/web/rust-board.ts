@@ -443,6 +443,17 @@ export function isRustHttpError(error: unknown, status: number): boolean {
   return error instanceof Error && "status" in error && error.status === status;
 }
 
+/** An engine refusal is an HTTP 4xx: it rejected the request, so nothing was written. */
+export function isRustRefusal(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "status" in error &&
+    typeof error.status === "number" &&
+    error.status >= 400 &&
+    error.status < 500
+  );
+}
+
 export function createRustBoardTransport(fetcher: typeof fetch = fetch) {
   async function read<T>(
     schema: z.ZodType<T>,

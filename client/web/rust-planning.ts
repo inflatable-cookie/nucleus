@@ -601,11 +601,12 @@ export function createRustPlanning(
     return recordOwner("items", item, input.id, input.project);
   }
 
-  /** The item read back after a write: park and drop answer without its version. */
-  async function savedItem(row: ProjectRow, id: string) {
-    const record = await findRecord(row, "items", item, id);
-    if (!record) throw new Error(`Item ${id} is no longer in ${row.project.name}.`);
-    return record;
+  /**
+   * An applied item write is acknowledged by the engine's success response alone.
+   * The view reads the item and its history with `item.get` as its own step.
+   */
+  function itemAck(row: ProjectRow, id: string): api.ItemAck {
+    return { id, projectKey: row.board.key };
   }
 
   /** The item as the detail view reads it, with its history. */
@@ -965,7 +966,7 @@ export function createRustPlanning(
         body: input.body,
         lanes: record.lanes,
       });
-      return itemDetail(row, await savedItem(row, record.id));
+      return itemAck(row, record.id);
     },
     "item.park": async (input: output<typeof api.itemPark.input>) => {
       const { row, record } = await itemOwner(input);
@@ -973,7 +974,7 @@ export function createRustPlanning(
         reason: input.reason,
         revisitAt: input.revisitAt,
       });
-      return itemDetail(row, await savedItem(row, record.id));
+      return itemAck(row, record.id);
     },
     "item.drop": async (input: output<typeof api.itemDrop.input>) => {
       const { row, record } = await itemOwner(input);
@@ -989,12 +990,12 @@ export function createRustPlanning(
     "item.reopen": async (input: output<typeof api.itemReopen.input>) => {
       const { row, record } = await itemOwner(input);
       await rust.reopenItem(row.id, record.id, { version: input.version });
-      return itemDetail(row, await savedItem(row, record.id));
+      return itemAck(row, record.id);
     },
     "item.assess": async (input: output<typeof api.itemAssess.input>) => {
       const { row, record } = await itemOwner(input);
       await rust.assessItem(row.id, record.id, { version: input.version });
-      return itemDetail(row, await savedItem(row, record.id));
+      return itemAck(row, record.id);
     },
   };
 

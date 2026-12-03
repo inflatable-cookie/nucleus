@@ -20,13 +20,19 @@ import { defaultRecheckDate, recheckDateLabel, recheckIsoFromDate } from "../../
 import { relativeAge } from "../../shared/pipeline-board";
 import { generatedProjectBadge, type ProjectBadge } from "../../shared/t3/project-badge";
 import { BoardCard, BoardCardVariantContext, ProjectBadgeMark } from "../board/cards";
-import { isRustHttpError, rustCardAgeAt, rustTaskLabel, type RustTask } from "../web/rust-board";
+import { isRustHttpError, isRustRefusal, rustCardAgeAt, rustTaskLabel, type RustTask } from "../web/rust-board";
 import { RustTaskProgress } from "../task/rust-progress";
 import { Dot, Hint, QuietButton, metaText, toneColor } from "../task/rust-detail-parts";
 import { ActivityList, Card, Collapsible } from "../task/rust-task-cards";
 import { clockTime, type TimelineTone } from "../task/rust-timeline";
 
 type Footer = "park" | "drop" | null;
+
+/** What the view shows while an acknowledged or unconfirmed write waits for its item read. */
+type RefreshPending = { failure: string; note: string | null };
+
+const UNCONFIRMED_FAILURE = "The engine did not confirm the change. Retry refresh.";
+const UNCONFIRMED_NOTE = "The engine did not confirm the change. The item shows what is saved.";
 /**
  * The editor's text and the version it was written against. After a refused save,
  * `saved` holds the newer stored content so the operator sees it before choosing.
@@ -193,66 +199,82 @@ export function RustItemDialog({
   const [disposition, setDisposition] = useState<"completed" | "deprecated">("completed");
   const [dropNote, setDropNote] = useState("");
   const [dropVersion, setDropVersion] = useState<number | null>(null);
-  const [dropRefreshPending, setDropRefreshPending] = useState(false);
+  const [refreshPending, setRefreshPending] = useState<RefreshPending | null>(null);
 
   const r = roles(c);
   const word = (item?.kind ?? kind) === "papercut" ? "Papercut" : "Lead";
   const bodyTitle = word === "Papercut" ? "What happened" : "Lead";
 
-  /** Runs one write; the saved item replaces the view and the board's lists reload. */
-  const act = async (write: () => Promise<ItemDetail | void>) => {
+  /** Reads the item and its history again. A failed read keeps the settled write in view and offers a retry. */
+  const readItem = async (pending: RefreshPending) => {
+    try {
+      await query.refetch({ throwOnError: true });
+      setRefreshPending(null);
+      setNotice(pending.note ? { text: pending.note, tone: "warning" } : null);
+    } catch {
+      setRefreshPending(pending);
+    }
+  };
+
+  const retryRefresh = async () => {
+    if (busy || !refreshPending) return;
+    setBusy(true);
+    try {
+      await readItem(refreshPending);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /**
+   * Sends one write and settles it. A refusal (an HTTP 4xx) changed nothing, so the form
+   * stays open with the engine's reason. An acknowledged write is saved: the item is read
+   * again on its own, and a failed read offers Retry refresh without sending the write
+   * again. Any other failure may still have saved the change, so the view reads the item
+   * before it offers another action.
+   */
+  const act = async (
+    write: () => Promise<unknown>,
+    saved: string,
+    onRefused?: (error: unknown) => Promise<void> | void,
+  ): Promise<boolean> => {
     if (busy) return false;
     setBusy(true);
     setNotice(null);
     try {
-      const saved = await write();
-      if (saved) queryClient.setQueryData(key, saved);
-      else await query.refetch();
+      try {
+        await write();
+      } catch (error) {
+        if (isRustRefusal(error)) {
+          if (onRefused) await onRefused(error);
+          else setNotice({ text: errorText(error), tone: "warning" });
+          return false;
+        }
+        setFooter(null);
+        await readItem({ failure: UNCONFIRMED_FAILURE, note: UNCONFIRMED_NOTE });
+        return false;
+      }
+      setFooter(null);
       void queryClient.invalidateQueries({ queryKey: ["nucleus", "leads"] });
       void queryClient.invalidateQueries({ queryKey: ["nucleus", "plans"] });
-      setFooter(null);
+      await readItem({ failure: `${saved}, but the item could not be refreshed. Retry refresh.`, note: null });
       return true;
-    } catch (error) {
-      setNotice({ text: errorText(error), tone: "warning" });
-      return false;
     } finally {
       setBusy(false);
     }
   };
 
-  const refreshDroppedItem = async () => {
-    setBusy(true);
-    try {
-      await query.refetch({ throwOnError: true });
-      setDropRefreshPending(false);
-      setNotice(null);
-    } catch {
-      setNotice({ text: "Dropped, but the item could not be refreshed. Retry refresh.", tone: "warning" });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const drop = async () => {
-    if (busy || dropVersion === null || !item) return;
-    setBusy(true);
-    setNotice(null);
-    try {
-      await dropItem({
-        id: item.id, project: item.projectKey, version: dropVersion,
-        disposition: item.kind === "papercut" ? disposition : "deprecated",
-        note: dropNote.trim(),
-      });
-      setFooter(null);
-      setDropRefreshPending(true);
-      void queryClient.invalidateQueries({ queryKey: ["nucleus", "leads"] });
-      void queryClient.invalidateQueries({ queryKey: ["nucleus", "plans"] });
-      await refreshDroppedItem();
-    } catch (error) {
-      setNotice({ text: errorText(error), tone: "warning" });
-    } finally {
-      setBusy(false);
-    }
+  const drop = () => {
+    if (dropVersion === null || !item) return;
+    void act(
+      () =>
+        dropItem({
+          id: item.id, project: item.projectKey, version: dropVersion,
+          disposition: item.kind === "papercut" ? disposition : "deprecated",
+          note: dropNote.trim(),
+        }),
+      "Dropped",
+    );
   };
 
   const projectKey = item?.projectKey ?? project ?? "";
@@ -272,7 +294,7 @@ export function RustItemDialog({
       <Text accessibilityRole="header" style={{ ...typeScale.section, fontWeight: "600", color: r.foreground }}>
         {item?.title ?? word}
       </Text>
-      {state && !dropRefreshPending && (
+      {state && !refreshPending && (
         <View accessibilityLabel={`State: ${state.label}`} style={{ ...row, flexWrap: "nowrap", gap: space.xs }}>
           <Dot c={c} tone={state.tone} />
           <Text style={{ ...typeScale.body, color: metaText(c).color }}>{state.label}</Text>
@@ -310,11 +332,11 @@ export function RustItemDialog({
     );
   }
 
-  if (dropRefreshPending) {
+  if (refreshPending) {
     return (
-      <Dialog {...frame} footer={<Button c={c} small text="Retry refresh" disabled={busy} onPress={() => void refreshDroppedItem()} />}>
+      <Dialog {...frame} footer={<Button c={c} small text="Retry refresh" disabled={busy} onPress={() => void retryRefresh()} />}>
         <Text accessibilityRole="alert" style={{ ...typeScale.body, color: r.warning }}>
-          Dropped, but the item could not be refreshed. Retry refresh.
+          {refreshPending.failure}
         </Text>
       </Dialog>
     );
@@ -338,7 +360,7 @@ export function RustItemDialog({
           setReason={setParkReason}
           day={parkDay}
           setDay={setParkDay}
-          onPark={(revisitAt) => void act(() => parkItem({ ...address, reason: parkReason.trim(), revisitAt }))}
+          onPark={(revisitAt) => void act(() => parkItem({ ...address, reason: parkReason.trim(), revisitAt }), "Parked")}
           onKeep={() => setFooter(null)}
         />
       ) : footer === "drop" ? (
@@ -388,7 +410,7 @@ export function RustItemDialog({
 
   const reopen = (
     <Button c={c} small text="Reopen" label={`Reopen ${word.toLowerCase()}`} disabled={busy}
-      onPress={() => void act(() => reopenItem({ ...address, version: item.version }))} />
+      onPress={() => void act(() => reopenItem({ ...address, version: item.version }), "Reopened")} />
   );
 
   const body = (
@@ -412,28 +434,19 @@ export function RustItemDialog({
           assessed={assessed}
           cause={assessCause(item, assessed)}
           busy={busy}
-          onAssess={() => {
-            void (async () => {
-              if (busy) return;
-              setBusy(true);
-              setNotice(null);
-              try {
-                const saved = await assessItem({ ...address, version: item.version });
-                queryClient.setQueryData(key, saved);
-                void queryClient.invalidateQueries({ queryKey: ["nucleus", "leads"] });
-              } catch (error) {
-                if (isRustHttpError(error, 409)) {
-                  await query.refetch();
-                  setNotice({
-                    text: `This ${word.toLowerCase()} changed since you opened it. It has been reloaded; check it and send again.`,
-                    tone: "warning",
-                  });
-                } else setNotice({ text: errorText(error), tone: "warning" });
-              } finally {
-                setBusy(false);
+          onAssess={() =>
+            void act(() => assessItem({ ...address, version: item.version }), "Sent to planner", async (error) => {
+              if (!isRustHttpError(error, 409)) {
+                setNotice({ text: errorText(error), tone: "warning" });
+                return;
               }
-            })();
-          }}
+              await query.refetch();
+              setNotice({
+                text: `This ${word.toLowerCase()} changed since you opened it. It has been reloaded; check it and send again.`,
+                tone: "warning",
+              });
+            })
+          }
         />
       )}
       {item.state === "parked" && (
@@ -448,7 +461,7 @@ export function RustItemDialog({
               value={revisitDay ?? localDay(item.revisitAt)}
               onChange={setRevisitDay}
               onSave={(revisitAt) =>
-                void act(() => parkItem({ ...address, reason: item.reason || "Parked", revisitAt })).then(
+                void act(() => parkItem({ ...address, reason: item.reason || "Parked", revisitAt }), "Parked").then(
                   (ok) => ok && setRevisitDay(null),
                 )
               }
@@ -500,15 +513,10 @@ export function RustItemDialog({
                 const opened = draft;
                 // A replace after a refusal writes over the stored version the operator was shown.
                 const version = opened.saved?.version ?? opened.version;
-                void (async () => {
-                  setBusy(true);
-                  setNotice(null);
-                  try {
-                    const saved = await editItem({ ...address, version, title: opened.title.trim(), body: opened.body });
-                    queryClient.setQueryData(key, saved);
-                    void queryClient.invalidateQueries({ queryKey: ["nucleus", "leads"] });
-                    setDraft(null);
-                  } catch (error) {
+                void act(
+                  () => editItem({ ...address, version, title: opened.title.trim(), body: opened.body }),
+                  "Saved",
+                  async (error) => {
                     if (!isRustHttpError(error, 409)) {
                       setNotice({ text: errorText(error), tone: "warning" });
                       return;
@@ -523,10 +531,10 @@ export function RustItemDialog({
                       setDraft((current) =>
                         current && { ...current, saved: { title: fresh.title, body: fresh.body, version: fresh.version } },
                       );
-                  } finally {
-                    setBusy(false);
-                  }
-                })();
+                  },
+                ).then((ok) => {
+                  if (ok) setDraft(null);
+                });
               }}
             />
           ) : (

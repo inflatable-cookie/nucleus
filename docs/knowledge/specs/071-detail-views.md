@@ -305,7 +305,11 @@ The Rust board's lead and papercut view follows this layout, in the task view's
 frame and with its pieces (panel, cards, activity list, footer). The board reads
 one `item.get` record with the engine's own state, disposition, revisit date and
 history, and writes through `item.edit`, `item.park`, `item.drop`,
-`item.reopen` and `item.promote`, each answered with the item read back.
+`item.reopen` and `item.promote`. An engine-acknowledged write is the
+acknowledgment: `item.edit`, `item.park`, `item.reopen` and `item.assess` answer
+with the item's id and project, and `item.drop` answers `true`. The view then
+reads the item and its history with `item.get` as its own step, so a failed or
+delayed read never makes an applied write look failed.
 
 - **Promote.** The Repository dropdown shows only for an item spanning several
   repositories; an unbound one can be chosen but Promote stays disabled with the
@@ -361,4 +365,4 @@ history, and writes through `item.edit`, `item.park`, `item.drop`,
 | Revisit date | Due indication while parked | exists; reopening is explicit |
 | Activity | `history/{kind}/{id}` | exists |
 
-A drop acknowledged by the engine is complete even if the detail or history refresh fails. The board offers a refresh retry without sending another drop.
+An acknowledged write (edit, park, re-park, reopen, drop, send to planner) is complete even if the item or history read that follows fails. The view then shows that it was saved, with a refresh retry that only reads again and never sends the write. An engine refusal (an HTTP 4xx) changed nothing: the form stays open with the engine's reason. Any other failure may still have saved the change, so the view reads the item before it offers another action, and it says the engine did not confirm the change.

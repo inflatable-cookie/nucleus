@@ -539,3 +539,220 @@ test("an acknowledged drop retries only the failed detail refresh", async () => 
   await waitFor(() => state(ui) === "State: Dropped · completed", 4000, "drop refreshed");
   assert.equal(engine.writes.filter((write) => write.path.endsWith("/drop")).length, 1);
 });
+
+/**
+ * The item's reads after an acknowledged write: the item list and the item's history.
+ * `lose` answers 503 once the write to `suffix` (`""` for an edit) has been acknowledged,
+ * until the test restores them. Writes are never answered twice.
+ */
+function readsLostAfter(engine: ReturnType<typeof planningEngine>, id: string, suffix: string) {
+  const outage = { down: false };
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = String(input);
+    const method = init?.method ?? "GET";
+    if (method === "GET" && outage.down && (path.endsWith("/planning/nucleus/items") || path.endsWith(`/history/item/${id}`)))
+      return new Response("unavailable", { status: 503 });
+    const response = await engine.fetcher(input, init);
+    if (method !== "GET" && response.ok && path.endsWith(`/items/${id}${suffix}`)) outage.down = true;
+    return response;
+  };
+  return { fetcher, outage };
+}
+
+/** Durable history events of one action on an item, read through the engine's history route. */
+async function eventCount(engine: ReturnType<typeof planningEngine>, id: string, action: string, project = "nucleus") {
+  const response = await engine.fetcher(`/api/engine/planning/${project}/history/item/${id}`);
+  const rows = (await response.json()) as Array<{ action: string }>;
+  return rows.filter((row) => row.action === action).length;
+}
+
+const writesTo = (engine: ReturnType<typeof planningEngine>, suffix: string) =>
+  engine.writes.filter((write) => write.method !== "GET" && write.path.endsWith(suffix)).length;
+
+test("an acknowledged park keeps one event when the item read is lost; Retry refresh reads and never parks again", async () => {
+  const engine = planningEngine();
+  engine.seed("nucleus", papercut({ id: "i-park-lost", title: "Park with a lost read" }), { actor: "planner", atMs: now - HOUR });
+  const lost = readsLostAfter(engine, "i-park-lost", "/park");
+  const { ui } = await open(engine, "i-park-lost", "nucleus", "papercut", { fetcher: lost.fetcher });
+  ui.press("Park papercut");
+  await waitFor(() => Boolean(ui.query("Park reason")), 2000, "park form");
+  ui.type("Park reason", "Waiting on the commands.");
+  ui.press("Park");
+  await waitFor(() => Boolean(ui.query("Retry refresh")), 4000, "refresh retry offered");
+  assert.match(ui.text(), /Parked, but the item could not be refreshed/);
+  assert.equal(ui.query("Park reason"), undefined, "the form is closed, so Park is not sent again");
+  assert.equal(writesTo(engine, "/park"), 1);
+  assert.equal(await eventCount(engine, "i-park-lost", "park"), 1);
+  lost.outage.down = false;
+  ui.press("Retry refresh");
+  await waitFor(() => state(ui) === "State: Parked", 4000, "parked after the retry read");
+  assert.equal(writesTo(engine, "/park"), 1, "the retry only reads");
+  assert.equal(await eventCount(engine, "i-park-lost", "park"), 1);
+  const reloaded = await open(engine, "i-park-lost", "nucleus", "papercut");
+  assert.equal(state(reloaded.ui), "State: Parked");
+  assert.equal(await eventCount(engine, "i-park-lost", "park"), 1, "a reload appends nothing");
+});
+
+test("an acknowledged edit keeps its save when the item read is lost; the retry reads without saving again", async () => {
+  const engine = planningEngine();
+  engine.seed("acowtancy", lead({ id: "i-edit-lost", title: "Before the lost read" }), { actor: "planner", atMs: now - DAY });
+  const lost = readsLostAfter(engine, "i-edit-lost", "");
+  const { ui } = await open(engine, "i-edit-lost", "acowtancy", "lead", { fetcher: lost.fetcher });
+  ui.press("Edit lead");
+  await waitFor(() => Boolean(ui.query("Title")), 2000, "editor");
+  ui.type("Title", "After the lost read");
+  ui.press("Save changes");
+  await waitFor(() => Boolean(ui.query("Retry refresh")), 4000, "refresh retry offered");
+  assert.match(ui.text(), /Saved, but the item could not be refreshed/);
+  assert.equal(writesTo(engine, "/items/i-edit-lost"), 1);
+  assert.equal(await eventCount(engine, "i-edit-lost", "edit", "acowtancy"), 1);
+  lost.outage.down = false;
+  ui.press("Retry refresh");
+  await waitFor(() => state(ui) === "State: Open" && /After the lost read/.test(ui.text()), 4000, "edit shown after the retry");
+  assert.equal(engine.item("acowtancy", "i-edit-lost").title, "After the lost read");
+  assert.equal(writesTo(engine, "/items/i-edit-lost"), 1);
+  assert.equal(await eventCount(engine, "i-edit-lost", "edit", "acowtancy"), 1);
+});
+
+test("an acknowledged reopen keeps one event when the item read is lost; the retry only reads", async () => {
+  const engine = planningEngine();
+  const item = papercut({ id: "i-reopen-lost", title: "Reopen with a lost read" });
+  const parked = { ...item, state: "parked" as const, reason: "Later.", revisitAt: null };
+  engine.seed("nucleus", parked, { actor: "planner", atMs: now - 2 * DAY }, [{ actor: "planner", atMs: now - DAY, action: "park", item: parked }]);
+  const lost = readsLostAfter(engine, "i-reopen-lost", "/reopen");
+  const { ui } = await open(engine, "i-reopen-lost", "nucleus", "papercut", { fetcher: lost.fetcher });
+  ui.press("Reopen papercut");
+  await waitFor(() => Boolean(ui.query("Retry refresh")), 4000, "refresh retry offered");
+  assert.match(ui.text(), /Reopened, but the item could not be refreshed/);
+  assert.equal(writesTo(engine, "/reopen"), 1);
+  lost.outage.down = false;
+  ui.press("Retry refresh");
+  await waitFor(() => state(ui) === "State: Open", 4000, "reopened after the retry read");
+  assert.equal(writesTo(engine, "/reopen"), 1);
+  assert.equal(await eventCount(engine, "i-reopen-lost", "reopen"), 1);
+});
+
+test("an acknowledged send to planner keeps one assessment when the item read is lost", async () => {
+  const engine = planningEngine();
+  engine.seed("acowtancy", lead({ id: "i-assess-lost", title: "Assess with a lost read" }), { actor: "planner", atMs: now - DAY });
+  const lost = readsLostAfter(engine, "i-assess-lost", "/assess");
+  const { ui } = await open(engine, "i-assess-lost", "acowtancy", "lead", { fetcher: lost.fetcher });
+  ui.press("Send lead to planner");
+  await waitFor(() => Boolean(ui.query("Retry refresh")), 4000, "refresh retry offered");
+  assert.match(ui.text(), /Sent to planner, but the item could not be refreshed/);
+  assert.equal(writesTo(engine, "/assess"), 1);
+  lost.outage.down = false;
+  ui.press("Retry refresh");
+  await waitFor(() => /With planner since /.test(ui.text()), 4000, "sent after the retry read");
+  assert.equal(writesTo(engine, "/assess"), 1);
+  assert.equal(await eventCount(engine, "i-assess-lost", "assess", "acowtancy"), 1);
+});
+
+test("a delayed item read holds the view on its pending write until it answers, then shows the saved item", async () => {
+  const engine = planningEngine();
+  engine.seed("nucleus", papercut({ id: "i-park-slow", title: "Park with a slow read" }), { actor: "planner", atMs: now - HOUR });
+  const held: { release?: () => void } = {};
+  let delaying = false;
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = String(input);
+    const method = init?.method ?? "GET";
+    const response = await engine.fetcher(input, init);
+    if (method !== "GET" || !delaying || !path.endsWith("/history/item/i-park-slow")) return response;
+    return new Promise<Response>((resolve) => {
+      held.release = () => resolve(response);
+    });
+  };
+  const { ui } = await open(engine, "i-park-slow", "nucleus", "papercut", { fetcher });
+  delaying = true;
+  ui.press("Park papercut");
+  await waitFor(() => Boolean(ui.query("Park reason")), 2000, "park form");
+  ui.type("Park reason", "Slow read.");
+  ui.press("Park");
+  await waitFor(() => typeof held.release === "function", 4000, "the read is held");
+  assert.equal(writesTo(engine, "/park"), 1);
+  assert.equal(ui.query("Park"), undefined, "no park control while the write settles");
+  delaying = false;
+  held.release!();
+  await waitFor(() => state(ui) === "State: Parked", 4000, "parked once the read answers");
+  assert.equal(writesTo(engine, "/park"), 1);
+  assert.equal(await eventCount(engine, "i-park-slow", "park"), 1);
+});
+
+test("an engine refusal leaves the form open with the reason and writes nothing", async () => {
+  const engine = planningEngine();
+  engine.seed("nucleus", papercut({ id: "i-refused", title: "Refused park" }), { actor: "planner", atMs: now - HOUR });
+  const { ui } = await open(engine, "i-refused", "nucleus", "papercut");
+  // Another writer drops the item after the view opened it.
+  await engine.fetcher("/api/engine/planning/nucleus/items/i-refused/drop", {
+    method: "POST", body: JSON.stringify({ version: 1, disposition: "completed", reason: "Done elsewhere." }),
+  });
+  ui.press("Park papercut");
+  await waitFor(() => Boolean(ui.query("Park reason")), 2000, "park form");
+  ui.type("Park reason", "Too late.");
+  ui.press("Park");
+  await waitFor(() => /conflict/i.test(ui.text()), 4000, "refusal shown");
+  assert.equal(ui.query("Retry refresh"), undefined, "a refusal is not a pending read");
+  assert.ok(ui.query("Park reason"), "the form stays open with the reason");
+  assert.equal(await eventCount(engine, "i-refused", "park"), 0);
+});
+
+
+test("an unconfirmed park response with a lost item read offers only a read; the engine's park is kept and not sent again", async () => {
+  const engine = planningEngine();
+  engine.seed("nucleus", papercut({ id: "i-unconfirmed", title: "Unconfirmed park" }), { actor: "planner", atMs: now - HOUR });
+  // The park's response is lost and the item reads that follow fail until the test restores them.
+  const lost = { response: false, reads: false };
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = String(input);
+    const method = init?.method ?? "GET";
+    if (method === "GET" && lost.reads && (path.endsWith("/planning/nucleus/items") || path.endsWith("/history/item/i-unconfirmed")))
+      return new Response("unavailable", { status: 503 });
+    const response = await engine.fetcher(input, init);
+    if (!lost.response && method === "POST" && path.endsWith("/items/i-unconfirmed/park")) {
+      lost.response = true;
+      lost.reads = true;
+      throw new TypeError("Failed to fetch");
+    }
+    return response;
+  };
+  const { ui } = await open(engine, "i-unconfirmed", "nucleus", "papercut", { fetcher });
+  ui.press("Park papercut");
+  await waitFor(() => Boolean(ui.query("Park reason")), 2000, "park form");
+  ui.type("Park reason", "The response is lost.");
+  ui.press("Park");
+  await waitFor(() => Boolean(ui.query("Retry refresh")), 4000, "unconfirmed write with a lost read offers a retry");
+  assert.match(ui.text(), /did not confirm the change/);
+  assert.equal(ui.query("Park reason"), undefined, "no park form is offered before the read");
+  assert.equal(writesTo(engine, "/park"), 1);
+  assert.equal(await eventCount(engine, "i-unconfirmed", "park"), 1, "the engine applied the park");
+  lost.reads = false;
+  ui.press("Retry refresh");
+  await waitFor(() => state(ui) === "State: Parked", 4000, "read shows the saved park");
+  assert.match(ui.text(), /did not confirm the change/, "the note survives the read");
+  assert.equal(writesTo(engine, "/park"), 1, "the park was not sent again");
+  assert.equal(await eventCount(engine, "i-unconfirmed", "park"), 1);
+});
+
+test("an unconfirmed park response with a readable item shows the saved state at once", async () => {
+  const engine = planningEngine();
+  engine.seed("nucleus", papercut({ id: "i-readable", title: "Readable after loss" }), { actor: "planner", atMs: now - HOUR });
+  let lostOnce = false;
+  const fetcher: typeof fetch = async (input, init) => {
+    const response = await engine.fetcher(input, init);
+    if (!lostOnce && init?.method === "POST" && String(input).endsWith("/items/i-readable/park")) {
+      lostOnce = true;
+      throw new TypeError("Failed to fetch");
+    }
+    return response;
+  };
+  const { ui } = await open(engine, "i-readable", "nucleus", "papercut", { fetcher });
+  ui.press("Park papercut");
+  await waitFor(() => Boolean(ui.query("Park reason")), 2000, "park form");
+  ui.type("Park reason", "The response is lost.");
+  ui.press("Park");
+  await waitFor(() => state(ui) === "State: Parked", 4000, "the read shows the saved park");
+  assert.match(ui.text(), /did not confirm the change/);
+  assert.equal(ui.query("Retry refresh"), undefined);
+  assert.equal(writesTo(engine, "/park"), 1);
+  assert.equal(await eventCount(engine, "i-readable", "park"), 1);
+});
