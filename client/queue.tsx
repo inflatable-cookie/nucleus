@@ -17,7 +17,7 @@ import {
 } from "./project-scope-controls";
 import { useProjectSelectorActions } from "./project-selector-actions";
 import { ProjectManagementView } from "./project-management-view";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as api from "../shared/contracts";
 import { planSaveInput } from "../shared/planning-tab";
 import {
@@ -163,7 +163,15 @@ export function MainSurface({
   // The revisioned board read (Contract 007) lives in the shared board-state
   // hook, so every surface hydrates from one projection and panel mounts never
   // wait for their own poll.
-  const { stateQuery, state } = useBoardState();
+  const { stateQuery, state } = useBoardState(!(rustBoard && view === "planning"));
+  const fetchProjects = useRpc(api.projects);
+  const planningProjectQuery = useQuery({
+    queryKey: ["nucleus", "planning-projects"],
+    queryFn: () => fetchProjects({}),
+    enabled: Boolean(rustBoard && view === "planning"),
+    staleTime: Infinity,
+  });
+  const planningProjectRows = rustBoard ? planningProjectQuery.data : state?.projects;
   const { surfaceScope, saveSurfaceScope, unresolvedScope } =
     useSavedScope(!workspaceBoard);
   const [panelScope, setPanelScope] = usePanelScope(
@@ -310,7 +318,7 @@ export function MainSurface({
     fetchLaneDocument,
   } = usePlanningData({
     scope,
-    state,
+    projects: planningProjectRows,
     tab,
     records,
     rustTasks: rustTasks.data,
@@ -438,7 +446,8 @@ export function MainSurface({
   // A raw schema dump never reaches the header (nucleus#1141).
   const failedRead = (
     [
-      ["Board state", stateQuery.error],
+      ["Board state", rustBoard && view === "planning" ? null : stateQuery.error],
+      ["Projects", rustBoard && view === "planning" ? planningProjectQuery.error : null],
       ["Leads", leadsQuery.error],
       ["Decisions", decisionsQuery.error],
       ["Plans", planQuery.error],
@@ -581,7 +590,7 @@ export function MainSurface({
   );
   const filter = (
     <ProjectSelector
-      projects={state?.projects ?? []}
+      projects={(view === "planning" ? planningProjectRows : state?.projects) ?? []}
       {...selectorInputs}
       value={scope.projects}
       // The picker commits the selection it reports, and an empty pick
@@ -692,23 +701,24 @@ export function MainSurface({
                 selectedLaneProject={planningLaneProject}
                 onOpenLane={selectPlanningLane}
                 lanes={lanes}
-                projects={state?.projects ?? []}
+                projects={planningProjectRows ?? []}
                 projectActivity={projectActivity}
                 selection={scope.projects}
                 plans={planQuery.data ?? []}
                 plansError={planMessage(planQuery.error)}
                 lanesLoading={
                   planQuery.isLoading ||
-                  (!state && !stateQuery.error) ||
+                  (rustBoard ? planningProjectQuery.isLoading : !state && !stateQuery.error) ||
                   Boolean(rustBoard && rustTasks.isLoading)
                 }
                 lanesError={planMessage(
-                  stateQuery.error ??
+                  (rustBoard ? planningProjectQuery.error : stateQuery.error) ??
                     (rustBoard && !rustTasks.data ? rustTasks.error : null),
                 )}
                 onRetryLanes={() => {
                   if (rustBoard && !rustTasks.data) void rustTasks.refetch();
-                  void stateQuery.refetch();
+                  if (rustBoard) void planningProjectQuery.refetch();
+                  else void stateQuery.refetch();
                   void planQuery.refetch();
                 }}
                 onOpenTask={selectRustTask}
@@ -729,7 +739,8 @@ export function MainSurface({
                 saveErrors={planSaveErrors}
                 onRetryPlans={() => {
                   void planQuery.refetch();
-                  void stateQuery.refetch();
+                  if (rustBoard) void planningProjectQuery.refetch();
+                  else void stateQuery.refetch();
                 }}
                 onEdit={(project, edit) =>
                   setPlanEdits((edits) => ({ ...edits, [project]: edit }))

@@ -6,7 +6,6 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import * as api from "../../shared/contracts";
-import type { UiQueueState } from "../../shared/contracts";
 import {
   effectiveSelection,
   planningLaneLeads,
@@ -110,14 +109,14 @@ function pullRequestNumber(url: string | null | undefined): number | null {
  */
 export function usePlanningData({
   scope,
-  state,
+  projects,
   tab,
   records,
   rustTasks,
   onLeaveLane,
 }: {
   scope: ProjectScope;
-  state: UiQueueState | undefined;
+  projects: api.Project[] | undefined;
   tab: BoardTab;
   records: RecordQueries;
   rustTasks?: RustTask[];
@@ -129,7 +128,7 @@ export function usePlanningData({
     const members = new Map<api.LaneView, RustTask[]>();
     const taskCounts = new Map<string, { live: number; attention: number }>();
     const lanes = (planQuery.data ?? []).flatMap(plan => {
-      const project = state?.projects.find(candidate => candidate.key === plan.project);
+      const project = projects?.find(candidate => candidate.key === plan.project);
       const byLane = new Map<string, RustTask[]>();
       const counts = { live: 0, attention: 0 };
       for (const task of rustTasks ?? []) {
@@ -172,23 +171,23 @@ export function usePlanningData({
       });
     });
     return { lanes, members, taskCounts };
-  }, [planQuery.data, state?.lanes, state?.projects, rustTasks]);
+  }, [planQuery.data, projects, rustTasks]);
   // A lane opened from Planning keeps the project context it was found in (#866): the
   // search reaches past the chosen project, so the open lane stays in scope.
   const [planningPin, setPlanningPin] = useState("");
   const planningProjects = effectiveSelection(
-    state?.projects ?? [],
+    projects ?? [],
     scope.projects,
   ).length
-    ? scopedProjects(state?.projects ?? [], scope.projects)
-    : [...(state?.projects ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+    ? scopedProjects(projects ?? [], scope.projects)
+    : [...(projects ?? [])].sort((a, b) => a.name.localeCompare(b.name));
   // A lane whose projects leave the selection closes; the compact view returns to the plan.
   const planningInScope =
-    state && planQuery.data
+    projects && planQuery.data
       ? [
           ...new Set([
             ...planningScopeLanes(
-              state.projects,
+              projects,
               scope.projects.length
                 ? scope.projects
                 : planningProjects.map((project) => project.key),
@@ -209,7 +208,7 @@ export function usePlanningData({
   const planningLaneRecord = lanes.find((lane) =>
     lane.key === planningLane &&
     Boolean(planningLaneProject) &&
-    laneProjects(lane, state?.projects ?? []).some(({ key }) => key === planningLaneProject),
+    laneProjects(lane, projects ?? []).some(({ key }) => key === planningLaneProject),
   );
   const planningLaneRef =
     planningLaneProject && planningLaneRecord
@@ -228,14 +227,14 @@ export function usePlanningData({
   const planningLaneProjects = planningLaneRecord
     ? lanePlaces(
         planningLaneRecord,
-        state?.projects ?? [],
+        projects ?? [],
         planQuery.data ?? [],
       ).map((place) => place.key)
     : [];
   const planningLeads = planningLaneLeads(
     boardLeads,
     planningLane,
-    state?.projects ?? [],
+    projects ?? [],
     planningLaneProjects.length
       ? planningLaneProjects
       : planningProjects.map((project) => project.key),

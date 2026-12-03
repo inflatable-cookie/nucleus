@@ -132,6 +132,10 @@ export function WebApp() {
           predicate: ({ queryKey: [, area, detail] }) =>
             [
               "state",
+              "planning-projects",
+              "plans",
+              "leads",
+              "decisions",
               "profiles",
               "repositories",
               "project-settings",

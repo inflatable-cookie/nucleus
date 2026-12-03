@@ -343,6 +343,7 @@ export function createRustApi(fetcher: typeof fetch = fetch) {
   return {
     board,
     session: () => board.read(browserSession, "/session"),
+    projects: () => board.read(boardSettings.shape.projects, "/settings/projects"),
     settings: async () => {
       const [profiles, dispatch, projects, hosts] = await Promise.all([
         board.read(boardSettings.shape.profiles, "/settings/profiles"),

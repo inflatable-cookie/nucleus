@@ -703,6 +703,68 @@ test("board and Planning reads finish without Storage, even when its inventory i
   }
 });
 
+test("Planning discovers and edits through Projects while other settings fail or stall", async () => {
+  const lane: RustLane = { key: "delivery", version: 1, title: "Delivery", aim: "Ship", document: "Before", status: "open" };
+  const fake = engine({ Orbit_Main: lane });
+  fake.setSession({ id: "scoped", canEditSettings: false, planningProjects: ["Orbit_Main"] });
+  const blocked: string[] = [];
+  const fetcher: typeof fetch = async (url, init) => {
+    const path = String(url);
+    if (/\/settings\/(profiles|dispatch|hosts|storage)$/.test(path)) {
+      blocked.push(path);
+      return new Response("unavailable", { status: 503 });
+    }
+    return fake.fetcher(url, init);
+  };
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  const projects = await adapter.rpc(api.projects, {});
+  assert.deepEqual(projects.map(p => p.name), ["Orbit"]);
+  const plans = await adapter.rpc(api.plans, {});
+  assert.deepEqual(plans.map(p => p.project), [projectKey("Orbit_Main")]);
+  assert.equal((await adapter.rpc(api.leadBoard, {})).cards[0]?.title, "An idea");
+  assert.equal((await adapter.rpc(api.decisionList, { status: "open" })).length, 1);
+  await adapter.rpc(api.laneDocumentEdit, { project: projectKey("Orbit_Main"), key: "delivery", version: 1, text: "After", author: "fixture" });
+  assert.equal(lane.document, "After");
+  assert.equal(blocked.length, 0);
+  assert.ok(fake.reads.includes("PUT /planning/Orbit_Main/lanes/delivery"));
+  assert.ok(!fake.reads.some(path => path.includes("/planning/lantern/")));
+  await assert.rejects(adapter.rpc(api.uiSnapshot, {}));
+  assert.ok(blocked.some(path => path.endsWith("/settings/profiles")));
+});
+
+test("a stalled board snapshot cannot hold Planning reads and writes", async () => {
+  const lane: RustLane = { key: "delivery", version: 1, title: "Delivery", aim: "Ship", document: "Before", status: "open" };
+  const fake = engine({ Orbit_Main: lane });
+  const pending: Array<() => void> = [];
+  const requests: string[] = [];
+  const adapter = createRustAdapter(createRustApi(async (url, init) => {
+    const path = String(url);
+    requests.push(`${init?.method ?? "GET"} ${path}`);
+    if (/\/settings\/(profiles|dispatch|hosts|storage)$/.test(path))
+      await new Promise<void>(resolve => pending.push(resolve));
+    return fake.fetcher(url, init);
+  }));
+  const snapshot = adapter.rpc(api.uiSnapshot, {});
+  try {
+    await waitFor(() => pending.length === 3, 2000, "stalled Settings requests");
+    const before = requests.length;
+    const outcome = await Promise.race([
+      (async () => {
+        await adapter.rpc(api.plans, {});
+        await adapter.rpc(api.laneDocumentEdit, { project: projectKey("Orbit_Main"), key: "delivery", version: 1, text: "After", author: "fixture" });
+        return "complete";
+      })(),
+      new Promise<string>(resolve => setTimeout(() => resolve("stalled"), 2000)),
+    ]);
+    assert.equal(outcome, "complete");
+    assert.equal(lane.document, "After");
+    assert.ok(!requests.slice(before).some(path => /\/settings\/(profiles|dispatch|hosts|storage)$/.test(path)));
+  } finally {
+    pending.forEach(release => release());
+    await snapshot;
+  }
+});
+
 test("the Rust Hosts panel shows the running T3 endpoint and keeps saved overrides separate", async () => {
   useNativeStubs();
   const fake = engine();
