@@ -29,9 +29,9 @@ const STUCK: Duration = Duration::from_mins(1);
 
 #[derive(Clone, Copy)]
 pub(crate) enum Limit {
-    /// Reads and small writes, longer than Git's own 30-second bounds.
+    /// Checkout observations and other short calls.
     Check,
-    /// Allocation and removal, longer than the ten minutes Git has to populate a worktree.
+    /// Allocation, removal and scheduler fetches.
     Change,
     /// Removal uses the change deadline and also takes the retirement permit.
     Retire,
@@ -235,6 +235,22 @@ impl WorkVolume {
         limit: Limit,
         job: impl FnOnce(Arc<Custody>) -> T + Send + 'static,
     ) -> Pin<Box<impl Future<Output = Result<T, StorageError>>>> {
+        let deadline = match limit {
+            Limit::Check => self.check,
+            Limit::Change | Limit::Retire => self.change,
+        };
+        self.run_with_deadline(owner, step, limit, deadline, job)
+    }
+
+    /// Run a volume call with a deadline independent of its permit class.
+    pub(super) fn run_with_deadline<'a, T: Send + 'static>(
+        &'a self,
+        owner: &'a str,
+        step: &'static str,
+        limit: Limit,
+        deadline: Duration,
+        job: impl FnOnce(Arc<Custody>) -> T + Send + 'static,
+    ) -> Pin<Box<impl Future<Output = Result<T, StorageError>>>> {
         Box::pin(async move {
             if let Some(refusal) = self.refusal(owner) {
                 return Err(refusal);
@@ -271,12 +287,11 @@ impl WorkVolume {
                     since: Instant::now(),
                 }),
             };
-            let limit = match limit {
-                Limit::Check => self.check,
-                Limit::Change | Limit::Retire => self.change,
-            };
-            let Ok(done) = time::timeout(limit, answered).await else {
-                service_log!("{owner}: {step} did not return within {}s", limit.as_secs());
+            let Ok(done) = time::timeout(deadline, answered).await else {
+                service_log!(
+                    "{owner}: {step} did not return within {}s",
+                    deadline.as_secs()
+                );
                 // Abandon first, so no further mutation can start after this look.
                 let held = waiting.unsettled.as_ref().and_then(|call| {
                     call.custody.abandon();
@@ -387,6 +402,11 @@ pub(crate) mod gates {
     use tokio::sync::oneshot;
 
     type Gate = (oneshot::Sender<()>, oneshot::Receiver<()>);
+
+    /// Occupy a real scheduler permit while driving arbitration in a fixture.
+    pub(crate) fn occupy(volume: &super::WorkVolume, limit: super::Limit) -> impl Sized + '_ {
+        volume.permit(limit).expect("fixture volume permit")
+    }
 
     #[derive(Default)]
     pub(crate) struct Gates(Mutex<BTreeMap<(String, String), Gate>>);

@@ -265,3 +265,29 @@ async fn the_service_watcher_fetches_and_records_a_deferred_landing() {
     deferred(&registered, &registered.refusals("watched").await, &merged);
     assert_eq!(registered.at("HEAD"), start);
 }
+
+#[tokio::test]
+async fn post_merge_fetch_keeps_check_routing_and_runs_outside_scheduler_quota() {
+    use crate::volume::{CONTENTION, Limit, gates::occupy};
+
+    let (registered, start) = level().await;
+    let merged = registered.merge("shared", "second\n");
+    let check = occupy(&registered.service.volume, Limit::Check);
+    let contention = std::cell::Cell::new(None);
+    CONTENTION
+        .scope(contention, async {
+            registered.update("scoped", &merged).await;
+            assert!(CONTENTION.with(|limit| matches!(limit.get(), Some(Limit::Check))));
+        })
+        .await;
+    assert_eq!(registered.at("refs/remotes/origin/main"), start);
+
+    // The actual watcher runs without a scheduler lane, even with Check occupied.
+    deferred(
+        &registered,
+        &registered.update("unscoped", &merged).await,
+        &merged,
+    );
+    assert_eq!(registered.at("HEAD"), start);
+    drop(check);
+}

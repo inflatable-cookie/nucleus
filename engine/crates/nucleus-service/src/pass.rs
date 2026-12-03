@@ -1017,7 +1017,7 @@ impl Service {
         let landings = self.prerequisite_landings(identity).await?;
         let base = identity.base.clone();
         Ok(Some(
-            self.fetch_registered(checkout, turn, move |checkout| {
+            self.fetch_registered(checkout, turn, Limit::Change, move |checkout| {
                 checkout.published_start(&base, &landings)
             })
             .await?,
@@ -1030,6 +1030,7 @@ impl Service {
         &self,
         checkout: &Checkout<'_>,
         _turn: OwnedMutexGuard<()>,
+        limit: Limit,
         operation: impl FnOnce(&Checkout<'_>) -> Result<T, WorkError> + Send + 'static,
     ) -> Result<T, WorkError> {
         let fetch = checkout.job(
@@ -1041,10 +1042,11 @@ impl Service {
         // still running holds back all of them.
         let repository = checkout.repository().to_string_lossy();
         self.volume
-            .run(
+            .run_with_deadline(
                 &repository,
                 "fetching the published base",
-                Limit::Check,
+                limit,
+                self.volume.check,
                 fetch,
             )
             .await?

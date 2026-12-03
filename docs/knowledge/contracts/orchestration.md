@@ -109,6 +109,9 @@ are, however far behind. A task branch left by an earlier allocation keeps its
 head when the published base already holds it and it contains the prerequisite
 merges below.
 
+The scheduler uses a change permit for this fetch, with a two-minute
+work-volume deadline and Git's 30-second fetch bound.
+
 The start must contain the recorded merge commit of every prerequisite that
 landed on the same repository and base. A failed fetch or commit lookup
 reports the Git failure. A missing landing names the prerequisite.
