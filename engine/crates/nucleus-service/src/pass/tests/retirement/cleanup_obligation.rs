@@ -295,11 +295,10 @@ impl Drop for Servers {
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "one archived obligation through handover and removal"
+    reason = "follow one archived obligation through planner handover and removal"
 )]
-async fn archived_checkout_cleanup_follows_the_live_planner_and_blocks_removal() {
+async fn archived_checkout_cleanup_follows_the_live_planner() {
     let mut fixture = CleanupFixture::new().await;
-    let id = &fixture.row.task.identity().id;
     let project = fixture
         .service
         .project_for(fixture.row.task.identity())
@@ -308,10 +307,7 @@ async fn archived_checkout_cleanup_follows_the_live_planner_and_blocks_removal()
         .project_id;
     let removal = format!("/v1/settings/projects/{project}/removal");
     let reason = "Retire the fixture project";
-    let clean = fixture.get(&removal, OPERATOR).await;
-    assert_eq!(clean["checkoutCleanups"], json!([]));
-
-    // Register a fallback without replacing the current claim. Then close out a dirty checkout.
+    // Register a fallback without replacing the current claim.
     fixture.get("/v1/health", NEXT).await;
     let open = fixture.open_dirty().await;
     let reference = open["task"].as_str().unwrap();
@@ -320,22 +316,9 @@ async fn archived_checkout_cleanup_follows_the_live_planner_and_blocks_removal()
         "/v1/planner/tasks/{}/checkout-cleanup",
         reference.replace('#', "%23")
     );
-    let retired = fixture
-        .request(
-            Method::POST,
-            &removal,
-            OPERATOR,
-            json!({
-                "digest":clean["digest"], "reason":reason
-            }),
-        )
-        .await;
-    assert_eq!(retired.0, StatusCode::CONFLICT, "{retired:?}");
-    assert!(
-        retired.1["error"]
-            .as_str()
-            .unwrap()
-            .contains("checkout cleanup")
+    assert_eq!(
+        fixture.get(&removal, OPERATOR).await["checkoutCleanups"],
+        json!([])
     );
 
     let (status, archived) = fixture
@@ -348,14 +331,9 @@ async fn archived_checkout_cleanup_follows_the_live_planner_and_blocks_removal()
         .await;
     assert_eq!(status, StatusCode::OK, "{archived}");
     assert_eq!(archived["archived"], true);
-    let blocked = fixture.get(&removal, OPERATOR).await;
-    assert_eq!(blocked["tasks"], json!([]));
-    assert_eq!(
-        blocked["checkoutCleanups"],
-        json!([{
-            "taskId": id, "obligationId": open["obligationId"], "label": reference
-        }])
-    );
+    let archived_preview = fixture.get(&removal, OPERATOR).await;
+    assert_eq!(archived_preview["tasks"], json!([]));
+    assert_eq!(archived_preview["checkoutCleanups"], json!([]));
     assert_eq!(fixture.get(LIST, FIRST).await, json!([open]));
     assert_eq!(fixture.get(&detail, FIRST).await, open);
     assert_ne!(
@@ -402,20 +380,8 @@ async fn archived_checkout_cleanup_follows_the_live_planner_and_blocks_removal()
     assert_eq!(settled["resolution"]["actor"], NEXT);
     assert_eq!(fixture.get(LIST, NEXT).await, json!([]));
 
-    let stale = fixture
-        .request(
-            Method::POST,
-            &removal,
-            OPERATOR,
-            json!({
-                "digest":blocked["digest"], "reason":reason
-            }),
-        )
-        .await;
-    assert_eq!(stale.0, StatusCode::CONFLICT, "{stale:?}");
     let fresh = fixture.get(&removal, OPERATOR).await;
     assert_eq!(fresh["checkoutCleanups"], json!([]));
-    assert_ne!(fresh["digest"], blocked["digest"]);
     let prior = fixture.history().await;
     let removed = fixture
         .request(

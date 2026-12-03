@@ -157,12 +157,11 @@ impl Store {
         let opened = open(
             &tx,
             id,
-            finding,
-            object,
+            &CleanupOpening { finding, object },
             i64::try_from(at).unwrap_or(i64::MAX),
         )?;
         tx.commit()?;
-        Ok(opened)
+        Ok(opened.is_some())
     }
 
     /// Write the resolution and its history atomically, only for an open obligation.
@@ -205,25 +204,55 @@ impl Store {
     }
 }
 
-pub(super) fn open(
+pub(super) fn bind_close(
     tx: &Transaction<'_>,
     id: &str,
     finding: CheckoutCleanup,
-    object: Option<CheckoutObject>,
+    object: CheckoutObject,
+    event: &EventDraft,
+) -> Result<EventDraft, StoreError> {
+    let opening = CleanupOpening {
+        finding,
+        object: Some(object),
+    };
+    let obligation = if let Some(opened) = open(tx, id, &opening, event.at)? {
+        opened
+    } else {
+        let (opened, detail): (i64, String) = tx.query_row(
+            "SELECT e.sequence, e.detail FROM task_checkout_cleanup c
+             JOIN events e ON e.sequence = c.opened
+             WHERE c.task_id = ?1 AND c.resolved IS NULL
+               AND NOT EXISTS (SELECT 1 FROM events WHERE task_id = ?1 AND kind = 'project_removed')",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?.ok_or(StoreError::StaleTask)?;
+        let prior: CleanupOpening = serde_json::from_str(&detail)?;
+        if prior.object != opening.object || prior.finding.checkout != opening.finding.checkout {
+            return Err(StoreError::StaleTask);
+        }
+        opened
+    };
+    let mut audit = event.clone();
+    let mut detail: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(&event.detail)?;
+    detail.insert("cleanupObligationId".into(), obligation.into());
+    audit.detail = serde_json::Value::Object(detail).to_string();
+    Ok(audit)
+}
+
+fn open(
+    tx: &Transaction<'_>,
+    id: &str,
+    opening: &CleanupOpening,
     at: i64,
-) -> Result<bool, StoreError> {
+) -> Result<Option<i64>, StoreError> {
     let opened = tx
         .query_row(
             "INSERT INTO events (task_id, at, kind, detail) SELECT ?1, ?2, ?3, ?4
              WHERE NOT EXISTS (SELECT 1 FROM task_checkout_cleanup WHERE task_id = ?1)
                AND NOT EXISTS (SELECT 1 FROM events WHERE task_id = ?1 AND kind = 'project_removed')
              RETURNING sequence",
-            params![
-                id,
-                at,
-                OPENED,
-                serde_json::to_string(&CleanupOpening { finding, object })?
-            ],
+            params![id, at, OPENED, serde_json::to_string(opening)?],
             |row| row.get::<_, i64>(0),
         )
         .optional()?;
@@ -233,5 +262,5 @@ pub(super) fn open(
             params![id, opened],
         )?;
     }
-    Ok(opened.is_some())
+    Ok(opened)
 }

@@ -5,6 +5,8 @@ use tower::ServiceExt as _;
 
 use super::*;
 
+mod dirty;
+
 const ID: &str = "closing";
 const SOURCE: &str = "published source\n";
 const LOCK_REASON: &str = "synthetic retention";
@@ -72,17 +74,25 @@ fn unlock(fixture: &MergedCloseout) {
 }
 
 async fn scheduled(fixture: &MergedCloseout) -> Result<Action, ServiceError> {
-    fixture.service.state.lock().await.schedule.wake(
-        ID,
-        tokio::time::Instant::now(),
-        Priority::Closeout,
-    );
-    due_pass(fixture).await
+    closeout_pass(&fixture.service).await
+}
+
+async fn closeout_pass(service: &Service) -> Result<Action, ServiceError> {
+    service
+        .state
+        .lock()
+        .await
+        .schedule
+        .wake(ID, tokio::time::Instant::now(), Priority::Closeout);
+    task_pass(service).await
 }
 
 async fn due_pass(fixture: &MergedCloseout) -> Result<Action, ServiceError> {
-    fixture
-        .service
+    task_pass(&fixture.service).await
+}
+
+async fn task_pass(service: &Service) -> Result<Action, ServiceError> {
+    service
         .pass()
         .await
         .unwrap()
@@ -138,35 +148,65 @@ async fn archived_roles(fixture: &mut MergedCloseout, done: &TaskRow) -> Value {
     shell
 }
 
-async fn cleanup_wire(mut fixture: MergedCloseout) -> (MergedCloseout, Value, Value) {
+async fn cleanup_wire(fixture: MergedCloseout) -> (MergedCloseout, Value, Value) {
+    planner_cleanup(fixture, None).await
+}
+
+async fn planner_cleanup(
+    mut fixture: MergedCloseout,
+    disposition: Option<Value>,
+) -> (MergedCloseout, Value, Value) {
     let service = Arc::new(fixture.service);
     let enrollments = tokio::spawn({
         let service = service.clone();
         async move { service.watch_enrollments().await }
     });
     let api = crate::router_with_t3_callers(service.clone(), [], Some(KEY));
-    let request = |method, path| {
+    let request = |method, path, body| {
         axum::http::Request::builder()
             .method(method)
             .uri(path)
             .header("host", "127.0.0.1:9")
             .header("authorization", format!("Bearer {}", hex::encode(KEY)))
             .header("x-nucleus-t3-caller", PLANNER)
-            .body(Body::empty())
+            .header("content-type", "application/json")
+            .body(body)
             .unwrap()
     };
     let response = api
         .clone()
-        .oneshot(request("POST", "/v1/planning/claim"))
+        .oneshot(request("POST", "/v1/planning/claim", Body::empty()))
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+    if let Some(disposition) = disposition {
+        let response = api
+            .clone()
+            .oneshot(request(
+                "POST",
+                "/v1/planner/tasks/closing/checkout-cleanup",
+                Body::from(disposition.to_string()),
+            ))
+            .await
+            .unwrap();
+        let (parts, body) = response.into_parts();
+        assert_eq!(
+            parts.status,
+            StatusCode::OK,
+            "{:?}",
+            to_bytes(body, 1024 * 1024).await.unwrap()
+        );
+    }
     let mut read = Vec::new();
     for path in [
         "/v1/planner/checkout-cleanup",
         "/v1/planner/tasks/closing/checkout-cleanup",
     ] {
-        let response = api.clone().oneshot(request("GET", path)).await.unwrap();
+        let response = api
+            .clone()
+            .oneshot(request("GET", path, Body::empty()))
+            .await
+            .unwrap();
         let (parts, body) = response.into_parts();
         let json: Value =
             serde_json::from_slice(&to_bytes(body, 1024 * 1024).await.unwrap()).unwrap();

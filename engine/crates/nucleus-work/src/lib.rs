@@ -951,6 +951,31 @@ impl Checkout<'_> {
         Ok(entry)
     }
 
+    /// Identify the owned checkout when it still has local changes at the merged PR head.
+    ///
+    /// # Errors
+    /// Returns an error if Git or the work root cannot be verified.
+    pub fn dirty_closeout_object(
+        &self,
+        published: &Head,
+    ) -> Result<Option<CheckoutObject>, WorkError> {
+        let CheckoutEntry::Identified(object) = self.retained_entry()? else {
+            return Ok(None);
+        };
+        let link = self.path.join(".git");
+        let link_stamp = path_stamp(&link)?;
+        let Some((admin, head, registration)) = self.prunable_identity()? else {
+            return Ok(None);
+        };
+        Ok((head == *published
+            && !self.clean_contents(&self.path, Some(&admin), "--untracked-files=all")?
+            && self.admin_head(&admin)? == *published
+            && registration_stamp(&admin)? == registration
+            && path_stamp(&link)? == link_stamp
+            && self.retained_entry()? == CheckoutEntry::Identified(object))
+        .then_some(object))
+    }
+
     /// Bind retirement and its retries to one cleanup obligation and directory.
     #[must_use]
     pub fn for_cleanup(mut self, obligation: i64, object: CheckoutObject) -> Self {

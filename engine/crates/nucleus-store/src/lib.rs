@@ -184,29 +184,27 @@ enum AccountedEffect<'a> {
 }
 
 impl AccountedUpdate<'_> {
-    fn apply(self, tx: &Transaction<'_>, task: &Task, at: i64) -> Result<(), StoreError> {
+    fn apply(
+        self,
+        tx: &Transaction<'_>,
+        task: &Task,
+        event: &EventDraft,
+    ) -> Result<Option<EventDraft>, StoreError> {
         allowance::observe(tx, task, self.allowance)?;
-        match self.effect {
+        let audit = match self.effect {
             Some(AccountedEffect::Notice(project, tell, id)) => {
                 tells::insert_tell_in_tx(tx, project, tell, id)?;
+                None
             }
-            Some(AccountedEffect::CheckoutCleanup(finding, object)) => {
-                let id = &task.identity().id;
-                let opened = checkout_cleanup::open(tx, id, finding, Some(object), at)?;
-                if !opened && !tx.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM task_checkout_cleanup WHERE task_id = ?1 AND resolved IS NULL)",
-                    [id],
-                    |row| row.get(0),
-                )? {
-                    return Err(StoreError::StaleTask);
-                }
-            }
-            None => {}
-        }
+            Some(AccountedEffect::CheckoutCleanup(finding, object)) => Some(
+                checkout_cleanup::bind_close(tx, &task.identity().id, finding, object, event)?,
+            ),
+            None => None,
+        };
         if self.board_state_changed {
-            board_state::record(tx, &task.identity().id, at)?;
+            board_state::record(tx, &task.identity().id, event.at)?;
         }
-        Ok(())
+        Ok(audit)
     }
 }
 
@@ -1233,7 +1231,10 @@ impl Store {
         board_state_changed: bool,
         cleanup: (CheckoutCleanup, CheckoutObject),
     ) -> Result<i64, StoreError> {
-        if expected.task.phase() != Phase::Closing || task.phase() != Phase::Done {
+        if expected.task.phase() != Phase::Closing
+            || task.phase() != Phase::Done
+            || event.kind != "closed_checkout_retained"
+        {
             return Err(StoreError::StaleTask);
         }
         let update = AccountedUpdate {
@@ -1407,9 +1408,11 @@ impl Store {
                 dependencies::record_board_gate(&tx, id, clock, event.at)?;
             }
         }
-        if let Some(update) = accounted {
-            update.apply(&tx, task, event.at)?;
-        }
+        let close_audit = accounted
+            .map(|update| update.apply(&tx, task, event))
+            .transpose()?
+            .flatten();
+        let event = close_audit.as_ref().unwrap_or(event);
         if task.phase() == Phase::Done {
             tx.execute(
                 "UPDATE acp_sessions SET writer = NULL WHERE task_id = ?1",

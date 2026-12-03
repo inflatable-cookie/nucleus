@@ -50,7 +50,7 @@ pub struct ProjectRemovalConfirmation {
 }
 
 impl Store {
-    /// Preview open work and unresolved checkout cleanup against the current registry revision.
+    /// Preview open work and unresolved closeout cleanup against the current registry revision.
     ///
     /// # Errors
     /// Returns an error if the project is missing or the preview cannot be read.
@@ -249,11 +249,26 @@ fn preview(
             });
         }
     }
+    // The earlier locked-checkout transaction wrote the opening immediately
+    // before entered_done and the retained close event, without an explicit link.
     let mut query = connection.prepare_cached(&format!(
-        "SELECT id, repository, reference, {PUBLIC_NUMBER}, opened, resolved
-         FROM tasks JOIN task_checkout_cleanup ON task_id = tasks.id
+        "SELECT tasks.id, repository, reference, {PUBLIC_NUMBER}, opened, resolved
+         FROM tasks JOIN task_checkout_cleanup ON task_checkout_cleanup.task_id = tasks.id
+         JOIN events opening ON opening.sequence = opened
          WHERE {PROJECT_TASK}
            AND NOT EXISTS (SELECT 1 FROM events WHERE task_id = tasks.id AND kind = 'project_removed')
+           AND EXISTS (
+               SELECT 1 FROM events close
+               WHERE close.task_id = tasks.id AND close.kind = 'closed_checkout_retained'
+                 AND (
+                     (CASE WHEN json_valid(close.detail)
+                         THEN json_extract(close.detail, '$.cleanupObligationId') END = opened)
+                     OR (close.sequence = opened + 2 AND close.at = opening.at
+                         AND EXISTS (SELECT 1 FROM events done
+                             WHERE done.sequence = opened + 1 AND done.task_id = tasks.id
+                               AND done.kind = 'entered_done' AND done.at = opening.at))
+                 )
+           )
          ORDER BY opened",
     ))?;
     let mut rows = query.query(params![origins, id])?;
