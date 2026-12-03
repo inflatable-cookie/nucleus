@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { Modal, Pressable, Text, View } from "react-native";
 import {
   useRpc,
@@ -213,6 +213,8 @@ export function MainSurface({
     clearSelection,
   } = useBoardSelection();
   // Unsaved plan drafts, one per project section: entries and the version they were based on.
+  const planWrites = useRef(new Set<string>());
+  const [savingPlans, setSavingPlans] = useState<Set<string>>(new Set());
   const [planEdits, setPlanEdits] = useState<Record<string, PlanEdit>>({});
   const [planSavedVersions, setPlanSavedVersions] = useState<Record<string, number>>({});
   // The last failed save per project. The draft stays; the section says why it was not saved.
@@ -757,6 +759,7 @@ export function MainSurface({
                   };
                 })}
                 edits={planEdits}
+                savingPlans={savingPlans}
                 saveErrors={planSaveErrors}
                 savedVersions={planSavedVersions}
                 onRetryPlans={() => {
@@ -767,24 +770,27 @@ export function MainSurface({
                 onEdit={(project, edit) =>
                   setPlanEdits((edits) => ({ ...edits, [project]: edit }))
                 }
-                onSave={(project, edit) =>
-                  void act(async () => {
+                onSave={(project, edit) => {
+                  if (planWrites.current.has(project)) return;
+                  planWrites.current.add(project);
+                  setSavingPlans(new Set(planWrites.current));
+                  void (async () => {
                     try {
-                      await queryClient.cancelQueries({ queryKey: ["nucleus", "plans"], exact: true });
-                      const saved = await savePlan(
-                        planSaveInput(project, edit, "operator (board)"),
-                      );
+                      const saved = await savePlan(planSaveInput(project, edit, "operator (board)"));
                       setPlanSavedVersions((versions) => ({ ...versions, [project]: saved.version }));
                       dropPlanEdit(project);
                     } catch (error) {
-                      // The draft stays. act's refresh reads the plans again, so a newer saved version shows as a conflict.
                       setPlanSaveErrors((errors) => ({
                         ...errors,
                         [project]: planMessage(error) ?? "Save failed",
                       }));
+                    } finally {
+                      planWrites.current.delete(project);
+                      setSavingPlans(new Set(planWrites.current));
+                      void queryClient.invalidateQueries({ queryKey: ["nucleus", "plans"], exact: true });
                     }
-                  })
-                }
+                  })();
+                }}
                 onCancel={dropPlanEdit}
                 repositoryBadges={repositoryBadges}
                 tasks={state?.tasks ?? []}
