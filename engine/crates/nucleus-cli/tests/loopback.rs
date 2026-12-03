@@ -144,6 +144,62 @@ fn report_ticket(endpoint: SocketAddr) -> tempfile::NamedTempFile {
     ticket
 }
 
+#[tokio::test]
+async fn worker_notice_uses_the_ticket_endpoint_and_explicit_stdin_text() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ticket = report_ticket(listener.local_addr().unwrap());
+    let app = Router::new().route(
+        "/v1/runs/fixture/worker-1/notice",
+        post(
+            |headers: HeaderMap, Json(body): Json<serde_json::Value>| async move {
+                assert_eq!(
+                    headers[AUTHORIZATION],
+                    format!("Bearer {}", hex::encode(REPORT_KEY))
+                );
+                assert!(!headers.contains_key("x-nucleus-t3-caller"));
+                assert_eq!(
+                    body,
+                    json!({"to": "Dependency", "text": "Synthetic failure.\n"})
+                );
+                Json(json!({"deliveries": [{"status": "queued", "messageId": "fixture-notice"}]}))
+            },
+        ),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_nucleus"))
+        .args(["worker-notice", "Dependency", "-"])
+        .env("NUCLEUS_CONTINUATION_TICKET", ticket.path())
+        .env_remove("NUCLEUS_TICKET")
+        .env_remove("NUCLEUS_ENGINE_CONTROL_KEY")
+        .env_remove("NUCLEUS_ENGINE_T3_CALLER_KEY")
+        .kill_on_drop(true)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"Synthetic failure.\n")
+        .await
+        .unwrap();
+    let output = timeout(Duration::from_secs(5), child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    server.abort();
+    let _ = server.await;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["deliveries"][0]["status"], "queued");
+}
+
 async fn start_report(ticket: &FilePath, report: &str) -> Child {
     let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_nucleus"))
         .args(["report", "--ticket"])

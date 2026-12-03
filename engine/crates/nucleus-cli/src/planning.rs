@@ -965,7 +965,7 @@ fn reply_request(handle: &str, text: &str) -> (Method, String, Option<Value>) {
 }
 
 /// A reply's text is typed on the command line, or read from stdin when it is `-`.
-fn reply_text(text: String, stdin: impl io::Read) -> Result<String> {
+pub(super) fn reply_text(text: String, stdin: impl io::Read) -> Result<String> {
     if text == "-" {
         stdin_text_from(stdin)
     } else {

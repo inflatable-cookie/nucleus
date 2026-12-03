@@ -305,6 +305,7 @@ fn routes(
         )
         .merge(inbox::routes().layer(middleware::from_fn(log_acp_error)))
         .merge(planning::report_lane_routes())
+        .route("/v1/runs/{task}/{instance}/notice", post(worker_notice))
         .route("/v1/runs/{task}/{instance}/report", post(report));
     if let Some(board) = board {
         routes = routes.merge(board.routes(&api));
@@ -739,6 +740,26 @@ async fn report(
         .await
         .map_err(run_api_error)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn worker_notice(
+    State(api): State<Api>,
+    Path((task, instance)): Path<(String, String)>,
+    headers: HeaderMap,
+    input: Result<Json<crate::tell::TellRequest>, JsonRejection>,
+) -> Result<Json<crate::tell::TellResponse>, ApiError> {
+    let credential = credential(&headers)?;
+    let input = body(input)?;
+    Ok(Json(
+        ControllerScope::default()
+            .for_request()
+            .with_enrollment(|| {
+                api.service
+                    .worker_notice(&task, &instance, &credential, &input)
+            })
+            .await
+            .map_err(run_api_error)?,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -1816,6 +1837,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
             | nucleus_store::StorageError::ConfinedDirectory(_),
         ) => StatusCode::BAD_REQUEST,
         ServiceError::WatchAgentRequired
+        | ServiceError::WorkerNoticeDenied
         | ServiceError::UnboundCheckout { planner: true, .. }
         | ServiceError::PlannerEnrollmentRefused(_)
         | ServiceError::PlannerAuthorityRefused
@@ -1825,9 +1847,10 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
         | ServiceError::AnswerInInbox
         | ServiceError::DecisionOperator => StatusCode::FORBIDDEN,
         ServiceError::AcpUnauthorized => StatusCode::UNAUTHORIZED,
-        ServiceError::Store(nucleus_store::StoreError::TellRateLimit(_)) => {
-            StatusCode::TOO_MANY_REQUESTS
-        }
+        ServiceError::Store(
+            nucleus_store::StoreError::TellRateLimit(_)
+            | nucleus_store::StoreError::WorkerNoticeRateLimit,
+        ) => StatusCode::TOO_MANY_REQUESTS,
         ServiceError::Settings(nucleus_store::StorageError::SettingsConflict)
         | ServiceError::FallbackPauseChanged
         | ServiceError::Core(_)

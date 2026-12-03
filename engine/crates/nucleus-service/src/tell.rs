@@ -4,10 +4,11 @@ use std::{
     time::Duration,
 };
 
-use nucleus_core::QuestionDelivery;
+use nucleus_core::{CommandError, QuestionDelivery, Role};
 use nucleus_hosts::{NoticeAuthorization, NoticeOutcome, NoticeState, T3};
 use nucleus_store::{
     StoredTell, TellDelivery, TellDispatch, TellProject, TellRows, TellState, TellSubmission,
+    WORKER_NOTICE_PREFIX,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -109,6 +110,93 @@ impl From<TellDelivery> for TellReceipt {
 }
 
 impl Service {
+    pub(crate) async fn worker_notice(
+        &self,
+        task: &str,
+        instance: &str,
+        credential: &[u8; 32],
+        input: &TellRequest,
+    ) -> Result<TellResponse, ServiceError> {
+        self.storage.database().verify()?;
+        let mut state = self.state.lock().await;
+        let row = self.lookup(&state, task)?;
+        let run = row.task.authenticate_run(instance, credential)?;
+        if run.launch().role != Role::Worker {
+            return Err(CommandError::InvalidReportCredential.into());
+        }
+        let text = tell_text(&input.text)?;
+        let TellTarget::One(selector) = &input.to else {
+            return Err(ServiceError::WorkerNoticeDenied);
+        };
+        let selector = selector.trim();
+        if selector.is_empty() || selector.eq_ignore_ascii_case("all") {
+            return Err(ServiceError::WorkerNoticeDenied);
+        }
+        let allowed = &row.task.brief().worker_notice_projects;
+        let project = if allowed.iter().any(|id| id == selector) {
+            selector
+        } else {
+            state
+                .settings
+                .resolve_planning_project(selector)
+                .map_err(|_| ServiceError::WorkerNoticeDenied)?
+        };
+        if !allowed.iter().any(|id| id == project) {
+            return Err(ServiceError::WorkerNoticeDenied);
+        }
+        let digest = Sha256::digest(
+            serde_json::to_vec(&(project, text)).map_err(nucleus_store::StoreError::from)?,
+        );
+        let key = format!("{WORKER_NOTICE_PREFIX}{instance}:{}", hex::encode(digest));
+        let now = tell_clock();
+        if let Some(replay) = state.store.tell_replay(&key, now)? {
+            return Ok(replay.into());
+        }
+        let unavailable = || {
+            ServiceError::PlannerEnrollmentUnavailable(
+                "Destination planner is unavailable. Nothing was queued.",
+            )
+        };
+        if state
+            .settings
+            .projects
+            .as_ref()
+            .and_then(|registry| registry.projects.get(project))
+            .is_none_or(|project| project.archived)
+        {
+            return Err(unavailable());
+        }
+        let projects = vec![project.to_owned()];
+        let (routed, _) = self.project_recipients(&mut state, projects, "")?;
+        if routed.is_empty() {
+            return Err(unavailable());
+        }
+        let identity = row.task.identity();
+        let (from, _, _) = state
+            .settings
+            .project_for_task(identity)
+            .ok_or(ServiceError::Project)?;
+        let from = from.to_owned();
+        let text = format!(
+            "Worker notice for {} (task {}, run {instance})\n\n{text}",
+            row.reference(),
+            identity.id
+        );
+        self.queue_tell(
+            &mut state,
+            &TellSubmission {
+                key: &key,
+                sender: identity.origin_thread.as_deref().unwrap_or(""),
+                direct: None,
+                from_project: &from,
+                text: &text,
+                recorded_at: now,
+                no_live_planners: &[],
+            },
+            routed,
+        )
+    }
+
     /// Queue information for project planners and return the durable receipts.
     /// Both admission and receipt lookup require a verified calling thread.
     pub(crate) async fn tell(
@@ -131,10 +219,7 @@ impl Service {
             .ok_or(ServiceError::PlannerEnrollmentRefused(
                 "Sending messages requires a verified T3 thread.",
             ))?;
-        let text = input.text.trim();
-        if text.is_empty() || text.encode_utf16().count() > MAX_TEXT_CHARS {
-            return Err(ServiceError::TellInput);
-        }
+        let text = tell_text(&input.text)?;
         let selectors = match &input.to {
             TellTarget::Reply { .. } => None,
             TellTarget::One(project) if project.trim() == "all" => None,
@@ -177,16 +262,23 @@ impl Service {
         if let Some(replay) = state.store.tell_replay(&key, now)? {
             return Ok(replay.into());
         }
-        let (routed, unrouted, direct) = if let Some((project, thread)) = direct_route {
-            (vec![project], Vec::new(), Some(thread))
-        } else {
-            let (routed, unrouted) = self.project_recipients(&mut state, selectors, actor)?;
-            (routed, unrouted, None)
+        let (routed, unrouted, direct) = match direct_route {
+            Some((project, thread)) if !thread.is_empty() => {
+                (vec![project], Vec::new(), Some(thread))
+            }
+            project_route => {
+                let projects = if let Some((id, _)) = project_route {
+                    vec![id]
+                } else {
+                    tell_projects(&state, selectors)?
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect()
+                };
+                let (routed, unrouted) = self.project_recipients(&mut state, projects, actor)?;
+                (routed, unrouted, None)
+            }
         };
-        let recipients = routed
-            .into_iter()
-            .map(|project| Ok((project, new_id("tell")?)))
-            .collect::<Result<Vec<_>, ServiceError>>()?;
         let no_live_planners: Vec<_> = unrouted
             .into_iter()
             .map(|id| TellProject {
@@ -194,7 +286,8 @@ impl Service {
                 id,
             })
             .collect();
-        let rows = state.store.record_tell(
+        self.queue_tell(
+            &mut state,
             &TellSubmission {
                 key: &key,
                 sender: actor,
@@ -204,14 +297,27 @@ impl Service {
                 recorded_at: now,
                 no_live_planners: &no_live_planners,
             },
-            &recipients,
-        )?;
-        if !rows.is_empty() {
+            routed,
+        )
+    }
+
+    fn queue_tell(
+        &self,
+        state: &mut State,
+        submission: &TellSubmission<'_>,
+        projects: Vec<String>,
+    ) -> Result<TellResponse, ServiceError> {
+        let recipients = projects
+            .into_iter()
+            .map(|project| Ok((project, new_id("tell")?)))
+            .collect::<Result<Vec<_>, ServiceError>>()?;
+        let deliveries = state.store.record_tell(submission, &recipients)?;
+        if !deliveries.is_empty() {
             self.tell_wake.notify_one();
         }
         Ok(StoredTell {
-            deliveries: rows,
-            no_live_planners,
+            deliveries,
+            no_live_planners: submission.no_live_planners.to_vec(),
         }
         .into())
     }
@@ -219,12 +325,11 @@ impl Service {
     fn project_recipients(
         &self,
         state: &mut State,
-        selectors: Option<BTreeSet<&str>>,
+        projects: Vec<String>,
         actor: &str,
     ) -> Result<(Vec<String>, Vec<String>), ServiceError> {
-        let (routed, unrouted): (Vec<_>, Vec<_>) = tell_projects(state, selectors)?
+        let (routed, unrouted): (Vec<_>, Vec<_>) = projects
             .into_iter()
-            .map(str::to_owned)
             .partition(|project| tell_planner(state, project, actor, None).is_some());
         // A stored route whose process-local proof expired is still a candidate.
         // Ask the enrollment worker before freezing the broadcast's recipient set.
@@ -454,10 +559,9 @@ impl Service {
             });
             choices
         };
-        for actor in candidates
-            .into_iter()
-            .filter(|actor| actor != &row.sender && Some(actor) != row.gone_sender.as_ref())
-        {
+        for actor in candidates.into_iter().filter(|actor| {
+            actor != tell_sender_excluded(row) && Some(actor) != row.gone_sender.as_ref()
+        }) {
             if self.check_registered_planner(&actor).await? {
                 break;
             }
@@ -595,18 +699,13 @@ impl Service {
         } else if row.request_key.starts_with("assess-") {
             row.text.clone()
         } else {
-            notice_text(
-                &format!(
-                    "{} ({})",
-                    project_name(state, &row.from_project),
-                    row.sender
-                ),
-                &names,
-                &row.text,
-                &handle,
-                &unclaimed,
-                gone,
-            )
+            let project = project_name(state, &row.from_project);
+            let from = if row.sender.is_empty() {
+                project.to_owned()
+            } else {
+                format!("{project} ({})", row.sender)
+            };
+            notice_text(&from, &names, &row.text, &handle, &unclaimed, gone)
         };
         Ok(PlannedTell {
             handle,
@@ -743,9 +842,17 @@ fn target_planner<'a>(state: &'a State, row: &TellDelivery) -> Option<&'a Enroll
     tell_planner(
         state,
         &row.to_project,
-        &row.sender,
+        tell_sender_excluded(row),
         row.gone_sender.as_deref(),
     )
+}
+
+fn tell_sender_excluded(row: &TellDelivery) -> &str {
+    if row.request_key.starts_with(WORKER_NOTICE_PREFIX) {
+        ""
+    } else {
+        &row.sender
+    }
 }
 
 fn claimed_thread<'a>(state: &'a State, project: &str) -> Option<&'a str> {
@@ -877,14 +984,29 @@ fn tell_projects<'a>(
             .map(|(id, _)| id.as_str())
             .collect());
     };
+    named_projects(state, selectors)
+}
+
+pub(super) fn named_projects<'a, 'b>(
+    state: &'a State,
+    selectors: impl IntoIterator<Item = &'b str>,
+) -> Result<BTreeSet<&'a str>, ServiceError> {
     selectors
         .into_iter()
         .map(|name| {
-            let project = state.settings.resolve_planning_project(name)?;
+            let project = state.settings.resolve_planning_project(name.trim())?;
             state.settings.require_active_project(project)?;
             Ok(project)
         })
         .collect()
+}
+
+fn tell_text(input: &str) -> Result<&str, ServiceError> {
+    let text = input.trim();
+    if text.is_empty() || text.encode_utf16().count() > MAX_TEXT_CHARS {
+        return Err(ServiceError::TellInput);
+    }
+    Ok(text)
 }
 
 fn tell_clock() -> i64 {
