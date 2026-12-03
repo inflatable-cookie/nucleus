@@ -633,29 +633,42 @@ impl GitHub {
     ) -> Result<Forge, ForgeError> {
         let pull = self.confirm_merge_commit(target, pull).await?;
         let checks = if !pull.merged && pull.state == PullState::Open {
-            match self.observe_checks(target, &pull, merge).await {
-                Ok(checks) => checks,
-                Err(
-                    ForgeError::Http(_)
-                    | ForgeError::Status(_)
-                    | ForgeError::Decode { .. }
-                    | ForgeError::Oversize,
-                ) => CheckState::Unknown,
-                Err(error) => return Err(error),
-            }
+            self.observe_open_checks(None, target, &pull, merge).await?
         } else {
             CheckState::Unknown
         };
         pull.forge(checks)
     }
 
-    async fn observe_checks(
+    async fn observe_open_checks(
         &self,
+        account: Option<&mut Account>,
         target: &PullTarget,
         pull: &Pull,
         merge: bool,
     ) -> Result<CheckState, ForgeError> {
-        let page = self.query_pull(target, CHECKS_QUERY, merge, None).await?;
+        match self.observe_checks(account, target, pull, merge).await {
+            Ok(checks) => Ok(checks),
+            Err(
+                ForgeError::Http(_)
+                | ForgeError::Status(_)
+                | ForgeError::Decode { .. }
+                | ForgeError::Oversize,
+            ) => Ok(CheckState::Unknown),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn observe_checks(
+        &self,
+        mut account: Option<&mut Account>,
+        target: &PullTarget,
+        pull: &Pull,
+        merge: bool,
+    ) -> Result<CheckState, ForgeError> {
+        let page = self
+            .query_pull(account.as_deref_mut(), target, CHECKS_QUERY, merge, None)
+            .await?;
         let Some(mut checks) =
             page.checks(&pull.head.sha, &target.branches.base, &pull.base.sha, merge)?
         else {
@@ -667,7 +680,13 @@ impl GitHub {
                 return Ok(CheckState::Unknown);
             }
             let page = self
-                .query_pull(target, CHECKS_QUERY, true, Some(cursor))
+                .query_pull(
+                    account.as_deref_mut(),
+                    target,
+                    CHECKS_QUERY,
+                    true,
+                    Some(cursor),
+                )
                 .await?;
             let Some(next) =
                 page.checks(&pull.head.sha, &target.branches.base, &pull.base.sha, true)?
@@ -688,7 +707,7 @@ impl GitHub {
     ) -> Result<Pull, ForgeError> {
         if pull.merged && pull.state == PullState::Closed && pull.merge_commit_sha.is_none() {
             pull.merge_commit_sha = Some(
-                self.query_pull(target, MERGE_COMMIT_QUERY, false, None)
+                self.query_pull(None, target, MERGE_COMMIT_QUERY, false, None)
                     .await?
                     .merge_commit(&pull.head.sha, &target.branches.base)?,
             );
@@ -698,6 +717,7 @@ impl GitHub {
 
     async fn query_pull(
         &self,
+        account: Option<&mut Account>,
         target: &PullTarget,
         query: &str,
         named_checks: bool,
@@ -712,7 +732,10 @@ impl GitHub {
             variables["namedChecks"] = json!(named_checks);
             variables["after"] = json!(after);
         }
-        self.graph(query, variables).await
+        match account {
+            Some(account) => self.graph_in(account, query, variables).await,
+            None => self.graph(query, variables).await,
+        }
     }
 
     async fn graph(
@@ -720,11 +743,21 @@ impl GitHub {
         query: &str,
         variables: serde_json::Value,
     ) -> Result<GraphReply, ForgeError> {
+        let mut account = self.turn(false).await?;
+        self.graph_in(&mut account, query, variables).await
+    }
+
+    async fn graph_in(
+        &self,
+        account: &mut Account,
+        query: &str,
+        variables: serde_json::Value,
+    ) -> Result<GraphReply, ForgeError> {
         let request = self
             .client
             .post(format!("{}/graphql", self.origin))
             .json(&json!({"query":query, "variables":variables}));
-        self.request(request, NOT_A_WRITE, |status, bytes, deadline| {
+        self.exchange(account, request, NOT_A_WRITE, |status, bytes, deadline| {
             require_success(status)?;
             let graph: GraphReply = decode_json(bytes)?;
             if graph.secondary_limited() {
@@ -869,9 +902,10 @@ impl GitHub {
 
     /// Recheck the merge decision against fresh GitHub facts, submit its exact
     /// SHA once. Return positive receipts before starting their follow-up read.
-    /// The target and base are read again in the PUT's own account turn, after
-    /// the account wait and write pacing. `admit` receives that base tip and is
-    /// awaited immediately before the PUT leaves; `false` withholds it.
+    /// The target, base and gating checks are read again in the PUT's own
+    /// account turn, after the account wait and write pacing. `admit` receives
+    /// that base tip and is awaited immediately before the PUT leaves; `false`
+    /// withholds it.
     ///
     /// # Errors
     /// Returns an error if the preflight cannot verify the target.
@@ -935,13 +969,27 @@ impl GitHub {
                 .compare(facts, Some(&mut account), &target.branches, &base, &head)
                 .await?;
         }
-        // The cache is not held across admission or the PUT.
+        // The cache is not held across check revalidation, admission or the PUT.
         drop(ancestors);
         if !current {
             return Ok(MergeAttempt::skipped(
                 latest_base,
                 latest.forge(CheckState::BaseMoved),
             ));
+        }
+        let checks = self
+            .observe_open_checks(Some(&mut account), target, &latest, true)
+            .await?;
+        let rechecked = Observation {
+            forge: Observed::Known(latest.forge(checks)?),
+            host: Observed::Unknown,
+            workspace: Observed::Unknown,
+        };
+        if !matches!(decide(task, &rechecked), Action::Merge { head: current } if current == head) {
+            let Observed::Known(forge) = rechecked.forge else {
+                return Err(ForgeError::Incomplete);
+            };
+            return Ok(MergeAttempt::skipped(latest_base, Ok(forge)));
         }
         let url = format!("{}/{}/merge", self.origin, target.path());
         let request = self
