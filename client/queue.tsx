@@ -214,6 +214,7 @@ export function MainSurface({
   } = useBoardSelection();
   // Unsaved plan drafts, one per project section: entries and the version they were based on.
   const [planEdits, setPlanEdits] = useState<Record<string, PlanEdit>>({});
+  const [planSavedVersions, setPlanSavedVersions] = useState<Record<string, number>>({});
   // The last failed save per project. The draft stays; the section says why it was not saved.
   const [planSaveErrors, setPlanSaveErrors] = useState<Record<string, string>>(
     {},
@@ -757,6 +758,7 @@ export function MainSurface({
                 })}
                 edits={planEdits}
                 saveErrors={planSaveErrors}
+                savedVersions={planSavedVersions}
                 onRetryPlans={() => {
                   void planQuery.refetch();
                   if (rustBoard) void planningProjectQuery.refetch();
@@ -768,9 +770,11 @@ export function MainSurface({
                 onSave={(project, edit) =>
                   void act(async () => {
                     try {
-                      await savePlan(
+                      await queryClient.cancelQueries({ queryKey: ["nucleus", "plans"], exact: true });
+                      const saved = await savePlan(
                         planSaveInput(project, edit, "operator (board)"),
                       );
+                      setPlanSavedVersions((versions) => ({ ...versions, [project]: saved.version }));
                       dropPlanEdit(project);
                     } catch (error) {
                       // The draft stays. act's refresh reads the plans again, so a newer saved version shows as a conflict.

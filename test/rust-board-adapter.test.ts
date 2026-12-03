@@ -3889,3 +3889,85 @@ test("reassigning the final repository leaves its source project and lanes reada
     "Roadmap",
   );
 });
+
+test("built board acknowledges the committed plan independently of refresh and refusal", async (t) => {
+  const output = join(process.env.TMPDIR!, "plan-save-board");
+  const { buildEngineBoard } = await (new Function("return import('../scripts/build-web.mjs')")() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
+  await buildEngineBoard(output);
+  const bundle = await readFile(join(output, "app.js"), "utf8");
+  for (const scenario of ["failed refresh", "later writer", "refused"] as const) {
+    const fake = engine();
+    const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: "http://127.0.0.1:4319/", runScripts: "dangerously", pretendToBeVisual: true });
+    t.after(() => dom.window.close());
+    let writes = 0;
+    let saved = false;
+    let refused = false;
+    let release: (() => void) | undefined;
+    const initial = { version: 1, lanes: [{ key: "delivery", horizon: "now", doneWhen: "", statusNote: "In progress" }] };
+    const committed = { version: 2, lanes: [{ key: "delivery", horizon: "later", doneWhen: "", statusNote: "In progress" }] };
+    const documents = [{ key: "delivery", version: 1, title: "Delivery", aim: "Ship the change", document: "Fixture Markdown", status: "open" }];
+    const fetcher: typeof fetch = async (input, init) => {
+      const path = String(input);
+      if (path === "/api/engine/events") return new Response(new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n")); init?.signal?.addEventListener("abort", () => controller.close(), { once: true }); } }));
+      if (path === "/api/engine/theme") return Response.json({ theme: null });
+      if (path.endsWith("/planning/lantern/plan")) {
+        if (init?.method === "PUT") {
+          writes++;
+          if (scenario === "refused") {
+            refused = true;
+            return Response.json({ error: "Plan version changed" }, { status: 409 });
+          }
+          const body = JSON.parse(String(init.body));
+          assert.deepEqual(body, { version: 1, lanes: committed.lanes });
+          saved = true;
+          return Response.json(committed);
+        }
+        if (refused) return Response.json({ ...initial, version: 3, documents, idle: false });
+        if (saved) {
+          await new Promise<void>((resolve) => { release = resolve; });
+          if (scenario === "failed refresh") return Response.json({ error: "plan unavailable" }, { status: 500 });
+          return Response.json({ ...initial, version: 3, documents, idle: false });
+        }
+        return Response.json({ ...initial, documents, idle: false });
+      }
+      return fake.fetcher(input, init);
+    };
+    Object.assign(dom.window, { innerWidth: 1280, matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }), fetch: fetcher, TextDecoder, TextEncoder, AbortController });
+    Object.defineProperty(dom.window, "crypto", { value: webcrypto });
+    Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", { value: () => ({ fillStyle: "" }) });
+    const doc = dom.window.document;
+    const control = (label: string) => doc.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+    const hasText = (text: string) => doc.body.textContent?.includes(text) ?? false;
+    dom.window.eval(`(() => { ${bundle} })()`);
+    await waitFor(() => Boolean(doc.querySelector('[aria-label^="Planning,"]')), 10000, "board ready");
+    doc.querySelector<HTMLElement>('[aria-label^="Planning,"]')?.click();
+    await waitFor(() => Boolean(control("Edit Lantern plan")), 10000, "plan ready");
+    control("Edit Lantern plan")?.click();
+    await waitFor(() => Boolean(control("Move Delivery in Lantern")), 10000, "draft open");
+    control("Move Delivery in Lantern")?.click();
+    await waitFor(() => Boolean(control("Move Delivery to Later in Lantern")), 10000, "move menu open");
+    control("Move Delivery to Later in Lantern")?.click();
+    await waitFor(() => !(control("Save Lantern plan") as HTMLButtonElement | null)?.disabled, 10000, "draft changed");
+    control("Save Lantern plan")?.click();
+    await waitFor(() => writes === 1, 10000, "PUT sent");
+    if (scenario === "refused") {
+      await waitFor(() => hasText("Version 3 is saved now. Your draft is based on version 1"), 10000, "conflict shown");
+      assert.ok(control("Draft plan for Lantern"));
+      assert.ok(control("Reapply my changes to Lantern plan"));
+      assert.equal(hasText("Saved version 2."), false);
+    } else {
+      await waitFor(() => Boolean(release) && hasText("Saved version 2."), 10000, "committed acknowledgment while refresh waits");
+      assert.ok(control("Later column")?.textContent?.includes("Delivery"));
+      release?.();
+      if (scenario === "failed refresh") {
+        await waitFor(() => hasText("The latest plan could not be refreshed"), 10000, "refresh failure shown");
+        assert.ok(hasText("Showing version 2."));
+      } else {
+        await waitFor(() => Boolean(control("Now column")?.textContent?.includes("Delivery")), 10000, "later plan shown");
+        assert.ok(hasText("Saved version 2."));
+      }
+    }
+    assert.equal(writes, 1, scenario);
+    dom.window.close();
+  }
+});

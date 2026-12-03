@@ -730,11 +730,12 @@ export function createRustPlanning(
         doneWhen?: string;
       }>;
     }) => {
+      const caller = await session();
       const row = (await projects()).find(
         (entry) => entry.board.key === input.project,
       );
       if (!row) throw new Error(`Project ${input.project} has no plan.`);
-      await rust.setPlan(row.id, {
+      const saved = await rust.setPlan(row.id, {
         version: input.version,
         lanes: input.entries.map((entry) => ({
           key: entry.lane,
@@ -743,7 +744,17 @@ export function createRustPlanning(
           statusNote: entry.note,
         })),
       });
-      return boardPlan(row.board.key, await rust.plan(row.id));
+      const result = boardPlan(row.board.key, saved);
+      // A committed write is the newest known plan, even if the next read fails.
+      latestRead.set("Plans", Symbol());
+      const kept = plansReadable(caller);
+      const previous = kept.get(row.id)?.[0];
+      const snapshot = { ...previous, ...result, savedEntries: result.entries };
+      kept.set(row.id, [snapshot]);
+      emitPlanning({
+        kind: "settle", project: row.board.key, plan: snapshot, failure: undefined,
+      });
+      return result;
     },
     "lane.document.get": async (input: {
       key: string;
