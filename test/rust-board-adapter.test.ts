@@ -4427,3 +4427,64 @@ test("a newer plan read held across save publication is retained", async () => {
   assert.equal(events.filter((event) => event.project === "lantern").at(-1)?.plan?.version, 3);
   stop();
 });
+
+test("plan reads retain the newest version across a same-pairing session refresh", async () => {
+  for (const readVersion of [2, 4]) {
+    const fake = engine();
+    let releasePlan!: () => void, releaseRegistry!: () => void, releaseSession!: () => void;
+    const planGate = new Promise<void>((resolve) => { releasePlan = resolve; });
+    const registryGate = new Promise<void>((resolve) => { releaseRegistry = resolve; });
+    const sessionGate = new Promise<void>((resolve) => { releaseSession = resolve; });
+    let holdPlan = false, holdRegistry = false, holdSession = false;
+    let planStarted = false, registryStarted = false, sessionStarted = false;
+    const lane = { key: "delivery", horizon: "now", doneWhen: "", statusNote: "Plan" };
+    const adapter = createRustAdapter(createRustApi(async (url, init) => {
+      const path = String(url);
+      if (holdSession && path.endsWith("/session")) {
+        sessionStarted = true;
+        await sessionGate;
+      }
+      if (holdRegistry && path.endsWith("/settings/projects")) {
+        registryStarted = true;
+        await registryGate;
+      }
+      if (path.endsWith("/planning/lantern/plan")) {
+        if (init?.method === "PUT") { holdRegistry = true; return Response.json({ version: 3, lanes: [lane] }); }
+        if (holdPlan) {
+          planStarted = true;
+          await planGate;
+          return Response.json({ version: readVersion, lanes: [lane], documents: [], idle: false });
+        }
+        return Response.json({ version: 1, lanes: [lane], documents: [], idle: false });
+      }
+      return fake.fetcher(url, init);
+    }));
+    const initial = await adapter.rpc(api.plans, {});
+    assert.equal(initial.find((p) => p.project === "lantern")?.version, 1);
+    const versions: Array<number | undefined> = [];
+    const stop = listenForPlanningProgress(adapter.rust, (event) => {
+      if (event.kind === "settle" && event.project === "lantern") versions.push(event.plan?.version);
+    });
+    holdPlan = true;
+    const read = adapter.rpc(api.plans, {});
+    await waitFor(() => planStarted, 4000, "older project read pending");
+    const saved = await adapter.rpc(api.planSet, { project: "lantern", version: 2, entries: [{ lane: "delivery", horizon: "now", note: "Plan" }], author: "operator" });
+    assert.equal(saved.version, 3);
+    await waitFor(() => registryStarted, 4000, "publication registry pending");
+    holdSession = true;
+    const refresh = adapter.refreshSession();
+    await waitFor(() => sessionStarted, 4000, "session refresh pending");
+    releaseRegistry();
+    await new Promise((resolve) => setImmediate(resolve));
+    releasePlan();
+    await new Promise((resolve) => setImmediate(resolve));
+    releaseSession();
+    await refresh;
+    const plans = await read;
+    assert.deepEqual(
+      { versions, aggregate: plans.find((p) => p.project === "lantern")?.version },
+      { versions: readVersion > 3 ? [3, readVersion] : [3], aggregate: Math.max(3, readVersion) },
+    );
+    stop();
+  }
+});

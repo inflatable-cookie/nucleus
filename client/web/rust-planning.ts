@@ -505,11 +505,10 @@ export function createRustPlanning(
           }
           const last = failed ? kept?.get(row.id) : undefined;
           const result = { row, values: last ?? values, issues, failed, writeAtStart };
-          const newerThanKept = collection === "Plans" && !failed &&
-            (snapshotVersion.safeParse(values[0]).data?.version ?? -1) >
-              (snapshotVersion.safeParse(kept?.get(row.id)?.[0]).data?.version ?? -1);
           if ((kept || progress) && (await current()) &&
-              (collection !== "Plans" || planWrites.get(row.id) === writeAtStart || newerThanKept)) {
+              (collection !== "Plans" || planWrites.get(row.id) === writeAtStart ||
+                (!failed && (snapshotVersion.safeParse(values[0]).data?.version ?? -1) >
+                  (snapshotVersion.safeParse(kept?.get(row.id)?.[0]).data?.version ?? -1)))) {
             if (kept && !failed) {
               if (result.values.length) kept.set(row.id, result.values);
               else kept.delete(row.id);
