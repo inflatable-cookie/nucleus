@@ -139,7 +139,9 @@ Replaces the Plan column in Spec 026's Planning tab.
   reorders steps or changes a horizon: accessible Up and Down, Move to Now /
   Next / Later, Add to plan for unplanned lanes, a visible draft with Save plan
   and Cancel (Tom, 2026-11-07: no drag-only ordering). A save writes a plan
-  version against the version the draft was based on.
+  version against the version the draft was based on. The board acknowledges the
+  version returned by the committed write. A later refresh is a separate read;
+  its failure keeps the committed version and never retries the write.
 - **Conflict:** when the saved plan moves past the draft's version, the draft
   stays on screen and cannot be saved. Reapply moves its order and horizons onto
   the saved plan (steps the saved plan no longer has leave the draft); Reload
