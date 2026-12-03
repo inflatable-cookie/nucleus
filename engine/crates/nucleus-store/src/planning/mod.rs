@@ -49,7 +49,7 @@ impl Store {
         mut input: Plan,
         stamp: WriteAt<'_>,
     ) -> Result<Plan, StoreError> {
-        let tx = self.planning_write()?;
+        let tx = self.write_transaction()?;
         let current: Plan = read(&tx, PlanRecord, project, project)?.unwrap_or_default();
         input.version = next_version(current.version, input.version)?;
         let mut keys = BTreeSet::new();
@@ -151,7 +151,7 @@ impl Store {
         {
             return Err(StoreError::PlanningInput);
         }
-        let tx = self.planning_write()?;
+        let tx = self.write_transaction()?;
         let current: Option<Lane> = read(&tx, LaneRecord, project, key)?;
         let lane = Lane {
             key: key.into(),
@@ -183,7 +183,7 @@ impl Store {
             }
             _ => {}
         }
-        let tx = self.planning_write()?;
+        let tx = self.write_transaction()?;
         let mut lane: Lane = required(&tx, LaneRecord, project, key)?;
         lane.disposition = disposition;
         save(&tx, LaneRecord, project, key, "status", &lane, stamp)?;
@@ -234,7 +234,7 @@ impl Store {
         stamp: WriteAt<'_>,
     ) -> Result<Item, StoreError> {
         validate_item(&content)?;
-        let tx = self.planning_write()?;
+        let tx = self.write_transaction()?;
         let item = Item {
             id,
             kind,
@@ -264,7 +264,7 @@ impl Store {
         stamp: WriteAt<'_>,
     ) -> Result<ItemWithTimes, StoreError> {
         validate_item(&content)?;
-        let tx = self.planning_write()?;
+        let tx = self.write_transaction()?;
         let mut saved = item_row(&tx, project, id)?;
         if expected_version.is_some_and(|version| version != saved.version) {
             return Err(StoreError::PlanningConflict);
@@ -278,10 +278,12 @@ impl Store {
         Ok(saved)
     }
 
-    /// Park or drop an item. Promoted items retain their source link.
+    /// Park or drop an item. A promoted item drops only while its linked task is Cancelled
+    /// with no run, and it keeps its source link and history.
     ///
     /// # Errors
-    /// Returns an error for a missing or promoted item, invalid disposition, or database failure.
+    /// Returns an error for a missing item, invalid input, a promoted item whose task is not
+    /// settled as Cancelled, or a database failure.
     pub fn set_item_state(
         &mut self,
         project: &str,
@@ -294,15 +296,16 @@ impl Store {
             ItemState::Dropped { .. } => "drop",
             _ => return Err(StoreError::PlanningInput),
         };
-        let tx = self.planning_write()?;
+        let tx = self.write_transaction()?;
         let mut item: Item = required(&tx, ItemRecord, project, id)?;
-        if matches!(item.state, ItemState::Promoted { .. })
-            || matches!(
-                (&item.state, &state),
-                (ItemState::Dropped { .. }, ItemState::Parked { .. })
-            )
-        {
-            return Err(StoreError::PlanningConflict);
+        match (&item.state, &state) {
+            (ItemState::Promoted { task_id }, ItemState::Dropped { .. })
+                if cancelled(&tx, project, id, task_id)? => {}
+            (ItemState::Promoted { .. }, _)
+            | (ItemState::Dropped { .. }, ItemState::Parked { .. }) => {
+                return Err(StoreError::PlanningConflict);
+            }
+            _ => {}
         }
         item.state = state;
         save(&tx, ItemRecord, project, id, action, &item, stamp)?;
@@ -322,7 +325,7 @@ impl Store {
         note: Option<&str>,
         stamp: WriteAt<'_>,
     ) -> Result<ItemWithTimes, StoreError> {
-        let tx = self.planning_write()?;
+        let tx = self.write_transaction()?;
         let mut saved = item_row(&tx, project, id)?;
         if version.is_some_and(|version| version != saved.version)
             || !matches!(
@@ -363,7 +366,7 @@ impl Store {
         tell: &crate::TellSubmission<'_>,
         tell_id: &str,
     ) -> Result<ItemWithTimes, StoreError> {
-        let tx = self.planning_write()?;
+        let tx = self.write_transaction()?;
         let mut saved = item_row(&tx, project, id)?;
         if version.is_some_and(|expected| expected != saved.version)
             || !matches!(saved.item.state, ItemState::Open | ItemState::Parked { .. })
@@ -402,7 +405,7 @@ impl Store {
         stamp: WriteAt<'_>,
     ) -> Result<Option<String>, StoreError> {
         let project = &send.to_project;
-        let tx = self.planning_write()?;
+        let tx = self.write_transaction()?;
         // A send queued by an earlier engine left no key on its history entry. That entry
         // and its message were written together, with one time and the item named first.
         let origin = tx
@@ -472,7 +475,7 @@ impl Store {
         stamp: WriteAt<'_>,
         facts: TaskAdmissionFacts<'_>,
     ) -> Result<(Item, i64), StoreError> {
-        let tx = self.planning_write()?;
+        let tx = self.write_transaction()?;
         let ItemSource {
             project_id: project,
             item_id: id,
@@ -559,10 +562,6 @@ impl Store {
             })
         })?;
         Ok(history.collect::<Result<_, _>>()?)
-    }
-
-    fn planning_write(&mut self) -> Result<Transaction<'_>, StoreError> {
-        self.write_transaction()
     }
 }
 
@@ -706,6 +705,13 @@ fn record_history(
         ],
     )?;
     Ok(())
+}
+
+/// Whether the item's own link names a task that is Cancelled with no run, read in the
+/// caller's write transaction so a concurrent resume cannot interleave.
+fn cancelled(tx: &Transaction, project: &str, id: &str, task: &str) -> Result<bool, StoreError> {
+    let sql = "SELECT count(*) FROM planning_task_sources s JOIN tasks t ON t.id = s.task_id WHERE s.task_id = ?1 AND s.project = ?2 AND s.item_id = ?3 AND t.phase = 'cancelled' AND t.run IS NULL";
+    Ok(tx.query_row(sql, params![task, project, id], |row| row.get::<_, i64>(0))? == 1)
 }
 
 fn link_task(tx: &Transaction<'_>, source: &ItemSource, task: &str) -> Result<(), StoreError> {
