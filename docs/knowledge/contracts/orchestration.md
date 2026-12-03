@@ -334,10 +334,11 @@ applies before and after merge preflight.
 
 A verified readback showing the PR closed without a merge or naming a different
 merge commit reaches the operator with the receipt and the readback as soon as
-the discrepancy is observed. A contradiction during closeout returns the task
-to Merging with its approval and checkout custody intact. An open readback
-reaches the operator with the receipt commit and the observed head 60 seconds
-after the receipt was durably recorded. Pending checks and unreadable GraphQL check
+the discrepancy is observed ([Spec 070 ruling 83](../specs/070-small-engine.md#rulings)).
+A contradiction during closeout returns the task to Merging with its approval
+and checkout custody intact. An open readback reaches the operator with the
+receipt commit and the observed head 60 seconds after the receipt was durably
+recorded. Pending checks and unreadable GraphQL check
 enrichment still allow open-PR handoffs when REST verifies the recorded head
 and base branch. A moved base tip comes from that same REST observation. A
 definite disagreement with GraphQL or a rate limit defers the handoff. Any new
