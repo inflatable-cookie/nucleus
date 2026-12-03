@@ -376,7 +376,7 @@ fn question_summary(question: &Question) -> String {
             Repair::MergeUnconfirmed => "GitHub has not confirmed the merge.",
             Repair::MergeUnanswered => "GitHub never answered the merge.",
             Repair::MergeReceiptContradicted => {
-                "GitHub returned a merge receipt, but the pull request still reads as open."
+                "The latest pull request readback conflicts with the recorded merge receipt."
             }
         }
         .into(),
@@ -400,6 +400,36 @@ pub(crate) fn message(text: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_different_merge_commit_is_presented_as_a_receipt_conflict() {
+        // The ACP projection retains the first merge confirmation and the later
+        // receipt question. The commits themselves are in the operator decision.
+        let detail: Detail = serde_json::from_value(json!({
+            "identity": {
+                "id": "fixture", "reference": "fixture", "repository": "example/fixture",
+                "base": "main", "entry": "review_entry",
+            },
+            "phase": "merging",
+            "operatorInbox": true,
+            "lifecycle": {
+                "steps": [],
+                "transcript": Transcript {
+                    merged: true,
+                    question: Some(Question::Repair(Repair::MergeReceiptContradicted)),
+                    ..Transcript::default()
+                },
+            },
+        }))
+        .unwrap();
+
+        assert_eq!(
+            Presentation::default().update(&detail, false, false),
+            [message(
+                "The latest pull request readback conflicts with the recorded merge receipt.\n\nAnswer in the pinned Nucleus Inbox."
+            )]
+        );
+    }
 
     #[test]
     fn a_worker_card_names_missing_summary_and_timing() {
