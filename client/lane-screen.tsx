@@ -621,8 +621,10 @@ export function LaneScreen({
               {laneDocumentName(current.text)}
             </Text>
             <Text style={meta}>
-              Version {current.version} · edited{" "}
-              {decisionAge(current.createdAt)}
+              Version {current.version}
+              {current.createdAt && Number.isFinite(Date.parse(current.createdAt))
+                ? ` · edited ${decisionAge(current.createdAt)}`
+                : ""}
             </Text>
             {Boolean(draft) && (
               <Text
@@ -763,8 +765,11 @@ export function LaneScreen({
     return (
       <View style={{ gap: space.xs }}>
         <Text style={meta}>
-          Version {past.version} · {past.document.author} ·{" "}
-          {formatLocalDateTime(past.document.createdAt)} · not the latest
+          Version {past.version}
+          {past.document.author ? ` · ${past.document.author}` : ""}
+          {past.document.createdAt && Number.isFinite(Date.parse(past.document.createdAt))
+            ? ` · ${formatLocalDateTime(past.document.createdAt)}`
+            : ""} · not the latest
         </Text>
         <Markdown text={past.document.text} c={c} />
       </View>

@@ -2346,6 +2346,47 @@ test("planning detail reads the requested revision from the scoped store history
   );
 });
 
+test("current lane metadata follows the matching stored revision on read and save", async () => {
+  const project = "lantern";
+  const key = "delivery";
+  const lane = { key, version: 1, title: "Delivery", aim: "Ship", document: "First", status: "open" as const };
+  const fake = engine({ [project]: lane });
+  let unavailable = false;
+  let legacy = false;
+  const history = () => [
+    { sequence: 1, actor: "planner", atMs: 1000, action: "put", snapshot: { ...lane, version: 1, document: "First" } },
+    { sequence: 2, actor: "editor", atMs: 2000, action: "put", snapshot: { ...lane } },
+    ...(legacy ? [{ sequence: 3, actor: "importer", atMs: 3000, action: "legacy_version", snapshot: { key, version: lane.version, text: lane.document, digest: `sha256:${"0".repeat(64)}`, author: "original", createdAt: "" } }] : []),
+  ];
+  const paths: string[] = [];
+  const adapter = createRustAdapter(createRustApi(async (url, init) => {
+    const path = String(url);
+    paths.push(path);
+    if (path.endsWith(`/planning/${project}/history/lane/${key}`)) {
+      return unavailable ? new Response("unavailable", { status: 503 }) : Response.json(history());
+    }
+    return fake.fetcher(url, init);
+  }));
+  const address = { project, key };
+  const first = await adapter.rpc(api.laneDocumentGet, address);
+  assert.equal(first?.author, "planner");
+  assert.equal(first?.createdAt, new Date(1000).toISOString());
+  const saved = await adapter.rpc(api.laneDocumentEdit, { ...address, version: 1, text: "Second", author: "ignored" });
+  assert.equal(saved.author, "editor");
+  assert.equal(saved.createdAt, new Date(2000).toISOString());
+  assert.deepEqual(await adapter.rpc(api.laneDocumentGet, address), saved);
+  legacy = true;
+  const imported = await adapter.rpc(api.laneDocumentGet, address);
+  assert.equal(imported?.author, "original");
+  assert.equal(imported?.createdAt, undefined);
+  unavailable = true;
+  const withoutHistory = await adapter.rpc(api.laneDocumentGet, address);
+  assert.equal(withoutHistory?.text, "Second");
+  assert.equal(withoutHistory?.author, undefined);
+  assert.equal(withoutHistory?.createdAt, undefined);
+  assert.ok(!paths.some((path) => /\/settings\/(storage|dispatch|profiles|hosts)/.test(path)));
+});
+
 test("unreadable planning records leave healthy siblings readable in lists and detail", async () => {
   const fake = engine();
   let badStep = false;
@@ -2967,7 +3008,7 @@ test("the board reads, edits, and closes the selected project's lane when keys c
   assert.doesNotMatch(ui.text(), /Orbit document/);
   assert.deepEqual(
     fake.reads.slice(beforeOpen).filter((path) => path.includes("/planning/")),
-    ["GET /planning/lantern/plan"],
+    ["GET /planning/lantern/plan", "GET /planning/lantern/history/lane/Delivery_Q4"],
   );
 
   await visible("lantern#2, Lantern work");

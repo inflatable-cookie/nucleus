@@ -243,8 +243,7 @@ const historySnapshot = z.object({
 
 async function laneRevision(
   saved: RustLane,
-  author: string,
-  createdAt: string,
+  metadata: { author?: string; createdAt?: string } = {},
 ) {
   const hash = await crypto.subtle.digest(
     "SHA-256",
@@ -258,8 +257,7 @@ async function laneRevision(
     version: saved.version,
     text: saved.document,
     digest: `sha256:${hex}`,
-    author,
-    createdAt,
+    ...metadata,
   };
 }
 
@@ -377,6 +375,29 @@ export function createRustPlanning(
     if (!saved)
       throw new Error(`Version ${version} of ${kind} ${id} is unavailable.`);
     return saved;
+  }
+
+  async function currentLaneRevision(row: ProjectRow, current: RustLane) {
+    let metadata: { author?: string; createdAt?: string } = {};
+    try {
+      const saved = await savedRevision(row, "lane", current.key, current.version);
+      const snapshot = z.object({
+        key: z.string(),
+        author: z.string().optional(),
+        createdAt: z.string().optional(),
+      }).safeParse(saved.snapshot).data;
+      if (snapshot?.key === current.key) {
+        const author = saved.action === "legacy_version" ? snapshot.author : saved.actor;
+        const at = saved.action === "legacy_version" ? snapshot.createdAt : iso(saved.atMs);
+        metadata = {
+          ...(author?.trim() ? { author } : {}),
+          ...(at && Number.isFinite(Date.parse(at)) ? { createdAt: at } : {}),
+        };
+      }
+    } catch {
+      // Revision metadata is optional; the current lane text is still usable.
+    }
+    return laneRevision(current, metadata);
   }
 
   // Publish diagnostics with the read that produced them. A late read from
@@ -636,15 +657,14 @@ export function createRustPlanning(
             ? laneDocumentVersionSchema.parse(saved.snapshot)
             : await laneRevision(
                 lane.parse(saved.snapshot),
-                saved.actor,
-                iso(saved.atMs),
+                { author: saved.actor, createdAt: iso(saved.atMs) },
               );
         if (document.key !== input.key)
           throw new Error("The saved lane key differs.");
         return document;
       }
-      const { lane: current } = await projectLane(input.project, input.key);
-      return current.version ? laneRevision(current, "Nucleus", "") : null;
+      const { row, lane: current } = await projectLane(input.project, input.key);
+      return current.version ? currentLaneRevision(row, current) : null;
     },
     "lane.document.edit": async (input: {
       key: string;
@@ -659,7 +679,7 @@ export function createRustPlanning(
         aim: lane.aim,
         document: input.text,
       });
-      return laneRevision(saved, "Nucleus", "");
+      return currentLaneRevision(row, saved);
     },
     "lane.status": async (input: {
       key: string;
