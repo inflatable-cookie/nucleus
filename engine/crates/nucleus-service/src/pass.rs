@@ -3092,6 +3092,27 @@ impl Service {
             _ => "closed_checkout_retained",
         });
         crate::presentation::note_merge(&mut audit, &observed.forge);
+        self.note_close_fallbacks(task, &mut audit).await?;
+        match self
+            .save_with(row, updated, &audit, |state| {
+                eligibility.as_ref().map_or(Ok(()), |(evidence, stopped)| {
+                    evidence
+                        .recheck(state, task)
+                        .map_err(|error| self.closeout_wait(error, task, binding, stopped))
+                })
+            })
+            .await
+        {
+            Err(ServiceError::CheckoutRetained(_)) => Ok(Action::Wait(WaitReason::Stopping)),
+            result => result.map(|_| action),
+        }
+    }
+
+    async fn note_close_fallbacks(
+        &self,
+        task: &Task,
+        audit: &mut nucleus_store::EventDraft,
+    ) -> Result<(), ServiceError> {
         let fallbacks = self
             .state
             .lock()
@@ -3107,19 +3128,7 @@ impl Service {
             );
             audit.detail = serde_json::Value::Object(detail).to_string();
         }
-        match self
-            .save_with(row, updated, &audit, |state| {
-                eligibility.as_ref().map_or(Ok(()), |(evidence, stopped)| {
-                    evidence
-                        .recheck(state, task)
-                        .map_err(|error| self.closeout_wait(error, task, binding, stopped))
-                })
-            })
-            .await
-        {
-            Err(ServiceError::CheckoutRetained(_)) => Ok(Action::Wait(WaitReason::Stopping)),
-            result => result.map(|_| action),
-        }
+        Ok(())
     }
 }
 
