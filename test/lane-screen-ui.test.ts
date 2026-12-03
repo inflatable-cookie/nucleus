@@ -81,9 +81,10 @@ type Over = {
 };
 
 async function mountLane(over: Over = {}) {
-  const { LaneScreen } = await import("../client/lane-screen");
+  const { LaneScreen, draftAfterSave } = await import("../client/lane-screen");
   const log = {
     saves: [] as Array<{ version: number; text: string }>,
+    saved: [] as LaneDraft[],
     opened: [] as string[],
     drafts: [] as unknown[],
     reads: [] as number[],
@@ -111,6 +112,10 @@ async function mountLane(over: Over = {}) {
         (async (input: { version: number; text: string }) => {
           log.saves.push(input);
         }),
+      onSaved: (saved: LaneDraft) => {
+        log.saved.push(saved);
+        setDraft((current) => draftAfterSave(current, saved));
+      },
       onRetryDocument: () => {},
       readVersion:
         props.readVersion ??
@@ -251,7 +256,34 @@ test("saving sends the version the text was written against and clears the draft
     undefined,
     "the editor closes once the save lands",
   );
-  assert.equal(log.drafts.at(-1), null);
+  assert.equal(log.saved.length, 1, "the completion reports the draft it saved");
+  assert.equal(log.saved[0].base, 3);
+  assert.equal(log.saved[0].text, "# Alpha\n\nRevised.");
+});
+
+test("a refused save reports no completion, so its draft is not cleared", async () => {
+  const { ui, log } = await mountLane({
+    onSaveDocument: async () => {
+      throw new Error("Lane document alpha-lane changed to version 4");
+    },
+  });
+  ui.press("Edit the Alpha lane document");
+  ui.type("Lane document text", "Mine.");
+  ui.press("Save the Alpha lane document");
+  await settle();
+  assert.equal(log.saved.length, 0);
+  assert.equal(ui.get("Lane document text").props.value, "Mine.");
+});
+
+test("a save completion clears only the draft it submitted, so a newer draft survives", async () => {
+  const { draftAfterSave } = await import("../client/lane-screen");
+  const submitted: LaneDraft = { base: 3, text: "Mine.", start: latest.text };
+  const newer: LaneDraft = { ...submitted, text: "Mine, again." };
+  const other: LaneDraft = { base: 3, text: "Other lane.", start: latest.text };
+  assert.equal(draftAfterSave(submitted, submitted), null);
+  assert.equal(draftAfterSave(newer, submitted), newer);
+  assert.equal(draftAfterSave(other, submitted), other);
+  assert.equal(draftAfterSave(null, submitted), null);
 });
 
 test("a save with no change is refused, and a refused save keeps the operator's text", async () => {
@@ -545,6 +577,7 @@ test("the header names the horizon, open state and other plans; Mark done asks f
       draft: null,
       onDraft: (next: unknown) => status.push(next ? "draft" : "no draft"),
       onSaveDocument: async () => {},
+      onSaved: () => {},
       onRetryDocument: () => {},
       readVersion: async () => null,
       tasks: { total: 0 },
@@ -609,6 +642,7 @@ test("the header names the horizon, open state and other plans; Mark done asks f
       draft: null,
       onDraft: () => {},
       onSaveDocument: async () => {},
+      onSaved: () => {},
       onRetryDocument: () => {},
       readVersion: async () => null,
       tasks: { total: 0 },
