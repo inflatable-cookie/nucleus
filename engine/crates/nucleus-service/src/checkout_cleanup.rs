@@ -2,18 +2,41 @@ use std::path::Path;
 
 use nucleus_core::Task;
 use nucleus_store::{
-    CheckoutCleanup, CleanupDisposition, CleanupRecord, CleanupResolution, StoreError, TaskRow,
+    CheckoutCleanup, CheckoutObject, CleanupDisposition, CleanupRecord, CleanupResolution,
+    StoreError, TaskRow,
 };
-use nucleus_work::{Checkout, CheckoutEntry};
+use nucleus_work::{Checkout, CheckoutEntry, WorkError};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ControllerScope, Service, ServiceError, now_ms,
+    ControllerScope, Service, ServiceError, State, now_ms,
     pass::{RetirementEvidence, checkout_retained, checkout_retirement_wait, retirement_deferred},
     project_archive::MAX_REASON_CHARS,
     schedule::Priority,
     volume::Limit,
 };
+
+const LOCKED_CHECKOUT: &str = "The Git worktree is locked.";
+
+pub(super) fn locked_checkout_cleanup(
+    state: &State,
+    checkout: &Checkout<'_>,
+    object: CheckoutObject,
+) -> Result<(CheckoutCleanup, CheckoutObject), ServiceError> {
+    let path = checkout.path().to_str().ok_or(WorkError::InvalidPath)?;
+    if let Some(existing) = state.store.checkout_cleanup(checkout.task())?
+        && (existing.object != Some(object) || existing.finding.checkout != path)
+    {
+        return Err(WorkError::WrongCheckout.into());
+    }
+    Ok((
+        CheckoutCleanup {
+            checkout: path.into(),
+            reason: LOCKED_CHECKOUT.into(),
+        },
+        object,
+    ))
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,9 +87,7 @@ impl Service {
     ) -> Result<ServiceError, ServiceError> {
         let reason = match error {
             ServiceError::CheckoutUnproved(reason) | ServiceError::ReportCheckout(reason) => reason,
-            ServiceError::Workspace(nucleus_work::WorkError::Locked) => {
-                "The Git worktree is locked."
-            }
+            ServiceError::Workspace(WorkError::Locked) => LOCKED_CHECKOUT,
             error => return Ok(error),
         };
         if observed == CheckoutEntry::Absent
@@ -93,8 +114,9 @@ impl Service {
             self.publish(id, row.version);
         }
         Ok(match error {
-            ServiceError::CheckoutUnproved(_)
-            | ServiceError::Workspace(nucleus_work::WorkError::Locked) => checkout_retained(),
+            ServiceError::CheckoutUnproved(_) | ServiceError::Workspace(WorkError::Locked) => {
+                checkout_retained()
+            }
             error => error,
         })
     }

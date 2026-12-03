@@ -369,6 +369,32 @@ impl Task {
         }
     }
 
+    /// Close with an obligation after the removal adapter proves a Git lock on
+    /// the owned checkout at the exact merged pull request head.
+    pub fn finish_close_with_locked_checkout(
+        &mut self,
+        observation: &Observation,
+    ) -> Option<Action> {
+        let Observed::Known(Forge::Merged { pr, .. }) = &observation.forge else {
+            return None;
+        };
+        if self.pull_request() != Some(pr) {
+            return None;
+        }
+        let Action::Close {
+            commit,
+            workspace: CloseWorkspace::RemoveClean { .. },
+        } = decide(self, observation)
+        else {
+            return None;
+        };
+        self.advance(Phase::Done, observation, None);
+        Some(Action::Close {
+            commit,
+            workspace: CloseWorkspace::Retain,
+        })
+    }
+
     /// Retire the authority for the exact head GitHub refused as mismatched.
     /// Keep the binding in Merging while the forge still shows the old head.
     #[must_use]

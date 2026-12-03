@@ -499,7 +499,11 @@ A detached task directory with files and no Git registration stays in place.
 An empty detached directory can enter recoverable trash under the same guards
 when it has no unresolved cleanup obligation.
 When an observation shows that files remain and safe retirement cannot be
-proved, Nucleus records one cleanup obligation in task history. Temporary
+proved, Nucleus records one cleanup obligation in task history. When a Git lock
+prevents removal of an otherwise removable checkout at the exact merged PR
+head, Nucleus rechecks current task custody and records Done and the obligation
+together, preserving the files, lock and Git registration.
+After unlock, terminal housekeeping can retry retirement. Temporary
 failures, including unavailable Git registration reads, stay on automatic
 retry. The obligation follows the task's responsible planner. Nucleus records
 the original directory's filesystem identity at opening. An older obligation

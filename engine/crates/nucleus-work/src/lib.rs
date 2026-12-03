@@ -127,6 +127,8 @@ pub struct Landing {
 pub enum Retirement {
     Absent,
     Retained,
+    /// The owned checkout is still present at the published head and has a Git lock.
+    Locked(CheckoutObject),
     Deferred,
     Removed,
 }
@@ -1476,6 +1478,30 @@ impl Checkout<'_> {
         &'a self,
         initial: Workspace,
         published: Option<&Head>,
+        admission: impl FnMut(RetirementStep<'a>) -> Result<Option<RetirementPermit<'a>>, WorkError>,
+    ) -> Result<Retirement, WorkError> {
+        self.finish_retirement(initial, published, false, admission)
+    }
+
+    /// Finish guarded closeout retirement with evidence for a locked checkout.
+    /// Pass the observed clean checkout's published head, or `None` for absence.
+    ///
+    /// # Errors
+    /// Returns an error if retirement fails or a lock cannot be bound to the owned checkout.
+    pub fn finish_closeout_retirement_guarded<'a>(
+        &'a self,
+        published: Option<&Head>,
+        admission: impl FnMut(RetirementStep<'a>) -> Result<Option<RetirementPermit<'a>>, WorkError>,
+    ) -> Result<Retirement, WorkError> {
+        let initial = published.map_or(Workspace::Absent, |head| Workspace::Clean(head.clone()));
+        self.finish_retirement(initial, published, true, admission)
+    }
+
+    fn finish_retirement<'a>(
+        &'a self,
+        initial: Workspace,
+        published: Option<&Head>,
+        observe_lock: bool,
         mut admission: impl FnMut(RetirementStep<'a>) -> Result<Option<RetirementPermit<'a>>, WorkError>,
     ) -> Result<Retirement, WorkError> {
         if initial == Workspace::Absent || missing(&self.path)? {
@@ -1488,7 +1514,7 @@ impl Checkout<'_> {
         if matches!(initial, Workspace::Clean(head) if head != *published) {
             return Ok(Retirement::Retained);
         }
-        self.retire_to_trash(published, deletions_only, &mut admission)
+        self.retire_to_trash(published, deletions_only, observe_lock, &mut admission)
     }
 
     /// Move an empty detached terminal task folder (no `.git` and not listed
@@ -1539,6 +1565,7 @@ impl Checkout<'_> {
         &'a self,
         published: &Head,
         deletions_only: bool,
+        observe_lock: bool,
         admission: &mut RetirementAdmission<'a, '_>,
     ) -> Result<Retirement, WorkError> {
         let metadata = self.path.symlink_metadata()?;
@@ -1555,7 +1582,20 @@ impl Checkout<'_> {
         if head != *published {
             return Ok(Retirement::Retained);
         }
-        Self::require_unlocked(&admin)?;
+        if let Err(error) = Self::require_unlocked(&admin) {
+            if observe_lock
+                && matches!(error, WorkError::Locked)
+                && let Some(object) = checkout_object(&metadata)
+                && self.admin_head(&admin)? == *published
+                && self.retained_entry()? == CheckoutEntry::Identified(object)
+                && path_stamp(&link)? == link_stamp
+                && registration_stamp(&admin)? == registration
+                && admin.join("locked").symlink_metadata()?.is_file()
+            {
+                return Ok(Retirement::Locked(object));
+            }
+            return Err(error);
+        }
         self.retire_via_trash(
             &metadata,
             Some(PublishedCheckout {
