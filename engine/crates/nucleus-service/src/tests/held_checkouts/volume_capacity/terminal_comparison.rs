@@ -1,5 +1,7 @@
 use std::{
+    fs,
     future::Future,
+    os::unix::fs::MetadataExt as _,
     sync::{Mutex, OnceLock},
 };
 
@@ -12,10 +14,26 @@ const ID: &str = "terminal-comparison";
 const LIST: &str = "branch list";
 const COMPARE: &str = "forge comparison";
 const REREAD: &str = "branch reread";
+const TASK_FILE: &str = "unpublished.txt";
+const TASK_BYTES: &[u8] = b"unique unpublished task bytes\n";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum History {
+    Published,
+    MissingTip,
+    Diverged,
+}
+
+#[derive(Debug)]
+struct PublishedHeads {
+    remote: PathBuf,
+    task: Head,
+    advertised: Head,
+}
 
 #[derive(Default)]
 struct Publication {
-    heads: OnceLock<(Head, Head)>,
+    heads: OnceLock<PublishedHeads>,
     reads: Mutex<Vec<&'static str>>,
 }
 
@@ -40,14 +58,20 @@ impl Publication {
                 &format!("{repo}/branches"),
                 get(|ForgeState(forge): ForgeState<Arc<Self>>| async move {
                     forge.reads.lock().unwrap().push(LIST);
-                    Json(json!([forge.branch()]))
+                    Json(json!([branch(
+                        forge.heads.get().unwrap().advertised.as_str()
+                    )]))
                 }),
             )
             .route(
                 &format!("{repo}/branches/main"),
                 get(|ForgeState(forge): ForgeState<Arc<Self>>| async move {
                     forge.reads.lock().unwrap().push(REREAD);
-                    Json(forge.branch())
+                    let heads = forge.heads.get().unwrap();
+                    Json(branch(&git(
+                        &heads.remote,
+                        &["rev-parse", "refs/heads/main"],
+                    )))
                 }),
             )
             .route(
@@ -55,20 +79,31 @@ impl Publication {
                 get(
                     |ForgeState(forge): ForgeState<Arc<Self>>,
                      RoutePath(pair): RoutePath<String>| async move {
-                        let (ancestor, tip) = forge.heads.get().unwrap();
-                        assert_eq!(pair, format!("{ancestor}...{tip}"));
+                        let heads = forge.heads.get().unwrap();
+                        assert_eq!(pair, format!("{}...{}", heads.task, heads.advertised));
                         forge.reads.lock().unwrap().push(COMPARE);
+                        assert_eq!(
+                            git(
+                                &heads.remote,
+                                &[
+                                    "--no-replace-objects",
+                                    "merge-base",
+                                    heads.task.as_str(),
+                                    heads.advertised.as_str(),
+                                ],
+                            ),
+                            heads.task.as_str()
+                        );
                         Json(json!({"status":"ahead"}))
                     },
                 ),
             )
             .with_state(Arc::clone(self))
     }
+}
 
-    fn branch(&self) -> Value {
-        let (_, tip) = self.heads.get().unwrap();
-        json!({"name":"main", "commit":{"sha":tip}})
-    }
+fn branch(tip: &str) -> Value {
+    json!({"name":"main", "commit":{"sha":tip}})
 }
 
 struct ComparisonFixture {
@@ -78,7 +113,7 @@ struct ComparisonFixture {
 }
 
 impl ComparisonFixture {
-    async fn new(phase: Phase, missing_tip: bool) -> Self {
+    async fn new(phase: Phase, history: History) -> Self {
         let forge = Arc::new(Publication::default());
         let fixture = fixture_service_with_forge("never", 0, forge.router()).await;
         let project = fixture.service.fixture();
@@ -89,7 +124,7 @@ impl ComparisonFixture {
         git(&publisher, &["push", "origin", "main"]);
         let tip: Head = git(&publisher, &["rev-parse", "HEAD"]).parse().unwrap();
         assert_ne!(tip, project.start);
-        if !missing_tip {
+        if history != History::MissingTip {
             git(&project.checkout, &["fetch", "origin"]);
         }
         fixture.admit(ID, false).await;
@@ -98,16 +133,46 @@ impl ComparisonFixture {
             .checkout(&project.checkout, REPOSITORY, ID)
             .unwrap();
         checkout.allocate(&project.start).unwrap();
-        let local = checkout.contains(&project.start, &tip);
-        if missing_tip {
-            assert!(
+        let task_head = if history == History::Diverged {
+            fs::write(checkout.path().join(TASK_FILE), TASK_BYTES).unwrap();
+            git(checkout.path(), &["add", TASK_FILE]);
+            create_fixture_commit(checkout.path(), "unpublished task commit");
+            git(checkout.path(), &["rev-parse", "HEAD"])
+                .parse()
+                .unwrap()
+        } else {
+            project.start.clone()
+        };
+        let remote = root.join("remote.git");
+        assert_eq!(
+            git(&remote, &["rev-parse", "refs/heads/main"]),
+            tip.as_str()
+        );
+        let bare_history = git(&remote, &["--no-replace-objects", "rev-list", "--all"]);
+        assert_eq!(
+            bare_history
+                .lines()
+                .any(|commit| commit == task_head.as_str()),
+            history != History::Diverged
+        );
+        let local = checkout.contains(&task_head, &tip);
+        match history {
+            History::Published => assert!(local.unwrap()),
+            History::MissingTip => assert!(
                 matches!(local, Err(nucleus_work::WorkError::Git { .. })),
                 "{local:?}"
-            );
-        } else {
-            assert!(local.unwrap());
+            ),
+            History::Diverged => assert!(!local.unwrap()),
         }
-        forge.heads.set((project.start, tip)).unwrap();
+        assert!(git(checkout.path(), &["status", "--porcelain"]).is_empty());
+        forge
+            .heads
+            .set(PublishedHeads {
+                remote,
+                task: task_head,
+                advertised: tip,
+            })
+            .unwrap();
 
         let command = match phase {
             Phase::Cancelled => Command::Cancel,
@@ -159,6 +224,41 @@ impl ComparisonFixture {
         assert!(state.store.checkout_cleanup(ID).unwrap().is_none());
     }
 
+    async fn assert_retained(&self, reads: &[&str]) {
+        self.forge.reads.lock().unwrap().clear();
+        let service = &self.fixture.service;
+        service
+            .state
+            .lock()
+            .await
+            .schedule
+            .wake(ID, Instant::now(), Priority::Wake);
+        let outcomes = self.pass().await;
+        let [outcome] = outcomes.as_slice() else {
+            panic!("one retention outcome expected")
+        };
+        assert_eq!(outcome.task, ID);
+        assert!(
+            matches!(outcome.result, Err(ServiceError::CheckoutRetained(_))),
+            "{:?}",
+            outcome.result
+        );
+        self.assert_reads(reads);
+        assert_eq!(self.fixture.row(ID).await, self.row);
+        let state = service.state.lock().await;
+        assert!(state.store.terminal_archive_pending(&self.row).unwrap());
+        assert!(state.store.checkout_cleanup(ID).unwrap().is_some());
+        assert!(
+            state
+                .store
+                .checkout_cleanup_resolution(ID)
+                .unwrap()
+                .is_none()
+        );
+        let trash = service.storage.work().path().join(".trash");
+        assert!(!trash.try_exists().unwrap() || fs::read_dir(trash).unwrap().count() == 0);
+    }
+
     async fn retire(&self, pass: impl Future<Output = Vec<PassOutcome>>, missing_tip: bool) {
         let volume = &self.fixture.service.volume;
         let (comparing, release) = volume.gates.install(ID, "comparing published heads");
@@ -184,13 +284,19 @@ impl ComparisonFixture {
             self.assert_reads(&[LIST, REREAD]);
         }
         self.assert_pending(false).await;
+        let project = self.fixture.service.fixture();
+        let path = self.fixture.checkout(ID);
+        assert!(
+            !git(&project.checkout, &["worktree", "list", "--porcelain"])
+                .contains(path.to_str().unwrap())
+        );
     }
 }
 
 #[tokio::test]
 async fn terminal_comparison_parks_until_check_returns_or_the_fallback() {
     for phase in [Phase::Cancelled, Phase::Done] {
-        let case = ComparisonFixture::new(phase, false).await;
+        let case = ComparisonFixture::new(phase, History::Published).await;
         let service = &case.fixture.service;
         let (listed, resume) = service
             .volume
@@ -267,9 +373,95 @@ async fn terminal_comparison_parks_until_check_returns_or_the_fallback() {
 #[tokio::test]
 async fn terminal_comparison_uses_local_git_or_the_forge_for_a_missing_tip() {
     for phase in [Phase::Cancelled, Phase::Done] {
-        for missing_tip in [false, true] {
-            let case = ComparisonFixture::new(phase, missing_tip).await;
-            case.retire(case.pass(), missing_tip).await;
+        for history in [History::Published, History::MissingTip] {
+            let case = ComparisonFixture::new(phase, history).await;
+            case.retire(case.pass(), history == History::MissingTip)
+                .await;
         }
+    }
+}
+
+#[tokio::test]
+async fn terminal_comparison_retains_unpublished_work_with_or_without_a_replacement() {
+    for phase in [Phase::Cancelled, Phase::Done] {
+        let case = ComparisonFixture::new(phase, History::Diverged).await;
+        let heads = case.forge.heads.get().unwrap();
+        let project = case.fixture.service.fixture();
+        let path = case.fixture.checkout(ID);
+        let original = fs::metadata(&path).unwrap();
+        let registrations = || git(&project.checkout, &["worktree", "list", "--porcelain"]);
+        let registered = registrations();
+        assert!(registered.contains(path.to_str().unwrap()));
+        let assert_checkout = || {
+            let current = fs::metadata(&path).unwrap();
+            assert_eq!(
+                (current.dev(), current.ino()),
+                (original.dev(), original.ino())
+            );
+            assert_eq!(fs::read(path.join(TASK_FILE)).unwrap(), TASK_BYTES);
+            assert_eq!(registrations(), registered);
+        };
+
+        case.assert_retained(&[LIST]).await;
+        assert_checkout();
+        let tip = heads.advertised.as_str();
+        let task = heads.task.as_str();
+        git(&project.checkout, &["replace", "--graft", tip, task]);
+        assert_eq!(git(&project.checkout, &["merge-base", task, tip]), task);
+        assert_eq!(
+            git(
+                &project.checkout,
+                &["--no-replace-objects", "merge-base", task, tip]
+            ),
+            project.start.as_str()
+        );
+        assert!(
+            !git(
+                &heads.remote,
+                &["--no-replace-objects", "rev-list", "--all"]
+            )
+            .lines()
+            .any(|commit| commit == task)
+        );
+        case.assert_retained(&[LIST]).await;
+        assert_checkout();
+
+        git(&project.checkout, &["replace", "-d", tip]);
+        assert_eq!(
+            git(&project.checkout, &["merge-base", task, tip]),
+            project.start.as_str()
+        );
+        case.assert_retained(&[LIST]).await;
+        assert_checkout();
+    }
+}
+
+#[tokio::test]
+async fn terminal_comparison_refuses_a_changed_final_tip() {
+    for phase in [Phase::Cancelled, Phase::Done] {
+        let case = ComparisonFixture::new(phase, History::Published).await;
+        let heads = case.forge.heads.get().unwrap();
+        let (comparing, release) = case
+            .fixture
+            .service
+            .volume
+            .gates
+            .install(ID, "comparing published heads");
+        let move_tip = async {
+            entered(comparing).await;
+            case.assert_reads(&[LIST]);
+            git(
+                &heads.remote,
+                &[
+                    "update-ref",
+                    "refs/heads/main",
+                    heads.task.as_str(),
+                    heads.advertised.as_str(),
+                ],
+            );
+            release.send(()).unwrap();
+        };
+        tokio::join!(case.assert_retained(&[LIST, REREAD]), move_tip);
+        assert!(case.fixture.checkout(ID).is_dir());
     }
 }

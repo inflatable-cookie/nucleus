@@ -24,7 +24,7 @@ use nucleus_store::{
     ParentDelivery, ParentResult, StoreError, TaskRow,
 };
 use nucleus_work::{
-    Checkout, CheckoutEntry, Retirement, RetirementStep, TerminalWorkspace, WorkError,
+    Checkout, CheckoutEntry, CommitGraph, Retirement, RetirementStep, TerminalWorkspace, WorkError,
 };
 use tokio::sync::{OwnedMutexGuard, RwLockReadGuard};
 
@@ -564,7 +564,7 @@ impl Service {
             let identity = task.identity();
             self.verify_route(identity, route).await?;
             return Ok(self
-                .is_published_checkout(identity, checkout, &head)
+                .is_published_checkout(identity, checkout, &head, CommitGraph::Original)
                 .await?
                 .then_some(head));
         }

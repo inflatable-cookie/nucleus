@@ -116,6 +116,14 @@ pub enum GitOperation {
     Other,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum CommitGraph {
+    /// Honor the repository's replacement refs.
+    Local,
+    /// Compare the original commit objects.
+    Original,
+}
+
 /// The commit a satisfied prerequisite recorded when it landed on the base.
 #[derive(Debug, Clone)]
 pub struct Landing {
@@ -1338,10 +1346,30 @@ impl Checkout<'_> {
     /// # Errors
     /// Returns an error if either commit or its history is unreadable.
     pub fn contains(&self, ancestor: &Head, tip: &Head) -> Result<bool, WorkError> {
-        let common = self.git(
-            &self.repository,
-            &["merge-base", ancestor.as_str(), tip.as_str()],
-        )?;
+        self.contains_in_graph(ancestor, tip, CommitGraph::Local)
+    }
+
+    /// Prove ancestry in the chosen graph using the registered Git object store.
+    ///
+    /// # Errors
+    /// Returns an error if either commit or its history is unreadable.
+    pub fn contains_in_graph(
+        &self,
+        ancestor: &Head,
+        tip: &Head,
+        graph: CommitGraph,
+    ) -> Result<bool, WorkError> {
+        let args = [
+            "--no-replace-objects",
+            "merge-base",
+            ancestor.as_str(),
+            tip.as_str(),
+        ];
+        let args = match graph {
+            CommitGraph::Local => &args[1..],
+            CommitGraph::Original => &args,
+        };
+        let common = self.git(&self.repository, args)?;
         Ok(common.trim() == ancestor.as_str())
     }
 

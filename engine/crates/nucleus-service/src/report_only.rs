@@ -10,7 +10,7 @@ use nucleus_store::{
     DispatchMode, EventDraft, StoreError, TaskRow,
     planning::{Lane, WriteAt},
 };
-use nucleus_work::{Checkout, WorkError};
+use nucleus_work::{Checkout, CommitGraph, WorkError};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -929,7 +929,7 @@ impl Service {
             ));
         }
         if self
-            .is_published_checkout(identity, checkout, &head)
+            .is_published_checkout(identity, checkout, &head, CommitGraph::Local)
             .await?
         {
             Ok(Some(head))
@@ -945,10 +945,11 @@ impl Service {
         identity: &Identity,
         checkout: &Checkout<'_>,
         head: &Head,
+        graph: CommitGraph,
     ) -> Result<bool, ServiceError> {
         self.check_forge_ready()?;
         let branches = report_branches(identity, checkout)?;
-        self.verify_published_head(checkout, head, &branches, &identity.base)
+        self.verify_published_head(checkout, head, &branches, &identity.base, graph)
             .await
             .inspect_err(|error| {
                 if let ServiceError::Forge(error) = error {
@@ -963,6 +964,7 @@ impl Service {
         head: &Head,
         branches: &Branches,
         base: &str,
+        graph: CommitGraph,
     ) -> Result<bool, ServiceError> {
         let mut advertised = self.forge.published_branches(branches).await?;
         advertised.sort_by_key(|(branch, _)| {
@@ -986,7 +988,7 @@ impl Service {
                     checkout,
                     "comparing published heads",
                     Limit::Check,
-                    move |checkout| checkout.contains(&ancestor, &descendant),
+                    move |checkout| checkout.contains_in_graph(&ancestor, &descendant, graph),
                 )
                 .await;
             let contained = match local {
