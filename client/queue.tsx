@@ -40,7 +40,12 @@ import {
 import { normalizeRepositoryOrigin } from "../shared/lanes";
 import { laneProjects } from "../shared/lane-finder";
 import { errorText, readErrorText, storedBoardErrorText } from "./error-text";
-import { LaneScreen, isPapercut, type LaneDraft } from "./lane-screen";
+import {
+  LaneScreen,
+  draftAfterSave,
+  isPapercut,
+  type LaneDraft,
+} from "./lane-screen";
 import { projectName } from "./board/text";
 import { BoardHeader } from "./board/header";
 import {
@@ -809,17 +814,20 @@ export function MainSurface({
                       draft={laneDraft}
                       onDraft={setLaneDraft}
                       onSaveDocument={async ({ version, text }) => {
+                        // The save is for the lane that was open when it was submitted.
                         await saveLaneDocument({
                           ...planningLaneRef,
                           version,
                           text,
                           author: "operator (board)",
                         });
-                        setLaneDraft(null);
-                        await queryClient.invalidateQueries({
+                        void queryClient.invalidateQueries({
                           queryKey: ["nucleus", "lane-document"],
                         });
                       }}
+                      onSaved={(saved) =>
+                        setLaneDraft((current) => draftAfterSave(current, saved))
+                      }
                       onRetryDocument={() => void documentQuery.refetch()}
                       readVersion={(version) =>
                         fetchLaneDocument({

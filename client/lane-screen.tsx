@@ -59,6 +59,17 @@ export type LaneListRead<T> = {
  */
 export type LaneDraft = { base: number; text: string; start: string };
 
+/**
+ * The draft after a save of `saved` completes. Only the draft that was submitted is cleared. A draft that
+ * replaced it while the save was in flight (for this lane or, after a lane change, another one) stays.
+ */
+export function draftAfterSave(
+  current: LaneDraft | null,
+  saved: LaneDraft,
+): LaneDraft | null {
+  return current === saved ? null : current;
+}
+
 type Mode = "preview" | "read" | "edit";
 
 export const LANE_PREVIEW_LINES = 8;
@@ -236,6 +247,7 @@ export function LaneScreen({
   draft,
   onDraft,
   onSaveDocument,
+  onSaved,
   onRetryDocument,
   readVersion,
   tasks,
@@ -260,6 +272,11 @@ export function LaneScreen({
   onDraft: (draft: LaneDraft | null) => void;
   /** Saves `text` as the next version after `version`. Rejects when the save is refused; the draft is kept. */
   onSaveDocument: (input: { version: number; text: string }) => Promise<void>;
+  /**
+   * Called once the submitted draft is saved. The parent clears it with `draftAfterSave`, so the completion
+   * can run after the operator has moved on without clearing text that now belongs to another draft.
+   */
+  onSaved: (saved: LaneDraft) => void;
   onRetryDocument: () => void;
   readVersion: (version: number) => Promise<LaneDocumentVersion | null>;
   tasks: { total?: number; error?: boolean; rows?: React.ReactNode };
@@ -351,11 +368,13 @@ export function LaneScreen({
 
   const save = async () => {
     if (!draft || saveBlock) return;
+    // The completion reports this draft, not whatever the parent holds by the time the save lands.
+    const submitted = draft;
     setSaving(true);
     setSaveError("");
     try {
-      await onSaveDocument({ version: draft.base, text: draft.text });
-      onDraft(null);
+      await onSaveDocument({ version: submitted.base, text: submitted.text });
+      onSaved(submitted);
       setMode("preview");
     } catch (error) {
       setSaveError(message(error));
