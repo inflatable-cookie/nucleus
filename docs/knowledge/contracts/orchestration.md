@@ -304,8 +304,10 @@ observed head, merge commit and reason with the task's outcome. See
 
 Nucleus records each merge attempt before the PUT leaves: the task, PR, head and
 base tip, the count of unanswered attempts and the last attempt time. A write
-withheld before sending records nothing. A refusal or head mismatch clears the
-count. A rate-limit reply removes only its own attempt. A positive merge receipt
+withheld before sending records nothing. A definite client-error refusal
+(excluding 408 Request Timeout and rate-limit deferrals) or a 409 head mismatch
+clears the count; HTTP redirects are not followed and stay unanswered like other
+unconfirmed responses. A rate-limit reply removes only its own attempt. A positive merge receipt
 (merged, with its merge commit) clears the unanswered count and bars further
 merge PUTs for that PR and head. Nucleus commits the receipt against the exact
 claim before starting the follow-up read. A stale claim or a failed commit ends
