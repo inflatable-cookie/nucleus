@@ -736,6 +736,43 @@ async fn pending_inbox_request(listener: &TcpListener) -> BufReader<TcpStream> {
     .expect("agent must start the inbox attachment")
 }
 
+// A stopped child models startup before it can process stdin. The readiness
+// handshake must complete before the separate attachment deadline begins.
+#[tokio::test]
+async fn attachment_deadline_starts_after_child_readiness() {
+    use nix::{
+        sys::signal::{Signal, kill},
+        unistd::Pid,
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let pointer = home.path().join("inbox.json");
+    write_pointer(
+        &pointer,
+        &InboxBinding {
+            session_id: SESSION.into(),
+            endpoint: listener.local_addr().unwrap(),
+            inbox_credential: [5; 32],
+        },
+    );
+    let mut agent = AgentIo::spawn(Some(&pointer), Some(home.path()));
+    let pid = Pid::from_raw(agent.child.id().unwrap().try_into().unwrap());
+    kill(pid, Signal::SIGSTOP).unwrap();
+    agent
+        .request(0, "initialize", json!({"protocolVersion":1}))
+        .await;
+    agent.request(1, "session/new", json!({})).await;
+    assert!(
+        tokio::time::timeout(Duration::from_secs(3), listener.accept())
+            .await
+            .is_err()
+    );
+    kill(pid, Signal::SIGCONT).unwrap();
+    assert_eq!(agent.response(0).await["result"]["protocolVersion"], 1);
+    let _socket = pending_inbox_request(&listener).await;
+}
+
 #[tokio::test]
 async fn attachment_limits_refuse_excess_requests_and_release_failed_slots() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -743,6 +780,12 @@ async fn attachment_limits_refuse_excess_requests_and_release_failed_slots() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().canonicalize().unwrap();
     let mut agent = AgentIo::spawn(Some(&root), Some(&root));
+    assert_eq!(
+        agent
+            .call(0, "initialize", json!({"protocolVersion":1}))
+            .await["result"]["protocolVersion"],
+        1
+    );
     let mut sockets = Vec::new();
     let mut sessions = Vec::new();
     for id in 1..=9_u8 {
@@ -832,6 +875,12 @@ async fn broken_stdout_abandons_an_attach_with_stdin_open() {
         },
     );
     let mut agent = AgentIo::spawn(Some(&pointer), Some(home.path()));
+    assert_eq!(
+        agent
+            .call(0, "initialize", json!({"protocolVersion":1}))
+            .await["result"]["protocolVersion"],
+        1
+    );
     agent
         .send(json!({"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}))
         .await;
