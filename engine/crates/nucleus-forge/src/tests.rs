@@ -262,6 +262,7 @@ async fn a_lost_merge_reply_reconciles_the_same_pr_without_resubmission() {
         Some(pull('a', false)),
         Some(checks('a', "SUCCESS")),
         Some(pull('a', false)),
+        Some(checks('a', "SUCCESS")),
         None,
         Some(pull('a', true)),
         Some(pull('a', true)),
@@ -409,6 +410,7 @@ async fn a_missing_rest_merge_commit_uses_the_exact_graphql_merge() {
         Some(pull('a', false)),
         Some(checks('a', "SUCCESS")),
         Some(pull('a', false)),
+        Some(checks('a', "SUCCESS")),
         None,
         Some(merged_without_commit()),
         Some(graph.clone()),
@@ -435,7 +437,7 @@ async fn a_missing_rest_merge_commit_uses_the_exact_graphql_merge() {
             .count(),
         1
     );
-    for index in [5, 7] {
+    for index in [6, 8] {
         let request = &requests[index];
         assert!(request.method_and_path.starts_with("POST /graphql "));
         let body = request.body.as_ref().expect("GraphQL body");
@@ -502,10 +504,15 @@ async fn a_new_head_or_unfinished_checks_do_not_send_a_merge() {
 }
 
 fn ready_preflight() -> Vec<Option<FixtureReply>> {
-    [pull('a', false), checks('a', "SUCCESS"), pull('a', false)]
-        .into_iter()
-        .map(|value| Some(FixtureReply::ok(value)))
-        .collect()
+    [
+        pull('a', false),
+        checks('a', "SUCCESS"),
+        pull('a', false),
+        checks('a', "SUCCESS"),
+    ]
+    .into_iter()
+    .map(|value| Some(FixtureReply::ok(value)))
+    .collect()
 }
 
 #[tokio::test]
@@ -615,7 +622,7 @@ async fn a_rate_limited_put_returns_the_deadline_without_readback() {
         assert!(
             matches!(attempt.observed, Err(ForgeError::Deferred { until: read_until }) if read_until == until)
         );
-        assert_eq!(calls.join().expect("HTTP requests").len(), 4);
+        assert_eq!(calls.join().expect("HTTP requests").len(), 5);
     }
 }
 
@@ -649,7 +656,7 @@ async fn a_secondary_limit_body_defers_even_when_primary_requests_remain() {
         if let Some(expected) = expected {
             assert_eq!(until, expected);
         }
-        assert_eq!(calls.join().expect("no readback").len(), 4);
+        assert_eq!(calls.join().expect("no readback").len(), 5);
     }
 }
 
@@ -755,7 +762,7 @@ async fn a_retargeted_base_is_checked_before_and_after_the_put() {
         .expect("write and readback");
     assert_eq!(attempt.write, MergeWrite::Merged { commit: sha('f') });
     assert!(matches!(attempt.observed, Err(ForgeError::BaseChanged)));
-    assert_eq!(calls.join().expect("HTTP requests").len(), 5);
+    assert_eq!(calls.join().expect("HTTP requests").len(), 6);
 }
 
 #[tokio::test]
@@ -882,8 +889,9 @@ async fn merge_gate_blocks_github_required_failure_and_allows_non_required_failu
     });
     let (forge, calls) = server(vec![
         Some(pull('a', false)),
-        Some(optional_failed),
+        Some(optional_failed.clone()),
         Some(pull('a', false)),
+        Some(optional_failed),
         Some(json!({"merged": true, "sha": sha('f')})),
         Some(pull('a', true)),
     ]);
@@ -898,8 +906,8 @@ async fn merge_gate_blocks_github_required_failure_and_allows_non_required_failu
         requests[1].body.as_ref().expect("GraphQL request")["variables"]["namedChecks"],
         true
     );
-    assert!(requests[3].method_and_path.starts_with("PUT "));
-    assert_eq!(requests[3].body.as_ref().unwrap()["sha"], json!(sha('a')));
+    assert!(requests[4].method_and_path.starts_with("PUT "));
+    assert_eq!(requests[4].body.as_ref().unwrap()["sha"], json!(sha('a')));
 }
 
 #[tokio::test]
@@ -927,8 +935,9 @@ async fn merge_gate_allows_optional_pending_when_required_checks_pass() {
         ]);
         let (forge, calls) = server(vec![
             Some(pull('a', false)),
-            Some(response),
+            Some(response.clone()),
             Some(pull('a', false)),
+            Some(response),
             Some(json!({"merged": true, "sha": sha('f')})),
             Some(pull('a', true)),
         ]);
@@ -943,8 +952,8 @@ async fn merge_gate_allows_optional_pending_when_required_checks_pass() {
         );
         assert!(matches!(attempt.observed, Ok(Forge::Merged { .. })));
         let requests = calls.join().expect("HTTP requests");
-        assert!(requests[3].method_and_path.starts_with("PUT "));
-        assert_eq!(requests[3].body.as_ref().unwrap()["sha"], json!(sha('a')));
+        assert!(requests[4].method_and_path.starts_with("PUT "));
+        assert_eq!(requests[4].body.as_ref().unwrap()["sha"], json!(sha('a')));
     }
 }
 
@@ -1082,8 +1091,9 @@ async fn fallback_merge_gate_merges_passing_skipped_or_absent_checks_and_holds_i
         response["data"]["repository"]["pullRequest"]["statusCheckRollup"] = rollup;
         let (forge, calls) = server(vec![
             Some(pull('a', false)),
-            Some(response),
+            Some(response.clone()),
             Some(pull('a', false)),
+            Some(response),
             Some(json!({"merged": true, "sha": sha('f')})),
             Some(pull('a', true)),
         ]);
@@ -1094,8 +1104,8 @@ async fn fallback_merge_gate_merges_passing_skipped_or_absent_checks_and_holds_i
         assert_eq!(attempt.write, MergeWrite::Merged { commit: sha('f') });
         assert!(matches!(attempt.observed, Ok(Forge::Merged { .. })));
         let requests = calls.join().expect("HTTP requests");
-        assert!(requests[3].method_and_path.starts_with("PUT "));
-        assert_eq!(requests[3].body.as_ref().unwrap()["sha"], json!(sha('a')));
+        assert!(requests[4].method_and_path.starts_with("PUT "));
+        assert_eq!(requests[4].body.as_ref().unwrap()["sha"], json!(sha('a')));
     }
 
     // Incomplete inventory with no required check seen yet stays Unknown instead of assuming fallback.
@@ -1332,6 +1342,8 @@ async fn merge_checks_read_the_required_context_on_the_second_page() {
         Some(pending_page(Some("page-two"), &json!(first))),
         Some(pending_page(None, &second)),
         Some(pull('a', false)),
+        Some(pending_page(Some("page-two"), &json!(first))),
+        Some(pending_page(None, &second)),
         Some(json!({"merged": true, "sha": sha('f')})),
         Some(pull('a', true)),
     ]);
@@ -1350,8 +1362,12 @@ async fn merge_checks_read_the_required_context_on_the_second_page() {
         calls[2].body.as_ref().unwrap()["variables"]["after"],
         "page-two"
     );
-    assert!(calls[4].method_and_path.starts_with("PUT "));
-    assert_eq!(calls[4].body.as_ref().unwrap()["sha"], json!(sha('a')));
+    assert_eq!(
+        calls[5].body.as_ref().unwrap()["variables"]["after"],
+        "page-two"
+    );
+    assert!(calls[6].method_and_path.starts_with("PUT "));
+    assert_eq!(calls[6].body.as_ref().unwrap()["sha"], json!(sha('a')));
 }
 
 #[tokio::test]
@@ -1473,7 +1489,7 @@ async fn a_missing_review_decision_stops_before_another_page_or_merge_put() {
         if paged {
             // Independently read the available second page. Its explicit null is valid.
             let second = forge
-                .query_pull(&target, CHECKS_QUERY, true, cursor)
+                .query_pull(None, &target, CHECKS_QUERY, true, cursor)
                 .await
                 .unwrap();
             assert!(matches!(
@@ -1648,6 +1664,9 @@ async fn a_paced_merge_decides_from_a_target_read_after_its_wait() {
         }
         let mut responses = ready_preflight();
         responses[2] = Some(latest);
+        if case != "stopped" {
+            responses.truncate(3);
+        }
         if case == "behind" {
             responses.push(Some(FixtureReply::ok(json!({"status": "diverged"}))));
         }
@@ -1661,10 +1680,8 @@ async fn a_paced_merge_decides_from_a_target_read_after_its_wait() {
             })
             .await;
         match (case, result) {
-            ("branch", Err(ForgeError::BaseChanged)) => {}
-            ("quota", Ok(attempt)) => {
-                assert!(matches!(attempt.write, MergeWrite::Deferred { .. }));
-            }
+            ("branch", Err(ForgeError::BaseChanged))
+            | ("quota", Err(ForgeError::Deferred { .. })) => {}
             ("stopped", Ok(attempt)) => assert_eq!(attempt.write, MergeWrite::Withheld),
             ("base" | "behind", Ok(attempt)) => {
                 assert_eq!(attempt.write, MergeWrite::Skipped);
@@ -1685,7 +1702,7 @@ async fn a_paced_merge_decides_from_a_target_read_after_its_wait() {
         assert!(
             calls[2..]
                 .iter()
-                .all(|call| { call.method_and_path.starts_with("GET ") && call.at >= until })
+                .all(|call| !call.method_and_path.starts_with("PUT ") && call.at >= until)
         );
     }
 }
@@ -1693,15 +1710,18 @@ async fn a_paced_merge_decides_from_a_target_read_after_its_wait() {
 #[tokio::test]
 async fn a_paced_merge_and_a_concurrent_ancestry_check_share_one_comparison() {
     let target = branches().target(PR_URL).expect("target");
-    let mut responses = ready_preflight();
-    responses.extend(
-        [
-            json!({"status": "ahead"}),
-            json!({"merged": true, "sha": sha('f')}),
-            pull('a', true),
-        ]
-        .map(|body| Some(FixtureReply::ok(body))),
-    );
+    let responses = [
+        pull('a', false),
+        checks('a', "SUCCESS"),
+        pull('a', false),
+        json!({"status": "ahead"}),
+        checks('a', "SUCCESS"),
+        json!({"merged": true, "sha": sha('f')}),
+        pull('a', true),
+    ]
+    .into_iter()
+    .map(|body| Some(FixtureReply::ok(body)))
+    .collect();
     let (forge, calls) = scripted(responses);
     let until = paced(&forge).await;
     let task = task_with_approval();
@@ -1727,7 +1747,8 @@ async fn a_paced_merge_and_a_concurrent_ancestry_check_share_one_comparison() {
     assert!(contains.expect("ancestry"));
     let calls = calls.join().expect("HTTP requests");
     assert!(calls[3].method_and_path.contains("/compare/"));
-    assert!(calls[4].method_and_path.starts_with("PUT "));
+    assert!(calls[4].method_and_path.starts_with("POST /graphql "));
+    assert!(calls[5].method_and_path.starts_with("PUT "));
 }
 
 #[tokio::test]
@@ -2171,7 +2192,7 @@ async fn readback_rules_hold_when_graphql_checks_fail_after_a_write() {
             checks: CheckState::BaseMoved,
         }
     );
-    assert_eq!(calls.join().unwrap().len(), 6);
+    assert_eq!(calls.join().unwrap().len(), 7);
 
     let mut head_mismatch = ready_preflight();
     head_mismatch.extend([
@@ -2197,7 +2218,7 @@ async fn readback_rules_hold_when_graphql_checks_fail_after_a_write() {
         attempt.observed,
         Err(ForgeError::HeadNotRefreshed)
     ));
-    assert_eq!(calls.join().unwrap().len(), 6);
+    assert_eq!(calls.join().unwrap().len(), 7);
 }
 
 #[tokio::test]
@@ -2312,7 +2333,7 @@ async fn merge_write_redirects_stay_unknown_while_client_errors_remain_refusals(
             attempt.observed
         );
         let requests = calls.join().expect("HTTP requests");
-        assert_eq!(requests.len(), 6, "status {status}");
+        assert_eq!(requests.len(), 7, "status {status}");
         assert_eq!(
             requests
                 .iter()
@@ -2340,6 +2361,7 @@ async fn unreadable_redirect_merge_reply_stays_unknown_without_following() {
         (200, pull('a', false).to_string()),
         (200, checks('a', "SUCCESS").to_string()),
         (200, pull('a', false).to_string()),
+        (200, checks('a', "SUCCESS").to_string()),
         (307, String::new()),
         (200, pull('a', false).to_string()),
         (200, checks('a', "SUCCESS").to_string()),
@@ -2406,7 +2428,7 @@ async fn unreadable_redirect_merge_reply_stays_unknown_without_following() {
         })
     ));
     let requests = calls.join().expect("HTTP requests");
-    assert_eq!(requests.len(), 6);
+    assert_eq!(requests.len(), 7);
     assert_eq!(
         requests
             .iter()
@@ -2419,4 +2441,290 @@ async fn unreadable_redirect_merge_reply_stays_unknown_without_following() {
             .iter()
             .all(|line| !line.contains("/redirected/merge"))
     );
+}
+
+fn fallback_checks_reply(state: &str, merge_state: &str, nodes: &Value) -> Value {
+    let mut reply = checks('a', state);
+    let pr = &mut reply["data"]["repository"]["pullRequest"];
+    pr["mergeStateStatus"] = json!(merge_state);
+    pr["statusCheckRollup"]["contexts"] = json!({
+        "pageInfo": {"hasNextPage": false, "endCursor": null},
+        "nodes": nodes,
+    });
+    reply
+}
+
+fn initial_fallback_ready() -> Value {
+    fallback_checks_reply(
+        "SUCCESS",
+        "CLEAN",
+        &json!([
+            {"__typename": "CheckRun", "name": "ci", "conclusion": "SUCCESS", "isRequired": false},
+            {"__typename": "StatusContext", "context": "lint", "state": "SUCCESS", "isRequired": false}
+        ]),
+    )
+}
+
+fn regressed_post_pacing_replies(case: &str) -> Vec<Option<FixtureReply>> {
+    match case {
+        "pending" => vec![Some(FixtureReply::ok(fallback_checks_reply(
+            "PENDING",
+            "CLEAN",
+            &json!([
+                {"__typename": "CheckRun", "name": "ci", "conclusion": null, "isRequired": false}
+            ]),
+        )))],
+        "failed" => vec![Some(FixtureReply::ok(fallback_checks_reply(
+            "FAILURE",
+            "UNSTABLE",
+            &json!([
+                {"__typename": "CheckRun", "name": "ci", "conclusion": "FAILURE", "isRequired": false}
+            ]),
+        )))],
+        "paged_failed" => {
+            let mut page_one = check_page(
+                'a',
+                'b',
+                Some("page-2"),
+                &json!([
+                    {"__typename": "CheckRun", "name": "ci", "conclusion": "SUCCESS", "isRequired": false}
+                ]),
+            );
+            let mut page_two = check_page(
+                'a',
+                'b',
+                None,
+                &json!([
+                    {"__typename": "CheckRun", "name": "late", "conclusion": "FAILURE", "isRequired": false}
+                ]),
+            );
+            for page in [&mut page_one, &mut page_two] {
+                let pr = &mut page["data"]["repository"]["pullRequest"];
+                pr["statusCheckRollup"]["state"] = json!("FAILURE");
+                pr["mergeStateStatus"] = json!("UNSTABLE");
+            }
+            vec![
+                Some(FixtureReply::ok(page_one)),
+                Some(FixtureReply::ok(page_two)),
+            ]
+        }
+        "unknown" => vec![Some(FixtureReply {
+            status: 502,
+            headers: "",
+            body: json!({}),
+        })],
+        "rate_limited" => vec![Some(FixtureReply {
+            status: 200,
+            headers: "X-RateLimit-Reset: 2000000000\r\n",
+            body: json!({
+                "data": {"repository": null},
+                "errors": [{"type": "RATE_LIMITED"}]
+            }),
+        })],
+        _ => unreachable!(),
+    }
+}
+
+#[tokio::test]
+async fn a_paced_merge_skips_when_fallback_checks_regress_after_the_account_wait() {
+    let target = branches().target(PR_URL).expect("target");
+    for case in [
+        "pending",
+        "failed",
+        "paged_failed",
+        "unknown",
+        "rate_limited",
+    ] {
+        let mut responses = vec![
+            Some(FixtureReply::ok(pull('a', false))),
+            Some(FixtureReply::ok(initial_fallback_ready())),
+            Some(FixtureReply::ok(pull('a', false))),
+        ];
+        responses.extend(regressed_post_pacing_replies(case));
+        let (forge, calls) = scripted(responses);
+        let until = paced(&forge).await;
+        let mut admissions = 0_u8;
+        let result = forge
+            .merge_and_readback(&task_with_approval(), &target, false, |_| {
+                admissions += 1;
+                admitted()
+            })
+            .await;
+        match (case, result) {
+            ("pending", Ok(attempt)) => {
+                assert_eq!(attempt.write, MergeWrite::Skipped);
+                assert!(matches!(
+                    attempt.observed,
+                    Ok(Forge::Open {
+                        checks: CheckState::Pending,
+                        ..
+                    })
+                ));
+            }
+            ("failed" | "paged_failed", Ok(attempt)) => {
+                let expected = if case == "failed" { "ci" } else { "late" };
+                assert_eq!(attempt.write, MergeWrite::Skipped);
+                assert!(matches!(
+                    attempt.observed,
+                    Ok(Forge::Open {
+                        checks: CheckState::FailedRequired(ref names),
+                        ..
+                    }) if names == &vec![expected.to_owned()]
+                ));
+            }
+            ("unknown", Ok(attempt)) => {
+                assert_eq!(attempt.write, MergeWrite::Skipped);
+                assert!(matches!(
+                    attempt.observed,
+                    Ok(Forge::Open {
+                        checks: CheckState::Unknown,
+                        ..
+                    })
+                ));
+            }
+            ("rate_limited", Err(ForgeError::Deferred { .. })) => {}
+            (_, result) => panic!("{case}: {result:?}"),
+        }
+        assert_eq!(admissions, 0, "{case}");
+        let calls = calls.join().expect("HTTP requests");
+        assert!(calls[2..].iter().all(|call| call.at >= until), "{case}");
+        assert!(
+            calls
+                .iter()
+                .all(|call| !call.method_and_path.starts_with("PUT ")),
+            "{case}"
+        );
+        if case == "paged_failed" {
+            assert_eq!(
+                calls[4].body.as_ref().unwrap()["variables"]["after"],
+                "page-2"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_paced_merge_completes_when_revalidated_checks_remain_ready() {
+    let target = branches().target(PR_URL).expect("target");
+    for case in ["required_ok_optional_pending", "no_checks", "ready"] {
+        let rechecked = match case {
+            "required_ok_optional_pending" => {
+                let mut reply = fallback_checks_reply(
+                    "PENDING",
+                    "UNSTABLE",
+                    &json!([
+                        {"__typename": "CheckRun", "name": "ci", "conclusion": "SUCCESS", "isRequired": true},
+                        {"__typename": "CheckRun", "name": "preview", "conclusion": null, "isRequired": false}
+                    ]),
+                );
+                reply["data"]["repository"]["pullRequest"]["reviewDecision"] = json!("APPROVED");
+                reply
+            }
+            "no_checks" => {
+                let mut reply = checks('a', "SUCCESS");
+                reply["data"]["repository"]["pullRequest"]["statusCheckRollup"] = Value::Null;
+                reply
+            }
+            "ready" => initial_fallback_ready(),
+            _ => unreachable!(),
+        };
+        let responses = [
+            pull('a', false),
+            initial_fallback_ready(),
+            pull('a', false),
+            rechecked,
+            json!({"merged": true, "sha": sha('f')}),
+            pull('a', true),
+        ]
+        .into_iter()
+        .map(|body| Some(FixtureReply::ok(body)))
+        .collect();
+        let (forge, calls) = scripted(responses);
+        let until = paced(&forge).await;
+        let mut admissions = 0_u8;
+        let attempt = forge
+            .merge_and_readback(&task_with_approval(), &target, false, |_| {
+                admissions += 1;
+                admitted()
+            })
+            .await
+            .expect("ready merge completes");
+        assert_eq!(
+            attempt.write,
+            MergeWrite::Merged { commit: sha('f') },
+            "{case}"
+        );
+        assert!(
+            matches!(attempt.observed, Ok(Forge::Merged { .. })),
+            "{case}"
+        );
+        assert_eq!(admissions, 1, "{case}");
+        let calls = calls.join().expect("HTTP requests");
+        assert!(calls[2..].iter().all(|call| call.at >= until), "{case}");
+        assert!(calls[4].method_and_path.starts_with("PUT "), "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_paced_merge_serializes_post_pacing_checks_and_put_in_one_account_turn() {
+    let target = branches().target(PR_URL).expect("target");
+    let page_one = check_page(
+        'a',
+        'b',
+        Some("p2"),
+        &json!([
+            {"__typename": "CheckRun", "name": "a", "conclusion": "SUCCESS", "isRequired": false}
+        ]),
+    );
+    let page_two = check_page(
+        'a',
+        'b',
+        None,
+        &json!([
+            {"__typename": "CheckRun", "name": "b", "conclusion": "SUCCESS", "isRequired": false}
+        ]),
+    );
+    let responses = [
+        pull('a', false),
+        checks('a', "SUCCESS"),
+        pull('a', false),
+        page_one,
+        page_two,
+        json!({"merged": true, "sha": sha('f')}),
+        json!({"name": "main", "commit": {"sha": sha('b')}}),
+        pull('a', true),
+    ]
+    .into_iter()
+    .map(|body| Some(FixtureReply::ok(body)))
+    .collect();
+    let (forge, calls) = scripted(responses);
+    let until = paced(&forge).await;
+    let task = task_with_approval();
+    let merge = forge.merge_and_readback(&task, &target, false, |_| {
+        assert!(std::time::Instant::now() >= until);
+        admitted()
+    });
+    let concurrent = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        forge.branch_head(&target.branches, "main").await
+    };
+    let (attempt, tip) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(merge, concurrent)
+    })
+    .await
+    .expect("no deadlock");
+    assert_eq!(
+        attempt.expect("merge").write,
+        MergeWrite::Merged { commit: sha('f') }
+    );
+    assert_eq!(tip.expect("branch head"), sha('b'));
+    let calls = calls.join().expect("HTTP requests");
+    let turn = calls[2..6]
+        .iter()
+        .map(|call| call.method_and_path.as_str())
+        .collect::<Vec<_>>();
+    assert!(turn[0].starts_with(&format!("GET {PR_PATH} ")));
+    assert!(turn[1].starts_with("POST /graphql "));
+    assert!(turn[2].starts_with("POST /graphql "));
+    assert!(turn[3].starts_with(&format!("PUT {PR_PATH}/merge ")));
 }

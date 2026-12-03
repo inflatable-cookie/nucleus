@@ -277,14 +277,17 @@ merge turn ([Spec 070 ruling 13](../specs/070-small-engine.md#rulings)).
 
 For the final target check, after its preflight the merge write waits for the
 GitHub account and write pacing. It then keeps that account turn while it reads
-the PR again, makes the opted-in comparison (a cached proof is reused), reads
-Dispatch, records the attempt and sends the PUT. A changed head, base tip or
-base branch seen by that read sends nothing and records no attempt.
+the PR again, makes the opted-in comparison (a cached proof is reused),
+revalidates the gating checks at that head and base (including paged rollups),
+reads Dispatch, records the attempt and sends the PUT. A changed head, base tip,
+base branch or non-ready or unknown gating check state seen by those reads sends
+nothing and records no attempt.
 
-GitHub's merge PUT guards only the head SHA. A base push or retarget after the
-final read, before GitHub handles the PUT, isn't refused remotely, and Nucleus
-promises no atomic base comparison. The readback verifies the base branch
-afterwards.
+GitHub's merge PUT guards only the head SHA (and GitHub's own branch-protection
+rules when configured). A check transition, base push or retarget after the
+final read, before GitHub handles the PUT, isn't atomic with the PUT, and
+Nucleus promises no guarantee beyond the observations GitHub exposes. The
+readback verifies the base branch afterwards.
 
 Dispatch Stop withholds the merge PUT and the review POST
 ([Spec 070 ruling 60](../specs/070-small-engine.md#rulings)). Nucleus reads the

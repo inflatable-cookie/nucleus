@@ -1689,3 +1689,87 @@ async fn redirected_merge_with_failed_readback_still_blocks_fourth_put() {
     server.abort();
     assert!(server.await.unwrap_err().is_cancelled());
 }
+
+#[tokio::test]
+async fn fallback_checks_turning_pending_or_failed_during_pacing_record_no_attempt_or_put() {
+    let fallback_reply = |head: &Head, state: &str, merge_state: &str, conclusion: Value| {
+        let mut reply = forge_checks(head);
+        let pr = &mut reply["data"]["repository"]["pullRequest"];
+        pr["mergeStateStatus"] = json!(merge_state);
+        pr["statusCheckRollup"] = json!({
+            "state": state,
+            "contexts": {
+                "pageInfo": {"hasNextPage": false, "endCursor": null},
+                "nodes": [{
+                    "__typename": "CheckRun",
+                    "name": "ci",
+                    "conclusion": conclusion,
+                    "isRequired": false,
+                }],
+            }
+        });
+        reply
+    };
+    for case in ["pending", "failed", "ready"] {
+        let (remote, _home, service, server) = approved(&[MergeReply::MergedReceipt]).await;
+        let head = service.fixture().start.clone();
+        *remote.graphql_reply.lock().unwrap() = Some((
+            StatusCode::OK,
+            fallback_reply(&head, "SUCCESS", "CLEAN", json!("SUCCESS")),
+        ));
+        // Hold the post-pacing target read (after pass observation and merge preflight).
+        remote.hold_nth("pull", 3);
+        let mutate = async {
+            remote.held.notified().await;
+            match case {
+                "pending" => {
+                    *remote.graphql_reply.lock().unwrap() = Some((
+                        StatusCode::OK,
+                        fallback_reply(&head, "PENDING", "CLEAN", Value::Null),
+                    ));
+                }
+                "failed" => {
+                    *remote.graphql_reply.lock().unwrap() = Some((
+                        StatusCode::OK,
+                        fallback_reply(&head, "FAILURE", "UNSTABLE", json!("FAILURE")),
+                    ));
+                }
+                "ready" => {}
+                _ => unreachable!(),
+            }
+            remote.release.notify_one();
+        };
+        let (result, ()) = tokio::join!(advance(&service), mutate);
+        let action = result.expect("advance merge");
+        match case {
+            "pending" => {
+                assert_eq!(action, Action::Wait(WaitReason::ChecksPending));
+                assert_eq!(sent(&remote), 0);
+                assert!(recorded(&service).await.is_none());
+                assert_eq!(
+                    service.task(TASK).await.unwrap().task.phase(),
+                    Phase::Merging
+                );
+            }
+            "failed" => {
+                assert_eq!(action, Action::Ask(Question::Repair(Repair::MergeBlocked)));
+                assert_eq!(sent(&remote), 0);
+                assert!(recorded(&service).await.is_none());
+                assert_eq!(
+                    service.task(TASK).await.unwrap().task.question(),
+                    Some(&Question::Repair(Repair::MergeBlocked))
+                );
+            }
+            "ready" => {
+                assert_eq!(action, Action::Advance(Phase::Closing));
+                assert_eq!(sent(&remote), 1);
+                let attempts = recorded(&service).await.expect("merge receipt recorded");
+                assert_eq!(attempts.unanswered, 0);
+                assert_eq!(attempts.receipt, Some(RECEIPT_SHA.parse().unwrap()));
+            }
+            _ => unreachable!(),
+        }
+        server.abort();
+        assert!(server.await.unwrap_err().is_cancelled());
+    }
+}
