@@ -6,7 +6,7 @@ import {
   type BoardSurfaceProps,
   type BoardWorkspacePanelProps,
 } from "./shell";
-import { muted, type Colors } from "./controls";
+import { Dialog, muted, type Colors } from "./controls";
 import { useBoardState } from "./board-state";
 import { PopoverHost } from "./popover";
 import { PlanningTab, type PlanEdit } from "./planning-panel";
@@ -295,28 +295,6 @@ export function MainSurface({
     queuedCounts: selectorCounts,
     projectActivity,
   };
-  const overviewColumns = useMemo(
-    () =>
-      view === "projects" && state
-        ? projectOverviewColumns({
-            projects: state.projects,
-            selector: selectorInputs,
-            leads: leadsQuery.data ? boardLeads : undefined,
-            tasks: rustTasks.data,
-          })
-        : undefined,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      view,
-      state?.projects,
-      state?.tasks,
-      boardLeads,
-      leadsQuery.data,
-      selectorCounts,
-      projectActivity,
-      rustTasks.data,
-    ],
-  );
   const {
     lanes,
     planningProjects,
@@ -334,12 +312,42 @@ export function MainSurface({
     fetchLaneDocument,
   } = usePlanningData({
     scope,
-    projects: planningProjectRows,
-    tab,
+    projects: planningActive ? planningProjectRows : state?.projects,
+    tab: view === "projects" ? "planning" : tab,
     records,
     rustTasks: rustTasks.data,
     onLeaveLane: () => setLaneDraft(null),
   });
+  const overviewColumns = useMemo(
+    () =>
+      view === "projects" && state
+        ? projectOverviewColumns({
+            projects: state.projects,
+            selector: selectorInputs,
+            leads: leadsQuery.data ? boardLeads : undefined,
+            tasks: rustTasks.data,
+            plans: planQuery.data?.map((plan) => ({
+              ...plan,
+              laneViews: plan.laneViews?.map((lane) =>
+                lanes.find((item) => item.key === lane.key && item.project === plan.project) ?? lane,
+              ),
+            })),
+          })
+        : undefined,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      view,
+      state?.projects,
+      state?.tasks,
+      boardLeads,
+      leadsQuery.data,
+      selectorCounts,
+      projectActivity,
+      rustTasks.data,
+      planQuery.data,
+      lanes,
+    ],
+  );
   const laneCards = new Set(planningLeads);
   // The list's tag filter, pages and held-back queue reads outlive a visit to another view.
   const pipeline = usePipelineState();
@@ -444,7 +452,10 @@ export function MainSurface({
   };
   /** A menu pick opens that view with nothing selected, so the detail pane never shows a record the list hides. */
   const openView = (next: BoardView) => {
-    if (next !== view) clearSelection();
+    if (next !== view) {
+      clearSelection();
+      setPlanningStep("plan");
+    }
     setView(next);
     setMenuOpen(false);
   };
@@ -486,6 +497,113 @@ export function MainSurface({
   const inlineDetail = wide && view !== "planning" && view !== "projects";
   const anyRecord = Boolean(
     rustTaskId || selectedLeadId || openPapercutId || openDecisionId,
+  );
+  const lanePanel = (showProject: (project: string) => boolean) =>
+  planningLaneRecord && planningLaneRef ? (
+    <LaneScreen
+      key={JSON.stringify([
+        planningLaneRef.project,
+        planningLaneRef.key,
+      ])}
+      lane={planningLaneRecord}
+      project={planningLaneRef.project}
+      compact={compact}
+      projects={(planningActive ? planningProjectRows : state?.projects) ?? []}
+      plans={(planQuery.data ?? []).filter(
+        ({ project }) =>
+          !planningLaneRecord.project ||
+          project === planningLaneRef.project,
+      )}
+      busy={busy}
+      canEdit
+      doc={{
+        data: documentQuery.data,
+        error: documentQuery.error
+          ? planMessage(documentQuery.error)
+          : undefined,
+      }}
+      draft={laneDraft}
+      onDraft={setLaneDraft}
+      onSaveDocument={async ({ version, text }) => {
+        // The save is for the lane that was open when it was submitted.
+        await saveLaneDocument({
+          ...planningLaneRef,
+          version,
+          text,
+          author: "operator (board)",
+        });
+        void queryClient.invalidateQueries({
+          queryKey: ["nucleus", "lane-document"],
+        });
+      }}
+      onSaved={(saved) =>
+        setLaneDraft((current) => draftAfterSave(current, saved))
+      }
+      onRetryDocument={() => void documentQuery.refetch()}
+      readVersion={(version) =>
+        fetchLaneDocument({
+          ...planningLaneRef,
+          version,
+        })
+      }
+      tasks={{
+        total: rustLaneTasks?.length,
+        error: Boolean(rustTasks.error),
+        rows: rustBoard ? (
+          <RustListRows
+            c={c}
+            view="working"
+            rust={{ ...rustListProps, tasks: rustLaneTasks }}
+          />
+        ) : undefined,
+      }}
+      leads={{
+        items: leadsQuery.data
+          ? boardLeads.filter((lead) => laneCards.has(lead))
+          : undefined,
+        error: leadsQuery.error
+          ? planMessage(leadsQuery.error)
+          : undefined,
+      }}
+      onRetryLeads={() => void leadsQuery.refetch()}
+      onOpenLead={(lead) => {
+        if (isPapercut(lead))
+          selectPapercut(lead.id, lead.projectKey);
+        else
+          selectLead(
+            lead.id,
+            {
+              key: planningLaneRecord.key,
+              title: planningLaneRecord.title,
+            },
+            lead.projectKey,
+          );
+      }}
+      onSelectProject={(project) => {
+        if (!showProject(project))
+          showLanePlan(project);
+      }}
+      onSetStatus={(status, note) =>
+        void act(() =>
+          changeLaneStatus({
+            ...planningLaneRef,
+            status,
+            note,
+          }),
+        )
+      }
+      c={c}
+    />
+  ) : (
+    <View
+      style={{
+        alignItems: "center",
+        justifyContent: "center",
+        padding: space.lg,
+      }}
+    >
+      <Text style={muted(c)}>Select a lane from the plan.</Text>
+    </View>
   );
   const detail =
     rustTaskId && rustBoard ? (
@@ -799,114 +917,7 @@ export function MainSurface({
                 readPlanVersion={(project, version) =>
                   readPlan({ project, version })
                 }
-                lanePanel={(laneContext) =>
-                  planningLaneRecord && planningLaneRef ? (
-                    <LaneScreen
-                      key={JSON.stringify([
-                        planningLaneRef.project,
-                        planningLaneRef.key,
-                      ])}
-                      lane={planningLaneRecord}
-                      project={planningLaneRef.project}
-                      compact={compact}
-                      projects={planningProjectRows ?? []}
-                      plans={(planQuery.data ?? []).filter(
-                        ({ project }) =>
-                          !planningLaneRecord.project ||
-                          project === planningLaneRef.project,
-                      )}
-                      busy={busy}
-                      canEdit
-                      doc={{
-                        data: documentQuery.data,
-                        error: documentQuery.error
-                          ? planMessage(documentQuery.error)
-                          : undefined,
-                      }}
-                      draft={laneDraft}
-                      onDraft={setLaneDraft}
-                      onSaveDocument={async ({ version, text }) => {
-                        // The save is for the lane that was open when it was submitted.
-                        await saveLaneDocument({
-                          ...planningLaneRef,
-                          version,
-                          text,
-                          author: "operator (board)",
-                        });
-                        void queryClient.invalidateQueries({
-                          queryKey: ["nucleus", "lane-document"],
-                        });
-                      }}
-                      onSaved={(saved) =>
-                        setLaneDraft((current) => draftAfterSave(current, saved))
-                      }
-                      onRetryDocument={() => void documentQuery.refetch()}
-                      readVersion={(version) =>
-                        fetchLaneDocument({
-                          ...planningLaneRef,
-                          version,
-                        })
-                      }
-                      tasks={{
-                        total: rustLaneTasks?.length,
-                        error: Boolean(rustTasks.error),
-                        rows: rustBoard ? (
-                          <RustListRows
-                            c={c}
-                            view="working"
-                            rust={{ ...rustListProps, tasks: rustLaneTasks }}
-                          />
-                        ) : undefined,
-                      }}
-                      leads={{
-                        items: leadsQuery.data
-                          ? boardLeads.filter((lead) => laneCards.has(lead))
-                          : undefined,
-                        error: leadsQuery.error
-                          ? planMessage(leadsQuery.error)
-                          : undefined,
-                      }}
-                      onRetryLeads={() => void leadsQuery.refetch()}
-                      onOpenLead={(lead) => {
-                        if (isPapercut(lead))
-                          selectPapercut(lead.id, lead.projectKey);
-                        else
-                          selectLead(
-                            lead.id,
-                            {
-                              key: planningLaneRecord.key,
-                              title: planningLaneRecord.title,
-                            },
-                            lead.projectKey,
-                          );
-                      }}
-                      onSelectProject={(project) => {
-                        if (!laneContext.showProject(project))
-                          showLanePlan(project);
-                      }}
-                      onSetStatus={(status, note) =>
-                        void act(() =>
-                          changeLaneStatus({
-                            ...planningLaneRef,
-                            status,
-                            note,
-                          }),
-                        )
-                      }
-                      c={c}
-                    />
-                  ) : (
-                    <View
-                      style={{
-                        alignItems: "center",
-                        justifyContent: "center",
-                        padding: space.lg,
-                      }}
-                    >
-                      <Text style={muted(c)}>Select a lane from the plan.</Text>
-                    </View>
-                  )
-                }
+                lanePanel={({ showProject }) => lanePanel(showProject)}
               />
             ) : view === "projects" ? (
               <ProjectsOverview
@@ -914,7 +925,17 @@ export function MainSurface({
                 columns={overviewColumns}
                 narrowWidth={narrow && panelWidth > 0 ? panelWidth : null}
                 badge={itemBadge}
-                rust={rustListProps}
+                rust={{ ...rustListProps, onSelect: (id) => { setPlanningStep("plan"); selectRustTask(id); } }}
+                lanes={{
+                  selected: planningStep === "lane" && planningLaneProject ? { key: planningLane, project: planningLaneProject } : null,
+                  onSelect: (key, project) => {
+                    setRustTaskId(null);
+                    setSelectedLeadId(null);
+                    setOpenPapercutId(null);
+                    setOpenDecisionId(null);
+                    selectPlanningLane(key, project);
+                  },
+                }}
                 items={{
                   selected:
                     selectedLeadId || openPapercutId
@@ -924,8 +945,8 @@ export function MainSurface({
                         }
                       : null,
                   repositoryBadges: state?.repositoryBadges,
-                  onSelectLead: (id, project) => selectLead(id, null, project),
-                  onSelectPapercut: selectPapercut,
+                  onSelectLead: (id, project) => { setPlanningStep("plan"); selectLead(id, null, project); },
+                  onSelectPapercut: (id, project) => { setPlanningStep("plan"); selectPapercut(id, project); },
                 }}
               />
             ) : (
@@ -982,6 +1003,11 @@ export function MainSurface({
             )}
           </View>
           {!inlineDetail && detail}
+          {view === "projects" && planningStep === "lane" && planningLaneRef && !detail && (
+            <Dialog c={c} title="Lane" label="Lane detail" closeLabel="Close" bodyLabel="Planning lane" backdropLabel="Close detail" wide onClose={() => setPlanningStep("plan")}>
+              {lanePanel(() => false)}
+            </Dialog>
+          )}
         </BoardHeader>
         {narrow && menuOpen && (
           <Modal

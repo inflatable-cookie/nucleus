@@ -4,8 +4,16 @@ import type {
   BoardLead,
   LeadListFacts,
   Project,
+  ProjectPlan,
+  LaneView,
   TaskSummary,
 } from "../../shared/contracts";
+import { roadmapView } from "../../shared/planning-tab";
+import {
+  PLAN_HORIZONS,
+  horizonTitle,
+  laneAttention,
+} from "../../shared/planning-read";
 import type { ProjectActivity } from "../../shared/project-activity";
 import {
   projectHasRepository,
@@ -16,7 +24,7 @@ import {
   projectTriageCards,
 } from "../../shared/inbox-board";
 import type { ProjectBadge } from "../../shared/t3/project-badge";
-import { muted, noOutline, type Colors } from "../controls";
+import { SurfacePress, muted, noOutline, type Colors } from "../controls";
 import { localStore, type ScopeStorage } from "../project-scope-controls";
 import { useFocusVisible } from "../focus-modality";
 import {
@@ -46,7 +54,7 @@ export const projectColumnTabs = [
   "queue",
   "active",
 ] as const;
-export type ProjectColumnTab = (typeof projectColumnTabs)[number];
+export type ProjectColumnTab = (typeof projectColumnTabs)[number] | "plan";
 
 /** Active stages, in the order a column lists them: queued and finished tasks stay out. */
 const activeStages: readonly RustBoardView[] = [
@@ -67,6 +75,9 @@ export type ProjectSelectorInputs = {
 
 export type ProjectOverviewColumn = {
   project: Project;
+  plan: ProjectPlan | undefined;
+  plansLoaded: boolean;
+  lanes: LaneView[];
   /** Active tasks in stage order; undefined until the task list loads. */
   active: RustTask[] | undefined;
   /** Open leads and open papercuts in each list's default order; undefined until the lead read loads. */
@@ -86,12 +97,14 @@ export function projectOverviewColumns({
   selector,
   leads,
   tasks,
+  plans,
   nowMs = Date.now(),
 }: {
   projects: Project[];
   selector: ProjectSelectorInputs;
   leads: readonly BoardLead[] | undefined;
   tasks: readonly RustTask[] | undefined;
+  plans?: readonly (ProjectPlan & { laneViews?: LaneView[] })[];
   nowMs?: number;
 }): ProjectOverviewColumn[] {
   const byKey = new Map(projects.map((project) => [project.key, project]));
@@ -112,8 +125,12 @@ export function projectOverviewColumns({
     const own = tasks?.filter(({ identity }) =>
       projectHasRepository(project, identity.repository, identity.repository),
     );
+    const plan = plans?.find((item) => item.project === key);
     const column = {
       project,
+      plan,
+      plansLoaded: plans !== undefined,
+      lanes: plan?.laneViews ?? [],
       active: own
         ?.filter((task) => activeStages.includes(rustTaskColumn(task)))
         .sort(compareRustTasks),
@@ -125,7 +142,9 @@ export function projectOverviewColumns({
       column.active?.length === 0 &&
       column.leads?.length === 0 &&
       column.papercuts?.length === 0 &&
-      column.queue?.length === 0;
+      column.queue?.length === 0 &&
+      plans !== undefined &&
+      (plan?.entries.length ?? 0) === 0;
     return empty ? [] : [column];
   });
 }
@@ -151,7 +170,9 @@ export function readColumnTab(
 ): ProjectColumnTab {
   try {
     const value = storage()?.getItem(tabStorageKey(project));
-    return projectColumnTabs.find((tab) => tab === value) ?? "active";
+    return value === "plan"
+      ? "plan"
+      : (projectColumnTabs.find((tab) => tab === value) ?? "active");
   } catch {
     return "active";
   }
@@ -183,6 +204,7 @@ export function ProjectsOverview({
   badge,
   rust,
   items,
+  lanes,
   storage = localStore,
 }: {
   c: Colors;
@@ -192,6 +214,10 @@ export function ProjectsOverview({
   badge: (projectKey: string) => ProjectBadge | null;
   rust: RustRows;
   items: ProjectItemRows;
+  lanes: {
+    selected: { key: string; project: string } | null;
+    onSelect: (key: string, project: string) => void;
+  };
   storage?: () => ScopeStorage | undefined;
 }) {
   const narrow = Boolean(narrowWidth);
@@ -234,6 +260,7 @@ export function ProjectsOverview({
               badge={badge(column.project.key)}
               rust={rust}
               items={items}
+              lanes={lanes}
               storage={storage}
             />
           ))}
@@ -248,6 +275,7 @@ const tabLabels: Record<ProjectColumnTab, string> = {
   leads: "Leads",
   papercuts: "Papercuts",
   queue: "Queue",
+  plan: "Plan",
 };
 
 const emptyText: Record<ProjectColumnTab, string> = {
@@ -255,6 +283,7 @@ const emptyText: Record<ProjectColumnTab, string> = {
   leads: "No open leads",
   papercuts: "No open papercuts",
   queue: "Nothing queued",
+  plan: "No planned lanes",
 };
 
 function ProjectColumn({
@@ -265,6 +294,7 @@ function ProjectColumn({
   badge,
   rust,
   items,
+  lanes,
   storage,
 }: {
   c: Colors;
@@ -274,6 +304,10 @@ function ProjectColumn({
   badge: ProjectBadge | null;
   rust: RustRows;
   items: ProjectItemRows;
+  lanes: {
+    selected: { key: string; project: string } | null;
+    onSelect: (key: string, project: string) => void;
+  };
   storage: () => ScopeStorage | undefined;
 }) {
   const { project } = column;
@@ -306,7 +340,9 @@ function ProjectColumn({
         style={{ flex: 1, minHeight: 0 }}
         contentContainerStyle={{ gap: space.xs, paddingBottom: space.sm }}
       >
-        {empty ? (
+        {tab === "plan" ? (
+          <ProjectPlanRows c={c} column={column} selection={lanes} />
+        ) : empty ? (
           <Text style={{ ...muted(c), textAlign: "center", padding: space.md }}>
             {emptyText[tab]}
           </Text>
@@ -363,6 +399,7 @@ function ProjectHeaderCard({
   const r = roles(c);
   return (
     <View
+      accessibilityRole="tablist"
       accessibilityLabel={`${project.name} overview`}
       style={{
         gap: space.xs,
@@ -379,15 +416,30 @@ function ProjectHeaderCard({
           minWidth: 0,
         }}
       >
-        <CardProject
+        <View
+          style={{
+            flex: 1,
+            minWidth: 0,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: space.xxs,
+          }}
+        >
+          <CardProject
+            c={c}
+            name={project.name}
+            projectKey={project.key}
+            badge={badge}
+          />
+        </View>
+        <PlanTab
           c={c}
-          name={project.name}
-          projectKey={project.key}
-          badge={badge}
+          project={project}
+          selected={tab === "plan"}
+          onPress={() => onTab("plan")}
         />
       </View>
       <View
-        accessibilityRole="tablist"
         accessibilityLabel={`${project.name} tabs`}
         style={{ flexDirection: "row", alignItems: "stretch", gap: space.xxs }}
       >
@@ -478,5 +530,147 @@ function CountTab({
         {label}
       </Text>
     </Pressable>
+  );
+}
+
+function PlanTab({
+  c,
+  project,
+  selected,
+  onPress,
+}: {
+  c: Colors;
+  project: Project;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const focus = useFocusVisible();
+  return (
+    <Pressable
+      accessibilityRole="tab"
+      accessibilityState={{ selected }}
+      aria-selected={selected}
+      accessibilityLabel={`Plan in ${project.name}`}
+      onPress={onPress}
+      onHoverIn={() => setHovered(true)}
+      onHoverOut={() => setHovered(false)}
+      onFocus={focus.onFocus}
+      onBlur={focus.onBlur}
+      style={{
+        padding: space.xxs,
+        borderTopLeftRadius: radius.control,
+        borderTopRightRadius: radius.control,
+        borderBottomWidth: 2,
+        borderBottomColor: selected ? c.accent : "transparent",
+        backgroundColor:
+          hovered || focus.visible ? hoverSurface(c) : "transparent",
+        ...noOutline(),
+      }}
+    >
+      <Text
+        style={{
+          color: cardTitleColor(c, selected || hovered || focus.visible),
+          fontSize: typeScale.metadata.fontSize,
+          lineHeight: typeScale.metadata.lineHeight,
+          fontWeight: selected ? "600" : "400",
+        }}
+      >
+        Plan
+      </Text>
+    </Pressable>
+  );
+}
+
+function ProjectPlanRows({
+  c,
+  column,
+  selection,
+}: {
+  c: Colors;
+  column: ProjectOverviewColumn;
+  selection: {
+    selected: { key: string; project: string } | null;
+    onSelect: (key: string, project: string) => void;
+  };
+}) {
+  if (!column.plansLoaded)
+    return (
+      <Text style={{ ...muted(c), textAlign: "center", padding: space.md }}>
+        Loading…
+      </Text>
+    );
+  if (!column.plan)
+    return (
+      <Text style={{ ...muted(c), textAlign: "center", padding: space.md }}>
+        No planned lanes
+      </Text>
+    );
+  const roadmap = roadmapView({
+    entries: column.plan.entries,
+    unplanned: [],
+    lanes: column.lanes,
+    leads: [],
+  });
+  if (!column.plan.entries.length)
+    return (
+      <Text style={{ ...muted(c), textAlign: "center", padding: space.md }}>
+        No planned lanes
+      </Text>
+    );
+  return (
+    <>
+      {PLAN_HORIZONS.map((horizon) =>
+        roadmap[horizon].length ? (
+          <View key={horizon} style={{ gap: space.xxs }}>
+            <Text style={{ ...muted(c), paddingHorizontal: space.xs }}>
+              {horizonTitle(horizon)}
+            </Text>
+            {roadmap[horizon].map((step) => {
+              const lane = column.lanes.find((item) => item.key === step.lane);
+              const selected =
+                selection.selected?.key === step.lane &&
+                selection.selected.project === column.project.key;
+              const attention = lane ? laneAttention(lane) : 0;
+              return (
+                <SurfacePress
+                  key={step.lane}
+                  c={c}
+                  label={`${step.title} lane`}
+                  selected={selected}
+                  onPress={() =>
+                    selection.onSelect(step.lane, column.project.key)
+                  }
+                  style={{
+                    padding: space.sm,
+                    gap: space.xxs,
+                    borderRadius: radius.card,
+                    backgroundColor: roles(c).section,
+                    borderWidth: 1,
+                    borderColor: selected ? c.accent : roles(c).hairline,
+                  }}
+                >
+                  <Text style={{ color: c.foreground, fontWeight: "600" }}>
+                    {step.title}
+                  </Text>
+                  <Text style={muted(c)}>
+                    {attention
+                      ? `${attention} need you`
+                      : lane
+                        ? lane.status[0].toUpperCase() + lane.status.slice(1)
+                        : "Planned"}
+                  </Text>
+                  {step.note || step.doneWhen ? (
+                    <Text numberOfLines={2} style={muted(c)}>
+                      {step.note || step.doneWhen}
+                    </Text>
+                  ) : null}
+                </SurfacePress>
+              );
+            })}
+          </View>
+        ) : null,
+      )}
+    </>
   );
 }
