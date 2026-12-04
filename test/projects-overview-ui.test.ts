@@ -198,7 +198,7 @@ async function mountOverview(
     "../client/board/projects-overview"
   );
   const { PopoverHost } = await import("../client/popover");
-  const columns = projectOverviewColumns(inputs);
+  const columns = projectOverviewColumns({ ...inputs, plans: [] });
   const selected: string[] = [];
   const openedItems: Array<[string, string, string]> = [];
   const props = {
@@ -217,6 +217,7 @@ async function mountOverview(
         badge: null,
       }),
     },
+    lanes: { selected: null, onSelect: () => {} },
     items: {
       selected: null,
       onSelectLead: (id: string, project: string) =>
@@ -288,7 +289,7 @@ test("empty projects hide only after all four tab reads load", async () => {
   const emptyProject = inputs.projects.find(({ name }) => name === "Acowtancy");
   assert.ok(emptyProject, "fixture includes an empty project");
   const emptyKey = emptyProject.key;
-  const baseColumns = projectOverviewColumns(inputs);
+  const baseColumns = projectOverviewColumns({ ...inputs, plans: [] });
   assert.ok(!baseColumns.some(({ project }) => project.key === emptyKey));
 
   const emptyRepository = {
@@ -315,6 +316,7 @@ test("empty projects hide only after all four tab reads load", async () => {
     title: "Only papercut",
   };
   const papercutColumns = projectOverviewColumns({
+    plans: [],
     ...withEmptyRepository,
     leads: [...inputs.leads, papercut],
   });
@@ -337,6 +339,7 @@ test("empty projects hide only after all four tab reads load", async () => {
     title: "Only queued task",
   };
   const queuedColumns = projectOverviewColumns({
+    plans: [],
     ...inputs,
     projects: withEmptyRepository.projects,
     tasks: [...inputs.tasks, queued],
@@ -350,6 +353,7 @@ test("empty projects hide only after all four tab reads load", async () => {
   );
 
   const loadingColumns = projectOverviewColumns({
+    plans: [],
     ...inputs,
     leads: undefined,
     tasks: undefined,
@@ -372,17 +376,18 @@ test("the header has no help tip and shows Leads, Papercuts, Queue and Active as
   // Active counts the five active stages; open leads and papercuts only (the dropped lead is not counted); all three queued tasks.
   assert.match(
     textOf(ui.get("Orchard overview")),
-    /Orchard 2 Leads 1 Papercuts 3 Queue 5 Active/,
+    /Orchard Plan 2 Leads 1 Papercuts 3 Queue 5 Active/,
   );
   assert.match(
     textOf(ui.get("Nucleus overview")),
-    /Nucleus 0 Leads 1 Papercuts 1 Queue 0 Active/,
+    /Nucleus Plan 0 Leads 1 Papercuts 1 Queue 0 Active/,
   );
   assert.equal(ui.query(/counts help$/), undefined, "no (?) tip");
   assert.equal(ui.query(/counts$/), undefined, "no help popover");
-  const tabs = ui.get("Orchard tabs");
+  const tabs = ui.get("Orchard overview");
   assert.equal(tabs.props.accessibilityRole, "tablist");
   for (const label of [
+    "Plan in Orchard",
     "5 Active in Orchard",
     "2 Leads in Orchard",
     "1 Papercuts in Orchard",
@@ -526,6 +531,69 @@ test("a stored tab is restored, and missing or unreadable storage falls back to 
   }
 });
 
+test("Plan tab persists and shows planned lanes in horizon order", async () => {
+  const inputs = await boardInputs();
+  const { projectOverviewColumns } = await import(
+    "../client/board/projects-overview"
+  );
+  const plan = {
+    project: "acowtancy",
+    version: 1,
+    author: null,
+    createdAt: null,
+    entries: [
+      { lane: "later", horizon: "later" as const, note: "Later note" },
+      { lane: "now", horizon: "now" as const, note: "Now note" },
+      { lane: "next", horizon: "next" as const, note: "Next note" },
+    ],
+  };
+  const columns = projectOverviewColumns({ ...inputs, plans: [plan] });
+  assert.ok(columns.some(({ project }) => project.key === "acowtancy"));
+  const store = memoryStorage();
+  const { ui, render } = await mountOverview(inputs, () => store.storage);
+  const opened: string[] = [];
+  ui.update(
+    render({
+      columns,
+      lanes: {
+        selected: { key: "now", project: "acowtancy" },
+        onSelect: (key: string, project: string) =>
+          opened.push(`${project}/${key}`),
+      },
+    }),
+  );
+  const header = ui.get("Acowtancy overview");
+  assert.match(
+    textOf(header),
+    /Acowtancy.*Plan.*Leads.*Papercuts.*Queue.*Active/,
+  );
+  ui.press("Plan in Acowtancy");
+  assert.equal(
+    store.values.get("nucleus.projects-overview.tab.acowtancy"),
+    "plan",
+  );
+  assert.equal(
+    ui.get("Plan in Acowtancy").props.accessibilityState.selected,
+    true,
+  );
+  assert.match(
+    textOf(ui.get("Acowtancy plan")),
+    /Now.*now.*Now note.*Next.*next.*Next note.*Later.*later.*Later note/,
+  );
+  assert.equal(ui.get("now lane").props.accessibilityState.selected, true);
+  ui.press("now lane");
+  assert.deepEqual(opened, ["acowtancy/now"]);
+  ui.press("Plan in Orchard");
+  assert.match(textOf(ui.get("Orchard plan")), /No planned lanes/);
+  for (const unmount of mounted.splice(0)) unmount();
+  const restored = await mountOverview(inputs, () => store.storage);
+  restored.ui.update(restored.render({ columns }));
+  assert.equal(
+    restored.ui.get("Plan in Acowtancy").props.accessibilityState.selected,
+    true,
+  );
+});
+
 test("each card type opens its detail and the column keeps its tab", async () => {
   const inputs = await boardInputs();
   const { ui, selected, openedItems, render } = await mountOverview(inputs);
@@ -657,8 +725,8 @@ test("the Projects entry opens the overview, a tab stays on the board, and a lea
   await waitFor("roadmap overview");
   assert.deepEqual(
     ui.all(/ column$/).map((node) => node.props.accessibilityLabel),
-    ["roadmap column"],
-    "the active project first, then the rest by name, as the select lists them",
+    ["roadmap column", "idle column"],
+    "projects with work or planned lanes remain visible",
   );
   const leads = await waitFor(/^2 Leads in roadmap$/);
   ui.press(leads.props.accessibilityLabel);
@@ -689,4 +757,14 @@ test("the Projects entry opens the overview, a tab stays on the board, and a lea
     "closing the detail keeps the Leads tab",
   );
   assert.ok(ui.query("roadmap overview"), "the board is still open");
+  ui.press("Plan in roadmap");
+  await waitFor("Queue reliability lane");
+  ui.press("Queue reliability lane");
+  await waitFor("Lane detail");
+  assert.equal(
+    ui.get("Queue reliability lane").props.accessibilityState.selected,
+    true,
+  );
+  ui.all("Close")[0]!.props.onPress();
+  assert.equal(ui.query("Lane detail"), undefined);
 });

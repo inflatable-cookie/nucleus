@@ -550,11 +550,13 @@ so a lead or papercut can be followed through to its merged outcome (Spec 025).
   board adds **Projects** (nucleus#1666; Tom, 2026-11-27) after the first gap and
   above Planning, with no count: a horizontally scrolling board with a fixed-width
   column per non-archived project, in the header project select's order. Each
-  column pins a header card with the project and its open Leads, open Papercuts
-  and queued Queue counts. Each count opens that list filtered to the project.
-  Under the header, the column scrolls the project's active task cards (Needs
-  you, Working, In review, Merging and Closing) in stage order. A project with
-  nothing active keeps its header card. A narrow board shows one column at a time.
+  column pins a header card with the project name and Plan tab above its Leads,
+  Papercuts, Queue and Active count tabs. Each column remembers its selected tab,
+  defaulting to Active. Plan shows the project's planned lanes in Now, Next and
+  Later order; selecting a lane opens its detail. Finished lanes stay out of this
+  sequence. A project with planned lanes stays visible even without other work;
+  an otherwise empty project is hidden once its reads complete. A narrow board
+  shows one column at a time.
   Each other entry shows its real total — Planning shows the number of open (active) lanes the
   selected projects list, counting a lane two selected projects list once; only
   Needs you is highlighted.
