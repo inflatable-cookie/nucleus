@@ -44,6 +44,13 @@ the token or digest. A successful authenticated use updates `last_used_at`.
 Revocation takes effect immediately. A revoked or unknown token is rejected;
 HTTP responds with 401.
 
+The operator API uses `GET` and `POST /v1/settings/mcp-tokens` and
+`POST /v1/settings/mcp-tokens/{id}/revoke`. Creation accepts `{ "name": "…" }`;
+its response includes `token` once alongside camel-case metadata. Names are
+trimmed before storage. The CLI commands are `mcp.token.create NAME`,
+`mcp.token.list` and `mcp.token.revoke ID_OR_NAME`. These settings endpoints
+require operator authority and never accept MCP client tokens.
+
 ## Actor identity and authority
 
 Each authenticated client acts as the distinct named actor

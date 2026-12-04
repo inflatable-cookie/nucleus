@@ -7,6 +7,8 @@ publish.workspace = true
 
 [dependencies]
 hex = "0.4"
+getrandom = "0.4"
+subtle = "2.6"
 log = "0.4"
 longhorn-config.workspace = true
 longhorn-core.workspace = true

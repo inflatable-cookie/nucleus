@@ -11,6 +11,15 @@ use super::{Result, read_with_limit, stdin_brief};
 
 #[derive(Subcommand)]
 pub(super) enum Action {
+    /// Create a named MCP client token (shown once).
+    #[command(name = "mcp.token.create")]
+    McpTokenCreate { name: String },
+    /// List MCP client token metadata.
+    #[command(name = "mcp.token.list")]
+    McpTokenList,
+    /// Revoke an MCP client token by ID or active name.
+    #[command(name = "mcp.token.revoke")]
+    McpTokenRevoke { id_or_name: String },
     /// Queue an informational notice for a project planner, or all project planners.
     Tell {
         /// A project ID, a project name, or all.
@@ -514,6 +523,23 @@ impl Action {
     pub(super) fn request(self) -> Result<(Method, String, Option<Value>)> {
         use Action as A;
         let (method, project, path, body) = match self {
+            A::McpTokenCreate { name } => {
+                return Ok((
+                    Method::POST,
+                    "/v1/settings/mcp-tokens".into(),
+                    Some(json!({"name": name})),
+                ));
+            }
+            A::McpTokenList => return Ok((Method::GET, "/v1/settings/mcp-tokens".into(), None)),
+            A::McpTokenRevoke { id_or_name } => {
+                let mut url = Url::parse("http://localhost/v1/settings/mcp-tokens/")?;
+                url.path_segments_mut()
+                    .map_err(|()| "invalid URL")?
+                    .pop_if_empty()
+                    .push(&id_or_name)
+                    .push("revoke");
+                return Ok((Method::POST, url.path().to_owned(), None));
+            }
             A::Tell {
                 project,
                 text,

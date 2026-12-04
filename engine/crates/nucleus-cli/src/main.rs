@@ -774,10 +774,60 @@ fn require_private_file(file: impl AsFd) -> Result<()> {
     Ok(())
 }
 
+async fn resolve_mcp_token_action(
+    endpoint: SocketAddr,
+    action: Action,
+    key: &[u8; 32],
+    actor: Option<&str>,
+) -> Result<Action> {
+    // Resolve names to IDs before forming the URL, including names such as ".".
+    let action = if let Action::Planning(planning::Action::McpTokenRevoke { id_or_name }) = action {
+        let response = request(
+            endpoint,
+            Method::GET,
+            "/v1/settings/mcp-tokens",
+            key,
+            None,
+            actor,
+        )?
+        .send()
+        .await?;
+        let status = response.status();
+        let tokens: Value = response.json().await?;
+        if !status.is_success() {
+            return Err(tokens["error"]
+                .as_str()
+                .unwrap_or("could not list MCP tokens")
+                .to_owned()
+                .into());
+        }
+        let tokens = tokens.as_array().ok_or("invalid MCP token list")?;
+        let token = tokens
+            .iter()
+            .find(|token| token["revokedAtMs"].is_null() && token["id"] == id_or_name)
+            .or_else(|| {
+                tokens
+                    .iter()
+                    .find(|token| token["revokedAtMs"].is_null() && token["name"] == id_or_name)
+            })
+            .ok_or("active MCP token not found")?;
+        Action::Planning(planning::Action::McpTokenRevoke {
+            id_or_name: token["id"]
+                .as_str()
+                .ok_or("invalid MCP token ID")?
+                .to_owned(),
+        })
+    } else {
+        action
+    };
+    Ok(action)
+}
+
 async fn control(endpoint: SocketAddr, action: Action) -> Result<()> {
     use Action as A;
     loopback(endpoint)?;
     let (key, actor) = control_caller()?;
+    let action = resolve_mcp_token_action(endpoint, action, &key, actor.as_deref()).await?;
     let board_link = matches!(action, A::Ui { revoke: false });
     let (method, path, body) = match action {
         A::Planning(action) => action.request()?,

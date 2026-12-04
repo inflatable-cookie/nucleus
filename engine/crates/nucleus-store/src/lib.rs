@@ -12,7 +12,9 @@ pub use checkout_cleanup::{
 mod dependencies;
 mod github_accounts;
 mod inbox;
+mod mcp_tokens;
 mod merge_attempt;
+pub use mcp_tokens::{CreatedMcpToken, McpToken};
 mod numbers;
 mod parent_delivery;
 mod planner_actions;
@@ -70,7 +72,7 @@ pub use usage::{ProfileUsage, SubscriptionPause, UsageWindow};
 pub use volume::StorageDirectory;
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
-const SCHEMA_VERSION: i32 = 17;
+const SCHEMA_VERSION: i32 = 18;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
@@ -129,6 +131,10 @@ pub enum StoreError {
     DependencyCycle { path: Vec<String> },
     #[error("planning record was not found")]
     PlanningMissing,
+    #[error("an active MCP token already has this name")]
+    McpTokenNameConflict,
+    #[error("could not generate an MCP token")]
+    McpTokenEntropy,
     #[error("planning input is invalid")]
     PlanningInput,
     #[error("decision option labels must be distinct")]
@@ -380,6 +386,10 @@ impl Store {
         Ok(connection)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keep schema setup in one transaction"
+    )]
     fn prepare_schema(
         tx: &Transaction<'_>,
         path: &Path,
@@ -420,6 +430,7 @@ impl Store {
                 });
             }
         }
+        tx.execute_batch(mcp_tokens::SCHEMA)?;
         // This independent table is additive to every supported task schema.
         tx.execute(usage::PAUSES, [])?;
         tx.execute(LEGACY_PROJECT_IMPORT_JOURNAL, [])?;
@@ -2174,5 +2185,64 @@ mod completion_notice_tests {
         assert_eq!(session.writer, Some([2; 32]));
         assert_eq!(session.controller, [3; 32]);
         assert!(session.controller_thread.is_none());
+    }
+    #[test]
+    fn mcp_tokens_upgrade_and_lifecycle() {
+        let (home, store) = fixture();
+        store
+            .connection
+            .execute("CREATE TABLE migration_evidence (value TEXT)", [])
+            .unwrap();
+        store
+            .connection
+            .execute("INSERT INTO migration_evidence VALUES ('preserved')", [])
+            .unwrap();
+        store
+            .connection
+            .execute_batch("DROP TABLE mcp_tokens; PRAGMA user_version = 17;")
+            .unwrap();
+        drop(store);
+        let root = home.path().canonicalize().unwrap().join("engine");
+        let store = crate::settings::test_store(&root);
+        let evidence: String = store
+            .connection
+            .query_row("SELECT value FROM migration_evidence", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(evidence, "preserved");
+        let created = store.create_mcp_token("  client  ", 1).unwrap();
+        assert_eq!(created.metadata.name, "client");
+        assert!(store.create_mcp_token("client", 2).is_err());
+        let listed = serde_json::to_string(&store.list_mcp_tokens().unwrap()).unwrap();
+        assert!(!listed.contains(&created.token));
+        assert!(!listed.contains("hash"));
+        assert!(
+            store
+                .authenticate_mcp_token("unknown", 3)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            store
+                .authenticate_mcp_token(&created.token, 4)
+                .unwrap()
+                .unwrap()
+                .last_used_at_ms,
+            Some(4)
+        );
+        assert_eq!(
+            store
+                .revoke_mcp_token("client", 5)
+                .unwrap()
+                .unwrap()
+                .revoked_at_ms,
+            Some(5)
+        );
+        assert!(
+            store
+                .authenticate_mcp_token(&created.token, 6)
+                .unwrap()
+                .is_none()
+        );
+        assert!(store.create_mcp_token("client", 7).is_ok());
     }
 }

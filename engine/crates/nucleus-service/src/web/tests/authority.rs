@@ -237,3 +237,79 @@ async fn only_the_operator_key_authenticates_without_a_t3_caller() {
         );
     }
 }
+
+#[tokio::test]
+async fn mcp_token_management_and_bearer_authentication() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+    );
+    let path = "/v1/settings/mcp-tokens";
+    let response = post_as(&api, path, &BOARD_KEY, &json!({"name":"desktop"})).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let created = json_body(response).await;
+    let token = created["token"].as_str().unwrap();
+    let mut headers = HeaderMap::new();
+    assert_eq!(
+        authenticate_mcp(&service, &headers).await,
+        Err(StatusCode::UNAUTHORIZED)
+    );
+    headers.insert(AUTHORIZATION, "Bearer malformed".parse().unwrap());
+    assert_eq!(
+        authenticate_mcp(&service, &headers).await,
+        Err(StatusCode::UNAUTHORIZED)
+    );
+    headers.insert(
+        AUTHORIZATION,
+        format!("Bearer nmcp_{}", "0".repeat(64)).parse().unwrap(),
+    );
+    assert_eq!(
+        authenticate_mcp(&service, &headers).await,
+        Err(StatusCode::UNAUTHORIZED)
+    );
+    headers.insert(AUTHORIZATION, format!("Bearer {token}").parse().unwrap());
+    assert_eq!(
+        authenticate_mcp(&service, &headers).await.unwrap().name,
+        "desktop"
+    );
+    let listed = json_body(get_as(&api, path, &BOARD_KEY).await).await;
+    assert!(listed[0]["lastUsedAtMs"].is_number());
+    assert!(!listed.to_string().contains(token));
+    for target in [path, "/v1/settings/dispatch"] {
+        let response = api
+            .clone()
+            .oneshot(
+                Request::get(target)
+                    .header("host", LOCAL_HOST)
+                    .header(AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+    let revoke = format!("{path}/{}/revoke", created["id"].as_str().unwrap());
+    assert_eq!(
+        post_json(&api, &revoke, &BOARD_KEY, &json!({})).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        authenticate_mcp(&service, &headers).await,
+        Err(StatusCode::UNAUTHORIZED)
+    );
+}
+
+async fn authenticate_mcp(
+    service: &Service,
+    headers: &HeaderMap,
+) -> Result<crate::McpActor, StatusCode> {
+    crate::authenticate_mcp_token(service, headers).await
+}
