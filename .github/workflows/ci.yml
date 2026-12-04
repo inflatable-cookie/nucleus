@@ -26,7 +26,15 @@ jobs:
         run: |
           rustup toolchain install 1.100.0 --profile minimal --component rustfmt --component clippy
           rustup default 1.100.0
-          cargo install --locked --git https://github.com/inflatable-cookie/effigy.git --rev e6f65c12a550c64c93b3d9173c4067d59892b1cd effigy
+          set -euo pipefail
+          effigy_dir="$NUCLEUS_SCRATCH_ROOT/bin"
+          mkdir -p "$effigy_dir"
+          curl --fail --location --silent --show-error \
+            https://github.com/inflatable-cookie/effigy/releases/download/v0.17.0/effigy-aarch64-apple-darwin \
+            --output "$effigy_dir/effigy"
+          printf '%s  %s\n' '6165e816735fe3411ac9356feec5dac4f6743d66e692e0a42bc5619f2ee2b70a' "$effigy_dir/effigy" | shasum -a 256 -c -
+          chmod +x "$effigy_dir/effigy"
+          printf '%s\n' "$effigy_dir" >> "$GITHUB_PATH"
           cargo install --locked --git https://github.com/inflatable-cookie/oxide.git --rev 36b261b3dc85447ff7bdf98a4cd07313dcf3b8bc oxide-storage
           cargo install --locked cargo-nextest --version 0.9.145
           cargo install --locked cargo-deny --version 0.19.4
