@@ -222,6 +222,7 @@ CREATE TABLE batch_items (
   state TEXT NOT NULL CHECK (state IN (
     'pending', 'leased', 'done', 'approved', 'failed', 'skipped'
   )),
+  sweep_eligible INTEGER NOT NULL DEFAULT 0 CHECK (sweep_eligible IN (0, 1)),
   wave_number INTEGER CHECK (wave_number IS NULL OR wave_number > 0),
   commit_sha TEXT,
   note TEXT,
@@ -235,44 +236,102 @@ CREATE INDEX batch_items_shard_state
   ON batch_items (task_id, shard_index, state, ordinal);
 ```
 
-### Parent `tasks.phase` aggregation
+### Parent `tasks.phase` and attention aggregation
 
 The parent `tasks` row keeps [Spec 070](070-small-engine.md#the-model)'s existing
-`phase` enum, updated in the same transaction whenever any shard changes phase:
+`phase` enum, recomputed deterministically in the same transaction whenever any
+shard transitions. Let `S` be the multiset of all `batch_shards.phase` values
+for the task, and `N` be the non-terminal subset (`phase NOT IN ('done',
+'cancelled')`):
 
-- All shards `done` -> `done`.
-- All shards terminal with at least one `done` and remaining `cancelled` -> `done`;
-  all shards `cancelled` -> `cancelled`.
-- Any shard in `working`, `wave_reviewing`, `wave_changes`, `pr_publishing`, or
-  a mix of `queued` and active shards -> `working` (`queued` while every shard
-  is `queued`).
-- All non-terminal shards in `pr_reviewing` -> `reviewing`; in `merging` ->
-  `merging`; in `closing` -> `closing`; in `blocked` -> `blocked`; in `error` ->
-  `error`.
+1. **All shards terminal (`N` is empty):**
+   - All shards `cancelled` -> `cancelled`.
+   - Otherwise (at least one `done`) -> `done`.
+2. **Non-terminal shards exist (`N` is non-empty):**
+   - If every shard in `S` is `queued` -> `queued`.
+   - Else if any shard in `N` is in `queued`, `working`, `wave_reviewing`,
+     `wave_changes` or `pr_publishing` -> `working`.
+   - Else every shard in `N` is in `{error, blocked, pr_reviewing, merging,
+     closing}`; apply strict total precedence (earliest unresolved stage wins):
+     1. Any `error` -> `error`
+     2. Else any `blocked` -> `blocked`
+     3. Else any `pr_reviewing` -> `reviewing`
+     4. Else any `merging` -> `merging`
+     5. Else (all `closing`) -> `closing`
+
+**Attention and scheduling independence:**
+
+- **Never hide unresolved shards:** Regardless of `tasks.phase` (for example,
+  when one shard is `working` or `merging` while another is `blocked`, `error`
+  or waiting on a question), the parent task's `TaskAttention` is **`Attention`**
+  whenever *any* non-terminal shard has an open `question` (including
+  `BatchExceptions`), `RunState::Input | Permission`,
+  `ReviewPublicationBlocked`, `WorkspaceBlocked`, `ExternalMergeBlocked`,
+  `HostObservationBlocked`, `Allowance`, or shard `phase IN ('blocked',
+  'error')`.
+- When no shard needs attention, `TaskAttention` is `Active` if any shard has
+  a live `Starting`/`Running` turn, `Waiting` if any non-terminal shard remains,
+  and `Finished` when `N` is empty.
+- Per-shard scheduling reads each shard's own `batch_shards.phase` and `run`,
+  so healthy shards continue executing while sibling shards wait on review,
+  merge or planner input (subject only to task-level `hold`, `cancel` and
+  `DispatchMode::Stopped`).
 
 ### Crash and restart reconciliation
 
 1. Every state transition (`wave_complete`, `wave_review`, exception sweep, PR
    publication, merge) commits `batch_shards`, `batch_items` and `events` in a
    single SQLite transaction.
-2. When an active worker run terminates without an authenticated report (crash,
-   restart, lost process or exhausted timeout), any `batch_items` currently
-   `leased` for `wave_number = shard.current_wave` return to `pending` so the
-   wave re-leases cleanly on the next launch.
-3. Committed `done`, `approved` and `skipped` items are **never** rolled back or
-   re-leased by crash reconciliation. Only a `wave` reviewer `changes` verdict on
-   wave `N` re-opens wave `N`'s `done` items (`wave_number = N`), leaving waves
-   `< N` `approved` and untouched.
-4. Before relaunching after an interrupted wave, Nucleus observes the shard
-   worktree (`head`, `clean`/`dirty`). If `worktree_head` differs from
-   `shard.head` or the tree is dirty, Nucleus preserves the worktree per
-   [Spec 070 hard gate #2](070-small-engine.md#hard-gates) and supplies the
-   observed `worktree_head` and dirty state in the relaunched wave context so
-   the worker reconciles local commits or completes the interrupted wave without
-   redoing earlier committed waves.
-5. Replaying an identical `wave_complete` for the active `(run.instance,
-   wave_number)` returns the stored acceptance idempotently without re-applying
-   item updates. A conflicting report for the same `run.instance` is rejected.
+2. **Fence the old run before any reconciliation or re-lease:** A service
+   restart or lost callback never assumes the previous worker run has stopped.
+   Nucleus reconciles or re-leases an interrupted wave only after observing the
+   exact `shard.run` quiescent (`RunState::quiescent()`) through the T3 host
+   adapter—or after explicitly revoking the run (`run.revoked = true`), stopping
+   it and confirming quiescence. Any late callback from a revoked credential is
+   rejected. If the old run ended terminally on a still-alive thread without a
+   report, Nucleus sends one report-reminder follow-up per
+   [Spec 070 faults](070-small-engine.md#faults) before considering re-lease.
+3. **Durable wave checkpoint attribution:** Workers record structured Git
+   commit attribution on every wave commit via a commit trailer
+   (`Nucleus-Wave-Checkpoint: {"task":"...","shard":0,"wave":3,"done":[...],"skipped":[...],"failed":[...]}`),
+   and/or write `<scratch-root>/r/<12-hex>/wave-checkpoint.json` matching the
+   committed `HEAD` before calling `nucleus report`.
+4. **Attributing committed work without rerunning it:** Once the old run is
+   fenced without a valid report, Nucleus inspects the shard worktree (`head`,
+   `clean`/`dirty`):
+   - **Attributed commit(s) in `shard.head..worktree_head`:** Nucleus parses
+     valid `(task, shard, wave)` checkpoint trailers in `shard.head..worktree_head`
+     (or verified `wave-checkpoint.json` matching `worktree_head`). Items
+     attributed as `done`, `skipped` or `failed` in committed history are
+     committed in SQLite at their exact `commit_sha` and `shard.head` advances to
+     the latest attributed commit; those items are **never** re-leased or rerun.
+     - If all leased items in wave `N` are attributed and the tree is clean,
+       wave `N` settles directly into `wave_reviewing` (in `wave` mode) or the
+       next wave (in `final` mode).
+     - If only a subset of wave `N`'s leased items was committed with
+       attribution (partial wave progress), only the remaining unattributed
+       `leased` items return to `pending` (or `failed` with `sweep_eligible = 1`
+       if inside an exception sweep) for the next launch.
+   - **Unattributed commits or dirty worktree:** If `worktree_head != shard.head`
+     contains commits without valid wave/item attribution, or if the worktree has
+     uncommitted changes, Nucleus preserves the worktree per
+     [Spec 070 hard gate #2](070-small-engine.md#hard-gates) and keeps wave `N`'s
+     unattributed `leased` items bound to wave `N`. The recovery launch supplies
+     `shard.head`, observed `worktree_head` and dirty status so the worker
+     inspects `git log shard.head..HEAD` and `git status`, attributes or
+     completes only unfinished wave `N` items and submits `wave_complete`
+     without rerunning earlier committed waves.
+   - **Clean worktree at `shard.head` (no local commits made):** All `leased`
+     items for wave `N` return to `pending` (or `failed` with `sweep_eligible = 1`
+     if `isExceptionSweep`) so the next launch re-leases them cleanly.
+5. **Never roll back committed work:** Committed `done`, `approved` and
+   `skipped` items are never rolled back by crash reconciliation. Only a `wave`
+   reviewer `changes` verdict on wave `N` re-opens wave `N`'s `done` items
+   (`wave_number = N`), leaving waves `< N` `approved` and untouched.
+6. **Report idempotency:** Replaying an identical `wave_complete` for the active
+   `(run.instance, wave_number)` returns the stored acceptance idempotently
+   without re-applying item updates. A conflicting report for the same
+   `run.instance` is rejected.
 
 ## Wave paging and thread rotation
 
@@ -281,9 +340,12 @@ The parent `tasks` row keeps [Spec 070](070-small-engine.md#the-model)'s existin
 When a shard in `working` is ready to launch a wave, the engine:
 
 1. Allocates `current_wave = shard.current_wave + 1`.
-2. Selects up to `waveSize` `pending` items (ordered by `ordinal ASC`)—or during
-   an exception sweep, up to `waveSize` `failed` items—and marks them `leased`
-   with `wave_number = current_wave`.
+2. Selects up to `waveSize` items (ordered by `ordinal ASC`) and marks them
+   `leased` with `wave_number = current_wave`:
+   - **Normal waves (`sweep_started == 0`):** selects items where `state = 'pending'`.
+   - **Exception sweep (`sweep_started == 1`):** selects items where
+     `state = 'failed' AND sweep_eligible = 1`, atomically clearing
+     `sweep_eligible = 0` as they become `leased`.
 3. Writes a read-only (`0o444`) slice manifest to the run's scratch directory at
    `<scratch-root>/r/<12-hex>/wave.json`:
 
@@ -319,8 +381,9 @@ manifest size.
 ### Worker checkpoint protocol (`wave_complete`)
 
 At the end of a wave, the worker commits its changes locally on the shard branch
-(leaving the shard worktree clean) and sends `wave_complete` on stdin to
-`nucleus report --ticket <path>`:
+(including the `Nucleus-Wave-Checkpoint` commit trailer, leaving the shard
+worktree clean) and sends `wave_complete` on stdin to `nucleus report --ticket
+<path>`:
 
 ```json
 {
@@ -416,7 +479,7 @@ Committed `done` items record `commit_sha = head` and `wave_number = wave`.
    - Nucleus atomically promotes wave `N`'s `done` items to `approved`, sets
      `reviewed_head = wave_head` and `reviewed_wave = N`, and returns the shard
      to `working` for the next wave (or exception sweep).
-5. **Satisfying the shard PR's exact-head review gate:**
+5. **Satisfying the shard PR's exact-head review gate and formal publication:**
    - Once the final wave (including any exception sweep wave that committed
      changes) is approved, `shard.reviewed_head == shard.head` and every
      committed item is `approved`.
@@ -424,17 +487,35 @@ Committed `done` items record `commit_sha = head` and `wave_number = wave`.
      unchanged** `shard.head` and opens the shard PR (`work: { head, url,
      summary }`).
    - When Forge observes the open non-draft PR with `pr.head == shard.reviewed_head`,
-     `pr.base == task.base` and no unapproved items remaining, Nucleus records
-     the shard PR verdict as `Reviewed { head: shard.reviewed_head, decision:
-     Approve }` (publishing the formal approving GitHub PR review from the final
-     wave reviewer's identity when configured) and advances straight to
-     `merging`—preserving [Spec 070 hard gate #1](070-small-engine.md#hard-gates)
-     without re-reviewing the whole corpus from scratch.
-   - If the PR head ever diverges from `shard.reviewed_head` (for example,
-     because a rebase onto a moved base or a CI check fix added a commit at PR
-     time), the watermark does **not** cover the new head: the shard enters
-     `pr_reviewing` for an exact-head review covering `reviewed_head..pr.head`
-     (or the full PR) before merging.
+     `pr.base == task.base` and no unapproved items remaining, Nucleus **must
+     still execute the mandatory formal review-publication contract** of
+     [Spec 070 ruling 38](070-small-engine.md#rulings) before applying the
+     approval or entering `merging`:
+     - Verify that the configured reviewer GitHub account is distinct from the
+       PR author (`SameAuthor` blocks and waits for Settings repair, never
+       approving as the PR author).
+     - Record one journaled `ReviewIntent` for `(task_id, shard_index, pr,
+       head = shard.reviewed_head, verdict = Approve)` carrying the composite
+       wave-review summary, deterministic marker and effective reviewer GitHub
+       user ID.
+     - Post the formal GitHub `APPROVE` review at exact `shard.reviewed_head`
+       and verify the published review's `id`, `author`, `head`, `state`
+       (`APPROVED`) and `body` marker before committing the shard verdict as
+       `Reviewed { head: shard.reviewed_head, decision: Approve }` and advancing
+       to `merging`.
+     - Handle uncertain or failed publication (5xx/lost POST) with the exact
+       ruling 38 grace window, marker inventory, 10-minute third-attempt backoff
+       and `ReviewPublicationBlocked` wait (`Move to review`), and recheck the
+       published approval before merge.
+   - **Invalidation on any head change or history rewrite:** If `pr.head !=
+     shard.reviewed_head` for any reason—including any rebase onto a moved base,
+     merge-base update, conflict resolution or post-approval check fix—the
+     wave-review watermark is invalidated (`reviewed_head` cleared for PR
+     gating). Because rebasing rewrites history and can resolve conflicts in
+     earlier waves, reviewing only a delta diff from the old `reviewed_head` is
+     unsafe; the shard enters `pr_reviewing` for a **fresh exact-head review of
+     the resulting PR (`base..pr.head`)** in its new base context, followed by
+     formal review publication under ruling 38.
 
 ## Per-item failures and exception sweep
 
@@ -452,16 +533,28 @@ pending wave review has approved):
 
 1. If `exceptionSweep.enabled == true`, `shard.sweep_started == 0` and at least
    one item on the shard is `failed`:
-   - Nucleus sets `shard.sweep_started = 1` and transitions those `failed` items
-     to `pending` (keeping their `attempts` and prior `note` visible in
-     `wave.json`).
-   - Sweep waves run with `isExceptionSweep: true`, using
-     `exceptionSweep.complexity` and `exceptionSweep.profileRequest` when
-     configured (starting a fresh worker child thread when the profile changes).
-   - Fixed items become `done` (and in `wave` mode go through `wave_reviewing`
-     -> `approved`). Unresolved items remain `failed` with updated `note` and
-     `attempts`.
-2. After the sweep finishes (or when `exceptionSweep.enabled == false`):
+   - In one atomic transaction, Nucleus sets `shard.sweep_started = 1` and
+     marks every `state = 'failed'` item on that shard with `sweep_eligible = 1`
+     (retaining `state = 'failed'`, `attempts` and prior `note`).
+   - While `shard.sweep_started == 1`, wave paging selects only items with
+     `state = 'failed' AND sweep_eligible = 1` (ordered by `ordinal ASC`, up to
+     `waveSize`), clearing `sweep_eligible = 0` when leased into a sweep wave
+     (`isExceptionSweep: true`).
+   - Sweep waves use `exceptionSweep.complexity` and
+     `exceptionSweep.profileRequest` when configured (starting a fresh worker
+     child thread when the profile changes).
+   - Fixed items move to `done` (and in `wave` mode go through `wave_reviewing`
+     -> `approved`). Items that fail again during the sweep stay `failed` with
+     `sweep_eligible = 0`, updated `note` and incremented `attempts`—so they are
+     never re-selected in the same sweep and cannot starve later eligible
+     exceptions.
+   - If a sweep wave is interrupted by a crash before reporting, crash
+     reconciliation restores `sweep_eligible = 1` (alongside `state = 'failed'`)
+     only for unattributed `leased` items from that interrupted sweep wave after
+     fencing the old run, ensuring each original exception is leased at most
+     once per sweep.
+2. When `count(state = 'failed' AND sweep_eligible = 1) == 0` and
+   `count(state = 'leased') == 0` (or when `exceptionSweep.enabled == false`):
    - **Zero `failed` items remaining:** The shard proceeds autonomously to PR
      publication, review/approval, merge and closeout. Any `skipped` items are
      listed in the PR body and final task report.
@@ -476,8 +569,8 @@ pending wave review has approved):
           the unresolved `failed` item list in the final task report and planner
           completion notice.
        2. **Retry failed items with guidance:** supply planner instructions (`work
-          TEXT`), re-queueing the remaining `failed` items to `pending` for an
-          operator/planner-guided sweep wave.
+          TEXT`), marking the remaining `failed` items on that shard with
+          `sweep_eligible = 1` for one more finite guided sweep pass.
 
 ## Interaction with existing Nucleus systems
 
@@ -532,9 +625,10 @@ matching the `batch-tasks` lane, respecting the
    `final`-mode shard PR publication, review, merge and closeout.
 3. **Cut 3 — Opt-in per-wave review and end-of-shard exception sweep:**
    Add `wave_reviewing` / `wave_changes` local diff review (`prev_wave_head..wave_head`),
-   `reviewed_head` watermark advancement, final-wave exact-head PR gate
-   satisfaction (and fallback to `pr_reviewing` when `pr.head != reviewed_head`),
-   end-of-shard `exceptionSweep` waves with optional elevated
+   `reviewed_head` watermark advancement, mandatory formal GitHub review
+   publication under ruling 38 for unchanged `pr.head == reviewed_head` (with
+   full-PR `pr_reviewing` fallback on any divergent or rewritten head),
+   finite `sweep_eligible` `exceptionSweep` waves with optional elevated
    `complexity`/`profileRequest`, and unresolved-exception planner attention and
    PR summaries.
 4. **Cut 4 — Projections, ACP/CLI controls and Board progress visibility:**
@@ -551,18 +645,23 @@ matching the `batch-tasks` lane, respecting the
   scratch.
 - Items sharing a `shardKey` always land on the same shard; a `S`-shard task
   runs at most `S` concurrent slots and honours project, heavy and fair-share
-  slot limits.
-- Killing or restarting the engine or rotating a worker thread mid-batch
-  re-leases only unfinished `leased` items from the interrupted wave and never
-  re-executes committed `done` or `approved` items.
+  slot limits; mixed shard phases map deterministically onto `tasks.phase`
+  while keeping any blocked, errored or question-waiting shard visible in
+  `TaskAttention` and `next`.
+- Killing or restarting the engine mid-batch fences the prior run as quiescent
+  before reconciling, attributes committed waves via Git trailers/checkpoints
+  without rerunning committed items, preserves dirty/unattributed trees on the
+  exact wave and re-leases only unattributed `leased` items.
 - Under `reviewMode: final`, each shard executes all waves locally and opens
   one PR for standard exact-head review and merge.
 - Under `reviewMode: wave`, each committed wave undergoes independent review on
   `prev_wave_head..wave_head`; `changes` reworks only that wave, `approve`
-  advances `reviewed_head`, the unchanged final PR head satisfies the exact-head
-  merge gate and any post-approval commit invalidates the watermark into
-  `pr_reviewing`.
-- `skipped` and `failed` items never stall normal waves; remaining `failed`
-  items run through the end-of-shard exception sweep (using configured elevated
-  complexity/profile when set), and any still-failing items appear in the PR
-  summary, final report and planner attention (`BatchExceptions`).
+  advances `reviewed_head`, an unchanged final PR head still publishes and
+  verifies a formal GitHub `APPROVE` review under ruling 38 before merging, and
+  any rewritten or divergent PR head triggers a fresh exact-head review of the
+  full PR (`base..pr.head`).
+- `skipped` and `failed` items never stall normal waves; each original `failed`
+  item is leased at most once per `exceptionSweep` via `sweep_eligible`
+  (including across restarts, using configured elevated complexity/profile when
+  set), and any still-failing items appear in the PR summary, final report and
+  planner attention (`BatchExceptions`).
