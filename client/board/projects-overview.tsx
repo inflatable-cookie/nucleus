@@ -24,7 +24,7 @@ import {
   projectTriageCards,
 } from "../../shared/inbox-board";
 import type { ProjectBadge } from "../../shared/t3/project-badge";
-import { muted, noOutline, type Colors } from "../controls";
+import { SurfacePress, muted, noOutline, type Colors } from "../controls";
 import { localStore, type ScopeStorage } from "../project-scope-controls";
 import { useFocusVisible } from "../focus-modality";
 import {
@@ -416,7 +416,15 @@ function ProjectHeaderCard({
           minWidth: 0,
         }}
       >
-        <View style={{ flex: 1, minWidth: 0 }}>
+        <View
+          style={{
+            flex: 1,
+            minWidth: 0,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: space.xxs,
+          }}
+        >
           <CardProject
             c={c}
             name={project.name}
@@ -551,6 +559,8 @@ function PlanTab({
       onBlur={focus.onBlur}
       style={{
         padding: space.xxs,
+        borderTopLeftRadius: radius.control,
+        borderTopRightRadius: radius.control,
         borderBottomWidth: 2,
         borderBottomColor: selected ? c.accent : "transparent",
         backgroundColor:
@@ -562,6 +572,7 @@ function PlanTab({
         style={{
           color: cardTitleColor(c, selected || hovered || focus.visible),
           fontSize: typeScale.metadata.fontSize,
+          lineHeight: typeScale.metadata.lineHeight,
           fontWeight: selected ? "600" : "400",
         }}
       >
@@ -622,11 +633,11 @@ function ProjectPlanRows({
                 selection.selected.project === column.project.key;
               const attention = lane ? laneAttention(lane) : 0;
               return (
-                <Pressable
+                <SurfacePress
                   key={step.lane}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${step.title} lane`}
-                  accessibilityState={{ selected }}
+                  c={c}
+                  label={`${step.title} lane`}
+                  selected={selected}
                   onPress={() =>
                     selection.onSelect(step.lane, column.project.key)
                   }
@@ -654,7 +665,7 @@ function ProjectPlanRows({
                       {step.note || step.doneWhen}
                     </Text>
                   ) : null}
-                </Pressable>
+                </SurfacePress>
               );
             })}
           </View>

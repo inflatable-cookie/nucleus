@@ -17,6 +17,7 @@ import {
   type StoredItem,
 } from "./support/rust-planning-engine";
 import { planningFixture } from "./support/planning-fixture";
+import { planningEntry } from "./support/inbox";
 import * as api from "../shared/contracts";
 import { projectSelectorRows } from "../shared/project-scope";
 import {
@@ -386,6 +387,14 @@ test("the header has no help tip and shows Leads, Papercuts, Queue and Active as
   assert.equal(ui.query(/counts$/), undefined, "no help popover");
   const tabs = ui.get("Orchard overview");
   assert.equal(tabs.props.accessibilityRole, "tablist");
+  const headerRow = tabs.children[0] as HostNode;
+  const projectName = headerRow.children[0] as HostNode;
+  assert.equal(projectName.props.style.flexDirection, "row");
+  assert.equal(projectName.props.style.alignItems, "center");
+  assert.equal(
+    (headerRow.children[1] as HostNode).props.accessibilityLabel,
+    "Plan in Orchard",
+  );
   for (const label of [
     "Plan in Orchard",
     "5 Active in Orchard",
@@ -767,4 +776,27 @@ test("the Projects entry opens the overview, a tab stays on the board, and a lea
   );
   ui.all("Close")[0]!.props.onPress();
   assert.equal(ui.query("Lane detail"), undefined);
+  ui.press("Queue reliability lane");
+  await waitFor("Lane detail");
+  ui.press(planningEntry);
+  await waitFor("Open lane Queue reliability");
+  assert.equal(
+    ui.query("Lane Queue reliability"),
+    undefined,
+    "switching views clears the Projects lane",
+  );
+  ui.press("Open lane Queue reliability");
+  await waitFor("Lane Queue reliability");
+  ui.press("Projects");
+  await waitFor("roadmap overview");
+  assert.equal(
+    ui.query("Lane detail"),
+    undefined,
+    "switching views clears the Planning lane",
+  );
+  ui.press("Plan in roadmap");
+  assert.equal(
+    ui.get("Queue reliability lane").props.accessibilityState.selected,
+    false,
+  );
 });

@@ -452,7 +452,10 @@ export function MainSurface({
   };
   /** A menu pick opens that view with nothing selected, so the detail pane never shows a record the list hides. */
   const openView = (next: BoardView) => {
-    if (next !== view) clearSelection();
+    if (next !== view) {
+      clearSelection();
+      setPlanningStep("plan");
+    }
     setView(next);
     setMenuOpen(false);
   };
