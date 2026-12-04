@@ -100,4 +100,3 @@ have a T3 connection.
   authenticated.
 - A client without a T3 thread or local checkout can admit a task for a
   registered repository and query its attention, next action and outcome.
-
