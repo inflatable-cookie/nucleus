@@ -67,6 +67,7 @@ implementation it describes.
 | [070 — A small task engine, in Rust](070-small-engine.md) | Current engine and cutover rulings. |
 | [071 — Detail views for tasks, leads and papercuts](071-detail-views.md) | approved; briefed |
 | [072 — External MCP server for planning and task control](072-mcp-server.md) | approved; design reference |
+| [073 — Big batch tasks with sharded paged waves and opt-in wave review](073-batch-tasks.md) | approved; design reference |
 
 ## Host adapters
 
