@@ -178,7 +178,7 @@ test("041-1 / 1531 rendered: one project shows its roadmap; several list as rows
   );
   assert.ok(
     many.get(
-      "Status for alpha: 2 need you · 3 lanes in progress · 3 tasks live",
+      "Status for alpha: 2 need you · 3 active lanes · 2 queued lanes · 3 tasks live",
     ),
     "the row says where the project stands in words",
   );
@@ -244,7 +244,7 @@ test("all-projects rows render each project plan and counts, and Views contain n
         },
       ],
     });
-    assert.match(ui.text(), /3 lanes in progress/);
+    assert.match(ui.text(), /3 active lanes · 2 queued lanes/);
     assert.doesNotMatch(ui.text(), /\d+ now · \d+ next · \d+ later · \d+ live/);
     assert.equal(ui.get("Project row alpha").props.accessibilityRole, "button");
     assert.ok(ui.get(`Project row ${longName}`));
