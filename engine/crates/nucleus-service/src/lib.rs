@@ -1836,7 +1836,9 @@ impl Service {
         } else {
             "queue_demoted"
         };
-        let version = self.commit(&mut state, &prior, &task, &event(kind), None)?;
+        let mut audit = event(kind);
+        note_mcp_actor(&mut audit, authority);
+        let version = self.commit(&mut state, &prior, &task, &audit, None)?;
         Ok(TaskRow {
             task,
             version,
@@ -2024,7 +2026,7 @@ impl Service {
             }
             self.require_idle_report_worker(&state, &prior.task)?;
         }
-        let audit = command_audit(command, &prior.task, &task, &observation.forge);
+        let audit = command_audit(command, &prior.task, &task, &observation.forge, authority);
         let version = if amendment {
             self.commit_amendment(&mut state, &prior, &mut task, audit, scope, caller)?
         } else if explicit_move || prior.task != task {
@@ -2305,6 +2307,7 @@ impl Service {
             return self.commit(state, prior, task, &audit, None);
         };
         audit.detail = serde_json::json!({ "prerequisites": ids }).to_string();
+        note_mcp_actor(&mut audit, authority);
         let version = state
             .edit_board_dependency(task, |store, clock| {
                 store.save_brief_with_dependencies(prior, task, &audit, &ids, Some(clock))
@@ -2579,11 +2582,30 @@ fn newly_accepted<'a>(prior: &Task, task: &'a Task) -> Option<&'a ReportAcceptan
         .filter(|_| prior.phase() != Phase::Done && task.phase() == Phase::Done)
 }
 
+fn note_mcp_actor(audit: &mut EventDraft, authority: &Authority) {
+    let Authority::Planner { actor } = authority else {
+        return;
+    };
+    if !crate::web::mcp_tokens::is_mcp_actor(actor) {
+        return;
+    }
+    if audit.detail.trim().is_empty() {
+        audit.detail = serde_json::json!({ "actor": actor }).to_string();
+    } else if let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&audit.detail)
+        && let Some(map) = value.as_object_mut()
+    {
+        map.entry("actor")
+            .or_insert_with(|| serde_json::json!(actor));
+        audit.detail = value.to_string();
+    }
+}
+
 fn command_audit(
     command: &Command,
     prior: &Task,
     task: &Task,
     forge: &Observed<Forge>,
+    authority: &Authority,
 ) -> EventDraft {
     let returned = prior
         .report_task()
@@ -2609,6 +2631,7 @@ fn command_audit(
     {
         presentation::note_merge(&mut audit, forge);
     }
+    note_mcp_actor(&mut audit, authority);
     audit
 }
 
@@ -3216,6 +3239,16 @@ impl State {
             && !self.allowance_view(task)?.exhausted
         {
             return Err(StoreError::AllowanceNotExhausted.into());
+        }
+        if matches!(
+            (&command, actor),
+            (
+                Command::Answer(nucleus_core::Answer::Accept { .. }),
+                Authority::Planner { actor }
+            ) if crate::web::mcp_tokens::is_mcp_actor(actor)
+                && task.identity().origin_thread.as_deref() != Some(actor.as_str())
+        ) {
+            return Err(ServiceError::PlannerAuthorityRefused);
         }
         let awaiting_planner = matches!(
             (&command, actor),

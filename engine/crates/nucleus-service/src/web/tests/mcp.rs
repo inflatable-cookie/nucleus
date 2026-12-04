@@ -639,3 +639,316 @@ async fn mcp_enforces_operator_authority_boundary_for_merge_holds_and_operator_q
         "MCP must not answer an operator-only question: {answer}"
     );
 }
+
+#[tokio::test]
+async fn mcp_external_merge_acceptance_requires_responsible_owner() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let head = service.fixture().start.clone();
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+    );
+    let (owner_id, owner_token) = create_mcp_token(&api, "owner-client").await;
+    let (_other_id, other_token) = create_mcp_token(&api, "unrelated-client").await;
+    let owner_actor = format!("mcp:{owner_id}:owner-client");
+
+    // Seed an ordinary brief task owned by `owner-client` with an external-merge accept question.
+    let (reserved, _, _) = reservation("ext-merge", Entry::Brief, &head);
+    let mut identity = reserved.identity().clone();
+    identity.origin_thread = Some(owner_actor.clone());
+    let mut task = Task::new(identity, SAMPLE_BRIEF.into(), None);
+    let merged = Observation {
+        host: Observed::Unknown,
+        forge: Observed::Known(Forge::Merged {
+            pr: PullRequest {
+                url: PR.into(),
+                head: head.clone(),
+            },
+            commit: head.clone(),
+        }),
+        workspace: Observed::Unknown,
+    };
+    let action = task.reconcile(&merged);
+    assert_eq!(action, Action::Ask(Question::Accept { head: head.clone() }));
+    seed_task(&service, &task).await;
+    let row = service.task("ext-merge").await.unwrap();
+    service
+        .observe_commands(&row, &merged.forge)
+        .await
+        .expect("merged observation");
+
+    // Unrelated MCP token must be refused when trying to accept the externally merged head.
+    let refused = call_tool(
+        &api,
+        &other_token,
+        "task_answer",
+        json!({
+            "task": "ext-merge",
+            "kind": "accept",
+            "head": head,
+            "reason": "Unrelated client trying to clear review gate"
+        }),
+    )
+    .await;
+    assert_eq!(
+        refused["isError"], true,
+        "unrelated MCP token must not accept external merge: {refused}"
+    );
+
+    // Originating MCP owner token is authorized to accept its ordinary brief's merged head.
+    let accepted = call_tool(
+        &api,
+        &owner_token,
+        "task_answer",
+        json!({
+            "task": "ext-merge",
+            "kind": "accept",
+            "head": head,
+            "reason": "Owner verified merged head"
+        }),
+    )
+    .await;
+    assert_eq!(
+        accepted["isError"], false,
+        "originating MCP owner should be able to accept external merge: {accepted}"
+    );
+    let updated = service.task("ext-merge").await.unwrap();
+    assert!(matches!(
+        updated.task.verdict(),
+        Some(Verdict::Accepted { acceptance, .. })
+            if acceptance.authority == Authority::Planner { actor: owner_actor.clone() }
+    ));
+}
+
+#[tokio::test]
+async fn mcp_admits_and_promotes_tasks_for_unbound_registered_repository() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    // Clear host_project on the registered repository to simulate a first-contact unbound repo.
+    {
+        let projects = service.settings.read::<nucleus_store::Projects>().unwrap();
+        let mut state = service.state.lock().await;
+        service
+            .publish_projects(
+                &mut state,
+                &projects.revision,
+                "fixture",
+                "clear host_project for unbound repo test",
+                |registry| {
+                    for project in registry.projects.values_mut() {
+                        for repo in &mut project.repositories {
+                            repo.host_project = None;
+                            repo.host_project_title = None;
+                        }
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+    }
+
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+    );
+    let (token_id, token) = create_mcp_token(&api, "gemini-desktop").await;
+    let expected_actor = format!("mcp:{token_id}:gemini-desktop");
+
+    let projects = call_tool(&api, &token, "projects_list", json!({})).await;
+    assert_eq!(projects["isError"], false);
+    let project_key = projects["structuredContent"]["projects"][0]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let repo_origin = projects["structuredContent"]["projects"][0]["repositories"][0]["origin"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Direct task_add must succeed on the initially unbound registered repository.
+    let admitted = call_tool(
+        &api,
+        &token,
+        "task_add",
+        json!({
+            "project": project_key,
+            "repository": repo_origin,
+            "brief": SAMPLE_BRIEF
+        }),
+    )
+    .await;
+    assert_eq!(
+        admitted["isError"], false,
+        "task_add must succeed on unbound registered repository: {admitted}"
+    );
+    assert_eq!(
+        admitted["structuredContent"]["identity"]["origin_thread"],
+        expected_actor
+    );
+
+    // item_add + item_promote must also succeed on the unbound registered repository.
+    let item = call_tool(
+        &api,
+        &token,
+        "item_add",
+        json!({
+            "project": project_key,
+            "kind": "lead",
+            "title": "Unbound promote lead",
+            "body": SAMPLE_BRIEF
+        }),
+    )
+    .await;
+    assert_eq!(item["isError"], false);
+    let item_id = item["structuredContent"]["id"].as_str().unwrap().to_owned();
+
+    let promoted = call_tool(
+        &api,
+        &token,
+        "item_promote",
+        json!({
+            "project": project_key,
+            "id": item_id,
+            "repository": repo_origin
+        }),
+    )
+    .await;
+    assert_eq!(
+        promoted["isError"], false,
+        "item_promote must succeed on unbound registered repository: {promoted}"
+    );
+    assert_eq!(promoted["structuredContent"]["created"], true);
+    assert_eq!(
+        promoted["structuredContent"]["task"]["identity"]["origin_thread"],
+        expected_actor
+    );
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "multi-step MCP task-control audit attribution test"
+)]
+async fn mcp_attributes_task_control_audit_events_to_second_client() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let head = service.fixture().start.clone();
+    let (reserved, _, _) = reservation("existing-task", Entry::Brief, &head);
+    let task = Task::new(reserved.identity().clone(), SAMPLE_BRIEF.into(), None);
+    seed_task(&service, &task).await;
+
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+    );
+    let (steerer_id, steerer_token) = create_mcp_token(&api, "steerer-client").await;
+    let steerer_actor = format!("mcp:{steerer_id}:steerer-client");
+
+    let hold_result = call_tool(
+        &api,
+        &steerer_token,
+        "task_hold",
+        json!({ "task": "existing-task", "reason": "Pausing from second client" }),
+    )
+    .await;
+    assert_eq!(hold_result["isError"], false);
+
+    let released = call_tool(
+        &api,
+        &steerer_token,
+        "task_release",
+        json!({ "task": "existing-task" }),
+    )
+    .await;
+    assert_eq!(released["isError"], false);
+
+    let version = released["structuredContent"]["version"].as_i64().unwrap();
+    let promoted = call_tool(
+        &api,
+        &steerer_token,
+        "task_promote",
+        json!({ "task": "existing-task", "version": version }),
+    )
+    .await;
+    assert_eq!(promoted["isError"], false);
+
+    let version = promoted["structuredContent"]["version"].as_i64().unwrap();
+    let demoted = call_tool(
+        &api,
+        &steerer_token,
+        "task_demote",
+        json!({ "task": "existing-task", "version": version }),
+    )
+    .await;
+    assert_eq!(demoted["isError"], false);
+
+    let amended = call_tool(
+        &api,
+        &steerer_token,
+        "task_amend",
+        json!({ "task": "existing-task", "brief": AMENDED_BRIEF, "briefVersion": 1 }),
+    )
+    .await;
+    assert_eq!(amended["isError"], false);
+
+    let cancelled = call_tool(
+        &api,
+        &steerer_token,
+        "task_cancel",
+        json!({ "task": "existing-task" }),
+    )
+    .await;
+    assert_eq!(cancelled["isError"], false);
+
+    let history = call_tool(
+        &api,
+        &steerer_token,
+        "task_history",
+        json!({ "task": "existing-task", "limit": 50 }),
+    )
+    .await;
+    assert_eq!(history["isError"], false);
+    let events = history["structuredContent"]["events"].as_array().unwrap();
+    let attributed: Vec<&str> = events
+        .iter()
+        .filter(|event| {
+            let detail = event["content"]["detail"].as_str().unwrap_or("");
+            serde_json::from_str::<Value>(detail)
+                .ok()
+                .and_then(|v| v.get("actor").and_then(Value::as_str).map(str::to_owned))
+                .as_deref()
+                == Some(steerer_actor.as_str())
+        })
+        .filter_map(|event| event["content"]["kind"].as_str())
+        .collect();
+
+    assert!(
+        attributed.contains(&"queue_promoted"),
+        "expected queue_promoted attributed to {steerer_actor}: {events:?}"
+    );
+    assert!(
+        attributed.contains(&"queue_demoted"),
+        "expected queue_demoted attributed to {steerer_actor}: {events:?}"
+    );
+    let command_count = attributed.iter().filter(|kind| **kind == "command").count();
+    assert!(
+        command_count >= 4,
+        "expected hold, release, amend, and cancel command events attributed to {steerer_actor}, got {command_count}: {events:?}"
+    );
+}
