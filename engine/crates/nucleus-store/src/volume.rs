@@ -17,6 +17,8 @@ const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 
+type VolumeIdentityLookup<'a> = dyn Fn(&Path) -> Result<String, StorageError> + 'a;
+
 #[derive(Debug, Clone)]
 pub struct StorageDirectory {
     root: DirectoryRoot,
@@ -56,14 +58,27 @@ impl Anchor {
     }
 
     fn hold(path: &Path, directory: OwnedFd) -> Result<Arc<Mutex<Self>>, StorageError> {
+        Self::hold_with_identity(path, directory, &volume_id)
+    }
+
+    fn hold_with_identity(
+        path: &Path,
+        directory: OwnedFd,
+        volume_identity: &VolumeIdentityLookup<'_>,
+    ) -> Result<Arc<Mutex<Self>>, StorageError> {
         // Without a volume ID a remounted directory stays unavailable until restart.
-        let volume_id = volume_id(path).ok();
+        let volume_id = volume_identity(path).ok();
         let anchor = Self::new(directory.into(), volume_id)?;
         Ok(Arc::new(Mutex::new(anchor)))
     }
 
     /// Accept the directory just opened at the anchored path.
-    fn admit(anchor: &Mutex<Self>, path: &Path, current: OwnedFd) -> Result<OwnedFd, StorageError> {
+    fn admit_with_identity(
+        anchor: &Mutex<Self>,
+        path: &Path,
+        current: OwnedFd,
+        volume_identity: &VolumeIdentityLookup<'_>,
+    ) -> Result<OwnedFd, StorageError> {
         let current = File::from(current);
         let found = current.metadata()?;
         let (device, inode, known) = {
@@ -75,7 +90,7 @@ impl Anchor {
             let expected = known
                 .filter(|_| found.ino() == inode)
                 .ok_or(StorageError::VolumeUnavailable)?;
-            if !volume_id(path)?.eq_ignore_ascii_case(&expected) {
+            if !volume_identity(path)?.eq_ignore_ascii_case(&expected) {
                 return Err(StorageError::VolumeUnavailable);
             }
             let adopted = Self::new(current.try_clone()?, Some(expected))?;
@@ -96,17 +111,24 @@ impl StorageDirectory {
     }
 
     pub(crate) fn barge(path: PathBuf) -> Result<Self, StorageError> {
+        Self::barge_with_identity(path, &volume_id)
+    }
+
+    fn barge_with_identity(
+        path: PathBuf,
+        volume_identity: &VolumeIdentityLookup<'_>,
+    ) -> Result<Self, StorageError> {
         let class_root = path.parent().ok_or(StorageError::Layout)?;
         if class_root == Path::new("/") {
             return Err(StorageError::Layout);
         }
         let class = Self::native(class_root.to_path_buf())?;
-        class.verify()?;
+        class.verify_with_identity(volume_identity)?;
         let directory = open(class_root, DIRECTORY, Mode::empty())?;
         Ok(Self {
             root: DirectoryRoot::Barge {
                 class_root: class_root.to_path_buf(),
-                anchor: Anchor::hold(class_root, directory)?,
+                anchor: Anchor::hold_with_identity(class_root, directory, volume_identity)?,
             },
             path,
             pin: None,
@@ -136,7 +158,14 @@ impl StorageDirectory {
     /// # Errors
     /// Returns an error for an unavailable mount, missing directory, or redirect.
     pub fn verify(&self) -> Result<(), StorageError> {
-        self.walk(&self.path, false)
+        self.verify_with_identity(&volume_id)
+    }
+
+    fn verify_with_identity(
+        &self,
+        volume_identity: &VolumeIdentityLookup<'_>,
+    ) -> Result<(), StorageError> {
+        self.walk_with_identity(&self.path, false, volume_identity)
     }
 
     /// Create missing components relative to the root without following links.
@@ -162,18 +191,34 @@ impl StorageDirectory {
     }
 
     fn walk(&self, path: &Path, create: bool) -> Result<(), StorageError> {
-        let root = self.open_root()?;
+        self.walk_with_identity(path, create, &volume_id)
+    }
+
+    fn walk_with_identity(
+        &self,
+        path: &Path,
+        create: bool,
+        volume_identity: &VolumeIdentityLookup<'_>,
+    ) -> Result<(), StorageError> {
+        let root = self.open_root_with_identity(volume_identity)?;
         // Checked before anything is created, so a substitute stays untouched.
         if let Some(pin) = &self.pin {
             let found = self
                 .walk_from(root.try_clone()?, &self.path, false)
                 .map_err(|_| StorageError::VolumeUnavailable)?;
-            Anchor::admit(pin, &self.path, found)?;
+            Anchor::admit_with_identity(pin, &self.path, found, volume_identity)?;
         }
         self.walk_from(root, path, create).map(drop)
     }
 
     fn open_root(&self) -> Result<OwnedFd, StorageError> {
+        self.open_root_with_identity(&volume_id)
+    }
+
+    fn open_root_with_identity(
+        &self,
+        volume_identity: &VolumeIdentityLookup<'_>,
+    ) -> Result<OwnedFd, StorageError> {
         match &self.root {
             DirectoryRoot::Native => Ok(open(self.root(), DIRECTORY, Mode::empty())?),
             DirectoryRoot::Barge { class_root, anchor } => {
@@ -184,7 +229,7 @@ impl StorageDirectory {
                         error.into()
                     }
                 })?;
-                Anchor::admit(anchor, class_root, current)
+                Anchor::admit_with_identity(anchor, class_root, current, volume_identity)
             }
         }
     }
@@ -313,38 +358,82 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn a_remounted_barge_class_is_adopted_and_a_replaced_one_is_refused() {
+        use std::cell::Cell;
+
         let volume = tempfile::tempdir().unwrap();
         let root = volume.path().canonicalize().unwrap();
         let class = root.join("worktrees");
         std::fs::create_dir(&class).unwrap();
-        let directory = StorageDirectory::barge(class.join("engine")).unwrap();
+        let current_volume_id = Cell::new(Some("simulated-writable-volume"));
+        let identity_lookups = Cell::new(0);
+        let volume_identity = |_: &Path| {
+            identity_lookups.set(identity_lookups.get() + 1);
+            current_volume_id
+                .get()
+                .map(str::to_owned)
+                .ok_or(StorageError::VolumeUnavailable)
+        };
+        let directory =
+            StorageDirectory::barge_with_identity(class.join("engine"), &volume_identity).unwrap();
         directory.ensure().unwrap();
         let DirectoryRoot::Barge { anchor, .. } = &directory.root else {
             panic!("Barge directory");
         };
+        assert_eq!(
+            anchor.lock().unwrap().volume_id.as_deref(),
+            Some("simulated-writable-volume")
+        );
 
         // A remount keeps the inode and volume ID but changes the device number.
         let device = anchor.lock().unwrap().device;
         anchor.lock().unwrap().device = device + 1;
-        directory.clone().verify().unwrap();
+        directory
+            .clone()
+            .verify_with_identity(&volume_identity)
+            .unwrap();
         assert_eq!(anchor.lock().unwrap().device, device);
 
         // A new device number on another volume is refused.
-        let volume_id = anchor.lock().unwrap().volume_id.clone();
         anchor.lock().unwrap().device = device + 1;
-        anchor.lock().unwrap().volume_id = Some("another-volume".into());
+        current_volume_id.set(Some("another-writable-volume"));
         assert!(matches!(
-            directory.verify(),
+            directory.verify_with_identity(&volume_identity),
             Err(StorageError::VolumeUnavailable)
         ));
-        anchor.lock().unwrap().volume_id = volume_id;
-        directory.verify().unwrap();
+        current_volume_id.set(Some("simulated-writable-volume"));
+        directory.verify_with_identity(&volume_identity).unwrap();
+
+        // An unavailable current identity and an absent anchored identity both fail closed.
+        anchor.lock().unwrap().device = device + 1;
+        current_volume_id.set(None);
+        assert!(matches!(
+            directory.verify_with_identity(&volume_identity),
+            Err(StorageError::VolumeUnavailable)
+        ));
+        current_volume_id.set(Some("simulated-writable-volume"));
+        anchor.lock().unwrap().volume_id = None;
+        let identity_lookups_before_absent_anchor = identity_lookups.get();
+        assert!(matches!(
+            directory.verify_with_identity(&volume_identity),
+            Err(StorageError::VolumeUnavailable)
+        ));
+        assert_eq!(
+            identity_lookups.get(),
+            identity_lookups_before_absent_anchor,
+            "an absent anchored identity must not trigger an adoption lookup"
+        );
+        {
+            let mut held = anchor.lock().unwrap();
+            held.device = device;
+            held.volume_id = Some("simulated-writable-volume".into());
+        }
+        directory.verify_with_identity(&volume_identity).unwrap();
 
         // The root renamed away is unavailable, and returns without a restart.
         let away = root.join("away");
         std::fs::rename(&class, &away).unwrap();
         assert!(matches!(
-            directory.verify(),
+            directory.verify_with_identity(&volume_identity),
             Err(StorageError::VolumeUnavailable)
         ));
         std::fs::create_dir_all(class.join("engine")).unwrap();
@@ -354,7 +443,7 @@ mod tests {
         ));
         std::fs::remove_dir_all(&class).unwrap();
         std::fs::rename(&away, &class).unwrap();
-        directory.verify().unwrap();
+        directory.verify_with_identity(&volume_identity).unwrap();
     }
 
     #[test]
