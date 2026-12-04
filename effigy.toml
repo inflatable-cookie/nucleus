@@ -123,8 +123,8 @@ test -n "$python" || { echo "engine:lines requires Python 3.10 or newer" >&2; ex
 venv="$(mktemp -d "$scratch/engine-lines.XXXXXX")"
 "$python" -m venv "$venv"
 "$venv/bin/python" -m pip install --disable-pip-version-check tree-sitter==0.25.2 tree-sitter-rust==0.24.2
-"$venv/bin/python" scripts/count-engine-rust.py --ceiling 60000 {args}'''
-description = "Counts Rust engine lines against the source ceiling"
+"$venv/bin/python" scripts/count-engine-rust.py {args}'''
+description = "Counts Rust engine lines"
 group = "engine"
 
 [tasks."engine:check"]

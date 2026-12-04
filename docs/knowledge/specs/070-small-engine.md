@@ -756,11 +756,11 @@ Later decisions carry their own attribution.
     Tom chose “Add Recheck (Recommended)”. Recheck observes once at the current task version.
     It cannot release another person’s hold. Hold and Release remain available for actual holds.
 
-49. **Keep native execution and cap production Rust.** On 2026-11-26 Tom answered two questions:
+49. **Keep native execution; retire the production Rust line ceiling.** On 2026-11-26 Tom answered two questions:
 
     > Spec 070 caps the Rust engine at 30,000 lines. It was 33,000 on 24 Nov and is 41,800 now. An independent costed review found only ~300–550 lines removable without changing what Nucleus does; the growth is mostly features you asked for (native Inbox, GitHub accounts, reply routes, recovery). Reaching 30k would mean giving up Nucleus running workers/reviewers in T3 itself. How should we treat the budget?
 
-    Tom chose “Freeze at today's size (Recommended)”. Later on 2026-11-26 he amended the ceiling: “We don't need to be that tight with budget - let's cap at 50k”. The Rust production line ceiling was 50,000. On 2026-11-30 Tom raised it to 55,000: "I'm happy to raise the ceiling - nucleus has fundamentally grown feature wise - it's not creeping, it's stuff I've asked for. Make it 55k". On 2026-12-03 Tom raised the enforced ceiling to 60,000 in decision `d-2726b8d15e49130373eaa6a8011799c2`. Each engine PR reports its net production-line delta and justifies growth under [Production Rust budget](#production-rust-budget).
+    Tom chose “Freeze at today's size (Recommended)”. Later amendments raised the ceiling to 50,000, then 55,000, and on 2026-12-03 to 60,000 in decision `d-2726b8d15e49130373eaa6a8011799c2`. On 2026-12-04 Tom ruled to remove the enforced ceiling so post-v0.2.0 feature work is not compromised to fit an artificial line cap. `scripts/count-engine-rust.py` and `effigy engine:lines` remain informational reporting tools only; there is no enforced cap or budget gate.
 
     > Separately, three optional features each cost 600–1,200 lines and could go without touching core execution. Do you want to retire any of them?
 
@@ -1041,8 +1041,10 @@ Tom, 2026-11-24: "How are we doing on complexity? No horrible extra narrow fixes
 
 Every fix states its general rule and what it replaces. An independent review
 checks for special cases, duplicate paths and dead code before the milestone 3
-cutover. The enforced ceiling is 60,000 production Rust lines (ruling 49).
-The measured baseline at
+cutover. Since ruling 49 on 2026-12-04, production Rust line counts are
+informational only: there is no enforced ceiling or budget gate. The
+`scripts/count-engine-rust.py` counter and `effigy engine:lines` report counts
+without gating feature work. The measured baseline at
 `1d92ea014` is 41,785.
 
 Count nonblank lines of operator-shipped Rust after removing comments, tests,
@@ -1060,12 +1062,11 @@ python scripts/count-engine-rust.py "$(git merge-base origin/main HEAD)" HEAD
 ```
 
 Use the checkout containing the counter for both revisions. Older commit IDs
-are valid even if they predate the counter. Every engine PR reports its net
-production Rust delta and justifies growth in the PR body by explaining why
-existing code cannot supply the behavior. Land an offsetting cut before a PR
-would cross the ceiling. Each consolidation PR covers at most three production
-modules and identifies the rule that replaces the removed code. Repository
-validation selectors are documented in [AGENTS.md](../../../AGENTS.md).
+are valid even if they predate the counter. These counts can be used to
+understand production Rust growth; engine PRs have no line-count budget gate or
+requirement to offset growth. Each consolidation PR covers at most three
+production modules and identifies the rule that replaces the removed code.
+Repository validation selectors are documented in [AGENTS.md](../../../AGENTS.md).
 
 ## Pass and persistence
 
