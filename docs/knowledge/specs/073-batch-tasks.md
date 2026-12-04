@@ -575,10 +575,17 @@ pending wave review has approved):
      never re-selected in the same sweep and cannot starve later eligible
      exceptions.
    - If a sweep wave is interrupted by a crash before reporting, crash
-     reconciliation restores `sweep_eligible = 1` (alongside `state = 'failed'`)
-     only for unattributed `leased` items from that interrupted sweep wave after
-     fencing the old run, ensuring each original exception is leased at most
-     once per sweep.
+     reconciliation follows the same partial-wave protocol after fencing the
+     old run:
+     - When **zero** items of that sweep wave were attributed and the worktree
+       is clean at `shard.head`, its `leased` items return to `state = 'failed'`
+       with `sweep_eligible = 1` so they are re-leased once on the next launch.
+     - When **any** item of that sweep wave was attributed (or unattributed
+       commits/dirty changes exist), remaining unattributed items stay `leased`
+       in `current_wave = N` (never restoring `sweep_eligible = 1` or advancing
+       to wave `N + 1`) so the continuation settles wave `N` and, in `wave`
+       mode, reviews the full `prev_reviewed_head..shard.head` sweep wave before
+       proceeding.
 2. When `count(state = 'failed' AND sweep_eligible = 1) == 0` and
    `count(state = 'leased') == 0` (or when `exceptionSweep.enabled == false`):
    - **Zero `failed` items remaining:** The shard proceeds autonomously to PR
@@ -691,7 +698,10 @@ matching the `batch-tasks` lane, respecting the
   before merging, and any rewritten or divergent PR head triggers a fresh
   exact-head review of the full PR (`base..pr.head`).
 - `skipped` and `failed` items never stall normal waves; each original `failed`
-  item is leased at most once per `exceptionSweep` via `sweep_eligible`
-  (including across restarts, using configured elevated complexity/profile when
-  set), and any still-failing items appear in the PR summary, final report and
+  item is leased at most once per `exceptionSweep` via `sweep_eligible` (using
+  configured elevated complexity/profile when set). On an interrupted sweep
+  wave, `sweep_eligible = 1` is restored only when zero items were attributed
+  and the worktree is clean; a partially committed sweep keeps remaining items
+  `leased` in `current_wave` and `reviewed_head` unchanged until settled and
+  wave-reviewed. Still-failing items appear in the PR summary, final report and
   planner attention (`BatchExceptions`).
