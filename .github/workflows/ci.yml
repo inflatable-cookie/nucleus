@@ -39,6 +39,46 @@ jobs:
           cargo install --locked cargo-nextest --version 0.9.145
           cargo install --locked cargo-deny --version 0.19.4
           cargo install --locked cargo-machete --version 0.9.2
+      - name: Select workspace Rust toolchain
+        run: |
+          set -euo pipefail
+          workspace_rust_version="$(
+            awk '
+              /^\[workspace\.package\][[:space:]]*$/ { package = 1; sections++; next }
+              /^\[/ { package = 0 }
+              package && /^[[:space:]]*rust-version[[:space:]]*=/ {
+                count++
+                value = $0
+                sub(/^[^=]*=[[:space:]]*/, "", value)
+                sub(/[[:space:]]+#.*/, "", value)
+                if (value !~ /^"[0-9]+\.[0-9]+\.[0-9]+"[[:space:]]*$/) {
+                  invalid = 1
+                  next
+                }
+                sub(/^"/, "", value)
+                sub(/"[[:space:]]*$/, "", value)
+              }
+              END {
+                if (sections != 1 || count != 1 || invalid || value == "") exit 1
+                print value
+              }
+            ' engine/Cargo.toml
+          )" || {
+            echo 'Failed to read workspace.package.rust-version from engine/Cargo.toml' >&2
+            exit 1
+          }
+          if [[ ! "$workspace_rust_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid workspace Rust version: $workspace_rust_version" >&2
+            exit 1
+          fi
+          rustup toolchain install "$workspace_rust_version" --profile minimal --component rustfmt --component clippy
+          printf 'RUSTUP_TOOLCHAIN=%s\n' "$workspace_rust_version" >> "$GITHUB_ENV"
+          export RUSTUP_TOOLCHAIN="$workspace_rust_version"
+          printf 'Workspace Rust toolchain: %s\n' "$workspace_rust_version"
+          rustup show active-toolchain
+          rustc --version
+          cargo clippy --version
+          rustfmt --version
       - name: Install locked dependencies
         run: |
           npm ci
