@@ -891,12 +891,14 @@ impl Service {
                 .task
                 .identity()
                 .origin_thread
-                .clone());
+                .clone()
+                .filter(|origin| !crate::web::mcp_tokens::is_mcp_actor(origin)));
         }
         if decision.author == "Nucleus"
             || decision.author == "operator"
             || decision.author == "fixture-operator"
             || decision.author.starts_with("operator via ")
+            || crate::web::mcp_tokens::is_mcp_actor(&decision.author)
         {
             return Ok(None);
         }

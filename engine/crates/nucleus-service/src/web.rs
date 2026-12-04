@@ -51,9 +51,9 @@ mod github_accounts;
 mod inbox;
 pub(crate) mod mcp_tokens;
 mod planner_actions;
-mod planning;
+pub(crate) mod planning;
 pub(crate) mod settings;
-mod task_list;
+pub(crate) mod task_list;
 pub(crate) use board::Board;
 pub use board::{router_with_board, router_with_board_and_t3_callers};
 pub(crate) use settings::{CachedHost, RuntimeSettings};
@@ -62,7 +62,7 @@ use task_list::{ListCard, list};
 
 const DEFAULT_BODY_LIMIT: usize = 64 * 1024;
 // A JSON escape can use six bytes for one brief byte. The ordinary limit covers metadata.
-const BRIEF_BODY_LIMIT: usize = 6 * MAX_BRIEF_BYTES + DEFAULT_BODY_LIMIT;
+pub(crate) const BRIEF_BODY_LIMIT: usize = 6 * MAX_BRIEF_BYTES + DEFAULT_BODY_LIMIT;
 
 fn board_wait_detail(detail: &crate::WaitDetail) -> Option<&str> {
     match detail {
@@ -81,9 +81,9 @@ fn board_wait_detail(detail: &crate::WaitDetail) -> Option<&str> {
 pub(crate) mod tests;
 
 #[derive(Clone)]
-struct Api {
+pub(crate) struct Api {
     list_cards: Arc<tokio::sync::Mutex<HashMap<String, ListCard>>>,
-    service: Arc<Service>,
+    pub(crate) service: Arc<Service>,
     controllers: Arc<[ControllerEntry]>,
     t3_caller_key: Option<[u8; 32]>,
 }
@@ -313,6 +313,7 @@ fn routes(
         )
         .merge(inbox::routes().layer(middleware::from_fn(log_acp_error)))
         .merge(planning::report_lane_routes())
+        .merge(crate::mcp::http::routes())
         .route("/v1/runs/{task}/{instance}/notice", post(worker_notice))
         .route("/v1/runs/{task}/{instance}/report", post(report));
     if let Some(board) = board {
@@ -573,6 +574,7 @@ fn request_controller(
         || actor.is_empty()
         || actor.len() > 240
         || actor.trim() != actor
+        || mcp_tokens::is_mcp_actor(actor)
         || !bool::from(key.ct_eq(supplied))
     {
         return None;
@@ -874,30 +876,64 @@ async fn detail(
     }))
 }
 
-async fn next(
-    State(api): State<Api>,
-    Extension(authority): Extension<Authority>,
-    Extension(scope): Extension<ControllerScope>,
-    TaskPath(id): TaskPath,
-) -> Result<Json<NextView>, ApiError> {
-    let state = api.service.state.lock().await;
-    let row = api.service.lookup(&state, &id)?;
+pub(crate) async fn task_detail_for(
+    service: &Service,
+    id: &str,
+    scope: &ControllerScope,
+    authority: Option<&Authority>,
+) -> Result<Detail, ServiceError> {
+    let state = service.state.lock().await;
+    let row = service.lookup(&state, id)?;
+    scope.task(&state, row.task.identity())?;
+    let task = &row.task;
+    let activity = state.activity.get(id);
+    let transcript = Some(crate::presentation::TranscriptRequest {
+        activity: crate::presentation::run_activity(&row, activity)
+            .map(|activity| activity.label.as_str()),
+    });
+    let summary = Summary::read(&row, &state, scope, authority, transcript)?;
+    let run = RunView::read(&row, activity, summary.card.lifecycle.review_round);
+    Ok(Detail {
+        created_at_ms: summary.card.created_at_ms,
+        summary,
+        brief: task.brief().clone(),
+        operator_inbox: service.uses_operator_inbox(),
+        plan_scope_id: None,
+        parent_hold: None,
+        active_child: false,
+        source: state.store.task_source(id)?,
+        verdict: task.verdict().cloned(),
+        report: task.report_task().map(ReportView::from),
+        critical_review_fallbacks: state.store.critical_review_fallbacks(id)?,
+        shared_model: state.store.last_shared_model(id)?,
+        allowance: state.allowance_view(task)?,
+        run,
+    })
+}
+
+pub(crate) async fn task_next_for(
+    service: &Service,
+    id: &str,
+    scope: &ControllerScope,
+    authority: &Authority,
+) -> Result<NextView, ServiceError> {
+    let state = service.state.lock().await;
+    let row = service.lookup(&state, id)?;
     scope.task(&state, row.task.identity())?;
     let mut view = next_view(
         &row,
         &state,
-        &scope,
-        &authority,
-        api.service.uses_operator_inbox(),
+        scope,
+        authority,
+        service.uses_operator_inbox(),
     )?;
-    let may_command = state.command_authority(&authority).is_ok();
+    let may_command = state.command_authority(authority).is_ok();
     drop(state);
     if may_command
-        && let Ok(Some(standing)) = api
-            .service
-            .merge_hold_standing(&row.task, &Command::Release, &authority)
+        && let Ok(Some(standing)) = service
+            .merge_hold_standing(&row.task, &Command::Release, authority)
             .await
-        && standing.is_current(&*api.service.state.lock().await, &row.task, &authority)
+        && standing.is_current(&*service.state.lock().await, &row.task, authority)
     {
         for command in &mut view.commands {
             if command.name == "release" {
@@ -905,7 +941,7 @@ async fn next(
             }
         }
     }
-    if may_command && api.service.done_available(&row, &authority).await {
+    if may_command && service.done_available(&row, authority).await {
         view.commands.push(CommandView {
             name: "done",
             preflight: CommandReadiness::Ready,
@@ -919,7 +955,18 @@ async fn next(
             phase: None,
         });
     }
-    Ok(Json(view))
+    Ok(view)
+}
+
+async fn next(
+    State(api): State<Api>,
+    Extension(authority): Extension<Authority>,
+    Extension(scope): Extension<ControllerScope>,
+    TaskPath(id): TaskPath,
+) -> Result<Json<NextView>, ApiError> {
+    Ok(Json(
+        task_next_for(&api.service, &id, &scope, &authority).await?,
+    ))
 }
 
 fn next_view(
@@ -928,7 +975,7 @@ fn next_view(
     scope: &ControllerScope,
     authority: &Authority,
     inbox_enabled: bool,
-) -> Result<NextView, ApiError> {
+) -> Result<NextView, ServiceError> {
     let task = &row.task;
     let id = &task.identity().id;
     let summary = Summary::read(row, state, scope, Some(authority), None)?;
@@ -1401,7 +1448,7 @@ fn invalidation_events(
     )
 }
 
-async fn summary_after(
+pub(crate) async fn summary_after(
     service: &Service,
     row: &nucleus_store::TaskRow,
     scope: &ControllerScope,
@@ -1415,36 +1462,36 @@ async fn summary_after(
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Summary<C = Card> {
+pub(crate) struct Summary<C = Card> {
     #[serde(flatten)]
-    card: C,
-    next_check_at: Option<u64>,
-    dependency_status: DependencyStatus,
-    dependency_edits: DependencyEdits,
+    pub(crate) card: C,
+    pub(crate) next_check_at: Option<u64>,
+    pub(crate) dependency_status: DependencyStatus,
+    pub(crate) dependency_edits: DependencyEdits,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Card {
-    identity: Identity,
-    title: String,
-    number: Option<i64>,
-    reference: String,
-    version: i64,
-    phase: Phase,
-    queue_priority: QueuePriority,
-    state_label: String,
-    state_since_ms: Option<u64>,
-    latest_event_at_ms: Option<u64>,
+pub(crate) struct Card {
+    pub(crate) identity: Identity,
+    pub(crate) title: String,
+    pub(crate) number: Option<i64>,
+    pub(crate) reference: String,
+    pub(crate) version: i64,
+    pub(crate) phase: Phase,
+    pub(crate) queue_priority: QueuePriority,
+    pub(crate) state_label: String,
+    pub(crate) state_since_ms: Option<u64>,
+    pub(crate) latest_event_at_ms: Option<u64>,
     #[serde(skip)]
     created_at_ms: Option<u64>,
-    wait: Option<WaitReason>,
-    wait_detail: Option<String>,
-    attention: crate::attention::TaskAttention,
-    lifecycle: nucleus_core::acp::lifecycle::Lifecycle,
-    question: Option<Question>,
-    hold: Option<Hold>,
-    pull_request: Option<PullRequest>,
+    pub(crate) wait: Option<WaitReason>,
+    pub(crate) wait_detail: Option<String>,
+    pub(crate) attention: crate::attention::TaskAttention,
+    pub(crate) lifecycle: nucleus_core::acp::lifecycle::Lifecycle,
+    pub(crate) question: Option<Question>,
+    pub(crate) hold: Option<Hold>,
+    pub(crate) pull_request: Option<PullRequest>,
 }
 
 impl Summary {
@@ -1636,7 +1683,7 @@ impl Card {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Detail {
+pub(crate) struct Detail {
     #[serde(skip_serializing_if = "Option::is_none")]
     shared_model: Option<String>,
     #[serde(flatten)]
@@ -1704,7 +1751,7 @@ impl From<&Hold> for MergeHoldView {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct NextView {
+pub(crate) struct NextView {
     #[serde(skip_serializing_if = "Option::is_none")]
     shared_model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

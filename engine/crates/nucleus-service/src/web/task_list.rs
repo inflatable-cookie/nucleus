@@ -12,11 +12,11 @@ use super::{Api, ApiError, Card, CardInputs, ControllerScope, EngineState, Summa
 use crate::{DependencyEdits, DependencyStatus, ServiceError};
 
 #[derive(Serialize)]
-pub(super) struct ListedTask {
+pub(crate) struct ListedTask {
     #[serde(flatten)]
-    summary: Summary<Arc<Card>>,
+    pub(crate) summary: Summary<Arc<Card>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    lanes: Vec<String>,
+    pub(crate) lanes: Vec<String>,
 }
 
 type Revision = (i64, Option<i64>);
@@ -83,6 +83,74 @@ impl ListCard {
         self.rendered = Some((inputs, Arc::clone(&card)));
         Ok(card)
     }
+}
+
+pub(crate) async fn list_for_service(
+    service: &crate::Service,
+    scope: &ControllerScope,
+    authority: &Authority,
+) -> Result<Vec<ListedTask>, ServiceError> {
+    service.storage.database().verify()?;
+    let state = service.state.lock_for_list().await;
+    let listing = state.store.list()?;
+    let revisions = state.store.card_revisions()?;
+    let rows: HashMap<_, _> = listing
+        .readable
+        .iter()
+        .map(|row| (row.task.identity().id.as_str(), row))
+        .collect();
+    let mut sources = HashMap::<String, Vec<(String, String)>>::new();
+    for (id, project, lane) in state.store.source_lanes()? {
+        sources.entry(id).or_default().push((project, lane));
+    }
+    let mut result = Vec::new();
+    for row in &listing.readable {
+        let task = &row.task;
+        let identity = task.identity();
+        if service.task_scope(identity).is_err() || scope.task(&state, identity).is_err() {
+            continue;
+        }
+        let id = &identity.id;
+        let revision = *revisions.get(id).ok_or(ServiceError::Missing)?;
+        let mut entry = ListCard::read(row, &state, revision)?;
+        let blocking = entry.blocked(row, &state)?;
+        let dependency_status = DependencyStatus::listed(
+            &state,
+            scope,
+            &entry.dependencies,
+            blocking,
+            &rows,
+            &listing.unreadable,
+        )?;
+        let dependency_edits =
+            DependencyEdits::read(&state, task, Some(authority), &dependency_status);
+        let card = entry.card(row, &state, blocking)?;
+        result.push(ListedTask {
+            lanes: task_lanes(&state, row, sources.remove(id), &entry.brief_lanes),
+            summary: Summary {
+                next_check_at: card.next_check_at(row, &state),
+                card,
+                dependency_status,
+                dependency_edits,
+            },
+        });
+    }
+    for damaged in listing.unreadable {
+        if service.task_scope(&damaged.identity).is_ok()
+            && scope.task(&state, &damaged.identity).is_ok()
+        {
+            result.push(ListedTask {
+                lanes: Vec::new(),
+                summary: Summary {
+                    card: Arc::new(Card::unreadable(damaged)),
+                    next_check_at: None,
+                    dependency_status: DependencyStatus::default(),
+                    dependency_edits: DependencyEdits::unavailable(),
+                },
+            });
+        }
+    }
+    Ok(result)
 }
 
 pub(super) async fn list(

@@ -1,0 +1,1 @@
+Added the shared MCP JSON-RPC 2.0 server core, planner and task-control tool catalog, non-T3 MCP actor attribution, and loopback Streamable HTTP `/mcp` endpoint authenticated by named MCP client tokens.

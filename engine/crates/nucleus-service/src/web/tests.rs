@@ -30,6 +30,8 @@ mod briefs;
 mod dependencies;
 #[path = "tests/github_accounts.rs"]
 mod github_accounts;
+#[path = "tests/mcp.rs"]
+mod mcp;
 #[path = "tests/merge_holds.rs"]
 mod merge_holds;
 #[path = "tests/planning.rs"]

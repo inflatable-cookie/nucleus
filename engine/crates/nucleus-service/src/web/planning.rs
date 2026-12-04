@@ -25,7 +25,7 @@ use crate::{
 };
 
 // A JSON string can use six bytes to escape one input byte.
-const PLANNING_BODY_LIMIT: usize = 6 * MAX_TEXT_BYTES + 64 * 1024;
+pub(crate) const PLANNING_BODY_LIMIT: usize = 6 * MAX_TEXT_BYTES + 64 * 1024;
 
 /// Tells the board that planning changed and answers with the labeled item.
 fn changed_item<T: Serialize>(api: &Api, item: T, author_label: String) -> Response {
@@ -251,32 +251,30 @@ struct HistoryPath {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct PlanView {
+pub(crate) struct PlanView {
     #[serde(flatten)]
-    plan: Plan,
-    documents: Vec<Lane>,
-    active_lanes: Vec<PlanLane>,
-    finished_lanes: Vec<FinishedPlanLane>,
-    idle: bool,
+    pub(crate) plan: Plan,
+    pub(crate) documents: Vec<Lane>,
+    pub(crate) active_lanes: Vec<PlanLane>,
+    pub(crate) finished_lanes: Vec<FinishedPlanLane>,
+    pub(crate) idle: bool,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct FinishedPlanLane {
+pub(crate) struct FinishedPlanLane {
     #[serde(flatten)]
-    step: PlanLane,
-    status: &'static str,
-    closed_at_ms: Option<i64>,
+    pub(crate) step: PlanLane,
+    pub(crate) status: &'static str,
+    pub(crate) closed_at_ms: Option<i64>,
 }
 
-async fn plan(
-    State(api): State<Api>,
-    Extension(scope): Extension<ControllerScope>,
-    ProjectSelector { project }: ProjectSelector,
-) -> Result<Json<PlanView>, ApiError> {
-    let (state, project) = reading_in(&api, project.as_deref(), &scope).await?;
-    let plan = state.store.plan(&project)?;
-    let documents = state.store.lanes(&project)?;
+pub(crate) fn build_plan_view(
+    state: &crate::State,
+    project: &str,
+) -> Result<PlanView, ServiceError> {
+    let plan = state.store.plan(project)?;
+    let documents = state.store.lanes(project)?;
     let active_lanes: Vec<_> = plan
         .lanes
         .iter()
@@ -292,7 +290,7 @@ async fn plan(
         .any(|entry| entry.horizon == Horizon::Now);
     let finished_lanes = state
         .store
-        .finished_plan_lanes(&project, &documents)?
+        .finished_plan_lanes(project, &documents)?
         .into_iter()
         .filter_map(|(step, closed_at_ms)| {
             let lane = documents.iter().find(|lane| lane.key == step.key)?;
@@ -308,13 +306,22 @@ async fn plan(
             })
         })
         .collect();
-    Ok(Json(PlanView {
+    Ok(PlanView {
         plan,
         documents,
         active_lanes,
         finished_lanes,
         idle,
-    }))
+    })
+}
+
+async fn plan(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+) -> Result<Json<PlanView>, ApiError> {
+    let (state, project) = reading_in(&api, project.as_deref(), &scope).await?;
+    Ok(Json(build_plan_view(&state, &project)?))
 }
 
 async fn set_plan(
@@ -454,24 +461,24 @@ async fn add_item(
 /// policy admission uses. Only a lead's body is its task brief.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct BoardItem {
+pub(crate) struct BoardItem {
     #[serde(flatten)]
-    item: ItemWithTimes,
-    author_label: String,
+    pub(crate) item: ItemWithTimes,
+    pub(crate) author_label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    complexity: Option<Complexity>,
+    pub(crate) complexity: Option<Complexity>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct LabeledItem<T> {
+pub(crate) struct LabeledItem<T> {
     #[serde(flatten)]
-    item: T,
-    author_label: String,
+    pub(crate) item: T,
+    pub(crate) author_label: String,
 }
 
 impl BoardItem {
-    fn new(item: ItemWithTimes, author_label: String) -> Self {
+    pub(crate) fn new(item: ItemWithTimes, author_label: String) -> Self {
         let complexity = (item.item.kind == ItemKind::Lead)
             .then(|| BriefPolicy::submitted(&item.item.content.body).ok())
             .flatten()
@@ -512,7 +519,7 @@ fn is_operator_actor(actor: &str) -> bool {
         || actor.to_ascii_lowercase().starts_with("operator via ")
 }
 
-pub(super) fn actor_label(
+pub(crate) fn actor_label(
     service: &Service,
     projects: Option<&nucleus_store::Projects>,
     project_id: &str,
@@ -523,6 +530,9 @@ pub(super) fn actor_label(
     }
     if actor == "Nucleus" {
         return actor.into();
+    }
+    if let Some(label) = super::mcp_tokens::mcp_actor_label(actor) {
+        return label;
     }
     if let Some(project) = projects.and_then(|projects| {
         projects
@@ -559,8 +569,8 @@ fn history_recipient_label(
     })
 }
 
-fn item_author_label(
-    api: &Api,
+pub(crate) fn item_author_label_for(
+    service: &Service,
     projects: Option<&nucleus_store::Projects>,
     project_id: &str,
     item: &Item,
@@ -569,9 +579,18 @@ fn item_author_label(
         .as_deref()
         .and_then(|project_id| projects?.projects.get(project_id))
         .map_or_else(
-            || actor_label(&api.service, projects, project_id, &item.author),
+            || actor_label(service, projects, project_id, &item.author),
             |project| format!("{} planner", project.name),
         )
+}
+
+fn item_author_label(
+    api: &Api,
+    projects: Option<&nucleus_store::Projects>,
+    project_id: &str,
+    item: &Item,
+) -> String {
+    item_author_label_for(&api.service, projects, project_id, item)
 }
 
 #[derive(Deserialize)]

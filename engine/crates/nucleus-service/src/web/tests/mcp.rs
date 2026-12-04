@@ -1,0 +1,641 @@
+use std::collections::BTreeSet;
+
+use axum::http::header::{ALLOW, CONTENT_TYPE};
+use nucleus_core::{Answer, Hold, HoldBy, Question};
+
+use super::*;
+
+const SAMPLE_BRIEF: &str = "\
+---
+queue:
+  complexity: medium
+  weight: normal
+  lanes:
+    - mcp-server
+---
+
+# Sample MCP task
+
+Implement something cleanly without local filesystem access.
+";
+
+const AMENDED_BRIEF: &str = "\
+---
+queue:
+  complexity: high
+  weight: normal
+  lanes:
+    - mcp-server
+---
+
+# Sample MCP task (amended)
+
+Updated scope from external MCP client.
+";
+
+async fn create_mcp_token(api: &Router, name: &str) -> (String, String) {
+    let response = post_as(
+        api,
+        "/v1/settings/mcp-tokens",
+        &BOARD_KEY,
+        &json!({ "name": name }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let created = json_body(response).await;
+    (
+        created["id"].as_str().unwrap().to_owned(),
+        created["token"].as_str().unwrap().to_owned(),
+    )
+}
+
+async fn post_mcp(api: &Router, token: Option<&str>, body: &Value) -> Response {
+    let mut builder = Request::post("/mcp")
+        .header(HOST, LOCAL_HOST)
+        .header(CONTENT_TYPE, "application/json");
+    if let Some(token) = token {
+        builder = builder.header(AUTHORIZATION, format!("Bearer {token}"));
+    }
+    api.clone()
+        .oneshot(builder.body(Body::from(body.to_string())).unwrap())
+        .await
+        .unwrap()
+}
+
+async fn call_tool(api: &Router, token: &str, name: &str, arguments: Value) -> Value {
+    let response = post_mcp(
+        api,
+        Some(token),
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": name,
+                "arguments": arguments
+            }
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let envelope = json_body(response).await;
+    assert!(
+        envelope.get("error").is_none(),
+        "unexpected JSON-RPC error calling {name}: {envelope}"
+    );
+    envelope["result"].clone()
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end HTTP MCP protocol, auth, and boundary test"
+)]
+async fn mcp_protocol_handshake_catalog_auth_and_http_boundary() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+    );
+    let (token_id, token) = create_mcp_token(&api, "gemini-desktop").await;
+
+    // Missing, malformed, and unknown tokens must be rejected with 401.
+    let ping = json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" });
+    assert_eq!(
+        post_mcp(&api, None, &ping).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        post_mcp(&api, Some("not-a-token"), &ping).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        post_mcp(&api, Some(&format!("nmcp_{}", "0".repeat(64))), &ping)
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    // Non-loopback Host or mismatched Origin must be rejected at the HTTP boundary.
+    let bad_host = api
+        .clone()
+        .oneshot(
+            Request::post("/mcp")
+                .header(HOST, "evil.example:9")
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(ping.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_host.status(), StatusCode::FORBIDDEN);
+
+    let bad_origin = api
+        .clone()
+        .oneshot(
+            Request::post("/mcp")
+                .header(HOST, LOCAL_HOST)
+                .header(ORIGIN, "https://evil.example")
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(ping.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_origin.status(), StatusCode::FORBIDDEN);
+
+    // Streamable HTTP GET (405 Method Not Allowed) and DELETE (204 No Content).
+    let get_unauth = api
+        .clone()
+        .oneshot(
+            Request::get("/mcp")
+                .header(HOST, LOCAL_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(get_unauth.status(), StatusCode::UNAUTHORIZED);
+
+    let get_auth = api
+        .clone()
+        .oneshot(
+            Request::get("/mcp")
+                .header(HOST, LOCAL_HOST)
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(get_auth.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(
+        get_auth.headers().get(ALLOW).and_then(|v| v.to_str().ok()),
+        Some("POST, DELETE")
+    );
+
+    let delete_auth = api
+        .clone()
+        .oneshot(
+            Request::delete("/mcp")
+                .header(HOST, LOCAL_HOST)
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(delete_auth.status(), StatusCode::NO_CONTENT);
+
+    // initialize -> notifications/initialized -> ping -> tools/list
+    let init_resp = post_mcp(
+        &api,
+        Some(&token),
+        &json!({
+            "jsonrpc": "2.0",
+            "id": "init-1",
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "clientInfo": { "name": "gemini-desktop", "version": "1.0.0" },
+                "capabilities": {}
+            }
+        }),
+    )
+    .await;
+    assert_eq!(init_resp.status(), StatusCode::OK);
+    let init = json_body(init_resp).await;
+    assert_eq!(init["id"], "init-1");
+    assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
+    assert_eq!(init["result"]["serverInfo"]["name"], "nucleus");
+
+    let notif_resp = post_mcp(
+        &api,
+        Some(&token),
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        }),
+    )
+    .await;
+    assert_eq!(notif_resp.status(), StatusCode::ACCEPTED);
+
+    let ping_resp = post_mcp(&api, Some(&token), &ping).await;
+    assert_eq!(ping_resp.status(), StatusCode::OK);
+    let ping_body = json_body(ping_resp).await;
+    assert_eq!(ping_body["result"], json!({}));
+
+    let list_resp = post_mcp(
+        &api,
+        Some(&token),
+        &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+    )
+    .await;
+    assert_eq!(list_resp.status(), StatusCode::OK);
+    let list_body = json_body(list_resp).await;
+    let listed_names: BTreeSet<&str> = list_body["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+
+    let expected: BTreeSet<&str> = [
+        "projects_list",
+        "plan_get",
+        "items_list",
+        "decisions_list",
+        "tasks_list",
+        "task_get",
+        "task_next",
+        "task_history",
+        "attention_list",
+        "plan_set",
+        "lane_put",
+        "lane_status",
+        "item_add",
+        "item_edit",
+        "item_park",
+        "item_drop",
+        "item_reopen",
+        "item_promote",
+        "decision_add",
+        "task_add",
+        "task_move",
+        "task_answer",
+        "task_amend",
+        "task_hold",
+        "task_release",
+        "task_cancel",
+        "task_promote",
+        "task_demote",
+        "task_recheck",
+        "task_done",
+        "task_complete",
+        "task_set_dependencies",
+        "task_set_prerequisite_wait",
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(listed_names, expected);
+
+    // Ensure no forbidden settings/operator tool names exist.
+    for forbidden in [
+        "settings_put",
+        "dispatch_set",
+        "profiles_set",
+        "hosts_set",
+        "storage_set",
+        "project_archive",
+        "project_restore",
+        "project_remove",
+        "board_revoke",
+        "decision_answer",
+        "inbox_answer",
+        "mcp_token_create",
+        "mcp_token_revoke",
+    ] {
+        assert!(
+            !listed_names.contains(forbidden),
+            "must not expose {forbidden}"
+        );
+    }
+
+    // Revoking the token must immediately produce HTTP 401.
+    let revoke_path = format!("/v1/settings/mcp-tokens/{token_id}/revoke");
+    assert_eq!(
+        post_json(&api, &revoke_path, &BOARD_KEY, &json!({})).await,
+        StatusCode::OK
+    );
+    assert_eq!(
+        post_mcp(&api, Some(&token), &ping).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end HTTP MCP planning and task lifecycle test"
+)]
+async fn mcp_end_to_end_planning_and_task_lifecycle_without_filesystem_access() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+    );
+    let (token_id, token) = create_mcp_token(&api, "gemini-desktop").await;
+    let expected_actor = format!("mcp:{token_id}:gemini-desktop");
+
+    // 1. Discover projects without filesystem paths.
+    let projects = call_tool(&api, &token, "projects_list", json!({})).await;
+    assert_eq!(projects["isError"], false);
+    let project_list = projects["structuredContent"]["projects"]
+        .as_array()
+        .unwrap();
+    assert_eq!(project_list.len(), 1);
+    let project_key = project_list[0]["key"].as_str().unwrap().to_owned();
+    assert!(project_list[0]["repositories"][0].get("path").is_none());
+    let repo_origin = project_list[0]["repositories"][0]["origin"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // 2. Plan & lane writes + reads.
+    let initial_plan = call_tool(&api, &token, "plan_get", json!({ "project": project_key })).await;
+    assert_eq!(initial_plan["isError"], false);
+    assert_eq!(initial_plan["structuredContent"]["version"], 0);
+
+    let lane = call_tool(
+        &api,
+        &token,
+        "lane_put",
+        json!({
+            "project": project_key,
+            "key": "mcp-server",
+            "version": 0,
+            "title": "External MCP Server",
+            "aim": "Expose planning and task control over MCP.",
+            "document": "# External MCP Server\n\nLoopback Streamable HTTP first."
+        }),
+    )
+    .await;
+    assert_eq!(lane["isError"], false);
+    assert_eq!(lane["structuredContent"]["version"], 1);
+
+    let updated_plan = call_tool(
+        &api,
+        &token,
+        "plan_set",
+        json!({
+            "project": project_key,
+            "version": 0,
+            "lanes": [{
+                "key": "mcp-server",
+                "horizon": "now",
+                "doneWhen": "Gemini desktop can manage tasks end to end.",
+                "statusNote": "In progress"
+            }]
+        }),
+    )
+    .await;
+    assert_eq!(updated_plan["isError"], false);
+    assert_eq!(updated_plan["structuredContent"]["version"], 1);
+
+    // 3. Item add -> items_list -> item_edit -> item_park -> item_reopen.
+    let added_item = call_tool(
+        &api,
+        &token,
+        "item_add",
+        json!({
+            "project": project_key,
+            "kind": "lead",
+            "title": "Add stdio transport",
+            "body": "Follow-up stdio transport for local CLI agents.",
+            "lanes": ["mcp-server"]
+        }),
+    )
+    .await;
+    assert_eq!(added_item["isError"], false);
+    assert_eq!(added_item["structuredContent"]["author"], expected_actor);
+    assert_eq!(
+        added_item["structuredContent"]["authorLabel"],
+        "MCP: gemini-desktop"
+    );
+    let item_id = added_item["structuredContent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let parked = call_tool(
+        &api,
+        &token,
+        "item_park",
+        json!({
+            "project": project_key,
+            "id": item_id,
+            "reason": "Waiting on HTTP transport first"
+        }),
+    )
+    .await;
+    assert_eq!(parked["isError"], false);
+    assert_eq!(parked["structuredContent"]["state"], "parked");
+
+    let reopened = call_tool(
+        &api,
+        &token,
+        "item_reopen",
+        json!({
+            "project": project_key,
+            "id": item_id,
+            "note": "Ready to resume"
+        }),
+    )
+    .await;
+    assert_eq!(reopened["isError"], false);
+    assert_eq!(reopened["structuredContent"]["state"], "open");
+
+    // 4. Admit task directly without T3 thread or filesystem access.
+    let admitted = call_tool(
+        &api,
+        &token,
+        "task_add",
+        json!({
+            "project": project_key,
+            "repository": repo_origin,
+            "brief": SAMPLE_BRIEF
+        }),
+    )
+    .await;
+    assert_eq!(admitted["isError"], false, "task_add failed: {admitted}");
+    let task_id = admitted["structuredContent"]["identity"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        admitted["structuredContent"]["identity"]["origin_thread"],
+        expected_actor
+    );
+
+    // 5. Inspect via task_get, task_next, task_history, tasks_list.
+    let detail = call_tool(&api, &token, "task_get", json!({ "task": task_id })).await;
+    assert_eq!(detail["isError"], false);
+    assert_eq!(detail["structuredContent"]["phase"], "queued");
+
+    let next = call_tool(&api, &token, "task_next", json!({ "task": task_id })).await;
+    assert_eq!(next["isError"], false);
+    assert_eq!(next["structuredContent"]["phase"], "queued");
+
+    let history = call_tool(&api, &token, "task_history", json!({ "task": task_id })).await;
+    assert_eq!(history["isError"], false);
+    let events = history["structuredContent"]["events"].as_array().unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|event| event["content"]["detail"].as_str() == Some(expected_actor.as_str())),
+        "expected MCP actor in task history: {events:?}"
+    );
+
+    // 6. Hold -> attention_list surfaces held task & pending decision -> release -> amend -> cancel.
+    let held = call_tool(
+        &api,
+        &token,
+        "task_hold",
+        json!({ "task": task_id, "reason": "Waiting on external review" }),
+    )
+    .await;
+    assert_eq!(held["isError"], false);
+    assert_eq!(
+        held["structuredContent"]["hold"]["reason"],
+        "Waiting on external review"
+    );
+
+    let decision = call_tool(
+        &api,
+        &token,
+        "decision_add",
+        json!({
+            "project": project_key,
+            "question": "Should we expose SSE streaming on GET /mcp in a follow-up?",
+            "options": [
+                { "id": "later", "label": "Defer until clients require server push" },
+                { "id": "now", "label": "Implement immediately" }
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(decision["isError"], false);
+    assert_eq!(decision["structuredContent"]["author"], expected_actor);
+
+    let attention = call_tool(
+        &api,
+        &token,
+        "attention_list",
+        json!({ "project": project_key }),
+    )
+    .await;
+    assert_eq!(attention["isError"], false);
+    let attention_tasks = attention["structuredContent"]["tasks"].as_array().unwrap();
+    assert!(
+        attention_tasks
+            .iter()
+            .any(|task| task["identity"]["id"] == task_id),
+        "held task should appear in attention_list: {attention}"
+    );
+    let pending_decisions = attention["structuredContent"]["pendingDecisions"]
+        .as_array()
+        .unwrap();
+    assert_eq!(pending_decisions.len(), 1);
+    assert_eq!(pending_decisions[0]["author"], expected_actor);
+
+    let released = call_tool(&api, &token, "task_release", json!({ "task": task_id })).await;
+    assert_eq!(released["isError"], false);
+    assert!(released["structuredContent"]["hold"].is_null());
+
+    let amended = call_tool(
+        &api,
+        &token,
+        "task_amend",
+        json!({
+            "task": task_id,
+            "brief": AMENDED_BRIEF,
+            "briefVersion": 1
+        }),
+    )
+    .await;
+    assert_eq!(amended["isError"], false);
+
+    let cancelled = call_tool(&api, &token, "task_cancel", json!({ "task": task_id })).await;
+    assert_eq!(cancelled["isError"], false);
+    assert_eq!(cancelled["structuredContent"]["phase"], "cancelled");
+
+    // 7. Verify non-T3 MCP origin skips T3 planner_routable lookup cleanly.
+    let row = service.task(&task_id).await.unwrap();
+    assert_eq!(service.responsible_planner(&row.task).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn mcp_enforces_operator_authority_boundary_for_merge_holds_and_operator_questions() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let head = service.fixture().start.clone();
+    seed_held_acceptance(&service, &head).await;
+
+    // Also place an operator-owned merge hold on a queued task.
+    let (reserved, _, _) = reservation("op-held", Entry::Brief, &head);
+    let mut held_task = Task::new(reserved.identity().clone(), SAMPLE_BRIEF.into(), None);
+    held_task
+        .set_brief_merge_hold(
+            Some("Operator freeze"),
+            &Authority::Operator {
+                actor: "operator".into(),
+            },
+            false,
+            100,
+        )
+        .unwrap();
+    assert_eq!(
+        held_task.merge_hold().and_then(|h: &Hold| h.by),
+        Some(HoldBy::Operator)
+    );
+    seed_task(&service, &held_task).await;
+
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+    );
+    let (_token_id, token) = create_mcp_token(&api, "gemini-desktop").await;
+
+    // MCP caller must NOT be able to release an operator-owned merge hold.
+    let release = call_tool(&api, &token, "task_release", json!({ "task": "op-held" })).await;
+    assert_eq!(
+        release["isError"], true,
+        "MCP must not override an operator-owned merge hold: {release}"
+    );
+
+    // MCP caller must NOT be able to answer an operator-only acceptance question.
+    let task = service.task("reviewer").await.unwrap();
+    assert!(matches!(
+        task.task.question(),
+        Some(Question::Accept { .. })
+    ));
+    let _ = Answer::Accept {
+        head: head.clone(),
+        reason: "attempt".into(),
+    };
+    let answer = call_tool(
+        &api,
+        &token,
+        "task_answer",
+        json!({
+            "task": "reviewer",
+            "kind": "accept",
+            "head": head,
+            "reason": "MCP attempting operator acceptance"
+        }),
+    )
+    .await;
+    assert_eq!(
+        answer["isError"], true,
+        "MCP must not answer an operator-only question: {answer}"
+    );
+}

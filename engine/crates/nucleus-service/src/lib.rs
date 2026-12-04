@@ -17,6 +17,7 @@ mod done;
 mod enrollment;
 pub mod github_accounts;
 mod inbox;
+pub mod mcp;
 mod native_inbox;
 mod numbers;
 mod pass;
@@ -3190,10 +3191,14 @@ fn active(task: &Task) -> bool {
 }
 
 impl State {
-    /// A planner writes only while the engine holds proof of its enrollment.
+    /// A planner writes only while the engine holds proof of its enrollment,
+    /// or when authenticated as an MCP client actor.
     fn command_authority(&self, actor: &Authority) -> Result<(), ServiceError> {
         match actor {
-            Authority::Planner { actor } if !self.verified_controller(actor) => {
+            Authority::Planner { actor }
+                if !crate::web::mcp_tokens::is_mcp_actor(actor)
+                    && !self.verified_controller(actor) =>
+            {
                 Err(ServiceError::PlannerAuthorityRefused)
             }
             Authority::Planner { .. } | Authority::Operator { .. } => Ok(()),
@@ -3214,7 +3219,8 @@ impl State {
         }
         let awaiting_planner = matches!(
             (&command, actor),
-            (Command::Answer(_), Authority::Planner { .. })
+            (Command::Answer(_), Authority::Planner { actor })
+                if !crate::web::mcp_tokens::is_mcp_actor(actor)
         ) && task.question_delivery().is_none();
         let authority = self.command_authority(actor);
         let was_terminal = task.phase().is_terminal();
