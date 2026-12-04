@@ -5,7 +5,11 @@ import {
   projectSchema,
   type TaskSummary,
 } from "../shared/contracts";
-import { projectLastActivity, projectStatus } from "../shared/planning-read";
+import {
+  projectLastActivity,
+  projectStatus,
+  projectStatusParts,
+} from "../shared/planning-read";
 
 const repo = { origin: "fixture/app", path: "/fixture/app" };
 const project = projectSchema.parse({
@@ -124,13 +128,32 @@ test("1531 a project row counts a task in two lanes once, and adds the queued ta
   ];
   const status = projectStatus({
     project,
-    plan: { entries: [{ lane: "a", note: "", horizon: "now" }] },
+    plan: {
+      entries: [
+        { lane: "a", note: "", horizon: "now" },
+        { lane: "b", note: "", horizon: "next" },
+        { lane: "c", note: "", horizon: "later" },
+      ],
+    },
     tasks,
     queuedCounts: [{ repoPath: "/fixture/app", count: 4 }],
   });
   assert.deepEqual(
     status,
-    { attention: 1, inProgress: 1, live: 3 + 3 },
+    { attention: 1, inProgress: 1, queued: 2, live: 3 + 3 },
     "three distinct live tasks plus three held-back queued ones",
   );
+  assert.deepEqual(projectStatusParts("active", status), {
+    attention: "1 need you",
+    rest: "1 active lane · 2 queued lanes · 6 tasks live",
+  });
+  assert.deepEqual(
+    projectStatusParts("active", { ...status, queued: 0 }).rest,
+    "1 active lane · 6 tasks live",
+    "projects with no queued lanes keep a concise status",
+  );
+  assert.deepEqual(projectStatusParts("dormant", status), {
+    attention: null,
+    rest: "No recent activity",
+  });
 });

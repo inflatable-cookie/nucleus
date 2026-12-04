@@ -168,6 +168,7 @@ const plural = (count: number, one: string, many: string) =>
 export type ProjectStatus = {
   attention: number;
   inProgress: number;
+  queued: number;
   live: number;
 };
 
@@ -176,7 +177,7 @@ export type ProjectStatus = {
  * task in one of the project's repositories counts once however many lanes it is in (Spec
  * 019), plus the queued tasks the board holds back. "Need you" is the distinct live tasks
  * that are blocked, in error or need attention; the board never holds those back. Lanes in
- * progress are the plan's Now lanes.
+ * progress are the plan's Now lanes; queued are its Next and Later lanes.
  */
 export function projectStatus(input: {
   project: Project;
@@ -209,12 +210,15 @@ export function projectStatus(input: {
     inProgress: (input.plan?.entries ?? []).filter(
       (entry) => entry.horizon === "now",
     ).length,
+    queued: (input.plan?.entries ?? []).filter(
+      (entry) => entry.horizon === "next" || entry.horizon === "later",
+    ).length,
     live: projectPlanningCounts(project, tasks, []).tasks + hidden,
   };
 }
 
 /**
- * A project row's one line in words: "2 need you · 3 lanes in progress · 19 tasks live"
+ * A project row's one line in words: "2 need you · 3 active lanes · 2 queued lanes · 19 tasks live"
  * or "No recent activity". Each part is returned apart so the row can colour the
  * attention count.
  */
@@ -227,7 +231,10 @@ export function projectStatusParts(
   return {
     attention: status.attention ? `${status.attention} need you` : null,
     rest: [
-      plural(status.inProgress, "lane in progress", "lanes in progress"),
+      plural(status.inProgress, "active lane", "active lanes"),
+      ...(status.queued
+        ? [plural(status.queued, "queued lane", "queued lanes")]
+        : []),
       status.live
         ? plural(status.live, "task live", "tasks live")
         : "no tasks live",

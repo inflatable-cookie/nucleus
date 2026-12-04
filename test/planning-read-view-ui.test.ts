@@ -80,7 +80,7 @@ test("1531 wide: the list groups projects with a status line in words, and the f
     await waitFor(planningEntry);
     ui.press(planningEntry);
     await waitFor(
-      "Status for roadmap: 1 need you · 2 lanes in progress · 4 tasks live",
+      "Status for roadmap: 1 need you · 2 active lanes · 2 queued lanes · 4 tasks live",
     );
     // The probe task sits in two lanes; summing the lanes' counts would say 5 (Spec 019: count it once).
     assert.match(textOf(ui.get("Active projects")), /roadmap/);
