@@ -84,6 +84,7 @@ pub use dependencies::{
 pub use native_inbox::native_inbox_directory;
 pub use ticket::ReportTicket;
 use web::ControllerScope;
+pub use web::mcp_tokens::{McpActor, authenticate_mcp_token};
 pub use web::{
     Controller, router, router_with_board, router_with_board_and_t3_callers, router_with_t3_callers,
 };

@@ -49,6 +49,7 @@ use crate::{
 mod board;
 mod github_accounts;
 mod inbox;
+pub(crate) mod mcp_tokens;
 mod planner_actions;
 mod planning;
 pub(crate) mod settings;
@@ -255,6 +256,7 @@ fn routes(
         .route("/v1/tasks/{id}/next", get(next))
         .route("/v1/health", get(settings::health))
         .merge(github_accounts::routes("/v1/settings/github-accounts"))
+        .merge(mcp_tokens::routes())
         .route(
             "/v1/settings/{domain}",
             get(settings::get).put(settings::put),
