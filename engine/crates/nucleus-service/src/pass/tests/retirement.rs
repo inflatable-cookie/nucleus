@@ -1286,7 +1286,10 @@ async fn interrupted_retirement(interruption: Interruption) {
     checkout.allocate(head).unwrap();
     let route = service.project_for(row.task.identity()).await.unwrap();
     let binding = route.binding(&checkout).unwrap();
-    let roles = live_checkout_rows(&binding, &row.task);
+    let mut roles = live_checkout_rows(&binding, &row.task);
+    if matches!(interruption, Interruption::ArchiveChange) {
+        roles.push(quiet_nested_child(&binding, checkout.path()));
+    }
     service
         .host
         .fixture_held_shell(&json!({"kind":"snapshot","snapshot":{
@@ -1359,6 +1362,14 @@ async fn interrupted_retirement(interruption: Interruption) {
             .count(),
         0
     );
+}
+
+fn quiet_nested_child(binding: &Binding, path: &std::path::Path) -> Value {
+    json!({
+        "id":"nested-child", "projectId":binding.project_id, "branch":binding.branch,
+        "worktreePath":binding.worktree_path, "parentThreadId":nucleus_hosts::parent_thread(path),
+        "status":"idle", "activeRunId":null, "pendingRuntimeRequest":null, "pendingBackgroundTasks":[]
+    })
 }
 
 fn live_checkout_rows(binding: &Binding, task: &Task) -> Vec<Value> {

@@ -11,7 +11,7 @@ use crate::{
     launch::Method,
     message_id,
     projection::Projection,
-    rpc::{CallError, Read, Reply, Rpc, ShellRevision, ThreadFence, closed_row},
+    rpc::{CallError, Read, Reply, Rpc, ThreadFence, closed_row},
     task_row::{DeliverySnooze, SnoozeUpdate, timestamp_ms},
     thread_snapshots::{
         Leftover, ShellCustody, ThreadRead, ThreadSnapshots, belongs_to, row_activity,
@@ -442,7 +442,8 @@ pub struct QuietCheckout {
     parent: String,
     threads: Vec<String>,
     missing: Vec<String>,
-    revision: ShellRevision,
+    epoch: u64,
+    archive_seq: u64,
     stopped: Vec<RoleStop>,
 }
 
@@ -461,7 +462,8 @@ impl QuietCheckout {
                 &self.threads,
                 &self.stopped,
             )?;
-            if self.rpc.shell_revision(Some(shell)) != self.revision
+            if self.rpc.shell_revision(Some(shell)).0 != self.epoch
+                || shell.removed_since(&self.parent, &self.threads, self.archive_seq)
                 || self
                     .threads
                     .iter()
@@ -707,7 +709,8 @@ impl T3 {
             parent,
             threads,
             missing,
-            revision,
+            epoch: revision.0,
+            archive_seq: seq,
             stopped: stopped.to_vec(),
         };
         guard.with_quiet_shell(|| ())?;

@@ -188,6 +188,9 @@ pub(super) fn task_state_label(
                 };
                 return format!("Waiting for #{first}{extra}");
             }
+            (Some(WaitReason::HostUnknown), _) if task.phase() == Phase::Closing => {
+                return phase_with_delay(task, Some("host"));
+            }
             (Some(WaitReason::Starting | WaitReason::HostUnknown), _) => return "Starting".into(),
             _ => {}
         }
@@ -985,6 +988,19 @@ mod tests {
             .row_label(&state, &task, "thread", TitleTiming::Stable)
             .expect("title label");
         assert_eq!(title, "Waiting for a heavy slot");
+    }
+
+    #[test]
+    fn closing_host_wait_labels_the_current_phase() {
+        let mut stored = serde_json::to_value(task()).unwrap();
+        stored["phase"] = serde_json::to_value(Phase::Closing).unwrap();
+        let task: Task = serde_json::from_value(stored).unwrap();
+        let label = task_state_label(&task, Some(WaitReason::HostUnknown), None);
+        assert_eq!(label, "Closing · host");
+        assert_eq!(
+            task_title(&task, Some(1), &label),
+            "Closing · host: #1 Add a greeting"
+        );
     }
 
     #[test]

@@ -124,6 +124,8 @@ impl<'a> ShellCustody<'a> {
 pub(crate) struct ThreadSnapshots {
     rows: BTreeMap<String, Arc<Value>>,
     row_revisions: BTreeMap<String, u64>,
+    removals: BTreeMap<String, u64>,
+    child_removals: BTreeMap<String, u64>,
     initial_revision: Option<u64>,
     projects: BTreeMap<String, Value>,
     sequence: Option<u64>,
@@ -237,6 +239,8 @@ impl ThreadSnapshots {
         Some(Self {
             rows,
             row_revisions: BTreeMap::new(),
+            removals: BTreeMap::new(),
+            child_removals: BTreeMap::new(),
             initial_revision: sequence,
             projects,
             sequence,
@@ -258,7 +262,20 @@ impl ThreadSnapshots {
                 if let Some(id) = row["id"].as_str()
                     && self.rows.get(id).is_none_or(|prior| **prior != *row)
                 {
-                    if let Some(revision) = item["sequence"].as_u64() {
+                    let revision = item["sequence"].as_u64();
+                    if (!row["archivedAt"].is_null() || !row["deletedAt"].is_null())
+                        && self.rows.get(id).is_none_or(|prior| {
+                            prior["archivedAt"].is_null() && prior["deletedAt"].is_null()
+                        })
+                    {
+                        let prior = self.rows.get(id).cloned();
+                        self.record_removal(
+                            id,
+                            prior.as_deref().or(Some(row)),
+                            revision.unwrap_or(u64::MAX),
+                        );
+                    }
+                    if let Some(revision) = revision {
                         self.row_revisions.insert(id.to_owned(), revision);
                     }
                     self.held.remove(id);
@@ -273,6 +290,12 @@ impl ThreadSnapshots {
                     {
                         return false;
                     }
+                    let row = self.rows.get(id).cloned();
+                    self.record_removal(
+                        id,
+                        row.as_deref(),
+                        item["sequence"].as_u64().unwrap_or(u64::MAX),
+                    );
                     self.held.remove(id);
                     self.rows.remove(id);
                     self.row_revisions.remove(id);
@@ -292,6 +315,41 @@ impl ThreadSnapshots {
             _ => {}
         }
         true
+    }
+
+    fn record_removal(&mut self, id: &str, row: Option<&Value>, sequence: u64) {
+        self.removals
+            .entry(id.to_owned())
+            .and_modify(|prior| *prior = (*prior).max(sequence))
+            .or_insert(sequence);
+        if let Some(row) = row {
+            for parent in [
+                row["parentThreadId"].as_str(),
+                row["lineage"]["parentThreadId"].as_str(),
+                row["lineage"]["rootThreadId"].as_str(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if parent != id {
+                    self.child_removals
+                        .entry(parent.to_owned())
+                        .and_modify(|prior| *prior = (*prior).max(sequence))
+                        .or_insert(sequence);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn removed_since(&self, parent: &str, threads: &[String], sequence: u64) -> bool {
+        self.child_removals
+            .get(parent)
+            .is_some_and(|&removed| removed > sequence)
+            || threads.iter().any(|id| {
+                self.removals
+                    .get(id)
+                    .is_some_and(|&removed| removed > sequence)
+            })
     }
 
     pub(crate) fn forget(&mut self, id: &str) {
