@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, fmt};
 
-use serde::{Deserialize, Deserializer, de};
+use serde::{Deserialize, Deserializer, Serialize, de};
 
 use super::{Complexity, Effort, TaskWeight};
 use crate::{Brief, QueuePriority, Role};
@@ -10,6 +10,7 @@ use crate::{Brief, QueuePriority, Role};
 #[serde(rename_all = "camelCase", default)]
 pub struct BriefPolicy {
     pub complexity: Option<Complexity>,
+    pub batch: Option<BatchPolicy>,
     pub priority: Option<QueuePriority>,
     /// Kept as written, so a stored brief with another value stays readable.
     #[serde(default, deserialize_with = "present_value")]
@@ -40,6 +41,54 @@ pub struct BriefPolicy {
     interactive: Option<()>,
     #[serde(flatten)]
     unknown: BTreeMap<String, yaml_serde::Value>,
+}
+
+/// Admission settings for a manifest task.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct BatchPolicy {
+    pub shards: u32,
+    pub wave_size: u32,
+    pub rotate_every_waves: Option<u32>,
+    pub review_mode: BatchReviewMode,
+    pub exception_sweep: ExceptionSweep,
+}
+
+impl Default for BatchPolicy {
+    fn default() -> Self {
+        Self {
+            shards: 1,
+            wave_size: 10,
+            rotate_every_waves: None,
+            review_mode: BatchReviewMode::Final,
+            exception_sweep: ExceptionSweep::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BatchReviewMode {
+    #[default]
+    Final,
+    Wave,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct ExceptionSweep {
+    pub enabled: bool,
+    pub complexity: Option<Complexity>,
+    pub profile_request: Option<ProfileRequest>,
+}
+impl Default for ExceptionSweep {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            complexity: None,
+            profile_request: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -100,7 +149,7 @@ struct Requests {
     reviewer: Option<ProfileRequest>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileRequest {
     #[serde(deserialize_with = "text_scalar")]
@@ -133,6 +182,7 @@ pub enum BriefPolicyError {
     UnjustifiedRequest(Role),
     ReportPolicy(&'static str),
     WorkerNoticeProjects(&'static str),
+    Batch(&'static str),
 }
 
 impl fmt::Display for BriefPolicyError {
@@ -150,7 +200,7 @@ impl fmt::Display for BriefPolicyError {
                 f.write_str("brief frontmatter is missing its closing delimiter")
             }
             Self::InvalidFrontmatter(error) => write!(f, "invalid routing frontmatter: {error}"),
-            Self::ReportPolicy(message) | Self::WorkerNoticeProjects(message) => f.write_str(message),
+            Self::ReportPolicy(message) | Self::WorkerNoticeProjects(message) | Self::Batch(message) => f.write_str(message),
             Self::UnjustifiedRequest(role) => write!(
                 f,
                 "{role:?} profile request needs a profile ID and a reason of 1 to 4000 characters"
@@ -183,6 +233,9 @@ impl BriefPolicy {
     /// Returns an error for new or changed unknown keys or invalid policy.
     pub fn amended(&self, brief: &str) -> Result<Self, BriefPolicyError> {
         let next = Self::parse(brief)?.validate(self)?;
+        if next.batch != self.batch {
+            return Err(BriefPolicyError::Batch("queue.batch is set at admission"));
+        }
         if next.worker_notice_projects != self.worker_notice_projects {
             return Err(BriefPolicyError::WorkerNoticeProjects(
                 "queue.workerNoticeProjects is set at admission",
@@ -201,6 +254,19 @@ impl BriefPolicy {
     }
 
     fn validate(self, stored: &Self) -> Result<Self, BriefPolicyError> {
+        if let Some(batch) = &self.batch {
+            if !(1..=32).contains(&batch.shards)
+                || !(1..=250).contains(&batch.wave_size)
+                || batch.rotate_every_waves == Some(0)
+            {
+                return Err(BriefPolicyError::Batch("invalid queue.batch bounds"));
+            }
+            if self.report_only == Some(true) {
+                return Err(BriefPolicyError::Batch(
+                    "queue.batch cannot be combined with queue.reportOnly",
+                ));
+            }
+        }
         if self.worker_notice_projects.len() > 4 {
             return Err(BriefPolicyError::WorkerNoticeProjects(
                 "queue.workerNoticeProjects accepts up to four registered projects",
@@ -372,6 +438,20 @@ impl BriefPolicy {
                 }
             }
         }
+        if let Some(request) = self
+            .batch
+            .as_mut()
+            .and_then(|batch| batch.exception_sweep.profile_request.as_mut())
+        {
+            request.profile_id = request.profile_id.trim().to_owned();
+            request.reason = request.reason.trim().to_owned();
+            if request.profile_id.is_empty()
+                || request.reason.is_empty()
+                || request.reason.chars().count() > 4000
+            {
+                return Err(BriefPolicyError::UnjustifiedRequest(Role::Worker));
+            }
+        }
         Ok(())
     }
 }
@@ -509,5 +589,36 @@ mod submission_tests {
                     .contains("requires a queue.mergeHoldReason")
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+    #[test]
+    fn validates_batch_defaults_bounds_and_amendments() {
+        let brief =
+            |batch: &str| format!("---\nqueue:\n  complexity: low\n  batch: {batch}\n---\nWork");
+        let policy = BriefPolicy::submitted(&brief("{}")).unwrap();
+        assert_eq!(policy.batch, Some(BatchPolicy::default()));
+        for invalid in [
+            "{shards: 0}",
+            "{shards: 33}",
+            "{waveSize: 0}",
+            "{waveSize: 251}",
+            "{rotateEveryWaves: 0}",
+            "{reviewMode: other}",
+            "{typo: 1}",
+        ] {
+            assert!(
+                BriefPolicy::submitted(&brief(invalid)).is_err(),
+                "{invalid}"
+            );
+        }
+        assert!(policy.amended(&brief("{shards: 2}")).is_err());
+        assert!(
+            BriefPolicy::submitted("---\nqueue:\n  batch: {}\n  reportOnly: true\n---\nWork")
+                .is_err()
+        );
     }
 }

@@ -503,6 +503,7 @@ async fn admit_review_entry(
             review: Some(pr.clone()),
             author_declaration: declaration,
             planning_commit: None,
+            manifest: None,
         },
         &Authority::Operator { actor: "operator".into() },
         &crate::ControllerScope::default(),

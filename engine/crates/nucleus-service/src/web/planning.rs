@@ -56,7 +56,7 @@ pub(super) fn routes() -> Router<Api> {
     Router::new()
         .route(
             "/v1/planning/tasks",
-            post(add_task).layer(DefaultBodyLimit::max(PLANNING_BODY_LIMIT)),
+            post(add_task).layer(DefaultBodyLimit::disable()),
         )
         .route("/v1/planning/items/{id}/promote", post(promote))
         .nest("/v1/planning/{project}", controller_project_routes())

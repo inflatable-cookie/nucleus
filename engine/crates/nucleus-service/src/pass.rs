@@ -587,6 +587,10 @@ impl Service {
     ) -> Result<Action, ServiceError> {
         let task = &row.task;
         let identity = task.identity();
+        // Cut 1 persists manifests; shard execution is introduced in Cut 2.
+        if self.state.lock().await.store.is_batch(&identity.id)? {
+            return Ok(Action::Nothing);
+        }
         let route = self.project_for(identity).await?;
         let forge_requested = self
             .state

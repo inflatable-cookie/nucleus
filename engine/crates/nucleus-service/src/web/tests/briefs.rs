@@ -305,3 +305,42 @@ async fn promotion_checks_the_final_brief_without_limiting_lane_documents() {
     ).await;
     assert_eq!(lane.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn batch_manifest_is_admitted_separately_from_brief() {
+    let (_home, service, _host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [planner_controller(PLANNER_KEY, "planner")],
+    );
+    let brief = "---\nqueue:\n  complexity: low\n  batch: {shards: 4}\n---\nWork";
+    let items: Vec<_> = (0..1001).map(|n| json!({"id":format!("item-{n}"),"shardKey":format!("group-{}",n%3),"payload":{"n":n}})).collect();
+    let response = post_as(&api, "/v1/planning-current/tasks", &PLANNER_KEY, &json!({"repository":REPOSITORY,"id":"batch-admission","reference":"batch-admission","brief":brief,"manifest":{"version":1,"items":items}})).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let state = service.state.lock().await;
+    assert_eq!(
+        state
+            .store
+            .row("batch-admission")
+            .unwrap()
+            .unwrap()
+            .task
+            .brief()
+            .text,
+        brief
+    );
+    assert_eq!(
+        state
+            .store
+            .batch_config("batch-admission")
+            .unwrap()
+            .unwrap()
+            .total_items,
+        1001
+    );
+    assert_eq!(
+        state.store.batch_shards("batch-admission").unwrap().len(),
+        3
+    );
+}

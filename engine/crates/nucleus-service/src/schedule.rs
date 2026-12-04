@@ -831,7 +831,10 @@ impl Service {
             }
             #[cfg(test)]
             state.schedule.ranking_reads.update(|reads| reads + 1);
-            if !state.store.dependency_blocked(id)? && !state.has_open_usage_decision(&task)? {
+            if !state.store.is_batch(id)?
+                && !state.store.dependency_blocked(id)?
+                && !state.has_open_usage_decision(&task)?
+            {
                 return Ok(Some((ready, id)));
             }
         }
