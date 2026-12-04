@@ -38,6 +38,16 @@ operator check.
 See the [controller boundary](../../../engine/crates/nucleus-service/src/web.rs)
 and [project enrollment](../../../engine/crates/nucleus-service/src/enrollment.rs).
 
+### External MCP server
+
+[Spec 072](../specs/072-mcp-server.md) defines the shared MCP surface over
+loopback Streamable HTTP at `/mcp` and `nucleus mcp` stdio. Both transports
+require dedicated named client tokens and attribute writes to
+`mcp:<id>:<name>`. MCP grants planner and task control only; it excludes
+operator Settings, project administration, operator Inbox answers and
+merge-hold overrides. HTTP retains this service's loopback Host and Origin
+checks.
+
 `nucleus bind-acp` attaches a reader scoped to one task. Every manual
 attachment rotates the reader and clears any existing writer for that task.
 Legacy read-only options still work. See [Spec 070, ruling 79](../specs/070-small-engine.md#rulings).
