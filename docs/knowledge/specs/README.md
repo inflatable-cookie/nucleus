@@ -66,6 +66,7 @@ implementation it describes.
 | [069 — A scheduler that scales with active work](069-scheduler.md) | approved; built as direct PRs |
 | [070 — A small task engine, in Rust](070-small-engine.md) | Current engine and cutover rulings. |
 | [071 — Detail views for tasks, leads and papercuts](071-detail-views.md) | approved; briefed |
+| [072 — External MCP server for planning and task control](072-mcp-server.md) | approved; design reference |
 
 ## Host adapters
 
