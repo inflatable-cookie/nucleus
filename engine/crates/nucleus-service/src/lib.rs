@@ -10,6 +10,7 @@ mod acp;
 mod allowance;
 mod attention;
 mod checkout_cleanup;
+mod checkout_io;
 mod checkout_update;
 mod dependencies;
 mod diagnostics;
@@ -318,6 +319,7 @@ pub struct Service {
     /// Tasks whose checkout is being allocated. Each counts toward its
     /// project's workspace budget before its directory exists.
     allocations: schedule::Claims,
+    checkout_io: Arc<checkout_io::CheckoutIo>,
     merges: checkout_update::Merges,
     watch_lock: Mutex<()>,
     changes: broadcast::Sender<TaskChange>,
@@ -561,6 +563,7 @@ impl Service {
             })),
             project_writes: RwLock::new(()),
             allocations: schedule::Claims::default(),
+            checkout_io: Arc::default(),
             merges: checkout_update::Merges::default(),
             watch_lock: Mutex::new(()),
             changes: broadcast::Sender::new(64),
@@ -1212,7 +1215,9 @@ impl Service {
             let runtime = tokio::runtime::Handle::current();
             let census_root = self.storage.scratch().clone();
             let cleanup_released = self.checkout_trash_prune_guard();
+            let checkout_io = Arc::clone(&self.checkout_io);
             self.prune("checkout trash", self.storage.work(), move |work, now| {
+                let mut permit = None;
                 let mut census = None;
                 nucleus_work::prune_trash(work, now, |entry| {
                     if !cleanup_released(entry) {
@@ -1229,10 +1234,14 @@ impl Service {
                                 .ok()
                         }));
                     }
-                    census
+                    let clear = census
                         .as_ref()
                         .and_then(Option::as_ref)
-                        .is_some_and(|census| runtime.block_on(census.can_remove(entry)))
+                        .is_some_and(|census| runtime.block_on(census.can_remove(entry)));
+                    if clear && permit.is_none() {
+                        permit = checkout_io.pruning();
+                    }
+                    clear && permit.is_some()
                 })
             })
             .await;

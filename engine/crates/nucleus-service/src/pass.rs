@@ -995,12 +995,16 @@ impl Service {
             )
             .await?;
         }
+        let Some(permit) = self.checkout_io.allocation(identity.repository.clone()) else {
+            return Ok(self.retry_allocation(task).await);
+        };
         let step = "allocating the task checkout";
         // The claim moves into the job: it lasts as long as the Git call does.
         let workspace = if let Some((head, pull)) = review {
             let head = head.clone();
             self.checkout_job(checkout, step, Limit::Change, move |checkout| {
                 let _claim = claim;
+                let _permit = permit;
                 checkout.allocate_review(&head, pull)
             })
             .await?
@@ -1020,6 +1024,7 @@ impl Service {
             };
             self.checkout_job(checkout, step, Limit::Change, move |checkout| {
                 let _claim = claim;
+                let _permit = permit;
                 checkout.allocate(&start)
             })
             .await?

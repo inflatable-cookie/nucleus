@@ -485,8 +485,11 @@ recoverable for at least 24 hours after the move into it.
 The background prune keeps an entry while the process census
 lists a process working inside it, and keeps every entry when the census cannot
 be read. A single process with an unreadable working directory keeps nothing.
-Pruning reports each failure and continues with the other entries. It preserves
-ownership markers for retry and reports any failure to restore one.
+Pruning processes at most one eligible entry per sweep, oldest first, and yields
+between deletion batches. It pauses while checkout allocation is active.
+Allocation admits one checkout per repository and two across the work volume;
+other tasks retry shortly. Pruning preserves ownership markers for retry and
+reports failures, including any failure to restore a marker.
 Retirement defers if the check permit for the process sweep is occupied.
 An incomplete process sweep or census does not delay task closeout. At startup,
 Nucleus closes open process-census decisions from older engines as superseded

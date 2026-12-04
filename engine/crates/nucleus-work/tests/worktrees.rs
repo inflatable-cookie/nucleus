@@ -847,7 +847,7 @@ fn retire_stages_same_volume_trash_removes_git_registration_and_prunes_only_owne
 }
 
 #[test]
-fn trash_pruning_reports_each_failed_entry_and_retries_it_later() {
+fn trash_pruning_removes_one_entry_per_pass_and_keeps_the_rest() {
     let home = tempfile::tempdir().unwrap();
     let repo = home.path().join("repository");
     let head = repository(&repo);
@@ -863,25 +863,47 @@ fn trash_pruning_reports_each_failed_entry_and_retries_it_later() {
         .unwrap()
         .map(|entry| entry.unwrap().path())
         .collect();
-    assert_eq!(entries.len(), 3);
-    let healthy = entries.pop().unwrap();
-    for failed in &entries {
-        fs::write(failed.join("unexpected"), "keep").unwrap();
-    }
-
-    let error = nucleus_work::prune_trash(storage.work(), u64::MAX, |_| true).unwrap_err();
-    assert!(!healthy.exists());
-    for failed in &entries {
-        assert!(error.to_string().contains(failed.to_str().unwrap()));
-        assert!(failed.join(".nucleus-trash").is_file());
+    entries.sort_by_key(|entry| {
+        let name = entry.file_name().unwrap().to_str().unwrap();
+        let (prefix, _) = name.rsplit_once('-').unwrap();
+        let (_, timestamp) = prefix.rsplit_once('-').unwrap();
+        (timestamp.parse::<u64>().unwrap(), name.to_owned())
+    });
+    for (index, entry) in entries.iter().enumerate() {
+        nucleus_work::prune_trash(storage.work(), u64::MAX, |_| true).unwrap();
+        assert!(!entry.exists(), "oldest entry should be removed first");
         assert_eq!(
-            fs::read_to_string(failed.join("unexpected")).unwrap(),
-            "keep"
+            fs::read_dir(&trash).unwrap().count(),
+            entries.len() - index - 1
         );
-        fs::remove_file(failed.join("unexpected")).unwrap();
     }
+}
+
+#[test]
+fn trash_pruning_keeps_proof_when_an_entry_cannot_be_removed() {
+    let home = tempfile::tempdir().unwrap();
+    let repo = home.path().join("repository");
+    let head = repository(&repo);
+    let worktrees = worktrees(home.path());
+    let storage = SettingsFile::open(home.path()).unwrap().storage().unwrap();
+    let checkout = worktrees
+        .checkout(&repo, "example/fixture", "failed")
+        .unwrap();
+    checkout.allocate(&head).unwrap();
+    assert_eq!(checkout.retire(&head).unwrap(), Retirement::Removed);
+    let trash = storage.work().path().join(".trash");
+    let entry = fs::read_dir(&trash)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::write(entry.join("unexpected"), "keep").unwrap();
+    assert!(nucleus_work::prune_trash(storage.work(), u64::MAX, |_| true).is_err());
+    assert!(entry.join(".nucleus-trash").is_file());
+    fs::remove_file(entry.join("unexpected")).unwrap();
     nucleus_work::prune_trash(storage.work(), u64::MAX, |_| true).unwrap();
-    assert_eq!(fs::read_dir(trash).unwrap().count(), 0);
+    assert!(!entry.exists());
 }
 
 #[test]

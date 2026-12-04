@@ -17,7 +17,10 @@ use longhorn_git_workspace::{
 use longhorn_redact::Redactor;
 use nucleus_core::{Head, InvalidHead, Workspace};
 use nucleus_store::{CheckoutObject, EngineStorage, StorageDirectory, StorageError};
-use rustix::fs::{CWD, Mode, OFlags, RenameFlags, fcntl_setfl, open, renameat_with};
+use rustix::fs::{
+    AtFlags, CWD, Dir, Mode, OFlags, RenameFlags, fcntl_setfl, open, openat, renameat_with,
+    unlinkat,
+};
 use rustix::process::{Pid, Signal, kill_process_group};
 use sha2::{Digest, Sha256};
 
@@ -32,6 +35,8 @@ const TRASH: &str = ".trash";
 const TRASH_CHECKOUT: &str = "checkout";
 const TRASH_MARKER: &str = ".nucleus-trash";
 const TRASH_RETENTION_MS: u64 = 24 * 60 * 60 * 1000;
+// Yield between deletion batches so checkout launches can take priority.
+const TRASH_BATCH_TIME: Duration = Duration::from_secs(10);
 // Git's bounded runner closes stdin. Batch lookup reports absence on stdout
 // while a failed Git invocation still carries its own error.
 const COMMIT_INFO: &str = r#"alias.nucleus-commit-info=!f() { printf '%s\n' "$1" | git cat-file '--batch-check=%(objecttype)'; }; f"#;
@@ -467,8 +472,7 @@ pub fn prune_quarantines(scratch: &StorageDirectory, now_ms: u64) -> Result<(), 
 /// Remove owned trash entries at least 24 hours old when the caller clears their custody.
 ///
 /// # Errors
-/// Returns an error if the work root cannot be read, or reports all entry
-/// failures after attempting the entire scan.
+/// Returns an error if the work root or an entry cannot be read or removed.
 pub fn prune_trash(
     work: &StorageDirectory,
     now_ms: u64,
@@ -484,22 +488,23 @@ pub fn prune_trash(
     if !root_info.is_dir() || root_info.dev() != device {
         return Err(WorkError::WrongCheckout);
     }
-    let mut failures = Vec::new();
-    for entry in fs::read_dir(&root)? {
-        let result = match entry {
-            Ok(entry) => prune_trash_entry(&entry, device, now_ms, &mut can_remove)
-                .map_err(|error| format!("{}: {error}", entry.path().display())),
-            Err(error) => Err(format!(
-                "could not read an entry in {}: {error}",
-                root.display()
-            )),
-        };
-        if let Err(detail) = result {
-            failures.push(detail);
+    let mut entries = fs::read_dir(&root)?.collect::<Result<Vec<_>, _>>()?;
+    entries.sort_by_key(|entry| {
+        let name = entry.file_name();
+        let timestamp = name.to_str().and_then(trash_name).map(|(_, at)| at);
+        (timestamp.unwrap_or(u64::MAX), name)
+    });
+    for entry in entries {
+        match prune_trash_entry(&entry, device, now_ms, &mut can_remove) {
+            Ok(true) => break,
+            Ok(false) => {}
+            Err(error) => {
+                return Err(WorkError::TrashPrune(format!(
+                    "{}: {error}",
+                    entry.path().display()
+                )));
+            }
         }
-    }
-    if !failures.is_empty() {
-        return Err(WorkError::TrashPrune(failures.join(", ")));
     }
     Ok(())
 }
@@ -509,32 +514,32 @@ fn prune_trash_entry(
     device: u64,
     now_ms: u64,
     can_remove: &mut impl FnMut(&Path) -> bool,
-) -> std::io::Result<()> {
+) -> std::io::Result<bool> {
     let name = entry.file_name();
     let Some(name) = name.to_str() else {
-        return Ok(());
+        return Ok(false);
     };
     let Some((_, at)) = trash_name(name) else {
-        return Ok(());
+        return Ok(false);
     };
     if now_ms.saturating_sub(at) < TRASH_RETENTION_MS {
-        return Ok(());
+        return Ok(false);
     }
     let entry_path = entry.path();
     if path_stamp(&entry_path.with_extension("pending"))?.is_some() {
-        return Ok(());
+        return Ok(false);
     }
     let entry_info = match entry_path.symlink_metadata() {
         Ok(info) if info.is_dir() && info.dev() == device => info,
-        Ok(_) => return Ok(()),
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Ok(_) => return Ok(false),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
     };
     let checkout = entry_path.join(TRASH_CHECKOUT);
     let checkout_info = match checkout.symlink_metadata() {
         Ok(info) if info.is_dir() && info.dev() == device => Some(info),
         Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Ok(_) => return Ok(()),
+        Ok(_) => return Ok(false),
         Err(error) => return Err(error),
     };
     // The reservation may be much older than the rename into this directory.
@@ -545,18 +550,30 @@ fn prune_trash_entry(
     if Duration::from_millis(now_ms).saturating_sub(settled)
         < Duration::from_millis(TRASH_RETENTION_MS)
     {
-        return Ok(());
+        return Ok(false);
     }
     let marker = entry_path.join(TRASH_MARKER);
     let Some(proof) = verified_trash_stamp(&marker, name, &entry_info, checkout_info.as_ref())
     else {
-        return Ok(());
+        return Ok(false);
     };
     if !can_remove(&entry_path) || path_stamp(&entry_path)? != Some(stamp(&entry_info)) {
-        return Ok(());
+        return Ok(false);
     }
-    if checkout_info.is_some() {
-        fs::remove_dir_all(&checkout)?;
+    if let Some(expected) = checkout_info.as_ref() {
+        let directory = fs::File::from(open(
+            &checkout,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        let opened = directory.metadata()?;
+        if opened.dev() != expected.dev() || opened.ino() != expected.ino() {
+            return Ok(false);
+        }
+        if !remove_trash_tree(&directory, device, Instant::now() + TRASH_BATCH_TIME)? {
+            return Ok(true);
+        }
+        fs::remove_dir(&checkout)?;
     }
     for child in fs::read_dir(&entry_path)? {
         if child?.file_name() != TRASH_MARKER {
@@ -579,7 +596,43 @@ fn prune_trash_entry(
         }
         return Err(error);
     }
-    Ok(())
+    Ok(true)
+}
+
+// Stop only between filesystem operations; a stalled kernel call cannot be interrupted.
+fn remove_trash_tree(
+    directory: &fs::File,
+    device: u64,
+    deadline: Instant,
+) -> std::io::Result<bool> {
+    for child in Dir::read_from(directory)? {
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        let child = child?;
+        let name = child.file_name();
+        if name.to_bytes() == b"." || name.to_bytes() == b".." {
+            continue;
+        }
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        match openat(directory, name, flags, Mode::empty()) {
+            Ok(fd) => {
+                let child_dir = fs::File::from(fd);
+                if child_dir.metadata()?.dev() != device {
+                    return Err(std::io::Error::other("trash contains a mounted directory"));
+                }
+                if !remove_trash_tree(&child_dir, device, deadline)? {
+                    return Ok(false);
+                }
+                unlinkat(directory, name, AtFlags::REMOVEDIR)?;
+            }
+            Err(rustix::io::Errno::NOTDIR | rustix::io::Errno::LOOP) => {
+                unlinkat(directory, name, AtFlags::empty())?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(true)
 }
 
 /// Derive the path used for a task checkout without opening the filesystem.
@@ -2253,4 +2306,26 @@ fn initializing(admin: &Path) -> Result<bool, WorkError> {
             fs::read(&lock)?.as_slice(),
             b"initializing" | b"initializing\n"
         ))
+}
+
+#[cfg(test)]
+mod trash_batch_tests {
+    use super::*;
+
+    #[test]
+    fn interrupted_batch_keeps_directory_for_a_later_pass() {
+        let root = tempfile::tempdir().unwrap();
+        let nested = root.path().join("nested");
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("file"), b"data").unwrap();
+        let directory = fs::File::open(root.path()).unwrap();
+        let device = directory.metadata().unwrap().dev();
+        assert!(!remove_trash_tree(&directory, device, Instant::now()).unwrap());
+        assert!(nested.join("file").exists());
+        assert!(
+            remove_trash_tree(&directory, device, Instant::now() + Duration::from_secs(10))
+                .unwrap()
+        );
+        assert!(!nested.exists());
+    }
 }
