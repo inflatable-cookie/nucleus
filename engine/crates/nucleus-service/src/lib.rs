@@ -406,6 +406,9 @@ struct State {
     title_candidates: BTreeMap<String, titles::TitleCandidate>,
     /// The held call last logged for each task, by when that call began.
     held_calls: BTreeMap<String, std::time::Instant>,
+    /// Most recent dispatch `(timestamp_ms, dispatch_seq)` per lowercase repository origin.
+    last_dispatched: BTreeMap<String, (u64, u64)>,
+    dispatch_seq: u64,
 }
 
 #[derive(Default)]
@@ -512,6 +515,15 @@ impl Service {
         }
         native_inbox::supersede_obsolete_decisions(&mut store, &runtime_settings)?;
         let allowance_clock = allowance::Clock::new(store.allowance_elapsed()?);
+        let initial_dispatched = store
+            .slot_occupancy()?
+            .repositories
+            .into_iter()
+            .filter_map(|(origin, entry)| {
+                (entry.last_dispatched_at_ms > 0)
+                    .then_some((origin, (entry.last_dispatched_at_ms, 0)))
+            })
+            .collect();
         // A stored Stop owes its runs a wake in every new process, whoever saved it.
         let stop_owed = runtime_settings
             .dispatch
@@ -558,6 +570,8 @@ impl Service {
                 thread_tasks: BTreeMap::new(),
                 title_candidates: BTreeMap::new(),
                 held_calls: BTreeMap::new(),
+                last_dispatched: initial_dispatched,
+                dispatch_seq: 0,
             })),
             project_writes: RwLock::new(()),
             allocations: schedule::Claims::default(),
@@ -2364,6 +2378,24 @@ impl Service {
         version: i64,
     ) {
         let id = &task.identity().id;
+        if let Some(run) = task.run() {
+            let prior_run = prior.task.run();
+            let new_instance =
+                prior_run.map(|prev| &prev.launch().instance) != Some(&run.launch().instance);
+            let sent = run
+                .last_send_at_ms()
+                .filter(|ts| prior_run.and_then(nucleus_core::Run::last_send_at_ms) != Some(*ts));
+            if let Some(ts) = sent {
+                state.record_project_dispatch(&task.identity().repository, ts);
+            } else if new_instance {
+                state.record_project_dispatch(&task.identity().repository, run.launch().started_at);
+            }
+        } else if let Some(prev_run) = prior.task.run() {
+            let ts = prev_run
+                .last_send_at_ms()
+                .unwrap_or(prev_run.launch().started_at);
+            state.seed_project_dispatch(&task.identity().repository, ts);
+        }
         if prior.task.phase() != task.phase() || prior.task.brief() != task.brief() {
             self.wake_dependents(state, id);
         }
@@ -2942,6 +2974,36 @@ impl State {
         self.capacity_waiters
             .retain(|(_, _, _, waiting)| waiting != id);
         self.capacity_waiters.len() != before
+    }
+
+    fn record_project_dispatch(&mut self, repository: &str, at_ms: u64) {
+        self.dispatch_seq = self.dispatch_seq.saturating_add(1);
+        let origin = repository.to_ascii_lowercase();
+        let next = (at_ms, self.dispatch_seq);
+        self.last_dispatched
+            .entry(origin)
+            .and_modify(|current| {
+                if next > *current {
+                    *current = next;
+                }
+            })
+            .or_insert(next);
+    }
+
+    fn seed_project_dispatch(&mut self, repository: &str, at_ms: u64) {
+        if at_ms == 0 {
+            return;
+        }
+        let origin = repository.to_ascii_lowercase();
+        let seeded = (at_ms, 0);
+        self.last_dispatched
+            .entry(origin)
+            .and_modify(|current| {
+                if seeded > *current {
+                    *current = seeded;
+                }
+            })
+            .or_insert(seeded);
     }
 
     fn wake_capacity(&mut self, now: Instant) {

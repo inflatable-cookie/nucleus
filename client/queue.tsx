@@ -234,6 +234,7 @@ export function MainSurface({
       rustTasks.data.filter(({ identity }) =>
         contains(identity.repository, identity.repository),
       ),
+      state?.projects,
     );
   }, [rustTasks.data, state?.projects, scope.projects]);
   const rustView =

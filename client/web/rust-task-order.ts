@@ -1,3 +1,6 @@
+import type { Project } from "../../shared/contracts";
+import { normalizeRepositoryOrigin } from "../../shared/lanes";
+import { projectHasRepository } from "../../shared/project-scope";
 import type { RustPhase, RustTask } from "./rust-board";
 
 export type RustBoardView = "needs" | "queue" | "working" | "review" | "merging" | "closing" | "history";
@@ -47,6 +50,94 @@ function compareTaskNumber(a: RustTask, b: RustTask): number {
 
 function canStart(task: RustTask): boolean {
   return task.phase === "queued" && task.hold === null && task.question === null && task.wait !== "prerequisite" && task.wait !== "question";
+}
+
+const ACTIVE_IN_FLIGHT_PHASES: ReadonlySet<RustPhase> = new Set(["working", "reviewing", "merging"]);
+
+function queueProjectKey(task: RustTask, projects?: readonly Project[]): string {
+  const repository = task.identity.repository;
+  if (projects) {
+    const matched = projects.find((project) =>
+      projectHasRepository(project, repository, repository),
+    );
+    if (matched) return matched.key;
+  }
+  return normalizeRepositoryOrigin(repository) ?? repository.toLowerCase();
+}
+
+function compareQueueAdmission(a: RustTask, b: RustTask): number {
+  return (
+    compareNumber(a.lifecycle.admittedAtMs, b.lifecycle.admittedAtMs) ||
+    compareTaskNumber(a, b)
+  );
+}
+
+/**
+ * Order the Board's Queue column so startable tasks precede blocked/held ones
+ * and promoted tasks precede normal ones, interleaving across projects by
+ * active task count and round-robin rank while keeping per-project admission order.
+ */
+export function sortRustQueueTasks(
+  queueTasks: readonly RustTask[],
+  allTasks: readonly RustTask[] = queueTasks,
+  projects?: readonly Project[],
+): RustTask[] {
+  const activeCounts = new Map<string, number>();
+  for (const task of allTasks) {
+    if (!ACTIVE_IN_FLIGHT_PHASES.has(task.phase)) continue;
+    const key = queueProjectKey(task, projects);
+    activeCounts.set(key, (activeCounts.get(key) ?? 0) + 1);
+  }
+
+  const buckets: [boolean, boolean][] = [
+    [true, true],
+    [true, false],
+    [false, true],
+    [false, false],
+  ];
+  const ordered: RustTask[] = [];
+  for (const [startable, promoted] of buckets) {
+    const byProject = new Map<string, RustTask[]>();
+    for (const task of queueTasks) {
+      if (canStart(task) !== startable || (task.queuePriority === "promoted") !== promoted) {
+        continue;
+      }
+      const key = queueProjectKey(task, projects);
+      const list = byProject.get(key);
+      if (list) list.push(task);
+      else byProject.set(key, [task]);
+    }
+    if (byProject.size === 0) continue;
+
+    const tiers = new Map<number, { key: string; tasks: RustTask[] }[]>();
+    for (const [key, list] of byProject) {
+      list.sort(compareQueueAdmission);
+      const active = activeCounts.get(key) ?? 0;
+      const tier = tiers.get(active);
+      const entry = { key, tasks: list };
+      if (tier) tier.push(entry);
+      else tiers.set(active, [entry]);
+    }
+
+    const sortedActiveCounts = [...tiers.keys()].sort((a, b) => a - b);
+    for (const active of sortedActiveCounts) {
+      const group = tiers.get(active)!;
+      group.sort(
+        (a, b) =>
+          compareQueueAdmission(a.tasks[0]!, b.tasks[0]!) ||
+          a.key.localeCompare(b.key),
+      );
+      const maxDepth = Math.max(...group.map((entry) => entry.tasks.length));
+      for (let rank = 0; rank < maxDepth; rank++) {
+        for (const entry of group) {
+          if (rank < entry.tasks.length) {
+            ordered.push(entry.tasks[rank]!);
+          }
+        }
+      }
+    }
+  }
+  return ordered;
 }
 
 export function compareRustTasksForColumn(a: RustTask, b: RustTask, column: RustBoardView): number {

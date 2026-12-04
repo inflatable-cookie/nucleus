@@ -241,6 +241,28 @@ pub struct TaskList {
     pub unreadable: Vec<UnreadableTask>,
 }
 
+/// Per-repository slot, in-flight and dispatch timing read for one scheduler pick.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct RepositoryOccupancy {
+    pub running: u32,
+    pub active_in_flight: u32,
+    pub last_dispatched_at_ms: u64,
+}
+
+/// Cluster slot usage and per-repository activity for one scheduler pick.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SlotOccupancy {
+    pub slots: Slots,
+    pub repositories: BTreeMap<String, RepositoryOccupancy>,
+}
+
+fn non_negative_ms(row: &Row<'_>, column: usize) -> rusqlite::Result<u64> {
+    Ok(row
+        .get::<_, Option<i64>>(column)?
+        .and_then(|value| u64::try_from(value).ok())
+        .unwrap_or(0))
+}
+
 fn declared_weight(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<TaskWeight>> {
     // The SQL projection yields NULL for an absent or non-string brief text.
     let text = row.get_ref(column)?.as_str().ok();
@@ -705,19 +727,54 @@ impl Store {
         self.read_occupied_slots(except, |_| Ok(()))
     }
 
-    /// Read total, heavy and per-repository occupancy for one scheduler pick.
+    /// Read total, heavy and per-repository occupancy, in-flight count and
+    /// latest dispatch timestamp for one scheduler pick.
     ///
     /// # Errors
     /// Returns an error if row custody cannot be read.
-    pub fn slot_occupancy(&self) -> Result<(Slots, BTreeMap<String, u32>), StoreError> {
-        let mut repositories = BTreeMap::new();
-        let slots = self.read_occupied_slots("", |row| {
-            let origin = row.get::<_, String>(1)?.to_ascii_lowercase();
-            let count = repositories.entry(origin).or_insert(0_u32);
-            *count = count.saturating_add(1);
-            Ok(())
-        })?;
-        Ok((slots, repositories))
+    pub fn slot_occupancy(&self) -> Result<SlotOccupancy, StoreError> {
+        let mut query = self.connection.prepare_cached(
+            "SELECT repository,
+                    phase,
+                    CASE WHEN phase NOT IN ('done', 'cancelled')
+                          AND json_extract(run, '$.last_send_at_ms') IS NOT NULL
+                         THEN 1 ELSE 0 END,
+                    CASE WHEN phase NOT IN ('done', 'cancelled')
+                          AND json_extract(run, '$.last_send_at_ms') IS NOT NULL
+                          AND json_type(brief, '$.text') = 'text'
+                         THEN json_extract(brief, '$.text') END,
+                    CASE WHEN json_type(run, '$.last_send_at_ms') = 'integer'
+                         THEN json_extract(run, '$.last_send_at_ms') END,
+                    CASE WHEN json_type(run, '$.launch.started_at') = 'integer'
+                         THEN json_extract(run, '$.launch.started_at') END
+             FROM tasks
+             WHERE phase NOT IN ('done', 'cancelled') OR run IS NOT NULL",
+        )?;
+        let mut rows = query.query([])?;
+        let mut occupancy = SlotOccupancy::default();
+        while let Some(row) = rows.next()? {
+            let origin = row.get::<_, String>(0)?.to_ascii_lowercase();
+            let phase = row.get::<_, String>(1)?;
+            let is_running = row.get::<_, i64>(2)? != 0;
+            let is_active = matches!(phase.as_str(), "working" | "reviewing" | "merging");
+            let dispatched = non_negative_ms(row, 4)?.max(non_negative_ms(row, 5)?);
+            if is_running {
+                occupancy
+                    .slots
+                    .add(declared_weight(row, 3)?.unwrap_or(TaskWeight::Heavy));
+            }
+            if is_running || is_active || dispatched > 0 {
+                let entry = occupancy.repositories.entry(origin).or_default();
+                if is_running {
+                    entry.running = entry.running.saturating_add(1);
+                }
+                if is_active {
+                    entry.active_in_flight = entry.active_in_flight.saturating_add(1);
+                }
+                entry.last_dispatched_at_ms = entry.last_dispatched_at_ms.max(dispatched);
+            }
+        }
+        Ok(occupancy)
     }
 
     fn read_occupied_slots(

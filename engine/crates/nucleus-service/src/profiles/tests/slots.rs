@@ -635,7 +635,7 @@ async fn a_burst_of_free_slots_gives_each_waiting_project_one_run() {
     for id in ["running-a", "running-b", "running-c"] {
         finish_slot_task(&service, id).await;
     }
-    for id in ["a-first", "b-first", "c-first"] {
+    for id in ["b-first", "c-first", "a-first"] {
         assert_next_slot(&service, id).await;
         occupy_worker_slot(&service, id).await;
     }
@@ -1040,4 +1040,172 @@ async fn a_restart_ranks_a_waiting_heavy_reviewer_before_an_earlier_light_task()
         Role::Reviewer
     );
     forge_server.abort();
+}
+
+#[tokio::test]
+async fn active_in_flight_tasks_without_send_yield_to_idle_projects_without_blocking_caps() {
+    let (_home, service) = project_slots(2).await;
+    // Two tasks on REPOSITORY in working/reviewing without last_send_at_ms.
+    store_slot_task(
+        &service,
+        (REPOSITORY, "alpha-working", "normal"),
+        QueuePriority::Normal,
+    )
+    .await;
+    store_slot_task(
+        &service,
+        (REPOSITORY, "alpha-reviewing", "normal"),
+        QueuePriority::Normal,
+    )
+    .await;
+    for (id, phase) in [
+        ("alpha-working", "working"),
+        ("alpha-reviewing", "reviewing"),
+    ] {
+        let row = service.task(id).await.unwrap();
+        let mut value = serde_json::to_value(&row.task).unwrap();
+        value["phase"] = json!(phase);
+        let updated: Task = serde_json::from_value(value).unwrap();
+        service
+            .save(&row, updated, &crate::event("phase"))
+            .await
+            .unwrap();
+        let mut state = service.state.lock().await;
+        state.set_wait(id, None);
+        state.schedule.park(id);
+    }
+
+    // Admitted earlier on Alpha, later on Beta (which has 0 active tasks).
+    store_slot_task(
+        &service,
+        (REPOSITORY, "alpha-wait", "normal"),
+        QueuePriority::Normal,
+    )
+    .await;
+    store_slot_task(
+        &service,
+        (SECOND_REPO, "beta-wait", "normal"),
+        QueuePriority::Normal,
+    )
+    .await;
+
+    // Beta wins despite Alpha having running=0, because Alpha has active_in_flight=2.
+    service
+        .state
+        .lock()
+        .await
+        .wake_capacity(tokio::time::Instant::now());
+    assert_next_slot(&service, "beta-wait").await;
+    occupy_worker_slot(&service, "beta-wait").await;
+
+    // Hard slot caps still only count occupied running slots: Alpha has running=0 < project_default_slots=2,
+    // so Alpha's waiting task still fits the remaining free slot instead of idling it.
+    service
+        .state
+        .lock()
+        .await
+        .wake_capacity(tokio::time::Instant::now());
+    assert_next_slot(&service, "alpha-wait").await;
+}
+
+#[tokio::test]
+async fn tied_projects_alternate_round_robin_by_last_dispatched_even_with_an_older_batch() {
+    let (_home, service) = project_slots(1).await;
+    for id in ["alpha-1", "alpha-2", "alpha-3"] {
+        store_slot_task(&service, (REPOSITORY, id, "normal"), QueuePriority::Normal).await;
+    }
+    for id in ["beta-1", "beta-2"] {
+        store_slot_task(&service, (SECOND_REPO, id, "normal"), QueuePriority::Normal).await;
+    }
+
+    service
+        .state
+        .lock()
+        .await
+        .wake_capacity(tokio::time::Instant::now());
+    let mut order = Vec::new();
+    for _ in 0..5 {
+        let next = {
+            let mut state = service.state.lock().await;
+            service
+                .take_ready(
+                    &mut state,
+                    tokio::time::Instant::now(),
+                    &BTreeSet::new(),
+                    &mut None,
+                )
+                .expect("next candidate")
+                .id
+        };
+        occupy_worker_slot(&service, &next).await;
+        finish_slot_task(&service, &next).await;
+        order.push(next);
+    }
+    assert_eq!(
+        order,
+        vec!["alpha-1", "beta-1", "alpha-2", "beta-2", "alpha-3"]
+    );
+}
+
+#[tokio::test]
+async fn promoted_tasks_stay_ahead_and_spread_across_projects() {
+    let (_home, service) = project_slots(1).await;
+    store_slot_task(
+        &service,
+        (REPOSITORY, "alpha-p1", "normal"),
+        QueuePriority::Promoted,
+    )
+    .await;
+    store_slot_task(
+        &service,
+        (REPOSITORY, "alpha-p2", "normal"),
+        QueuePriority::Promoted,
+    )
+    .await;
+    store_slot_task(
+        &service,
+        (REPOSITORY, "alpha-n1", "normal"),
+        QueuePriority::Normal,
+    )
+    .await;
+    store_slot_task(
+        &service,
+        (SECOND_REPO, "beta-p1", "normal"),
+        QueuePriority::Promoted,
+    )
+    .await;
+    store_slot_task(
+        &service,
+        (SECOND_REPO, "beta-n1", "normal"),
+        QueuePriority::Normal,
+    )
+    .await;
+
+    service
+        .state
+        .lock()
+        .await
+        .wake_capacity(tokio::time::Instant::now());
+    let mut order = Vec::new();
+    for _ in 0..5 {
+        let next = {
+            let mut state = service.state.lock().await;
+            service
+                .take_ready(
+                    &mut state,
+                    tokio::time::Instant::now(),
+                    &BTreeSet::new(),
+                    &mut None,
+                )
+                .expect("next candidate")
+                .id
+        };
+        occupy_worker_slot(&service, &next).await;
+        finish_slot_task(&service, &next).await;
+        order.push(next);
+    }
+    assert_eq!(
+        order,
+        vec!["alpha-p1", "beta-p1", "alpha-p2", "beta-n1", "alpha-n1"]
+    );
 }

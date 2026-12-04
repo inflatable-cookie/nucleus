@@ -131,6 +131,121 @@ test("Rust task columns sort captured /v1/tasks rows by stable lifecycle times",
   assert.equal(rustCardAgeAt({ ...needs[0]!, latestEventAtMs: admittedAtMs + 199_000 }), admittedAtMs + 1_000);
 });
 
+test("Board queue column interleaves projects round-robin with active counts, priority and startability", async () => {
+  const alphaRepo = "https://github.com/example/alpha";
+  const alphaSibling = "https://github.com/example/alpha-web";
+  const betaRepo = "https://github.com/example/beta";
+  const gammaRepo = "https://github.com/example/gamma";
+  const projects = [
+    projectSchema.parse({
+      key: "alpha",
+      name: "Alpha",
+      repositories: [
+        { origin: "example/alpha", path: "/alpha" },
+        { origin: "example/alpha-web", path: "/alpha-web" },
+      ],
+      primary: { origin: "example/alpha", path: "/alpha" },
+    }),
+    projectSchema.parse({
+      key: "beta",
+      name: "Beta",
+      repositories: [{ origin: "example/beta", path: "/beta" }],
+      primary: { origin: "example/beta", path: "/beta" },
+    }),
+    projectSchema.parse({
+      key: "gamma",
+      name: "Gamma",
+      repositories: [{ origin: "example/gamma", path: "/gamma" }],
+      primary: { origin: "example/gamma", path: "/gamma" },
+    }),
+  ];
+
+  const makeTask = (
+    id: string,
+    phase: RustTask["phase"],
+    repo: string,
+    admittedAtMs: number,
+    options: Partial<RustTask> = {},
+  ): RustTask => ({
+    ...task(id, phase, id, repo),
+    lifecycle: { ...task(id, phase, id, repo).lifecycle, admittedAtMs },
+    ...options,
+  });
+
+  const rows: RustTask[] = [
+    // Active tasks: Alpha has 2 (1 working on primary repo, 1 reviewing on sibling repo); Gamma has 1 merging; Beta has 0.
+    makeTask("alpha-active-1", "working", alphaRepo, 10),
+    makeTask("alpha-active-2", "reviewing", alphaSibling, 11),
+    makeTask("gamma-active-1", "merging", gammaRepo, 12),
+
+    // Promoted startable tasks across Alpha (active=2), Beta (active=0), Gamma (active=1).
+    makeTask("alpha-prom-1", "queued", alphaRepo, 100, { queuePriority: "promoted" }),
+    makeTask("beta-prom-1", "queued", betaRepo, 200, { queuePriority: "promoted" }),
+    makeTask("gamma-prom-1", "queued", gammaRepo, 150, { queuePriority: "promoted" }),
+
+    // Normal startable batch: Alpha admitted earlier, Beta and Gamma admitted later.
+    makeTask("alpha-n1", "queued", alphaRepo, 300),
+    makeTask("alpha-n2", "queued", alphaSibling, 310),
+    makeTask("beta-n1", "queued", betaRepo, 400),
+    makeTask("beta-n2", "queued", betaRepo, 410),
+    makeTask("gamma-n1", "queued", gammaRepo, 450),
+    makeTask("gamma-n2", "queued", gammaRepo, 460),
+
+    // Blocked / held queued tasks always sort after startable ones, even when promoted.
+    makeTask("beta-held-prom", "queued", betaRepo, 50, {
+      queuePriority: "promoted",
+      hold: { reason: "Held" },
+      wait: "hold",
+    }),
+    makeTask("alpha-prereq", "queued", alphaRepo, 60, { wait: "prerequisite" }),
+    makeTask("beta-prereq", "queued", betaRepo, 70, { wait: "prerequisite" }),
+  ];
+
+  assert.deepEqual(
+    groupRustTasks(rows, projects).queue.map(({ identity }) => identity.id),
+    [
+      // Startable + promoted: fewer active first (Beta=0, Gamma=1, Alpha=2)
+      "beta-prom-1",
+      "gamma-prom-1",
+      "alpha-prom-1",
+      // Startable + normal: Beta (0 active) -> Gamma (1 active) -> Alpha (2 active, sibling repos share project key)
+      "beta-n1",
+      "beta-n2",
+      "gamma-n1",
+      "gamma-n2",
+      "alpha-n1",
+      "alpha-n2",
+      // Blocked/held: promoted before normal, fewer active first
+      "beta-held-prom",
+      "beta-prereq",
+      "alpha-prereq",
+    ],
+  );
+
+  // When two projects tie on active tasks (0 active each), round-robin interleaves rank 0, 1, 2...
+  const tiedBatch: RustTask[] = [
+    makeTask("a1", "queued", alphaRepo, 100),
+    makeTask("a2", "queued", alphaRepo, 110),
+    makeTask("a3", "queued", alphaRepo, 120),
+    makeTask("b1", "queued", betaRepo, 200),
+    makeTask("b2", "queued", betaRepo, 210),
+    makeTask("c1", "queued", gammaRepo, 300),
+  ];
+  assert.deepEqual(
+    groupRustTasks(tiedBatch, projects).queue.map(({ identity }) => identity.id),
+    ["a1", "b1", "c1", "a2", "b2", "a3"],
+  );
+
+  // Per-project Queue tab preserves internal admission order even across sibling repositories.
+  const alphaOnly = rows.filter((row) =>
+    row.identity.repository === alphaRepo || row.identity.repository === alphaSibling,
+  );
+  assert.deepEqual(
+    groupRustTasks(alphaOnly, [projects[0]!]).queue.map(({ identity }) => identity.id),
+    ["alpha-prom-1", "alpha-n1", "alpha-n2", "alpha-prereq"],
+  );
+});
+
 test("project activity counts distinct recent tasks and linked planning items", () => {
   const repo = { origin: "example/board-fixture", path: "/fixture" };
   const project = projectSchema.parse({ key: "app", name: "App", repositories: [repo], primary: repo });
