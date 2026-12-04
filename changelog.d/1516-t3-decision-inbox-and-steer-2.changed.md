@@ -1,1 +1,0 @@
-Decision answer notices on hosts that support live-turn steering (including T3 Code) now steer into a running turn via `steerOrNotify` instead of waiting for the asking thread to go idle, keeping durable intent, idempotency and uncertain-delivery guarantees intact.

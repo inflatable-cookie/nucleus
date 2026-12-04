@@ -1,1 +1,0 @@
-`route now` to a different profile (and approval or failover reroutes) archives the old worker thread at once, once its run is released and no live T3 run remains — a durable, idempotent, observation-first archive and the one mid-task archive the open-task rule allows.

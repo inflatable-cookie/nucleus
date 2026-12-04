@@ -1,1 +1,0 @@
-T3's own setting that hides tagged threads is optional and off by default: `hideTaggedThreads: true` plus `nucleus-support` in `hiddenThreadTags` in T3's server settings. Nucleus reads it at connect, never writes it, and `service.health`'s `t3code.supportThreads` reports whether support threads are hidden, with the README section that turns it on.

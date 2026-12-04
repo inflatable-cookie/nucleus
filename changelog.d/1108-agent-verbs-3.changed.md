@@ -1,1 +1,0 @@
-A message labels its sender by role and project ("the effigy planner", "effigy#590 (worker, project Effigy)") rather than by thread. Planners and named agents can tell a task's role or a project through their own ticket.

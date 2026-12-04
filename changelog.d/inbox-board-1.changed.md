@@ -1,1 +1,0 @@
-The board is now an inbox: a menu (Needs you, Planning, Leads, Queue and Active with Working, In review and Closing), the open view's list, and the open record in a detail pane. Medium-width panels open records in a modal, and narrow ones fold the menu into a drawer. Planning shows its plan in the list pane and the lane in the detail pane (or a modal).

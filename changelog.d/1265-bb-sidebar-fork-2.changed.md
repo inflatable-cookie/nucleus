@@ -1,1 +1,0 @@
-Nucleus adds no usage UI to BB: glanceable usage is BB's own provider-usage card plus the community Usage Pace plugin, which the operator installs as a recommendation rather than a dependency (recorded with its BB 0.49 breakage and the reported fix). The full usage screen, with the pace and verdict, stays on the board. The thread-list fork is the only fork.

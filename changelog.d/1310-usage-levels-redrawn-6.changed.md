@@ -1,1 +1,0 @@
-Coordinator and recovery offsets are unchanged under every level, including `maximum`; reviewers keep independence and at least the worker's actual profile tier, so a retained reviewer below a climbed worker is replaced, and no weaker reviewer stands in when none reaches that tier.

@@ -1,1 +1,0 @@
-**The levels** are `low`, `normal` (default), `high`, `extra_high` and `maximum`. `minimal` is removed; a stored `minimal` reads as `low`, and `normal`, `high` and `maximum` are unchanged. The live `high` setting stays `high`.

@@ -1,1 +1,0 @@
-Trial: start T3Code, issue a session bearer with `t3 auth session issue`, store it owner-only in local settings as `t3code: {endpoint, bearer, probeThreadId?}`, opt a project in via Settings → Host or `repository.set`, and switch back the same way.

@@ -1,1 +1,0 @@
-Scoped merge attempt and positive receipt recovery to each task, canonical PR and exact head, scoped retry clearance to its bound PR, head and question, and routed unresolved exhausted merge attempts to the operator independently of check readiness.

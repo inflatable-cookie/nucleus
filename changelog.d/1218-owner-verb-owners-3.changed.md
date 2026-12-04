@@ -1,1 +1,0 @@
-A brief amendment recorded while its host had no message channel is now delivered by the next pass, and an attempted send whose outcome is unknown is recorded as unknown and never resent; previously such an intent was only ever sent from the amendment itself. Behaviour is otherwise unchanged.

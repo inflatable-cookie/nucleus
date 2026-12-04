@@ -1,1 +1,0 @@
-The Paseo sidebar usage rings count down: each fills with what's left of its window and empties as it is used; an unknown or expired reading stays empty and muted, and the ring's label says what's left.

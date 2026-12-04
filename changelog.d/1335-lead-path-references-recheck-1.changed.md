@@ -1,1 +1,0 @@
-Prerequisites named by task reference (`owner/repo#072`, `repo#72`, zero-padded or not) now resolve on the lead check, `lead.submit`, promotion and `set_dependencies`, and are stored as the prerequisite's UUID. An unknown reference still refuses by name.

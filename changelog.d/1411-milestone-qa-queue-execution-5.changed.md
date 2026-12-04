@@ -1,1 +1,0 @@
-Test fixtures for cleanup concurrency, the responsible-thread planner routing, the capacity-waiter wakeup, and the host dispatch/outage waits follow the current contracts (a task row always carries `resolution`, the host lists its live threads, a capacity wait is a typed stop).

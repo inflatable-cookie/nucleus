@@ -1,1 +1,0 @@
-Register the installed `nucleus-acp` command as an ACP provider named `nucleus` in T3Code once. Nucleus checks for it and reports the result as `service.health`'s `t3code.nativeParenting` line; without it the task keeps working on one top-level thread per agent, exactly as before.

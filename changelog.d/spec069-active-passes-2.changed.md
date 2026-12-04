@@ -1,1 +1,0 @@
-Finished history is caught up on its own slow cursor: each host pass handles the tasks that finished recently plus one page of older ones (finished-thread cleanup, row and title catch-up). The cursor's position survives a restart. A failed cleanup on an older finished task is retried when the cursor comes round again, which can take several minutes on a large history.

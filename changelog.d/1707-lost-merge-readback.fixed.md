@@ -1,1 +1,0 @@
-- A merge whose GitHub response is lost is now resent only after a readback shows the PR open at the same head and base, at least a minute apart. After three unanswered attempts, or if the base moves, the operator is asked in the Inbox.

@@ -1,1 +1,0 @@
-Within a pass, status, row step, presentation, settle and pending questions share one thread list and one snapshot per thread. The pass skips a thread's snapshot while the row T3 reports for it is unchanged, so a host with no live work serves no `orchestration.subscribeThread` at all — the observed cause of T3's sustained CPU on a server tracking only finished tasks.

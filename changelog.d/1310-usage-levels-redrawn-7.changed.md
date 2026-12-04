@@ -1,1 +1,0 @@
-Settings slider labels, `queue.usage`, `routingPolicy`, the board's profile tags and explanations, Spec 052, Spec 053 and the Nucleus skill describe the new rules; the profile editor no longer mentions a cost ceiling.

@@ -1,1 +1,0 @@
-Proof files are described as optional delivery for proof the brief names. A brief that names no visual or rendered proof gets a paragraph saying there is nothing to deliver, and the size limits read as packaging ("summarise larger evidence into compact evidence plus hashes") instead of a reason to stop.

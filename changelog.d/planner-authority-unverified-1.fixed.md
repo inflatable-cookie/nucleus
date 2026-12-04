@@ -1,1 +1,0 @@
-A registered planner keeps its authority to force a task move and to run explicit commands while its host is still unverified after a service or host restart. Host observation now only decides where messages are delivered.

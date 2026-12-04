@@ -1,1 +1,0 @@
-Settings → Profiles on the Rust board can add, duplicate and edit profiles, including provider, model and thinking. Refresh shows the latest catalog held by the engine. Usage strips reflect recorded worker and reviewer assignments.

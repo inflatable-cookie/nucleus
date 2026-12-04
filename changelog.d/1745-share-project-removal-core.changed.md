@@ -1,1 +1,0 @@
-- Share confirmed project removal execution, route refresh, and failure recovery between the operator and delegated planner removal paths inside the existing project-write fence.

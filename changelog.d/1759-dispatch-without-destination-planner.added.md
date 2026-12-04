@@ -1,1 +1,0 @@
-Verified planners can submit approved briefs and promote items directly to a registered repository with a matching T3 checkout, even when the project has no planner. Use `item.promote --repository OWNER/REPO` to choose the repository explicitly.

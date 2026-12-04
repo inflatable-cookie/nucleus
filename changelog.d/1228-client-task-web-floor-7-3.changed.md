@@ -1,1 +1,0 @@
-The web board's live channel decodes each frame through the board contract the RPC path already parses, writes the board query through the poll's own key and merge rule, and shows a dropped stream's reason in the reader instead of failing silently.

@@ -1,1 +1,0 @@
-The Nucleus skill, and the worker, revision and reviewer prompts, therefore name no Effigy affected-tests, baseline or QA selector for another repository; they name the repository's own configured command, its baseline route, and milestone QA via `project.qa.run`. Nucleus's own Effigy commands stay in its `AGENTS.md`.

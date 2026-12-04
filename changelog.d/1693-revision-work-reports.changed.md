@@ -1,1 +1,0 @@
-Revision reports accept GitHub links to the recorded PR with a query or anchor and start review at the verified new head. Reports naming a different PR or repeating the head at which changes were requested receive a specific refusal.

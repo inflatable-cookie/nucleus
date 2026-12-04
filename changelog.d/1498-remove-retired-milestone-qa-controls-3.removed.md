@@ -1,1 +1,0 @@
-Removed the milestone QA schedule (`Schedule`, `After N merges`) and milestone `Timeout` controls from **Settings → Projects** while keeping ordinary task **Merge check** validation, the `QA` worktree-validation command setting (`qa.argv` / `qa.stages`), and the `repository.set` `{"qa":{"schedule":null}}` compatibility path for clearing a stored legacy schedule.

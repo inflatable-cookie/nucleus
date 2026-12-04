@@ -1,1 +1,0 @@
-The blocker ladder is one module. A blocked task's reviewer consult, planner escalation and operator classification now live in `core/questions/ladder/` instead of being split across a pure half and a driver that repeated its rules.

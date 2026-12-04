@@ -1,1 +1,0 @@
-Task rows are one status line tall again: the host wait reads once, without the host identity, and the routing explanation stays in the task detail. An owner-facing stop keeps its detail on that same line.

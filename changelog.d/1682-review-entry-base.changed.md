@@ -1,1 +1,0 @@
-Review entry supports pull requests into release branches and other branches in the selected repository. Admission verifies the base on GitHub, and the task shows a specific wait if the PR is later retargeted.

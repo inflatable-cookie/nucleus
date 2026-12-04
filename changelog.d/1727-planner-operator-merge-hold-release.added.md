@@ -1,1 +1,0 @@
-Verified planners in active projects can release or amend an operator-owned merge hold on the operator's instruction with `nucleus merge-hold.release` and `nucleus merge-hold.amend`, requiring the current task version, hold identity (`mergeHold.id` from `next`) and a reason, with durable audit in `planner.actions`.

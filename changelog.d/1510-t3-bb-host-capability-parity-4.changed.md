@@ -1,1 +1,0 @@
-Hosts without a live run usage stream record a one-time `run_usage_unavailable` event per run; hosts without native in-thread decisions record `operator_question_route_fallback` before routing to the planner ladder or board; and `service.health` explicitly reports `liveRunPresence` when no connected host exposes a native terminal/label presence surface.

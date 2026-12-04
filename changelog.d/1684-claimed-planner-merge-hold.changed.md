@@ -1,1 +1,0 @@
-A planner who takes over a project's claim can now release or change a merge hold an archived planner placed. The task's responsible planner (its origin thread while routable, otherwise the claimed planner) can do this; operator holds still need the operator.

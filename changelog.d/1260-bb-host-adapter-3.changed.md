@@ -1,1 +1,0 @@
-BB stays opt-in per repository and Paseo stays the primary host. The plan starts with a spike that proves the transport and the create → spawn → observe → archive lifecycle before any host registration is wired.

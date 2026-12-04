@@ -1,1 +1,0 @@
-A task workspace recovery whose Git ancestry cannot be read says so, instead of reporting two divergent lines, and a parked accepted PR on a host that cannot look up its workspace registration raises attention instead of creating a second registration for one folder.

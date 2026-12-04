@@ -1,1 +1,0 @@
-- Planners can archive and restore a project when you ask them to, with `nucleus project.archive` and `nucleus project.restore`. Each change, including your own from the board, records who made it and why, and `nucleus projects.get` shows the latest for an archived project. An archived project's plan, items and decisions stay readable.

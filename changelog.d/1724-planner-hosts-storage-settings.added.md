@@ -1,1 +1,0 @@
-Planners can update Hosts and Storage settings when you ask them to with `nucleus hosts.get`, `nucleus hosts.set`, `nucleus storage.get` and `nucleus storage.set`. Each change needs a reason, is audited under `nucleus planner.actions`, stages proposed values for the next start without altering active host or pinned storage roots, and keeps secrets out of audit records and errors.

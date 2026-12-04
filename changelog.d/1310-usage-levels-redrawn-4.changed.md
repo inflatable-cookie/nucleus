@@ -1,1 +1,0 @@
-**Start tier** (`low` one tier below every complexity; `normal` one below high and very-high complexity only; `high` and `extra_high` at the requested tier; `maximum` on very-high or frontier models for workers and reviewers). When a review asks for changes, the next worker run climbs one tier, capped at the task's requested tier.

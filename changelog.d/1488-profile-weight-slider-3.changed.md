@@ -1,1 +1,0 @@
-**What a stop does.** Each notch moves the profile's relative rotation share by one fixed step from Default (80%, 90%, 100%, 110%, 120%). It only orders rotation among profiles already eligible; it never admits or excludes one and is not a percentage of all work. Equal weights now rotate equally whatever a profile's old cost.

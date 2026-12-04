@@ -1,1 +1,0 @@
-Briefs can cite lane documents by key in prose or a `## Read` list. Nucleus pins and gives each role a read-only scratch copy, and names unresolved references in the prompt. Continuations refresh cited documents when their version changes.

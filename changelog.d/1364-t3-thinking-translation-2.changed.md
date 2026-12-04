@@ -1,1 +1,0 @@
-A coordinator creation the T3 host refuses before send releases its intent at once, so the owner's `restart` re-arms recovery; until then recovery asks for a different eligible profile instead of repeating the refusal.

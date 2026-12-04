@@ -1,1 +1,0 @@
-The header is one row: the project selector sits beside Settings, Refresh and the Pause split button, and the status line is gone. Run state shows as a pill only when something needs noticing, and slot usage moved into the queue menu.

@@ -1,1 +1,0 @@
-**One rule everywhere.** Selection and the routing diagnostics use the same share. Cost-only filters in non-delivery routing and transient recovery are gone, as is the cost wording in recovery prompts and diagnostics.

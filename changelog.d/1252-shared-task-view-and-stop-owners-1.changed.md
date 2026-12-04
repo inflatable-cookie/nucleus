@@ -1,1 +1,0 @@
-A run-bound build output disclosure now names what its cleanup record observed from that record's own typed field, so a reworded detail sentence can no longer change what Nucleus says a cleanup kept or removed. A record written before the field existed keeps the labels its sentence already gave a continuation.
