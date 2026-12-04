@@ -10,10 +10,16 @@ jobs:
     steps:
       - name: Configure scratch paths
         run: |
+          set -euo pipefail
+          runner_temp="$(cd "$RUNNER_TEMP" && pwd -P)"
+          scratch_root="$(mktemp -d "${runner_temp%/}/nucleus-qa.XXXXXX")"
           {
-            printf 'NUCLEUS_SCRATCH_ROOT=%s\n' "$RUNNER_TEMP"
-            printf 'OXIDE_TASK_SCRATCH_ROOT=%s\n' "$RUNNER_TEMP"
-            printf 'OXIDE_POOL=%s/oxide-pool\n' "$RUNNER_TEMP"
+            printf 'TMPDIR=%s\n' "$scratch_root"
+            printf 'TMP=%s\n' "$scratch_root"
+            printf 'TEMP=%s\n' "$scratch_root"
+            printf 'NUCLEUS_SCRATCH_ROOT=%s\n' "$scratch_root"
+            printf 'OXIDE_TASK_SCRATCH_ROOT=%s\n' "$scratch_root"
+            printf 'OXIDE_POOL=%s/oxide-pool\n' "$scratch_root"
             printf 'OXIDE_POOL_CREATE=1\n'
           } >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
