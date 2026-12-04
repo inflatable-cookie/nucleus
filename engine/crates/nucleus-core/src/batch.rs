@@ -15,11 +15,21 @@ pub struct Manifest {
 pub struct ManifestItem {
     pub id: String,
     pub shard_key: Option<String>,
+    #[serde(deserialize_with = "deserialize_payload")]
     pub payload: serde_json::Value,
+}
+
+fn deserialize_payload<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<serde_json::Value, D::Error> {
+    serde_json::Value::deserialize(deserializer)
 }
 
 impl Manifest {
     /// Validate input and return shard indices in manifest order.
+    ///
+    /// # Errors
+    /// Returns an error when the manifest or shard count is invalid.
     pub fn partition(&self, shards: u32) -> Result<Vec<usize>, &'static str> {
         if self.version != 1 {
             return Err("unsupported manifest version");
@@ -71,7 +81,7 @@ impl Manifest {
                 .enumerate()
                 .min_by_key(|&(i, count)| (*count, i))
                 .map(|(i, _)| i)
-                .expect("nonempty manifest");
+                .ok_or("manifest items must not be empty")?;
             counts[index] += ordinals.len();
             for ordinal in ordinals {
                 assignment[ordinal] = index;
@@ -102,6 +112,9 @@ mod tests {
 
     #[test]
     fn rejects_invalid_manifests() {
+        assert!(
+            serde_json::from_value::<Manifest>(json!({"version":1,"items":[{"id":"a"}]})).is_err()
+        );
         for value in [
             json!({"version":2,"items":[{"id":"a","payload":1}]}),
             json!({"version":1,"items":[]}),

@@ -19,6 +19,16 @@ pub(super) fn insert(
     batch: &Admission,
     at: i64,
 ) -> Result<(), StoreError> {
+    if !(1..=250).contains(&batch.policy.wave_size)
+        || batch.policy.rotate_every_waves == Some(0)
+        || batch
+            .manifest
+            .partition(batch.policy.shards)
+            .map_err(|_| StoreError::PlanningInput)?
+            != batch.assignment
+    {
+        return Err(StoreError::PlanningInput);
+    }
     let shard_count = batch.assignment.iter().max().copied().unwrap_or(0) + 1;
     let digest = Sha256::digest(serde_json::to_vec(&batch.manifest)?);
     let review = match batch.policy.review_mode {
@@ -29,17 +39,17 @@ pub(super) fn insert(
         "INSERT INTO batch_configs VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
         params![
             task,
-            shard_count as i64,
+            i64::try_from(shard_count).map_err(|_| StoreError::PlanningInput)?,
             batch.policy.wave_size,
             batch.policy.rotate_every_waves,
             review,
             serde_json::to_string(&batch.policy.exception_sweep)?,
             digest.as_slice(),
-            batch.manifest.items.len() as i64
+            i64::try_from(batch.manifest.items.len()).map_err(|_| StoreError::PlanningInput)?
         ],
     )?;
     for index in 0..shard_count {
-        tx.execute("INSERT INTO batch_shards (task_id, shard_index, phase, branch, threads) VALUES (?1,?2,'queued',?3,'{}')", params![task, index as i64, format!("ns-{task}-s{index}")])?;
+        tx.execute("INSERT INTO batch_shards (task_id, shard_index, phase, branch, threads) VALUES (?1,?2,'queued',?3,'{}')", params![task, i64::try_from(index).map_err(|_| StoreError::PlanningInput)?, format!("ns-{task}-s{index}")])?;
     }
     for (ordinal, (item, shard)) in batch
         .manifest
@@ -48,12 +58,16 @@ pub(super) fn insert(
         .zip(&batch.assignment)
         .enumerate()
     {
-        tx.execute("INSERT INTO batch_items (task_id,shard_index,ordinal,item_id,shard_key,payload,state,updated_at_ms) VALUES (?1,?2,?3,?4,?5,?6,'pending',?7)", params![task, *shard as i64, ordinal as i64, item.id, item.shard_key, serde_json::to_string(&item.payload)?, at])?;
+        tx.execute("INSERT INTO batch_items (task_id,shard_index,ordinal,item_id,shard_key,payload,state,updated_at_ms) VALUES (?1,?2,?3,?4,?5,?6,'pending',?7)", params![task, i64::try_from(*shard).map_err(|_| StoreError::PlanningInput)?, i64::try_from(ordinal).map_err(|_| StoreError::PlanningInput)?, item.id, item.shard_key, serde_json::to_string(&item.payload)?, at])?;
     }
     Ok(())
 }
 
 impl Store {
+    /// Check whether a task has a batch configuration.
+    ///
+    /// # Errors
+    /// Returns an error if the database query fails.
     pub fn is_batch(&self, task: &str) -> Result<bool, StoreError> {
         Ok(self.connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM batch_configs WHERE task_id=?1)",
@@ -82,6 +96,9 @@ pub struct Item {
 
 impl Store {
     /// Read a shard's items in their original manifest order.
+    ///
+    /// # Errors
+    /// Returns an error if the query or stored JSON is invalid.
     pub fn batch_items(&self, task: &str, shard: i64) -> Result<Vec<Item>, StoreError> {
         let mut statement = self.connection.prepare("SELECT shard_index,ordinal,item_id,shard_key,payload,state,sweep_eligible,wave_number,commit_sha,note,attempts,updated_at_ms FROM batch_items WHERE task_id=?1 AND shard_index=?2 ORDER BY ordinal")?;
         let rows = statement.query_map(params![task, shard], |row| {
@@ -105,6 +122,9 @@ impl Store {
     }
 
     /// Update a persisted item without changing its identity or input.
+    ///
+    /// # Errors
+    /// Returns an error if the item is absent or the update fails.
     pub fn update_batch_item(&mut self, task: &str, item: &Item) -> Result<(), StoreError> {
         crate::one_row(self.connection.execute("UPDATE batch_items SET state=?3,sweep_eligible=?4,wave_number=?5,commit_sha=?6,note=?7,attempts=?8,updated_at_ms=?9 WHERE task_id=?1 AND item_id=?2", params![task,item.id,item.state,item.sweep_eligible,item.wave_number,item.commit_sha,item.note,item.attempts,item.updated_at_ms])?)
     }
@@ -144,6 +164,10 @@ fn json_optional(
 }
 
 impl Store {
+    /// Read the durable shards for a batch.
+    ///
+    /// # Errors
+    /// Returns an error if the query or stored JSON is invalid.
     pub fn batch_shards(&self, task: &str) -> Result<Vec<Shard>, StoreError> {
         let mut query = self.connection.prepare("SELECT shard_index,phase,worktree_path,branch,base_head,head,reviewed_head,reviewed_wave,current_wave,waves_since_rotation,sweep_started,threads,run,pr,verdict,attempts,question,work_continuation,version FROM batch_shards WHERE task_id=?1 ORDER BY shard_index")?;
         let rows = query.query_map([task], |row| {
@@ -173,6 +197,9 @@ impl Store {
     }
 
     /// Update a shard only if its version still matches.
+    ///
+    /// # Errors
+    /// Returns an error on a stale version or database failure.
     pub fn update_batch_shard(&mut self, task: &str, shard: &Shard) -> Result<(), StoreError> {
         let json = |value: &Option<serde_json::Value>| {
             value.as_ref().map(serde_json::to_string).transpose()
@@ -194,6 +221,10 @@ pub struct Config {
 }
 
 impl Store {
+    /// Read the configuration for a batch.
+    ///
+    /// # Errors
+    /// Returns an error if the query or stored JSON is invalid.
     pub fn batch_config(&self, task: &str) -> Result<Option<Config>, StoreError> {
         use rusqlite::OptionalExtension;
         Ok(self.connection.query_row("SELECT shard_count,wave_size,rotate_every_waves,review_mode,exception_sweep,manifest_digest,total_items FROM batch_configs WHERE task_id=?1", [task], |row| Ok(Config {

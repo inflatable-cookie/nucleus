@@ -2200,6 +2200,37 @@ mod completion_notice_tests {
         assert!(session.controller_thread.is_none());
     }
     #[test]
+    fn batch_schema_upgrades_version_18_without_losing_data() {
+        let (home, mut store) = fixture();
+        let task = Task::new(identity("pre-batch"), PLAIN.into(), None);
+        store
+            .create_with_facts(&task, &event("admitted"), TaskAdmissionFacts::default())
+            .unwrap();
+        store.connection.execute_batch("DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; PRAGMA user_version = 18;").unwrap();
+        drop(store);
+        let root = home.path().canonicalize().unwrap().join("engine");
+        let reopened = test_store(&root);
+        assert_eq!(
+            reopened
+                .row("pre-batch")
+                .unwrap()
+                .unwrap()
+                .task
+                .brief()
+                .text,
+            PLAIN
+        );
+        assert!(reopened.batch_config("pre-batch").unwrap().is_none());
+        assert_eq!(
+            reopened
+                .connection
+                .pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))
+                .unwrap(),
+            super::SCHEMA_VERSION
+        );
+    }
+
+    #[test]
     fn mcp_tokens_upgrade_and_lifecycle() {
         let (home, store) = fixture();
         store

@@ -79,6 +79,7 @@ pub enum BatchReviewMode {
 pub struct ExceptionSweep {
     pub enabled: bool,
     pub complexity: Option<Complexity>,
+    #[serde(default, deserialize_with = "batch_profile_request")]
     pub profile_request: Option<ProfileRequest>,
 }
 impl Default for ExceptionSweep {
@@ -159,6 +160,30 @@ pub struct ProfileRequest {
     #[serde(default)]
     pub required: bool,
     pub thinking_option_id: Option<Effort>,
+}
+
+fn batch_profile_request<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ProfileRequest>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct StrictRequest {
+        #[serde(deserialize_with = "text_scalar")]
+        profile_id: String,
+        #[serde(deserialize_with = "text_scalar")]
+        reason: String,
+        #[serde(default)]
+        required: bool,
+        thinking_option_id: Option<Effort>,
+    }
+    Ok(
+        Option::<StrictRequest>::deserialize(deserializer)?.map(|request| ProfileRequest {
+            profile_id: request.profile_id,
+            reason: request.reason,
+            required: request.required,
+            thinking_option_id: request.thinking_option_id,
+        }),
+    )
 }
 
 // YAML's direct string reader also accepts booleans and numbers. A routing
@@ -609,6 +634,7 @@ mod batch_tests {
             "{rotateEveryWaves: 0}",
             "{reviewMode: other}",
             "{typo: 1}",
+            "{exceptionSweep: {profileRequest: {profileId: x, reason: why, typo: true}}}",
         ] {
             assert!(
                 BriefPolicy::submitted(&brief(invalid)).is_err(),
@@ -616,6 +642,26 @@ mod batch_tests {
             );
         }
         assert!(policy.amended(&brief("{shards: 2}")).is_err());
+        assert!(
+            BriefPolicy::submitted(&brief(
+                "{exceptionSweep: {profileRequest: {profileId: x, reason: ' '}}}"
+            ))
+            .is_err()
+        );
+        let requested = BriefPolicy::submitted(&brief(
+            "{exceptionSweep: {profileRequest: {profileId: ' x ', reason: ' why '}}}",
+        ))
+        .unwrap();
+        let request = requested
+            .batch
+            .unwrap()
+            .exception_sweep
+            .profile_request
+            .unwrap();
+        assert_eq!(
+            (request.profile_id.as_str(), request.reason.as_str()),
+            ("x", "why")
+        );
         assert!(
             BriefPolicy::submitted("---\nqueue:\n  batch: {}\n  reportOnly: true\n---\nWork")
                 .is_err()

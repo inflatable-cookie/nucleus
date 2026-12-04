@@ -421,6 +421,10 @@ impl Service {
         .await
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keep admission checks and transaction together"
+    )]
     async fn publish_admission(
         &self,
         admission: Admission<'_>,
