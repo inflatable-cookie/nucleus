@@ -547,15 +547,34 @@ impl RemovalFixture {
         .await
         .expect("late work released custody");
     }
+
+    async fn assert_deletion_only_head_controls(
+        &self,
+        checkout_path: &std::path::Path,
+        head: &Head,
+    ) {
+        let worktrees = self.service.worktrees();
+        let checkout = worktrees
+            .checkout(checkout_path, REPOSITORY, &self.row.task.identity().id)
+            .unwrap();
+        assert_eq!(
+            self.service.deletion_only_head(&checkout).await.unwrap(),
+            Some(head.clone())
+        );
+        let draft = self.path.join("draft.txt");
+        fs::write(&draft, "keep").unwrap();
+        assert_eq!(
+            self.service.deletion_only_head(&checkout).await.unwrap(),
+            None
+        );
+        fs::remove_file(draft).unwrap();
+    }
 }
 
 #[tokio::test]
 async fn retirement_proof_holds_same_owner_work_until_tempfile_cleanup() {
     for fail in [false, true] {
         let mut fixture = RemovalFixture::at(RetirementOperation::Move).await;
-        let volume = &mut Arc::get_mut(&mut fixture.service).unwrap().volume;
-        volume.check = Duration::from_secs(3);
-        volume.unreturned = 1;
         fs::write(fixture.path.join(".gitignore"), "ignored.txt\n").unwrap();
         git(&fixture.path, &["add", ".gitignore"]);
         create_fixture_commit(&fixture.path, "Ignore generated output");
@@ -569,6 +588,15 @@ async fn retirement_proof_holds_same_owner_work_until_tempfile_cleanup() {
         fs::write(fixture.path.join("ignored.txt"), "generated").unwrap();
 
         let registered = fixture.service.fixture();
+        if !fail {
+            fixture
+                .assert_deletion_only_head_controls(&registered.checkout, &head)
+                .await;
+        }
+
+        let volume = &mut Arc::get_mut(&mut fixture.service).unwrap().volume;
+        volume.check = Duration::from_secs(3);
+        volume.unreturned = 1;
         let worktrees = fixture.service.worktrees();
         let checkout = worktrees
             .checkout(
@@ -577,20 +605,6 @@ async fn retirement_proof_holds_same_owner_work_until_tempfile_cleanup() {
                 &fixture.row.task.identity().id,
             )
             .unwrap();
-        if !fail {
-            assert_eq!(
-                fixture.service.deletion_only_head(&checkout).await.unwrap(),
-                Some(head.clone())
-            );
-            let draft = fixture.path.join("draft.txt");
-            fs::write(&draft, "keep").unwrap();
-            assert_eq!(
-                fixture.service.deletion_only_head(&checkout).await.unwrap(),
-                None
-            );
-            fs::remove_file(draft).unwrap();
-        }
-
         let gate = fixture.checkpoint("ls-files", 0);
         let scratch = fixture.service.storage.scratch().path();
         let (finished, late_result) = tokio::sync::oneshot::channel();
