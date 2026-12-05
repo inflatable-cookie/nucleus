@@ -114,7 +114,7 @@ pub(super) fn read_sequence(
             })?
             .collect::<Result<Vec<_>, _>>()?;
     }
-    let authorization = db.query_row("SELECT id,revision,start_step_id,end_step_id,actor,source,authorized_at,state,ended_at,reason,ended_by,end_reason FROM lane_authorizations WHERE project_id=?1 AND lane_key=?2 ORDER BY (state='active') DESC, authorized_at DESC, rowid DESC LIMIT 1", params![project,lane], |r| Ok(SequenceAuthorization { id:r.get(0)?,revision:r.get(1)?,start_step_id:r.get(2)?,end_step_id:r.get(3)?,actor:r.get(4)?,source:r.get(5)?,authorized_at:r.get(6)?,state:r.get(7)?,ended_at:r.get(8)?,reason:r.get(9)?,ended_by:r.get(10)?,end_reason:r.get(11)? })).optional()?;
+    let authorization = db.query_row("SELECT id,revision,start_step_id,end_step_id,actor,source,authorized_at,state,ended_at,reason,ended_by,end_reason FROM lane_authorizations WHERE project_id=?1 AND lane_key=?2 ORDER BY rowid DESC LIMIT 1", params![project,lane], |r| Ok(SequenceAuthorization { id:r.get(0)?,revision:r.get(1)?,start_step_id:r.get(2)?,end_step_id:r.get(3)?,actor:r.get(4)?,source:r.get(5)?,authorized_at:r.get(6)?,state:r.get(7)?,ended_at:r.get(8)?,reason:r.get(9)?,ended_by:r.get(10)?,end_reason:r.get(11)? })).optional()?;
     let status = if revision == 0 {
         "unconfigured"
     } else if steps.is_empty() {
@@ -150,7 +150,14 @@ pub(super) fn read_sequence(
         .flatten();
     let material_drift_wakeup_id = current
         .map(|step| {
-            sequence_execution::material_drift_wakeup(db, project, lane, step, &assessments)
+            sequence_execution::material_drift_wakeup(
+                db,
+                project,
+                lane,
+                step,
+                &assessments,
+                authorization.as_ref(),
+            )
         })
         .transpose()?
         .flatten();
@@ -384,7 +391,18 @@ impl Store {
             .find(|s| s.step_type == "checkpoint")
             .map(|s| s.id.as_str());
         tx.execute("INSERT INTO lane_authorizations (id,project_id,lane_key,revision,start_step_id,end_step_id,actor,source,authorized_at,state,reason) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'active',?10)", params![id,project,lane,expected,current.steps[start].id,end,stamp.actor,source,at_ms,reason])?;
-        // The first assessment wakeup belongs to the grant itself. A reached
+        if drift.is_some() {
+            // Reconciliation records any blockers that still apply under this grant.
+            sequence_execution::settle_wakeups(
+                &tx,
+                project,
+                lane,
+                expected,
+                Some("halted"),
+                at_ms,
+            )?;
+        }
+        // The assessment wakeup belongs to the grant itself. A reached
         // checkpoint is reconciled by the same barrier loop as later checkpoints.
         if current.steps[start].step_type == "stage" {
             sequence_execution::reconcile_barrier(&tx, project, lane, at_ms)?;

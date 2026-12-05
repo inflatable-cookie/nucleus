@@ -217,7 +217,10 @@ fn reconcile(
             now,
         )?;
     }
-    if barrier.step.status == "pending" || recovered {
+    if recovered
+        || (barrier.stage_authorization().is_some()
+            && evidence.iter().any(|lead| lead.task_id.is_none()))
+    {
         let last_halt = if previous.is_some() {
             previous
         } else {
@@ -303,8 +306,11 @@ fn lead_evidence(
         let under_current_grant = barrier
             .authorization()
             .is_some_and(|grant| assessment.fence.authorization_id == grant.id);
-        if assessment.outcome == AssessmentOutcome::MaterialDrift
-            && barrier.authorization().is_none()
+        if barrier
+            .sequence
+            .authorization
+            .as_ref()
+            .is_some_and(|latest| assessment.requires_drift_acknowledgement(latest))
         {
             return Ok(("material_drift", Some(assessment.reason.clone())));
         }

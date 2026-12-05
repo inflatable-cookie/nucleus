@@ -83,6 +83,15 @@ pub struct SequenceAssessment {
     pub assessed_at: u64,
 }
 
+impl SequenceAssessment {
+    pub(super) fn requires_drift_acknowledgement(&self, latest: &SequenceAuthorization) -> bool {
+        // Recording a later grant required acknowledging any outstanding drift.
+        self.outcome == AssessmentOutcome::MaterialDrift
+            && latest.state == "revoked"
+            && self.fence.authorization_id == latest.id
+    }
+}
+
 fn fenced_stage<'a>(
     project: &'a str,
     lane: &'a str,
@@ -462,24 +471,24 @@ pub(in crate::planning) fn material_drift_wakeup(
     lane: &str,
     step: &SequenceStep,
     assessments: &[SequenceAssessment],
+    authorization: Option<&SequenceAuthorization>,
 ) -> Result<Option<String>, StoreError> {
-    let grants: Vec<_> = assessments
-        .iter()
-        .filter(|assessment| {
-            assessment.fence.step_id == step.id
-                && assessment.outcome == AssessmentOutcome::MaterialDrift
-        })
-        .map(|assessment| &assessment.fence.authorization_id)
-        .collect();
-    if grants.is_empty() || step.status != "halted" {
+    let Some(latest) = authorization.filter(|latest| {
+        step.status == "halted"
+            && assessments.iter().any(|assessment| {
+                assessment.fence.step_id == step.id
+                    && assessment.requires_drift_acknowledgement(latest)
+            })
+    }) else {
         return Ok(None);
-    }
+    };
+    // Subsequent halts may include other blockers. Keep the original receipt for this drift.
     let wakeup = db.query_row(
         "SELECT id FROM lane_step_wakeups WHERE project_id=?1 AND lane_key=?2 AND step_id=?3
-         AND transition='halted' AND json_extract(payload,'$.authorizationId') IN (SELECT value FROM json_each(?4))
+         AND transition='halted' AND json_extract(payload,'$.authorizationId')=?4
          AND EXISTS (SELECT 1 FROM json_each(payload,'$.evidence') WHERE json_extract(value,'$.state')='material_drift')
-         ORDER BY rowid DESC LIMIT 1",
-        params![project,lane,step.id,serde_json::to_string(&grants)?],
+         ORDER BY rowid LIMIT 1",
+        params![project,lane,step.id,latest.id],
         |row| row.get(0),
     )?;
     Ok(Some(wakeup))

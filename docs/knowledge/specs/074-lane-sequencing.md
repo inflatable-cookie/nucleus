@@ -180,9 +180,10 @@ requires reassessment.
 A material drift report halts the stage and revokes its authorization. After
 escalation, an operator granting fresh authorization for the same stage must
 identify the `materialDriftWakeupId` from the sequence read. The CLI takes it
-as `--drift-wakeup-id`. Fresh authorization requires fresh assessment.
-A recoverable task or lead halt stays at its stage until the cause clears.
-A cancelled linked task remains a barrier.
+as `--drift-wakeup-id`. The acknowledgement stays effective if the new grant
+is later revoked. A fresh grant for a partially promoted stage wakes the
+planner to reassess its remaining leads. A recoverable task or lead halt stays
+at its stage until the cause clears. A cancelled linked task remains a barrier.
 
 MCP `attention_list` returns unresolved `laneWakeups`, including their
 transition, predecessor, successor, authorization boundary and evidence.

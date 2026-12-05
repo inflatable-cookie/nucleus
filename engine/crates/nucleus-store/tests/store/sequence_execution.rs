@@ -627,6 +627,173 @@ fn mundane_repairs_are_versioned_and_material_drift_needs_operator_acknowledgeme
 }
 
 #[test]
+fn regrant_wakes_the_remaining_leads_of_a_partially_promoted_stage() {
+    for revise in [false, true] {
+        let scratch = tempfile::tempdir().unwrap();
+        let storage = fixture_storage(scratch.path());
+        let mut store = Store::open(&storage).unwrap();
+        fixture(
+            &mut store,
+            vec![stage("first", &["a", "b"]), checkpoint("review")],
+        );
+        grant(&mut store, "original", 1);
+        let original = fence("first", "original", 1);
+        let a = assess(
+            &mut store,
+            "a",
+            original.clone(),
+            AssessmentOutcome::Ready,
+            None,
+        )
+        .unwrap();
+        let b = assess(&mut store, "b", original, AssessmentOutcome::Ready, None).unwrap();
+        promote(&mut store, "a", "task-a", Some(&request(&a)), head()).unwrap();
+        let first_wakeup = attention(&store).pop().unwrap();
+
+        let current = if revise {
+            let mut steps = store.lane_sequence(PROJECT, LANE).unwrap().steps;
+            steps[1].instructions = "Confirm the stage outcome".into();
+            store
+                .set_lane_sequence(PROJECT, LANE, 1, steps, "Update the checkpoint", STAMP)
+                .unwrap()
+        } else {
+            store
+                .revoke_lane_sequence(PROJECT, LANE, 1, "original", "Pause promotion", STAMP)
+                .unwrap()
+        };
+        assert_eq!(current.status, "active");
+        assert!(!reconcile(&mut store));
+        assert!(attention(&store).is_empty());
+
+        grant(&mut store, "resumed", current.revision);
+        let wakes = attention(&store);
+        assert_eq!(wakes.len(), 1);
+        let wake = &wakes[0];
+        assert_ne!(wake["id"], first_wakeup["id"]);
+        assert_eq!(wake["authorizationId"], "resumed");
+        assert_eq!(wake["revision"], current.revision);
+        assert_eq!(wake["transition"], "ready");
+        assert_eq!(wake["evidence"][0]["taskId"], "task-a");
+        assert_eq!(wake["evidence"][1]["state"], "awaiting_promotion");
+        assert!(promote(&mut store, "b", "task-b", Some(&request(&b)), head()).is_err());
+        drop(store);
+
+        let mut store = Store::open(&storage).unwrap();
+        assert!(!reconcile(&mut store));
+        assert_eq!(attention(&store), wakes);
+        let tell = store.tell_batch(wake["id"].as_str().unwrap()).unwrap();
+        assert_eq!(tell.len(), 1);
+        assert!(matches!(tell[0].state, TellState::Pending));
+        let resumed = fence("first", "resumed", current.revision);
+        let b = assess(&mut store, "b", resumed, AssessmentOutcome::Ready, None).unwrap();
+        promote(&mut store, "b", "task-b", Some(&request(&b)), head()).unwrap();
+    }
+}
+
+fn drift_receipt(store: &Store) -> Option<String> {
+    store
+        .lane_sequence(PROJECT, LANE)
+        .unwrap()
+        .material_drift_wakeup_id
+}
+
+#[test]
+fn regrant_acknowledges_only_the_latest_material_drift() {
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    fixture(&mut store, vec![stage("first", &["a", "b"])]);
+    grant(&mut store, "original", 1);
+    let drift = assess(
+        &mut store,
+        "a",
+        fence("first", "original", 1),
+        AssessmentOutcome::MaterialDrift,
+        None,
+    )
+    .unwrap();
+    let receipt = drift_receipt(&store).unwrap();
+    store
+        .set_item_state(
+            PROJECT,
+            "b",
+            ItemState::Parked {
+                reason: "Resolve dependency".into(),
+                revisit_at: None,
+            },
+            STAMP,
+        )
+        .unwrap();
+    assert!(reconcile(&mut store));
+    assert_eq!(drift_receipt(&store).as_deref(), Some(receipt.as_str()));
+    let resumed = store
+        .authorize_lane_sequence_with_drift(
+            PROJECT,
+            LANE,
+            1,
+            "resumed",
+            "operator",
+            "Accept drift",
+            Some(&receipt),
+            WriteAt {
+                at_ms: STAMP.at_ms - 1,
+                ..STAMP
+            },
+        )
+        .unwrap();
+    assert_eq!(resumed.status, "halted");
+    assert!(resumed.material_drift_wakeup_id.is_none());
+    assert!(
+        resumed
+            .assessments
+            .iter()
+            .any(|assessment| assessment.id == drift.id)
+    );
+    let wakes = attention(&store);
+    assert_eq!(wakes.len(), 1);
+    assert_eq!(wakes[0]["evidence"][0]["state"], "awaiting_promotion");
+    assert_eq!(wakes[0]["evidence"][1]["state"], "unpromotable");
+
+    store
+        .revoke_lane_sequence(PROJECT, LANE, 1, "resumed", "Pause promotion", STAMP)
+        .unwrap();
+    drop(store);
+    let mut store = Store::open(&storage).unwrap();
+    assert!(!reconcile(&mut store));
+    assert!(drift_receipt(&store).is_none());
+    store.reopen_item(PROJECT, "b", None, None, STAMP).unwrap();
+    grant(&mut store, "later", 1);
+    assert_eq!(
+        store.lane_sequence(PROJECT, LANE).unwrap().status,
+        "pending"
+    );
+
+    assess(
+        &mut store,
+        "b",
+        fence("first", "later", 1),
+        AssessmentOutcome::MaterialDrift,
+        None,
+    )
+    .unwrap();
+    let new_receipt = drift_receipt(&store).unwrap();
+    assert_ne!(new_receipt, receipt);
+    assert!(matches!(
+        store.authorize_lane_sequence_with_drift(
+            PROJECT,
+            LANE,
+            1,
+            "stale",
+            "operator",
+            "Replay old drift",
+            Some(&receipt),
+            STAMP,
+        ),
+        Err(StoreError::SequenceFence(_))
+    ));
+}
+
+#[test]
 fn schema_twenty_one_authorization_recovers_its_initial_wakeup_on_restart() {
     let scratch = tempfile::tempdir().unwrap();
     let storage = fixture_storage(scratch.path());
