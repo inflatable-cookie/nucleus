@@ -331,9 +331,11 @@ impl Service {
             return Ok((Action::Nothing, None));
         }
         let identity = task.identity();
+        // Resolve any deferred binding before taking the project_writes read lock.
+        let _ = self.ensure_project_route(identity).await?;
         let route = {
             let _projects = self.project_writes.read().await;
-            let route = self.ensure_project_route(identity).await?;
+            let route = self.project_for(identity).await?;
             match self.prepare_terminal_archive(task, &route)? {
                 DoneArchive::Finished => route,
                 DoneArchive::Wait(cause) => return Err(ServiceError::ArchiveEvidence(cause)),

@@ -889,6 +889,15 @@ impl Service {
         if self.state.lock().await.retired_with_project(task)? {
             return Ok(Action::Nothing);
         }
+        if self
+            .state
+            .lock()
+            .await
+            .has_unbound_registered_repository(task.identity())
+            && !self.try_bind_deferred_project(task.identity()).await?
+        {
+            return Err(ServiceError::DeferredRepositoryBinding);
+        }
         if task.run().is_some() {
             return self.advance(row, host).await;
         }

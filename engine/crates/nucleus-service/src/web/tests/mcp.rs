@@ -1113,3 +1113,190 @@ async fn mcp_defers_binding_when_t3_project_is_uncached_then_dispatches_on_disco
     );
     server.abort();
 }
+
+const NO_CLOSEOUT_NOTICE_BRIEF: &str = "\
+---
+queue:
+  complexity: medium
+  weight: normal
+  notifyOriginOnCloseout: false
+---
+
+# Sample MCP task without closeout notice
+
+Cancelled before T3 discovers the repository checkout.
+";
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end helper for cancelled unbound MCP task settlement"
+)]
+async fn assert_cancelled_unbound_task_settles(brief: &str) {
+    let (_home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let checkout = service.fixture().checkout.clone();
+    let discovered = Arc::new(AtomicBool::new(false));
+    let discovered_flag = Arc::clone(&discovered);
+    let root_for_host = checkout.clone();
+    let (host, server) = crate::tests::native_fixture(move |request| {
+        if request["tag"] == "orchestration.subscribeShell" {
+            let projects = if discovered_flag.load(Ordering::Relaxed) {
+                json!([{
+                    "id": "deferred-host-project",
+                    "workspaceRoot": root_for_host,
+                    "title": "Deferred Fixture",
+                    "repositoryIdentity": {
+                        "canonicalKey": format!("github.com/{REPOSITORY}")
+                    }
+                }])
+            } else {
+                json!([])
+            };
+            return json!([
+                {"_tag": "Chunk", "requestId": request["id"], "values": [
+                    {"kind": "snapshot", "snapshot": {"projects": projects, "threads": []}}
+                ]},
+                {"_tag": "Chunk", "requestId": request["id"], "values": [{"kind": "synchronized"}]}
+            ]);
+        }
+        json!({"_tag": "Exit", "requestId": request["id"], "exit": {"_tag": "Success", "value": null}})
+    })
+    .await;
+    service.host = host;
+
+    {
+        let projects = service.settings.read::<nucleus_store::Projects>().unwrap();
+        let mut state = service.state.lock().await;
+        service
+            .publish_projects(
+                &mut state,
+                &projects.revision,
+                "fixture",
+                "clear host_project for cancelled unbound test",
+                |registry| {
+                    for project in registry.projects.values_mut() {
+                        for repo in &mut project.repositories {
+                            repo.host_project = None;
+                            repo.host_project_title = None;
+                        }
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+    }
+
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+    );
+    let (_token_id, token) = create_mcp_token(&api, "gemini-desktop").await;
+    let projects = call_tool(&api, &token, "projects_list", json!({})).await;
+    let project_key = projects["structuredContent"]["projects"][0]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let repo_origin = projects["structuredContent"]["projects"][0]["repositories"][0]["origin"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Admit and immediately cancel before T3 discovers the repository checkout.
+    let admitted = call_tool(
+        &api,
+        &token,
+        "task_add",
+        json!({
+            "project": project_key,
+            "repository": repo_origin,
+            "brief": brief
+        }),
+    )
+    .await;
+    assert_eq!(admitted["isError"], false, "task_add failed: {admitted}");
+    let task_id = admitted["structuredContent"]["identity"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let cancelled = call_tool(&api, &token, "task_cancel", json!({ "task": task_id })).await;
+    assert_eq!(
+        cancelled["isError"], false,
+        "task_cancel failed: {cancelled}"
+    );
+    assert_eq!(cancelled["structuredContent"]["phase"], "cancelled");
+
+    // Pass while uncached: must not deadlock or fail permanently, and host_project stays None.
+    let outcomes = tokio::time::timeout(std::time::Duration::from_secs(15), service.pass())
+        .await
+        .expect("uncached terminal pass must not deadlock")
+        .unwrap();
+    assert!(!outcomes.is_empty());
+    {
+        let state = service.state.lock().await;
+        assert_eq!(
+            state.settings.projects.as_ref().unwrap().projects[&project_key].repositories[0]
+                .host_project,
+            None
+        );
+    }
+
+    // T3 discovers the repository checkout and synchronizes its shell; next pass must bind and settle without deadlocking.
+    discovered.store(true, Ordering::Relaxed);
+    {
+        let (sender, mut hints) = tokio::sync::mpsc::channel(4);
+        let hint = tokio::select! {
+            result = service.host.watch_threads(&sender, None, None) => panic!("shell ended: {result:?}"),
+            hint = hints.recv() => hint.unwrap(),
+        };
+        assert!(hint.synchronized());
+    }
+    {
+        let mut state = service.state.lock().await;
+        state.schedule.wake(
+            &task_id,
+            tokio::time::Instant::now(),
+            crate::schedule::Priority::Wake,
+        );
+    }
+    let settled = tokio::time::timeout(std::time::Duration::from_secs(15), service.pass())
+        .await
+        .expect("discovered terminal pass must not deadlock")
+        .unwrap();
+    assert!(!settled.is_empty());
+
+    let row = service.task(&task_id).await.unwrap();
+    let route = service
+        .project_for(row.task.identity())
+        .await
+        .expect("deferred binding must persist during terminal settlement");
+    assert_eq!(route.host_project, "deferred-host-project");
+    assert_eq!(row.task.phase(), Phase::Cancelled);
+    let archive_pending = service
+        .state
+        .lock()
+        .await
+        .store
+        .terminal_archive_pending(&row)
+        .unwrap();
+    assert!(
+        !archive_pending,
+        "cancelled task must finish terminal archive settlement"
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn mcp_cancelled_unbound_task_settles_after_t3_discovery_with_notices_enabled() {
+    assert_cancelled_unbound_task_settles(SAMPLE_BRIEF).await;
+}
+
+#[tokio::test]
+async fn mcp_cancelled_unbound_task_settles_after_t3_discovery_with_notices_disabled() {
+    assert_cancelled_unbound_task_settles(NO_CLOSEOUT_NOTICE_BRIEF).await;
+}
