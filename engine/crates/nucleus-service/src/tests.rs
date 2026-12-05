@@ -62,8 +62,30 @@ pub(super) fn save_row(
     store.save_accounted(expected, task, event, None, idle, false)
 }
 
+fn template_cache_root() -> PathBuf {
+    use sha2::{Digest, Sha256};
+
+    let exe = std::env::current_exe().expect("current test binary");
+    let meta = std::fs::metadata(&exe).expect("test binary metadata");
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    let mut hasher = Sha256::new();
+    hasher.update(exe.as_os_str().as_encoded_bytes());
+    hasher.update(meta.len().to_le_bytes());
+    hasher.update(modified.to_le_bytes());
+    let build_id = hex::encode(&hasher.finalize()[..6]);
+    let scope = std::env::var("NEXTEST_RUN_ID")
+        .ok()
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| format!("pid-{}", std::process::id()));
+    std::env::temp_dir().join(format!("nucleus-fixture-templates-{scope}-{build_id}"))
+}
+
 pub(super) fn ensure_shared_template(name: &str, build: impl FnOnce(&Path)) -> PathBuf {
-    let base = std::env::temp_dir().join("nucleus-fixture-templates-v1");
+    let base = template_cache_root();
     let target = base.join(name);
     if target.join(".ready").is_file() {
         return target;
@@ -169,6 +191,7 @@ fn registry_config_template() -> &'static RegistryConfigTemplate {
 /// The production registry over one checkout: Projects settings register it, and
 /// the T3 shell reports its project, so the scheduler runs the registry branches.
 pub(super) fn registry_fixture(forge: GitHub) -> (tempfile::TempDir, Service) {
+    nucleus_core::durability::enable_test_fsync_elision();
     let home = tempfile::tempdir().expect("fixture volume directory");
     let root = home.path().canonicalize().expect("portable root");
     let checkout = fixture_checkout(&root);

@@ -2,35 +2,52 @@
 //!
 //! Every engine `sync_all` and `sync_data` call routes through this module so
 //! test builds can elide full drive flushes (`F_FULLFSYNC` on macOS) while
-//! still exercising the exact write, rename, and claim paths. Production and
-//! release builds always flush.
+//! still exercising the exact write, rename, and claim paths.
+//!
+//! Elision requires both a debug build (`debug_assertions`) with the
+//! `test-elide-fsync` feature AND an explicit call to
+//! [`enable_test_fsync_elision`] from `#[cfg(test)]` code. Non-test binaries
+//! (including debug binaries affected by Cargo feature unification) and release
+//! builds always flush.
 
 use std::{fs::File, io};
 
+#[cfg(all(feature = "test-elide-fsync", not(debug_assertions)))]
+compile_error!("`nucleus-core/test-elide-fsync` cannot be enabled in a release build");
+
 #[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
-use std::cell::Cell;
+use std::{
+    cell::Cell,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+#[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
+static TEST_FSYNC_ELIDED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
 thread_local! {
     static FORCE_FSYNC: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Evaluates whether a build with the given compile-time settings may elide
-/// filesystem flushes. Release builds (`!debug_assertions`) can never elide
-/// flushes even if the test feature is enabled.
-#[must_use]
-pub const fn elides_fsync_for_build(debug_assertions: bool, test_feature_enabled: bool) -> bool {
-    debug_assertions && test_feature_enabled
+/// Opts the current test process into eliding filesystem flushes.
+///
+/// Must only be called from `#[cfg(test)]` code. Non-test binaries never call
+/// this, so durability stays enabled even if Cargo feature unification compiles
+/// `test-elide-fsync` into a debug binary.
+#[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
+pub fn enable_test_fsync_elision() {
+    TEST_FSYNC_ELIDED.store(true, Ordering::Relaxed);
 }
 
 /// Returns `true` when filesystem flushes are currently elided for tests.
 ///
-/// Always `false` in non-test builds and release builds (`not(debug_assertions)`).
+/// Always `false` in release builds and in any non-test binary that has not
+/// explicitly called [`enable_test_fsync_elision`].
 #[must_use]
 pub fn is_fsync_elided() -> bool {
     #[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
     {
-        !FORCE_FSYNC.with(Cell::get)
+        TEST_FSYNC_ELIDED.load(Ordering::Relaxed) && !FORCE_FSYNC.with(Cell::get)
     }
     #[cfg(not(all(debug_assertions, feature = "test-elide-fsync")))]
     {
@@ -61,7 +78,7 @@ pub fn sync_data(file: &File) -> io::Result<()> {
 }
 
 /// Runs `f` with real OS filesystem flushes enforced on the current thread,
-/// even when the `test-elide-fsync` feature is active.
+/// even when [`enable_test_fsync_elision`] has been called.
 #[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
 pub fn with_fsync_enforced<R>(f: impl FnOnce() -> R) -> R {
     struct Restore(bool);
@@ -79,77 +96,32 @@ pub fn with_fsync_enforced<R>(f: impl FnOnce() -> R) -> R {
 mod tests {
     use std::fs::{self, File};
     use std::io::Write;
-    use std::path::PathBuf;
+    use std::os::fd::OwnedFd;
 
     use super::*;
-
-    fn workspace_crate_manifests() -> Vec<PathBuf> {
-        let crates_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("crates directory")
-            .to_path_buf();
-        let mut manifests = Vec::new();
-        for entry in fs::read_dir(&crates_dir).expect("read crates dir") {
-            let path = entry.expect("dir entry").path().join("Cargo.toml");
-            if path.is_file() {
-                manifests.push(path);
-            }
-        }
-        manifests.sort();
-        manifests
-    }
-
-    #[test]
-    fn release_and_non_test_builds_never_elide_fsync() {
-        assert!(!elides_fsync_for_build(false, false));
-        assert!(!elides_fsync_for_build(false, true));
-        assert!(!elides_fsync_for_build(true, false));
-        assert!(elides_fsync_for_build(true, true));
-
-        // Verify no crate enables `test-elide-fsync` in normal `[dependencies]`.
-        for manifest in workspace_crate_manifests() {
-            let text = fs::read_to_string(&manifest).expect("read Cargo.toml");
-            let mut in_dependencies = false;
-            for line in text.lines() {
-                let trimmed = line.trim();
-                if trimmed.starts_with('[') {
-                    in_dependencies =
-                        trimmed == "[dependencies]" || trimmed.ends_with(".dependencies]");
-                    continue;
-                }
-                if in_dependencies {
-                    assert!(
-                        !trimmed.contains("test-elide-fsync"),
-                        "{} enables test-elide-fsync in non-dev dependencies: {trimmed}",
-                        manifest.display()
-                    );
-                }
-            }
-        }
-    }
 
     #[test]
     fn production_sync_calls_the_os_flush() {
         // A non-regular file (pipe) fails OS fsync/F_FULLFSYNC, proving the
         // real syscall ran rather than returning Ok(()) early.
         let (reader, _writer) = std::io::pipe().expect("create pipe");
-        let pipe_file = File::from(std::os::fd::OwnedFd::from(reader));
+        let pipe_file = File::from(OwnedFd::from(reader));
 
-        #[cfg(not(all(debug_assertions, feature = "test-elide-fsync")))]
-        {
-            assert!(!is_fsync_elided());
-            assert!(
-                sync_all(&pipe_file).is_err(),
-                "production sync_all must invoke the OS flush"
-            );
-            assert!(
-                sync_data(&pipe_file).is_err(),
-                "production sync_data must invoke the OS flush"
-            );
-        }
+        // Even when `test-elide-fsync` is compiled in, elision is off by
+        // default until a test explicitly opts in.
+        assert!(!is_fsync_elided());
+        assert!(
+            sync_all(&pipe_file).is_err(),
+            "default sync_all must invoke the OS flush"
+        );
+        assert!(
+            sync_data(&pipe_file).is_err(),
+            "default sync_data must invoke the OS flush"
+        );
 
         #[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
         {
+            enable_test_fsync_elision();
             assert!(is_fsync_elided());
             assert!(sync_all(&pipe_file).is_ok());
             assert!(sync_data(&pipe_file).is_ok());
