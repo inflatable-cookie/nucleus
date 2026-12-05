@@ -198,7 +198,7 @@ async function mountOverview(
   const { ProjectsOverview, projectOverviewColumns } = await import(
     "../client/board/projects-overview"
   );
-  const { PopoverHost } = await import("../client/popover");
+  const { PopoverHost, POPOVER_LAYER_ID } = await import("../client/popover");
   const columns = projectOverviewColumns({ ...inputs, plans: [] });
   const selected: string[] = [];
   const openedItems: Array<[string, string, string]> = [];
@@ -231,7 +231,14 @@ async function mountOverview(
     h(PopoverHost, { children: h(ProjectsOverview, { ...props, ...extra }) });
   const ui = mount(render());
   mounted.push(() => ui.update(h(React.Fragment)));
-  return { ui, columns, selected, openedItems, render };
+  return {
+    ui,
+    columns,
+    selected,
+    openedItems,
+    render,
+    popoverLayerId: POPOVER_LAYER_ID,
+  };
 }
 
 /** The titles in one column's card list, in order. */
@@ -371,20 +378,12 @@ test("empty projects hide only after all four tab reads load", async () => {
   );
 });
 
-test("the header has no help tip and shows Leads, Papercuts, Queue and Active as tabs, with Active selected", async () => {
+test("the header shows the five menu icons with accessible tab labels", async () => {
   const inputs = await boardInputs();
   const { ui } = await mountOverview(inputs);
   // Active counts the five active stages; open leads and papercuts only (the dropped lead is not counted); all three queued tasks.
-  assert.match(
-    textOf(ui.get("Orchard overview")),
-    /Orchard Plan 2 Leads 1 Papercuts 3 Queue 5 Active/,
-  );
-  assert.match(
-    textOf(ui.get("Nucleus overview")),
-    /Nucleus Plan 0 Leads 1 Papercuts 1 Queue 0 Active/,
-  );
-  assert.equal(ui.query(/counts help$/), undefined, "no (?) tip");
-  assert.equal(ui.query(/counts$/), undefined, "no help popover");
+  assert.match(textOf(ui.get("Orchard overview")), /Orchard 2 1 3 5/);
+  assert.match(textOf(ui.get("Nucleus overview")), /Nucleus 0 1 1 0/);
   const tabs = ui.get("Orchard overview");
   assert.equal(tabs.props.accessibilityRole, "tablist");
   const headerRow = tabs.children[0] as HostNode;
@@ -395,20 +394,80 @@ test("the header has no help tip and shows Leads, Papercuts, Queue and Active as
     (headerRow.children[1] as HostNode).props.accessibilityLabel,
     "Plan in Orchard",
   );
-  for (const label of [
-    "Plan in Orchard",
-    "5 Active in Orchard",
-    "2 Leads in Orchard",
-    "1 Papercuts in Orchard",
-    "3 Queue in Orchard",
-  ]) {
+  const expectedTabs: readonly [string, string, boolean][] = [
+    ["Plan in Orchard", "Map", false],
+    ["2 Leads in Orchard", "Lightbulb", false],
+    ["1 Papercuts in Orchard", "Scissors", false],
+    ["3 Queue in Orchard", "ListOrdered", false],
+    ["5 Active in Orchard", "Hammer", true],
+  ];
+  for (const [label, iconName, selected] of expectedTabs) {
     const tab = ui.get(label);
     assert.equal(tab.props.accessibilityRole, "tab");
-    assert.equal(
-      tab.props.accessibilityState.selected,
-      label.includes("Active"),
-      `${label}: Active is selected by default`,
+    assert.equal(tab.props["aria-selected"], selected);
+    assert.equal(tab.props.accessibilityState.selected, selected);
+    const icon = tab.children.find(
+      (child): child is HostNode =>
+        typeof child !== "string" && child.type === "Icon",
     );
+    assert.equal(icon?.props.name, iconName, `${label}: menu icon`);
+  }
+});
+
+test("all five tabs show their label in hover and keyboard-focus tooltips", async () => {
+  const inputs = await boardInputs();
+  const { ui, popoverLayerId } = await mountOverview(inputs);
+  const popoverText = () => {
+    const layer = ui
+      .ofType("View")
+      .find((node) => node.props.testID === popoverLayerId);
+    assert.ok(layer, "the tooltip is hosted outside the column card");
+    return textOf(layer);
+  };
+
+  const expectedTooltips: readonly [string, string][] = [
+    ["Plan in Orchard", "Plan"],
+    ["2 Leads in Orchard", "Leads"],
+    ["1 Papercuts in Orchard", "Papercuts"],
+    ["3 Queue in Orchard", "Queue"],
+    ["5 Active in Orchard", "Active"],
+  ];
+  for (const [accessibleLabel, tooltipLabel] of expectedTooltips) {
+    const tab = ui.get(accessibleLabel);
+    tab.props.onHoverIn();
+    const hoverTooltip = ui
+      .ofType("View")
+      .find(
+        (node) =>
+          node.props.role === "tooltip" && textOf(node) === tooltipLabel,
+      );
+    assert.ok(hoverTooltip, `${tooltipLabel}: hover opens the tooltip`);
+    assert.match(popoverText(), new RegExp(tooltipLabel));
+
+    tab.props.onHoverOut();
+    assert.equal(
+      ui
+        .ofType("View")
+        .some(
+          (node) =>
+            node.props.role === "tooltip" && textOf(node) === tooltipLabel,
+        ),
+      false,
+      `${tooltipLabel}: pointer leave closes the tooltip`,
+    );
+    tab.props.onFocus();
+    const focusTooltip = ui
+      .ofType("View")
+      .find(
+        (node) =>
+          node.props.role === "tooltip" && textOf(node) === tooltipLabel,
+      );
+    assert.ok(
+      focusTooltip,
+      `${tooltipLabel}: keyboard focus opens the tooltip`,
+    );
+    assert.match(popoverText(), new RegExp(tooltipLabel));
+    tab.props.onBlur();
   }
 });
 
@@ -572,10 +631,7 @@ test("Plan tab persists and shows planned lanes in horizon order", async () => {
     }),
   );
   const header = ui.get("Acowtancy overview");
-  assert.match(
-    textOf(header),
-    /Acowtancy.*Plan.*Leads.*Papercuts.*Queue.*Active/,
-  );
+  assert.match(textOf(header), /Acowtancy 0 0 0 0/);
   ui.press("Plan in Acowtancy");
   assert.equal(
     store.values.get("nucleus.projects-overview.tab.acowtancy"),

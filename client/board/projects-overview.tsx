@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import type {
   BoardLead,
@@ -20,11 +20,21 @@ import {
   projectSelectorRows,
 } from "../../shared/project-scope";
 import {
+  inboxViews,
   projectColumnWidth,
   projectTriageCards,
+  type InboxView,
 } from "../../shared/inbox-board";
 import type { ProjectBadge } from "../../shared/t3/project-badge";
-import { SurfacePress, muted, noOutline, type Colors } from "../controls";
+import {
+  SurfacePress,
+  muted,
+  noOutline,
+  popover,
+  type Colors,
+} from "../controls";
+import { Popover } from "../popover";
+import { Icon } from "../shell";
 import { localStore, type ScopeStorage } from "../project-scope-controls";
 import { useFocusVisible } from "../focus-modality";
 import {
@@ -278,6 +288,17 @@ const tabLabels: Record<ProjectColumnTab, string> = {
   plan: "Plan",
 };
 
+const tabInboxViews = {
+  plan: "planning",
+  leads: "leads",
+  papercuts: "papercuts",
+  queue: "queue",
+  active: "working",
+} satisfies Record<ProjectColumnTab, InboxView>;
+
+const tabIcon = (tab: ProjectColumnTab) =>
+  inboxViews.find(({ id }) => id === tabInboxViews[tab])?.icon;
+
 const emptyText: Record<ProjectColumnTab, string> = {
   active: "No active tasks",
   leads: "No open leads",
@@ -448,6 +469,7 @@ function ProjectHeaderCard({
             key={id}
             c={c}
             project={project}
+            tab={id}
             label={tabLabels[id]}
             value={column[id]?.length ?? null}
             selected={tab === id}
@@ -459,10 +481,42 @@ function ProjectHeaderCard({
   );
 }
 
-/** A count and its label: one tab that shows that type's cards in the column. */
+function ProjectTabTooltip({
+  c,
+  anchor,
+  label,
+  open,
+}: {
+  c: Colors;
+  anchor: React.RefObject<View | null>;
+  label: string;
+  open: boolean;
+}) {
+  if (!open) return null;
+  return (
+    <Popover anchor={anchor} pointerEvents="none" maxWidth={280}>
+      <View
+        role="tooltip"
+        style={{
+          ...popover(c),
+          paddingHorizontal: space.xs,
+          paddingVertical: space.xxs,
+          borderRadius: radius.control,
+        }}
+      >
+        <Text style={{ ...typeScale.metadata, color: roles(c).foreground }}>
+          {label}
+        </Text>
+      </View>
+    </Popover>
+  );
+}
+
+/** A count and its icon: one tab that shows that type's cards in the column. */
 function CountTab({
   c,
   project,
+  tab,
   label,
   value,
   selected,
@@ -470,6 +524,7 @@ function CountTab({
 }: {
   c: Colors;
   project: Project;
+  tab: ProjectColumnTab;
   label: string;
   value: number | null;
   selected: boolean;
@@ -477,10 +532,13 @@ function CountTab({
 }) {
   const [hovered, setHovered] = useState(false);
   const focus = useFocusVisible();
+  const anchor = useRef<View | null>(null);
   const highlighted = hovered || focus.visible;
   const color = cardTitleColor(c, selected || highlighted);
+  const icon = tabIcon(tab);
   return (
     <Pressable
+      ref={anchor}
       accessibilityRole="tab"
       accessibilityState={{ selected }}
       aria-selected={selected}
@@ -518,17 +576,19 @@ function CountTab({
       >
         {value ?? "–"}
       </Text>
-      <Text
-        numberOfLines={1}
-        style={{
-          color: selected || highlighted ? c.foreground : c.foregroundMuted,
-          fontSize: typeScale.metadata.fontSize,
-          lineHeight: typeScale.metadata.lineHeight,
-          fontWeight: selected ? "600" : "400",
-        }}
-      >
-        {label}
-      </Text>
+      {icon && (
+        <Icon
+          name={icon}
+          size={14}
+          color={selected || highlighted ? c.foreground : c.foregroundMuted}
+        />
+      )}
+      <ProjectTabTooltip
+        c={c}
+        anchor={anchor}
+        label={label}
+        open={hovered || focus.visible}
+      />
     </Pressable>
   );
 }
@@ -546,8 +606,11 @@ function PlanTab({
 }) {
   const [hovered, setHovered] = useState(false);
   const focus = useFocusVisible();
+  const anchor = useRef<View | null>(null);
+  const icon = tabIcon("plan");
   return (
     <Pressable
+      ref={anchor}
       accessibilityRole="tab"
       accessibilityState={{ selected }}
       aria-selected={selected}
@@ -568,16 +631,19 @@ function PlanTab({
         ...noOutline(),
       }}
     >
-      <Text
-        style={{
-          color: cardTitleColor(c, selected || hovered || focus.visible),
-          fontSize: typeScale.metadata.fontSize,
-          lineHeight: typeScale.metadata.lineHeight,
-          fontWeight: selected ? "600" : "400",
-        }}
-      >
-        Plan
-      </Text>
+      {icon && (
+        <Icon
+          name={icon}
+          size={16}
+          color={cardTitleColor(c, selected || hovered || focus.visible)}
+        />
+      )}
+      <ProjectTabTooltip
+        c={c}
+        anchor={anchor}
+        label="Plan"
+        open={hovered || focus.visible}
+      />
     </Pressable>
   );
 }
