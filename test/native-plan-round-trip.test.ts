@@ -101,6 +101,7 @@ function nativeFake(entries: ReturnType<typeof seededPlan>) {
         archives: {},
       });
     }
+    if (path === "/planning/lantern/milestones" && method === "GET") return json([]);
     if (path === "/planning/lantern/plan" && method === "GET") return json(planBody());
     if (path === "/planning/lantern/plan" && method === "PUT") {
       const body = String(init?.body ?? "");
