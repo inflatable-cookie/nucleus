@@ -347,7 +347,7 @@ async fn mcp_end_to_end_planning_and_task_lifecycle_without_filesystem_access() 
         }],
     );
     let (token_id, token) = create_mcp_token(&api, "gemini-desktop").await;
-    let expected_actor = format!("mcp:{token_id}:gemini-desktop");
+    let expected_actor = format!("mcp-client:{token_id}:gemini-desktop");
 
     // 1. Discover projects without filesystem paths.
     let projects = call_tool(&api, &token, "projects_list", json!({})).await;
@@ -664,7 +664,7 @@ async fn mcp_external_merge_acceptance_requires_responsible_owner() {
     );
     let (owner_id, owner_token) = create_mcp_token(&api, "owner-client").await;
     let (_other_id, other_token) = create_mcp_token(&api, "unrelated-client").await;
-    let owner_actor = format!("mcp:{owner_id}:owner-client");
+    let owner_actor = format!("mcp-client:{owner_id}:owner-client");
 
     // Seed an ordinary brief task owned by `owner-client` with an external-merge accept question.
     let (reserved, _, _) = reservation("ext-merge", Entry::Brief, &head);
@@ -771,7 +771,7 @@ async fn mcp_admits_and_promotes_tasks_for_unbound_registered_repository() {
         }],
     );
     let (token_id, token) = create_mcp_token(&api, "gemini-desktop").await;
-    let expected_actor = format!("mcp:{token_id}:gemini-desktop");
+    let expected_actor = format!("mcp-client:{token_id}:gemini-desktop");
 
     let projects = call_tool(&api, &token, "projects_list", json!({})).await;
     assert_eq!(projects["isError"], false);
@@ -914,7 +914,7 @@ async fn mcp_attributes_task_control_audit_events_to_second_client() {
         }],
     );
     let (steerer_id, steerer_token) = create_mcp_token(&api, "steerer-client").await;
-    let steerer_actor = format!("mcp:{steerer_id}:steerer-client");
+    let steerer_actor = format!("mcp-client:{steerer_id}:steerer-client");
 
     let hold_result = call_tool(
         &api,

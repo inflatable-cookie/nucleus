@@ -54,9 +54,11 @@ require operator authority and never accept MCP client tokens.
 ## Actor identity and authority
 
 Each authenticated client acts as the distinct named actor
-`mcp:<id>:<name>`. Nucleus records that identity in the origin of tasks admitted
-through MCP and in audit trails for MCP writes. This identifies the client
-token that made each change, separately from T3 threads and local controllers.
+`mcp-client:<id>:<name>`. The `mcp:` prefix is reserved for T3 Code thread IDs,
+including `mcp:launch:...` and `mcp:<uuid>`. Nucleus records the MCP client
+identity in the origin of tasks admitted through MCP and in audit trails for MCP
+writes. This identifies the client token that made each change, separately from
+T3 threads and local controllers.
 
 The MCP surface grants the following operations:
 

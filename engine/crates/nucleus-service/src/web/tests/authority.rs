@@ -239,6 +239,56 @@ async fn only_the_operator_key_authenticates_without_a_t3_caller() {
 }
 
 #[tokio::test]
+async fn mcp_prefixed_t3_thread_ids_authenticate_without_spoofing_mcp_clients() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").expect("client"));
+    let service = Arc::new(service);
+    let api = crate::web::Api {
+        list_cards: Arc::default(),
+        service: Arc::clone(&service),
+        controllers: Arc::from([]),
+        t3_caller_key: Some(PLANNER_KEY),
+    };
+
+    for actor in [
+        "mcp:launch:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "mcp:123e4567-e89b-12d3-a456-426614174000",
+    ] {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-nucleus-t3-caller", actor.parse().expect("caller header"));
+
+        assert!(crate::web::request_controller(&api, &PLANNER_KEY, &headers).is_some());
+        assert!(!crate::web::mcp_tokens::is_mcp_actor(actor));
+        assert_eq!(crate::web::mcp_tokens::mcp_actor_label(actor), None);
+    }
+
+    let spoofed_mcp_actor = "mcp-client:token-id:client-name";
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "x-nucleus-t3-caller",
+        spoofed_mcp_actor.parse().expect("caller header"),
+    );
+    assert!(crate::web::request_controller(&api, &PLANNER_KEY, &headers).is_none());
+    assert!(crate::web::mcp_tokens::is_mcp_actor(spoofed_mcp_actor));
+
+    let routes = crate::router_with_t3_callers(service, [], Some(PLANNER_KEY));
+    let response = routes
+        .oneshot(
+            Request::post("/v1/planning/claim")
+                .header(HOST, LOCAL_HOST)
+                .header(
+                    AUTHORIZATION,
+                    format!("Bearer {}", hex::encode(PLANNER_KEY)),
+                )
+                .header("x-nucleus-t3-caller", spoofed_mcp_actor)
+                .body(Body::empty())
+                .expect("spoof request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn mcp_token_management_and_bearer_authentication() {
     let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
     let service = Arc::new(service);

@@ -136,7 +136,7 @@ original manifest order (`ordinal`).
   `--manifest` together with `--review` or `--planning-commit`.
 - **MCP (`task_add`):** Extends the [Spec 072](072-mcp-server.md) `task_add`
   tool arguments with an optional `manifest` object matching the schema above,
-  applying the exact same validation, actor attribution (`mcp:<id>:<name>`) and
+  applying the exact same validation, actor attribution (`mcp-client:<id>:<name>`) and
   atomic persistence.
 
 The engine validates the brief, manifest and repository route before inserting

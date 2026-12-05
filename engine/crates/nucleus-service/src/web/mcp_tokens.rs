@@ -21,7 +21,7 @@ impl McpActor {
     /// Canonical actor identifier recorded in task origins and audit records.
     #[must_use]
     pub fn actor_id(&self) -> String {
-        format!("mcp:{}:{}", self.id, self.name)
+        format!("mcp-client:{}:{}", self.id, self.name)
     }
 
     /// Planner-level authority carrying this MCP actor's identity.
@@ -36,13 +36,13 @@ impl McpActor {
 /// Whether an actor identifier belongs to an authenticated MCP client token.
 #[must_use]
 pub(crate) fn is_mcp_actor(actor: &str) -> bool {
-    actor.starts_with("mcp:")
+    actor.starts_with("mcp-client:")
 }
 
-/// Human-readable label for an MCP actor identifier (`mcp:<id>:<name>`).
+/// Human-readable label for an MCP actor identifier (`mcp-client:<id>:<name>`).
 #[must_use]
 pub(crate) fn mcp_actor_label(actor: &str) -> Option<String> {
-    let rest = actor.strip_prefix("mcp:")?;
+    let rest = actor.strip_prefix("mcp-client:")?;
     let (_, name) = rest.split_once(':')?;
     let name = name.trim();
     (!name.is_empty()).then(|| format!("MCP: {name}"))
