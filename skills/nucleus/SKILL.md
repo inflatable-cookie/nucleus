@@ -20,7 +20,12 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   on stdin. `lane.status` records the disposition.
 - A lane sequence orders **Stages** (groups of leads eligible for joint
   promotion) and **Checkpoints** (`operator_review`, `ui_check`, `decision`,
-  `replan`). A saved sequence is a plan, not permission: an operator
+  `replan`). A Stage is a coherent group of tasks that can run autonomously
+  together, not a single task. Avoid one-task Stages and Checkpoints between
+  individual tasks; let consecutive Stages chain under one authorization.
+  Place a Checkpoint only when operator input, visual sign-off (`ui_check`),
+  or an external milestone gate is needed before proceeding. A saved sequence
+  is a plan, not permission: an operator
   authorization covers only the segment up to the next checkpoint, exclusive,
   or lane end. Planners never authorize themselves across a checkpoint. The
   engine advances a stage only after every mapped lead has a linked task and
@@ -119,6 +124,8 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   `item.park`, `item.drop` or `item.reopen` to maintain them. Reopen a parked or dropped item with `item.reopen [PROJECT] ID [--note NOTE]`; a due revisit stays parked until reopened. Promote approved work with
   `item.promote [PROJECT] ID`. Use `--repository OWNER/REPO` to select a
   repository explicitly. A lead carries its complexity in the brief.
+  Promoted task and thread titles come from the brief body’s YAML `title:` or
+  first `# ` heading, not the `item.add` title; start with `# <Task title>`, not `# Goal`.
   Supply `--complexity` when promoting a papercut. When you receive an item
   assessment message from the board, assess the lead or papercut and record the
   outcome on the item: drop it with the right disposition and reason
