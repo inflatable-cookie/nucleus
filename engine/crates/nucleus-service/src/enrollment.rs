@@ -107,7 +107,7 @@ impl State {
         );
     }
 
-    fn has_native_project(&self, id: &str) -> bool {
+    pub(super) fn has_native_project(&self, id: &str) -> bool {
         self.settings
             .projects
             .iter()
@@ -269,7 +269,7 @@ pub(crate) struct PlanningRepository {
     pub(crate) checkout: std::path::PathBuf,
     pub(crate) repository: String,
     pub(crate) base: String,
-    pub(super) host_project: String,
+    pub(super) host_project: Option<String>,
 }
 
 impl Service {
@@ -292,11 +292,12 @@ impl Service {
         scope: &ControllerScope,
         selector: Option<&str>,
         origin: Option<&str>,
+        mcp: bool,
     ) -> Result<PlanningRepository, ServiceError> {
         if let Some(actor) = scope.actor() {
             self.require_controller(state, actor)?;
         }
-        self.resolve_admission_route(state, scope, selector, origin)
+        self.resolve_admission_route(state, scope, selector, origin, mcp)
             .map_err(|error| match error {
                 ServiceError::TellUnknownProject(selector) => {
                     match origin.and_then(|origin| state.settings.project_for_origin(origin)) {
@@ -320,6 +321,7 @@ impl Service {
         scope: &ControllerScope,
         selector: Option<&str>,
         origin: Option<&str>,
+        mcp: bool,
     ) -> Result<PlanningRepository, ServiceError> {
         let native = scope
             .actor()
@@ -379,13 +381,15 @@ impl Service {
                         "The T3 project bound to the repository changed or is unavailable. Check its checkout and GitHub origin in T3, then retry.",
                     ));
                 }
-                host.clone()
+                Some(host.clone())
             }
             None if planner => match self
                 .host
                 .cached_repository_project(&repo.origin, &repo.path)
             {
-                Ok(RepositoryProject::Found(host, _)) if !state.has_native_project(&host) => host,
+                Ok(RepositoryProject::Found(host, _)) if !state.has_native_project(&host) => {
+                    Some(host)
+                }
                 Ok(RepositoryProject::Unidentified) => {
                     return Err(ServiceError::PlannerEnrollmentUnavailable(
                         "T3 has not identified the repository at the registered checkout yet. Retry once T3 shows its repository.",
@@ -397,6 +401,17 @@ impl Service {
                     ));
                 }
                 Ok(_) => return Err(unavailable()),
+            },
+            None if mcp => match self
+                .host
+                .cached_repository_project(&repo.origin, &repo.path)
+            {
+                Ok(RepositoryProject::Found(host, _)) if !state.has_native_project(&host) => {
+                    Some(host)
+                }
+                // Authenticated MCP admission succeeds from registered records even before
+                // T3 has opened or cached the matching repository checkout.
+                _ => None,
             },
             None => return Err(unavailable()),
         };

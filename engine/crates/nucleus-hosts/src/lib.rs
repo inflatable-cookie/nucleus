@@ -692,6 +692,57 @@ impl T3 {
         Ok(project)
     }
 
+    /// Find the active project holding a repository checkout, falling back to a direct
+    /// shell read when the background shell stream is not yet synchronized.
+    ///
+    /// # Errors
+    /// Returns an error when T3 is unavailable or returns an invalid snapshot.
+    pub async fn repository_project(
+        &self,
+        origin: &str,
+        root: &Path,
+    ) -> Result<RepositoryProject, HostError> {
+        if self.projects_synchronized() {
+            return self.cached_repository_project(origin, root);
+        }
+        let snapshot = self
+            .rpc
+            .shell(json!({
+                "requestCompletionMarker": true,
+                "omitIdleSubagents": true,
+                "omitOlderSettled": true
+            }))
+            .await?;
+        let projects = snapshot
+            .pointer("/snapshot/projects")
+            .and_then(Value::as_array)
+            .ok_or(HostError::Protocol)?;
+        let key = format!("github.com/{origin}");
+        let mut unidentified = false;
+        for row in projects {
+            let Some(project) =
+                RegisteredProject::read(row).filter(|project| Path::new(&project.root) == root)
+            else {
+                continue;
+            };
+            let Some(id) = row["id"].as_str() else {
+                continue;
+            };
+            match &project.origin_key {
+                Some(found) if found.eq_ignore_ascii_case(&key) => {
+                    return Ok(RepositoryProject::Found(id.to_owned(), project));
+                }
+                Some(_) => {}
+                None => unidentified = true,
+            }
+        }
+        Ok(if unidentified {
+            RepositoryProject::Unidentified
+        } else {
+            RepositoryProject::Missing
+        })
+    }
+
     async fn thread(&self, binding: &Binding, id: &str) -> Result<Option<Projection>, HostError> {
         self.read_thread(binding, id, ThreadRead::Exact).await
     }

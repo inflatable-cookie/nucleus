@@ -15,6 +15,7 @@ use crate::{Service, ServiceError, State, event, schedule::Priority, volume::Lim
 
 impl Service {
     pub(super) async fn advance_batch_parent(&self, row: &TaskRow) -> Result<Action, ServiceError> {
+        self.ensure_project_route(row.task.identity()).await?;
         self.reconcile_live_parent(row).await?;
         let id = &row.task.identity().id;
         if row.task.question().is_some() {

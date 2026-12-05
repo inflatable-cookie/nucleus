@@ -18,6 +18,7 @@ mod done;
 mod enrollment;
 pub mod github_accounts;
 mod inbox;
+pub mod mcp;
 mod native_inbox;
 mod numbers;
 mod pass;
@@ -126,6 +127,8 @@ pub enum ServiceError {
     ParentHoldBackoff { until: Instant },
     #[error("run scratch is already reserved for another run")]
     RunScratchConflict,
+    #[error("waiting for T3 to discover the registered repository checkout")]
+    DeferredRepositoryBinding,
     #[error("the task is outside this engine's configured project")]
     Project,
     #[error("The task changed or has no mechanical wait to recheck. Read Next again.")]
@@ -856,6 +859,15 @@ impl Service {
         if row.task.phase() == Phase::ReportReady {
             return Box::pin(self.notify_report_ready(row)).await;
         }
+        if self
+            .state
+            .lock()
+            .await
+            .has_unbound_registered_repository(task.identity())
+            && !self.try_bind_deferred_project(task.identity()).await?
+        {
+            return Err(ServiceError::DeferredRepositoryBinding);
+        }
         if task.first_launch() && task.hold().is_none() && task.question().is_none() {
             let state = self.state.lock().await;
             if !state.forge_requested.contains(&task.identity().id)
@@ -889,6 +901,15 @@ impl Service {
         let task = &row.task;
         if self.state.lock().await.retired_with_project(task)? {
             return Ok(Action::Nothing);
+        }
+        if self
+            .state
+            .lock()
+            .await
+            .has_unbound_registered_repository(task.identity())
+            && !self.try_bind_deferred_project(task.identity()).await?
+        {
+            return Err(ServiceError::DeferredRepositoryBinding);
         }
         if task.run().is_some() {
             return self.advance(row, host).await;
@@ -1167,7 +1188,18 @@ impl Service {
             return Ok(Some((WaitReason::DispatchPaused, None)));
         }
         let identity = task.identity();
-        let route = self.resolve_project(state, identity)?;
+        let route = match self.resolve_project(state, identity) {
+            Ok(route) => route,
+            Err(ServiceError::Project) if state.has_unbound_registered_repository(identity) => {
+                return Ok(Some((
+                    WaitReason::HostUnknown,
+                    Some(WaitDetail::Observation(
+                        "Waiting for T3 to discover the registered repository checkout.",
+                    )),
+                )));
+            }
+            Err(error) => return Err(error),
+        };
         if let Some(limit) = route.slots {
             let running = state
                 .store
@@ -1870,7 +1902,9 @@ impl Service {
         } else {
             "queue_demoted"
         };
-        let version = self.commit(&mut state, &prior, &task, &event(kind), None)?;
+        let mut audit = event(kind);
+        note_mcp_actor(&mut audit, authority);
+        let version = self.commit(&mut state, &prior, &task, &audit, None)?;
         Ok(TaskRow {
             task,
             version,
@@ -2058,7 +2092,7 @@ impl Service {
             }
             self.require_idle_report_worker(&state, &prior.task)?;
         }
-        let audit = command_audit(command, &prior.task, &task, &observation.forge);
+        let audit = command_audit(command, &prior.task, &task, &observation.forge, authority);
         let version = if amendment {
             self.commit_amendment(&mut state, &prior, &mut task, audit, scope, caller)?
         } else if explicit_move || prior.task != task {
@@ -2352,6 +2386,7 @@ impl Service {
             return self.commit(state, prior, task, &audit, None);
         };
         audit.detail = serde_json::json!({ "prerequisites": ids }).to_string();
+        note_mcp_actor(&mut audit, authority);
         let version = state
             .edit_board_dependency(task, |store, clock| {
                 store.save_brief_with_dependencies(prior, task, &audit, &ids, Some(clock))
@@ -2645,11 +2680,30 @@ fn newly_accepted<'a>(prior: &Task, task: &'a Task) -> Option<&'a ReportAcceptan
         .filter(|_| prior.phase() != Phase::Done && task.phase() == Phase::Done)
 }
 
+fn note_mcp_actor(audit: &mut EventDraft, authority: &Authority) {
+    let Authority::Planner { actor } = authority else {
+        return;
+    };
+    if !crate::web::mcp_tokens::is_mcp_actor(actor) {
+        return;
+    }
+    if audit.detail.trim().is_empty() {
+        audit.detail = serde_json::json!({ "actor": actor }).to_string();
+    } else if let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&audit.detail)
+        && let Some(map) = value.as_object_mut()
+    {
+        map.entry("actor")
+            .or_insert_with(|| serde_json::json!(actor));
+        audit.detail = value.to_string();
+    }
+}
+
 fn command_audit(
     command: &Command,
     prior: &Task,
     task: &Task,
     forge: &Observed<Forge>,
+    authority: &Authority,
 ) -> EventDraft {
     let returned = prior
         .report_task()
@@ -2675,6 +2729,7 @@ fn command_audit(
     {
         presentation::note_merge(&mut audit, forge);
     }
+    note_mcp_actor(&mut audit, authority);
     audit
 }
 
@@ -2818,6 +2873,10 @@ fn task_wait(
             (Some(Wait::ForgeUnknown), None)
         }
         Err(ServiceError::InboxUnavailable { .. }) => (Some(Wait::Question), None),
+        Err(ServiceError::DeferredRepositoryBinding) => observation(
+            Wait::HostUnknown,
+            "Waiting for T3 to discover the registered repository checkout.",
+        ),
         Ok(Action::Wait(Wait::DispatchPaused)) => {
             observation(Wait::DispatchPaused, "Waiting for Dispatch to resume.")
         }
@@ -3257,10 +3316,14 @@ fn active(task: &Task) -> bool {
 }
 
 impl State {
-    /// A planner writes only while the engine holds proof of its enrollment.
+    /// A planner writes only while the engine holds proof of its enrollment,
+    /// or when authenticated as an MCP client actor.
     fn command_authority(&self, actor: &Authority) -> Result<(), ServiceError> {
         match actor {
-            Authority::Planner { actor } if !self.verified_controller(actor) => {
+            Authority::Planner { actor }
+                if !crate::web::mcp_tokens::is_mcp_actor(actor)
+                    && !self.verified_controller(actor) =>
+            {
                 Err(ServiceError::PlannerAuthorityRefused)
             }
             Authority::Planner { .. } | Authority::Operator { .. } => Ok(()),
@@ -3286,9 +3349,20 @@ impl State {
         {
             return Err(StoreError::AllowanceNotExhausted.into());
         }
+        if matches!(
+            (&command, actor),
+            (
+                Command::Answer(nucleus_core::Answer::Accept { .. }),
+                Authority::Planner { actor }
+            ) if crate::web::mcp_tokens::is_mcp_actor(actor)
+                && task.identity().origin_thread.as_deref() != Some(actor.as_str())
+        ) {
+            return Err(ServiceError::PlannerAuthorityRefused);
+        }
         let awaiting_planner = matches!(
             (&command, actor),
-            (Command::Answer(_), Authority::Planner { .. })
+            (Command::Answer(_), Authority::Planner { actor })
+                if !crate::web::mcp_tokens::is_mcp_actor(actor)
         ) && task.question_delivery().is_none();
         let authority = self.command_authority(actor);
         let was_terminal = task.phase().is_terminal();

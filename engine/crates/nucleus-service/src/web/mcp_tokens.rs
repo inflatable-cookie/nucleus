@@ -17,6 +17,37 @@ pub struct McpActor {
     pub name: String,
 }
 
+impl McpActor {
+    /// Canonical actor identifier recorded in task origins and audit records.
+    #[must_use]
+    pub fn actor_id(&self) -> String {
+        format!("mcp:{}:{}", self.id, self.name)
+    }
+
+    /// Planner-level authority carrying this MCP actor's identity.
+    #[must_use]
+    pub fn authority(&self) -> Authority {
+        Authority::Planner {
+            actor: self.actor_id(),
+        }
+    }
+}
+
+/// Whether an actor identifier belongs to an authenticated MCP client token.
+#[must_use]
+pub(crate) fn is_mcp_actor(actor: &str) -> bool {
+    actor.starts_with("mcp:")
+}
+
+/// Human-readable label for an MCP actor identifier (`mcp:<id>:<name>`).
+#[must_use]
+pub(crate) fn mcp_actor_label(actor: &str) -> Option<String> {
+    let rest = actor.strip_prefix("mcp:")?;
+    let (_, name) = rest.split_once(':')?;
+    let name = name.trim();
+    (!name.is_empty()).then(|| format!("MCP: {name}"))
+}
+
 /// Verify an MCP bearer credential and record its use.
 ///
 /// # Errors
