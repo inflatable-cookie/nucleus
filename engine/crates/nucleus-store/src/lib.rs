@@ -1009,7 +1009,7 @@ impl Store {
           SELECT id,thread,phase IN ('done','cancelled') AND run IS NULL FROM task_titles JOIN tasks ON tasks.id=task_titles.task_id
           UNION ALL SELECT id,json_extract(threads,'$.worker'),phase IN ('done','cancelled') AND run IS NULL FROM tasks
           UNION ALL SELECT id,json_extract(threads,'$.reviewer'),phase IN ('done','cancelled') AND run IS NULL FROM tasks
-          UNION ALL SELECT id,workers.value,phase IN ('done','cancelled') AND run IS NULL FROM tasks, json_each(threads,'$.rotated_workers') workers
+          UNION ALL SELECT tasks.id,workers.value,phase IN ('done','cancelled') AND run IS NULL FROM tasks, json_each(threads,'$.rotated_workers') workers
           UNION ALL SELECT id,origin_thread,0 FROM tasks
         ) SELECT o.thread,min(o.task),p.archived_ms,p.attempts FROM owned o
           LEFT JOIN thread_prune_attempts p ON p.thread=o.thread WHERE o.thread IS NOT NULL
