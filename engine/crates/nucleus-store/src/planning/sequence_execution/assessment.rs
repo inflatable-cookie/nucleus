@@ -7,8 +7,7 @@ use rusqlite::{Connection, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Barrier, SequenceEvidence, SequenceTaskWait, current_barrier, halt, reconcile, task_evidence,
-    timestamp,
+    Barrier, SequenceEvidence, SequenceTaskWait, current_barrier, halt, task_evidence, timestamp,
 };
 use crate::planning::{
     Item, ItemRecord, ItemSource, ItemState, LaneSequence, SequenceAuthorization, SequenceStep,
@@ -264,15 +263,16 @@ pub(in crate::planning) fn link_promotion(
         "UPDATE lane_steps SET status='active',updated_at=?1 WHERE id=?2 AND revision=?3 AND status='pending'",
         params![now,step_id,revision],
     )?;
-    db.execute(
-        "UPDATE lane_step_wakeups SET settled_at=?1, acknowledged_by='engine'
-         WHERE project_id=?2 AND lane_key=?3 AND revision=?4 AND step_id=?5
-         AND transition='ready' AND settled_at IS NULL
-         AND NOT EXISTS (SELECT 1 FROM lane_step_leads WHERE project_id=?2 AND lane_key=?3
-                         AND revision=?4 AND step_id=?5 AND task_id IS NULL)",
-        params![now, project, stage.lane, revision, step_id],
+    let unlinked: bool = db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM lane_step_leads WHERE step_id=?1 AND revision=?2 AND task_id IS NULL)",
+        params![step_id, revision],
+        |row| row.get(0),
     )?;
-    Ok(())
+    if unlinked {
+        super::wakeups::settle_after_partial_promotion(db, project, &stage.lane, *revision, stamp)
+    } else {
+        super::settle_wakeups(db, project, &stage.lane, *revision, Some("ready"), now)
+    }
 }
 
 impl Store {
@@ -393,12 +393,9 @@ impl Store {
         };
         save_assessment(&tx, &assessment, now)?;
         if !assessment.outcome.eligible() {
-            halt_for_assessment(&tx, &stage, &assessment, now)?;
+            halt_for_assessment(&tx, &stage, &assessment, stamp)?;
         } else if stage.step.status == "halted" {
-            let sequence = read_sequence(&tx, &source.project_id, lane)?;
-            if let Some(stage) = current_barrier(&source.project_id, lane, &sequence) {
-                reconcile(&tx, &stage, now, &|_| SequenceTaskWait::Unobserved)?;
-            }
+            super::reconcile_barrier(&tx, &source.project_id, lane, stamp)?;
         }
         tx.commit()?;
         Ok(assessment)
@@ -413,7 +410,7 @@ impl Store {
         source: &ItemSource,
         request: &SequencePromotion,
         reason: &str,
-        at_ms: u64,
+        stamp: WriteAt<'_>,
     ) -> Result<(), StoreError> {
         let tx = self.write_transaction()?;
         let sequence = read_sequence(&tx, &source.project_id, &request.lane)?;
@@ -429,9 +426,9 @@ impl Store {
             .clone();
         assessment.outcome = AssessmentOutcome::Unpromotable;
         assessment.reason = reason.chars().take(1000).collect();
-        let now = timestamp(at_ms)?;
+        let now = timestamp(stamp.at_ms)?;
         save_assessment(&tx, &assessment, now)?;
-        halt_for_assessment(&tx, &stage, &assessment, now)?;
+        halt_for_assessment(&tx, &stage, &assessment, stamp)?;
         tx.commit()?;
         Ok(())
     }
@@ -451,8 +448,9 @@ fn halt_for_assessment(
     tx: &Transaction<'_>,
     stage: &Barrier<'_>,
     assessment: &SequenceAssessment,
-    now: i64,
+    stamp: WriteAt<'_>,
 ) -> Result<(), StoreError> {
+    let now = timestamp(stamp.at_ms)?;
     let material = assessment.outcome == AssessmentOutcome::MaterialDrift;
     let evidence = SequenceEvidence {
         lead_id: assessment.lead_id.clone(),
@@ -466,11 +464,19 @@ fn halt_for_assessment(
         .into(),
         reason: Some(assessment.reason.clone()),
     };
-    halt(tx, stage, vec![evidence], now)?;
+    halt(
+        tx,
+        &Barrier {
+            actor: Some(stamp.actor),
+            ..*stage
+        },
+        vec![evidence],
+        now,
+    )?;
     if material {
         tx.execute("UPDATE lane_authorizations SET state='revoked',ended_at=?1,ended_by=?2,end_reason=?3 WHERE id=?4",
             params![now, assessment.actor, format!("Material drift: {}", assessment.reason), assessment.fence.authorization_id])?;
-        super::reconcile_barrier(tx, stage.project, stage.lane, now)?;
+        super::reconcile_barrier(tx, stage.project, stage.lane, stamp)?;
     }
     Ok(())
 }

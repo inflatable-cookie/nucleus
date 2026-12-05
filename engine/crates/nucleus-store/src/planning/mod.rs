@@ -356,6 +356,16 @@ impl Store {
         // save inserts the planning history row last, within this transaction.
         saved.version = tx.last_insert_rowid();
         saved.updated_at_ms = i64::try_from(stamp.at_ms).ok();
+        if saved.item.kind == ItemKind::Lead {
+            sequence_execution::reconcile_item_edit(
+                &tx,
+                &ItemSource {
+                    project_id: project.into(),
+                    item_id: id.into(),
+                },
+                stamp,
+            )?;
+        }
         tx.commit()?;
         Ok(saved)
     }

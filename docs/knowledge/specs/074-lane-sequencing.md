@@ -89,13 +89,22 @@ send rules: deliver to the responsible T3 planner when routable; expose pending
 attention for a compatible MCP planner under [Spec 072](072-mcp-server.md).
 An unavailable route keeps attention discoverable. Redelivery after a crash
 uses the same identity; an uncertain native send is not blindly repeated.
-When the final lead of a stage is promoted, its open `ready` wakeups are
-retired in the same transaction. Before delivery, the engine also retires a
-`ready` wakeup if its stage no longer needs promotion under that authorization.
-Partial stages and reached checkpoints still receive attention.
-Planner acknowledgement records handling, not promotion or consent. Duplicate
-notifications and interrupted handling are safe because each mutation is fenced
-by revision and current state and promotion is idempotent.
+Each lane has at most one pending planner-thread notice. A new transition
+supersedes the previous notice and starts a 60-second settle window. Partial
+promotion resets the window for the remaining leads. Before recording a native
+send, the engine rereads the lane and retires the notice if its revision,
+authorization or actionable condition has changed. A passed checkpoint, cleared
+halt or fully promoted stage therefore stops asking for action.
+
+Planner commands record their actor on the transitions they cause. The engine
+skips delivery when the normal planner route would send the notice back to that
+thread. Engine-driven transitions, including stage completion and task failure,
+remain eligible for delivery. Existing rules still apply to native send attempts
+whose outcome is uncertain.
+
+Planner acknowledgement records handling independently of delivery and does not
+grant execution authority. Superseded notices need no acknowledgement. Each
+mutation remains fenced by revision and current state, and promotion is idempotent.
 
 At a checkpoint, one transaction marks it `reached`, ends the current
 authorization, creates or reuses the check-in, and records the planner wakeup.
@@ -125,7 +134,9 @@ a pause or revocation blocks further promotion, not automatic cancellation.
 
 Checkpoints and material drift are discussed in the project's planner thread,
 not on the Board or in the T3 Inbox (Tom, 2026-12-05). A reached checkpoint or
-a drift halt wakes the planner with the lane, step, completed work and evidence.
+a drift halt can wake the planner with the lane, state, next action and
+`lane.sequence.get` command in one line. The sequence and MCP attention retain
+the step and evidence.
 The planner talks with the operator there, adjusts the sequence if needed, and
 records the operator's exact words when the go-ahead arrives:
 
@@ -198,8 +209,9 @@ grant for a partially promoted stage wakes the planner to reassess its
 remaining leads. A recoverable task or lead halt stays at its stage until
 the cause clears. A cancelled linked task remains a barrier.
 
-MCP `attention_list` returns unresolved `laneWakeups`, including their
-transition, predecessor, successor, authorization boundary and evidence.
+`lane.sequence.get` includes the lane's open `wakeup`. MCP `attention_list`
+returns open `laneWakeups` across lanes. Both include the transition,
+predecessor, successor, authorization boundary and evidence.
 Acknowledge handling with `lane_wakeup_acknowledge` or
 `lane.wakeup.acknowledge [PROJECT] ID`. T3 delivery and attention are tracked
 independently, so a notice with an uncertain send remains discoverable until

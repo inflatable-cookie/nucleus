@@ -397,7 +397,7 @@ impl Service {
                 &source,
                 sequence,
                 &error.to_string(),
-                now_ms(),
+                stamp(caller),
             ) {
                 Ok(()) => self.sequence_changed(),
                 Err(

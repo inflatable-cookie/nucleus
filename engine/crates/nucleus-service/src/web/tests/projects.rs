@@ -12,6 +12,8 @@ mod dispatch_cases;
 mod enrollment_cases;
 #[path = "projects/hosts_storage_cases.rs"]
 mod hosts_storage_cases;
+#[path = "projects/lane_wakeups.rs"]
+mod lane_wakeups;
 #[path = "projects/merge_hold_cases.rs"]
 mod merge_hold_cases;
 #[path = "projects/planning_cases.rs"]

@@ -49,6 +49,7 @@ const SELECT_DELIVERY: &str =
 pub enum TellState {
     Pending,
     Refused,
+    Superseded,
     InFlight(QuestionDelivery),
     Accepted(QuestionDelivery),
     Delivered { at_ms: i64, thread: String },
@@ -59,7 +60,7 @@ impl TellState {
     pub const fn attempt(&self) -> Option<&QuestionDelivery> {
         match self {
             Self::InFlight(notice) | Self::Accepted(notice) => Some(notice),
-            Self::Refused | Self::Pending | Self::Delivered { .. } => None,
+            Self::Refused | Self::Superseded | Self::Pending | Self::Delivered { .. } => None,
         }
     }
 
@@ -427,8 +428,11 @@ impl Store {
                 let id = ids.first().ok_or(StoreError::PlanningInput)?;
                 if id.starts_with(crate::planning::LANE_WAKEUP_PREFIX)
                     && !tx.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM lane_step_wakeups WHERE id=?1 AND settled_at IS NULL)",
-                        [id], |row| row.get::<_, bool>(0),
+                        "SELECT EXISTS(
+                            SELECT 1 FROM lane_step_wakeups w JOIN project_tell_deliveries d ON w.id=d.id
+                            WHERE w.id=?1 AND w.settled_at IS NULL AND d.state=json_quote('Pending')
+                                AND d.retry_at<=?2)",
+                        params![id, now], |row| row.get::<_, bool>(0),
                     )?
                 {
                     return Err(StoreError::PlanningConflict);
@@ -466,21 +470,38 @@ impl Store {
             TellDispatch::Defer => None,
         };
         if let Some(state) = next_state {
-            let due = (!matches!(state, TellState::Delivered { .. } | TellState::Refused))
-                .then_some(now.saturating_add(5_000));
+            let due = (!matches!(
+                state,
+                TellState::Delivered { .. } | TellState::Refused | TellState::Superseded
+            ))
+            .then_some(now.saturating_add(5_000));
             let encoded = serde_json::to_string(&state)?;
             let command = state.attempt().map(|notice| &notice.command);
             let mut update = tx.prepare(&format!(
                 "UPDATE project_tell_deliveries SET state = ?2, retry_at = ?3,
-                     delay_ms = 5000, command = ?4 WHERE {column} = ?1"
+                     delay_ms = 5000, command = ?4 WHERE {column} = ?1 AND state<>json_quote('Superseded')"
             ))?;
             for id in ids {
+                // A proven absent attempt can return to pending only while its attention is open.
+                if matches!(state, TellState::Pending)
+                    && tx.execute(
+                        &format!(
+                            "UPDATE project_tell_deliveries SET state=json_quote('Superseded'),
+                              retry_at=NULL, command=NULL WHERE {column}=?1 AND EXISTS (
+                                  SELECT 1 FROM lane_step_wakeups w
+                                  WHERE w.id=project_tell_deliveries.id AND w.settled_at IS NOT NULL)"
+                        ),
+                        [id],
+                    )? != 0
+                {
+                    continue;
+                }
                 update.execute(params![id, encoded, due, command])?;
             }
         } else {
             let mut update = tx.prepare(&format!(
                 "UPDATE project_tell_deliveries SET retry_at = ?2 + delay_ms,
-                        delay_ms = min(delay_ms * 2, 300000) WHERE {column} = ?1"
+                        delay_ms = min(delay_ms * 2, 300000) WHERE {column} = ?1 AND state<>json_quote('Superseded')"
             ))?;
             for id in ids {
                 update.execute(params![id, now])?;

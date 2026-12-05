@@ -910,7 +910,7 @@ async fn edit_item(
         state
             .store
             .edit_item(&resolved, &id, input.content, input.version, stamp(&caller))?;
-    api.service.planning_changes.send_replace(());
+    api.service.sequence_changed();
     let projects = state.settings.projects.as_ref();
     let author_label = item_author_label(&api, projects, &resolved, &saved.item);
     Ok(if input.version.is_some() {
