@@ -5,6 +5,14 @@ use super::*;
 /// smallest store that proves it. Production keeps its own capacity.
 const PAIRING_CAPACITY: usize = 2;
 
+/// Reopen over the same store and settings, as a fresh process would.
+fn reopened_housekeeping_service(service: Service) -> Service {
+    let (settings, registered) = (service.settings.clone(), service.fixture());
+    let forge = GitHub::new("fixture").unwrap();
+    drop(service);
+    reopen_fixture(&settings, &registered, forge)
+}
+
 #[tokio::test]
 async fn a_finished_role_reopened_during_downtime_reenters_housekeeping() {
     let (_home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
@@ -29,12 +37,15 @@ async fn a_finished_role_reopened_during_downtime_reenters_housekeeping() {
     assert!(
         matches!(first.as_slice(), [crate::PassOutcome { task, result: Ok(Action::Nothing) }] if task == id)
     );
-    {
-        let mut state = service.state.lock().await;
-        state.store = nucleus_store::Store::open(&service.storage).unwrap();
-        state.schedule = crate::Schedule::new();
-        assert!(state.store.archive_due_ids(None, 8).unwrap().is_empty());
-    }
+    let mut service = reopened_housekeeping_service(service);
+    let due = service
+        .state
+        .lock()
+        .await
+        .store
+        .archive_due_ids(None, 8)
+        .unwrap();
+    assert!(due.is_empty(), "restart re-archives nothing: {due:?}");
 
     let checkout = nucleus_work::checkout_path(
         service.storage.work().path(),

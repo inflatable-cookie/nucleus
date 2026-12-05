@@ -1,0 +1,1 @@
+Service tests now read merge attempts and snooze horizons through the store and the fixture clock instead of pinning journal JSON or rewriting database rows, and the board restart test reopens the service as a fresh process would.

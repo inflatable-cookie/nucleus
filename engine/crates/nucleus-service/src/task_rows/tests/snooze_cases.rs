@@ -272,14 +272,8 @@ async fn expired_operator_horizons_do_not_get_restored() {
     let row = send_snoozed_hold(&fixture, &task).await;
     let service = &fixture.service;
     let pending = pending_delivery_snooze(service).await;
-    // Advance the recorded horizon past expiry independently of the real-time clock.
-    let db = rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
-        .unwrap();
-    db.execute(
-        "UPDATE delivery_snoozes SET until_ms=1 WHERE command=?1",
-        [&pending.command],
-    )
-    .unwrap();
+    // Advance the fixture clock past the recorded horizon instead of rewriting it.
+    fixture.elapse_visibility_ms(pending.until_ms.saturating_sub(service.visibility_now()) + 1);
     fixture.publish_shell();
 
     let (result, calls) =
@@ -606,15 +600,12 @@ async fn an_old_worker_parent_delivery_replans_for_review_after_restart() {
 
 #[tokio::test]
 async fn recheck_replaces_an_old_hold_for_a_snoozed_idle_reviewer_parent() {
-    recheck_parent_after_old_hold(false).await;
+    for (project_changed, case) in [(false, "unchanged project"), (true, "changed project")] {
+        recheck_parent_after_old_hold(project_changed, case).await;
+    }
 }
 
-#[tokio::test]
-async fn recheck_replaces_an_old_hold_after_the_parent_project_changes() {
-    recheck_parent_after_old_hold(true).await;
-}
-
-async fn recheck_parent_after_old_hold(project_changed: bool) {
+async fn recheck_parent_after_old_hold(project_changed: bool, case: &str) {
     let (fixture, row) = reviewing_parent_fixture().await;
     let record = freeze_old_parent_hold(&fixture, &row, project_changed);
     assert!(prepare_reviewer_parent(&fixture, &row).await.is_err());
@@ -626,10 +617,13 @@ async fn recheck_parent_after_old_hold(project_changed: bool) {
     assert_eq!(
         calls.get("orchestration.subscribeThread"),
         Some(&1),
-        "{result:?}"
+        "{case}: {result:?}"
     );
-    assert!(result.is_ok(), "{result:?} with native calls {calls:?}");
-    assert_eq!(fixture.commands(), ["message.dispatch"]);
+    assert!(
+        result.is_ok(),
+        "{case}: {result:?} with native calls {calls:?}"
+    );
+    assert_eq!(fixture.commands(), ["message.dispatch"], "{case}");
     let accepted = fixture.parent_record(&row).await;
     assert_eq!(accepted.result, nucleus_store::ParentResult::Accepted);
     assert_ne!(accepted.command, record.command);
