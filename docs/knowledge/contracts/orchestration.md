@@ -607,11 +607,18 @@ due on their own. Active dispatch and terminal discovery advance and retry
 their pages independently.
 
 Housekeeping checks T3's archived shell on the Dispatch retention interval
-(default 12 hours). It drains the eligible set in batches of up to 32, oldest first. Each batch
-uses a fresh inventory on a housekeeping tick at least 30 seconds after the previous
-claim. The interval starts again after the final batch. Eligible threads are parents, workers
-and reviewers recorded for finished Rust tasks. The archive must be older than
-the configured retention (default three days). A live task or origin binding
-protects the thread. Dispatch must be running, and a changed archive is checked
-again on a later pass. An uncertain write keeps its command ID and requires
-fresh archive evidence before another attempt, up to three retries.
+(default 12 hours). It drains the eligible set in batches of up to 32, oldest
+first. Each batch uses one fresh archive listing on a housekeeping tick at
+least 30 seconds after the previous claim. The interval starts again after the
+final batch. Eligible threads are parents, workers and reviewers recorded for
+finished Rust tasks. The archive must be older than the configured retention
+(default three days). A live task or origin binding protects the thread.
+Dispatch must be running.
+
+Archived-thread retention is independent of unrelated active-thread activity
+(Tom, 2026-12-05). The batch listing supplies each target's archive occurrence.
+The sweep skips the occurrence if T3's held shell shows that the target
+reopened, changed archive occurrence or was removed since the listing.
+The sweep makes no per-thread host reads. An uncertain write keeps its
+command ID and requires fresh archive evidence before another attempt, up to
+three retries.

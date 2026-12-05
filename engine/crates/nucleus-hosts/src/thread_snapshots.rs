@@ -353,11 +353,15 @@ impl ThreadSnapshots {
         self.child_removals
             .get(parent)
             .is_some_and(|&removed| removed > sequence)
-            || threads.iter().any(|id| {
-                self.removals
-                    .get(id)
-                    .is_some_and(|&removed| removed > sequence)
-            })
+            || threads
+                .iter()
+                .any(|id| self.thread_removed_since(id, sequence))
+    }
+
+    pub(crate) fn thread_removed_since(&self, id: &str, sequence: u64) -> bool {
+        self.removals
+            .get(id)
+            .is_some_and(|&removed| removed > sequence)
     }
 
     pub(crate) fn forget(&mut self, id: &str) {
