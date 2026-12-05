@@ -490,6 +490,36 @@ pub(super) enum Action {
         #[arg(long)]
         request_id: Option<String>,
     },
+    /// Close or redirect a milestone waiting in `check_in` after operator conversation.
+    #[command(
+        name = "milestone.close",
+        override_usage = "nucleus milestone.close [OPTIONS] [PROJECT] <ID> <REVISION> --reason TEXT"
+    )]
+    MilestoneClose {
+        #[arg(required = true, num_args = 2..=3, hide = true)]
+        args: Vec<String>,
+        /// Required for `release` (`release_approved`, `held`, `redirected`); defaults to `checked` for `checkpoint`.
+        #[arg(long)]
+        outcome: Option<String>,
+        #[arg(long)]
+        reason: String,
+        #[arg(long)]
+        relayed: Option<String>,
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    /// List unresolved milestone wakeups for a project.
+    #[command(name = "milestone.wakeups")]
+    MilestoneWakeups { project: Option<String> },
+    /// Acknowledge a milestone wakeup after handling it.
+    #[command(
+        name = "milestone.wakeup.acknowledge",
+        override_usage = "nucleus milestone.wakeup.acknowledge [PROJECT] <ID>"
+    )]
+    MilestoneWakeupAcknowledge {
+        #[arg(required = true, num_args = 1..=2, hide = true)]
+        args: Vec<String>,
+    },
     /// List leads and papercuts with their current states.
     #[command(name = "item.list")]
     ItemList { project: Option<String> },
@@ -1210,6 +1240,68 @@ impl Action {
                         &format!("milestones/{}/cancel", segment(&id)?),
                     )?,
                     Some(body),
+                ));
+            }
+            A::MilestoneClose {
+                args,
+                outcome,
+                reason,
+                relayed,
+                request_id,
+            } => {
+                let (project, [id, revision]) = project_and_args(args)?;
+                let revision = revision.parse::<i64>()?;
+                if let Some(outcome) = outcome.as_deref()
+                    && !matches!(
+                        outcome,
+                        "release_approved"
+                            | "approve"
+                            | "approve_release"
+                            | "checked"
+                            | "continue"
+                            | "held"
+                            | "hold"
+                            | "redirected"
+                            | "redirect"
+                    )
+                {
+                    return Err(
+                        "outcome must be release_approved, checked, held, or redirected".into(),
+                    );
+                }
+                let mut payload = json!({ "revision": revision, "reason": reason });
+                if let Some(outcome) = outcome {
+                    payload["outcome"] = Value::String(outcome);
+                }
+                if let Some(relayed) = relayed {
+                    payload["relayed"] = Value::String(relayed);
+                }
+                let body = with_optional_request_id(payload, request_id);
+                return Ok((
+                    Method::POST,
+                    milestone_path(
+                        project.as_deref(),
+                        &format!("milestones/{}/close", segment(&id)?),
+                    )?,
+                    Some(body),
+                ));
+            }
+            A::MilestoneWakeups { project } => {
+                return Ok((
+                    Method::GET,
+                    milestone_path(project.as_deref(), "milestones/wakeups")?,
+                    None,
+                ));
+            }
+            A::MilestoneWakeupAcknowledge { args } => {
+                let (project, [id]) = project_and_args(args)?;
+                return Ok((
+                    Method::POST,
+                    milestone_path(
+                        project.as_deref(),
+                        &format!("milestones/wakeups/{}/acknowledge", segment(&id)?),
+                    )?,
+                    None,
                 ));
             }
             A::ItemList { project } => (Method::GET, project, "items".into(), None),
@@ -2356,9 +2448,41 @@ mod tests {
         assert!(matches!(controller.action, Action::Planning(action) if !action.uses_ticket()));
     }
 
+    fn assert_cli_routes(
+        cases: Vec<(
+            &'static [&'static str],
+            Method,
+            &'static str,
+            Option<serde_json::Value>,
+        )>,
+    ) {
+        #[inline(never)]
+        fn parse_request(argv: &[&str]) -> (Method, String, Option<serde_json::Value>) {
+            let parsed = Cli::try_parse_from(argv).expect("milestone command");
+            let Action::Planning(action) = parsed.action else {
+                panic!("expected planning action");
+            };
+            action.request().expect("milestone request")
+        }
+
+        std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(move || {
+                for (argv, expected_method, expected_path, expected_body) in cases {
+                    let (method, path, body) = parse_request(argv);
+                    assert_eq!(method, expected_method);
+                    assert_eq!(path, expected_path);
+                    assert_eq!(body, expected_body);
+                }
+            })
+            .expect("spawn CLI parser test thread")
+            .join()
+            .expect("CLI parser test thread");
+    }
+
     #[test]
     fn milestone_commands_target_project_milestone_routes() {
-        for (argv, expected_method, expected_path, expected_body) in [
+        assert_cli_routes(vec![
             (
                 &["nucleus", "milestone.list", "product"][..],
                 Method::GET,
@@ -2447,64 +2571,112 @@ mod tests {
                 "/v1/projects/product/milestones/ms-1/cancel",
                 Some(json!({"revision": 6, "reason": "Superseded"})),
             ),
-        ] {
-            let parsed = Cli::try_parse_from(argv).expect("milestone command");
-            let Action::Planning(action) = parsed.action else {
-                panic!("expected planning action");
-            };
-            let (method, path, body) = action.request().expect("milestone request");
-            assert_eq!(method, expected_method);
-            assert_eq!(path, expected_path);
-            assert_eq!(body, expected_body);
-        }
+        ]);
+    }
+
+    #[test]
+    fn milestone_cut2_commands_target_wakeup_and_close_routes() {
+        assert_cli_routes(vec![
+            (
+                &[
+                    "nucleus",
+                    "milestone.close",
+                    "product",
+                    "ms-1",
+                    "7",
+                    "--outcome",
+                    "checked",
+                    "--reason",
+                    "Approved in planner thread",
+                    "--relayed",
+                    "Proceed",
+                    "--request-id",
+                    "req-close-7",
+                ][..],
+                Method::POST,
+                "/v1/projects/product/milestones/ms-1/close",
+                Some(json!({
+                    "revision": 7,
+                    "outcome": "checked",
+                    "reason": "Approved in planner thread",
+                    "relayed": "Proceed",
+                    "requestId": "req-close-7",
+                })),
+            ),
+            (
+                &["nucleus", "milestone.wakeups", "product"][..],
+                Method::GET,
+                "/v1/projects/product/milestones/wakeups",
+                None,
+            ),
+            (
+                &["nucleus", "milestone.wakeups"][..],
+                Method::GET,
+                "/v1/planning-current/milestones/wakeups",
+                None,
+            ),
+            (
+                &["nucleus", "milestone.wakeup.acknowledge", "product", "mw-1"][..],
+                Method::POST,
+                "/v1/projects/product/milestones/wakeups/mw-1/acknowledge",
+                None,
+            ),
+        ]);
     }
 
     #[test]
     fn milestone_add_requires_request_id_unless_supplied_on_stdin() {
-        let missing = Cli::try_parse_from(["nucleus", "milestone.add", "product"]).unwrap();
-        let Action::Planning(super::Action::MilestoneAdd {
-            project,
-            request_id,
-        }) = missing.action
-        else {
-            panic!("expected milestone.add action");
-        };
-        let err = super::milestone_add_request(
-            project.as_deref(),
-            request_id,
-            r#"{"title":"No Key","targetKind":"checkpoint"}"#.as_bytes(),
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(err.contains("requestId"));
+        std::thread::Builder::new()
+            .stack_size(8 * 1024 * 1024)
+            .spawn(|| {
+                let missing = Cli::try_parse_from(["nucleus", "milestone.add", "product"]).unwrap();
+                let Action::Planning(super::Action::MilestoneAdd {
+                    project,
+                    request_id,
+                }) = missing.action
+                else {
+                    panic!("expected milestone.add action");
+                };
+                let err = super::milestone_add_request(
+                    project.as_deref(),
+                    request_id,
+                    r#"{"title":"No Key","targetKind":"checkpoint"}"#.as_bytes(),
+                )
+                .unwrap_err()
+                .to_string();
+                assert!(err.contains("requestId"));
 
-        let with_flag = Cli::try_parse_from([
-            "nucleus",
-            "milestone.add",
-            "product",
-            "--request-id",
-            "cli-req-1",
-        ])
-        .unwrap();
-        let Action::Planning(super::Action::MilestoneAdd {
-            project,
-            request_id,
-        }) = with_flag.action
-        else {
-            panic!("expected milestone.add action");
-        };
-        let (method, path, body) = super::milestone_add_request(
-            project.as_deref(),
-            request_id,
-            r#"{"title":"Keyed","targetKind":"checkpoint"}"#.as_bytes(),
-        )
-        .unwrap();
-        assert_eq!(method, Method::POST);
-        assert_eq!(path, "/v1/projects/product/milestones");
-        assert_eq!(
-            body.unwrap(),
-            json!({"title":"Keyed","targetKind":"checkpoint","requestId":"cli-req-1"})
-        );
+                let with_flag = Cli::try_parse_from([
+                    "nucleus",
+                    "milestone.add",
+                    "product",
+                    "--request-id",
+                    "cli-req-1",
+                ])
+                .unwrap();
+                let Action::Planning(super::Action::MilestoneAdd {
+                    project,
+                    request_id,
+                }) = with_flag.action
+                else {
+                    panic!("expected milestone.add action");
+                };
+                let (method, path, body) = super::milestone_add_request(
+                    project.as_deref(),
+                    request_id,
+                    r#"{"title":"Keyed","targetKind":"checkpoint"}"#.as_bytes(),
+                )
+                .unwrap();
+                assert_eq!(method, Method::POST);
+                assert_eq!(path, "/v1/projects/product/milestones");
+                assert_eq!(
+                    body.unwrap(),
+                    json!({"title":"Keyed","targetKind":"checkpoint","requestId":"cli-req-1"})
+                );
+            })
+            .expect("spawn CLI parser test thread")
+            .join()
+            .expect("CLI parser test thread");
     }
 
     #[test]

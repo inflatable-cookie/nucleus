@@ -73,7 +73,7 @@ pub use usage::{ProfileUsage, SubscriptionPause, UsageWindow};
 pub use volume::StorageDirectory;
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
-const SCHEMA_VERSION: i32 = 23;
+const SCHEMA_VERSION: i32 = 24;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
@@ -150,6 +150,8 @@ pub enum StoreError {
     MilestoneConflict { current: i64 },
     #[error("milestone is {status}; current revision is {current}")]
     MilestoneStateConflict { status: String, current: i64 },
+    #[error("stale_attempt: milestone attempt is no longer running; current revision is {current}")]
+    MilestoneStaleAttempt { current: i64 },
     #[error("membership_conflict: lane {lane} is active in milestone {milestone}")]
     MilestoneMembershipConflict { lane: String, milestone: String },
     #[error("{0}")]
@@ -603,6 +605,8 @@ impl Store {
         }
         if version < 23 {
             tx.execute_batch(planning::MILESTONE_SCHEMA)?;
+        } else if version < 24 {
+            planning::upgrade_milestone_schema_v24(tx)?;
         }
         if version < 16 {
             parent_delivery::migrate(tx)?;

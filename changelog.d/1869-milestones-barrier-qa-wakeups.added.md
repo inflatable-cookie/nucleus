@@ -1,0 +1,1 @@
+Added Milestone Cut 2 barrier reconciliation, pinned Milestone QA tracking and verdict evaluation, planner-thread check-in and Release Readiness wakeups without Inbox decision cards, `milestone.close` / `milestone.wakeup.acknowledge` controls, and next-milestone completion wakeups.

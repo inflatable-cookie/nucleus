@@ -1475,6 +1475,37 @@ async fn milestone_cli_commands_drive_the_milestone_http_routes() {
                     }
                 }
             }),
+        )
+        .route(
+            "/v1/projects/fixture/milestones/ms-1/close",
+            post({
+                let state = Arc::clone(&state);
+                move |Json(body): Json<serde_json::Value>| {
+                    let state = Arc::clone(&state);
+                    async move {
+                        assert_eq!(body["revision"], 7);
+                        assert_eq!(body["outcome"], "release_approved");
+                        assert_eq!(body["reason"], "Approved in chat");
+                        assert_eq!(body["relayed"], "Ship it");
+                        assert_eq!(body["requestId"], "loopback-close-1");
+                        let mut value = state.lock().await;
+                        value["revision"] = json!(8);
+                        value["status"] = json!("settled");
+                        value["outcome"] = json!("release_approved");
+                        Json(value.clone())
+                    }
+                }
+            }),
+        )
+        .route(
+            "/v1/projects/fixture/milestones/wakeups",
+            get(|| async {
+                Json(json!([{"id": "mw-1", "transition": "milestone_checkin_raised"}]))
+            }),
+        )
+        .route(
+            "/v1/projects/fixture/milestones/wakeups/mw-1/acknowledge",
+            post(|| async { Json(json!({"id": "mw-1"})) }),
         );
     let server = tokio::spawn(async move { axum::serve(listener, app).await });
     let run = |args: Vec<&'static str>, stdin: Option<&'static str>| {
@@ -1580,6 +1611,34 @@ async fn milestone_cli_commands_drive_the_milestone_http_routes() {
     assert_eq!(cancelled["status"], "cancelled");
     let fetched = run(vec!["milestone.get", "fixture", "ms-1"], None).await;
     assert_eq!(fetched["revision"], 7);
+    let wakeups = run(vec!["milestone.wakeups", "fixture"], None).await;
+    assert_eq!(wakeups[0]["id"], "mw-1");
+    let acked = run(
+        vec!["milestone.wakeup.acknowledge", "fixture", "mw-1"],
+        None,
+    )
+    .await;
+    assert_eq!(acked["id"], "mw-1");
+    let closed = run(
+        vec![
+            "milestone.close",
+            "fixture",
+            "ms-1",
+            "7",
+            "--outcome",
+            "release_approved",
+            "--reason",
+            "Approved in chat",
+            "--relayed",
+            "Ship it",
+            "--request-id",
+            "loopback-close-1",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(closed["status"], "settled");
+    assert_eq!(closed["outcome"], "release_approved");
     server.abort();
     let _ = server.await;
 }

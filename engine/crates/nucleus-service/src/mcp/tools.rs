@@ -9,9 +9,10 @@ use nucleus_core::{
 use nucleus_store::{
     StoreError,
     planning::{
-        CheckpointHandoffInput, CreateMilestoneInput, DecisionInput, ItemContent, ItemDisposition,
-        ItemKind, ItemState, LaneDisposition, LaneDocument, MilestoneTargetKind, Plan,
-        SequenceAssessmentInput, SequencePromotion, SequenceStep, UpdateMilestoneInput,
+        CheckpointHandoffInput, CloseMilestoneInput, CreateMilestoneInput, DecisionInput,
+        ItemContent, ItemDisposition, ItemKind, ItemState, LaneDisposition, LaneDocument,
+        MilestoneCloseOutcome, MilestoneTargetKind, Plan, SequenceAssessmentInput,
+        SequencePromotion, SequenceStep, UpdateMilestoneInput,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -61,7 +62,11 @@ pub(super) async fn dispatch(
         "milestone_lane_remove" => milestone_lane_remove(service, actor, arguments).await,
         "milestone_reopen" => milestone_reopen(service, actor, arguments).await,
         "milestone_activate" => milestone_activate(service, actor, arguments).await,
+        "milestone_close" => milestone_close(service, actor, arguments).await,
         "milestone_cancel" => milestone_cancel(service, actor, arguments).await,
+        "milestone_wakeup_acknowledge" => {
+            milestone_wakeup_acknowledge(service, actor, arguments).await
+        }
         "lane_sequence_set" => lane_sequence_set(service, actor, arguments).await,
         "lane_checkpoint_prepare" => lane_checkpoint_prepare(service, actor, arguments).await,
         "lane_sequence_assess" => lane_sequence_assess(service, actor, arguments).await,
@@ -471,7 +476,7 @@ async fn attention_list(service: &Service, actor: &McpActor, arguments: Value) -
         })
         .collect();
 
-    let (pending_decisions, lane_wakeups) = {
+    let (pending_decisions, lane_wakeups, milestone_wakeups) = {
         let state = service.state.lock().await;
         let project_ids: Vec<String> = if let Some(selector) = args.project.as_deref() {
             vec![state.selected_project(&scope, Some(selector))?.to_owned()]
@@ -493,22 +498,25 @@ async fn attention_list(service: &Service, actor: &McpActor, arguments: Value) -
         let projects = state.settings.projects.as_ref();
         let mut decisions = Vec::new();
         let mut lane_wakeups = Vec::new();
+        let mut milestone_wakeups = Vec::new();
         for project_id in project_ids {
             if state.settings.require_active_project(&project_id).is_ok() {
                 lane_wakeups.extend(state.store.pending_lane_wakeups(&project_id)?);
+                milestone_wakeups.extend(state.store.pending_milestone_wakeups(&project_id)?);
             }
             for item in state.store.decisions(&project_id, true)? {
                 let author_label = actor_label(service, projects, &project_id, &item.author);
                 decisions.push(LabeledItem { item, author_label });
             }
         }
-        (decisions, lane_wakeups)
+        (decisions, lane_wakeups, milestone_wakeups)
     };
 
     Ok(json!({
         "tasks": tasks,
         "pendingDecisions": pending_decisions,
         "laneWakeups": lane_wakeups,
+        "milestoneWakeups": milestone_wakeups,
     }))
 }
 
@@ -863,8 +871,43 @@ async fn milestone_activate(service: &Service, actor: &McpActor, arguments: Valu
         stamp(&actor.authority()),
     )?;
     if !saved.receipt.replayed {
-        service.planning_changes.send_replace(());
+        service.milestone_changed();
     }
+    to_json(&saved)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MilestoneCloseArgs {
+    project: String,
+    id: String,
+    revision: i64,
+    #[serde(default)]
+    outcome: Option<MilestoneCloseOutcome>,
+    reason: String,
+    #[serde(default)]
+    relayed: Option<String>,
+    #[serde(default)]
+    request_id: Option<String>,
+}
+
+async fn milestone_close(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: MilestoneCloseArgs = parse_args(arguments)?;
+    let saved = service
+        .close_milestone(crate::milestone::MilestoneCloseCall {
+            project: Some(&args.project),
+            id: &args.id,
+            expected_revision: args.revision,
+            input: CloseMilestoneInput {
+                outcome: args.outcome,
+                reason: args.reason,
+                relayed: args.relayed,
+            },
+            request_id: args.request_id.as_deref(),
+            caller: &actor.authority(),
+            scope: &ControllerScope::default(),
+        })
+        .await?;
     to_json(&saved)
 }
 
@@ -882,9 +925,33 @@ async fn milestone_cancel(service: &Service, actor: &McpActor, arguments: Value)
         stamp(&actor.authority()),
     )?;
     if !saved.receipt.replayed {
-        service.planning_changes.send_replace(());
+        service.milestone_changed();
     }
     to_json(&saved)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MilestoneWakeupArgs {
+    project: String,
+    id: String,
+}
+
+async fn milestone_wakeup_acknowledge(
+    service: &Service,
+    actor: &McpActor,
+    arguments: Value,
+) -> ToolResult {
+    let args: MilestoneWakeupArgs = parse_args(arguments)?;
+    service
+        .acknowledge_milestone_wakeup(
+            Some(&args.project),
+            &args.id,
+            &actor.authority(),
+            &ControllerScope::default(),
+        )
+        .await?;
+    Ok(json!({ "id": args.id }))
 }
 
 #[derive(Deserialize)]
@@ -980,7 +1047,7 @@ async fn lane_status(service: &Service, actor: &McpActor, arguments: Value) -> T
     let saved = state
         .store
         .set_lane_status(&project, &args.key, disposition, stamp(&authority))?;
-    service.planning_changes.send_replace(());
+    service.milestone_changed();
     to_json(&saved)
 }
 

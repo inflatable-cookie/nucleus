@@ -2519,3 +2519,804 @@ async fn milestone_http_unkeyed_retries_replay_and_reject_competing_writes() {
         2
     );
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise Cut 2 origin/main pinning, restart idempotency, QA fail/pass paths, planner-thread check-ins without Inbox decisions, and settlement wakeups"
+)]
+async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_thread() {
+    use nucleus_core::{
+        LaunchInputs, Observation, Observed, Report, ReportDelivery, RunState, Workspace,
+    };
+    use std::sync::Mutex as StdMutex;
+
+    let (home, mut service) = registry_fixture(GitHub::new("fixture").expect("forge"));
+    let head = service.fixture().start.clone();
+    let checkout = service.fixture().checkout.clone();
+    crate::tests::git(
+        &checkout,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    );
+    let forge_head = head.clone();
+    let (forge, forge_server) = serve_forge(
+        Router::new()
+            .route(
+                &format!("/repos/{}/branches/main", crate::tests::REPOSITORY),
+                get({
+                    let h = forge_head.clone();
+                    move || async move { Json(json!({"name": "main", "commit": {"sha": h}})) }
+                }),
+            )
+            .route(
+                &format!("/repos/{}/branches", crate::tests::REPOSITORY),
+                get({
+                    let h = forge_head.clone();
+                    move || async move { Json(vec![json!({"name": "main", "commit": {"sha": h}})]) }
+                }),
+            )
+            .route(
+                "/graphql",
+                post(|| async {
+                    Json(json!({"data":{"repository":{"pullRequests":{"totalCount":0}}}}))
+                }),
+            ),
+    )
+    .await;
+    service.forge = forge;
+
+    let deliveries = Arc::new(StdMutex::new(Vec::<Value>::new()));
+    let sent_log = Arc::clone(&deliveries);
+    let root = checkout.clone();
+    let (host, host_server) = crate::tests::native_fixture(move |request| {
+        let planner = json!({"id": "planner", "projectId": crate::tests::HOST_PROJECT, "updatedAt": "2026-12-05T10:00:00Z"});
+        let worker = json!({"id": "qa-worker", "projectId": crate::tests::HOST_PROJECT, "status": "completed", "activeRunId": null, "pendingRuntimeRequest": null});
+        let snapshot = match request["tag"].as_str() {
+            Some("orchestration.subscribeShell") => json!({
+                "kind": "snapshot",
+                "snapshot": {
+                    "projects": [{"id": crate::tests::HOST_PROJECT, "workspaceRoot": root}],
+                    "threads": [planner, worker],
+                }
+            }),
+            Some("orchestration.subscribeThread") => {
+                let id = request["payload"]["threadId"].as_str().unwrap_or("planner");
+                let sent: Vec<Value> = sent_log
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|p| p["threadId"] == id && p["type"] == "message.dispatch")
+                    .cloned()
+                    .collect();
+                let messages: Vec<Value> = sent
+                    .iter()
+                    .filter_map(|p| {
+                        p["messageId"]
+                            .as_str()
+                            .map(|msg_id| json!({"id": msg_id, "runId": format!("run-{msg_id}")}))
+                    })
+                    .collect();
+                let runs: Vec<Value> = sent
+                    .iter()
+                    .filter_map(|p| {
+                        p["messageId"].as_str().map(|msg_id| {
+                            json!({
+                                "id": format!("run-{msg_id}"),
+                                "userMessageId": msg_id,
+                                "status": "running",
+                                "startedAt": "2026-12-05T10:00:01Z",
+                            })
+                        })
+                    })
+                    .collect();
+                json!({
+                    "kind": "snapshot",
+                    "snapshotSequence": 1,
+                    "projection": {
+                        "thread": if id == "planner" { planner } else { worker },
+                        "runs": runs,
+                        "messages": messages,
+                    }
+                })
+            }
+            Some("orchestration.dispatchCommand") => {
+                let mut payload = request["payload"].clone();
+                payload["accepted"] = json!(true);
+                sent_log.lock().unwrap().push(payload);
+                return json!({"_tag": "Exit", "requestId": request["id"], "exit": {"_tag": "Success", "value": {"sequence": 17}}});
+            }
+            _ => panic!("unexpected host request: {request}"),
+        };
+        json!({"_tag": "Chunk", "requestId": request["id"], "values": [snapshot, {"kind": "synchronized"}]})
+    })
+    .await;
+    host.fixture_project_shell(
+        &json!({
+            "projects": [{"id": crate::tests::HOST_PROJECT, "workspaceRoot": checkout}],
+            "threads": []
+        }),
+        "fixture-acp",
+    );
+    service.host = host.with_quiet_fixture_processes();
+    let service = Arc::new(service);
+    let api = router_with_t3_callers(
+        Arc::clone(&service),
+        [
+            planner_controller(PLANNER_KEY, "planner"),
+            Controller {
+                credential: BOARD_KEY,
+                authority: Authority::Operator {
+                    actor: "operator".into(),
+                },
+            },
+        ],
+        Some(PLANNER_KEY),
+    );
+    // Enroll and claim the T3 planner thread.
+    let enroll = api.clone().oneshot(
+        Request::get("/v1/tasks")
+            .header("host", LOCAL_HOST)
+            .header(
+                "authorization",
+                format!("Bearer {}", hex::encode(PLANNER_KEY)),
+            )
+            .header("x-nucleus-t3-caller", "planner")
+            .body(Body::empty())
+            .unwrap(),
+    );
+    tokio::pin!(enroll);
+    tokio::select! {
+        biased;
+        () = service.enrollment_wake.notified() => {}
+        _ = &mut enroll => panic!("expected enrollment"),
+    }
+    assert_eq!(service.take_enrollment().await.as_deref(), Some("planner"));
+    service.complete_enrollment("planner").await;
+    assert_eq!(enroll.await.unwrap().status(), StatusCode::OK);
+    assert_eq!(
+        post_as(&api, "/v1/planning/claim", &PLANNER_KEY, &json!({}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+
+    // Seed lanes, plan (with next-horizon lane), and open papercut.
+    for key in ["qa", "lane-a", "lane-b", "next-lane"] {
+        assert_eq!(
+            put_as(
+                &api,
+                &format!("{PROJECT}/lanes/{key}"),
+                &PLANNER_KEY,
+                &json!({"version": 0, "title": key, "aim": "Ship", "document": ""}),
+            )
+            .await
+            .status(),
+            StatusCode::OK
+        );
+    }
+    assert_eq!(
+        put_as(
+            &api,
+            &format!("{PROJECT}/plan"),
+            &PLANNER_KEY,
+            &json!({
+                "version": 0,
+                "lanes": [
+                    {"key": "lane-a", "horizon": "now", "doneWhen": "A done", "statusNote": ""},
+                    {"key": "next-lane", "horizon": "next", "doneWhen": "Next done", "statusNote": "Ready next"}
+                ]
+            }),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        post_as(
+            &api,
+            &format!("{PROJECT}/items"),
+            &PLANNER_KEY,
+            &json!({"kind": "papercut", "title": "Follow-up papercut", "body": "Fix later", "lanes": ["next-lane"]}),
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+
+    // Helper to drain queued tells through advance_tell.
+    let flush_tells = || {
+        let service = Arc::clone(&service);
+        async move {
+            for _ in 0..32 {
+                let Some(tell) = service.state.lock().await.store.next_tell().unwrap() else {
+                    return;
+                };
+                service.advance_tell(&tell).await.unwrap();
+            }
+            panic!("tell queue did not drain within 32 steps");
+        }
+    };
+
+    // 1. Create and activate a milestone_qa milestone with 2 lanes; complete both -> pins origin/main & admits 1 QA task.
+    let milestones = format!(
+        "/v1/projects/{}/milestones",
+        crate::tests::REGISTERED_PROJECT
+    );
+    assert_eq!(
+        post_as(
+            &api,
+            &milestones,
+            &PLANNER_KEY,
+            &json!({
+                "id": "ms-cut2",
+                "title": "Cut 2 QA",
+                "scope": "Verify barrier and QA",
+                "targetKind": "milestone_qa",
+                "reportLaneKey": "qa",
+                "lanes": ["lane-a", "lane-b"],
+                "requestId": "create-ms-cut2"
+            }),
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        post_as(
+            &api,
+            &format!("{milestones}/ms-cut2/activate"),
+            &PLANNER_KEY,
+            &json!({"revision": 1}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    for lane in ["lane-a", "lane-b"] {
+        assert_eq!(
+            post_as(
+                &api,
+                &format!("{PROJECT}/lanes/{lane}/status"),
+                &PLANNER_KEY,
+                &json!({"status": "done", "note": "Complete"}),
+            )
+            .await
+            .status(),
+            StatusCode::OK
+        );
+    }
+
+    service.reconcile_milestones().await.unwrap();
+    // Restart / duplicate reconciliation is idempotent: same 1 attempt, 1 QA task, 1 wakeup.
+    service.reconcile_milestones().await.unwrap();
+    flush_tells().await;
+
+    let view = json_body(get_as(&api, &format!("{milestones}/ms-cut2"), &PLANNER_KEY).await).await;
+    assert_eq!(view["status"], "qa");
+    assert_eq!(view["waitingState"], "qa_running");
+    assert_eq!(view["currentBarrier"]["pinSha"], head.as_str());
+    let qa_task_id = view["currentBarrier"]["qaTaskId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        deliveries
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|d| d["threadId"] == "planner")
+            .count(),
+        1,
+        "planner thread received the single milestone_barrier_ready wakeup"
+    );
+
+    // 2. Simulate QA task reporting a failing slice -> complete -> qa_failed with repair evidence.
+    let fail_doc = format!(
+        "```yaml\npinSha: {head}\nverdict: fail\nslices:\n  - selector: engine:nextest\n    runKey: qa-fail-nextest\n    exitCode: 101\n    counts: \"1 failed\"\n    log: effigy run logs qa-fail-nextest\n    failing: true\nfaults: []\n```\n"
+    );
+    let _lane_saved = json_body(
+        put_as(
+            &api,
+            &format!("{PROJECT}/lanes/qa"),
+            &PLANNER_KEY,
+            &json!({"version": 1, "title": "qa", "aim": "Ship", "document": fail_doc}),
+        )
+        .await,
+    )
+    .await;
+    // Use stored lane artifact digest cleanly.
+    let artifact = service
+        .state
+        .lock()
+        .await
+        .store
+        .lane(crate::tests::REGISTERED_PROJECT, "qa")
+        .unwrap()
+        .unwrap()
+        .artifact();
+    {
+        let mut state = service.state.lock().await;
+        let row = state.store.row(&qa_task_id).unwrap().unwrap();
+        let mut task = row.task.clone();
+        let mut obs = Observation {
+            host: Observed::Unknown,
+            forge: Observed::Known(nucleus_core::Forge::Absent),
+            workspace: Observed::Known(Workspace::Clean(head.clone())),
+        };
+        task.reconcile(&obs);
+        let cred = task
+            .reserve_grouped_launch(
+                &obs,
+                LaunchInputs {
+                    scratch: None,
+                    thread: "qa-worker".into(),
+                    started_at: 10,
+                    input: "qa".into(),
+                },
+                &[5; 32],
+                None,
+                "grp".into(),
+            )
+            .unwrap();
+        let inst = task.run().unwrap().launch().instance.clone();
+        task.record_send(&inst, 11).unwrap();
+        task.record_report(
+            &inst,
+            cred.as_bytes(),
+            Report::ReportReady(ReportDelivery {
+                artifact: Some(artifact.clone()),
+                headline: None,
+                summary: "Nextest slice failed".into(),
+                head: Some(head.clone()),
+            }),
+        )
+        .unwrap();
+        obs.host = Observed::Known(nucleus_core::Host::Current {
+            instance: inst,
+            state: RunState::Ended,
+        });
+        task.reconcile(&obs);
+        let version =
+            crate::tests::save_row(&mut state.store, &row, &task, &crate::event("reported"))
+                .unwrap();
+        drop(state);
+
+        service.reconcile_milestones().await.unwrap();
+        let row = service.task(&qa_task_id).await.unwrap();
+        assert_eq!(row.version, version);
+        let mut task = row.task.clone();
+        task.command(
+            nucleus_core::Command::Complete {
+                version,
+                artifact,
+                reason: "Accept failing QA evidence".into(),
+            },
+            &Authority::Planner {
+                actor: "planner".into(),
+            },
+            &obs,
+        )
+        .unwrap();
+        let mut state = service.state.lock().await;
+        crate::tests::save_row(&mut state.store, &row, &task, &crate::event("completed")).unwrap();
+    }
+    service.reconcile_milestones().await.unwrap();
+    flush_tells().await;
+
+    let failed =
+        json_body(get_as(&api, &format!("{milestones}/ms-cut2"), &PLANNER_KEY).await).await;
+    assert_eq!(failed["status"], "qa_failed");
+    assert_eq!(failed["waitingState"], "qa_failed");
+    assert_eq!(
+        failed["currentBarrier"]["qaResult"]["nextAction"],
+        "file_repairs"
+    );
+    assert_eq!(
+        failed["currentBarrier"]["qaResult"]["slices"][0]["failing"],
+        true
+    );
+
+    // 3. Reopen, switch targetKind to `release`, re-activate, pass QA -> check_in with ZERO planning_decisions!
+    let rev = failed["revision"].as_i64().unwrap();
+    assert_eq!(
+        post_as(
+            &api,
+            &format!("{milestones}/ms-cut2/reopen"),
+            &PLANNER_KEY,
+            &json!({"revision": rev, "reason": "Re-run as release"}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        put_as(
+            &api,
+            &format!("{milestones}/ms-cut2"),
+            &PLANNER_KEY,
+            &json!({
+                "revision": rev + 1,
+                "title": "Cut 2 Release",
+                "scope": "Ship Cut 2",
+                "targetKind": "release",
+                "reportLaneKey": "qa",
+            }),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        post_as(
+            &api,
+            &format!("{milestones}/ms-cut2/activate"),
+            &PLANNER_KEY,
+            &json!({"revision": rev + 2}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    service.reconcile_milestones().await.unwrap();
+    let qa2 = json_body(get_as(&api, &format!("{milestones}/ms-cut2"), &PLANNER_KEY).await).await;
+    let qa2_id = qa2["currentBarrier"]["qaTaskId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let pass_doc = format!(
+        "```yaml\npinSha: {head}\nverdict: pass\nslices:\n  - selector: engine:nextest\n    runKey: qa-pass-nextest\n    exitCode: 0\n    counts: \"10 passed\"\n    log: effigy run logs qa-pass-nextest\n    failing: false\nfaults: []\n```\n"
+    );
+    assert_eq!(
+        put_as(
+            &api,
+            &format!("{PROJECT}/lanes/qa"),
+            &PLANNER_KEY,
+            &json!({"version": 2, "title": "qa", "aim": "Ship", "document": pass_doc}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let pass_artifact = service
+        .state
+        .lock()
+        .await
+        .store
+        .lane(crate::tests::REGISTERED_PROJECT, "qa")
+        .unwrap()
+        .unwrap()
+        .artifact();
+    {
+        let mut state = service.state.lock().await;
+        let row = state.store.row(&qa2_id).unwrap().unwrap();
+        let mut task = row.task.clone();
+        let mut obs = Observation {
+            host: Observed::Unknown,
+            forge: Observed::Known(nucleus_core::Forge::Absent),
+            workspace: Observed::Known(Workspace::Clean(head.clone())),
+        };
+        task.reconcile(&obs);
+        let cred = task
+            .reserve_grouped_launch(
+                &obs,
+                LaunchInputs {
+                    scratch: None,
+                    thread: "qa-worker".into(),
+                    started_at: 20,
+                    input: "qa2".into(),
+                },
+                &[6; 32],
+                None,
+                "grp".into(),
+            )
+            .unwrap();
+        let inst = task.run().unwrap().launch().instance.clone();
+        task.record_send(&inst, 21).unwrap();
+        task.record_report(
+            &inst,
+            cred.as_bytes(),
+            Report::ReportReady(ReportDelivery {
+                artifact: Some(pass_artifact.clone()),
+                headline: None,
+                summary: "All green".into(),
+                head: Some(head.clone()),
+            }),
+        )
+        .unwrap();
+        obs.host = Observed::Known(nucleus_core::Host::Current {
+            instance: inst,
+            state: RunState::Ended,
+        });
+        task.reconcile(&obs);
+        let version =
+            crate::tests::save_row(&mut state.store, &row, &task, &crate::event("reported"))
+                .unwrap();
+        let row2 = state.store.row(&qa2_id).unwrap().unwrap();
+        task.command(
+            nucleus_core::Command::Complete {
+                version,
+                artifact: pass_artifact,
+                reason: "Accept green QA".into(),
+            },
+            &Authority::Planner {
+                actor: "planner".into(),
+            },
+            &obs,
+        )
+        .unwrap();
+        crate::tests::save_row(&mut state.store, &row2, &task, &crate::event("completed")).unwrap();
+    }
+    service.reconcile_milestones().await.unwrap();
+    flush_tells().await;
+
+    // Verify Release Readiness check_in wakes planner thread and creates ZERO planning_decisions!
+    assert_eq!(
+        json_body(
+            get_as(
+                &api,
+                &format!("{PROJECT}/decisions?pending=true"),
+                &BOARD_KEY
+            )
+            .await
+        )
+        .await,
+        json!([])
+    );
+    let checkin =
+        json_body(get_as(&api, &format!("{milestones}/ms-cut2"), &PLANNER_KEY).await).await;
+    assert_eq!(checkin["status"], "check_in");
+    assert_eq!(checkin["waitingState"], "operator_conversation");
+    let rr_rev = checkin["revision"].as_i64().unwrap();
+    assert!(
+        deliveries
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|d| d["threadId"] == "planner"
+                && d["text"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("Release Readiness"))),
+        "planner thread received Release Readiness wakeup"
+    );
+
+    // Omitting `outcome` on a `release` close refuses rather than granting release_approved.
+    let missing_outcome = post_as(
+        &api,
+        &format!("{milestones}/ms-cut2/close"),
+        &PLANNER_KEY,
+        &json!({
+            "revision": rr_rev,
+            "reason": "Hold until follow-up"
+        }),
+    )
+    .await;
+    assert_eq!(missing_outcome.status(), StatusCode::BAD_REQUEST);
+    let still_checkin =
+        json_body(get_as(&api, &format!("{milestones}/ms-cut2"), &PLANNER_KEY).await).await;
+    assert_eq!(still_checkin["status"], "check_in");
+
+    // Close release milestone via HTTP after operator approval -> settled + next-milestone wakeup.
+    let closed = post_as(
+        &api,
+        &format!("{milestones}/ms-cut2/close"),
+        &PLANNER_KEY,
+        &json!({
+            "revision": rr_rev,
+            "outcome": "release_approved",
+            "reason": "Operator approved release in planner thread",
+            "relayed": "Go ahead and ship"
+        }),
+    )
+    .await;
+    assert_eq!(closed.status(), StatusCode::OK);
+    let closed_body = json_body(closed).await;
+    assert_eq!(closed_body["status"], "settled");
+    assert_eq!(closed_body["outcome"], "release_approved");
+    flush_tells().await;
+    assert!(
+        deliveries
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|d| d["threadId"] == "planner"
+                && d["text"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("Follow-up papercut") && m.contains("next-lane"))),
+        "planner thread received next-milestone settlement wakeup summarizing papercuts and next lanes"
+    );
+
+    // 4. Checkpoint milestone activates straight to check_in, creates ZERO decisions, and admits ZERO QA tasks on reconcile.
+    assert_eq!(
+        post_as(
+            &api,
+            &milestones,
+            &PLANNER_KEY,
+            &json!({
+                "id": "ms-ckpt",
+                "title": "Midpoint Check-in",
+                "scope": "Check direction",
+                "targetKind": "checkpoint",
+                "lanes": ["lane-a"],
+                "requestId": "create-ms-ckpt"
+            }),
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+    let ckpt_act = json_body(
+        post_as(
+            &api,
+            &format!("{milestones}/ms-ckpt/activate"),
+            &PLANNER_KEY,
+            &json!({"revision": 1}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(ckpt_act["status"], "check_in");
+    assert_eq!(ckpt_act["waitingState"], "operator_conversation");
+    service.reconcile_milestones().await.unwrap();
+    assert!(
+        service
+            .state
+            .lock()
+            .await
+            .store
+            .pending_milestone_qa_admissions(|_| true)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        json_body(
+            get_as(
+                &api,
+                &format!("{PROJECT}/decisions?pending=true"),
+                &BOARD_KEY
+            )
+            .await
+        )
+        .await,
+        json!([])
+    );
+    let ckpt_closed = json_body(
+        post_as(
+            &api,
+            &format!("{milestones}/ms-ckpt/close"),
+            &PLANNER_KEY,
+            &json!({
+                "revision": ckpt_act["revision"],
+                "outcome": "checked",
+                "reason": "Operator confirmed continuation in planner thread"
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(ckpt_closed["status"], "settled");
+    assert_eq!(ckpt_closed["outcome"], "checked");
+
+    // 5. milestone_qa green QA path settles automatically without milestone.close.
+    assert_eq!(
+        post_as(
+            &api,
+            &milestones,
+            &PLANNER_KEY,
+            &json!({
+                "id": "ms-qa-pass",
+                "title": "Direct QA Pass: Cut #2",
+                "scope": "Verify direct milestone_qa pass settlement",
+                "targetKind": "milestone_qa",
+                "reportLaneKey": "qa",
+                "lanes": ["lane-a"],
+                "requestId": "create-ms-qa-pass"
+            }),
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+    let pass_act = json_body(
+        post_as(
+            &api,
+            &format!("{milestones}/ms-qa-pass/activate"),
+            &PLANNER_KEY,
+            &json!({"revision": 1}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(pass_act["status"], "qa");
+    service.reconcile_milestones().await.unwrap();
+    let qa_pass_view =
+        json_body(get_as(&api, &format!("{milestones}/ms-qa-pass"), &PLANNER_KEY).await).await;
+    let qa3_id = qa_pass_view["currentBarrier"]["qaTaskId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let pass_artifact3 = service
+        .state
+        .lock()
+        .await
+        .store
+        .lane(crate::tests::REGISTERED_PROJECT, "qa")
+        .unwrap()
+        .unwrap()
+        .artifact();
+    {
+        let mut state = service.state.lock().await;
+        let row = state.store.row(&qa3_id).unwrap().unwrap();
+        let mut task = row.task.clone();
+        let mut obs = Observation {
+            host: Observed::Unknown,
+            forge: Observed::Known(nucleus_core::Forge::Absent),
+            workspace: Observed::Known(Workspace::Clean(head.clone())),
+        };
+        task.reconcile(&obs);
+        let cred = task
+            .reserve_grouped_launch(
+                &obs,
+                LaunchInputs {
+                    scratch: None,
+                    thread: "qa-worker".into(),
+                    started_at: 30,
+                    input: "qa3".into(),
+                },
+                &[7; 32],
+                None,
+                "grp".into(),
+            )
+            .unwrap();
+        let inst = task.run().unwrap().launch().instance.clone();
+        task.record_send(&inst, 31).unwrap();
+        task.record_report(
+            &inst,
+            cred.as_bytes(),
+            Report::ReportReady(ReportDelivery {
+                artifact: Some(pass_artifact3.clone()),
+                headline: None,
+                summary: "All green".into(),
+                head: Some(head.clone()),
+            }),
+        )
+        .unwrap();
+        obs.host = Observed::Known(nucleus_core::Host::Current {
+            instance: inst,
+            state: RunState::Ended,
+        });
+        task.reconcile(&obs);
+        let version =
+            crate::tests::save_row(&mut state.store, &row, &task, &crate::event("reported"))
+                .unwrap();
+        let row3 = state.store.row(&qa3_id).unwrap().unwrap();
+        task.command(
+            nucleus_core::Command::Complete {
+                version,
+                artifact: pass_artifact3,
+                reason: "Accept green milestone QA".into(),
+            },
+            &Authority::Planner {
+                actor: "planner".into(),
+            },
+            &obs,
+        )
+        .unwrap();
+        crate::tests::save_row(&mut state.store, &row3, &task, &crate::event("completed")).unwrap();
+    }
+    service.reconcile_milestones().await.unwrap();
+    flush_tells().await;
+    let qa_settled =
+        json_body(get_as(&api, &format!("{milestones}/ms-qa-pass"), &PLANNER_KEY).await).await;
+    assert_eq!(qa_settled["status"], "settled");
+    assert_eq!(qa_settled["outcome"], "passed");
+    assert_eq!(qa_settled["currentBarrier"]["verdict"], "pass");
+    assert_eq!(qa_settled["members"][0]["endedReason"], "settled");
+
+    drop(home);
+    forge_server.abort();
+    host_server.abort();
+}

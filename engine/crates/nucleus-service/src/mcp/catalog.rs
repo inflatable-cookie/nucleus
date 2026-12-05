@@ -33,7 +33,9 @@ const KNOWN_TOOLS: &[&str] = &[
     "milestone_lane_remove",
     "milestone_reopen",
     "milestone_activate",
+    "milestone_close",
     "milestone_cancel",
+    "milestone_wakeup_acknowledge",
     // Planning & item writes
     "plan_set",
     "lane_put",
@@ -369,6 +371,29 @@ fn milestone_tools() -> Vec<Value> {
             false,
         ),
         tool(
+            "milestone_close",
+            "Close or redirect a milestone waiting in check_in after explicit operator confirmation in the planner-thread conversation. Explicit `outcome` is required for `release` (`release_approved`/`approve`, `held`/`hold`, `redirected`/`redirect`); on `checkpoint`, `outcome` defaults to `checked` when omitted (`checked`/`continue`, `held`/`hold`, `redirected`/`redirect`).",
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": project_prop(),
+                    "id": { "type": "string" },
+                    "revision": { "type": "integer", "minimum": 1 },
+                    "outcome": {
+                        "type": "string",
+                        "enum": ["release_approved", "checked", "held", "redirected", "approve", "approve_release", "continue", "hold", "redirect"],
+                        "description": "Required for `release` (`release_approved`, `held`, `redirected`); optional for `checkpoint` (defaults to `checked`)."
+                    },
+                    "reason": { "type": "string" },
+                    "relayed": { "type": "string", "description": "Optional exact quote of the operator's approval or direction." },
+                    "requestId": request_id_prop()
+                },
+                "required": ["project", "id", "revision", "reason"],
+                "additionalProperties": false
+            }),
+            false,
+        ),
+        tool(
             "milestone_cancel",
             "Cancel a draft, open, or qa_failed milestone at the expected revision with a nonblank reason, ending active memberships.",
             json!({
@@ -381,6 +406,17 @@ fn milestone_tools() -> Vec<Value> {
                     "requestId": request_id_prop()
                 },
                 "required": ["project", "id", "revision", "reason"],
+                "additionalProperties": false
+            }),
+            false,
+        ),
+        tool(
+            "milestone_wakeup_acknowledge",
+            "Acknowledge a milestone wakeup from attention_list after handling it. This records handling only.",
+            json!({
+                "type": "object",
+                "properties": { "project": project_prop(), "id": { "type": "string" } },
+                "required": ["project", "id"],
                 "additionalProperties": false
             }),
             false,
@@ -548,7 +584,7 @@ fn discovery_tools() -> Vec<Value> {
         ),
         tool(
             "attention_list",
-            "Surface tasks requiring attention, tasks with open questions or holds/waits, pending decisions, and unresolved lane sequence wakeups across active projects (or one project).",
+            "Surface tasks requiring attention, tasks with open questions or holds/waits, pending decisions, unresolved lane sequence wakeups, and unresolved milestone wakeups across active projects (or one project).",
             json!({
                 "type": "object",
                 "properties": {
