@@ -109,30 +109,25 @@ export function sortRustQueueTasks(
     }
     if (byProject.size === 0) continue;
 
-    const tiers = new Map<number, { key: string; tasks: RustTask[] }[]>();
-    for (const [key, list] of byProject) {
+    const orderedProjects = [...byProject.entries()].map(([key, list]) => {
       list.sort(compareQueueAdmission);
-      const active = activeCounts.get(key) ?? 0;
-      const tier = tiers.get(active);
-      const entry = { key, tasks: list };
-      if (tier) tier.push(entry);
-      else tiers.set(active, [entry]);
-    }
-
-    const sortedActiveCounts = [...tiers.keys()].sort((a, b) => a - b);
-    for (const active of sortedActiveCounts) {
-      const group = tiers.get(active)!;
-      group.sort(
-        (a, b) =>
-          compareQueueAdmission(a.tasks[0]!, b.tasks[0]!) ||
-          a.key.localeCompare(b.key),
-      );
-      const maxDepth = Math.max(...group.map((entry) => entry.tasks.length));
-      for (let rank = 0; rank < maxDepth; rank++) {
-        for (const entry of group) {
-          if (rank < entry.tasks.length) {
-            ordered.push(entry.tasks[rank]!);
-          }
+      return {
+        key,
+        active: activeCounts.get(key) ?? 0,
+        tasks: list,
+      };
+    });
+    orderedProjects.sort(
+      (a, b) =>
+        a.active - b.active ||
+        compareQueueAdmission(a.tasks[0]!, b.tasks[0]!) ||
+        a.key.localeCompare(b.key),
+    );
+    const maxDepth = Math.max(...orderedProjects.map((entry) => entry.tasks.length));
+    for (let rank = 0; rank < maxDepth; rank++) {
+      for (const entry of orderedProjects) {
+        if (rank < entry.tasks.length) {
+          ordered.push(entry.tasks[rank]!);
         }
       }
     }

@@ -315,28 +315,32 @@ impl Fleet {
 }
 
 /// Scheduler fixtures use persisted tasks and synthetic send records.
+fn configure_project_slots(state: &mut crate::State, total: u32) {
+    state.settings.dispatch = Some(DispatchSettings {
+        heavy_slots: total,
+        total_slots: total,
+        project_default_slots: total,
+        ..DispatchSettings::default()
+    });
+    let projects = &mut state.settings.projects.as_mut().unwrap().projects;
+    let first_project = projects.values_mut().next().unwrap();
+    let fixture = first_project.clone();
+    let mut sibling = fixture.repositories[0].clone();
+    sibling.origin = SIBLING_REPO.into();
+    first_project.repositories.push(sibling);
+    for repository in [SECOND_REPO, THIRD_REPO] {
+        let mut project = fixture.clone();
+        project.repositories[0].origin = repository.into();
+        projects.insert(repository.into(), project);
+    }
+}
+
 async fn project_slots(total: u32) -> (tempfile::TempDir, Service) {
     let (home, service) =
         crate::tests::registry_fixture(nucleus_forge::GitHub::new("fixture").unwrap());
     {
         let mut state = service.state.lock().await;
-        state.settings.dispatch = Some(DispatchSettings {
-            heavy_slots: total,
-            total_slots: total,
-            project_default_slots: total,
-            ..DispatchSettings::default()
-        });
-        let projects = &mut state.settings.projects.as_mut().unwrap().projects;
-        let first_project = projects.values_mut().next().unwrap();
-        let fixture = first_project.clone();
-        let mut sibling = fixture.repositories[0].clone();
-        sibling.origin = SIBLING_REPO.into();
-        first_project.repositories.push(sibling);
-        for repository in [SECOND_REPO, THIRD_REPO] {
-            let mut project = fixture.clone();
-            project.repositories[0].origin = repository.into();
-            projects.insert(repository.into(), project);
-        }
+        configure_project_slots(&mut state, total);
     }
     (home, service)
 }
@@ -1208,4 +1212,81 @@ async fn promoted_tasks_stay_ahead_and_spread_across_projects() {
         order,
         vec!["alpha-p1", "beta-p1", "alpha-p2", "beta-n1", "alpha-n1"]
     );
+}
+
+#[tokio::test]
+async fn restarted_service_preserves_dispatch_recency_across_settled_runs() {
+    let (_home, mut service) = project_slots(1).await;
+    // Alpha's waiter is admitted earlier than Beta's.
+    store_slot_task(
+        &service,
+        (REPOSITORY, "alpha-wait", "normal"),
+        QueuePriority::Normal,
+    )
+    .await;
+    store_slot_task(
+        &service,
+        (SECOND_REPO, "beta-wait", "normal"),
+        QueuePriority::Normal,
+    )
+    .await;
+
+    // Beta runs and settles first, then Alpha runs and settles more recently.
+    for (repo, id) in [(SECOND_REPO, "beta-ran"), (REPOSITORY, "alpha-ran")] {
+        store_slot_task(&service, (repo, id, "normal"), QueuePriority::Normal).await;
+        occupy_worker_slot(&service, id).await;
+        finish_slot_task(&service, id).await;
+        assert!(service.task(id).await.unwrap().task.run().is_none());
+    }
+    let db = rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
+        .expect("fixture database");
+    db.execute(
+        "UPDATE tasks SET archive_settled = 1 WHERE id IN ('beta-ran', 'alpha-ran')",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE completion_notices SET retry = NULL WHERE task_id IN ('beta-ran', 'alpha-ran')",
+        [],
+    )
+    .unwrap();
+    drop(db);
+
+    // Reopen a fresh Service over the same settings & database, as a process restart does.
+    let settings = service.settings.clone();
+    let host = nucleus_hosts::T3::new(service.host.endpoint(), "fixture").expect("fixture host");
+    let unused = nucleus_forge::GitHub::new("unused-fixture").expect("unused forge");
+    let forge = std::mem::replace(&mut service.forge, unused);
+    let (callback, command) = (service.callback, service.report_command.clone());
+    drop(service);
+
+    let restarted = Service::open_projects(
+        settings.lock_profile().unwrap(),
+        "fixture-acp".into(),
+        host,
+        forge,
+        callback,
+        command,
+    )
+    .expect("restarted service");
+    {
+        let mut state = restarted.state.lock().await;
+        configure_project_slots(&mut state, 1);
+        let crate::State {
+            store,
+            schedule,
+            capacity_waiters,
+            ..
+        } = &mut *state;
+        let now = schedule.next();
+        schedule.seed(store, now, capacity_waiters);
+        state.wake_capacity(now);
+    }
+
+    // Beta was less recently dispatched than Alpha even though both prior runs settled,
+    // so Beta wins ahead of Alpha's older waiter after restart.
+    assert_next_slot(&restarted, "beta-wait").await;
+    occupy_worker_slot(&restarted, "beta-wait").await;
+    finish_slot_task(&restarted, "beta-wait").await;
+    assert_next_slot(&restarted, "alpha-wait").await;
 }

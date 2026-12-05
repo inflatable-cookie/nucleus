@@ -208,18 +208,31 @@ test("Board queue column interleaves projects round-robin with active counts, pr
       "beta-prom-1",
       "gamma-prom-1",
       "alpha-prom-1",
-      // Startable + normal: Beta (0 active) -> Gamma (1 active) -> Alpha (2 active, sibling repos share project key)
+      // Startable + normal: round-robin per rank across projects ordered by active count (Beta=0, Gamma=1, Alpha=2)
       "beta-n1",
-      "beta-n2",
       "gamma-n1",
-      "gamma-n2",
       "alpha-n1",
+      "beta-n2",
+      "gamma-n2",
       "alpha-n2",
       // Blocked/held: promoted before normal, fewer active first
       "beta-held-prom",
       "beta-prereq",
       "alpha-prereq",
     ],
+  );
+
+  // Unequal active counts (0 vs 1) with two queued tasks each interleave A1, B1, A2, B2 rather than blocking A1, A2, B1, B2.
+  const unequalTwoEach: RustTask[] = [
+    makeTask("b-active", "working", betaRepo, 10),
+    makeTask("a1", "queued", alphaRepo, 200),
+    makeTask("a2", "queued", alphaRepo, 210),
+    makeTask("b1", "queued", betaRepo, 100),
+    makeTask("b2", "queued", betaRepo, 110),
+  ];
+  assert.deepEqual(
+    groupRustTasks(unequalTwoEach, projects).queue.map(({ identity }) => identity.id),
+    ["a1", "b1", "a2", "b2"],
   );
 
   // When two projects tie on active tasks (0 active each), round-robin interleaves rank 0, 1, 2...

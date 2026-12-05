@@ -256,6 +256,13 @@ pub struct SlotOccupancy {
     pub repositories: BTreeMap<String, RepositoryOccupancy>,
 }
 
+/// Seeded per-repository `(last_dispatched_at_ms, sequence)` and highest event sequence.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct DispatchSeed {
+    pub repositories: BTreeMap<String, (u64, u64)>,
+    pub max_event_sequence: u64,
+}
+
 fn non_negative_ms(row: &Row<'_>, column: usize) -> rusqlite::Result<u64> {
     Ok(row
         .get::<_, Option<i64>>(column)?
@@ -775,6 +782,56 @@ impl Store {
             }
         }
         Ok(occupancy)
+    }
+
+    /// Seed per-repository `(last_dispatched_at_ms, sequence)` from durable
+    /// `host_send`/`run_reserved` events and any active task runs, plus the
+    /// highest recorded event sequence.
+    ///
+    /// # Errors
+    /// Returns an error if dispatch history cannot be read.
+    pub fn latest_dispatches_by_repository(&self) -> Result<DispatchSeed, StoreError> {
+        let mut repositories: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+        let mut query = self.connection.prepare_cached(
+            "SELECT t.repository, e.at, e.sequence
+             FROM events e
+             JOIN tasks t ON t.id = e.task_id
+             WHERE e.kind IN ('host_send', 'run_reserved')",
+        )?;
+        let mut rows = query.query([])?;
+        while let Some(row) = rows.next()? {
+            let origin = row.get::<_, String>(0)?.to_ascii_lowercase();
+            let candidate = (non_negative_ms(row, 1)?, non_negative_ms(row, 2)?);
+            repositories
+                .entry(origin)
+                .and_modify(|current| {
+                    if candidate > *current {
+                        *current = candidate;
+                    }
+                })
+                .or_insert(candidate);
+        }
+        let max_event_sequence = self
+            .connection
+            .prepare_cached("SELECT coalesce(MAX(sequence), 0) FROM events")?
+            .query_row([], |row| non_negative_ms(row, 0))?;
+        for (origin, entry) in self.slot_occupancy()?.repositories {
+            if entry.last_dispatched_at_ms > 0 {
+                let candidate = (entry.last_dispatched_at_ms, 0);
+                repositories
+                    .entry(origin)
+                    .and_modify(|current| {
+                        if candidate > *current {
+                            *current = candidate;
+                        }
+                    })
+                    .or_insert(candidate);
+            }
+        }
+        Ok(DispatchSeed {
+            repositories,
+            max_event_sequence,
+        })
     }
 
     fn read_occupied_slots(

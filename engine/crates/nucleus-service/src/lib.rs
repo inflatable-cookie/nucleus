@@ -515,15 +515,7 @@ impl Service {
         }
         native_inbox::supersede_obsolete_decisions(&mut store, &runtime_settings)?;
         let allowance_clock = allowance::Clock::new(store.allowance_elapsed()?);
-        let initial_dispatched = store
-            .slot_occupancy()?
-            .repositories
-            .into_iter()
-            .filter_map(|(origin, entry)| {
-                (entry.last_dispatched_at_ms > 0)
-                    .then_some((origin, (entry.last_dispatched_at_ms, 0)))
-            })
-            .collect();
+        let dispatch_seed = store.latest_dispatches_by_repository()?;
         // A stored Stop owes its runs a wake in every new process, whoever saved it.
         let stop_owed = runtime_settings
             .dispatch
@@ -570,8 +562,8 @@ impl Service {
                 thread_tasks: BTreeMap::new(),
                 title_candidates: BTreeMap::new(),
                 held_calls: BTreeMap::new(),
-                last_dispatched: initial_dispatched,
-                dispatch_seq: 0,
+                last_dispatched: dispatch_seed.repositories,
+                dispatch_seq: dispatch_seed.max_event_sequence,
             })),
             project_writes: RwLock::new(()),
             allocations: schedule::Claims::default(),
@@ -2385,10 +2377,17 @@ impl Service {
             let sent = run
                 .last_send_at_ms()
                 .filter(|ts| prior_run.and_then(nucleus_core::Run::last_send_at_ms) != Some(*ts));
+            let audit_at = matches!(audit.kind.as_str(), "host_send" | "run_reserved")
+                .then(|| u64::try_from(audit.at).ok())
+                .flatten()
+                .unwrap_or(0);
             if let Some(ts) = sent {
-                state.record_project_dispatch(&task.identity().repository, ts);
+                state.record_project_dispatch(&task.identity().repository, ts.max(audit_at));
             } else if new_instance {
-                state.record_project_dispatch(&task.identity().repository, run.launch().started_at);
+                state.record_project_dispatch(
+                    &task.identity().repository,
+                    run.launch().started_at.max(audit_at),
+                );
             }
         } else if let Some(prev_run) = prior.task.run() {
             let ts = prev_run

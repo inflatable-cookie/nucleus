@@ -1937,4 +1937,38 @@ fn slot_occupancy_tracks_running_active_in_flight_and_last_dispatched() {
         })
     );
     assert!(!occupancy.repositories.contains_key("example/gamma"));
+
+    // Settled runs still retain their durable dispatch recency via host_send/run_reserved events.
+    let mut settled_alpha = occupancy_task("alpha-settled", "example/alpha", "normal", None);
+    reserve_occupancy_run(&mut settled_alpha, &clean, 5_000, Some(6_000));
+    store
+        .create_with_facts(
+            &settled_alpha,
+            &event("admitted"),
+            TaskAdmissionFacts::default(),
+        )
+        .unwrap();
+    let expected = row(&store, "alpha-settled");
+    let send_event = EventDraft {
+        at: 6_000,
+        kind: "host_send".into(),
+        detail: "host_send".into(),
+    };
+    save_row(&mut store, &expected, &settled_alpha, &send_event).unwrap();
+    let expected = row(&store, "alpha-settled");
+    let done_alpha = occupancy_task("alpha-settled", "example/alpha", "normal", Some("done"));
+    save_row(&mut store, &expected, &done_alpha, &event("done")).unwrap();
+    drop(store);
+
+    let reopened = Store::open(&storage).expect("reopen");
+    let seed = reopened
+        .latest_dispatches_by_repository()
+        .expect("latest dispatches");
+    assert!(seed.max_event_sequence > 0);
+    assert_eq!(
+        seed.repositories.get("example/alpha").map(|(at, _)| *at),
+        Some(6_000)
+    );
+    assert_eq!(seed.repositories.get("example/beta"), Some(&(4_000, 0)));
+    assert!(!seed.repositories.contains_key("example/gamma"));
 }
