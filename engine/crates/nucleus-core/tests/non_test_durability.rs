@@ -1,6 +1,6 @@
 //! Proves that real non-test binaries (debug with feature unification, and
-//! release with or without the feature) cannot activate durability elision and
-//! always execute real OS flushes.
+//! release with or without the feature) cannot activate durability elision via
+//! either the macro or the hidden setter, and always execute real OS flushes.
 
 use std::{
     fs,
@@ -16,16 +16,25 @@ fn durability_source() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/durability.rs")
 }
 
-fn harness_source(durability_path: &Path, attempt_activation: bool) -> String {
+#[derive(Clone, Copy)]
+enum ActivationAttempt {
+    None,
+    Macro,
+    DirectSetter,
+}
+
+fn harness_source(durability_path: &Path, attempt: ActivationAttempt) -> String {
     let path = durability_path
         .to_str()
         .expect("utf-8 durability.rs path")
         .replace('\\', "\\\\")
         .replace('"', "\\\"");
-    let activation = if attempt_activation {
-        "    enable_test_fsync_elision!();\n"
-    } else {
-        ""
+    let activation = match attempt {
+        ActivationAttempt::None => "",
+        ActivationAttempt::Macro => "    enable_test_fsync_elision!();\n",
+        ActivationAttempt::DirectSetter => {
+            "    durability::__set_test_fsync_elision_from_cfg_test();\n"
+        }
     };
     format!(
         r#"
@@ -76,6 +85,23 @@ fn compile_harness(source: &Path, out: &Path, extra_args: &[&str]) -> Output {
         .expect("run rustc")
 }
 
+fn build_and_run_must_flush(source: &Path, out: &Path, extra_args: &[&str]) {
+    let build = compile_harness(source, out, extra_args);
+    assert!(
+        build.status.success(),
+        "compile {} failed: {}",
+        out.display(),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(out).output().expect("run non-test binary");
+    assert!(
+        run.status.success(),
+        "run {} failed: {}",
+        out.display(),
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
 #[test]
 fn non_test_binaries_keep_durability_and_reject_test_activation() {
     let scratch = std::env::temp_dir().join(format!(
@@ -85,10 +111,23 @@ fn non_test_binaries_keep_durability_and_reject_test_activation() {
     let _ = fs::remove_dir_all(&scratch);
     fs::create_dir_all(&scratch).expect("create scratch dir");
     let main_rs = scratch.join("main.rs");
-    let activate_rs = scratch.join("activate.rs");
-    fs::write(&main_rs, harness_source(&durability_source(), false)).expect("write harness");
-    fs::write(&activate_rs, harness_source(&durability_source(), true))
-        .expect("write activation harness");
+    let macro_rs = scratch.join("macro.rs");
+    let direct_rs = scratch.join("direct.rs");
+    fs::write(
+        &main_rs,
+        harness_source(&durability_source(), ActivationAttempt::None),
+    )
+    .expect("write harness");
+    fs::write(
+        &macro_rs,
+        harness_source(&durability_source(), ActivationAttempt::Macro),
+    )
+    .expect("write macro harness");
+    fs::write(
+        &direct_rs,
+        harness_source(&durability_source(), ActivationAttempt::DirectSetter),
+    )
+    .expect("write direct-setter harness");
 
     // 1. A release build cannot compile with `test-elide-fsync` enabled.
     let release_rejected = compile_harness(
@@ -112,9 +151,9 @@ fn non_test_binaries_keep_durability_and_reject_test_activation() {
 
     // 2. A non-test debug binary WITH `test-elide-fsync` unified cannot invoke
     //    `enable_test_fsync_elision!()`.
-    let debug_activate_rejected = compile_harness(
-        &activate_rs,
-        &scratch.join("debug-activate-bad"),
+    let debug_macro_rejected = compile_harness(
+        &macro_rs,
+        &scratch.join("debug-macro-bad"),
         &[
             "-C",
             "debug-assertions=on",
@@ -122,18 +161,18 @@ fn non_test_binaries_keep_durability_and_reject_test_activation() {
             "feature=\"test-elide-fsync\"",
         ],
     );
-    assert!(!debug_activate_rejected.status.success());
-    let activate_stderr = String::from_utf8_lossy(&debug_activate_rejected.stderr);
+    assert!(!debug_macro_rejected.status.success());
+    let macro_stderr = String::from_utf8_lossy(&debug_macro_rejected.stderr);
     assert!(
-        activate_stderr.contains("can only be invoked in a `#[cfg(test)]` build"),
-        "expected non-test compile_error message, got: {activate_stderr}"
+        macro_stderr.contains("can only be invoked in a `#[cfg(test)]` build"),
+        "expected non-test compile_error message, got: {macro_stderr}"
     );
 
-    // 3. A non-test debug binary WITH `test-elide-fsync` unified still flushes.
-    let debug_bin = scratch.join("debug-unified");
-    let debug_build = compile_harness(
-        &main_rs,
-        &debug_bin,
+    // 3. Calling the hidden setter directly from a non-test debug binary WITH
+    //    `test-elide-fsync` unified still leaves durability enabled and flushes.
+    build_and_run_must_flush(
+        &direct_rs,
+        &scratch.join("debug-direct-setter"),
         &[
             "-C",
             "debug-assertions=on",
@@ -141,37 +180,24 @@ fn non_test_binaries_keep_durability_and_reject_test_activation() {
             "feature=\"test-elide-fsync\"",
         ],
     );
-    assert!(
-        debug_build.status.success(),
-        "{}",
-        String::from_utf8_lossy(&debug_build.stderr)
-    );
-    let debug_run = Command::new(&debug_bin).output().expect("run debug binary");
-    assert!(
-        debug_run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&debug_run.stderr)
+
+    // 4. A non-test debug binary WITH `test-elide-fsync` unified (no call) flushes.
+    build_and_run_must_flush(
+        &main_rs,
+        &scratch.join("debug-unified"),
+        &[
+            "-C",
+            "debug-assertions=on",
+            "--cfg",
+            "feature=\"test-elide-fsync\"",
+        ],
     );
 
-    // 4. A non-test release binary (without the feature) flushes normally.
-    let release_bin = scratch.join("release-prod");
-    let release_build = compile_harness(
+    // 5. A non-test release binary (without the feature) flushes normally.
+    build_and_run_must_flush(
         &main_rs,
-        &release_bin,
+        &scratch.join("release-prod"),
         &["-C", "opt-level=2", "-C", "debug-assertions=off"],
-    );
-    assert!(
-        release_build.status.success(),
-        "{}",
-        String::from_utf8_lossy(&release_build.stderr)
-    );
-    let release_run = Command::new(&release_bin)
-        .output()
-        .expect("run release binary");
-    assert!(
-        release_run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&release_run.stderr)
     );
 
     let _ = fs::remove_dir_all(&scratch);

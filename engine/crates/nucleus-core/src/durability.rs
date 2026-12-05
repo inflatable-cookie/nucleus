@@ -18,7 +18,10 @@ compile_error!("`nucleus-core/test-elide-fsync` cannot be enabled in a release b
 #[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
 use std::{
     cell::Cell,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 #[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
@@ -29,12 +32,41 @@ thread_local! {
     static FORCE_FSYNC: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Returns `true` only when executing inside a Cargo test binary
+/// (`.../deps/<name>-<16-hex-hash>`), preventing activation in any non-test
+/// executable even if the hidden setter is called directly.
+#[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
+fn is_cargo_test_binary() -> bool {
+    static RESULT: OnceLock<bool> = OnceLock::new();
+    *RESULT.get_or_init(|| {
+        let Ok(exe) = std::env::current_exe() else {
+            return false;
+        };
+        let in_deps = exe
+            .parent()
+            .and_then(|parent| parent.file_name())
+            .is_some_and(|name| name == "deps");
+        if !in_deps {
+            return false;
+        }
+        let Some(stem) = exe.file_stem().and_then(|s| s.to_str()) else {
+            return false;
+        };
+        let Some((_, hash)) = stem.rsplit_once('-') else {
+            return false;
+        };
+        hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+    })
+}
+
 /// Internal entry point expanded only by [`crate::enable_test_fsync_elision!`]
-/// inside `#[cfg(test)]` code.
+/// inside `#[cfg(test)]` code. Ignores calls from non-test executables.
 #[doc(hidden)]
 #[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
 pub fn __set_test_fsync_elision_from_cfg_test() {
-    TEST_FSYNC_ELIDED.store(true, Ordering::Relaxed);
+    if is_cargo_test_binary() {
+        TEST_FSYNC_ELIDED.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Opts the current test process into eliding filesystem flushes.
@@ -62,7 +94,9 @@ macro_rules! enable_test_fsync_elision {
 pub fn is_fsync_elided() -> bool {
     #[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
     {
-        TEST_FSYNC_ELIDED.load(Ordering::Relaxed) && !FORCE_FSYNC.with(Cell::get)
+        TEST_FSYNC_ELIDED.load(Ordering::Relaxed)
+            && !FORCE_FSYNC.with(Cell::get)
+            && is_cargo_test_binary()
     }
     #[cfg(not(all(debug_assertions, feature = "test-elide-fsync")))]
     {
