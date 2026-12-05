@@ -100,15 +100,37 @@ when the outcome of a send is uncertain. See [Spec 070](docs/knowledge/specs/070
 
 ## Validate
 
-For Rust changes, run `effigy engine:fmt` and scope `effigy engine:check`,
-`effigy engine:clippy` and `effigy engine:nextest` with `-p <crate>` for each
-affected crate. Put `--platform any` before `engine:check` and
-`engine:clippy` for `nucleus-core`, `nucleus-acp`, `nucleus-forge` and
-`nucleus-hosts`. Use it with `engine:nextest` for core, ACP and forge, for
-example `effigy --platform any engine:nextest -p nucleus-core`. Run
-`effigy --platform local engine:nextest -p nucleus-hosts` because its
-process-inventory fixtures need a reliable host census. Keep workspace runs
-and other crates local. Run the selectors serially. Full workspace validation and `effigy qa` belong to
+For Rust changes, run each selector once, with every affected crate, and keep
+the selectors serial:
+
+```sh
+effigy engine:fmt
+effigy engine:clippy -p nucleus-core -p nucleus-store
+effigy engine:nextest -p nucleus-core -p nucleus-store
+```
+
+All affected crates in one `-p A -p B` invocation share one target directory,
+so their common dependencies build once; a separate `-p` run per crate rebuilds
+shared dependencies because per-package feature resolution differs.
+
+`effigy engine:clippy` runs `--all-targets --all-features`, so it checks at
+least the same code as `effigy engine:check` and adds the lint. Run
+`engine:check` only where clippy cannot run.
+
+Every crate validates on this host. Leave `--platform` unset, or pass
+`--platform local` to be explicit. Do not pass `--platform any`: it asks Barge
+for a machine and Barge sends the crate to a remote host whenever one is free.
+That host has its own cold target and cache, so one task's validation splits
+across two machines.
+
+Name a Linux run only when the change touches `cfg(target_os)` or other
+Linux-specific code, and run it once for those crates:
+
+```sh
+effigy --platform linux-x86_64 engine:nextest -p <crate> -p <crate>
+```
+
+Full workspace validation and `effigy qa` belong to
 [milestone QA](docs/knowledge/contracts/milestone-qa.md), an ordinary
 report-only task pinned to one published `main` commit.
 

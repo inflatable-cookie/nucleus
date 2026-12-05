@@ -369,9 +369,10 @@ on record. Retry authorizes a new round through the usual merge gates.
 ### Manual merges of Nucleus PRs
 
 Before merging a Nucleus PR by hand, fetch `origin/main` and merge its tip with
-the reviewed PR head in a scratch checkout. For each affected Rust crate, run
-`effigy engine:check --tests -p <crate>` on that tree. If main has moved since the
-PR's checks ran, also run `effigy engine:clippy -p <crate>` there. Record the
+the reviewed PR head in a scratch checkout. Then run
+`effigy engine:clippy -p <crate> -p <crate>` once on that tree with every
+affected Rust crate, as [Validate](../../../AGENTS.md#validate) describes: it
+covers the tests `engine:check --tests` used to and adds the lint. Record the
 base, head and tested tree. Recheck the base immediately before merging at the
 exact head. If the base moved, rebuild the merge result and repeat the checks.
 
