@@ -2,21 +2,26 @@ use std::collections::BTreeMap;
 
 use axum::{
     Extension, Json, Router,
+    body::Bytes,
     extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State, rejection::JsonRejection},
     http::{HeaderMap, StatusCode, request::Parts},
     response::{IntoResponse, Response},
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
 };
 use nucleus_core::{
     Authority, ReportArtifact,
     profiles::{BriefPolicy, Complexity},
 };
-use nucleus_store::planning::{
-    CheckpointHandoff, CheckpointHandoffInput, Decision, DecisionAnswerInput, DecisionInput,
-    History, Horizon, Item, ItemContent, ItemDisposition, ItemKind, ItemState, ItemWithTimes, Lane,
-    LaneDisposition, LaneDocument, LaneSequence, MAX_TEXT_BYTES, Plan, PlanLane, RecordKind,
-    SequenceAssessment, SequenceAssessmentInput, SequenceGrantFence, SequencePromotion,
-    SequenceStep,
+use nucleus_store::{
+    StoreError,
+    planning::{
+        CheckpointHandoff, CheckpointHandoffInput, CreateMilestoneInput, Decision,
+        DecisionAnswerInput, DecisionInput, History, Horizon, Item, ItemContent, ItemDisposition,
+        ItemKind, ItemState, ItemWithTimes, Lane, LaneDisposition, LaneDocument, LaneSequence,
+        MAX_TEXT_BYTES, Milestone, MilestoneTargetKind, MilestoneWriteResult, Plan, PlanLane,
+        RecordKind, SequenceAssessment, SequenceAssessmentInput, SequenceGrantFence,
+        SequencePromotion, SequenceStep, UpdateMilestoneInput,
+    },
 };
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +68,7 @@ pub(super) fn routes() -> Router<Api> {
             post(add_task).layer(DefaultBodyLimit::disable()),
         )
         .route("/v1/planning/items/{id}/promote", post(promote))
+        .nest("/v1/projects/{project}", milestone_routes())
         .nest("/v1/planning/{project}", controller_project_routes())
         // A separate prefix keeps unqualified record paths out of the project namespace.
         .nest("/v1/planning-current", controller_project_routes())
@@ -149,6 +155,7 @@ async fn put_run_lane(
 /// The controller API and the paired board mount the same planning handlers.
 pub(super) fn project_routes() -> Router<Api> {
     lane_routes()
+        .merge(milestone_routes())
         .route("/items", get(items).post(add_item))
         .route("/items/{id}", put(edit_item))
         .route("/items/{id}/park", post(park_item))
@@ -190,6 +197,21 @@ fn lane_routes() -> Router<Api> {
             "/lanes/{key}/sequence/authorizations/{id}/revoke",
             post(revoke_sequence),
         )
+        .layer(DefaultBodyLimit::max(PLANNING_BODY_LIMIT))
+}
+
+fn milestone_routes() -> Router<Api> {
+    Router::new()
+        .route("/milestones", get(milestones).post(create_milestone))
+        .route("/milestones/{id}", get(get_milestone).put(edit_milestone))
+        .route("/milestones/{id}/lanes", post(add_milestone_lane))
+        .route(
+            "/milestones/{id}/lanes/{lane}",
+            delete(remove_milestone_lane),
+        )
+        .route("/milestones/{id}/reopen", post(reopen_milestone))
+        .route("/milestones/{id}/activate", post(activate_milestone))
+        .route("/milestones/{id}/cancel", post(cancel_milestone))
         .layer(DefaultBodyLimit::max(PLANNING_BODY_LIMIT))
 }
 
@@ -1236,6 +1258,318 @@ async fn answer_checkin(
         answer,
         source,
     )?))
+}
+
+#[derive(Deserialize)]
+struct MilestoneLanePath {
+    id: String,
+    lane: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MilestoneCreateRequest {
+    id: Option<String>,
+    title: String,
+    #[serde(default)]
+    scope: String,
+    target_kind: MilestoneTargetKind,
+    #[serde(default)]
+    report_lane_key: Option<String>,
+    #[serde(default)]
+    lanes: Vec<String>,
+    #[serde(default)]
+    request_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MilestoneEditRequest {
+    revision: i64,
+    title: String,
+    #[serde(default)]
+    scope: String,
+    target_kind: MilestoneTargetKind,
+    #[serde(default)]
+    report_lane_key: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    request_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MilestoneLaneAddRequest {
+    revision: i64,
+    #[serde(alias = "laneKey")]
+    lane: String,
+    #[serde(default)]
+    request_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MilestoneReasonRevisionRequest {
+    revision: i64,
+    reason: String,
+    #[serde(default)]
+    request_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MilestoneRevisionRequest {
+    revision: i64,
+    #[serde(default)]
+    request_id: Option<String>,
+}
+
+fn resolve_milestone_request_id(
+    headers: &HeaderMap,
+    body_request_id: Option<String>,
+) -> Result<Option<String>, ApiError> {
+    let header_request_id = headers
+        .get("idempotency-key")
+        .map(|value| value.to_str().map_err(|_| ApiError::Invalid))
+        .transpose()?
+        .map(str::to_owned);
+    match (body_request_id, header_request_id) {
+        (Some(body), Some(header)) if body != header => Err(ApiError::Invalid),
+        (Some(body), _) => Ok(Some(body)),
+        (None, header) => Ok(header),
+    }
+}
+
+async fn milestones(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+) -> Result<Json<Vec<Milestone>>, ApiError> {
+    let (state, project) = reading_in(&api, project.as_deref(), &scope).await?;
+    Ok(Json(state.store.milestones(&project)?))
+}
+
+async fn get_milestone(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(RecordPath { id }): Path<RecordPath>,
+) -> Result<Json<Milestone>, ApiError> {
+    let (state, project) = reading_in(&api, project.as_deref(), &scope).await?;
+    let milestone = state
+        .store
+        .milestone(&project, &id)?
+        .ok_or(ServiceError::Store(StoreError::PlanningMissing))?;
+    Ok(Json(milestone))
+}
+
+async fn create_milestone(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    Extension(caller): Extension<Authority>,
+    headers: HeaderMap,
+    input: Result<Json<MilestoneCreateRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<MilestoneWriteResult>), ApiError> {
+    let input = body(input)?;
+    let request_id = resolve_milestone_request_id(&headers, input.request_id)?;
+    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    let saved = state.store.create_milestone(
+        &project,
+        &CreateMilestoneInput {
+            id: input.id,
+            title: input.title,
+            scope: input.scope,
+            target_kind: input.target_kind,
+            report_lane_key: input.report_lane_key,
+            lanes: input.lanes,
+        },
+        request_id.as_deref(),
+        stamp(&caller),
+    )?;
+    if !saved.receipt.replayed {
+        api.service.planning_changes.send_replace(());
+    }
+    let status = if saved.receipt.replayed {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    Ok((status, Json(saved)))
+}
+
+async fn edit_milestone(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(RecordPath { id }): Path<RecordPath>,
+    Extension(caller): Extension<Authority>,
+    headers: HeaderMap,
+    input: Result<Json<MilestoneEditRequest>, JsonRejection>,
+) -> Result<Json<MilestoneWriteResult>, ApiError> {
+    let input = body(input)?;
+    let request_id = resolve_milestone_request_id(&headers, input.request_id)?;
+    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    let saved = state.store.update_milestone(
+        &project,
+        &id,
+        input.revision,
+        &UpdateMilestoneInput {
+            title: input.title,
+            scope: input.scope,
+            target_kind: input.target_kind,
+            report_lane_key: input.report_lane_key,
+            reason: input.reason,
+        },
+        request_id.as_deref(),
+        stamp(&caller),
+    )?;
+    if !saved.receipt.replayed {
+        api.service.planning_changes.send_replace(());
+    }
+    Ok(Json(saved))
+}
+
+async fn add_milestone_lane(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(RecordPath { id }): Path<RecordPath>,
+    Extension(caller): Extension<Authority>,
+    headers: HeaderMap,
+    input: Result<Json<MilestoneLaneAddRequest>, JsonRejection>,
+) -> Result<Json<MilestoneWriteResult>, ApiError> {
+    let input = body(input)?;
+    let request_id = resolve_milestone_request_id(&headers, input.request_id)?;
+    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    let saved = state.store.attach_milestone_lane(
+        &project,
+        &id,
+        input.revision,
+        &input.lane,
+        request_id.as_deref(),
+        stamp(&caller),
+    )?;
+    if !saved.receipt.replayed {
+        api.service.planning_changes.send_replace(());
+    }
+    Ok(Json(saved))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "axum handler accepts idempotency headers alongside optional query or JSON body"
+)]
+async fn remove_milestone_lane(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(MilestoneLanePath { id, lane }): Path<MilestoneLanePath>,
+    Extension(caller): Extension<Authority>,
+    headers: HeaderMap,
+    query: Result<Query<MilestoneReasonRevisionRequest>, axum::extract::rejection::QueryRejection>,
+    raw_body: Bytes,
+) -> Result<Json<MilestoneWriteResult>, ApiError> {
+    let input: MilestoneReasonRevisionRequest = if raw_body.is_empty() {
+        query
+            .map(|Query(value)| value)
+            .map_err(|_| ApiError::Invalid)?
+    } else {
+        serde_json::from_slice(&raw_body).map_err(|_| ApiError::Invalid)?
+    };
+    let request_id = resolve_milestone_request_id(&headers, input.request_id)?;
+    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    let saved = state.store.detach_milestone_lane(
+        &project,
+        &id,
+        input.revision,
+        &lane,
+        &input.reason,
+        request_id.as_deref(),
+        stamp(&caller),
+    )?;
+    if !saved.receipt.replayed {
+        api.service.planning_changes.send_replace(());
+    }
+    Ok(Json(saved))
+}
+
+async fn reopen_milestone(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(RecordPath { id }): Path<RecordPath>,
+    Extension(caller): Extension<Authority>,
+    headers: HeaderMap,
+    input: Result<Json<MilestoneReasonRevisionRequest>, JsonRejection>,
+) -> Result<Json<MilestoneWriteResult>, ApiError> {
+    let input = body(input)?;
+    let request_id = resolve_milestone_request_id(&headers, input.request_id)?;
+    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    let saved = state.store.reopen_milestone(
+        &project,
+        &id,
+        input.revision,
+        &input.reason,
+        request_id.as_deref(),
+        stamp(&caller),
+    )?;
+    if !saved.receipt.replayed {
+        api.service.planning_changes.send_replace(());
+    }
+    Ok(Json(saved))
+}
+
+async fn activate_milestone(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(RecordPath { id }): Path<RecordPath>,
+    Extension(caller): Extension<Authority>,
+    headers: HeaderMap,
+    input: Result<Json<MilestoneRevisionRequest>, JsonRejection>,
+) -> Result<Json<MilestoneWriteResult>, ApiError> {
+    let input = body(input)?;
+    let request_id = resolve_milestone_request_id(&headers, input.request_id)?;
+    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    let saved = state.store.activate_milestone(
+        &project,
+        &id,
+        input.revision,
+        request_id.as_deref(),
+        stamp(&caller),
+    )?;
+    if !saved.receipt.replayed {
+        api.service.planning_changes.send_replace(());
+    }
+    Ok(Json(saved))
+}
+
+async fn cancel_milestone(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(RecordPath { id }): Path<RecordPath>,
+    Extension(caller): Extension<Authority>,
+    headers: HeaderMap,
+    input: Result<Json<MilestoneReasonRevisionRequest>, JsonRejection>,
+) -> Result<Json<MilestoneWriteResult>, ApiError> {
+    let input = body(input)?;
+    let request_id = resolve_milestone_request_id(&headers, input.request_id)?;
+    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    let saved = state.store.cancel_milestone(
+        &project,
+        &id,
+        input.revision,
+        &input.reason,
+        request_id.as_deref(),
+        stamp(&caller),
+    )?;
+    if !saved.receipt.replayed {
+        api.service.planning_changes.send_replace(());
+    }
+    Ok(Json(saved))
 }
 
 async fn history(

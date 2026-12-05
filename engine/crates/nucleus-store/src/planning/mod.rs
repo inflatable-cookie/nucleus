@@ -1,13 +1,16 @@
 //! Project-scoped planning records and their append-only history.
 
 pub(super) mod decisions;
+mod milestone;
 mod model;
 mod sequence;
 mod sequence_execution;
 mod sequence_handoff;
+pub use milestone::*;
 pub use sequence::*;
 pub use sequence_execution::*;
 pub use sequence_handoff::*;
+pub(super) const MILESTONE_SCHEMA: &str = include_str!("milestone.sql");
 pub(super) const SEQUENCE_EXECUTION_SCHEMA: &str = include_str!("sequence_execution.sql");
 pub(super) const SEQUENCE_SCHEMA: &str = include_str!("sequence.sql");
 mod removal;
@@ -713,17 +716,23 @@ impl RecordKind {
             Self::Lane => "lane",
             Self::Item => "item",
             Self::Decision => "decision",
+            Self::Milestone => "milestone",
         }
     }
 
-    const fn table(self) -> &'static str {
+    const fn table(self) -> Option<&'static str> {
         match self {
-            Self::Plan => "planning_plans",
-            Self::Lane => "planning_lanes",
-            Self::Item => "planning_items",
-            Self::Decision => "planning_decisions",
+            Self::Plan => Some("planning_plans"),
+            Self::Lane => Some("planning_lanes"),
+            Self::Item => Some("planning_items"),
+            Self::Decision => Some("planning_decisions"),
+            Self::Milestone => None,
         }
     }
+}
+
+fn table_name(kind: RecordKind) -> Result<&'static str, StoreError> {
+    kind.table().ok_or(StoreError::PlanningInput)
 }
 
 fn read<T: DeserializeOwned>(
@@ -734,7 +743,7 @@ fn read<T: DeserializeOwned>(
 ) -> Result<Option<T>, StoreError> {
     let mut query = connection.prepare_cached(&format!(
         "SELECT snapshot FROM {} WHERE project = ?1 AND id = ?2",
-        kind.table()
+        table_name(kind)?
     ))?;
     Ok(query
         .query_row([project, id], |row| decode(row, 0))
@@ -757,7 +766,7 @@ fn list<T: DeserializeOwned>(
 ) -> Result<Vec<T>, StoreError> {
     let mut query = connection.prepare_cached(&format!(
         "SELECT snapshot FROM {} WHERE project = ?1 ORDER BY id",
-        kind.table()
+        table_name(kind)?
     ))?;
     let rows = query.query_map([project], |row| decode(row, 0))?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -796,7 +805,7 @@ fn insert<T: Serialize>(
 ) -> Result<(), StoreError> {
     let snapshot = serde_json::to_string(record)?;
     let count = tx.execute(
-        &format!("INSERT INTO {} (project, id, snapshot) VALUES (?1, ?2, ?3) ON CONFLICT (project, id) DO NOTHING", kind.table()),
+        &format!("INSERT INTO {} (project, id, snapshot) VALUES (?1, ?2, ?3) ON CONFLICT (project, id) DO NOTHING", table_name(kind)?),
         params![project, id, snapshot],
     )?;
     if count == 0 {
@@ -816,7 +825,7 @@ fn save<T: Serialize>(
 ) -> Result<(), StoreError> {
     let snapshot = serde_json::to_string(record)?;
     tx.execute(
-        &format!("INSERT INTO {} (project, id, snapshot) VALUES (?1, ?2, ?3) ON CONFLICT (project, id) DO UPDATE SET snapshot = excluded.snapshot", kind.table()),
+        &format!("INSERT INTO {} (project, id, snapshot) VALUES (?1, ?2, ?3) ON CONFLICT (project, id) DO UPDATE SET snapshot = excluded.snapshot", table_name(kind)?),
         params![project, id, snapshot],
     )?;
     record_history(tx, kind, project, id, action, &snapshot, stamp)

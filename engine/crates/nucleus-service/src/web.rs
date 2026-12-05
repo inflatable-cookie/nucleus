@@ -1955,7 +1955,25 @@ impl IntoResponse for ApiError {
                 "Board pairings were cleared, but session storage could not confirm durability."
                     .into(),
             ),
-            Self::Service(error) => (service_error_status(&error), error.to_string()),
+            Self::Service(error) => {
+                let status = service_error_status(&error);
+                let payload = match &error {
+                    ServiceError::Store(
+                        nucleus_store::StoreError::MilestoneConflict { current }
+                        | nucleus_store::StoreError::MilestoneStateConflict { current, .. },
+                    ) => json!({ "error": error.to_string(), "currentRevision": current }),
+                    ServiceError::Store(
+                        nucleus_store::StoreError::MilestoneMembershipConflict { lane, milestone },
+                    ) => json!({
+                        "error": error.to_string(),
+                        "code": "membership_conflict",
+                        "laneKey": lane,
+                        "milestoneId": milestone,
+                    }),
+                    _ => json!({ "error": error.to_string() }),
+                };
+                return (status, Json(payload)).into_response();
+            }
         };
         (status, Json(json!({"error": message}))).into_response()
     }
@@ -1987,6 +2005,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
         | ServiceError::TaskReferenceNeedsRepository
         | ServiceError::Store(
             nucleus_store::StoreError::PlanningInput
+            | nucleus_store::StoreError::MilestoneInput(_)
             | nucleus_store::StoreError::DuplicateDecisionOptionLabel,
         )
         | ServiceError::Project
@@ -2040,6 +2059,10 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
             | nucleus_store::StoreError::NumbersNeedSeed
             | nucleus_store::StoreError::SequenceConflict { .. }
             | nucleus_store::StoreError::SequenceFence(_)
+            | nucleus_store::StoreError::MilestoneConflict { .. }
+            | nucleus_store::StoreError::MilestoneStateConflict { .. }
+            | nucleus_store::StoreError::MilestoneMembershipConflict { .. }
+            | nucleus_store::StoreError::MilestoneRule(_)
             | nucleus_store::StoreError::PlanningConflict
             | nucleus_store::StoreError::ProjectCleanupPending,
         ) => StatusCode::CONFLICT,

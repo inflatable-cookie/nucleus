@@ -6,9 +6,13 @@ use nucleus_core::{
     Answer, Authority, Command, Head, Phase, PullRequest, QueuePriority, ReportArtifact,
     profiles::Complexity,
 };
-use nucleus_store::planning::{
-    CheckpointHandoffInput, DecisionInput, ItemContent, ItemDisposition, ItemKind, ItemState,
-    LaneDisposition, LaneDocument, Plan, SequenceAssessmentInput, SequencePromotion, SequenceStep,
+use nucleus_store::{
+    StoreError,
+    planning::{
+        CheckpointHandoffInput, CreateMilestoneInput, DecisionInput, ItemContent, ItemDisposition,
+        ItemKind, ItemState, LaneDisposition, LaneDocument, MilestoneTargetKind, Plan,
+        SequenceAssessmentInput, SequencePromotion, SequenceStep, UpdateMilestoneInput,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -47,8 +51,17 @@ pub(super) async fn dispatch(
         "task_next" => task_next(service, actor, arguments).await,
         "task_history" => task_history(service, arguments).await,
         "lane_sequence_get" => lane_sequence_get(service, arguments).await,
+        "milestone_list" => milestone_list(service, arguments).await,
+        "milestone_get" => milestone_get(service, arguments).await,
         "attention_list" => attention_list(service, actor, arguments).await,
         // Planning & item writes
+        "milestone_add" => milestone_add(service, actor, arguments).await,
+        "milestone_edit" => milestone_edit(service, actor, arguments).await,
+        "milestone_lane_add" => milestone_lane_add(service, actor, arguments).await,
+        "milestone_lane_remove" => milestone_lane_remove(service, actor, arguments).await,
+        "milestone_reopen" => milestone_reopen(service, actor, arguments).await,
+        "milestone_activate" => milestone_activate(service, actor, arguments).await,
+        "milestone_cancel" => milestone_cancel(service, actor, arguments).await,
         "lane_sequence_set" => lane_sequence_set(service, actor, arguments).await,
         "lane_checkpoint_prepare" => lane_checkpoint_prepare(service, actor, arguments).await,
         "lane_sequence_assess" => lane_sequence_assess(service, actor, arguments).await,
@@ -616,7 +629,262 @@ async fn lane_wakeup_acknowledge(
             &ControllerScope::default(),
         )
         .await?;
-    Ok(json!({"id": args.id}))
+    Ok(json!({ "id": args.id }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MilestoneGetArgs {
+    project: String,
+    id: String,
+}
+
+async fn milestone_list(service: &Service, arguments: Value) -> ToolResult {
+    let args: ProjectArgs = parse_args(arguments)?;
+    let (state, project) = service
+        .planning_read_in_scope(Some(&args.project), &ControllerScope::default())
+        .await?;
+    let milestones = state.store.milestones(&project)?;
+    Ok(json!({ "project": project, "milestones": milestones }))
+}
+
+async fn milestone_get(service: &Service, arguments: Value) -> ToolResult {
+    let args: MilestoneGetArgs = parse_args(arguments)?;
+    let (state, project) = service
+        .planning_read_in_scope(Some(&args.project), &ControllerScope::default())
+        .await?;
+    let milestone = state
+        .store
+        .milestone(&project, &args.id)?
+        .ok_or(StoreError::PlanningMissing)?;
+    to_json(&milestone)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MilestoneAddArgs {
+    project: String,
+    id: Option<String>,
+    title: String,
+    #[serde(default)]
+    scope: String,
+    target_kind: MilestoneTargetKind,
+    #[serde(default)]
+    report_lane_key: Option<String>,
+    #[serde(default)]
+    lanes: Vec<String>,
+    #[serde(default)]
+    request_id: Option<String>,
+}
+
+async fn milestone_add(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: MilestoneAddArgs = parse_args(arguments)?;
+    let (mut state, project) = service
+        .planning_state_in_scope(Some(&args.project), &ControllerScope::default())
+        .await?;
+    let saved = state.store.create_milestone(
+        &project,
+        &CreateMilestoneInput {
+            id: args.id,
+            title: args.title,
+            scope: args.scope,
+            target_kind: args.target_kind,
+            report_lane_key: args.report_lane_key,
+            lanes: args.lanes,
+        },
+        args.request_id.as_deref(),
+        stamp(&actor.authority()),
+    )?;
+    if !saved.receipt.replayed {
+        service.planning_changes.send_replace(());
+    }
+    to_json(&saved)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MilestoneEditArgs {
+    project: String,
+    id: String,
+    revision: i64,
+    title: String,
+    #[serde(default)]
+    scope: String,
+    target_kind: MilestoneTargetKind,
+    #[serde(default)]
+    report_lane_key: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    request_id: Option<String>,
+}
+
+async fn milestone_edit(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: MilestoneEditArgs = parse_args(arguments)?;
+    let (mut state, project) = service
+        .planning_state_in_scope(Some(&args.project), &ControllerScope::default())
+        .await?;
+    let saved = state.store.update_milestone(
+        &project,
+        &args.id,
+        args.revision,
+        &UpdateMilestoneInput {
+            title: args.title,
+            scope: args.scope,
+            target_kind: args.target_kind,
+            report_lane_key: args.report_lane_key,
+            reason: args.reason,
+        },
+        args.request_id.as_deref(),
+        stamp(&actor.authority()),
+    )?;
+    if !saved.receipt.replayed {
+        service.planning_changes.send_replace(());
+    }
+    to_json(&saved)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MilestoneLaneAddArgs {
+    project: String,
+    id: String,
+    revision: i64,
+    lane: String,
+    #[serde(default)]
+    request_id: Option<String>,
+}
+
+async fn milestone_lane_add(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: MilestoneLaneAddArgs = parse_args(arguments)?;
+    let (mut state, project) = service
+        .planning_state_in_scope(Some(&args.project), &ControllerScope::default())
+        .await?;
+    let saved = state.store.attach_milestone_lane(
+        &project,
+        &args.id,
+        args.revision,
+        &args.lane,
+        args.request_id.as_deref(),
+        stamp(&actor.authority()),
+    )?;
+    if !saved.receipt.replayed {
+        service.planning_changes.send_replace(());
+    }
+    to_json(&saved)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MilestoneLaneRemoveArgs {
+    project: String,
+    id: String,
+    revision: i64,
+    lane: String,
+    reason: String,
+    #[serde(default)]
+    request_id: Option<String>,
+}
+
+async fn milestone_lane_remove(
+    service: &Service,
+    actor: &McpActor,
+    arguments: Value,
+) -> ToolResult {
+    let args: MilestoneLaneRemoveArgs = parse_args(arguments)?;
+    let (mut state, project) = service
+        .planning_state_in_scope(Some(&args.project), &ControllerScope::default())
+        .await?;
+    let saved = state.store.detach_milestone_lane(
+        &project,
+        &args.id,
+        args.revision,
+        &args.lane,
+        &args.reason,
+        args.request_id.as_deref(),
+        stamp(&actor.authority()),
+    )?;
+    if !saved.receipt.replayed {
+        service.planning_changes.send_replace(());
+    }
+    to_json(&saved)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MilestoneReasonArgs {
+    project: String,
+    id: String,
+    revision: i64,
+    reason: String,
+    #[serde(default)]
+    request_id: Option<String>,
+}
+
+async fn milestone_reopen(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: MilestoneReasonArgs = parse_args(arguments)?;
+    let (mut state, project) = service
+        .planning_state_in_scope(Some(&args.project), &ControllerScope::default())
+        .await?;
+    let saved = state.store.reopen_milestone(
+        &project,
+        &args.id,
+        args.revision,
+        &args.reason,
+        args.request_id.as_deref(),
+        stamp(&actor.authority()),
+    )?;
+    if !saved.receipt.replayed {
+        service.planning_changes.send_replace(());
+    }
+    to_json(&saved)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MilestoneRevisionArgs {
+    project: String,
+    id: String,
+    revision: i64,
+    #[serde(default)]
+    request_id: Option<String>,
+}
+
+async fn milestone_activate(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: MilestoneRevisionArgs = parse_args(arguments)?;
+    let (mut state, project) = service
+        .planning_state_in_scope(Some(&args.project), &ControllerScope::default())
+        .await?;
+    let saved = state.store.activate_milestone(
+        &project,
+        &args.id,
+        args.revision,
+        args.request_id.as_deref(),
+        stamp(&actor.authority()),
+    )?;
+    if !saved.receipt.replayed {
+        service.planning_changes.send_replace(());
+    }
+    to_json(&saved)
+}
+
+async fn milestone_cancel(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: MilestoneReasonArgs = parse_args(arguments)?;
+    let (mut state, project) = service
+        .planning_state_in_scope(Some(&args.project), &ControllerScope::default())
+        .await?;
+    let saved = state.store.cancel_milestone(
+        &project,
+        &args.id,
+        args.revision,
+        &args.reason,
+        args.request_id.as_deref(),
+        stamp(&actor.authority()),
+    )?;
+    if !saved.receipt.replayed {
+        service.planning_changes.send_replace(());
+    }
+    to_json(&saved)
 }
 
 #[derive(Deserialize)]

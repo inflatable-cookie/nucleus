@@ -1002,11 +1002,13 @@ async fn print_control_response(response: reqwest::Response, board_link: bool) -
     }
     let result: Value = response.json().await?;
     if !status.is_success() {
-        return Err(result["error"]
-            .as_str()
-            .unwrap_or("engine command failed")
-            .to_owned()
-            .into());
+        let detail = result["error"].as_str().unwrap_or("engine command failed");
+        if let Some(current) = result["currentRevision"].as_i64()
+            && !detail.contains(&current.to_string())
+        {
+            return Err(format!("{detail} (current revision: {current})").into());
+        }
+        return Err(detail.to_owned().into());
     }
     if board_link {
         println!("{}", result["url"].as_str().ok_or("invalid board link")?);
