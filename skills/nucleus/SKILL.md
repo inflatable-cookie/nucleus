@@ -60,15 +60,19 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   answer relayed in chat, use `lane.checkin.answer [PROJECT] ID OPTION
   --reason TEXT [--relayed QUOTE]`; `OPTION` is `continue`, `redirect` or
   `pause`, and `--relayed` carries the exact words. MCP exposes no
-  authorization, revocation or check-in-answer tool. The Project Plan and
-  Roadmap show sequence progress; the Inbox shows the handoff and
-  actions. See [Spec 074](../../docs/knowledge/specs/074-lane-sequencing.md#surfaces)
-  for the fences and recovery rules.
+  authorization, revocation or check-in-answer tool. Get `ID` from the `id` in
+  the `lane.sequence.handoff` result, `checkin.id` on a pending decision from
+  `decision.list --pending`, or `pendingDecisions[].checkin.id` in MCP
+  `attention_list`. The Project Plan and Roadmap show sequence progress; the
+  Inbox shows the handoff and actions. See
+  [Spec 074](../../docs/knowledge/specs/074-lane-sequencing.md#surfaces) for the
+  fences and recovery rules.
 - Use one batch task for a highly repetitive sweep across hundreds or
   thousands of items in one repository. For ordinary work, keep one task per
-  item. A batch is one small brief plus a separate manifest, split into at most
-  32 shards and bounded waves; it keeps the corpus out of the brief and limits
-  branches and PRs. Set `queue.batch` in the brief front matter:
+  item. A batch uses one brief and a separate manifest, split into bounded
+  waves across at most 32 shards, which limits branches and PRs. See
+  [Spec 073](../../docs/knowledge/specs/073-batch-tasks.md).
+- Configure it with `queue.batch` in the brief front matter:
 
   ```yaml
   queue:
@@ -86,9 +90,10 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   threads after that many completed waves. `reviewMode` defaults to `final`
   (review each shard PR once) and can be `wave` (review each wave before
   continuing). `exceptionSweep` defaults to enabled and may set `complexity`
-  and `profileRequest`. `queue.batch` requires a manifest;
-  a manifest without it uses the defaults. Batch settings and items cannot be
-  amended, and batches cannot be report-only or review-entry tasks.
+  and `profileRequest`. A `queue.batch` brief requires a manifest; a manifest
+  without `queue.batch` uses these defaults.
+  Batch settings and items cannot be amended, and batches cannot be
+  report-only or review-entry tasks.
 - Admit with `nucleus task.add [PROJECT] --manifest PATH`, sending the brief on
   stdin. Each JSON manifest has `version: 1` and a nonempty `items` array;
   every item needs a unique `id` and JSON `payload`, while optional `shardKey`
@@ -103,12 +108,13 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   `nucleus answer REF --shard INDEX accept HEAD REASON` or
   `work TEXT`, `nucleus move REF PHASE --shard INDEX`, and
   `nucleus recheck REF --shard INDEX --version VERSION`. MCP `task_answer`,
-  `task_move` and `task_recheck` take the matching `shard` index. After the
-  default finite exception sweep, unresolved failures raise `BatchExceptions`:
-  `accept HEAD REASON` proceeds with the exceptions recorded in the final
-  report; `work TEXT` supplies guidance for one more finite retry. Set
-  `queue.batch.exceptionSweep.enabled: false` to skip the default sweep.
-  Skipped items are recorded and do not block completion.
+  `task_move` and `task_recheck` take the matching `shard` index.
+- When enabled (the default), the exception sweep retries failures once.
+  Remaining failures, or failures when the sweep is disabled, raise
+  `BatchExceptions`. Answer `accept HEAD REASON` to proceed with exceptions
+  recorded in the final report, or `work TEXT` to give guidance for one more
+  finite retry. Set `queue.batch.exceptionSweep.enabled: false` to skip the
+  sweep. Skipped items are recorded and do not block completion.
 - List leads and papercuts with `item.list`. Use `item.add`, `item.edit`,
   `item.park`, `item.drop` or `item.reopen` to maintain them. Reopen a parked or dropped item with `item.reopen [PROJECT] ID [--note NOTE]`; a due revisit stays parked until reopened. Promote approved work with
   `item.promote [PROJECT] ID`. Use `--repository OWNER/REPO` to select a
