@@ -7,13 +7,15 @@ use nucleus_core::{
     batch::{ShardPhase, WaveComplete, valid_outcomes},
 };
 use nucleus_store::{
-    EventDraft, StoreError, TaskRow,
+    EventDraft, StoreError, TaskRow, TellSubmission,
     batch::{Execution, ItemResult, ShardException, WaveChange},
 };
 use nucleus_work::WorkError;
 use tokio::time::Instant;
 
 use crate::{Service, ServiceError, State, event, schedule::Priority, volume::Limit};
+
+pub(super) const BATCH_EXCEPTION_NOTICE_PREFIX: &str = "batch-exceptions-";
 
 impl Service {
     pub(super) async fn advance_batch_parent(&self, row: &TaskRow) -> Result<Action, ServiceError> {
@@ -188,7 +190,68 @@ impl Service {
         Ok(())
     }
 
-    pub(super) async fn ask_batch_exceptions(
+    pub(super) async fn surface_batch_exceptions(
+        &self,
+        row: &TaskRow,
+        shard: &Execution,
+        head: &Head,
+        has_failures: bool,
+    ) -> Result<Option<Action>, ServiceError> {
+        if row.task.batch_exceptions_accepted() {
+            return Ok(None);
+        }
+        if has_failures {
+            return self.ask_batch_exceptions(row, shard, head).await.map(Some);
+        }
+
+        let mut state = self.state.lock().await;
+        let key = format!("{BATCH_EXCEPTION_NOTICE_PREFIX}{}-{}", shard.id, shard.wave);
+        if state.store.has_tell_request(&key)? {
+            return Ok(None);
+        }
+        let exceptions = state
+            .store
+            .batch_exceptions(&shard.task, Some(shard.index))?;
+        if exceptions.is_empty() {
+            return Ok(None);
+        }
+        let parent = self.lookup(&state, &shard.task)?;
+        let (project, _, _) = state
+            .settings
+            .project_for_task(parent.task.identity())
+            .ok_or(ServiceError::Project)?;
+        let project = project.to_owned();
+        let mut notice = format!(
+            "Batch Exceptions for {} shard {}\n\nSkipped items\n",
+            parent.reference(),
+            shard.index,
+        );
+        append_batch_exceptions(&mut notice, &exceptions);
+        notice.push_str("\nThe shard can proceed without a planner decision.");
+        let direct = parent
+            .task
+            .identity()
+            .origin_thread
+            .as_deref()
+            .filter(|origin| !crate::web::mcp_tokens::is_mcp_actor(origin));
+        if state.store.queue_internal_tell(
+            &project,
+            &TellSubmission {
+                key: &key,
+                sender: "",
+                direct,
+                from_project: &project,
+                text: &notice,
+                recorded_at: event("batch_exceptions").at,
+                no_live_planners: &[],
+            },
+        )? {
+            self.tell_wake.notify_one();
+        }
+        Ok(None)
+    }
+
+    async fn ask_batch_exceptions(
         &self,
         row: &TaskRow,
         shard: &Execution,

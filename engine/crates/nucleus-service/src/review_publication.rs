@@ -274,8 +274,7 @@ impl Service {
     ) -> Result<Option<Action>, ServiceError> {
         let (exceptions, approvals) = {
             let state = self.state.lock().await;
-            let exceptions =
-                !row.task.batch_exceptions_accepted() && state.store.shard_failed_count(shard)? > 0;
+            let exceptions = state.store.shard_failed_count(shard)? > 0;
             let eligible = shard.reviewed_head.as_ref() == Some(&pull.head)
                 && !state.store.batch_has_unapproved_items(shard)?;
             let approvals = eligible
@@ -283,12 +282,12 @@ impl Service {
                 .transpose()?;
             (exceptions, approvals)
         };
-        if exceptions {
-            let _fence = self.effect(row).await?;
-            return self
-                .ask_batch_exceptions(row, shard, &pull.head)
-                .await
-                .map(Some);
+        let _fence = self.effect(row).await?;
+        if let Some(action) = self
+            .surface_batch_exceptions(row, shard, &pull.head, exceptions)
+            .await?
+        {
+            return Ok(Some(action));
         }
         let Some((count, summaries)) = approvals.filter(|(count, _)| *count > 0) else {
             return Ok(None);
@@ -299,7 +298,6 @@ impl Service {
         if self.dispatch_mode().await == DispatchMode::Stopped {
             return Ok(Some(Action::Wait(WaitReason::Stopping)));
         }
-        let _fence = self.effect(row).await?;
         let _projects = self.project_writes.read().await;
         if !self.forge.open_reviewable(target, &pull.head).await? {
             return Err(PublicationError::StaleHead.into());

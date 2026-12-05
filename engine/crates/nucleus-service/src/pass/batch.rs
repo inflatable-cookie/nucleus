@@ -320,8 +320,11 @@ impl Service {
             .await?;
             return Ok(Some(Action::Advance(Phase::Working)));
         }
-        if failed > 0 && !row.task.batch_exceptions_accepted() {
-            return self.ask_batch_exceptions(row, shard, head).await.map(Some);
+        if let Some(action) = self
+            .surface_batch_exceptions(row, shard, head, failed > 0)
+            .await?
+        {
+            return Ok(Some(action));
         }
         let mut updated = row.task.clone();
         updated.set_batch_phase(Phase::Closing);

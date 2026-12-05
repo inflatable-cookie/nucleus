@@ -605,7 +605,9 @@ pending wave review has approved):
    `count(state = 'leased') == 0` (or when `exceptionSweep.enabled == false`):
    - **Zero `failed` items remaining:** The shard proceeds autonomously to PR
      publication, review/approval, merge and closeout. Any `skipped` items are
-     listed in the PR body and final task report.
+     listed in the PR body and final task report. Nucleus queues an informational
+     **Batch Exceptions** notice for the responsible planner before review or
+     no-commit closeout. The shard proceeds while the notice is delivered.
    - **One or more `failed` items remaining:**
      - If `shard.head != shard.base_head`, the shard still publishes its PR with
        all `done`/`approved` work and includes a **Batch Exceptions** section

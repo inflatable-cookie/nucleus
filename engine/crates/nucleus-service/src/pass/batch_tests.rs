@@ -444,6 +444,38 @@ async fn failures_from_a_prior_wave_require_planner_attention_without_a_pr() {
 }
 
 #[tokio::test]
+async fn skipped_only_shard_queues_a_planner_notice_and_closes_without_a_commit() {
+    let (_home, service, ids) = fixture(1, 1, 1, false).await;
+    let project = service.fixture();
+    let work = service.worktrees();
+    let id = &ids[0];
+    let checkout = work.checkout(&project.checkout, REPOSITORY, id).unwrap();
+    checkout.allocate(&project.start).unwrap();
+
+    let run = reserve_wave(&service, id, &checkout, true).await;
+    complete_wave_with_skip(&service, id, &run, &project.start, None, "item-0").await;
+    let row = service.task(id).await.unwrap();
+    assert_eq!(
+        service.advance(&row, &host(RunState::Ended)).await.unwrap(),
+        Action::Advance(Phase::Closing)
+    );
+    let closing = service.task(id).await.unwrap();
+    assert!(closing.task.question().is_none());
+    assert!(closing.task.pull_request().is_none());
+
+    let mut state = service.state.lock().await;
+    state.store = Store::open(&service.storage).unwrap();
+    let notice = state.store.next_tell().unwrap().unwrap();
+    assert!(notice.text.contains("Batch Exceptions"));
+    assert!(
+        notice
+            .text
+            .contains("item-0 (skipped, 0 attempts) Already current")
+    );
+    assert_eq!(notice.to_project, crate::tests::REGISTERED_PROJECT);
+}
+
+#[tokio::test]
 async fn quiescent_restart_attributes_commits_and_keeps_unfinished_dirty_wave() {
     let (_home, service, ids) = fixture(1, 2, 3, false).await;
     let project = service.fixture();
@@ -965,6 +997,39 @@ async fn final_mode_closes_after_each_shard_publishes_and_merges_its_own_reviewe
     native_server.abort();
 }
 
+async fn complete_wave_with_skip(
+    service: &Service,
+    id: &str,
+    run: &(String, [u8; 32], serde_json::Value),
+    head: &Head,
+    done: Option<String>,
+    skipped: &str,
+) {
+    service
+        .report(
+            id,
+            &run.0,
+            &run.1,
+            Report::WaveComplete(WaveComplete {
+                wave: run.2["waveNumber"].as_i64().unwrap(),
+                head: head.clone(),
+                done_ids: done.into_iter().collect(),
+                skipped: vec![ItemReason {
+                    id: skipped.into(),
+                    reason: "Already current".into(),
+                }],
+                failed: vec![],
+                context_pressure: false,
+                code_changed: None,
+                summary: "Skipped an already current item".into(),
+            }),
+        )
+        .await
+        .unwrap();
+    let row = service.task(id).await.unwrap();
+    service.advance(&row, &host(RunState::Ended)).await.unwrap();
+}
+
 async fn complete_wave(
     service: &Service,
     id: &str,
@@ -1147,7 +1212,7 @@ async fn wave_approval_publishes_only_at_the_unchanged_head() {
         rotate_every_waves: Some(20),
         ..BatchPolicy::default()
     };
-    let (_home, mut service, ids) = configured_fixture(2, 1, 2, false, config).await;
+    let (_home, mut service, ids) = configured_fixture(2, 2, 4, false, config).await;
     let project = service.fixture();
     let mut pulls = Vec::new();
     let mut requests = Vec::new();
@@ -1159,7 +1224,13 @@ async fn wave_approval_publishes_only_at_the_unchanged_head() {
         checkout.allocate(&project.start).unwrap();
         let page = reserve_wave(&service, id, &checkout, true).await;
         let head = commit(&checkout, "Complete wave");
-        complete_wave(&service, id, &page, &head, item_ids(&page.2), vec![]).await;
+        let mut items = item_ids(&page.2);
+        if index == 0 {
+            let skipped = items.pop().unwrap();
+            complete_wave_with_skip(&service, id, &page, &head, items.pop(), &skipped).await;
+        } else {
+            complete_wave(&service, id, &page, &head, items, vec![]).await;
+        }
         Box::pin(review_wave(
             &service,
             id,
@@ -1226,11 +1297,55 @@ async fn wave_approval_publishes_only_at_the_unchanged_head() {
         ))
     ));
     assert!(pulls.lock().unwrap()[0].approval.is_none());
+    let notice = service
+        .state
+        .lock()
+        .await
+        .store
+        .next_tell()
+        .unwrap()
+        .unwrap();
+    assert!(notice.text.contains("Batch Exceptions"));
+    assert!(notice.text.contains("skipped, 0 attempts) Already current"));
+    assert!(
+        service
+            .task(&ids[0])
+            .await
+            .unwrap()
+            .task
+            .question()
+            .is_none()
+    );
+    // Make the first receipt terminal so an accidental second enqueue is observable.
+    service
+        .state
+        .lock()
+        .await
+        .store
+        .settle_tells(
+            nucleus_store::TellRows::Receipt(&notice.id),
+            nucleus_store::TellDispatch::Advance(nucleus_store::TellState::Delivered {
+                at_ms: notice.recorded_at,
+                thread: "fixture-planner".into(),
+            }),
+            notice.recorded_at,
+        )
+        .unwrap();
     pulls.lock().unwrap()[0].wire["user"]["id"] = json!(11);
     let row = service.task(&ids[0]).await.unwrap();
     assert_eq!(
         service.advance(&row, &host(RunState::Ended)).await.unwrap(),
         Action::Advance(Phase::Merging)
+    );
+    assert!(
+        service
+            .state
+            .lock()
+            .await
+            .store
+            .next_tell()
+            .unwrap()
+            .is_none()
     );
     let approved = service.task(&ids[0]).await.unwrap();
     let instance = approved.task.applied_review_instance().unwrap();
