@@ -88,6 +88,7 @@ pub fn router_with_board_and_t3_callers(
             links: HashMap::new(),
             code: None,
             sessions: SessionStore::open(service.storage.database().clone(), now_ms())?,
+            session_limit: MAX_GRANTS,
         })),
         revocations: watch::channel(()).0,
     };
@@ -112,6 +113,8 @@ struct Grants {
     links: HashMap<[u8; 32], Grant>,
     code: Option<PairCode>,
     sessions: SessionStore,
+    /// Live paired devices before the least recently used one is reclaimed.
+    session_limit: usize,
 }
 
 struct PairCode {
@@ -143,6 +146,11 @@ impl Board {
         if let Some(code) = self.grants.lock().expect("board grants").code.as_mut() {
             code.expires = Instant::now();
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_session_limit_for_test(&self, limit: usize) {
+        self.grants.lock().expect("board grants").session_limit = limit;
     }
 
     #[cfg(test)]
@@ -511,7 +519,7 @@ fn issue_session(
     let session = random_key()?;
     let (evicted, synced) = grants
         .sessions
-        .insert(&session, authority, scope, now_ms(), MAX_GRANTS)
+        .insert(&session, authority, scope, now_ms(), grants.session_limit)
         .map_err(|_| ApiError::BoardUnavailable)?;
     if evicted > 0 {
         // An evicted session must not keep its open event stream. Streams that

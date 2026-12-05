@@ -1,3 +1,8 @@
+# A hung test must fail on its own. Nextest reports a test as slow after 60s and
+# terminates it after ten periods, naming it in the output.
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 10 }
+
 # A cwd census covers the whole user, so these tests must not overlap with
 # subprocess-heavy tests in the same nextest run.
 [[profile.default.overrides]]
