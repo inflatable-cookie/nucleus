@@ -69,6 +69,7 @@ implementation it describes.
 | [072 — External MCP server for planning and task control](072-mcp-server.md) | approved; design reference |
 | [073 — Big batch tasks with sharded paged waves and opt-in wave review](073-batch-tasks.md) | approved; design reference |
 | [074 — Autonomous lane sequences and checkpoints](074-lane-sequencing.md) | approved; design reference |
+| [075 — Scope-bound milestones and barrier orchestration](075-milestones.md) | approved; design reference |
 
 ## Host adapters
 
