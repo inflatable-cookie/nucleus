@@ -205,23 +205,16 @@ async fn an_unanswered_merge_is_resent_a_minute_apart_then_handed_to_the_operato
     for body in remote.merges.lock().unwrap().iter() {
         assert_eq!(*body, json!({"sha": head, "merge_method": "merge"}));
     }
-    let stored: String =
-        rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
-            .unwrap()
-            .query_row(
-                "SELECT detail FROM events WHERE task_id = ?1 AND kind = 'merge_attempt'
-             ORDER BY sequence DESC LIMIT 1",
-                [TASK],
-                |row| row.get(0),
-            )
-            .unwrap();
+    let stored = recorded(&service).await.expect("recorded merge attempt");
     assert_eq!(
-        serde_json::from_str::<Value>(&stored).unwrap(),
-        json!({
-            "pullUrl": forge_pull(&head)["html_url"], "head": head, "base": head,
-            "unanswered": 3, "lastAttemptMs": START + 120_000,
-        })
+        stored.binding.pull_url,
+        forge_pull(&head)["html_url"].as_str().unwrap()
     );
+    assert_eq!(stored.binding.head, head);
+    assert_eq!(stored.binding.base, head);
+    assert_eq!(stored.unanswered, 3);
+    assert_eq!(stored.last_attempt_ms, START + 120_000);
+    assert_eq!(stored.receipt, None);
     let row = service.task(TASK).await.unwrap();
     assert_eq!(row.task.operator_question(), Some(&head));
     let planner = nucleus_core::Authority::Planner {
@@ -562,18 +555,16 @@ async fn a_positive_merge_receipt_followed_by_a_confirming_readback_completes() 
                     *remote.merges.lock().unwrap(),
                     [json!({"sha": head, "merge_method": "merge"})]
                 );
+                let stored = recorded(&service).await.expect("durable merge receipt");
                 assert_eq!(
-                    serde_json::from_str::<Value>(&journal_detail(&service, "merge_attempt"))
-                        .unwrap(),
-                    json!({
-                        "pullUrl": forge_pull(head)["html_url"],
-                        "head": head,
-                        "base": base,
-                        "unanswered": 0,
-                        "lastAttemptMs": START,
-                        "receipt": RECEIPT_SHA,
-                    })
+                    stored.binding.pull_url,
+                    forge_pull(head)["html_url"].as_str().unwrap()
                 );
+                assert_eq!(stored.binding.head, *head);
+                assert_eq!(stored.binding.base.as_str(), base);
+                assert_eq!(stored.unanswered, 0);
+                assert_eq!(stored.last_attempt_ms, START);
+                assert_eq!(stored.receipt.as_ref().map(Head::as_str), Some(RECEIPT_SHA));
                 // Dropping the pass interrupts the client while its GET is in flight.
             }
             remote.release.notify_one();
@@ -640,17 +631,9 @@ async fn the_final_closeout_read_hands_off_a_conflicting_receipt_before_touching
         assert_eq!(scheduled(&service).await, Action::Advance(Phase::Closing));
         let before = service.task(TASK).await.unwrap();
         let stored = recorded(&service).await.unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(&journal_detail(&service, "merge_attempt")).unwrap(),
-            json!({
-                "pullUrl": stored.binding.pull_url,
-                "head": stored.binding.head,
-                "base": stored.binding.base,
-                "unanswered": 0,
-                "lastAttemptMs": START,
-                "receipt": RECEIPT_SHA,
-            })
-        );
+        assert_eq!(stored.unanswered, 0);
+        assert_eq!(stored.last_attempt_ms, START);
+        assert_eq!(stored.receipt.as_ref().map(Head::as_str), Some(RECEIPT_SHA));
         let checkout_path = {
             let worktrees = service.worktrees();
             let checkout = worktrees
@@ -1001,11 +984,15 @@ async fn a_positive_reply_whose_receipt_cannot_be_saved_does_not_start_readback(
                     MergeClaim::Claimed(_)
                 ));
             } else {
-                database.execute_batch(
-                    "CREATE TRIGGER reject_receipt BEFORE INSERT ON events
+                // Fault injection: the trigger fails the durable receipt write
+                // that the service commits before it starts the readback.
+                database
+                    .execute_batch(
+                        "CREATE TRIGGER inject_receipt_write_fault BEFORE INSERT ON events
                      WHEN NEW.kind = 'merge_attempt' AND json_extract(NEW.detail, '$.receipt') IS NOT NULL
-                     BEGIN SELECT RAISE(ABORT, 'fixture rejects receipt'); END;"
-                ).unwrap();
+                     BEGIN SELECT RAISE(ABORT, 'fixture rejects receipt'); END;",
+                    )
+                    .unwrap();
             }
             remote.hold_nth("pull", 1);
             remote.release.notify_one();
@@ -1050,13 +1037,18 @@ async fn pending_checks_after_a_positive_merge_receipt_still_leave_the_merge_wit
 
     remote.checks_pending.store(true, Ordering::Relaxed);
     let service = restarted(service, &remote, 59_999);
-    let attempt: Value = serde_json::from_str(&journal_detail(&service, "merge_attempt")).unwrap();
+    let attempt = recorded(&service).await.expect("durable merge receipt");
     assert_eq!(
-        attempt,
-        json!({
-            "pullUrl": forge_pull(&head)["html_url"], "head": head, "base": head,
-            "unanswered": 0, "lastAttemptMs": START, "receipt": RECEIPT_SHA,
-        })
+        attempt.binding.pull_url,
+        forge_pull(&head)["html_url"].as_str().unwrap()
+    );
+    assert_eq!(attempt.binding.head, head);
+    assert_eq!(attempt.binding.base, head);
+    assert_eq!(attempt.unanswered, 0);
+    assert_eq!(attempt.last_attempt_ms, START);
+    assert_eq!(
+        attempt.receipt.as_ref().map(Head::as_str),
+        Some(RECEIPT_SHA)
     );
     assert_eq!(scheduled(&service).await, WAITING);
     assert!(service.task(TASK).await.unwrap().task.question().is_none());
