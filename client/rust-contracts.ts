@@ -44,4 +44,3 @@ export const rustLaneSequenceAuthorization = defineRpc({
   }).strict(),
   output: z.object({ revision: z.number().int().positive() }).strict(),
 });
-

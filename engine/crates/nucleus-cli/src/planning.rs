@@ -369,6 +369,9 @@ pub(super) enum Action {
         reason: Option<String>,
         #[arg(long)]
         relayed: Option<String>,
+        /// The step the open check-in reports. Required to pass a check-in.
+        #[arg(long)]
+        start_step_id: Option<String>,
         /// The material drift wakeup the operator has reviewed and acknowledged.
         #[arg(long)]
         drift_wakeup_id: Option<String>,
@@ -1029,10 +1032,14 @@ impl Action {
                 args,
                 reason,
                 relayed,
+                start_step_id,
                 drift_wakeup_id,
             } => {
                 let (project, [key, revision]) = project_and_args(args)?;
                 let mut body = json!({"revision": revision.parse::<u64>()?, "reason": reason, "relayed": relayed});
+                if let Some(step) = start_step_id {
+                    body["startStepId"] = Value::String(step);
+                }
                 if let Some(wakeup) = drift_wakeup_id {
                     body["driftWakeupId"] = Value::String(wakeup);
                 }

@@ -69,6 +69,13 @@ export function LaneSequenceProgress({
               {step.title}
             </Text>
             <Text style={muted(c)}>{status}</Text>
+            {step.id === sequence.barrier &&
+              (sequence.status === "reached" || sequence.status === "halted") &&
+              step.instructions.trim() !== "" && (
+                <Text style={{ color: r.foreground }}>
+                  {step.instructions}
+                </Text>
+              )}
             {step.leads.map(({ taskId }) => {
               if (!taskId) return null;
               const task = sequence.tasks[taskId];

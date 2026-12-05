@@ -129,11 +129,16 @@ a drift halt wakes the planner with the lane, step, completed work and evidence.
 The planner talks with the operator there, adjusts the sequence if needed, and
 records the operator's exact words when the go-ahead arrives:
 
-- **Go ahead:** `lane.sequence.authorize PROJECT LANE REVISION --relayed TEXT`
-  resolves the open check-in. It marks a reached checkpoint done and authorizes
-  the next segment through the next checkpoint or lane end. For material drift,
-  pass the recorded `materialDriftWakeupId` as `--drift-wakeup-id`. The grant
-  then acknowledges that drift and resumes the unchanged stage.
+- **Go ahead:** `lane.sequence.authorize PROJECT LANE REVISION --relayed TEXT
+  --start-step-id STEP` resolves the open check-in. `STEP` must be the step the
+  check-in reports; a go-ahead for any other step is refused, so a retried
+  request cannot pass a later checkpoint on an earlier approval. It marks a
+  reached checkpoint done and authorizes the next segment through the next
+  checkpoint or lane end. For material drift, pass the recorded
+  `materialDriftWakeupId` as `--drift-wakeup-id`. The grant then acknowledges
+  that drift and resumes the unchanged stage. When the last checkpoint passes,
+  no segment follows, so the relayed source and reason are kept on an ended
+  authorization row (state `superseded`, end reason "Lane sequence drained").
 - **Revise first:** `lane.sequence.set` replaces the upcoming steps under the
   revision fence. It may also replace a drift-halted stage that has no linked
   task yet. A reached checkpoint stays fixed, and a revision re-raises its
@@ -161,7 +166,7 @@ checks; all writes return revision and durable receipt.
 | --- | --- | --- | --- |
 | Read progress | `lane.sequence.get PROJECT LANE` | `GET /v1/planning/{project}/lanes/{lane}/sequence` | `lane_sequence_get` |
 | Replace upcoming sequence | `lane.sequence.set PROJECT LANE REVISION` (JSON on stdin) | `PUT .../sequence` with expected revision and steps | `lane_sequence_set` |
-| Operator go-ahead or revoke | `lane.sequence.authorize PROJECT LANE REVISION` / `lane.sequence.revoke PROJECT LANE REVISION --reason TEXT` | `POST .../sequence/authorizations` / `POST .../sequence/authorizations/{id}/revoke` | no autonomous operator grant; an explicitly instructed planner route records the operator and reason under Spec 070 |
+| Operator go-ahead or revoke | `lane.sequence.authorize PROJECT LANE REVISION [--relayed TEXT --start-step-id STEP]` / `lane.sequence.revoke PROJECT LANE REVISION --reason TEXT` | `POST .../sequence/authorizations` / `POST .../sequence/authorizations/{id}/revoke` | no autonomous operator grant; an explicitly instructed planner route records the operator and reason under Spec 070 |
 | Retired handoff | `lane.sequence.handoff` refuses; discuss in the planner thread | `PUT .../sequence/handoff` refuses | `lane_checkpoint_prepare` refuses |
 | Answer legacy check-in | `lane.checkin.answer PROJECT ID OPTION --reason TEXT` (older Inbox decisions only) | `POST /v1/planning/{project}/checkins/{id}/answer` (older decisions only) | None. |
 

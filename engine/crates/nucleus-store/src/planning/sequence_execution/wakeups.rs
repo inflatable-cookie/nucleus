@@ -31,21 +31,19 @@ impl Transition {
         }
     }
 
-    const fn action(self) -> &'static str {
+    /// The planner's next step. Halts and checkpoints name the step and wakeup the
+    /// relayed go-ahead must pass, so a retry or a later checkpoint cannot reuse it.
+    fn action(self, step: &str, wakeup: &str) -> String {
         match self {
-            Self::Ready => {
-                "Use lane.sequence.assess for every remaining lead at the published integration head, then item.promote --sequence with the saved assessment."
-            }
-            Self::Halted => {
-                "Resolve the reported cause using the existing task and planning commands. For material drift, discuss it with the operator in this planner thread. After their go-ahead, call lane.sequence.authorize with --relayed and --drift-wakeup-id, or revise the plan with lane.sequence.set first."
-            }
-            Self::Reached => {
-                "Discuss this checkpoint with the operator in this planner thread. After their go-ahead, call lane.sequence.authorize with --relayed to advance past it, or revise the plan with lane.sequence.set first. Promotion stops here until then."
-            }
-            Self::Drained => "Assess whether the lane can close under its normal closeout rules.",
-            Self::Redirected => {
-                "Revise upcoming work with lane.sequence.set. Then call lane.sequence.authorize with --relayed once the operator gives go-ahead."
-            }
+            Self::Ready => "Use lane.sequence.assess for every remaining lead at the published integration head, then item.promote --sequence with the saved assessment.".into(),
+            Self::Halted => format!(
+                "Resolve the reported cause using the existing task and planning commands. For material drift, discuss it with the operator in this planner thread. After their go-ahead, call lane.sequence.authorize with --relayed, --start-step-id {step} and --drift-wakeup-id {wakeup}, or revise the plan with lane.sequence.set first."
+            ),
+            Self::Reached => format!(
+                "Discuss this checkpoint with the operator in this planner thread. After their go-ahead, call lane.sequence.authorize with --relayed and --start-step-id {step} to advance past it, or revise the plan with lane.sequence.set first. Promotion stops here until then."
+            ),
+            Self::Drained => "Assess whether the lane can close under its normal closeout rules.".into(),
+            Self::Redirected => "Revise upcoming work with lane.sequence.set. Then call lane.sequence.authorize with --relayed once the operator gives go-ahead.".into(),
         }
     }
 }
@@ -193,11 +191,11 @@ pub(super) fn record_wakeup(
         action: if wake.transition == Transition::Redirected {
             format!(
                 "{}\n\nOperator direction: {}",
-                wake.transition.action(),
+                wake.transition.action(&barrier.step.id, &id),
                 wake.cause
             )
         } else {
-            wake.transition.action().into()
+            wake.transition.action(&barrier.step.id, &id)
         },
         created_at: wake.now,
     };

@@ -1712,7 +1712,7 @@ async fn mcp_checkpoint_waits_in_the_planner_thread_until_relayed_authority_adva
         &api,
         &grant,
         &PLANNER_KEY,
-        &json!({"revision":1,"relayed":"Checks reviewed. Proceed."}),
+        &json!({"revision":1,"startStepId":"review","relayed":"Checks reviewed. Proceed."}),
     )
     .await;
     assert_eq!(relayed.status(), StatusCode::OK);

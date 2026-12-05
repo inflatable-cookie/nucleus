@@ -1821,6 +1821,10 @@ async fn lane_sequence_http_authorization_is_fenced_and_requires_operator_proven
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one relayed lifecycle, from refusal through replay to completion"
+)]
 async fn relayed_go_ahead_uses_the_operator_gate_and_exact_quote() {
     let (_home, service, _host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
     let service = Arc::new(service);
@@ -1877,10 +1881,26 @@ async fn relayed_go_ahead_uses_the_operator_gate_and_exact_quote() {
     assert!(waiting["handoff"]["decisionId"].is_null());
 
     // The planner cannot pass the checkpoint on its own judgement.
-    let unrelayed = post_as(&api, &grant, &PLANNER_KEY, &json!({"revision":1})).await;
+    let unrelayed = post_as(
+        &api,
+        &grant,
+        &PLANNER_KEY,
+        &json!({"revision":1, "startStepId":"first"}),
+    )
+    .await;
     assert_eq!(unrelayed.status(), StatusCode::FORBIDDEN);
     let still_waiting = json_body(get_as(&api, &sequence, &BOARD_KEY).await).await;
     assert_eq!(still_waiting["status"], "reached");
+
+    // A relayed go-ahead that names no checkpoint is refused.
+    let unnamed = post_as(
+        &api,
+        &grant,
+        &PLANNER_KEY,
+        &json!({"revision":1, "relayed":"Continue to the next checkpoint."}),
+    )
+    .await;
+    assert_eq!(unnamed.status(), StatusCode::CONFLICT);
 
     // The operator's exact words, relayed by the planner, pass the first checkpoint.
     let quote = "Continue to the next checkpoint.";
@@ -1888,7 +1908,7 @@ async fn relayed_go_ahead_uses_the_operator_gate_and_exact_quote() {
         &api,
         &grant,
         &PLANNER_KEY,
-        &json!({"revision":1, "relayed":quote}),
+        &json!({"revision":1, "startStepId":"first", "relayed":quote}),
     )
     .await;
     assert_eq!(advanced.status(), StatusCode::OK);
@@ -1899,11 +1919,24 @@ async fn relayed_go_ahead_uses_the_operator_gate_and_exact_quote() {
     assert!(saved["handoff"]["id"].as_str().is_some());
     assert_eq!(saved["authorization"]["state"], "superseded");
 
+    // A retry of the first go-ahead cannot pass the second checkpoint.
+    let replay = post_as(
+        &api,
+        &grant,
+        &PLANNER_KEY,
+        &json!({"revision":1, "startStepId":"first", "relayed":quote}),
+    )
+    .await;
+    assert_eq!(replay.status(), StatusCode::CONFLICT);
+    let held = json_body(get_as(&api, &sequence, &BOARD_KEY).await).await;
+    assert_eq!(held["barrier"], "second");
+    assert!(held["handoff"]["id"].as_str().is_some());
+
     let finished = post_as(
         &api,
         &grant,
         &PLANNER_KEY,
-        &json!({"revision":1, "relayed":"Finish the sequence."}),
+        &json!({"revision":1, "startStepId":"second", "relayed":"Finish the sequence."}),
     )
     .await;
     assert_eq!(finished.status(), StatusCode::OK);

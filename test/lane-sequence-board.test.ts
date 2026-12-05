@@ -30,6 +30,7 @@ const fixtureSequence = (
         id: stage,
         type: "stage",
         title: "Ship the change",
+        instructions: "",
         status:
           status === "reached"
             ? "done"
@@ -42,6 +43,7 @@ const fixtureSequence = (
         id: checkpoint,
         type: "checkpoint",
         title: "Verify rollout",
+        instructions: "Check the rollout dashboard, then tell the planner the result.",
         status: status === "reached" ? "reached" : "pending",
         leads: [],
       },
@@ -319,6 +321,10 @@ test("the built dark Board shows sequence waits and keeps check-ins out of the I
       plan(),
       /Paused · Ship the change.*Halted · Ship the change.*Ship the change · 0\/1 done.*Waiting at checkpoint · Verify rollout/,
     );
+    assert.ok(
+      plan().includes("Check the rollout dashboard, then tell the planner the result."),
+      "plan shows the checkpoint instructions",
+    );
 
     await click("Planning, 4 open lanes");
     await click("Open lane Parked rollout");
@@ -346,6 +352,12 @@ test("the built dark Board shows sequence waits and keeps check-ins out of the I
           "Discuss in the planner thread",
         ),
       "checkpoint lane points at the planner thread",
+    );
+    assert.ok(
+      control("Lane sequence")?.textContent?.includes(
+        "Check the rollout dashboard, then tell the planner the result.",
+      ),
+      "lane detail shows the checkpoint instructions",
     );
     await eventually(() => decisionReads > 0, "decisions read");
     assert.equal(

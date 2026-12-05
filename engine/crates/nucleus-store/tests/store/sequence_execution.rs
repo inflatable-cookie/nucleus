@@ -6,8 +6,8 @@ use nucleus_store::{
     planning::{
         AssessmentOutcome, CheckpointHandoffInput, ItemContent, ItemKind, ItemSource, ItemState,
         LaneDocument, LaneSequence, PromotionCheck, SequenceAssessment, SequenceAssessmentInput,
-        SequenceFence, SequenceLead, SequencePromotion, SequencePromotionProof, SequenceStep,
-        SequenceTaskWait, WriteAt,
+        SequenceFence, SequenceGrantFence, SequenceLead, SequencePromotion, SequencePromotionProof,
+        SequenceStep, SequenceTaskWait, WriteAt,
     },
 };
 use serde_json::{Value, json};
@@ -662,7 +662,7 @@ fn mundane_repairs_are_versioned_and_material_drift_needs_operator_acknowledgeme
     let sequence = store.lane_sequence(PROJECT, LANE).unwrap();
     assert_eq!(sequence.handoff.unwrap().wakeup_id, wake["id"]);
     assert!(store.decisions(PROJECT, true).unwrap().is_empty());
-    go_ahead(&mut store, "relayed", 1, wake["id"].as_str()).unwrap();
+    go_ahead(&mut store, "relayed", 1, "first", wake["id"].as_str()).unwrap();
     let resumed = store.lane_sequence(PROJECT, LANE).unwrap();
     let authorization = resumed.authorization.unwrap();
     assert_eq!(authorization.start_step_id, "first");
@@ -786,14 +786,17 @@ fn regrant_acknowledges_only_the_latest_material_drift() {
     assert_eq!(drift_receipt(&store).as_deref(), Some(receipt.as_str()));
     assert!(store.decisions(PROJECT, true).unwrap().is_empty());
     let resumed = store
-        .authorize_lane_sequence_with_drift(
+        .authorize_lane_sequence_fenced(
             PROJECT,
             LANE,
-            1,
+            SequenceGrantFence {
+                revision: 1,
+                start_step_id: Some("first"),
+                material_drift_wakeup_id: Some(&receipt),
+            },
             "resumed",
             "operator",
             "Accept drift",
-            Some(&receipt),
             WriteAt {
                 at_ms: STAMP.at_ms - 1,
                 ..STAMP
@@ -838,14 +841,17 @@ fn regrant_acknowledges_only_the_latest_material_drift() {
     let new_receipt = drift_receipt(&store).unwrap();
     assert_ne!(new_receipt, receipt);
     assert!(matches!(
-        store.authorize_lane_sequence_with_drift(
+        store.authorize_lane_sequence_fenced(
             PROJECT,
             LANE,
-            1,
+            SequenceGrantFence {
+                revision: 1,
+                start_step_id: Some("first"),
+                material_drift_wakeup_id: Some(&receipt),
+            },
             "stale",
             "operator",
             "Replay old drift",
-            Some(&receipt),
             STAMP,
         ),
         Err(StoreError::SequenceFence(_))
@@ -920,20 +926,25 @@ fn task_failure_fences_promotion_even_before_the_next_reconcile() {
 }
 
 /// The planner's relayed go-ahead, as `lane.sequence.authorize --relayed` sends it.
+/// `start` is the open check-in's step, which the command must name.
 fn go_ahead(
     store: &mut Store,
     id: &str,
     revision: i64,
+    start: &str,
     drift: Option<&str>,
 ) -> Result<LaneSequence, StoreError> {
-    store.authorize_lane_sequence_with_drift(
+    store.authorize_lane_sequence_fenced(
         PROJECT,
         LANE,
-        revision,
+        SequenceGrantFence {
+            revision,
+            start_step_id: Some(start),
+            material_drift_wakeup_id: drift,
+        },
         id,
         "operator instruction relayed by planner test: Proceed",
         "Operator authorized the sequence",
-        drift,
         STAMP,
     )
 }
@@ -982,7 +993,7 @@ fn checkpoint_waits_for_the_planner_thread_without_an_inbox_decision() {
     assert!(!reconcile(&mut store));
     assert!(store.decisions(PROJECT, true).unwrap().is_empty());
 
-    let saved = go_ahead(&mut store, "relayed", 1, None).unwrap();
+    let saved = go_ahead(&mut store, "relayed", 1, "review", None).unwrap();
     assert_eq!(saved.steps[0].status, "done");
     assert!(saved.handoff.is_none());
     let authorization = saved.authorization.unwrap();
@@ -990,7 +1001,7 @@ fn checkpoint_waits_for_the_planner_thread_without_an_inbox_decision() {
     assert_eq!(authorization.start_step_id, "ship");
     assert_eq!(authorization.end_step_id.as_deref(), Some("verify"));
     assert!(store.decisions(PROJECT, true).unwrap().is_empty());
-    assert!(go_ahead(&mut store, "again", 1, None).is_err());
+    assert!(go_ahead(&mut store, "again", 1, "review", None).is_err());
     let wakes = attention(&store);
     assert_eq!(wakes.len(), 1);
     assert_eq!(wakes[0]["successor"], "ship");
@@ -1010,17 +1021,17 @@ fn revised_checkpoint_is_reraised_and_fences_stale_go_aheads() {
     store
         .set_lane_sequence(PROJECT, LANE, 1, steps, "Revise the next checkpoint", STAMP)
         .unwrap();
-    assert!(go_ahead(&mut store, "stale", 1, None).is_err());
+    assert!(go_ahead(&mut store, "stale", 1, "review", None).is_err());
     let revised = store.lane_sequence(PROJECT, LANE).unwrap();
     assert_eq!(revised.revision, 2);
     let reraised = revised.handoff.unwrap();
     assert_eq!(reraised.revision, 2);
     assert_ne!(reraised.id, stale.id);
-    go_ahead(&mut store, "fresh", 2, None).unwrap();
+    go_ahead(&mut store, "fresh", 2, "review", None).unwrap();
     let reached = store.lane_sequence(PROJECT, LANE).unwrap();
     assert_eq!(reached.status, "reached");
     assert_eq!(reached.barrier.as_deref(), Some("verify"));
-    go_ahead(&mut store, "final", 2, None).unwrap();
+    go_ahead(&mut store, "final", 2, "verify", None).unwrap();
     assert_eq!(
         store.lane_sequence(PROJECT, LANE).unwrap().status,
         "complete"
@@ -1050,7 +1061,7 @@ fn drift_check_in_lets_the_planner_revise_the_stage_before_a_fresh_go_ahead() {
     assert!(checkin.decision_id.is_none());
     assert!(store.decisions(PROJECT, true).unwrap().is_empty());
     assert!(!reconcile(&mut store));
-    assert!(go_ahead(&mut store, "unacknowledged", 1, None).is_err());
+    assert!(go_ahead(&mut store, "unacknowledged", 1, "first", None).is_err());
     store
         .set_lane_sequence(
             PROJECT,
@@ -1075,4 +1086,82 @@ fn drift_check_in_lets_the_planner_revise_the_stage_before_a_fresh_go_ahead() {
         "reached"
     );
     assert!(store.decisions(PROJECT, true).unwrap().is_empty());
+}
+
+#[test]
+fn consecutive_checkpoints_each_need_their_own_go_ahead() {
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    fixture(&mut store, vec![checkpoint("first"), checkpoint("second")]);
+    grant(&mut store, "initial", 1);
+    assert!(reconcile(&mut store));
+    let waiting = store.lane_sequence(PROJECT, LANE).unwrap();
+    assert_eq!(waiting.handoff.as_ref().unwrap().step_id, "first");
+
+    // A go-ahead that names no step is refused, so it cannot pass a check-in
+    // by accident.
+    assert!(matches!(
+        store.authorize_lane_sequence_fenced(
+            PROJECT,
+            LANE,
+            SequenceGrantFence {
+                revision: 1,
+                start_step_id: None,
+                material_drift_wakeup_id: None,
+            },
+            "unnamed",
+            "operator instruction relayed by planner test: Proceed",
+            "Operator authorized the sequence",
+            STAMP,
+        ),
+        Err(StoreError::SequenceFence(_))
+    ));
+
+    // The first go-ahead passes the first checkpoint and reaches the second at
+    // the same revision.
+    go_ahead(&mut store, "first-ok", 1, "first", None).unwrap();
+    let second = store.lane_sequence(PROJECT, LANE).unwrap();
+    assert_eq!(second.status, "reached");
+    assert_eq!(second.barrier.as_deref(), Some("second"));
+    assert_eq!(second.handoff.as_ref().unwrap().step_id, "second");
+
+    // A lost response retried with the same request is refused rather than
+    // passing the second checkpoint on the first conversation's approval.
+    assert!(go_ahead(&mut store, "retry", 1, "first", None).is_err());
+    let unchanged = store.lane_sequence(PROJECT, LANE).unwrap();
+    assert_eq!(unchanged.barrier.as_deref(), Some("second"));
+    assert_eq!(unchanged.handoff.as_ref().unwrap().step_id, "second");
+
+    go_ahead(&mut store, "second-ok", 1, "second", None).unwrap();
+    assert_eq!(
+        store.lane_sequence(PROJECT, LANE).unwrap().status,
+        "complete"
+    );
+}
+
+#[test]
+fn terminal_go_ahead_keeps_its_relayed_provenance_across_restart() {
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    fixture(&mut store, vec![checkpoint("review")]);
+    grant(&mut store, "initial", 1);
+    assert!(reconcile(&mut store));
+    go_ahead(&mut store, "final", 1, "review", None).unwrap();
+    drop(store);
+
+    let store = Store::open(&storage).unwrap();
+    let sequence = store.lane_sequence(PROJECT, LANE).unwrap();
+    assert_eq!(sequence.status, "complete");
+    let authorization = sequence.authorization.unwrap();
+    assert_eq!(authorization.id, "final");
+    assert_eq!(authorization.start_step_id, "review");
+    assert_eq!(authorization.actor, "planner");
+    assert_eq!(
+        authorization.source,
+        "operator instruction relayed by planner test: Proceed"
+    );
+    assert_eq!(authorization.reason, "Operator authorized the sequence");
+    assert_eq!(authorization.state, "superseded");
 }

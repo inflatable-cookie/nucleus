@@ -757,6 +757,12 @@ function ProjectPlanRows({
               : current?.type === "checkpoint"
                 ? "Checkpoint"
                 : undefined;
+    // The operator reviews the waiting step's instructions here and in lane detail.
+    const waitingInstructions =
+      sequence &&
+      (sequence.status === "reached" || sequence.status === "halted")
+        ? (current?.instructions.trim() ?? "")
+        : "";
     const summary = sequence
       ? current?.type === "stage" && sequence.status === "active"
         ? `${current.title} · ${done}/${current.leads.length} done`
@@ -828,6 +834,14 @@ function ProjectPlanRows({
               )}
             </View>
             <StatusLine c={c} status={{ tone, state: summary }} />
+            {waitingInstructions !== "" && (
+              <Text
+                numberOfLines={2}
+                style={{ color: c.foregroundMuted, ...typeScale.metadata }}
+              >
+                {waitingInstructions}
+              </Text>
+            )}
           </View>
         </View>
         {sequence && (

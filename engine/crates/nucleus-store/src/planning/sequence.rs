@@ -511,6 +511,14 @@ impl Store {
         let drift_reason = drift.map(|id| format!("{reason} (acknowledged material drift {id})"));
         let reason = drift_reason.as_deref().unwrap_or(reason);
         if let Some(handoff) = current.handoff.as_ref() {
+            // A check-in is passed only by a go-ahead that names its step. Without
+            // this, a lost response or the next checkpoint would reuse an approval
+            // the operator gave for a different checkpoint.
+            if fence.start_step_id != Some(handoff.step_id.as_str()) {
+                return Err(StoreError::SequenceFence(
+                    "This go-ahead does not name the open check-in's step. Read the sequence, then authorize with --start-step-id for the step it reports.",
+                ));
+            }
             // The relayed go-ahead answers the open check-in and advances past its barrier.
             let kind = if drift.is_some() {
                 CheckinKind::MaterialDrift

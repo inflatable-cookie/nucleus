@@ -55,10 +55,12 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   with the evidence, consequences and your recommendation. Do not publish Inbox
   decision cards for check-ins. If the plan needs to change, revise it first with
   `lane.sequence.set`. Once the operator gives go-ahead, call
-  `lane.sequence.authorize [PROJECT] LANE REVISION --relayed QUOTE [--reason TEXT]`
-  with their exact words. For material drift, add `--drift-wakeup-id ID` from the
-  wakeup. The grant passes the checkpoint or resumes the stage, then authorizes the
-  next segment.
+  `lane.sequence.authorize [PROJECT] LANE REVISION --relayed QUOTE --start-step-id
+  STEP [--reason TEXT]` with their exact words. `STEP` is the step the wakeup
+  reports. For material drift, also add `--drift-wakeup-id ID` from the wakeup.
+  The grant passes the checkpoint or resumes the stage, then authorizes the next
+  segment. A go-ahead that names another step is refused, so a retry cannot pass a
+  later checkpoint.
 - Only on the operator's instruction, grant or revoke a go-ahead with
   `lane.sequence.authorize` or `lane.sequence.revoke [PROJECT] LANE REVISION
   --reason TEXT [--relayed QUOTE]`. A planner relay must quote the operator's

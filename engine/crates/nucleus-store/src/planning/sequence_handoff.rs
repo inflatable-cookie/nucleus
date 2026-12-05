@@ -473,6 +473,13 @@ fn apply_answer(
                 )?;
                 reconcile_barrier(tx, project, lane, now)
             } else {
+                // No segment follows, so nothing else would record the operator's
+                // go-ahead. Keep it on an ended grant so its words and relay survive.
+                tx.execute(
+                    "INSERT INTO lane_authorizations (id,project_id,lane_key,revision,start_step_id,end_step_id,actor,source,authorized_at,state,reason,ended_at,ended_by,end_reason)
+                     VALUES (?1,?2,?3,?4,?5,NULL,?6,?7,?8,'superseded',?9,?8,'engine','Lane sequence drained')",
+                    params![grant_id, project, lane, sequence.revision, handoff.step_id, stamp.actor, source, now, reason],
+                )?;
                 record_checkin_wakeup(tx, sequence, project, lane, &handoff.step_id, None, now)
             }
         }
