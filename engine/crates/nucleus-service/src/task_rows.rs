@@ -353,7 +353,7 @@ impl Service {
             if !state.store.delivery_snooze_is_due(&record, now)? {
                 continue;
             }
-            let due = (now + RECHECK_MS).min(record.until_ms);
+            let due = (self.visibility_now() + RECHECK_MS).min(record.until_ms);
             let retry = match result {
                 Ok(SnoozeRestoration::Complete) => None,
                 Ok(SnoozeRestoration::Pending) => Some(record.attempt),
@@ -374,7 +374,7 @@ impl Service {
                 .finish_delivery_snooze(&record.command, retry.map(|attempt| (attempt, due)))?;
         }
         let next = self.state.lock().await.store.next_delivery_snooze()?;
-        Ok(next.map(|due| self.visibility_now() + due.saturating_sub(now)))
+        Ok(next.map(|due| due.max(self.visibility_now())))
     }
 
     fn row_plan(
