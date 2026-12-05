@@ -2097,13 +2097,10 @@ impl Service {
             session,
             scope,
         } = call;
-        let local_planner_answer = matches!(
-            (command, authority),
-            (Command::Answer(_), Authority::Planner { .. })
-        );
-        let _fence = self
-            .command_fence(id, session.is_some() || local_planner_answer)
-            .await?;
+        let nonblocking = session.is_some()
+            || (matches!(command, Command::Answer(_))
+                && matches!(authority, Authority::Planner { .. }));
+        let _fence = self.command_fence(id, nonblocking).await?;
         self.storage.database().verify()?;
         let checked = {
             let state = self.state.lock().await;
@@ -2170,7 +2167,14 @@ impl Service {
             }
             self.require_idle_report_worker(&state, &prior.task)?;
         }
-        let audit = command_audit(command, &prior.task, &task, &observation.forge, authority);
+        let audit = command_audit(
+            &state,
+            command,
+            &prior.task,
+            &task,
+            &observation.forge,
+            authority,
+        )?;
         let version = if amendment {
             self.commit_amendment(&mut state, &prior, &mut task, audit, scope, caller)?
         } else if explicit_move || prior.task != task {
@@ -2743,6 +2747,14 @@ pub(crate) fn pull_merge_attempts(
 
 fn command_event(task: &Task, command: &Command) -> &'static str {
     match command {
+        Command::Answer(nucleus_core::Answer::Work(_))
+            if matches!(
+                task.question(),
+                Some(nucleus_core::Question::BatchExceptions { .. })
+            ) =>
+        {
+            "batch_exception_retry"
+        }
         Command::Answer(nucleus_core::Answer::Retry) if inbox::asks_to_merge(task) => {
             MERGE_RETRY_AUTHORIZED
         }
@@ -2777,17 +2789,39 @@ fn note_mcp_actor(audit: &mut EventDraft, authority: &Authority) {
 }
 
 fn command_audit(
+    state: &State,
     command: &Command,
     prior: &Task,
     task: &Task,
     forge: &Observed<Forge>,
     authority: &Authority,
-) -> EventDraft {
+) -> Result<EventDraft, StoreError> {
     let returned = prior
         .report_task()
         .and_then(|report| report.delivery.as_ref())
         .filter(|_| matches!(command, Command::MoveWork { .. }));
     let mut audit = event(command_event(prior, command));
+    if matches!(command, Command::Move(Phase::Reviewing))
+        && state
+            .store
+            .batch_execution(&prior.identity().id)?
+            .is_some_and(|shard| shard.phase == nucleus_core::batch::ShardPhase::PrReviewing)
+    {
+        audit.kind = "batch_force_pr_review".into();
+    }
+    if let Some(nucleus_core::Question::BatchExceptions { head, .. }) = prior.question() {
+        match command {
+            Command::Answer(nucleus_core::Answer::Accept { reason, .. }) => {
+                audit = event("batch_exceptions_accepted");
+                audit.detail = serde_json::json!({ "head": head, "reason": reason }).to_string();
+            }
+            Command::Answer(nucleus_core::Answer::Work(instruction)) => {
+                audit.detail =
+                    serde_json::json!({ "head": head, "instruction": instruction }).to_string();
+            }
+            _ => {}
+        }
+    }
     if audit.kind == MERGE_RETRY_AUTHORIZED
         && let Some(detail) = inbox::merge_retry_detail(prior)
     {
@@ -2808,7 +2842,7 @@ fn command_audit(
         presentation::note_merge(&mut audit, forge);
     }
     note_mcp_actor(&mut audit, authority);
-    audit
+    Ok(audit)
 }
 
 fn check_amendment(

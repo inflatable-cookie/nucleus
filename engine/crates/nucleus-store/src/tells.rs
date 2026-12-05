@@ -351,6 +351,30 @@ impl Store {
         Ok(output)
     }
 
+    /// Queue one engine notice under a stable occurrence key. Delivery still
+    /// observes the recipient cap, so a full inbox never blocks the producer.
+    ///
+    /// # Errors
+    /// Returns a storage error if the notice cannot be read or committed.
+    pub fn queue_internal_tell(
+        &mut self,
+        project: &str,
+        tell: &TellSubmission<'_>,
+    ) -> Result<bool, StoreError> {
+        let tx = self.write_transaction()?;
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM project_tell_requests WHERE key = ?1)",
+            [tell.key],
+            |row| row.get(0),
+        )?;
+        if exists {
+            return Ok(false);
+        }
+        insert_tell_in_tx(&tx, project, tell, tell.key)?;
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// Route a pending reply through its saved destination project after the exact sender is gone.
     ///
     /// # Errors

@@ -308,7 +308,13 @@ fn signal(task: &Task, observation: &Observation) -> Signal {
         }
         return match observation.current(&run.launch.instance) {
             Some(RunState::ReadyToSend) => {
-                prepared(observation, role, run.launch.review_head.as_ref())
+                if task.wave_review_head().is_some() {
+                    local_review_workspace(observation, run.launch.review_head.as_ref(), || {
+                        Signal::Start(role, Launch::SendPrepared)
+                    })
+                } else {
+                    prepared(observation, role, run.launch.review_head.as_ref())
+                }
             }
             Some(RunState::Starting) => Signal::Wait(WaitReason::Starting),
             Some(RunState::Running) => Signal::Wait(WaitReason::Running),
@@ -340,6 +346,18 @@ fn signal(task: &Task, observation: &Observation) -> Signal {
     unbound(task, observation)
 }
 
+fn local_review_workspace(
+    observation: &Observation,
+    expected: Option<&Head>,
+    ready: impl FnOnce() -> Signal,
+) -> Signal {
+    match &observation.workspace {
+        Observed::Unknown => Signal::Wait(WaitReason::WorkspaceUnknown),
+        Observed::Known(Workspace::Clean(head)) if Some(head) == expected => ready(),
+        Observed::Known(_) => Signal::Wait(WaitReason::WorkspaceBlocked),
+    }
+}
+
 fn prepared(observation: &Observation, role: Role, review_head: Option<&Head>) -> Signal {
     let Some(head) = review_head else {
         return Signal::Start(role, Launch::SendPrepared);
@@ -355,6 +373,26 @@ fn prepared(observation: &Observation, role: Role, review_head: Option<&Head>) -
             Observed::Known(_) => Signal::ReservationDiscarded(Phase::Reviewing),
         },
         (Observed::Known(_), _) => Signal::ReservationDiscarded(Phase::Reviewing),
+    }
+}
+
+fn settled_wave_review(
+    observation: &Observation,
+    expected: &Head,
+    report: Option<&Report>,
+    missing: impl FnOnce() -> Signal,
+) -> Signal {
+    match report {
+        Some(Report::Review { head, .. }) if head == expected => {
+            local_review_workspace(observation, Some(expected), || {
+                Signal::ReportSettled(Phase::Working)
+            })
+        }
+        Some(Report::Question { prompt, options }) => Signal::Question(Question::Work {
+            prompt: prompt.clone(),
+            options: options.clone(),
+        }),
+        _ => missing(),
     }
 }
 
@@ -378,6 +416,9 @@ fn settled(
             None => missing(),
             _ => Signal::Failed(role),
         };
+    }
+    if let Some(expected) = task.wave_review_head() {
+        return settled_wave_review(observation, expected, report, missing);
     }
     if matches!(observation.forge, Observed::Unknown)
         && (role == Role::Reviewer || task.pr.is_some() || matches!(report, Some(Report::Work(_))))
@@ -524,6 +565,11 @@ fn unbound(task: &Task, observation: &Observation) -> Signal {
             (_, _, Observed::Unknown) => Signal::Wait(WaitReason::WorkspaceUnknown),
             (_, _, Observed::Known(_)) => launch(task, observation, Role::Worker),
         },
+        Phase::Reviewing if let Some(head) = task.wave_review_head() => {
+            local_review_workspace(observation, Some(head), || {
+                launch(task, observation, Role::Reviewer)
+            })
+        }
         Phase::Reviewing => match (&observation.forge, &observation.workspace) {
             (Observed::Unknown, _) => Signal::Wait(WaitReason::ForgeUnknown),
             (Observed::Known(Forge::Open { pr, .. }), _) if Some(pr) != task.pr.as_ref() => {

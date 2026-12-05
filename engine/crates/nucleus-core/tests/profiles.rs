@@ -1501,3 +1501,92 @@ fn completion_notices_are_on_unless_the_brief_opts_out() {
     ));
     assert!(BriefPolicy::parse("---\nqueue:\n  notifyOriginOnCloseout: maybe\n---\nBody").is_err());
 }
+
+#[test]
+fn exception_sweep_overrides_worker_complexity_and_profile_without_changing_the_brief() {
+    use nucleus_core::profiles::{ExceptionSweep, ProfileRequest, decide_sweep_launch};
+
+    let retained = profile("retained", Mechanical);
+    let elevated = profile("elevated", Worker);
+    let requested = profile("requested", Worker);
+    let brief = "---\nqueue: {complexity: low}\n---\nUpdate fixtures.";
+    let mut task = working(brief);
+    let obs = unbound();
+    let initial = pick(&task, &obs, Normal, &[candidate(&retained)]);
+    let (instance, _) = reserve(&mut task, &obs, initial, "worker-1");
+    task.record_send(&instance, 2).unwrap();
+    assert!(task.settle_wave_worker(&current(unbound(), &instance, RunState::Ended), false));
+    let obs = role_thread(unbound(), "worker-1", RetainedThread::Queueable);
+    let policy = LaunchPolicy {
+        usage: Normal,
+        candidates: &[candidate(&retained), candidate(&elevated)],
+    };
+    assert_eq!(
+        decide_profile_launch(&task, &obs, &policy)
+            .unwrap()
+            .unwrap()
+            .profile(),
+        &retained
+    );
+    let mut sweep = ExceptionSweep {
+        complexity: Some(High),
+        ..ExceptionSweep::default()
+    };
+    let launch = decide_sweep_launch(&task, &obs, &policy, None, &sweep)
+        .unwrap()
+        .unwrap();
+    assert_eq!(launch.profile(), &elevated);
+    assert_eq!(launch.via(), &Launch::Create);
+
+    sweep.profile_request = Some(ProfileRequest {
+        profile_id: requested.id.clone(),
+        reason: "Handle persistent exceptions".into(),
+        required: true,
+        thinking_option_id: None,
+    });
+    let policy = LaunchPolicy {
+        usage: Normal,
+        candidates: &[
+            candidate(&retained),
+            candidate(&elevated),
+            candidate(&requested),
+        ],
+    };
+    let launch = decide_sweep_launch(&task, &obs, &policy, None, &sweep)
+        .unwrap()
+        .unwrap();
+    assert_eq!(launch.profile(), &requested);
+    assert_eq!(launch.via(), &Launch::Create);
+    assert_eq!(task.brief().text, brief);
+}
+
+#[test]
+fn wave_review_prefers_a_different_model_on_the_exact_local_head() {
+    let worker = profile("author", Mechanical);
+    let independent = profile("independent", Mechanical);
+    let mut task = working("Update fixtures.");
+    let obs = unbound();
+    let initial = pick(&task, &obs, Normal, &[candidate(&worker)]);
+    let (instance, _) = reserve(&mut task, &obs, initial, "worker-1");
+    task.record_send(&instance, 2).unwrap();
+    assert!(task.settle_wave_worker(&current(unbound(), &instance, RunState::Ended), false));
+
+    let head = pr('a').head;
+    task.begin_wave_review(head.clone());
+    let obs = Observation {
+        workspace: Observed::Known(Workspace::Clean(head.clone())),
+        ..unbound()
+    };
+    let review = pick(
+        &task,
+        &obs,
+        Normal,
+        &[candidate(&worker), candidate(&independent)],
+    );
+    assert_eq!(review.profile(), &independent);
+    reserve(&mut task, &obs, review, "reviewer-1");
+    let launch = task.run().unwrap().launch();
+    assert_eq!(launch.role, Role::Reviewer);
+    assert_eq!(launch.review_head.as_ref(), Some(&head));
+    assert!(task.pull_request().is_none());
+}

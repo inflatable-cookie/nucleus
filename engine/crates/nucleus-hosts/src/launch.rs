@@ -496,6 +496,7 @@ mod batch_tests {
                 skipped: vec![],
                 failed: vec![],
                 context_pressure: false,
+                code_changed: None,
                 summary: "Fixture".into(),
             },
         )

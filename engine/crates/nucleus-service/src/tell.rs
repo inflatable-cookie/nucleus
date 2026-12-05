@@ -696,7 +696,11 @@ impl Service {
             .map(|_| project_name(state, &row.to_project));
         let text = if row.request_key.starts_with("decision-") {
             decision_notice_text(&row.text, gone)
-        } else if row.request_key.starts_with("assess-") {
+        } else if row.request_key.starts_with("assess-")
+            || row
+                .request_key
+                .starts_with(crate::batch::BATCH_EXCEPTION_NOTICE_PREFIX)
+        {
             row.text.clone()
         } else {
             let project = project_name(state, &row.from_project);

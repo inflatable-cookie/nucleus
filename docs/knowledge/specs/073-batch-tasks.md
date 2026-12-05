@@ -433,7 +433,9 @@ Acceptance checks:
 - `head` is a 40-hex SHA matching the verified clean shard worktree `HEAD`. When
   `done_ids` is non-empty, `head` must descend from `shard.head` (`prevWaveHead`);
   when all remaining items were `skipped` or `failed`, `head == shard.head` is
-  accepted without creating an empty commit.
+  accepted without creating an empty commit. Rework normally requires a new
+  commit. When the reviewer reported `no_code_defect`, include
+  `code_changed: false` to explicitly submit the same head for re-review.
 
 Committed `done` items record `commit_sha = head` and `wave_number = wave`.
 `skipped` and `failed` items record their `note` (`reason`) and `wave_number`;
@@ -500,7 +502,8 @@ Committed `done` items record `commit_sha = head` and `wave_number = wave`.
    slice (`completedInWave` plus `items` in `wave.json`, i.e., every item with
    `wave_number == N`), and returns a standard review report (`head: shard.head`,
    `decision: approve | changes`, `summary`, `finding_titles`, optional
-   `no_code_defect`).
+   `no_code_defect`). Nucleus waits for the reviewer to settle and verifies
+   the checkout is clean at the bound head before applying the verdict.
 3. On **`changes`:**
    - The shard enters `wave_changes`. **Every `done` item in wave `N`**
      (`wave_number == N`, including any recovered partial-wave items) is
@@ -602,7 +605,9 @@ pending wave review has approved):
    `count(state = 'leased') == 0` (or when `exceptionSweep.enabled == false`):
    - **Zero `failed` items remaining:** The shard proceeds autonomously to PR
      publication, review/approval, merge and closeout. Any `skipped` items are
-     listed in the PR body and final task report.
+     listed in the PR body and final task report. Nucleus queues an informational
+     **Batch Exceptions** notice for the responsible planner before review or
+     no-commit closeout. The shard proceeds while the notice is delivered.
    - **One or more `failed` items remaining:**
      - If `shard.head != shard.base_head`, the shard still publishes its PR with
        all `done`/`approved` work and includes a **Batch Exceptions** section
@@ -612,10 +617,13 @@ pending wave review has approved):
        1. **Proceed with exceptions:** allow the shard to finish review/merge (or
           close as `done` if `shard.head == shard.base_head`) while preserving
           the unresolved `failed` item list in the final task report and planner
-          completion notice.
+          completion notice. Answer with `accept HEAD REASON`, using the head
+          from the shard question.
        2. **Retry failed items with guidance:** supply planner instructions (`work
           TEXT`), marking the remaining `failed` items on that shard with
-          `sweep_eligible = 1` for one more finite guided sweep pass.
+          `sweep_eligible = 1` for one more finite guided sweep pass. If the PR
+          already exists, the worker updates it with the new head and summary.
+          The planner notice names the shard reference for both answers.
 
 ## Interaction with existing Nucleus systems
 
@@ -669,7 +677,7 @@ matching the `batch-tasks` lane, respecting the
    rotation, per-shard slot/weight accounting, crash reconciliation and
    `final`-mode shard PR publication, review, merge and closeout.
 3. **Cut 3 — Opt-in per-wave review and end-of-shard exception sweep:**
-   Add `wave_reviewing` / `wave_changes` local diff review (`prev_wave_head..wave_head`),
+   Adds `wave_reviewing` / `wave_changes` local diff review (`prev_reviewed_head..wave_head`),
    `reviewed_head` watermark advancement, mandatory formal GitHub review
    publication under ruling 38 for unchanged `pr.head == reviewed_head` (with
    full-PR `pr_reviewing` fallback on any divergent or rewritten head),

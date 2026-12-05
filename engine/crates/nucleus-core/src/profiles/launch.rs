@@ -3,9 +3,9 @@ use std::{fmt, num::NonZeroU64};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    BriefPolicy, BriefPolicyError, Candidate, Capability, Complexity, Profile, ProfileRequest,
-    UsageLevel, request_only, requested_bracket, reviewer_bracket, rotation_order, tier_order,
-    worker_climb, worker_start,
+    BriefPolicy, BriefPolicyError, Candidate, Capability, Complexity, ExceptionSweep, Profile,
+    ProfileRequest, UsageLevel, request_only, requested_bracket, reviewer_bracket, rotation_order,
+    tier_order, worker_climb, worker_start,
 };
 use crate::{
     Action, Brief, Entry, Forge, Launch, Observation, Observed, Phase, PullRequest, Review, Role,
@@ -152,7 +152,7 @@ pub fn decide_profile_launch(
     observation: &Observation,
     policy: &LaunchPolicy<'_>,
 ) -> Result<Option<ProfileLaunch>, ProfileLaunchError> {
-    select_launch(task, observation, policy, None)
+    select_launch(task, observation, policy, None, None)
 }
 
 /// Select a launch without historical counts. Once eligibility and demand
@@ -166,7 +166,21 @@ pub fn decide_weighted_launch(
     policy: &LaunchPolicy<'_>,
     sample: u64,
 ) -> Result<Option<ProfileLaunch>, ProfileLaunchError> {
-    select_launch(task, observation, policy, Some(sample))
+    select_launch(task, observation, policy, Some(sample), None)
+}
+
+/// Select the worker for a sweep using its admission-time overrides.
+///
+/// # Errors
+/// Returns the same eligibility and brief errors as [`decide_profile_launch`].
+pub fn decide_sweep_launch(
+    task: &Task,
+    observation: &Observation,
+    policy: &LaunchPolicy<'_>,
+    sample: Option<u64>,
+    sweep: &ExceptionSweep,
+) -> Result<Option<ProfileLaunch>, ProfileLaunchError> {
+    select_launch(task, observation, policy, sample, Some(sweep))
 }
 
 /// The saved tier and new start bracket when a raise calls for automatic
@@ -215,11 +229,36 @@ fn reselection_target(
     (retained.selected.capability < target).then_some(target)
 }
 
+fn launch_brief(
+    task: &Task,
+    sweep: Option<&ExceptionSweep>,
+) -> Result<BriefPolicy, ProfileLaunchError> {
+    let mut brief = BriefPolicy::parse(&task.brief().text).map_err(ProfileLaunchError::Brief)?;
+    if let Some(complexity) = sweep.and_then(|sweep| sweep.complexity) {
+        brief.complexity = Some(complexity);
+    }
+    Ok(brief)
+}
+
+fn sweep_reselection(
+    task: &Task,
+    role: Role,
+    usage: UsageLevel,
+    sweep: Option<&ExceptionSweep>,
+) -> Option<Capability> {
+    let start = worker_start(usage, sweep?.complexity?);
+    task.threads()
+        .profile(role)
+        .filter(|profile| profile.capability < start)
+        .map(|_| start)
+}
+
 fn select_launch(
     task: &Task,
     observation: &Observation,
     policy: &LaunchPolicy<'_>,
     sample: Option<u64>,
+    sweep: Option<&ExceptionSweep>,
 ) -> Result<Option<ProfileLaunch>, ProfileLaunchError> {
     let Action::Launch {
         role,
@@ -229,12 +268,15 @@ fn select_launch(
         return Ok(None);
     };
 
-    let brief = BriefPolicy::parse(&task.brief().text).map_err(ProfileLaunchError::Brief)?;
+    let brief = launch_brief(task, sweep)?;
     // The service authenticates a brief at admission and amendment, so its
     // profile request carries planner authority.
-    let request = brief.request(role);
+    let request = sweep
+        .and_then(|sweep| sweep.profile_request.as_ref())
+        .or_else(|| brief.request(role));
     let complexity = brief.complexity.unwrap_or_default();
-    let reselect = reselection_target(task, role, &brief, policy.usage);
+    let reselect = reselection_target(task, role, &brief, policy.usage)
+        .or_else(|| sweep_reselection(task, role, policy.usage, sweep));
     let demand = demand(task, observation, role, &brief, policy.usage, reselect);
     let other_models = other_role_models(task, role);
     let overlaps = |profile: &Profile| {
@@ -246,7 +288,7 @@ fn select_launch(
     let requested = eligible_request(eligible.clone(), request, role, demand.ceiling)?.zip(request);
     let binding = task.threads().bound_profile(role);
     let required = request.is_some_and(|request| request.required);
-    let instructed = if !required && reselect.is_none() {
+    let instructed = if !required && reselect.is_none() && sweep.is_none() {
         instructed_worker(task, role, policy)?
     } else {
         None
@@ -505,6 +547,20 @@ pub(crate) fn applied_changes<'a>(task: &'a Task, observation: &Observation) -> 
             }),
             Observed::Known(Forge::Open { pr, .. }),
         ) if task.pull_request() == Some(pr) && head == &pr.head => Some(summary),
+        (
+            Phase::Working,
+            Some(Verdict::Reviewed {
+                head,
+                decision: Review::Changes,
+                summary,
+                ..
+            }),
+            Observed::Known(Forge::Absent),
+        ) if task.threads.wave_review_head.as_ref() == Some(head)
+            && matches!(&observation.workspace, Observed::Known(crate::Workspace::Clean(observed)) if observed == head) =>
+        {
+            Some(summary)
+        }
         _ => None,
     }
 }

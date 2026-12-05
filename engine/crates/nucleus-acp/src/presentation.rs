@@ -357,7 +357,7 @@ fn plan(detail: &Detail) -> Value {
 
 fn question_summary(question: &Question) -> String {
     match question {
-        Question::Work { prompt, .. } => prompt.clone(),
+        Question::Work { prompt, .. } | Question::BatchExceptions { prompt, .. } => prompt.clone(),
         Question::Retry { role: Role::Worker } => "The worker could not finish.".into(),
         Question::Retry {
             role: Role::Reviewer,

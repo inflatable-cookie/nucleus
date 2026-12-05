@@ -3,7 +3,7 @@ use std::{os::unix::fs::PermissionsExt, sync::atomic::AtomicUsize};
 use nucleus_core::{
     Entry, Identity,
     batch::{ItemReason, Manifest, ShardPhase, WaveComplete},
-    profiles::BatchPolicy,
+    profiles::{BatchPolicy, BatchReviewMode, ExceptionSweep},
 };
 use nucleus_forge::GitHub;
 use nucleus_store::{DispatchSettings, Store, TaskAdmissionFacts, batch::Admission};
@@ -19,6 +19,16 @@ async fn fixture(
     wave_size: u32,
     items: usize,
     heavy: bool,
+) -> (tempfile::TempDir, Service, Vec<String>) {
+    configured_fixture(shards, wave_size, items, heavy, BatchPolicy::default()).await
+}
+
+async fn configured_fixture(
+    shards: u32,
+    wave_size: u32,
+    items: usize,
+    heavy: bool,
+    config: BatchPolicy,
 ) -> (tempfile::TempDir, Service, Vec<String>) {
     let (home, service) = registry_fixture(GitHub::new("fixture").unwrap());
     let brief = format!(
@@ -40,8 +50,8 @@ async fn fixture(
     let policy = BatchPolicy {
         shards,
         wave_size,
-        rotate_every_waves: Some(1),
-        ..BatchPolicy::default()
+        rotate_every_waves: config.rotate_every_waves.or(Some(1)),
+        ..config
     };
     let manifest: Manifest = serde_json::from_value(json!({
         "version":1, "items":(0..items).map(|n| json!({"id":format!("item-{n}"),"payload":{"data":"private-to-wave"}})).collect::<Vec<_>>(),
@@ -214,6 +224,7 @@ async fn bounded_pages_authenticate_all_outcomes_and_rotate_on_the_same_branch()
             reason: "Invalid fixture".into(),
         }],
         context_pressure: false,
+        code_changed: None,
         summary: "One fixture updated".into(),
     };
     assert!(
@@ -273,15 +284,26 @@ async fn bounded_pages_authenticate_all_outcomes_and_rotate_on_the_same_branch()
 }
 
 #[tokio::test]
-async fn failures_from_a_prior_wave_block_unchanged_shard_closeout() {
-    let (_home, service, ids) = fixture(1, 1, 2, false).await;
+#[expect(
+    clippy::too_many_lines,
+    reason = "trace the same exception through planner guidance and closeout"
+)]
+async fn failures_from_a_prior_wave_require_planner_attention_without_a_pr() {
+    let config = BatchPolicy {
+        exception_sweep: ExceptionSweep {
+            enabled: false,
+            ..ExceptionSweep::default()
+        },
+        ..BatchPolicy::default()
+    };
+    let (_home, service, ids) = configured_fixture(1, 1, 2, false, config).await;
     let project = service.fixture();
     let work = service.worktrees();
     let id = &ids[0];
     let checkout = work.checkout(&project.checkout, REPOSITORY, id).unwrap();
     checkout.allocate(&project.start).unwrap();
 
-    for (wave, expected) in [(1, Phase::Working), (2, Phase::Blocked)] {
+    for wave in [1, 2] {
         let (instance, token, page) = reserve_wave(&service, id, &checkout, true).await;
         let item = ItemReason {
             id: item_ids(&page).remove(0),
@@ -309,6 +331,7 @@ async fn failures_from_a_prior_wave_block_unchanged_shard_closeout() {
                     skipped,
                     failed,
                     context_pressure: false,
+                    code_changed: None,
                     summary: "No changes committed".into(),
                 }),
             )
@@ -319,15 +342,26 @@ async fn failures_from_a_prior_wave_block_unchanged_shard_closeout() {
             Box::pin(service.advance(&row, &host(RunState::Ended)))
                 .await
                 .unwrap(),
-            Action::Advance(expected)
+            Action::Advance(Phase::Working)
         );
     }
 
+    let row = service.task(id).await.unwrap();
+    assert!(matches!(
+        service.advance(&row, &host(RunState::Ended)).await.unwrap(),
+        Action::Ask(Question::BatchExceptions { .. })
+    ));
     service.state.lock().await.store = Store::open(&service.storage).unwrap();
     let row = service.task(id).await.unwrap();
-    assert_eq!(row.task.phase(), Phase::Blocked);
+    assert!(matches!(
+        row.task.question(),
+        Some(Question::BatchExceptions { .. })
+    ));
     assert!(row.task.run().is_none() && row.task.pull_request().is_none());
-    assert_eq!(checkout.observe().unwrap(), Workspace::Clean(project.start));
+    assert_eq!(
+        checkout.observe().unwrap(),
+        Workspace::Clean(project.start.clone())
+    );
 
     let next = Box::pin(crate::web::task_next_for(
         &service,
@@ -340,13 +374,13 @@ async fn failures_from_a_prior_wave_block_unchanged_shard_closeout() {
     .await
     .unwrap();
     let next = serde_json::to_value(next).unwrap();
-    assert_eq!(next["phase"], "blocked");
+    assert_eq!(next["phase"], "working");
     assert_eq!(next["attention"], "attention");
     assert!(
         next["waitDetail"]
             .as_str()
             .unwrap()
-            .contains("1 total, starting with item-0")
+            .contains("item-0 (failed, 1 attempts) Invalid input")
     );
 
     let events = service.history(PARENT, None, 30).await.unwrap();
@@ -359,6 +393,86 @@ async fn failures_from_a_prior_wave_block_unchanged_shard_closeout() {
         detail["failed"],
         json!([{"id":"item-0","reason":"Invalid input"}])
     );
+    let authority = nucleus_core::Authority::Operator {
+        actor: "fixture".into(),
+    };
+    service
+        .command(
+            id,
+            &authority,
+            nucleus_core::Command::Answer(nucleus_core::Answer::Work(
+                "Inspect the invalid input again".into(),
+            )),
+        )
+        .await
+        .unwrap();
+    let retry = reserve_wave(&service, id, &checkout, true).await;
+    assert_eq!(retry.2["isExceptionSweep"], true);
+    assert_eq!(item_ids(&retry.2), ["item-0"]);
+    complete_wave(
+        &service,
+        id,
+        &retry,
+        &project.start,
+        vec![],
+        item_ids(&retry.2),
+    )
+    .await;
+    let row = service.task(id).await.unwrap();
+    assert!(matches!(
+        service.advance(&row, &host(RunState::Ended)).await.unwrap(),
+        Action::Ask(Question::BatchExceptions { .. })
+    ));
+    service
+        .command(
+            id,
+            &nucleus_core::Authority::Operator {
+                actor: "fixture".into(),
+            },
+            nucleus_core::Command::Answer(nucleus_core::Answer::Accept {
+                head: project.start,
+                reason: "Keep the exceptions in the report".into(),
+            }),
+        )
+        .await
+        .unwrap();
+    let row = service.task(id).await.unwrap();
+    assert_eq!(
+        service.advance(&row, &host(RunState::Ended)).await.unwrap(),
+        Action::Advance(Phase::Closing)
+    );
+}
+
+#[tokio::test]
+async fn skipped_only_shard_queues_a_planner_notice_and_closes_without_a_commit() {
+    let (_home, service, ids) = fixture(1, 1, 1, false).await;
+    let project = service.fixture();
+    let work = service.worktrees();
+    let id = &ids[0];
+    let checkout = work.checkout(&project.checkout, REPOSITORY, id).unwrap();
+    checkout.allocate(&project.start).unwrap();
+
+    let run = reserve_wave(&service, id, &checkout, true).await;
+    complete_wave_with_skip(&service, id, &run, &project.start, None, "item-0").await;
+    let row = service.task(id).await.unwrap();
+    assert_eq!(
+        service.advance(&row, &host(RunState::Ended)).await.unwrap(),
+        Action::Advance(Phase::Closing)
+    );
+    let closing = service.task(id).await.unwrap();
+    assert!(closing.task.question().is_none());
+    assert!(closing.task.pull_request().is_none());
+
+    let mut state = service.state.lock().await;
+    state.store = Store::open(&service.storage).unwrap();
+    let notice = state.store.next_tell().unwrap().unwrap();
+    assert!(notice.text.contains("Batch Exceptions"));
+    assert!(
+        notice
+            .text
+            .contains("item-0 (skipped, 0 attempts) Already current")
+    );
+    assert_eq!(notice.to_project, crate::tests::REGISTERED_PROJECT);
 }
 
 #[tokio::test]
@@ -496,6 +610,10 @@ async fn scheduler_caps_count_native_shard_runs_without_counting_the_parent() {
     assert_ne!(first.path(), second.path());
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "fixture checks the assignment and binds the corresponding run"
+)]
 async fn reserve_pr_role(
     service: &Service,
     row: &TaskRow,
@@ -513,7 +631,12 @@ async fn reserve_pr_role(
         })),
         workspace: Observed::Known(checkout.observe().unwrap()),
     };
-    if let Some(thread) = task.threads().get(Role::Worker).filter(|_| pr.is_none()) {
+    let role = if task.phase() == Phase::Reviewing {
+        Role::Reviewer
+    } else {
+        Role::Worker
+    };
+    if let Some(thread) = task.threads().get(role) {
         observation.host = Observed::Known(Host::Retained {
             thread: thread.into(),
             state: nucleus_core::RetainedThread::Queueable,
@@ -542,7 +665,27 @@ async fn reserve_pr_role(
             "fixture".into(),
         )
         .unwrap();
-    let artifacts = if pr.is_none() {
+    let artifacts = if task.wave_review_head().is_some() {
+        let shard = service
+            .batch_execution(&row.task.identity().id)
+            .await
+            .unwrap()
+            .unwrap();
+        let assignment = service
+            .batch_review_assignment(&shard, &scratch, &ticket, checkout, None)
+            .await
+            .unwrap();
+        let base = shard.review_base().unwrap();
+        let head = shard.head.as_ref().unwrap();
+        assert!(
+            assignment
+                .assignment
+                .text
+                .contains(&format!("git diff {base}..{head}"))
+        );
+        assert!(assignment.assignment.text.contains("read-only"));
+        (assignment.assignment.size, Some(assignment.artifact))
+    } else if role == Role::Worker {
         let shard = service
             .batch_execution(&row.task.identity().id)
             .await
@@ -712,11 +855,14 @@ async fn final_mode_closes_after_each_shard_publishes_and_merges_its_own_reviewe
                     skipped: vec![],
                     failed: vec![],
                     context_pressure: false,
+                    code_changed: None,
                     summary: "Updated fixture".into(),
                 }),
             )
             .await
             .unwrap();
+        let row = service.task(id).await.unwrap();
+        service.advance(&row, &host(RunState::Ended)).await.unwrap();
         let row = service.task(id).await.unwrap();
         service.advance(&row, &host(RunState::Ended)).await.unwrap();
         assert_eq!(
@@ -849,4 +995,521 @@ async fn final_mode_closes_after_each_shard_publishes_and_merges_its_own_reviewe
     );
     forge_server.abort();
     native_server.abort();
+}
+
+async fn complete_wave_with_skip(
+    service: &Service,
+    id: &str,
+    run: &(String, [u8; 32], serde_json::Value),
+    head: &Head,
+    done: Option<String>,
+    skipped: &str,
+) {
+    service
+        .report(
+            id,
+            &run.0,
+            &run.1,
+            Report::WaveComplete(WaveComplete {
+                wave: run.2["waveNumber"].as_i64().unwrap(),
+                head: head.clone(),
+                done_ids: done.into_iter().collect(),
+                skipped: vec![ItemReason {
+                    id: skipped.into(),
+                    reason: "Already current".into(),
+                }],
+                failed: vec![],
+                context_pressure: false,
+                code_changed: None,
+                summary: "Skipped an already current item".into(),
+            }),
+        )
+        .await
+        .unwrap();
+    let row = service.task(id).await.unwrap();
+    service.advance(&row, &host(RunState::Ended)).await.unwrap();
+}
+
+async fn complete_wave(
+    service: &Service,
+    id: &str,
+    run: &(String, [u8; 32], serde_json::Value),
+    head: &Head,
+    done_ids: Vec<String>,
+    failures: Vec<String>,
+) -> Action {
+    service
+        .report(
+            id,
+            &run.0,
+            &run.1,
+            Report::WaveComplete(WaveComplete {
+                wave: run.2["waveNumber"].as_i64().unwrap(),
+                head: head.clone(),
+                done_ids,
+                skipped: vec![],
+                failed: failures
+                    .into_iter()
+                    .map(|id| ItemReason {
+                        id,
+                        reason: "Fixture is still invalid".into(),
+                    })
+                    .collect(),
+                context_pressure: false,
+                code_changed: None,
+                summary: "Updated fixture".into(),
+            }),
+        )
+        .await
+        .unwrap();
+    let row = service.task(id).await.unwrap();
+    service.advance(&row, &host(RunState::Ended)).await.unwrap()
+}
+
+async fn review_wave(
+    service: &Service,
+    id: &str,
+    checkout: &Checkout<'_>,
+    head: &Head,
+    decision: nucleus_core::Review,
+) {
+    let row = service.task(id).await.unwrap();
+    assert_eq!(row.task.wave_review_head(), Some(head));
+    let (run, token) = reserve_pr_role(service, &row, checkout, None).await;
+    let active = service.task(id).await.unwrap();
+    let scratch = active
+        .task
+        .run()
+        .unwrap()
+        .launch()
+        .scratch
+        .as_ref()
+        .unwrap();
+    let page: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(scratch.join("wave.json")).unwrap()).unwrap();
+    assert!(item_ids(&page).is_empty());
+    assert!(!page["completedInWave"].as_array().unwrap().is_empty());
+    assert_ne!(
+        active.task.threads().get(Role::Reviewer),
+        active.task.threads().get(Role::Worker)
+    );
+    assert!(
+        service
+            .report(
+                id,
+                &run,
+                &token,
+                Report::Review {
+                    head: head.clone(),
+                    decision,
+                    summary: "Reviewed the scoped fixture diff".into(),
+                    finding_titles: vec![],
+                    no_code_defect: false,
+                }
+            )
+            .await
+            .is_ok()
+    );
+    let active = service.task(id).await.unwrap();
+    assert_eq!(
+        Box::pin(service.advance(&active, &host(RunState::Running)))
+            .await
+            .unwrap(),
+        Action::Wait(WaitReason::Running)
+    );
+    assert_eq!(
+        Box::pin(service.advance(&active, &host(RunState::Ended)))
+            .await
+            .unwrap(),
+        Action::Advance(Phase::Working)
+    );
+}
+
+#[tokio::test]
+async fn wave_review_reworks_the_same_page_and_advances_only_the_approved_watermark() {
+    let config = BatchPolicy {
+        review_mode: BatchReviewMode::Wave,
+        ..BatchPolicy::default()
+    };
+    let (_home, service, ids) = configured_fixture(1, 1, 2, false, config).await;
+    let id = &ids[0];
+    let project = service.fixture();
+    let worktrees = service.worktrees();
+    let checkout = worktrees
+        .checkout(&project.checkout, REPOSITORY, id)
+        .unwrap();
+    checkout.allocate(&project.start).unwrap();
+
+    let first = reserve_wave(&service, id, &checkout, true).await;
+    let head = commit(&checkout, "First page");
+    assert_eq!(
+        complete_wave(&service, id, &first, &head, item_ids(&first.2), vec![]).await,
+        Action::Advance(Phase::Reviewing)
+    );
+    Box::pin(review_wave(
+        &service,
+        id,
+        &checkout,
+        &head,
+        nucleus_core::Review::Changes,
+    ))
+    .await;
+    let shard = service.batch_execution(id).await.unwrap().unwrap();
+    assert_eq!(shard.phase, ShardPhase::WaveChanges);
+    assert!(shard.reviewed_head.is_none());
+    assert_eq!(shard.review_base(), Some(&project.start));
+
+    let revision = reserve_wave(&service, id, &checkout, true).await;
+    assert_eq!(item_ids(&revision.2), item_ids(&first.2));
+    assert_eq!(revision.2["waveNumber"], 1);
+    let revised_head = commit(&checkout, "Rework the first page");
+    complete_wave(
+        &service,
+        id,
+        &revision,
+        &revised_head,
+        item_ids(&revision.2),
+        vec![],
+    )
+    .await;
+    Box::pin(review_wave(
+        &service,
+        id,
+        &checkout,
+        &revised_head,
+        nucleus_core::Review::Approve,
+    ))
+    .await;
+    let shard = service.batch_execution(id).await.unwrap().unwrap();
+    assert_eq!(shard.reviewed_wave, 1);
+    assert_eq!(shard.reviewed_head.as_ref(), Some(&revised_head));
+    let settled = service.task(id).await.unwrap();
+    assert!(settled.task.threads().get(Role::Reviewer).is_none());
+    let next = reserve_wave(&service, id, &checkout, true).await;
+    assert_eq!(next.2["waveNumber"], 2);
+    assert_eq!(item_ids(&next.2), ["item-1"]);
+    assert_eq!(
+        service
+            .state
+            .lock()
+            .await
+            .store
+            .batch_items(PARENT, 0)
+            .unwrap()[0]
+            .state,
+        "approved"
+    );
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "trace both exact and divergent heads through publication"
+)]
+async fn wave_approval_publishes_only_at_the_unchanged_head() {
+    let config = BatchPolicy {
+        review_mode: BatchReviewMode::Wave,
+        rotate_every_waves: Some(20),
+        ..BatchPolicy::default()
+    };
+    let (_home, mut service, ids) = configured_fixture(2, 2, 4, false, config).await;
+    let project = service.fixture();
+    let mut pulls = Vec::new();
+    let mut requests = Vec::new();
+    for (index, id) in ids.iter().enumerate() {
+        let worktrees = service.worktrees();
+        let checkout = worktrees
+            .checkout(&project.checkout, REPOSITORY, id)
+            .unwrap();
+        checkout.allocate(&project.start).unwrap();
+        let page = reserve_wave(&service, id, &checkout, true).await;
+        let head = commit(&checkout, "Complete wave");
+        let mut items = item_ids(&page.2);
+        if index == 0 {
+            let skipped = items.pop().unwrap();
+            complete_wave_with_skip(&service, id, &page, &head, items.pop(), &skipped).await;
+        } else {
+            complete_wave(&service, id, &page, &head, items, vec![]).await;
+        }
+        Box::pin(review_wave(
+            &service,
+            id,
+            &checkout,
+            &head,
+            nucleus_core::Review::Approve,
+        ))
+        .await;
+        let row = service.task(id).await.unwrap();
+        service.advance(&row, &host(RunState::Ended)).await.unwrap();
+        let published = if index == 0 {
+            head
+        } else {
+            git(
+                checkout.path(),
+                &["reset", "--hard", project.start.as_str()],
+            );
+            commit(&checkout, "Divergent published head")
+        };
+        let mut wire = crate::tests::forge_pull(&published);
+        let number = index + 1;
+        let url = format!("https://github.com/{REPOSITORY}/pull/{number}");
+        wire["number"] = json!(number);
+        wire["html_url"] = json!(url);
+        wire["head"]["ref"] = json!(checkout.branch());
+        wire["user"] = json!({"id":11,"login":"fixture-author"});
+        wire["draft"] = false.into();
+        pulls.push(PullFixture {
+            wire,
+            graph: crate::tests::forge_checks(&published),
+            approval: None,
+            merges: 0,
+        });
+        requests.push(nucleus_core::PullRequest {
+            head: published,
+            url,
+        });
+    }
+    let (forge, _, pulls, server) = batch_forge(pulls).await;
+    service.forge = forge;
+    for (id, pr) in ids.iter().zip(&requests) {
+        let worktrees = service.worktrees();
+        let checkout = worktrees
+            .checkout(&project.checkout, REPOSITORY, id)
+            .unwrap();
+        let row = service.task(id).await.unwrap();
+        let (run, token) = reserve_pr_role(&service, &row, &checkout, None).await;
+        service
+            .report(id, &run, &token, Report::Work(pr.clone().into()))
+            .await
+            .unwrap();
+        let row = service.task(id).await.unwrap();
+        assert_eq!(
+            service.advance(&row, &host(RunState::Ended)).await.unwrap(),
+            Action::Advance(Phase::Reviewing)
+        );
+    }
+    pulls.lock().unwrap()[0].wire["user"]["id"] = json!(42);
+    let row = service.task(&ids[0]).await.unwrap();
+    assert!(matches!(
+        service.advance(&row, &host(RunState::Ended)).await,
+        Err(ServiceError::ReviewPublication(
+            crate::review_publication::PublicationError::SameAuthor
+        ))
+    ));
+    assert!(pulls.lock().unwrap()[0].approval.is_none());
+    let notice = service
+        .state
+        .lock()
+        .await
+        .store
+        .next_tell()
+        .unwrap()
+        .unwrap();
+    assert!(notice.text.contains("Batch Exceptions"));
+    assert!(notice.text.contains("skipped, 0 attempts) Already current"));
+    assert!(
+        service
+            .task(&ids[0])
+            .await
+            .unwrap()
+            .task
+            .question()
+            .is_none()
+    );
+    // Make the first receipt terminal so an accidental second enqueue is observable.
+    service
+        .state
+        .lock()
+        .await
+        .store
+        .settle_tells(
+            nucleus_store::TellRows::Receipt(&notice.id),
+            nucleus_store::TellDispatch::Advance(nucleus_store::TellState::Delivered {
+                at_ms: notice.recorded_at,
+                thread: "fixture-planner".into(),
+            }),
+            notice.recorded_at,
+        )
+        .unwrap();
+    pulls.lock().unwrap()[0].wire["user"]["id"] = json!(11);
+    let row = service.task(&ids[0]).await.unwrap();
+    assert_eq!(
+        service.advance(&row, &host(RunState::Ended)).await.unwrap(),
+        Action::Advance(Phase::Merging)
+    );
+    assert!(
+        service
+            .state
+            .lock()
+            .await
+            .store
+            .next_tell()
+            .unwrap()
+            .is_none()
+    );
+    let approved = service.task(&ids[0]).await.unwrap();
+    let instance = approved.task.applied_review_instance().unwrap();
+    let publication = service
+        .state
+        .lock()
+        .await
+        .store
+        .review_publication(&ids[0], &instance)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        publication.outcome,
+        nucleus_store::ReviewPublicationOutcome::Verified(_)
+    ));
+    assert_eq!(publication.intent.head, requests[0].head);
+
+    let shard = service.batch_execution(&ids[1]).await.unwrap().unwrap();
+    assert_eq!(shard.phase, ShardPhase::PrReviewing);
+    assert!(shard.reviewed_head.is_none());
+    let row = service.task(&ids[1]).await.unwrap();
+    assert!(row.task.verdict().is_none());
+    assert!(row.task.threads().get(Role::Reviewer).is_none());
+    assert!(pulls.lock().unwrap()[1].approval.is_none());
+    let worktrees = service.worktrees();
+    let checkout = worktrees
+        .checkout(&project.checkout, REPOSITORY, &ids[1])
+        .unwrap();
+    let (run, _) = reserve_pr_role(&service, &row, &checkout, Some(&requests[1])).await;
+    let fresh = service.task(&ids[1]).await.unwrap();
+    let launch = fresh.task.run().unwrap().launch();
+    assert_eq!(launch.instance, run);
+    assert_eq!(launch.role, Role::Reviewer);
+    assert_eq!(launch.review_head.as_ref(), Some(&requests[1].head));
+    server.abort();
+    let _ = server.await;
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "trace a sweep across clean and partial crashes"
+)]
+async fn sweep_releases_only_clean_unattributed_leases_and_reviews_recovered_commits() {
+    let config = BatchPolicy {
+        review_mode: BatchReviewMode::Wave,
+        ..BatchPolicy::default()
+    };
+    let (_home, service, ids) = configured_fixture(1, 2, 4, false, config).await;
+    let id = &ids[0];
+    let project = service.fixture();
+    let worktrees = service.worktrees();
+    let checkout = worktrees
+        .checkout(&project.checkout, REPOSITORY, id)
+        .unwrap();
+    checkout.allocate(&project.start).unwrap();
+    let first = reserve_wave(&service, id, &checkout, true).await;
+    let head = commit(&checkout, "Normal wave");
+    complete_wave(
+        &service,
+        id,
+        &first,
+        &head,
+        vec!["item-0".into()],
+        vec!["item-1".into()],
+    )
+    .await;
+    Box::pin(review_wave(
+        &service,
+        id,
+        &checkout,
+        &head,
+        nucleus_core::Review::Approve,
+    ))
+    .await;
+    let second = reserve_wave(&service, id, &checkout, true).await;
+    complete_wave(&service, id, &second, &head, vec![], item_ids(&second.2)).await;
+    let row = service.task(id).await.unwrap();
+    service.advance(&row, &host(RunState::Ended)).await.unwrap();
+
+    let aborted = reserve_wave(&service, id, &checkout, true).await;
+    assert_eq!(aborted.2["isExceptionSweep"], true);
+    assert_eq!(item_ids(&aborted.2), ["item-1", "item-2"]);
+    assert_eq!(aborted.2["items"][0]["priorAttempts"], 1);
+    let row = service.task(id).await.unwrap();
+    service.advance(&row, &host(RunState::Gone)).await.unwrap();
+    let items = service
+        .state
+        .lock()
+        .await
+        .store
+        .batch_items(PARENT, 0)
+        .unwrap();
+    assert_eq!(items[1].state, "failed");
+    assert!(items[1].sweep_eligible);
+
+    let re_leased = reserve_wave(&service, id, &checkout, true).await;
+    assert_eq!(item_ids(&re_leased.2), item_ids(&aborted.2));
+    let wave = re_leased.2["waveNumber"].as_i64().unwrap();
+    let trailer =
+        json!({"task":PARENT,"shard":0,"wave":wave,"done":["item-1"],"skipped":[],"failed":[]});
+    let recovered = commit(
+        &checkout,
+        &format!("Fixed one exception\n\nNucleus-Wave-Checkpoint: {trailer}"),
+    );
+    service.state.lock().await.store = Store::open(&service.storage).unwrap();
+    let row = service.task(id).await.unwrap();
+    service.advance(&row, &host(RunState::Gone)).await.unwrap();
+    let shard = service.batch_execution(id).await.unwrap().unwrap();
+    assert_eq!(shard.wave, wave);
+    assert!(shard.resume_wave);
+    assert_eq!(shard.reviewed_head.as_ref(), Some(&head));
+    let items = service
+        .state
+        .lock()
+        .await
+        .store
+        .batch_items(PARENT, 0)
+        .unwrap();
+    assert_eq!(items[2].state, "leased");
+    assert!(!items[2].sweep_eligible);
+
+    let resumed = reserve_wave(&service, id, &checkout, true).await;
+    assert_eq!(resumed.2["waveNumber"], wave);
+    assert_eq!(resumed.2["completedInWave"][0]["id"], "item-1");
+    assert_eq!(item_ids(&resumed.2), ["item-2"]);
+    assert_eq!(
+        complete_wave(
+            &service,
+            id,
+            &resumed,
+            &recovered,
+            vec![],
+            item_ids(&resumed.2)
+        )
+        .await,
+        Action::Advance(Phase::Reviewing)
+    );
+    Box::pin(review_wave(
+        &service,
+        id,
+        &checkout,
+        &recovered,
+        nucleus_core::Review::Approve,
+    ))
+    .await;
+
+    let last = reserve_wave(&service, id, &checkout, true).await;
+    assert_eq!(item_ids(&last.2), ["item-3"]);
+    complete_wave(&service, id, &last, &recovered, vec![], item_ids(&last.2)).await;
+    let row = service.task(id).await.unwrap();
+    service.advance(&row, &host(RunState::Ended)).await.unwrap();
+    let shard = service.batch_execution(id).await.unwrap().unwrap();
+    assert_eq!(shard.phase, ShardPhase::PrPublishing);
+    assert_eq!(shard.reviewed_head.as_ref(), Some(&recovered));
+    let state = service.state.lock().await;
+    let summary = serde_json::to_value(state.store.wave_summary(&shard).unwrap()).unwrap();
+    assert_eq!(
+        summary,
+        json!({"done":2,"exceptions":[
+            {"id":"item-2","state":"failed","reason":"Fixture is still invalid","attempts":2},
+            {"id":"item-3","state":"failed","reason":"Fixture is still invalid","attempts":2}
+        ]})
+    );
+    let items = state.store.batch_items(PARENT, 0).unwrap();
+    assert!(items.iter().all(|item| !item.sweep_eligible));
 }

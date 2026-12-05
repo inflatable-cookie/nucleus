@@ -54,6 +54,7 @@ impl Question {
             Self::Work { .. } | Self::Repair(_) => "work TEXT",
             Self::Allowance { .. } => "extend",
             Self::Accept { .. } => "accept HEAD REASON",
+            Self::BatchExceptions { .. } => "accept HEAD REASON | work TEXT",
         }
     }
 }
@@ -297,6 +298,7 @@ impl Task {
         }) = report
             && self.pr.as_ref().is_some_and(|pr| pr.head == head)
         {
+            self.threads.batch_approval_instance = None;
             self.threads.applied_review_sequence = Some(self.threads.launch_sequence);
             self.verdict = Some(Verdict::Reviewed {
                 head,
@@ -348,6 +350,14 @@ impl Task {
                 .is_some_and(RunState::ended)
         {
             self.threads.bind(&run.launch);
+        }
+        if self.wave_review_head().is_some()
+            && matches!(
+                observation.current(&run.launch.instance),
+                Some(RunState::ContextPressure | RunState::AssignmentRejected)
+            )
+        {
+            self.rotate_wave_reviewer();
         }
         Some(run)
     }
@@ -457,7 +467,12 @@ impl Task {
         let instance = self.launch_instance(sequence);
         let (phase, review_head) = match role {
             Role::Worker => ("working", None),
-            Role::Reviewer => ("reviewing", observation.pr().map(|pr| pr.head.clone())),
+            Role::Reviewer => (
+                "reviewing",
+                self.wave_review_head()
+                    .cloned()
+                    .or_else(|| observation.pr().map(|pr| pr.head.clone())),
+            ),
         };
         let head = observation.pr().map_or("none", |pr| pr.head.as_str());
         let label = format!("task-{id}-{phase}-{head}-{}", self.attempts);
@@ -521,16 +536,153 @@ impl Task {
         }
     }
 
-    /// Keep the former worker's custody when an independently selected profile
-    /// requires a fresh child thread.
-    pub fn retain_replaced_wave_worker(&mut self) {
-        if let Some(run) = self
-            .run
+    /// Bind a local review to the exact settled wave head.
+    pub fn begin_wave_review(&mut self, head: Head) {
+        debug_assert!(self.run.is_none() && self.phase == Phase::Working);
+        self.phase = Phase::Reviewing;
+        self.verdict = None;
+        self.threads.batch_approval_instance = None;
+        self.threads.applied_review_sequence = None;
+        self.threads.wave_review_head = Some(head);
+        self.threads.missing_report_from = None;
+        self.attempts = 0;
+    }
+
+    #[must_use]
+    pub fn wave_review_head(&self) -> Option<&Head> {
+        self.threads
+            .wave_review_head
             .as_ref()
-            .filter(|run| run.launch.role == Role::Worker)
+            .filter(|_| self.phase == Phase::Reviewing)
+    }
+
+    /// Bind a local verdict after the reviewer is quiescent and HEAD is unchanged.
+    #[must_use]
+    pub fn finish_wave_review(&mut self, observation: &Observation, rotate: bool) -> bool {
+        let Some(expected) = self.wave_review_head() else {
+            return false;
+        };
+        let Some(run) = self.run().filter(|run| !run.revoked) else {
+            return false;
+        };
+        let Some(Report::Review { head, .. }) = run.report() else {
+            return false;
+        };
+        if head != expected
+            || observation.workspace != Observed::Known(crate::Workspace::Clean(head.clone()))
+            || !observation
+                .current(&run.launch.instance)
+                .is_some_and(|state| state.quiescent() && state != RunState::ReadyToSend)
         {
-            self.threads.preserve_worker(&run.launch.thread);
+            return false;
         }
+        let Some(Report::Review {
+            head,
+            decision,
+            mut summary,
+            no_code_defect,
+            finding_titles,
+        }) = self.settle_run(observation).and_then(|run| run.report)
+        else {
+            return false;
+        };
+        self.threads.wave_review_head = (decision == crate::Review::Changes).then(|| head.clone());
+        self.threads.missing_report_from = None;
+        self.phase = Phase::Working;
+        self.attempts = 0;
+        if decision == crate::Review::Changes {
+            use std::fmt::Write as _;
+            for title in finding_titles {
+                let _ = write!(summary, "\n- {title}");
+            }
+            self.threads.applied_review_sequence = Some(self.threads.launch_sequence);
+            self.verdict = Some(Verdict::Reviewed {
+                head,
+                decision,
+                summary,
+                no_code_defect,
+            });
+        } else if rotate {
+            self.rotate_wave_reviewer();
+        }
+        true
+    }
+
+    /// Retire the local reviewer's thread while preserving checkout custody.
+    pub fn rotate_wave_reviewer(&mut self) {
+        if let Some(thread) = self.threads.reviewer.take() {
+            self.threads.rotated_workers.insert(thread);
+        }
+    }
+
+    /// Keep custody of a replaced shard role through checkout retirement.
+    pub fn retain_replaced_batch_role(&mut self) {
+        if let Some(run) = &self.run
+            && let Some(thread) = self.threads.get(run.launch.role)
+            && thread != run.launch.thread
+        {
+            self.threads.rotated_workers.insert(thread.to_owned());
+        }
+    }
+
+    /// Apply the formal approval whose publication was verified by the service.
+    #[must_use]
+    pub fn apply_batch_approval(
+        &mut self,
+        pr: &crate::PullRequest,
+        instance: String,
+        summary: String,
+    ) -> bool {
+        if self.phase != Phase::Reviewing
+            || self.pr.as_ref() != Some(pr)
+            || self.run.is_some()
+            || self.question.is_some()
+            || self.hold.is_some()
+            || self.wave_review_head().is_some()
+        {
+            return false;
+        }
+        self.verdict = Some(Verdict::Reviewed {
+            head: pr.head.clone(),
+            decision: crate::Review::Approve,
+            summary,
+            no_code_defect: false,
+        });
+        self.threads.applied_review_sequence = None;
+        self.threads.batch_approval_instance = Some(instance);
+        self.phase = Phase::Merging;
+        self.attempts = 0;
+        true
+    }
+
+    #[must_use]
+    pub const fn has_batch_approval(&self) -> bool {
+        self.threads.batch_approval_instance.is_some()
+    }
+
+    #[must_use]
+    pub const fn batch_exceptions_accepted(&self) -> bool {
+        self.threads.batch_exceptions_accepted
+    }
+
+    /// Clear local work instructions before creating or updating the shard PR.
+    pub fn finish_batch_waves(&mut self) {
+        self.work_continuation = None;
+        self.threads.wave_review_head = None;
+    }
+
+    /// Ask the planner to accept the remaining exceptions or guide a finite retry.
+    pub fn ask_batch_exceptions(&mut self, head: Head, prompt: String) -> Question {
+        debug_assert!(self.run.is_none() && self.question.is_none());
+        let question = Question::BatchExceptions { head, prompt };
+        self.question = Some(OpenQuestion {
+            head: self.pr.as_ref().map(|pr| pr.head.clone()),
+            question: question.clone(),
+            delivery: None,
+            operator_decline: None,
+            operator_decline_planner: None,
+        });
+        question
     }
 
     /// Apply manifest-wide controls to a shard. Cancelling keeps the old
@@ -656,9 +808,11 @@ impl Task {
     /// The immutable run instance whose review was applied to the task.
     #[must_use]
     pub fn applied_review_instance(&self) -> Option<String> {
-        self.threads
-            .applied_review_sequence
-            .map(|sequence| self.launch_instance(sequence))
+        self.threads.batch_approval_instance.clone().or_else(|| {
+            self.threads
+                .applied_review_sequence
+                .map(|sequence| self.launch_instance(sequence))
+        })
     }
 
     fn launch_instance(&self, sequence: u64) -> String {
@@ -1292,6 +1446,28 @@ impl Task {
                     return Err(CommandError::ExpectedAnswer("retry"));
                 }
                 check_question_head()?;
+            }
+            (
+                Question::BatchExceptions { head, .. },
+                Answer::Accept {
+                    head: accepted,
+                    reason,
+                },
+            ) if accepted == *head => {
+                check_question_head()?;
+                if reason.trim().is_empty() {
+                    return Err(CommandError::AcceptanceReasonRequired);
+                }
+                self.threads.batch_exceptions_accepted = true;
+            }
+            (Question::BatchExceptions { .. }, Answer::Work(instruction)) => {
+                if let Some(head) = &question.head
+                    && !matches!(forge_at_head(observation, Some(head))?, Forge::Open { .. })
+                {
+                    return Err(CommandError::AnswerDoesNotMatch);
+                }
+                self.move_work(&instruction)?;
+                self.verdict = None;
             }
             (Question::Repair(Repair::MergeBlocked), Answer::Work(instruction)) => {
                 check_question_head()?;
