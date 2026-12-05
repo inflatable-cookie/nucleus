@@ -2,14 +2,21 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Decision, DecisionAnswer, DecisionAnswerInput, DecisionAnswerOrigin, DecisionInput,
-    DecisionOption, DecisionRecord, LaneSequence, LaneWakeup, SequenceStep, WriteAt,
-    decisions::{new_decision, trimmed_note},
-    insert, required, save,
+    Decision, DecisionAnswer, DecisionAnswerInput, DecisionAnswerOrigin, DecisionRecord,
+    LaneSequence, LaneWakeup, SequenceStep, WriteAt,
+    decisions::trimmed_note,
+    required, save,
     sequence::{check_revision, grant_segment, read_sequence},
     sequence_execution::{reconcile_barrier, record_checkin_wakeup, settle_wakeups},
 };
 use crate::{Store, StoreError};
+
+/// Shown to any caller that still publishes a handoff. The planner talks to the
+/// operator in its own thread, then authorizes or revises the sequence.
+const HANDOFF_RETIRED: &str = "Checkpoint handoffs are retired. Discuss the checkpoint or drift with the operator in the planner thread, then call lane.sequence.authorize with the relayed go-ahead, or revise the plan with lane.sequence.set first.";
+
+/// Shown when a check-in has no Inbox decision, which is every check-in raised now.
+const NO_INBOX_DECISION: &str = "This check-in has no Inbox decision. Discuss it in the planner thread, then call lane.sequence.authorize with the relayed go-ahead.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -83,86 +90,39 @@ pub struct CheckpointHandoff {
 }
 
 impl Store {
-    /// Publish a handoff for the current checkpoint or material drift.
+    /// Retired. Checkpoints and material drift are discussed in the planner
+    /// thread, so this always refuses and leaves the check-in untouched.
     ///
     /// # Errors
-    /// Returns an error if the revision, cause, draft or linked decision changed.
+    /// Always returns [`StoreError::SequenceFence`] with the retirement guidance.
     pub fn prepare_checkpoint_handoff(
         &mut self,
-        project: &str,
-        lane: &str,
-        input: CheckpointHandoffInput,
-        stamp: WriteAt<'_>,
+        _project: &str,
+        _lane: &str,
+        _input: CheckpointHandoffInput,
+        _stamp: WriteAt<'_>,
     ) -> Result<CheckpointHandoff, StoreError> {
-        if input.summary.trim().is_empty() || input.summary.encode_utf16().count() > 48_000 {
-            return Err(StoreError::PlanningInput);
-        }
-        let tx = self.write_transaction()?;
-        let sequence = read_sequence(&tx, project, lane)?;
-        check_revision(sequence.revision, input.revision)?;
-        let now = time(stamp)?;
-        reconcile_barrier(&tx, project, lane, now)?;
-        let mut handoff = read_sequence(&tx, project, lane)?
-            .handoff
-            .filter(|handoff| handoff.wakeup_id == input.wakeup_id)
-            .ok_or(StoreError::SequenceFence(
-                "The current check-in or its wakeup changed. Read the sequence.",
-            ))?;
-        let decision_id = handoff
-            .decision_id
-            .as_deref()
-            .ok_or(StoreError::PlanningMissing)?;
-        let mut decision: Decision = required(&tx, DecisionRecord, project, decision_id)?;
-        let checkin = decision
-            .checkin
-            .as_mut()
-            .ok_or(StoreError::PlanningConflict)?;
-        let recommendation = input.recommendation.or(checkin.recommendation);
-        if handoff.summary.as_deref() != Some(input.summary.as_str())
-            || checkin.recommendation != recommendation
-        {
-            if decision.answer.is_some()
-                || decision.withdrawn
-                || checkin.recommendation.is_some()
-                || handoff.summary != input.previous_summary
-            {
-                return Err(StoreError::PlanningConflict);
-            }
-            tx.execute(
-                "UPDATE checkpoint_checkins SET handoff_summary=?1,updated_at=?2,handoff_actor=?3
-                 WHERE id=?4",
-                params![input.summary, now, stamp.actor, handoff.id],
-            )?;
-            checkin.summary = Some(input.summary.clone());
-            checkin.recommendation = recommendation;
-            decision.author = stamp.actor.into();
-            save(
-                &tx,
-                DecisionRecord,
-                project,
-                decision_id,
-                "handoff",
-                &decision,
-                stamp,
-            )?;
-            handoff.summary = Some(input.summary);
-            handoff.recommendation = recommendation;
-            handoff.author = Some(stamp.actor.into());
-        }
-        tx.commit()?;
-        Ok(handoff)
+        Err(StoreError::SequenceFence(HANDOFF_RETIRED))
     }
 
     /// Resolve the Inbox decision owned by this check-in.
     ///
+    /// Only legacy check-ins raised before the planner-thread route carry a decision.
+    ///
     /// # Errors
-    /// Returns an error if the check-in or its decision is missing.
+    /// Returns an error if the check-in is missing or has no Inbox decision.
     pub fn checkin_decision_id(&self, project: &str, id: &str) -> Result<String, StoreError> {
-        self.connection.query_row(
-            "SELECT decision_id FROM checkpoint_checkins WHERE project_id=?1 AND id=?2 AND decision_id IS NOT NULL",
-            params![project, id],
-            |row| row.get(0),
-        ).optional()?.ok_or(StoreError::PlanningMissing)
+        let decision: Option<Option<String>> = self
+            .connection
+            .query_row(
+                "SELECT decision_id FROM checkpoint_checkins WHERE project_id=?1 AND id=?2",
+                params![project, id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        decision
+            .ok_or(StoreError::PlanningMissing)?
+            .ok_or(StoreError::SequenceFence(NO_INBOX_DECISION))
     }
 }
 
@@ -227,7 +187,9 @@ pub(super) fn ensure_checkin(
     kind: CheckinKind,
     now: i64,
 ) -> Result<bool, StoreError> {
-    let (step, cause, question) = match kind {
+    // The planner's thread owns the conversation, so a check-in is only a durable
+    // barrier record here. It never creates an Inbox decision.
+    let (step, cause) = match kind {
         CheckinKind::Checkpoint => {
             let cause = reach_cause(&wake.step_id);
             // Cut 2 drafts used one cause per revision. Preserve the draft while
@@ -237,76 +199,22 @@ pub(super) fn ensure_checkin(
                  AND revision=?4 AND step_id=?5 AND cause_key='reached'",
                 params![cause, wake.project, wake.lane, revision, wake.step_id],
             )?;
-            (Some(wake.step_id.as_str()), cause, "Checkpoint")
+            (Some(wake.step_id.as_str()), cause)
         }
-        CheckinKind::MaterialDrift => (None, drift_cause(&wake.id), "Material drift"),
+        CheckinKind::MaterialDrift => (None, drift_cause(&wake.id)),
     };
     let candidate = if revision == wake.revision {
         wake.id.clone()
     } else {
         format!("checkin-{}", uuid::Uuid::new_v4())
     };
-    tx.execute(
+    let inserted = tx.execute(
         "INSERT INTO checkpoint_checkins (id,project_id,lane_key,revision,step_id,cause_key,created_at,updated_at)
          VALUES (?1,?2,?3,?4,?5,?6,?7,?7)
          ON CONFLICT (project_id,lane_key,revision,cause_key) DO NOTHING",
         params![candidate,wake.project,wake.lane,revision,step,cause,now],
     )?;
-    let (id, summary, author): (String, Option<String>, Option<String>) = match tx.query_row(
-        "SELECT id,handoff_summary,handoff_actor FROM checkpoint_checkins
-         WHERE project_id=?1 AND lane_key=?2 AND revision=?3 AND cause_key=?4 AND decision_id IS NULL",
-        params![wake.project,wake.lane,revision,cause],
-        |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
-    ).optional()? {
-        Some(row) => row,
-        None => return Ok(false),
-    };
-    let stamp = WriteAt {
-        actor: author.as_deref().unwrap_or("Nucleus"),
-        at_ms: u64::try_from(now).map_err(|_| StoreError::PlanningInput)?,
-    };
-    let mut decision = new_decision(
-        &wake.project,
-        format!("decision-{id}"),
-        DecisionInput {
-            question: format!("{question} · {} · {}", wake.lane, wake.title),
-            options: CheckinChoice::ALL
-                .into_iter()
-                .map(|choice| DecisionOption {
-                    id: choice.id().into(),
-                    label: choice.label().into(),
-                })
-                .collect(),
-        },
-        stamp,
-        None,
-    )?;
-    decision.checkin = Some(CheckinDecision {
-        id: id.clone(),
-        lane: wake.lane.clone(),
-        revision,
-        kind,
-        summary,
-        recommendation: None,
-    });
-    insert(
-        tx,
-        DecisionRecord,
-        &wake.project,
-        &decision.id,
-        "add",
-        &decision,
-        stamp,
-    )?;
-    tx.execute(
-        "UPDATE checkpoint_checkins SET decision_id=?1,options_json=?2 WHERE id=?3",
-        params![
-            decision.id,
-            serde_json::to_string(&decision.input.options)?,
-            id
-        ],
-    )?;
-    Ok(true)
+    Ok(inserted == 1)
 }
 
 pub(super) fn withdraw_checkins(
@@ -442,6 +350,7 @@ pub(super) fn checkin_answer(
         handoff,
         checkin.kind,
         choice,
+        &format!("la-{}", uuid::Uuid::new_v4()),
         source,
         reason,
         stamp,
@@ -466,6 +375,47 @@ pub(super) fn checkin_answer(
     Ok((decision, false))
 }
 
+/// Pass an open planner-thread check-in on the operator's relayed go-ahead.
+///
+/// Any legacy Inbox decision for the check-in is withdrawn first, because
+/// the authorization now answers it.
+///
+/// # Errors
+/// Returns an error if the check-in, revision or fence changed.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "resolve one check-in with its lane fence and provenance"
+)]
+pub(super) fn resolve_checkin(
+    tx: &Transaction<'_>,
+    project: &str,
+    lane: &str,
+    sequence: &LaneSequence,
+    handoff: &CheckpointHandoff,
+    kind: CheckinKind,
+    grant_id: &str,
+    source: &str,
+    reason: &str,
+    stamp: WriteAt<'_>,
+) -> Result<(), StoreError> {
+    let now = time(stamp)?;
+    withdraw_checkins(tx, project, lane, sequence.revision, stamp)?;
+    apply_answer(
+        tx,
+        project,
+        lane,
+        sequence,
+        handoff,
+        kind,
+        CheckinChoice::Continue,
+        grant_id,
+        source,
+        reason,
+        stamp,
+        now,
+    )
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "apply one answer with its full fence and provenance"
@@ -478,6 +428,7 @@ fn apply_answer(
     handoff: &CheckpointHandoff,
     kind: CheckinKind,
     choice: CheckinChoice,
+    grant_id: &str,
     source: &str,
     reason: &str,
     stamp: WriteAt<'_>,
@@ -517,12 +468,18 @@ fn apply_answer(
         CheckinChoice::Continue => {
             let next = read_sequence(tx, project, lane)?;
             if let Some(start) = next.steps.iter().position(|step| step.status != "done") {
-                let id = format!("la-{}", uuid::Uuid::new_v4());
                 grant_segment(
-                    tx, project, lane, &next, start, &id, source, reason, stamp, now,
+                    tx, project, lane, &next, start, grant_id, source, reason, stamp, now,
                 )?;
                 reconcile_barrier(tx, project, lane, now)
             } else {
+                // No segment follows, so nothing else would record the operator's
+                // go-ahead. Keep it on an ended grant so its words and relay survive.
+                tx.execute(
+                    "INSERT INTO lane_authorizations (id,project_id,lane_key,revision,start_step_id,end_step_id,actor,source,authorized_at,state,reason,ended_at,ended_by,end_reason)
+                     VALUES (?1,?2,?3,?4,?5,NULL,?6,?7,?8,'superseded',?9,?8,'engine','Lane sequence drained')",
+                    params![grant_id, project, lane, sequence.revision, handoff.step_id, stamp.actor, source, now, reason],
+                )?;
                 record_checkin_wakeup(tx, sequence, project, lane, &handoff.step_id, None, now)
             }
         }

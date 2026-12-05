@@ -52,6 +52,7 @@ export const laneSequenceSchema = z.object({
       id: z.string(),
       type: z.enum(["stage", "checkpoint"]),
       title: z.string(),
+      instructions: z.string(),
       status: z.enum(["pending", "active", "halted", "reached", "done"]),
       leads: z.array(
         z.object({ leadId: z.string(), taskId: z.string().nullish() }),

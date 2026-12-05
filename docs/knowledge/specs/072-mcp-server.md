@@ -66,7 +66,7 @@ The MCP surface grants the following operations:
 | --- | --- |
 | Discovery and reads | Active projects and repositories; plans; lanes and sequence progress; leads and papercuts; decisions; tasks and task detail; `next`; `history`; attention and Inbox summaries. |
 | Planning and item writes | `plan.set`, `lane.put`, `lane.status`, `item.add`, `item.edit`, `item.park`, `item.drop`, `item.reopen`, `item.promote`, `decision.add`. |
-| Lane sequences | Read and revise sequences, assess and promote authorized leads, acknowledge sequence wakeups and prepare checkpoint handoffs. See [Spec 074](074-lane-sequencing.md#surfaces). |
+| Lane sequences | Read and revise sequences, assess and promote authorized leads, acknowledge sequence wakeups. Checkpoints are discussed in the planner thread, and handoffs are retired. See [Spec 074](074-lane-sequencing.md#surfaces). |
 | Task control | `task.add`, `move`, `answer`, `amend`, `hold`, `release`, `cancel`, `promote`, `demote`, `recheck`, `done`, `complete`, `set-dependencies`, `set-prerequisite-wait`. |
 
 The surface excludes Settings mutations for Dispatch, Profiles, Hosts and

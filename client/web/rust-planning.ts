@@ -855,18 +855,6 @@ export function createRustPlanning(
       if (!row) throw new Error(`Project ${input.project} has no accessible plan.`);
       return rust.setSequenceAuthorization(row.id, input.key, input.action);
     },
-    "rust.lane-checkin.answer": async (input: {
-      project: string;
-      id: string;
-      optionId: CheckinChoice;
-      reason: string | null;
-    }) => {
-      const row = (await projects()).find(({ board }) => board.key === input.project);
-      if (!row) throw new Error(`Project ${input.project} has no accessible Inbox.`);
-      const { id, optionId, reason } = input;
-      const saved = await rust.answerCheckin(row.id, id, { optionId, reason });
-      return boardDecision(saved, row.board.key, row.project);
-    },
     "lane.status": async (input: {
       key: string;
       project: string;

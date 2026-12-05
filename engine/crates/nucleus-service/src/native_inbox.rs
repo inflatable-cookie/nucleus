@@ -203,27 +203,14 @@ impl Service {
                 .into_iter()
                 .map(|decision| {
                     let field = inbox_field(&decision.project_id, &decision.id);
-                    let mut question = decision.input.question;
-                    if let Some(checkin) = &decision.checkin {
-                        if let Some(summary) = &checkin.summary {
-                            question.push_str("\n\n");
-                            question.push_str(summary);
-                        }
-                        if let Some(recommendation) = checkin.recommendation {
-                            question.push_str("\n\nRecommendation: ");
-                            question.push_str(recommendation.label());
-                        }
-                        question.push_str("\n\nTo redirect, give a direction in Board Inbox or ask the planner to record it.");
-                    }
                     InboxForm {
                         offer: matches!(&*observed, Observation::Pinned { forms, .. } if !forms.contains(&field)),
                         field,
-                        question,
+                        question: decision.input.question,
                         choices: decision
                             .input
                             .options
                             .into_iter()
-                            .filter(|option| decision.checkin.is_none() || option.id != "redirect")
                             .map(|option| InboxChoice {
                                 id: option.id,
                                 label: option.label,
@@ -455,13 +442,10 @@ pub(super) fn supersede_obsolete_decisions(
 }
 
 /// Whether a pending decision is ready to be presented in the T3 Inbox.
-/// Unprepared lane checkpoint check-ins wait for the planner's handoff summary
-/// and recommendation before waking the Inbox or counting as ready forms.
+/// Lane check-ins and material drift pauses belong to the planner thread, so
+/// they never wake the Inbox, including check-ins recorded before that route.
 fn is_inbox_ready(decision: &Decision) -> bool {
-    decision
-        .checkin
-        .as_ref()
-        .is_none_or(|checkin| checkin.summary.is_some() && checkin.recommendation.is_some())
+    decision.checkin.is_none()
 }
 
 pub(super) fn pending(state: &State) -> Result<Vec<Decision>, StoreError> {

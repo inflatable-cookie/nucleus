@@ -45,11 +45,7 @@ export function LaneSequenceProgress({
         </Text>
         {active && <Text style={muted(c)}>Authorized up to {boundary}</Text>}
         {sequence.handoff && (
-          <Text style={muted(c)}>
-            {sequence.handoff.recommendation
-              ? "Check-in in Inbox"
-              : "Planner preparing check-in"}
-          </Text>
+          <Text style={muted(c)}>Discuss in the planner thread</Text>
         )}
       </View>
       {sequence.steps.map((step) => {
@@ -73,6 +69,13 @@ export function LaneSequenceProgress({
               {step.title}
             </Text>
             <Text style={muted(c)}>{status}</Text>
+            {step.id === sequence.barrier &&
+              (sequence.status === "reached" || sequence.status === "halted") &&
+              step.instructions.trim() !== "" && (
+                <Text style={{ color: r.foreground }}>
+                  {step.instructions}
+                </Text>
+              )}
             {step.leads.map(({ taskId }) => {
               if (!taskId) return null;
               const task = sequence.tasks[taskId];

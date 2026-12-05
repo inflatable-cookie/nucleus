@@ -1959,7 +1959,7 @@ async fn decision_answer_notifies_author_falls_back_dedupes_replays_and_wakes_ta
 }
 
 #[test]
-fn unprepared_checkpoint_checkins_are_excluded_from_inbox_ready_decisions() {
+fn lane_checkins_never_wake_the_native_inbox() {
     use nucleus_store::planning::{CheckinChoice, CheckinDecision, CheckinKind};
 
     let base = Decision {
@@ -1981,42 +1981,26 @@ fn unprepared_checkpoint_checkins_are_excluded_from_inbox_ready_decisions() {
     };
     assert!(is_inbox_ready(&base));
 
-    let unprepared = Decision {
-        checkin: Some(CheckinDecision {
-            id: "c-1".into(),
-            lane: "delivery".into(),
-            revision: 1,
-            kind: CheckinKind::Checkpoint,
-            summary: None,
-            recommendation: None,
-        }),
-        ..base.clone()
-    };
-    assert!(!is_inbox_ready(&unprepared));
-
-    let partial = Decision {
-        checkin: Some(CheckinDecision {
-            id: "c-1".into(),
-            lane: "delivery".into(),
-            revision: 1,
-            kind: CheckinKind::Checkpoint,
-            summary: Some("Stage 1 complete".into()),
-            recommendation: None,
-        }),
-        ..base.clone()
-    };
-    assert!(!is_inbox_ready(&partial));
-
-    let prepared = Decision {
-        checkin: Some(CheckinDecision {
-            id: "c-1".into(),
-            lane: "delivery".into(),
-            revision: 1,
-            kind: CheckinKind::Checkpoint,
-            summary: Some("Stage 1 complete".into()),
-            recommendation: Some(CheckinChoice::Continue),
-        }),
-        ..base
-    };
-    assert!(is_inbox_ready(&prepared));
+    // Legacy check-in decisions stay readable but never prompt the Inbox, even
+    // once a planner has prepared a summary and recommendation for them.
+    for (summary, recommendation) in [
+        (None, None),
+        (Some("Stage 1 complete"), None),
+        (Some("Stage 1 complete"), Some(CheckinChoice::Continue)),
+    ] {
+        for kind in [CheckinKind::Checkpoint, CheckinKind::MaterialDrift] {
+            let checkin = Decision {
+                checkin: Some(CheckinDecision {
+                    id: "c-1".into(),
+                    lane: "delivery".into(),
+                    revision: 1,
+                    kind,
+                    summary: summary.map(str::to_owned),
+                    recommendation,
+                }),
+                ..base.clone()
+            };
+            assert!(!is_inbox_ready(&checkin));
+        }
+    }
 }

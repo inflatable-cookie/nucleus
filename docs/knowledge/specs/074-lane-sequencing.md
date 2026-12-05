@@ -40,7 +40,7 @@ tables as long as they preserve these constraints.
 | `lane_steps` | `id`, `project_id`, `lane_key`, `revision`, `position`, `type` (`stage` or `checkpoint`), `kind` (null for stage; `operator_review`, `ui_check`, `decision`, `replan` for checkpoint), `title`, `instructions`, `status` (`pending`, `active`, `halted`, `done`, `reached`), timestamps. Primary key `(id, revision)`; unique `(project_id, lane_key, revision, position)`. |
 | `lane_step_leads` | `step_id`, `revision`, `position`, `lead_id`, `task_id` nullable, assessment evidence and timestamps. Primary key `(step_id, revision, lead_id)`; unique `(step_id, revision, position)`; only stages have rows and every stage has at least one. A lead occurs at most once in a lane revision. `task_id` references its single promoted task. |
 | `lane_authorizations` | `id`, `project_id`, `lane_key`, `revision`, `start_step_id`, `end_step_id` nullable for lane end, `actor`, `source` and `authorized_at`, `state` (`active`, `superseded`, `revoked`), `ended_at`, `reason`. The end is the first checkpoint at or after the start, exclusive, or lane end. At most one authorization is active per lane. |
-| `checkpoint_checkins` | `id`, `project_id`, `lane_key`, `revision`, `step_id` nullable for material drift, `cause_key`, `decision_id`, `handoff_summary`, `options_json`, `response`, `response_actor`, `responded_at`, timestamps. Unique cause per revision; `decision_id` links the existing Inbox decision. A checkpoint has at most one check-in per reach. |
+| `checkpoint_checkins` | `id`, `project_id`, `lane_key`, `revision`, `step_id` nullable for material drift, `cause_key`, `decision_id` (null for check-ins raised after the planner-thread ruling), `handoff_summary`, `options_json`, `response`, `response_actor`, `responded_at`, timestamps. Unique cause per revision; `decision_id` links the existing Inbox decision. A checkpoint has at most one check-in per reach. |
 
 `lane_steps` are ordered within a lane, not a replacement for the roadmap's
 ordered lanes. A stage's lead order guides assessment; it does not serialize
@@ -92,17 +92,17 @@ uses the same identity; an uncertain native send is not blindly repeated.
 When the final lead of a stage is promoted, its open `ready` wakeups are
 retired in the same transaction. Before delivery, the engine also retires a
 `ready` wakeup if its stage no longer needs promotion under that authorization.
-Partial stages and checkpoint handoffs still receive attention.
+Partial stages and reached checkpoints still receive attention.
 Planner acknowledgement records handling, not promotion or consent. Duplicate
 notifications and interrupted handling are safe because each mutation is fenced
 by revision and current state and promotion is idempotent.
 
 At a checkpoint, one transaction marks it `reached`, ends the current
-authorization, creates or reuses the linked Inbox decision and check-in, and
-records the planner wakeup. The check-in shows that its handoff is being
-prepared until the planner publishes it with a recommendation. The checkpoint
-remains reached until the operator records a response. At lane end the planner
-assesses completion under the existing lane close-out rules.
+authorization, creates or reuses the check-in, and records the planner wakeup.
+The check-in is a durable barrier record. It never creates an Inbox decision.
+The checkpoint remains reached until the planner passes it with a relayed
+operator go-ahead. At lane end the planner assesses completion under the
+existing lane close-out rules.
 
 ## Assessment and drift
 
@@ -114,44 +114,48 @@ the assessment. Preserve submitted briefs: revise the lead before promotion, or
 use the existing supersession process if a brief was already submitted.
 
 A material change to scope, user-facing behavior or risk pauses promotion and
-raises an Inbox check-in with the evidence, consequences and a recommendation.
-Uncertainty about whether drift is material is treated as material. No lead in
-that stage is promoted until the operator responds and the resulting sequence
-has a valid authorization. Already promoted tasks keep their existing lifecycle;
+opens a planner-thread check-in. The planner discusses the evidence and
+consequences with the operator in its own thread. Uncertainty about whether
+drift is material is treated as material. No lead in that stage is promoted
+until the planner passes the check-in with a relayed go-ahead, or revises the
+sequence and then passes a fresh one. Already promoted tasks keep their existing lifecycle;
 a pause or revocation blocks further promotion, not automatic cancellation.
 
 ## Check-in and re-authorization
 
-The checkpoint handoff identifies the lane and checkpoint, completed tasks and
-outcomes, relevant evidence, upcoming work, risks and a recommendation. It
-presents these exact actions:
+Checkpoints and material drift are discussed in the project's planner thread,
+not on the Board or in the T3 Inbox (Tom, 2026-12-05). A reached checkpoint or
+a drift halt wakes the planner with the lane, step, completed work and evidence.
+The planner talks with the operator there, adjusts the sequence if needed, and
+records the operator's exact words when the go-ahead arrives:
 
-- **Continue:** record the operator response and atomically authorize the
-  unchanged next segment through the next checkpoint or lane end, and mark the
-  checkpoint done. Wake the planner for its first step; assessment is still required.
-- **Redirect:** record the response, revoke any active authorization and wake
-  the planner with the operator's direction. The planner revises upcoming work
-  and requests a fresh go-ahead; redirect itself authorizes no promotion.
-- **Pause:** record the response and leave the lane without active authorization.
-  Resume requires a fresh go-ahead. A later wakeup leaves the lane paused.
+- **Go ahead:** `lane.sequence.authorize PROJECT LANE REVISION --relayed TEXT
+  --start-step-id STEP` resolves the open check-in. `STEP` must be the step the
+  check-in reports; a go-ahead for any other step is refused, so a retried
+  request cannot pass a later checkpoint on an earlier approval. It marks a
+  reached checkpoint done and authorizes the next segment through the next
+  checkpoint or lane end. For material drift, pass the recorded
+  `materialDriftWakeupId` as `--drift-wakeup-id`. The grant then acknowledges
+  that drift and resumes the unchanged stage. When the last checkpoint passes,
+  no segment follows, so the relayed source and reason are kept on an ended
+  authorization row (state `superseded`, end reason "Lane sequence drained").
+- **Revise first:** `lane.sequence.set` replaces the upcoming steps under the
+  revision fence. It may also replace a drift-halted stage that has no linked
+  task yet. A reached checkpoint stays fixed, and a revision re-raises its
+  check-in at the new revision. Then authorize as above.
+- **Wait:** no action. The lane has no active authorization until a go-ahead.
 
-Every answer closes the reached checkpoint. Redirect requires a revised
-sequence and a fresh go-ahead. If the operator pauses a material-drift check-in,
-the later go-ahead names the drift wakeup they reviewed. Continue authorizes
-the unchanged segment for material drift and the next segment for a checkpoint.
-An operator may revoke an active go-ahead at any time.
+A go-ahead needs the current revision and the operator's relayed words, and the
+authorization records that provenance. A planner's own judgement never passes a
+checkpoint. Stale revisions and repeated go-aheads fail without side effects. An
+operator may revoke an active go-ahead at any time.
 
-The response, decision closure, authorization change and any wakeup intent
-commit together under the check-in and revision fence. Duplicate answers return
-the recorded outcome. Conflicting or stale answers fail without side effects.
-A revision change withdraws older unanswered decisions. The Board and
-planner-thread cards represent the same decision. The native Inbox offers
-Continue and Pause. Record Redirect with its direction in Board Inbox or
-through a verified planner. An explicitly relayed operator answer follows
-Spec 070's decision rules. MCP planners can query attention and publish a
-handoff, but their token alone cannot answer an operator-only check-in or
-grant go-ahead (Spec 072). The decision remains in the Inbox if a planner or
-notification route is unavailable.
+The authorization, check-in response and any wakeup intent commit together under
+the revision fence. Check-ins raised before this ruling may still carry an Inbox
+decision. Those decisions stay readable, never prompt the Inbox, and are
+withdrawn when the planner's go-ahead resolves their check-in.
+`lane.sequence.handoff` is retired. It refuses and points the caller to the
+planner thread. MCP planners cannot grant go-ahead (Spec 072).
 
 ## Surfaces
 
@@ -162,9 +166,9 @@ checks; all writes return revision and durable receipt.
 | --- | --- | --- | --- |
 | Read progress | `lane.sequence.get PROJECT LANE` | `GET /v1/planning/{project}/lanes/{lane}/sequence` | `lane_sequence_get` |
 | Replace upcoming sequence | `lane.sequence.set PROJECT LANE REVISION` (JSON on stdin) | `PUT .../sequence` with expected revision and steps | `lane_sequence_set` |
-| Operator go-ahead or revoke | `lane.sequence.authorize PROJECT LANE REVISION` / `lane.sequence.revoke PROJECT LANE REVISION --reason TEXT` | `POST .../sequence/authorizations` / `POST .../sequence/authorizations/{id}/revoke` | no autonomous operator grant; an explicitly instructed planner route records the operator and reason under Spec 070 |
-| Publish handoff | `lane.sequence.handoff PROJECT LANE` (JSON on stdin) | `PUT .../sequence/handoff` | `lane_checkpoint_prepare` |
-| Answer check-in | `lane.checkin.answer PROJECT ID OPTION --reason TEXT` | `POST /v1/planning/{project}/checkins/{id}/answer` | Read through attention. No operator-only answer. |
+| Operator go-ahead or revoke | `lane.sequence.authorize PROJECT LANE REVISION [--relayed TEXT --start-step-id STEP]` / `lane.sequence.revoke PROJECT LANE REVISION --reason TEXT` | `POST .../sequence/authorizations` / `POST .../sequence/authorizations/{id}/revoke` | no autonomous operator grant; an explicitly instructed planner route records the operator and reason under Spec 070 |
+| Retired handoff | `lane.sequence.handoff` refuses; discuss in the planner thread | `PUT .../sequence/handoff` refuses | `lane_checkpoint_prepare` refuses |
+| Answer legacy check-in | `lane.checkin.answer PROJECT ID OPTION --reason TEXT` (older Inbox decisions only) | `POST /v1/planning/{project}/checkins/{id}/answer` (older decisions only) | None. |
 
 Cut 1 accepts `revision`, `steps` and a `reason` for sequence writes. A step
 has a stable `id` (generated when omitted), `type`, `title`, `instructions`,
@@ -187,9 +191,9 @@ integration heads for the remaining assessed leads. A changed item or head
 requires reassessment.
 
 A material drift report halts the stage, revokes its authorization and opens
-an Inbox check-in. To grant fresh authorization after a Pause on that check-in,
-pass the recorded `materialDriftWakeupId` as `--drift-wakeup-id`. The
-acknowledgement stays effective if the new grant is later revoked. A fresh
+a planner-thread check-in. The go-ahead passes the recorded
+`materialDriftWakeupId` as `--drift-wakeup-id`. The acknowledgement stays
+effective if the new grant is later revoked. A fresh
 grant for a partially promoted stage wakes the planner to reassess its
 remaining leads. A recoverable task or lead halt stays at its stage until
 the cause clears. A cancelled linked task remains a barrier.
@@ -201,12 +205,10 @@ Acknowledge handling with `lane_wakeup_acknowledge` or
 independently, so a notice with an uncertain send remains discoverable until
 handling is acknowledged or progression makes it obsolete.
 
-Read a reached checkpoint or material-drift handoff in the sequence. To
-publish it, supply its `revision`, `wakeupId`, `summary` and
-`recommendation`. A summary without a recommendation saves a draft. To update
-or publish that draft, pass its `previousSummary`. A published handoff is
-fixed so the operator answers the evidence they saw. Use the handoff's `id`
-when answering through the check-in command.
+Read a reached checkpoint or material-drift check-in in the sequence
+(`handoff` on `lane.sequence.get`). It carries the wakeup and revision that fence
+the go-ahead. It has no summary or recommendation, because the planner thread
+holds that conversation.
 
 Authoring accepts ordered stage lead IDs and checkpoint kind, title and prompt;
 it grants no authority. The Board sends the exact revision and start step for the
@@ -215,8 +217,8 @@ record that instruction with its provenance under Spec 070's operator route;
 it may not substitute its own judgment. The Project view Plan tab shows each
 lane's ordered steps, progress, task links, boundary and current wait. The
 Planning Roadmap shows sequence progress and checkpoint state on the lane; the
-Board Inbox shows actionable check-ins and their handoffs. All read the same
-records and refresh from committed events. These surfaces must distinguish a
+Board shows check-ins only as lane status, never as Inbox decision cards. All
+read the same records and refresh from committed events. These surfaces must distinguish a
 paused or halted lane from one merely waiting for tasks.
 
 ## Layer 2 and delivery
@@ -229,7 +231,7 @@ durable fact; a completed sequence alone is not that fact.
    boundaries and concurrency fences. Existing lanes remain unchanged.
 2. Add stage assessment and promotion fences, barrier reconciliation, durable
    wakeups and halt recovery for T3 and MCP attention.
-3. Add checkpoint handoffs, Inbox decisions and re-authorization, then expose
+3. Add check-ins and re-authorization, then expose
    progress and actions in the Project Plan tab and Planning Roadmap.
 
 Each cut includes migration, restart and concurrency coverage for its boundary.
@@ -249,3 +251,11 @@ The Rust line cap was retired in nucleus#1838; it is not a delivery constraint.
   have the distinct authorization effects above.
 - T3 and MCP planners can discover their work without expanding MCP operator
   authority. Board views agree with durable sequence and decision state.
+
+## Rulings
+
+- Tom, 2026-12-05: checkpoints and material-drift pauses route exclusively
+  through the project's planner thread for the operator conversation. They never
+  publish one-click Board or T3 Inbox decisions. The planner resumes the lane
+  with `lane.sequence.authorize --relayed` after the go-ahead, or revises with
+  `lane.sequence.set` first.

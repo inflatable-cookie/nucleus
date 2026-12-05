@@ -5,7 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     CheckpointHandoff, Lane, LaneRecord, SequenceAssessment, WriteAt, read, sequence_execution,
-    sequence_handoff::{current_handoff, drift_checkin_paused, redirected, withdraw_checkins},
+    sequence_handoff::{
+        CheckinKind, current_handoff, drift_checkin_paused, redirected, resolve_checkin,
+        withdraw_checkins,
+    },
 };
 use crate::{Store, StoreError};
 
@@ -268,6 +271,8 @@ impl Store {
         let tx = self.write_transaction()?;
         let old = read_sequence(&tx, project, lane)?;
         check_revision(old.revision, expected)?;
+        // A drift-halted stage with no task yet is revisable, like a redirected one.
+        let revisable_halt = old.redirect_pending || old.material_drift_wakeup_id.is_some();
         if reason.trim().is_empty() {
             return Err(StoreError::PlanningInput);
         }
@@ -276,7 +281,7 @@ impl Store {
             .iter()
             .take_while(|step| {
                 step.status != "pending"
-                    && !(old.redirect_pending
+                    && !(revisable_halt
                         && step.status == "halted"
                         && step.leads.iter().all(|lead| lead.task_id.is_none()))
             })
@@ -285,7 +290,7 @@ impl Store {
             || steps[..protected] != old.steps[..protected]
             || old.steps[protected..].iter().any(|step| {
                 step.status != "pending"
-                    && !(old.redirect_pending
+                    && !(revisable_halt
                         && step.status == "halted"
                         && step.leads.iter().all(|lead| lead.task_id.is_none()))
             })
@@ -376,7 +381,7 @@ impl Store {
             tx.execute("UPDATE lane_steps SET created_at=(SELECT created_at FROM lane_steps WHERE id=?1 AND revision=?2), updated_at=(SELECT updated_at FROM lane_steps WHERE id=?1 AND revision=?2) WHERE id=?1 AND revision=?3", params![step.id,expected,next])?;
             tx.execute("UPDATE lane_step_leads SET assessment=(SELECT old.assessment FROM lane_step_leads old WHERE old.step_id=?1 AND old.revision=?2 AND old.lead_id=lane_step_leads.lead_id), created_at=(SELECT old.created_at FROM lane_step_leads old WHERE old.step_id=?1 AND old.revision=?2 AND old.lead_id=lane_step_leads.lead_id), updated_at=(SELECT old.updated_at FROM lane_step_leads old WHERE old.step_id=?1 AND old.revision=?2 AND old.lead_id=lane_step_leads.lead_id) WHERE step_id=?1 AND revision=?3", params![step.id,expected,next])?;
         }
-        if old.redirect_pending {
+        if revisable_halt {
             tx.execute(
                 "UPDATE lane_step_leads SET assessment=NULL WHERE project_id=?1 AND lane_key=?2
                  AND revision=?3 AND json_extract(assessment,'$.outcome')='material_drift'",
@@ -497,14 +502,6 @@ impl Store {
                 "The operator requested a redirect. Revise the sequence before granting authorization.",
             ));
         }
-        if current.steps[start].status == "reached"
-            || current.handoff.is_some()
-            || (current.material_drift_wakeup_id.is_some() && !current.drift_paused)
-        {
-            return Err(StoreError::SequenceFence(
-                "The current barrier requires an operator check-in.",
-            ));
-        }
         let drift = current.material_drift_wakeup_id.as_deref();
         if drift != fence.material_drift_wakeup_id {
             return Err(StoreError::SequenceFence(
@@ -513,6 +510,33 @@ impl Store {
         }
         let drift_reason = drift.map(|id| format!("{reason} (acknowledged material drift {id})"));
         let reason = drift_reason.as_deref().unwrap_or(reason);
+        if let Some(handoff) = current.handoff.as_ref() {
+            // A check-in is passed only by a go-ahead that names its step. Without
+            // this, a lost response or the next checkpoint would reuse an approval
+            // the operator gave for a different checkpoint.
+            if fence.start_step_id != Some(handoff.step_id.as_str()) {
+                return Err(StoreError::SequenceFence(
+                    "This go-ahead does not name the open check-in's step. Read the sequence, then authorize with --start-step-id for the step it reports.",
+                ));
+            }
+            // The relayed go-ahead answers the open check-in and advances past its barrier.
+            let kind = if drift.is_some() {
+                CheckinKind::MaterialDrift
+            } else {
+                CheckinKind::Checkpoint
+            };
+            resolve_checkin(
+                &tx, project, lane, &current, handoff, kind, id, source, reason, stamp,
+            )?;
+            let result = read_sequence(&tx, project, lane)?;
+            tx.commit()?;
+            return Ok(result);
+        }
+        if current.steps[start].status == "reached" || (drift.is_some() && !current.drift_paused) {
+            return Err(StoreError::SequenceFence(
+                "The current barrier is still waiting for its check-in. Read the sequence.",
+            ));
+        }
         grant_segment(
             &tx, project, lane, &current, start, id, source, reason, stamp, at_ms,
         )?;
