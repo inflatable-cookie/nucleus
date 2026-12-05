@@ -30,6 +30,10 @@ Tom accepted the planner's recommendations on 2026-11-26:
      that T3 project is bound to another repository, or the project is archived or
      has no repository. Send again retries it.
 
+Tom, 2026-12-05: Prefer borderless soft-surface pills and buttons over hairline
+borders or blue underlines across the Board wherever surface contrast clearly
+defines the control.
+
 ## Lifecycle journal facts
 
 Task updates record each phase transition with its previous and new phases at
