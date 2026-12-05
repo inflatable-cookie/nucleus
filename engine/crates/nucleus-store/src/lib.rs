@@ -73,7 +73,7 @@ pub use usage::{ProfileUsage, SubscriptionPause, UsageWindow};
 pub use volume::StorageDirectory;
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
-const SCHEMA_VERSION: i32 = 20;
+const SCHEMA_VERSION: i32 = 21;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
@@ -142,6 +142,8 @@ pub enum StoreError {
     PlanningInput,
     #[error("decision option labels must be distinct")]
     DuplicateDecisionOptionLabel,
+    #[error("sequence changed; current revision is {current}")]
+    SequenceConflict { current: i64 },
     #[error("planning record conflicts with the current state")]
     PlanningConflict,
     #[error("Resolve the project's checkout cleanup obligations before removing it.")]
@@ -447,6 +449,7 @@ impl Store {
                 tx.execute(inbox::SCHEMA, [])?;
                 tx.execute(titles::SCHEMA, [])?;
                 tx.execute_batch(planning::SCHEMA)?;
+                tx.execute_batch(planning::SEQUENCE_SCHEMA)?;
                 tx.execute_batch(numbers::SCHEMA)?;
                 tx.execute_batch(include_str!("parent_delivery.sql"))?;
                 tx.pragma_update(None, "application_id", APPLICATION_ID)?;
@@ -563,6 +566,9 @@ impl Store {
         }
         if version < 20 {
             tx.execute_batch(include_str!("batch_execution.sql"))?;
+        }
+        if version < 21 {
+            tx.execute_batch(planning::SEQUENCE_SCHEMA)?;
         }
         if version < 16 {
             parent_delivery::migrate(tx)?;
@@ -2384,7 +2390,7 @@ mod completion_notice_tests {
         )
         .unwrap();
         db.execute_batch(
-            "DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs;",
+            "DROP TABLE checkpoint_checkins; DROP TABLE lane_authorizations; DROP TABLE lane_step_leads; DROP TABLE lane_steps; DROP TABLE lane_sequence_revisions; DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs;",
         )
         .unwrap();
         db.pragma_update(None, "user_version", 16).unwrap();
@@ -2404,7 +2410,7 @@ mod completion_notice_tests {
         store
             .create_with_facts(&task, &event("admitted"), TaskAdmissionFacts::default())
             .unwrap();
-        store.connection.execute_batch("DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; PRAGMA user_version = 18;").unwrap();
+        store.connection.execute_batch("DROP TABLE checkpoint_checkins; DROP TABLE lane_authorizations; DROP TABLE lane_step_leads; DROP TABLE lane_steps; DROP TABLE lane_sequence_revisions; DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; PRAGMA user_version = 18;").unwrap();
         drop(store);
         let root = home.path().canonicalize().unwrap().join("engine");
         let reopened = test_store(&root);
@@ -2441,7 +2447,7 @@ mod completion_notice_tests {
             .unwrap();
         store
             .connection
-            .execute_batch("DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; DROP TABLE mcp_tokens; PRAGMA user_version = 17;")
+            .execute_batch("DROP TABLE checkpoint_checkins; DROP TABLE lane_authorizations; DROP TABLE lane_step_leads; DROP TABLE lane_steps; DROP TABLE lane_sequence_revisions; DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; DROP TABLE mcp_tokens; PRAGMA user_version = 17;")
             .unwrap();
         drop(store);
         let root = home.path().canonicalize().unwrap().join("engine");

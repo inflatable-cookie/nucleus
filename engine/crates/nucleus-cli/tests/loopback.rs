@@ -1193,3 +1193,138 @@ async fn report_lane_cli_loopback_enforces_registry_project_id_and_lane_key_cont
         );
     }
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise the whole CLI sequence lifecycle against an HTTP fixture"
+)]
+async fn lane_sequence_commands_round_trip_against_http() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let endpoint = listener.local_addr().unwrap().to_string();
+    let state = Arc::new(tokio::sync::Mutex::new(
+        json!({"revision":0,"steps":[],"authorization":null}),
+    ));
+    let app = Router::new()
+        .route(
+            "/v1/planning/fixture/lanes/work/sequence",
+            get({
+                let state = Arc::clone(&state);
+                move || {
+                    let state = Arc::clone(&state);
+                    async move { Json(state.lock().await.clone()) }
+                }
+            })
+            .put({
+                let state = Arc::clone(&state);
+                move |Json(body): Json<serde_json::Value>| {
+                    let state = Arc::clone(&state);
+                    async move {
+                        assert_eq!(body["revision"], 0);
+                        let mut value = state.lock().await;
+                        value["revision"] = json!(1);
+                        value["steps"] = body["steps"].clone();
+                        Json(value.clone())
+                    }
+                }
+            }),
+        )
+        .route(
+            "/v1/planning/fixture/lanes/work/sequence/authorizations",
+            post({
+                let state = Arc::clone(&state);
+                move |Json(body): Json<serde_json::Value>| {
+                    let state = Arc::clone(&state);
+                    async move {
+                        assert_eq!(body["revision"], 1);
+                        let mut value = state.lock().await;
+                        value["authorization"] = json!({"id":"auth","state":"active"});
+                        Json(value.clone())
+                    }
+                }
+            }),
+        )
+        .route(
+            "/v1/planning/fixture/lanes/work/sequence/authorizations/auth/revoke",
+            post({
+                let state = Arc::clone(&state);
+                move |Json(body): Json<serde_json::Value>| {
+                    let state = Arc::clone(&state);
+                    async move {
+                        assert_eq!(body["reason"], "pause");
+                        let mut value = state.lock().await;
+                        value["authorization"]["state"] = json!("revoked");
+                        Json(value.clone())
+                    }
+                }
+            }),
+        );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let run = |args: Vec<&'static str>, stdin: Option<&'static str>| {
+        let endpoint = endpoint.clone();
+        async move {
+            let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_nucleus"))
+                .args(["--endpoint", &endpoint])
+                .args(args)
+                .env("NUCLEUS_ENGINE_CONTROL_KEY", hex::encode([1; 32]))
+                .env_remove("NUCLEUS_ENGINE_T3_CALLER_KEY")
+                .stdin(if stdin.is_some() {
+                    Stdio::piped()
+                } else {
+                    Stdio::null()
+                })
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            if let Some(input) = stdin {
+                child
+                    .stdin
+                    .take()
+                    .unwrap()
+                    .write_all(input.as_bytes())
+                    .await
+                    .unwrap();
+            }
+            let output = timeout(Duration::from_secs(10), child.wait_with_output())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+        }
+    };
+    let set = run(
+        vec!["lane.sequence.set", "fixture", "work", "0"],
+        Some(r#"[{"type":"checkpoint","title":"Review","kind":"ui_check"}]"#),
+    )
+    .await;
+    assert_eq!(set["revision"], 1);
+    let read = run(vec!["lane.sequence.get", "fixture", "work"], None).await;
+    assert_eq!(read["steps"][0]["title"], "Review");
+    run(
+        vec!["lane.sequence.authorize", "fixture", "work", "1"],
+        None,
+    )
+    .await;
+    let revoked = run(
+        vec![
+            "lane.sequence.revoke",
+            "fixture",
+            "work",
+            "1",
+            "--reason",
+            "pause",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(revoked["authorization"]["state"], "revoked");
+    server.abort();
+    let _ = server.await;
+}

@@ -30,8 +30,10 @@ restricted rather than cascading away history. A sequence revision is a
 monotonic integer per project and lane. The existing project and lane identities,
 item, task and decision records remain authoritative. Steps have stable IDs;
 order is unique within a revision and lane. Revision snapshots preserve prior
-steps, their lead mappings and authorization evidence. Implementations may use
-normalized history tables as long as they preserve these constraints.
+steps, their lead mappings and authorization evidence. Confirmed project removal
+explicitly disposes of its sequence history with the other planning records;
+ordinary edits do not delete it. Implementations may use normalized history
+tables as long as they preserve these constraints.
 
 | Table | Columns and constraints |
 | --- | --- |
@@ -154,6 +156,14 @@ checks; all writes return revision and durable receipt.
 | Replace upcoming sequence | `lane.sequence.set PROJECT LANE REVISION` (JSON on stdin) | `PUT .../sequence` with expected revision and steps | `lane_sequence_set` |
 | Operator go-ahead or revoke | `lane.sequence.authorize PROJECT LANE REVISION` / `lane.sequence.revoke PROJECT LANE REVISION --reason TEXT` | `POST .../sequence/authorizations` / `POST .../sequence/authorizations/{id}/revoke` | no autonomous operator grant; an explicitly instructed planner route records the operator and reason under Spec 070 |
 | Answer check-in | `lane.checkin.answer PROJECT ID OPTION --reason TEXT` | `POST /v1/planning/{project}/checkins/{id}/answer` | read through attention; no operator-only answer |
+
+Cut 1 accepts `revision`, `steps` and a `reason` for sequence writes. A step
+has a stable `id` (generated when omitted), `type`, `title`, `instructions`,
+checkpoint `kind`, and stage `leads` with `leadId`. Reads return the current
+revision, ordered steps, first unfinished barrier and active or most recent
+authorization. The CLI's optional `--relayed` records the operator's exact
+instruction when a verified planner grants or revokes authorization; a planner
+cannot grant authority by saving a sequence.
 
 Authoring accepts ordered stage lead IDs and checkpoint kind, title and prompt;
 it grants no authority. Go-ahead identifies the exact revision and computed

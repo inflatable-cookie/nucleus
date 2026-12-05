@@ -314,6 +314,42 @@ pub(super) enum Action {
         #[arg(long)]
         ticket: Option<PathBuf>,
     },
+    /// Read a lane's ordered sequence.
+    #[command(name = "lane.sequence.get")]
+    LaneSequenceGet {
+        #[arg(required = true, num_args = 1..=2)]
+        args: Vec<String>,
+    },
+    /// Replace the upcoming sequence with a JSON array on stdin.
+    #[command(name = "lane.sequence.set")]
+    LaneSequenceSet {
+        #[arg(required = true, num_args = 2..=3)]
+        args: Vec<String>,
+        #[arg(long, default_value = "Sequence revised")]
+        reason: String,
+    },
+    /// Record operator authorization through the next checkpoint.
+    #[command(name = "lane.sequence.authorize")]
+    LaneSequenceAuthorize {
+        #[arg(required = true, num_args = 2..=3)]
+        args: Vec<String>,
+        #[arg(long)]
+        reason: Option<String>,
+        #[arg(long)]
+        relayed: Option<String>,
+    },
+    /// Revoke the active authorization.
+    #[command(name = "lane.sequence.revoke")]
+    LaneSequenceRevoke {
+        #[arg(required = true, num_args = 2..=3)]
+        args: Vec<String>,
+        #[arg(long)]
+        reason: String,
+        #[arg(long)]
+        relayed: Option<String>,
+        #[arg(skip)]
+        authorization_id: Option<String>,
+    },
     /// Set a lane's status. A closed lane requires a note.
     #[command(
         name = "lane.status",
@@ -788,6 +824,65 @@ impl Action {
                     })),
                 )
             }
+            A::LaneSequenceGet { args } => {
+                let (project, [key]) = project_and_args(args)?;
+                (
+                    Method::GET,
+                    project,
+                    format!("lanes/{}/sequence", segment(&key)?),
+                    None,
+                )
+            }
+            A::LaneSequenceSet { args, reason } => {
+                let (project, [key, revision]) = project_and_args(args)?;
+                let revision = revision.parse::<u64>()?;
+                let steps: Value = serde_json::from_str(&stdin_text()?)?;
+                if !steps.is_array() {
+                    return Err("sequence steps must be a JSON array".into());
+                }
+                (
+                    Method::PUT,
+                    project,
+                    format!("lanes/{}/sequence", segment(&key)?),
+                    Some(json!({"revision": revision, "steps": steps, "reason": reason})),
+                )
+            }
+            A::LaneSequenceAuthorize {
+                args,
+                reason,
+                relayed,
+            } => {
+                let (project, [key, revision]) = project_and_args(args)?;
+                (
+                    Method::POST,
+                    project,
+                    format!("lanes/{}/sequence/authorizations", segment(&key)?),
+                    Some(
+                        json!({"revision": revision.parse::<u64>()?, "reason": reason, "relayed": relayed}),
+                    ),
+                )
+            }
+            A::LaneSequenceRevoke {
+                args,
+                reason,
+                relayed,
+                authorization_id,
+            } => {
+                let (project, [key, revision]) = project_and_args(args)?;
+                let id = authorization_id.ok_or("active authorization was not resolved")?;
+                (
+                    Method::POST,
+                    project,
+                    format!(
+                        "lanes/{}/sequence/authorizations/{}/revoke",
+                        segment(&key)?,
+                        segment(&id)?
+                    ),
+                    Some(
+                        json!({"revision": revision.parse::<u64>()?, "reason": reason, "relayed": relayed}),
+                    ),
+                )
+            }
             A::LaneStatus { args, note } => {
                 let (project, [key, status]) = project_and_args(args)?;
                 if !matches!(status.as_str(), "open" | "done" | "dropped") {
@@ -952,7 +1047,7 @@ pub(super) fn read_author_declaration(path: PathBuf) -> Result<AuthorDeclaration
     Ok(serde_json::from_slice(&bytes)?)
 }
 
-fn project_and_args<const N: usize>(
+pub(super) fn project_and_args<const N: usize>(
     mut args: Vec<String>,
 ) -> Result<(Option<String>, [String; N])> {
     // The previous form has exactly one extra argument, always at the front.
@@ -963,7 +1058,7 @@ fn project_and_args<const N: usize>(
     Ok((project, args))
 }
 
-fn planning_path(project: Option<&str>, path: &str) -> Result<String> {
+pub(super) fn planning_path(project: Option<&str>, path: &str) -> Result<String> {
     let Some(project) = project else {
         return Ok(format!("/v1/planning-current/{path}"));
     };
@@ -1100,7 +1195,7 @@ fn project_segment(value: &str) -> Result<&str> {
         .ok_or_else(|| "invalid project ID".into())
 }
 
-fn segment(value: &str) -> Result<&str> {
+pub(super) fn segment(value: &str) -> Result<&str> {
     valid_key(value)
         .then_some(value)
         .ok_or_else(|| "invalid planning key or record ID".into())
@@ -2001,6 +2096,44 @@ mod tests {
                 "Operator asked",
             ])
             .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod sequence_tests {
+    use super::Action;
+    use clap::Parser;
+    use serde_json::json;
+    #[derive(Parser)]
+    struct Cli {
+        #[command(subcommand)]
+        action: Action,
+    }
+    #[test]
+    fn sequence_commands_form_revision_fenced_requests() {
+        let cli =
+            Cli::try_parse_from(["nucleus", "lane.sequence.get", "project", "delivery"]).unwrap();
+        let (method, path, _) = cli.action.request().unwrap();
+        assert_eq!(method, reqwest::Method::GET);
+        assert_eq!(path, "/v1/planning/project/lanes/delivery/sequence");
+        let cli = Cli::try_parse_from([
+            "nucleus",
+            "lane.sequence.authorize",
+            "project",
+            "delivery",
+            "3",
+            "--reason",
+            "go",
+            "--relayed",
+            "Please proceed",
+        ])
+        .unwrap();
+        let (_, path, body) = cli.action.request().unwrap();
+        assert!(path.ends_with("/sequence/authorizations"));
+        assert_eq!(
+            body.unwrap(),
+            json!({"revision":3,"reason":"go","relayed":"Please proceed"})
         );
     }
 }

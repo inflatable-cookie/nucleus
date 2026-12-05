@@ -334,6 +334,20 @@ fn clear_removed_project(
             json!({ "project": project }).to_string(),
         ],
     )?;
+    // Project removal is the explicit disposal of its planning history. Delete
+    // sequence dependents first; ordinary edits keep these foreign keys restricted.
+    for table in [
+        "checkpoint_checkins",
+        "lane_authorizations",
+        "lane_step_leads",
+        "lane_steps",
+        "lane_sequence_revisions",
+    ] {
+        connection.execute(
+            &format!("DELETE FROM {table} WHERE project_id = ?1"),
+            [project],
+        )?;
+    }
     for table in [
         "planning_task_sources",
         "planning_items",
