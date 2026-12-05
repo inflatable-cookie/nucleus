@@ -94,30 +94,34 @@ pub struct Item {
     pub updated_at_ms: i64,
 }
 
+const ITEM_COLUMNS: &str = "shard_index,ordinal,item_id,shard_key,payload,state,sweep_eligible,wave_number,commit_sha,note,attempts,updated_at_ms";
+
+fn read_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<Item> {
+    let payload: String = row.get(4)?;
+    Ok(Item {
+        shard_index: row.get(0)?,
+        ordinal: row.get(1)?,
+        id: row.get(2)?,
+        shard_key: row.get(3)?,
+        payload: serde_json::from_str(&payload).map_err(|e| crate::decode_error(4, e))?,
+        state: row.get(5)?,
+        sweep_eligible: row.get(6)?,
+        wave_number: row.get(7)?,
+        commit_sha: row.get(8)?,
+        note: row.get(9)?,
+        attempts: row.get(10)?,
+        updated_at_ms: row.get(11)?,
+    })
+}
+
 impl Store {
     /// Read a shard's items in their original manifest order.
     ///
     /// # Errors
     /// Returns an error if the query or stored JSON is invalid.
     pub fn batch_items(&self, task: &str, shard: i64) -> Result<Vec<Item>, StoreError> {
-        let mut statement = self.connection.prepare("SELECT shard_index,ordinal,item_id,shard_key,payload,state,sweep_eligible,wave_number,commit_sha,note,attempts,updated_at_ms FROM batch_items WHERE task_id=?1 AND shard_index=?2 ORDER BY ordinal")?;
-        let rows = statement.query_map(params![task, shard], |row| {
-            let payload: String = row.get(4)?;
-            Ok(Item {
-                shard_index: row.get(0)?,
-                ordinal: row.get(1)?,
-                id: row.get(2)?,
-                shard_key: row.get(3)?,
-                payload: serde_json::from_str(&payload).map_err(|e| crate::decode_error(4, e))?,
-                state: row.get(5)?,
-                sweep_eligible: row.get(6)?,
-                wave_number: row.get(7)?,
-                commit_sha: row.get(8)?,
-                note: row.get(9)?,
-                attempts: row.get(10)?,
-                updated_at_ms: row.get(11)?,
-            })
-        })?;
+        let mut statement = self.connection.prepare(&format!("SELECT {ITEM_COLUMNS} FROM batch_items WHERE task_id=?1 AND shard_index=?2 ORDER BY ordinal"))?;
+        let rows = statement.query_map(params![task, shard], read_item)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -321,3 +325,9 @@ mod tests {
         );
     }
 }
+
+mod execution;
+pub use execution::{Execution, ItemResult, WaveChange, WavePage};
+pub(crate) use execution::{
+    charging, execution, propagate_controls, save_execution, start_executions,
+};

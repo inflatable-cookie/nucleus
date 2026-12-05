@@ -73,7 +73,7 @@ pub use usage::{ProfileUsage, SubscriptionPause, UsageWindow};
 pub use volume::StorageDirectory;
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
-const SCHEMA_VERSION: i32 = 19;
+const SCHEMA_VERSION: i32 = 20;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
@@ -91,6 +91,8 @@ CREATE TABLE IF NOT EXISTS legacy_project_import (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
   pending TEXT CHECK (json_valid(pending))
 ) STRICT";
+const BATCH_PARENT: &str =
+    "EXISTS (SELECT 1 FROM batch_configs WHERE task_id = tasks.id) AS batch_parent";
 const PAPERCUT_TITLE: &str = "(SELECT CASE WHEN json_valid(i.snapshot) THEN
     CASE WHEN json_extract(i.snapshot, '$.kind')='papercut' AND json_type(i.snapshot, '$.title')='text'
     THEN json_extract(i.snapshot, '$.title') END END
@@ -183,6 +185,7 @@ struct AccountedUpdate<'a> {
     allowance: AllowanceObservation,
     board_state_changed: bool,
     effect: Option<AccountedEffect<'a>>,
+    wave: Option<batch::WaveChange<'a>>,
 }
 
 enum AccountedEffect<'a> {
@@ -436,6 +439,7 @@ impl Store {
             {
                 tx.execute_batch(TASK_SCHEMA)?;
                 tx.execute_batch(include_str!("batch.sql"))?;
+                tx.execute_batch(include_str!("batch_execution.sql"))?;
                 tx.execute_batch(include_str!("schema.sql"))?;
                 tx.execute(OCCUPIED_SLOTS_INDEX, [])?;
                 tx.execute(ACP_SESSIONS, [])?;
@@ -557,6 +561,9 @@ impl Store {
         if version < 19 {
             tx.execute_batch(include_str!("batch.sql"))?;
         }
+        if version < 20 {
+            tx.execute_batch(include_str!("batch_execution.sql"))?;
+        }
         if version < 16 {
             parent_delivery::migrate(tx)?;
         }
@@ -644,7 +651,7 @@ impl Store {
         self.connection
             .query_row(
                 &format!(
-                    "SELECT {TASK_COLUMNS}, version, {PUBLIC_NUMBER}, {PAPERCUT_TITLE} FROM tasks WHERE id = ?1"
+                    "SELECT {TASK_COLUMNS}, version, {PUBLIC_NUMBER}, {PAPERCUT_TITLE}, {BATCH_PARENT} FROM tasks WHERE id = ?1"
                 ),
                 [id],
                 decode_listed_row,
@@ -682,11 +689,15 @@ impl Store {
              ORDER BY admitted LIMIT ?1)
              SELECT due.id, CASE WHEN t.phase IN ('queued', 'working') AND t.entry = 'brief' AND t.run IS NULL
                AND json_extract(t.threads, '$.worker') IS NULL AND json_extract(t.threads, '$.reviewer') IS NULL
-               THEN due.admitted END, t.phase IN ('closing', 'done', 'cancelled'), t.queue_priority,
+               AND t.id NOT IN (SELECT task_id FROM batch_configs)
+               THEN 32 * coalesce(parent.rowid,t.rowid) + coalesce(e.shard_index,0) END,
+               t.phase IN ('closing', 'done', 'cancelled'), t.queue_priority,
                CASE WHEN t.phase IN ('queued', 'working') AND t.run IS NULL
                  AND json_type(t.brief, '$.text') = 'text'
                THEN json_extract(t.brief, '$.text') END
-             FROM due JOIN tasks t ON t.id = due.id ORDER BY due.admitted",
+             FROM due JOIN tasks t ON t.id = due.id
+             LEFT JOIN batch_executions e ON e.execution_id=t.id
+             LEFT JOIN tasks parent ON parent.id=e.task_id ORDER BY due.admitted",
         )?;
         let ids = query.query_map(params![limit, after.unwrap_or_default()], read_seed)?;
         Ok(ids.collect::<Result<_, _>>()?)
@@ -699,12 +710,15 @@ impl Store {
     /// Returns an error if the database cannot read the tasks.
     pub fn slot_candidates(&self) -> Result<Vec<TaskSeed>, StoreError> {
         let mut query = self.connection.prepare_cached(
-            "SELECT id, rowid, 0, queue_priority,
-                 CASE WHEN json_type(brief, '$.text') = 'text' THEN json_extract(brief, '$.text') END
-             FROM tasks
-             WHERE phase IN ('queued', 'working', 'reviewing') AND hold IS NULL AND question IS NULL
-               AND (run IS NULL OR json_extract(run, '$.last_send_at_ms') IS NULL)
-             ORDER BY rowid",
+            "SELECT t.id, 32 * coalesce(parent.rowid,t.rowid) + coalesce(e.shard_index,0), 0, t.queue_priority,
+                 CASE WHEN json_type(t.brief, '$.text') = 'text' THEN json_extract(t.brief, '$.text') END
+             FROM tasks t
+             LEFT JOIN batch_executions e ON e.execution_id=t.id
+             LEFT JOIN tasks parent ON parent.id=e.task_id
+             WHERE t.phase IN ('queued', 'working', 'reviewing') AND t.hold IS NULL AND t.question IS NULL
+               AND (t.run IS NULL OR json_extract(t.run, '$.last_send_at_ms') IS NULL)
+               AND t.id NOT IN (SELECT task_id FROM batch_configs)
+             ORDER BY 2",
         )?;
         let seeds = query.query_map([], read_seed)?;
         Ok(seeds.collect::<Result<_, _>>()?)
@@ -717,7 +731,11 @@ impl Store {
     pub fn admission_order(&self, id: &str) -> Result<i64, StoreError> {
         Ok(self
             .connection
-            .prepare_cached("SELECT rowid FROM tasks WHERE id = ?1")?
+            .prepare_cached(
+                "SELECT 32 * coalesce(parent.rowid,t.rowid) + coalesce(e.shard_index,0)
+              FROM tasks t LEFT JOIN batch_executions e ON e.execution_id=t.id
+              LEFT JOIN tasks parent ON parent.id=e.task_id WHERE t.id=?1",
+            )?
             .query_row([id], |row| row.get(0))?)
     }
 
@@ -761,7 +779,8 @@ impl Store {
                     CASE WHEN json_type(run, '$.launch.started_at') = 'integer'
                          THEN json_extract(run, '$.launch.started_at') END
              FROM tasks
-             WHERE phase NOT IN ('done', 'cancelled') OR run IS NOT NULL",
+             WHERE (phase NOT IN ('done', 'cancelled') OR run IS NOT NULL)
+               AND NOT EXISTS (SELECT 1 FROM batch_configs WHERE task_id=tasks.id)",
         )?;
         let mut rows = query.query([])?;
         let mut occupancy = SlotOccupancy::default();
@@ -908,6 +927,7 @@ impl Store {
         let mut query = self.connection.prepare_cached(
             "SELECT id, repository FROM tasks
              WHERE id <> ?1 AND phase NOT IN ('done', 'cancelled')
+             AND id NOT IN (SELECT task_id FROM batch_configs)
              AND EXISTS (SELECT 1 FROM json_each(?2) AS route
                  WHERE tasks.repository = route.value COLLATE NOCASE)",
         )?;
@@ -989,6 +1009,7 @@ impl Store {
           SELECT id,thread,phase IN ('done','cancelled') AND run IS NULL FROM task_titles JOIN tasks ON tasks.id=task_titles.task_id
           UNION ALL SELECT id,json_extract(threads,'$.worker'),phase IN ('done','cancelled') AND run IS NULL FROM tasks
           UNION ALL SELECT id,json_extract(threads,'$.reviewer'),phase IN ('done','cancelled') AND run IS NULL FROM tasks
+          UNION ALL SELECT id,workers.value,phase IN ('done','cancelled') AND run IS NULL FROM tasks, json_each(threads,'$.rotated_workers') workers
           UNION ALL SELECT id,origin_thread,0 FROM tasks
         ) SELECT o.thread,min(o.task),p.archived_ms,p.attempts FROM owned o
           LEFT JOIN thread_prune_attempts p ON p.thread=o.thread WHERE o.thread IS NOT NULL
@@ -1061,7 +1082,8 @@ impl Store {
         Ok(self.connection.prepare_cached(
             "SELECT repository, version FROM tasks WHERE id = ?1 AND archive_settled = 1
              AND phase IN ('done','cancelled') AND run IS NULL AND hold IS NULL
-             AND (?3 OR ?2 IN (json_extract(threads, '$.worker'), json_extract(threads, '$.reviewer')))
+             AND (?3 OR ?2 IN (json_extract(threads, '$.worker'), json_extract(threads, '$.reviewer'))
+                 OR ?2 IN (SELECT value FROM json_each(threads,'$.rotated_workers')))
              AND NOT EXISTS (SELECT 1 FROM events WHERE task_id = ?1 AND kind = 'project_removed')",
         )?.query_row(params![id, thread, parent], |row| Ok((row.get(0)?, row.get(1)?))).optional()?)
     }
@@ -1230,7 +1252,8 @@ impl Store {
             .connection
             .prepare_cached(
                 "SELECT EXISTS(SELECT 1 FROM tasks WHERE ?1 IN
-                   (json_extract(threads, '$.worker'), json_extract(threads, '$.reviewer')))",
+                   (json_extract(threads, '$.worker'), json_extract(threads, '$.reviewer'))
+                   OR ?1 IN (SELECT value FROM json_each(threads,'$.rotated_workers')))",
             )?
             .query_row([thread], |row| row.get(0))?)
     }
@@ -1239,7 +1262,7 @@ impl Store {
     /// # Errors
     /// Returns an error if the database cannot read or decode the rows.
     pub fn list(&self) -> Result<TaskList, StoreError> {
-        self.list_rows("ORDER BY id")
+        self.list_rows("WHERE id NOT IN (SELECT execution_id FROM batch_executions) ORDER BY id")
     }
 
     /// Read restorable active rows that predate their native presentation binding.
@@ -1250,6 +1273,7 @@ impl Store {
         Ok(self
             .list_rows(
                 "WHERE phase NOT IN ('done','cancelled')
+             AND id NOT IN (SELECT execution_id FROM batch_executions)
              AND NOT EXISTS (SELECT 1 FROM task_titles WHERE task_id = tasks.id)",
             )?
             .readable)
@@ -1257,7 +1281,7 @@ impl Store {
 
     fn list_rows(&self, clause: &str) -> Result<TaskList, StoreError> {
         let mut query = self.connection.prepare_cached(&format!(
-            "SELECT {TASK_COLUMNS}, version, {PUBLIC_NUMBER}, {PAPERCUT_TITLE} FROM tasks {clause}"
+            "SELECT {TASK_COLUMNS}, version, {PUBLIC_NUMBER}, {PAPERCUT_TITLE}, {BATCH_PARENT} FROM tasks {clause}"
         ))?;
         let mut tasks = TaskList::default();
         for row in query.query_map([], decode_listed_row)? {
@@ -1324,6 +1348,29 @@ impl Store {
             allowance: observation,
             board_state_changed,
             effect: None,
+            wave: None,
+        };
+        self.save(expected, task, event, group, None, Some(update))
+    }
+
+    /// Save an execution row and its leased or settled wave in one transaction.
+    ///
+    /// # Errors
+    /// Returns an error on a stale reservation, invalid lease or database failure.
+    pub fn save_batch_wave(
+        &mut self,
+        expected: &TaskRow,
+        task: &Task,
+        event: &EventDraft,
+        group: Option<&str>,
+        observation: AllowanceObservation,
+        wave: batch::WaveChange<'_>,
+    ) -> Result<i64, StoreError> {
+        let update = AccountedUpdate {
+            allowance: observation,
+            board_state_changed: false,
+            effect: None,
+            wave: Some(wave),
         };
         self.save(expected, task, event, group, None, Some(update))
     }
@@ -1345,6 +1392,7 @@ impl Store {
             allowance: observation,
             board_state_changed,
             effect: Some(AccountedEffect::Notice(notice.0, notice.1, notice.2)),
+            wave: None,
         };
         self.save(expected, task, event, None, None, Some(update))
     }
@@ -1372,6 +1420,7 @@ impl Store {
             allowance: observation,
             board_state_changed,
             effect: Some(AccountedEffect::CheckoutCleanup(cleanup.0, cleanup.1)),
+            wave: None,
         };
         self.save(expected, task, event, None, None, Some(update))
     }
@@ -1489,6 +1538,10 @@ impl Store {
             .is_ok_and(|policy| policy.notifies_origin_on_closeout())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keep lifecycle, wave and audit writes in one transaction"
+    )]
     fn save(
         &mut self,
         expected: &TaskRow,
@@ -1496,7 +1549,7 @@ impl Store {
         event: &EventDraft,
         group: Option<&str>,
         prerequisites: Option<(&[String], Option<DependencyClock<'_>>)>,
-        accounted: Option<AccountedUpdate<'_>>,
+        mut accounted: Option<AccountedUpdate<'_>>,
     ) -> Result<i64, StoreError> {
         if expected.task.identity() != task.identity() {
             return Err(StoreError::IdentityChanged);
@@ -1507,11 +1560,18 @@ impl Store {
             return Err(StoreError::StaleTask);
         }
         persist(&tx, task, true)?;
+        let shard = batch::execution(&tx, &task.identity().id)?;
+        if let Some(shard) = &shard {
+            let wave = accounted.as_mut().and_then(|update| update.wave.take());
+            batch::save_execution(&tx, shard, task, event, wave)?;
+        } else if expected.task != *task {
+            batch::propagate_controls(&tx, task, event)?;
+        }
         if task.phase().is_terminal() {
             task_rows::forget(&tx, &task.identity().id)?;
             if !row.task.phase().is_terminal() {
                 let id = &task.identity().id;
-                if Self::completion_notice_owed(task) {
+                if shard.is_none() && Self::completion_notice_owed(task) {
                     tx.execute(
                         "INSERT OR IGNORE INTO completion_notices (task_id, recipient, retry) VALUES (?1, '', 0)",
                         [id],
@@ -1539,10 +1599,30 @@ impl Store {
                 dependencies::record_board_gate(&tx, id, clock, event.at)?;
             }
         }
+        let elapsed = accounted.as_ref().map(|update| update.allowance.elapsed_ms);
         let close_audit = accounted
             .map(|update| update.apply(&tx, task, event))
             .transpose()?
             .flatten();
+        if let Some(elapsed_ms) = elapsed
+            && let Some(shard) = &shard
+            && let Some(parent) = load(&tx, &shard.task)?
+        {
+            let parent = parent.task;
+            let charging = !parent.phase().is_terminal()
+                && parent.hold().is_none()
+                && parent.question().is_none()
+                && batch::charging(&tx, &shard.task)?;
+            allowance::observe(
+                &tx,
+                &parent,
+                AllowanceObservation {
+                    elapsed_ms,
+                    charging,
+                    extension: None,
+                },
+            )?;
+        }
         let event = close_audit.as_ref().unwrap_or(event);
         if task.phase() == Phase::Done {
             tx.execute(
@@ -1793,7 +1873,7 @@ fn event_from_row(row: &Row<'_>) -> rusqlite::Result<Event> {
 fn load(connection: &Connection, id: &str) -> rusqlite::Result<Option<TaskRow>> {
     connection
         .query_row(
-            &format!("SELECT {TASK_COLUMNS}, version, {PUBLIC_NUMBER}, {PAPERCUT_TITLE} FROM tasks WHERE id = ?1"),
+            &format!("SELECT {TASK_COLUMNS}, version, {PUBLIC_NUMBER}, {PAPERCUT_TITLE}, {BATCH_PARENT} FROM tasks WHERE id = ?1"),
             [id],
             decode_row,
         )
@@ -1864,6 +1944,7 @@ fn decode_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         "work_continuation": json_column(row, 16)?,
         "queue_priority": row.get::<_, String>(17)?,
         "merge_hold": json_column(row, 18)?,
+        "batch_parent": row.get::<_, bool>("batch_parent")?,
     });
     serde_json::from_value(value).map_err(|error| decode_error(0, error))
 }
@@ -1894,6 +1975,9 @@ fn admit(
     allowance::admit(tx, &identity.id, facts.affected_tests)?;
     if let Some(batch) = facts.batch {
         batch::insert(tx, &identity.id, batch, event.at)?;
+        if batch.policy.review_mode == nucleus_core::profiles::BatchReviewMode::Final {
+            batch::start_executions(tx, task, event.at)?;
+        }
     }
     if !facts.prerequisites.is_empty() {
         dependencies::initial_edges(tx, &identity.id, facts.prerequisites)?;
@@ -2300,7 +2384,7 @@ mod completion_notice_tests {
         )
         .unwrap();
         db.execute_batch(
-            "DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs;",
+            "DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs;",
         )
         .unwrap();
         db.pragma_update(None, "user_version", 16).unwrap();
@@ -2320,7 +2404,7 @@ mod completion_notice_tests {
         store
             .create_with_facts(&task, &event("admitted"), TaskAdmissionFacts::default())
             .unwrap();
-        store.connection.execute_batch("DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; PRAGMA user_version = 18;").unwrap();
+        store.connection.execute_batch("DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; PRAGMA user_version = 18;").unwrap();
         drop(store);
         let root = home.path().canonicalize().unwrap().join("engine");
         let reopened = test_store(&root);
@@ -2357,7 +2441,7 @@ mod completion_notice_tests {
             .unwrap();
         store
             .connection
-            .execute_batch("DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; DROP TABLE mcp_tokens; PRAGMA user_version = 17;")
+            .execute_batch("DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; DROP TABLE mcp_tokens; PRAGMA user_version = 17;")
             .unwrap();
         drop(store);
         let root = home.path().canonicalize().unwrap().join("engine");

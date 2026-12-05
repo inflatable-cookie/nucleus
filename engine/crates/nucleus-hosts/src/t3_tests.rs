@@ -1014,6 +1014,7 @@ async fn a_parent_anchors_the_frozen_role_launch_to_its_exact_root_node() {
             binding,
             parent: Some(parent),
             reuse_parent: false,
+            parent_binding: None,
             via: &nucleus_core::Launch::Create,
             profile: &profile,
             instance: "task-fixture-run-1",

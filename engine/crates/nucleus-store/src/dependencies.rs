@@ -71,7 +71,12 @@ impl Store {
     /// # Errors
     /// Returns a database error if the gate cannot be read.
     pub fn dependency_blocked(&self, id: &str) -> Result<bool, StoreError> {
-        dependency_gate(&self.connection, id, false)
+        let execution = self.batch_execution(id)?;
+        dependency_gate(
+            &self.connection,
+            execution.as_ref().map_or(id, |shard| &shard.task),
+            false,
+        )
     }
 
     /// Whether a blocking dependency needs an owner edit before work can proceed.
@@ -79,7 +84,12 @@ impl Store {
     /// # Errors
     /// Returns a database error if the gate cannot be read.
     pub fn dependency_needs_edit(&self, id: &str) -> Result<bool, StoreError> {
-        dependency_gate(&self.connection, id, true)
+        let execution = self.batch_execution(id)?;
+        dependency_gate(
+            &self.connection,
+            execution.as_ref().map_or(id, |shard| &shard.task),
+            true,
+        )
     }
 
     /// Find tasks to wake and invalidate after a prerequisite's state changes.

@@ -25,6 +25,11 @@ impl Service {
         let state = self.state.lock().await;
         let row = self.command_row(&state, id, scope, session)?;
         state.command_authority(authority)?;
+        if state.store.is_batch(id)? {
+            return Err(ServiceError::ReportInput(
+                "batch tasks close through their shards".into(),
+            ));
+        }
         let mut task = row.task.clone();
         task.command(
             Command::Done {
@@ -61,7 +66,8 @@ impl Service {
 
     pub(super) async fn done_available(&self, row: &TaskRow, authority: &Authority) -> bool {
         let id = &row.task.identity().id;
-        if row.task.check_done().is_err()
+        if self.state.lock().await.store.is_batch(id).unwrap_or(true)
+            || row.task.check_done().is_err()
             || self.verify_done_owner(&row.task, authority).await.is_err()
             || self.verify_done(&row.task).await.is_err()
         {

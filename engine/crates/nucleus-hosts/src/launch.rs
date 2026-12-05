@@ -87,12 +87,22 @@ impl RunRequest {
         thread: String,
         started_at: u64,
     ) -> Result<LaunchInputs, HostError> {
+        self.inputs_with_parent_binding(instance, thread, started_at, None)
+    }
+
+    pub(crate) fn inputs_with_parent_binding(
+        &self,
+        instance: &str,
+        thread: String,
+        started_at: u64,
+        parent_binding: Option<Binding>,
+    ) -> Result<LaunchInputs, HostError> {
         let message = message_id(instance);
         let selection = match &self.dispatch {
             Dispatch::Continue { profile } => Some(profile.selection()),
             _ => None,
         };
-        let (method, payload) = match &self.dispatch {
+        let (method, mut payload) = match &self.dispatch {
             Dispatch::Create { title, profile } => (
                 Method::Create,
                 json!({
@@ -118,7 +128,10 @@ impl RunRequest {
                     "task":self.text,"title":title,
                     "modelSelection":profile.selection(),
                     "runtimeMode":profile.runtime_mode,"interactionMode":"default",
-                    "completionWake":"settled_only"
+                    "completionWake":"settled_only",
+                    "workspaceStrategy": parent_binding.as_ref().map(|_| json!({
+                        "type":"existing_worktree", "worktreePath": self.binding.worktree_path, "branch": self.binding.branch
+                    }))
                 }),
             ),
             Dispatch::Continue { profile } => (
@@ -126,7 +139,14 @@ impl RunRequest {
                 continuation_payload(instance, &thread, &self.text, &profile.selection()),
             ),
         };
+        if parent_binding.is_none()
+            && method == Method::Delegate
+            && let Some(object) = payload.as_object_mut()
+        {
+            object.remove("workspaceStrategy");
+        }
         let wire = Wire {
+            parent_binding,
             binding: self.binding.clone(),
             parent: self.parent.clone(),
             method,
@@ -165,6 +185,7 @@ impl T3 {
         let wire = Wire {
             selection: Some(selection),
             binding: prior.binding,
+            parent_binding: prior.parent_binding,
             parent: prior.parent,
             method: Method::Continue,
             payload: to_raw_value(&payload).map_err(|_| HostError::Configuration)?,
@@ -209,6 +230,8 @@ pub(crate) struct Wire {
     pub(crate) binding: Binding,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) parent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) parent_binding: Option<Binding>,
     pub(crate) method: Method,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) selection: Option<Value>,
@@ -216,6 +239,10 @@ pub(crate) struct Wire {
 }
 
 impl Wire {
+    pub(crate) fn parent_binding(&self) -> &Binding {
+        self.parent_binding.as_ref().unwrap_or(&self.binding)
+    }
+
     pub(crate) fn assignment_too_large(&self) -> bool {
         let Ok(payload) = serde_json::from_str::<Value>(self.payload.get()) else {
             return false;
@@ -279,11 +306,11 @@ impl Wire {
             serde_json::from_str(&launch.input).map_err(|_| HostError::Configuration)?;
         let payload: Value =
             serde_json::from_str(wire.payload.get()).map_err(|_| HostError::Configuration)?;
-        if wire
-            .parent
-            .as_ref()
-            .is_some_and(|parent| *parent != parent_thread(Path::new(&wire.binding.worktree_path)))
-        {
+        if wire.parent_binding.as_ref().is_some_and(|parent| {
+            wire.parent.is_none() || parent.project_id != wire.binding.project_id
+        }) || wire.parent.as_ref().is_some_and(|parent| {
+            *parent != parent_thread(Path::new(&wire.parent_binding().worktree_path))
+        }) {
             return Err(HostError::Binding);
         }
         let message = wire.message_id(&launch.instance);
@@ -302,7 +329,15 @@ impl Wire {
                 payload["type"] == "delegated_task.request"
                     && wire.parent.as_deref() == payload["parentThreadId"].as_str()
                     && wire.parent.is_some()
-                    && payload.get("workspaceStrategy").is_none()
+                    && match &wire.parent_binding {
+                        Some(_) => {
+                            payload["workspaceStrategy"]["type"] == "existing_worktree"
+                                && payload["workspaceStrategy"]["worktreePath"]
+                                    == wire.binding.worktree_path
+                                && payload["workspaceStrategy"]["branch"] == wire.binding.branch
+                        }
+                        None => payload.get("workspaceStrategy").is_none(),
+                    }
                     && payload["completionWake"] == "settled_only"
                     && launch.thread == delegated_child(&launch.instance)
             }
@@ -376,4 +411,109 @@ pub(crate) fn delegated_child(instance: &str) -> String {
 
 pub(crate) fn message_id(instance: &str) -> String {
     format!("{instance}-message")
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use nucleus_core::{
+        Entry, Forge, Head, Identity, Observation, Observed, Role, Task, Workspace,
+        batch::WaveComplete,
+    };
+
+    use super::*;
+
+    #[test]
+    fn shard_turn_keeps_its_parent_and_existing_checkout_in_the_frozen_wire() {
+        let parent = Binding {
+            project_id: "fixture".into(),
+            branch: "ns-batch".into(),
+            worktree_path: "/fixture/ns-batch".into(),
+        };
+        let child = Binding {
+            project_id: parent.project_id.clone(),
+            branch: "ns-batch-s0".into(),
+            worktree_path: "/fixture/ns-batch/s0".into(),
+        };
+        let parent_id = parent_thread(Path::new(&parent.worktree_path));
+        let mut task = Task::new(
+            Identity {
+                id: "batch-s0".into(),
+                reference: "fixture-shard".into(),
+                repository: "fixture/repo".into(),
+                base: "main".into(),
+                entry: Entry::Brief,
+                origin_thread: None,
+            },
+            "Fixture".into(),
+            None,
+        );
+        let head: Head = "a".repeat(40).parse().unwrap();
+        let observation = Observation {
+            forge: Observed::Known(Forge::Absent),
+            workspace: Observed::Known(Workspace::Clean(head.clone())),
+            host: Observed::Unknown,
+        };
+        task.reconcile(&observation);
+        let instance = task.next_launch_instance().unwrap();
+        let request = RunRequest {
+            binding: child.clone(),
+            dispatch: Dispatch::Delegate {
+                title: "Shard 0 · Wave 1".into(),
+                profile: RoleProfile {
+                    instance_id: "fixture-worker".into(),
+                    model: "fixture".into(),
+                    runtime_mode: "full-access".into(),
+                    options: vec![],
+                },
+                parent: ParentRun {
+                    thread: parent_id.clone(),
+                    run: "parent-run".into(),
+                    node: "parent-node".into(),
+                },
+            },
+            parent: Some(parent_id.clone()),
+            text: "Fixture wave".into(),
+        };
+        let inputs = request
+            .inputs_with_parent_binding(
+                &instance,
+                delegated_child(&instance),
+                1,
+                Some(parent.clone()),
+            )
+            .unwrap();
+        let token = task
+            .reserve_grouped_launch(&observation, inputs, &[4; 32], None, "fixture".into())
+            .unwrap();
+        task.record_send(&instance, 2).unwrap();
+        task.record_wave_report(
+            &instance,
+            token.as_bytes(),
+            WaveComplete {
+                wave: 1,
+                head,
+                done_ids: vec![],
+                skipped: vec![],
+                failed: vec![],
+                context_pressure: false,
+                summary: "Fixture".into(),
+            },
+        )
+        .unwrap();
+        let run = task.run().unwrap();
+        assert_eq!(run.launch().role, Role::Worker);
+        let wire = Wire::read(run).unwrap();
+        assert_eq!(wire.parent_binding(), &parent);
+        assert_eq!(wire.binding, child);
+        let payload: Value = serde_json::from_str(wire.payload.get()).unwrap();
+        assert_eq!(payload["parentThreadId"], parent_id);
+        assert_eq!(
+            payload["workspaceStrategy"],
+            json!({
+                "type":"existing_worktree",
+                "worktreePath":child.worktree_path,
+                "branch":child.branch,
+            })
+        );
+    }
 }

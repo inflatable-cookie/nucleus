@@ -142,8 +142,8 @@ original manifest order (`ordinal`).
 The engine validates the brief, manifest and repository route before inserting
 `tasks`, `batch_configs`, `batch_shards` and `batch_items` in one SQLite
 transaction. Because the manifest lives in `batch_items` rather than
-`tasks.brief`, the brief stays small and readable. Until shard execution is
-available, admitted batches remain queued and do not dispatch as ordinary tasks.
+`tasks.brief`, the brief stays small and readable. Final-review batches
+dispatch by shard. Per-wave review batches remain queued until Cut 3.
 
 ## Durable store model
 
@@ -236,6 +236,12 @@ CREATE TABLE batch_items (
 CREATE INDEX batch_items_shard_state
   ON batch_items (task_id, shard_index, state, ordinal);
 ```
+
+For final review, each shard has an internal execution key for the standard
+role, review, merge and cleanup machinery. It has no public task number.
+The engine updates the shard, its execution state and the parent phase in the
+same transaction. Shard children bind to their own worktrees and share the
+parent's ACP session.
 
 ### Parent `tasks.phase` and attention aggregation
 

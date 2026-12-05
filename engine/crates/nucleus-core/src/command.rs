@@ -491,6 +491,71 @@ impl Task {
         Ok(bearer)
     }
 
+    /// Settle the exact quiescent wave worker without passing a wave report
+    /// through the ordinary pull request decision.
+    #[must_use]
+    pub fn settle_wave_worker(&mut self, observation: &Observation, rotate: bool) -> bool {
+        let Some(run) = &self.run else {
+            return false;
+        };
+        if run.launch.role != Role::Worker
+            || !observation
+                .current(&run.launch.instance)
+                .is_some_and(RunState::quiescent)
+        {
+            return false;
+        }
+        self.settle_run(observation);
+        if rotate {
+            self.rotate_wave_worker();
+        }
+        true
+    }
+
+    /// Start the next wave in a fresh native child while retaining model history.
+    pub fn rotate_wave_worker(&mut self) {
+        if self.run.is_none()
+            && let Some(thread) = self.threads.worker.take()
+        {
+            self.threads.rotated_workers.insert(thread);
+        }
+    }
+
+    /// Keep the former worker's custody when an independently selected profile
+    /// requires a fresh child thread.
+    pub fn retain_replaced_wave_worker(&mut self) {
+        if let Some(run) = self
+            .run
+            .as_ref()
+            .filter(|run| run.launch.role == Role::Worker)
+        {
+            self.threads.preserve_worker(&run.launch.thread);
+        }
+    }
+
+    /// Apply manifest-wide controls to a shard. Cancelling keeps the old
+    /// run bound and revoked until the host proves quiescence.
+    pub fn inherit_batch_controls(&mut self, parent: &Self) {
+        self.brief.clone_from(&parent.brief);
+        self.queue_priority = parent.queue_priority;
+        self.merge_hold.clone_from(&parent.merge_hold);
+        self.hold.clone_from(&parent.hold);
+        if parent.phase == Phase::Cancelled && !self.phase.is_terminal() {
+            if let Some(run) = &mut self.run {
+                run.revoked = true;
+            }
+            self.phase = Phase::Cancelled;
+            self.question = None;
+        }
+    }
+
+    /// Set the aggregate phase of a manifest task, or finish a shard without a
+    /// pull request after the service has verified workspace custody.
+    pub fn set_batch_phase(&mut self, phase: Phase) {
+        debug_assert!(self.run.is_none() && self.pr.is_none());
+        self.phase = phase;
+    }
+
     /// Reserve a report-only continuation on the exact role thread. The prior
     /// callback remains authoritative until this reservation is committed.
     ///
@@ -659,12 +724,36 @@ impl Task {
         credential: &[u8; 32],
         report: Report,
     ) -> Result<(), CommandError> {
+        self.record_role_report(instance, credential, report, false)
+    }
+
+    /// Authenticate and record a wave callback after the adapter verifies its
+    /// exact lease and checkout evidence.
+    ///
+    /// # Errors
+    /// Returns an error when the callback does not match a sent worker run.
+    pub fn record_wave_report(
+        &mut self,
+        instance: &str,
+        credential: &[u8; 32],
+        report: crate::batch::WaveComplete,
+    ) -> Result<(), CommandError> {
+        self.record_role_report(instance, credential, Report::WaveComplete(report), true)
+    }
+
+    fn record_role_report(
+        &mut self,
+        instance: &str,
+        credential: &[u8; 32],
+        report: Report,
+        wave: bool,
+    ) -> Result<(), CommandError> {
         if self.replay_report(instance, credential, &report)? {
             return Ok(());
         }
         let active = self.authenticate_run(instance, credential)?;
         let role = active.launch.role;
-        if self.report_state.is_some() && active.last_send_at_ms.is_none() {
+        if (self.report_state.is_some() || wave) && active.last_send_at_ms.is_none() {
             return Err(CommandError::InvalidReportCredential);
         }
         match (&report, role, self.report_state.as_ref()) {
@@ -673,6 +762,7 @@ impl Task {
             {
                 return Err(CommandError::RevisionHeadUnchanged);
             }
+            (Report::WaveComplete(_), Role::Worker, None) if wave => {}
             (Report::Question { .. }, _, None)
             | (Report::Work(_), Role::Worker, None)
             | (Report::Blocked(_) | Report::Error(_), Role::Worker, Some(_)) => {}
@@ -763,14 +853,9 @@ impl Task {
         instance: &str,
         credential: &[u8; 32],
     ) -> Result<&Run, CommandError> {
-        let digest: [u8; 32] = Sha256::digest(credential).into();
         self.run
             .as_ref()
-            .filter(|run| {
-                !run.revoked
-                    && run.launch.instance == instance
-                    && bool::from(run.launch.credential.0.ct_eq(&digest))
-            })
+            .filter(|run| run.authenticates(instance, credential))
             .ok_or(CommandError::InvalidReportCredential)
     }
 
@@ -1034,6 +1119,7 @@ impl Task {
             && self.identity.entry == crate::Entry::Brief
             && self.threads.get(Role::Worker).is_none()
             && self.threads.get(Role::Reviewer).is_none()
+            && self.threads.rotated_workers.is_empty()
     }
 
     /// Apply the same capacity decision to legacy tasks and new admissions.

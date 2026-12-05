@@ -640,6 +640,7 @@ impl T3 {
             [Role::Worker, Role::Reviewer]
                 .into_iter()
                 .filter_map(|role| task.threads().get(role))
+                .chain(task.threads().rotated_workers())
                 .filter_map(|thread| shell?.marker(thread))
                 .filter(|row| !closed_row(row) && binding.matches_shell_row(row))
                 .filter_map(|row| {
@@ -665,6 +666,7 @@ impl T3 {
         let threads: Vec<_> = [Role::Reviewer, Role::Worker]
             .into_iter()
             .filter_map(|role| task.threads().get(role))
+            .chain(task.threads().rotated_workers())
             .chain(std::iter::once(parent.as_str()))
             .map(str::to_owned)
             .collect();
@@ -727,18 +729,32 @@ impl T3 {
         reviewer: Option<&str>,
         worker: Option<&str>,
     ) -> Result<DoneArchive, HostError> {
+        self.prepare_archive_with_rotations(binding, reviewer, worker, std::iter::empty())
+    }
+
+    /// Archive retired batch workers with the same held identity check.
+    ///
+    /// # Errors
+    /// Returns an error if a listed role belongs to another checkout.
+    pub fn prepare_archive_with_rotations<'a>(
+        &self,
+        binding: &Binding,
+        reviewer: Option<&'a str>,
+        worker: Option<&'a str>,
+        rotated: impl IntoIterator<Item = &'a str>,
+    ) -> Result<DoneArchive, HostError> {
         let parent = parent_thread(Path::new(&binding.worktree_path));
         self.rpc.with_shell(|shell| {
             let Some(shell) = shell else {
                 return Ok(DoneArchive::Wait("Waiting for T3 to synchronize.".into()));
             };
             let mut wait = None;
-            for (role, thread) in [
-                ("reviewer", reviewer),
-                ("worker", worker),
-                ("task", Some(parent.as_str())),
-            ] {
-                let Some(thread) = thread else { continue };
+            let roles = [("reviewer", reviewer), ("worker", worker)]
+                .into_iter()
+                .filter_map(|(role, thread)| thread.map(|thread| (role, thread)))
+                .chain(rotated.into_iter().map(|thread| ("worker", thread)))
+                .chain(std::iter::once(("task", parent.as_str())));
+            for (role, thread) in roles {
                 let Some(marker) = shell.marker(thread).filter(|row| !closed_row(row)) else {
                     continue;
                 };

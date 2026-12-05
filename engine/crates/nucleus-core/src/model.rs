@@ -406,6 +406,7 @@ pub enum HoldBy {
 #[serde(rename_all = "snake_case")]
 pub enum Report {
     Work(WorkReport),
+    WaveComplete(crate::batch::WaveComplete),
     ReportReady(ReportDelivery),
     Blocked(ReportFailure),
     Error(ReportFailure),
@@ -652,6 +653,17 @@ impl Run {
         self.last_send_at_ms
     }
 
+    /// Check a callback against this exact, unrevoked reservation.
+    #[must_use]
+    pub fn authenticates(&self, instance: &str, credential: &[u8; 32]) -> bool {
+        use subtle::ConstantTimeEq;
+
+        let digest: [u8; 32] = Sha256::digest(credential).into();
+        !self.revoked
+            && self.launch.instance == instance
+            && bool::from(self.launch.credential.0.ct_eq(&digest))
+    }
+
     /// A definite rejection still requires confirmation of reviewer archival.
     #[must_use]
     pub const fn rejected_awaiting_archive(&self) -> bool {
@@ -679,6 +691,9 @@ pub struct Threads {
     reviewer_profile: Option<Box<BoundProfile>>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) earlier_worker_models: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) rotated_workers: BTreeSet<String>,
+
     /// External contributor evidence belongs to the same durable role history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) review_author: Option<Box<ReviewAuthor>>,
@@ -717,10 +732,23 @@ impl Threads {
         }
     }
 
+    /// Former batch workers whose native threads still have checkout custody.
+    pub fn rotated_workers(&self) -> impl Iterator<Item = &str> {
+        self.rotated_workers.iter().map(String::as_str)
+    }
+
     /// The ended run whose report a replacement assignment should recover.
     #[must_use]
     pub fn missing_report_from(&self) -> Option<&str> {
         self.missing_report_from.as_deref()
+    }
+
+    pub(crate) fn preserve_worker(&mut self, replacement: &str) {
+        if let Some(thread) = &self.worker
+            && thread != replacement
+        {
+            self.rotated_workers.insert(thread.clone());
+        }
     }
 
     pub(crate) fn bind(&mut self, launch: &PreparedLaunch) {
@@ -839,6 +867,8 @@ struct StoredTask {
     #[serde(rename = "report_task")]
     report_state: Option<ReportTask>,
     #[serde(default)]
+    batch_parent: bool,
+    #[serde(default)]
     queue_priority: QueuePriority,
 }
 
@@ -860,7 +890,8 @@ impl TryFrom<StoredTask> for Task {
         if (matches!(
             stored.phase,
             Phase::ReportReady | Phase::Blocked | Phase::Error
-        ) && stored.report_state.is_none())
+        ) && stored.report_state.is_none()
+            && !stored.batch_parent)
             || stored.report_state.as_ref().is_some_and(|report| {
                 stored.identity.entry != Entry::Brief
                     || stored.pr.is_some()

@@ -9,6 +9,7 @@ macro_rules! service_log {
 mod acp;
 mod allowance;
 mod attention;
+mod batch;
 mod checkout_cleanup;
 mod checkout_update;
 mod dependencies;
@@ -47,7 +48,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     net::SocketAddr,
     os::fd::OwnedFd,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -808,6 +809,18 @@ impl Service {
         host: &impl nucleus_hosts::TaskHost,
     ) -> Result<Action, ServiceError> {
         let task = &row.task;
+        if !task.phase().is_terminal()
+            && self
+                .state
+                .lock()
+                .await
+                .store
+                .is_batch(&task.identity().id)?
+        {
+            self.reconcile_prerequisites(row).await?;
+            self.notify_prerequisite_release(row).await?;
+            return self.advance_batch_parent(row).await;
+        }
         if task.phase().is_terminal() {
             return Box::pin(self.advance_terminal_task(row, host)).await;
         }
@@ -912,10 +925,12 @@ impl Service {
                     .recheck(&state, task)
                     .map_err(pass::checkout_retirement_wait)?;
             }
-            if !self
-                .host
-                .archive_threads_closed(threads.into_iter().flatten())
-            {
+            if !self.host.archive_threads_closed(
+                threads
+                    .into_iter()
+                    .flatten()
+                    .chain(task.threads().rotated_workers()),
+            ) {
                 return Err(ServiceError::ArchiveEvidence(
                     "Waiting for T3 to confirm all task threads are archived or absent.".into(),
                 ));
@@ -1057,11 +1072,21 @@ impl Service {
     fn reopen_terminal_archives(&self, state: &mut State, threads: Vec<(String, PathBuf)>) {
         let root = self.storage.work().path();
         for (thread, checkout) in threads {
-            let Some(id) = checkout
-                .file_name()
+            let Some(name) = checkout.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let nested;
+            let id = if let Some(id) = name.strip_prefix("ns-") {
+                id
+            } else if let Some(parent) = checkout
+                .parent()
+                .and_then(Path::file_name)
                 .and_then(|name| name.to_str())
                 .and_then(|name| name.strip_prefix("ns-"))
-            else {
+            {
+                nested = format!("{parent}-{name}");
+                &nested
+            } else {
                 continue;
             };
             let result = (|| -> Result<bool, StoreError> {
@@ -1131,7 +1156,14 @@ impl Service {
                 Some(WaitDetail::SlotCap(label)),
             )))
         };
-        if !recovery && !state.dispatch_mode().allows_launch(task.first_launch()) {
+        if !recovery && let Some(wait) = state.batch_launch_wait(task)? {
+            return Ok(Some((wait, None)));
+        }
+        if !recovery
+            && !state
+                .dispatch_mode()
+                .allows_launch(state.first_launch(task)?)
+        {
             return Ok(Some((WaitReason::DispatchPaused, None)));
         }
         let identity = task.identity();
@@ -1678,10 +1710,13 @@ impl Service {
             state.wake_capacity(now);
             self.wake.notify_one();
         }
-        self.desire_title(&mut state, &row.task, row.number);
+        if state.store.batch_execution(id)?.is_none() {
+            self.desire_title(&mut state, &row.task, row.number);
+        }
         if changed {
             self.title_wake.notify_one();
             self.publish(id, current.version);
+            self.publish_batch_progress(&mut state, id)?;
         }
         Ok(())
     }
@@ -2052,6 +2087,15 @@ impl Service {
     ) -> Result<(), ServiceError> {
         let _fence = self.report_fence(id).await;
         self.storage.database().verify()?;
+        if let Report::WaveComplete(wave) = report {
+            return self
+                .record_batch_callback(id, instance, credential, wave)
+                .await;
+        }
+        if let Report::Work(work) = &report {
+            self.verify_batch_publication(id, instance, credential, &work.pull_request)
+                .await?;
+        }
         let mut state = self.state.lock().await;
         let prior = self.lookup(&state, id)?;
         let mut task = prior.task.clone();
@@ -2059,6 +2103,10 @@ impl Service {
             return Ok(());
         }
         let current = task.authenticate_run(instance, credential)?;
+        if current.last_send_at_ms().is_none() && state.store.batch_execution(id)?.is_some() {
+            return Err(CommandError::InvalidReportCredential.into());
+        }
+
         if let Report::ReportReady(delivery) = &report
             && current.report().is_none()
         {
@@ -2411,12 +2459,31 @@ impl Service {
         {
             state.role_observations.remove(id);
         }
-        if titles::phase_label(&prior.task) != titles::phase_label(task)
-            || prior.task.brief() != task.brief()
+        let shard = self.publish_batch_progress(state, id).unwrap_or(false);
+        if shard
+            && task.run().is_none()
+            && task.hold().is_none()
+            && task.question().is_none()
+            && matches!(
+                task.phase(),
+                Phase::Queued | Phase::Working | Phase::Reviewing
+            )
         {
-            self.desire_phase_title(state, task, prior.number);
-        } else {
-            self.desire_title(state, task, prior.number);
+            let _ = state.enqueue_capacity(task);
+        }
+        if !shard {
+            if titles::phase_label(&prior.task) != titles::phase_label(task)
+                || prior.task.brief() != task.brief()
+            {
+                self.desire_phase_title(state, task, prior.number);
+            } else {
+                self.desire_title(state, task, prior.number);
+            }
+            if let Ok(ids) = state.store.batch_execution_ids(id)
+                && !ids.is_empty()
+            {
+                let _ = self.wake_batch_executions(state, &ids);
+            }
         }
         state.schedule.reset_workspace(id);
         state.schedule.reset_failures(id);
@@ -3207,6 +3274,13 @@ impl State {
         observation: &Observation,
         command: Command,
     ) -> Result<Preflight, ServiceError> {
+        if self.store.is_batch(&task.identity().id)?
+            && matches!(command, Command::Move(_) | Command::MoveWork { .. })
+        {
+            return Err(ServiceError::ReportInput(
+                "batch phase follows the shard lifecycle".into(),
+            ));
+        }
         if matches!(command, Command::Answer(nucleus_core::Answer::Extend))
             && !self.allowance_view(task)?.exhausted
         {

@@ -883,6 +883,22 @@ impl GitHub {
         Ok(pull)
     }
 
+    /// Verify a worker's first publication on the expected branch and head.
+    ///
+    /// # Errors
+    /// Returns an error when the forge cannot verify the pull request identity.
+    pub async fn open_reviewable(
+        &self,
+        target: &PullTarget,
+        head: &Head,
+    ) -> Result<bool, ForgeError> {
+        let pull = self.pull(target).await?;
+        Ok(!pull.merged
+            && pull.state == wire::PullState::Open
+            && pull.draft == Some(false)
+            && pull.head.sha == *head)
+    }
+
     /// Read the current description when the verified PR is open at this head.
     ///
     /// # Errors

@@ -2,18 +2,10 @@
 
 use nucleus_core::{Host, Observed, Phase, RunState, Task, WaitReason};
 use nucleus_store::TaskRow;
-use serde::Serialize;
 
 use crate::{Service, ServiceError, State};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum TaskAttention {
-    Finished,
-    Attention,
-    Active,
-    Waiting,
-}
+pub(super) use nucleus_core::batch::TaskAttention;
 
 pub(super) fn waiting_for_person(task: &Task, wait: Option<WaitReason>) -> bool {
     (task.operator_decline().is_none() && task.question().is_some())
@@ -46,6 +38,49 @@ impl State {
     }
 
     pub(super) fn task_attention_with_dependencies(
+        &self,
+        row: &TaskRow,
+        dependencies_block: impl FnOnce() -> Result<bool, nucleus_store::StoreError>,
+    ) -> Result<TaskAttention, ServiceError> {
+        let own = self.single_task_attention(row, dependencies_block)?;
+        if matches!(own, TaskAttention::Finished | TaskAttention::Attention) {
+            return Ok(own);
+        }
+        let task = &row.task;
+        let id = &task.identity().id;
+        let ids = self.store.batch_execution_ids(id)?;
+        if !ids.is_empty() {
+            if matches!(
+                task.question(),
+                Some(nucleus_core::Question::Allowance { .. })
+            ) {
+                return Ok(TaskAttention::Attention);
+            }
+            let mut phases = Vec::with_capacity(ids.len());
+            for id in ids {
+                let shard = self
+                    .store
+                    .batch_execution(&id)?
+                    .ok_or(nucleus_store::StoreError::StaleTask)?;
+                let row = self
+                    .store
+                    .row(&id)?
+                    .ok_or(nucleus_store::StoreError::StaleTask)?;
+                let attention = if row.task.question().is_some()
+                    || self.wait_reason(&id) == Some(WaitReason::EngineBlocked)
+                {
+                    TaskAttention::Attention
+                } else {
+                    self.single_task_attention(&row, || self.store.dependency_blocked(&id))?
+                };
+                phases.push((shard.phase, attention));
+            }
+            return Ok(nucleus_core::batch::aggregate_attention(phases));
+        }
+        Ok(own)
+    }
+
+    fn single_task_attention(
         &self,
         row: &TaskRow,
         dependencies_block: impl FnOnce() -> Result<bool, nucleus_store::StoreError>,
@@ -150,6 +185,7 @@ impl Service {
             state.role_observations.insert(id.clone(), next);
             self.title_wake.notify_one();
             self.publish(id, row.version);
+            self.publish_batch_progress(&mut state, id)?;
         }
         Ok(())
     }

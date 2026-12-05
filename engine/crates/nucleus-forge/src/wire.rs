@@ -12,6 +12,7 @@ pub(crate) struct Pull {
     pub(crate) html_url: String,
     pub(crate) body: Option<String>,
     pub(crate) merged: bool,
+    pub(crate) draft: Option<bool>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub(crate) user: Option<AuthenticatedGitHubUser>,
     // REST can omit this hint. A merged pull still needs a verified commit.
