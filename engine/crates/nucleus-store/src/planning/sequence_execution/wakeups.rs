@@ -37,14 +37,14 @@ impl Transition {
                 "Use lane.sequence.assess for every remaining lead at the published integration head, then item.promote --sequence with the saved assessment."
             }
             Self::Halted => {
-                "Resolve the reported cause using the existing task and planning commands. For material or uncertain drift, publish the handoff with lane.sequence.handoff."
+                "Resolve the reported cause using the existing task and planning commands. For material drift, discuss it with the operator in this planner thread. After their go-ahead, call lane.sequence.authorize with --relayed and --drift-wakeup-id, or revise the plan with lane.sequence.set first."
             }
             Self::Reached => {
-                "Prepare the checkpoint handoff with lane.sequence.handoff. Promotion stops at this checkpoint."
+                "Discuss this checkpoint with the operator in this planner thread. After their go-ahead, call lane.sequence.authorize with --relayed to advance past it, or revise the plan with lane.sequence.set first. Promotion stops here until then."
             }
             Self::Drained => "Assess whether the lane can close under its normal closeout rules.",
             Self::Redirected => {
-                "Revise upcoming work in the sequence and request a fresh operator go-ahead."
+                "Revise upcoming work with lane.sequence.set. Then call lane.sequence.authorize with --relayed once the operator gives go-ahead."
             }
         }
     }

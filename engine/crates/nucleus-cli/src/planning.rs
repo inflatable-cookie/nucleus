@@ -334,13 +334,13 @@ pub(super) enum Action {
         #[arg(required = true, num_args = 2..=3)]
         args: Vec<String>,
     },
-    /// Publish a checkpoint or material-drift handoff from JSON on stdin.
+    /// Retired: always refuses. Discuss the checkpoint in the planner thread, then run lane.sequence.authorize.
     #[command(name = "lane.sequence.handoff")]
     LaneSequenceHandoff {
         #[arg(required = true, num_args = 1..=2)]
         args: Vec<String>,
     },
-    /// Record the operator's answer to a sequence check-in.
+    /// Record the operator's answer to a legacy Inbox sequence check-in.
     #[command(
         name = "lane.checkin.answer",
         override_usage = "nucleus lane.checkin.answer [PROJECT] <ID> <OPTION> --reason TEXT [--relayed TEXT]"
@@ -360,7 +360,7 @@ pub(super) enum Action {
         #[arg(required = true, num_args = 1..=2)]
         args: Vec<String>,
     },
-    /// Record operator authorization through the next checkpoint.
+    /// Record operator authorization through the next checkpoint. With --relayed, this also passes an open planner-thread check-in.
     #[command(name = "lane.sequence.authorize")]
     LaneSequenceAuthorize {
         #[arg(required = true, num_args = 2..=3)]

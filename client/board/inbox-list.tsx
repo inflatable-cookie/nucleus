@@ -1,5 +1,3 @@
-import { CheckinCard } from "./checkin-card";
-import type { CheckinChoice } from "../../shared/schema/lane-sequences";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
@@ -217,9 +215,6 @@ export type InboxListProps = {
   selectedLeadId: string | null;
   openPapercutId: string | null;
   openDecisionId: string | null;
-  onAnswerCheckin: (input: {
-    id: string; project: string; optionId: CheckinChoice; reason: string | null;
-  }) => Promise<unknown>;
   onSelectDecision: (id: string, project?: string) => void;
   onSelectLead: (id: string, lane: null, project?: string) => void;
   onSelectPapercut: (id: string, project?: string) => void;
@@ -280,7 +275,6 @@ export function InboxList({
   openPapercutId,
   openDecisionId,
   onSelectDecision,
-  onAnswerCheckin,
   onSelectLead,
   onSelectPapercut,
   pipeline,
@@ -360,20 +354,6 @@ export function InboxList({
     const key = JSON.stringify([card.kind, projectKey, card.id]);
     switch (card.kind) {
       case "decision": {
-        const { checkin, projectKey: projectScope } = card.value;
-        if (checkin && projectScope) {
-          return (
-            <CheckinCard
-              key={key}
-              decision={card.value}
-              checkin={checkin}
-              c={c}
-              onAnswer={(optionId, reason) =>
-                onAnswerCheckin({ id: checkin.id, project: projectScope, optionId, reason })
-              }
-            />
-          );
-        }
         const asking = card.value.askedBy.project;
         const project =
           asking && projectForRepository(asking.path, asking.origin);

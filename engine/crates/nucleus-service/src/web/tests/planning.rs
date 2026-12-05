@@ -1821,7 +1821,7 @@ async fn lane_sequence_http_authorization_is_fenced_and_requires_operator_proven
 }
 
 #[tokio::test]
-async fn checkin_answer_uses_the_operator_gate_for_instruction_and_exact_relay() {
+async fn relayed_go_ahead_uses_the_operator_gate_and_exact_quote() {
     let (_home, service, _host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
     let service = Arc::new(service);
     let api = router(
@@ -1872,40 +1872,56 @@ async fn checkin_answer_uses_the_operator_gate_for_instruction_and_exact_relay()
     let response = post_as(&api, &grant, &BOARD_KEY, &json!({"revision":1})).await;
     assert_eq!(response.status(), StatusCode::OK);
     service.reconcile_lane_sequences().await.unwrap();
-    for (choice, quote) in [
-        ("continue", Some("Continue to the next checkpoint.")),
-        ("redirect", None),
-    ] {
-        let current = json_body(get_as(&api, &sequence, &BOARD_KEY).await).await;
-        let handoff = put_as(
-            &api, &format!("{sequence}/handoff"), &PLANNER_KEY,
-            &json!({"revision":1,"wakeupId":current["handoff"]["wakeupId"],"summary":"Reviewed the evidence","recommendation":choice})
-        ).await;
-        assert_eq!(handoff.status(), StatusCode::OK);
-        let published = json_body(handoff).await;
-        let answer = format!(
-            "{PROJECT}/checkins/{}/answer",
-            published["id"].as_str().unwrap()
-        );
-        assert_eq!(
-            post_as(&api, &answer, &PLANNER_KEY, &json!({"optionId":choice}))
-                .await
-                .status(),
-            StatusCode::FORBIDDEN
-        );
-        let reason =
-            json!({"optionId":choice, "reason":"Review the staged rollout", "relayed":quote});
-        let answered = post_as(&api, &answer, &PLANNER_KEY, &reason).await;
-        assert_eq!(answered.status(), StatusCode::OK);
-        let saved = json_body(answered).await;
-        assert_eq!(saved["answer"]["optionId"], choice);
-        assert_eq!(saved["answer"]["relayed"], json!(quote));
-        if quote.is_none() {
-            assert_eq!(saved["answer"]["onOperatorInstruction"], true);
-            let audit = json_body(get_as(&api, "/v1/planner/actions", &PLANNER_KEY).await).await;
-            assert!(audit.to_string().contains("decision.answer"));
-        }
-    }
+    let waiting = json_body(get_as(&api, &sequence, &BOARD_KEY).await).await;
+    assert_eq!(waiting["status"], "reached");
+    assert!(waiting["handoff"]["decisionId"].is_null());
+
+    // The planner cannot pass the checkpoint on its own judgement.
+    let unrelayed = post_as(&api, &grant, &PLANNER_KEY, &json!({"revision":1})).await;
+    assert_eq!(unrelayed.status(), StatusCode::FORBIDDEN);
+    let still_waiting = json_body(get_as(&api, &sequence, &BOARD_KEY).await).await;
+    assert_eq!(still_waiting["status"], "reached");
+
+    // The operator's exact words, relayed by the planner, pass the first checkpoint.
+    let quote = "Continue to the next checkpoint.";
+    let advanced = post_as(
+        &api,
+        &grant,
+        &PLANNER_KEY,
+        &json!({"revision":1, "relayed":quote}),
+    )
+    .await;
+    assert_eq!(advanced.status(), StatusCode::OK);
+    let saved = json_body(advanced).await;
+    assert_eq!(saved["steps"][0]["status"], "done");
+    assert_eq!(saved["status"], "reached");
+    assert_eq!(saved["barrier"], "second");
+    assert!(saved["handoff"]["id"].as_str().is_some());
+    assert_eq!(saved["authorization"]["state"], "superseded");
+
+    let finished = post_as(
+        &api,
+        &grant,
+        &PLANNER_KEY,
+        &json!({"revision":1, "relayed":"Finish the sequence."}),
+    )
+    .await;
+    assert_eq!(finished.status(), StatusCode::OK);
+    let done = json_body(finished).await;
+    assert_eq!(done["status"], "complete");
+    assert!(done["handoff"].is_null());
+    assert_eq!(
+        json_body(
+            get_as(
+                &api,
+                &format!("{PROJECT}/decisions?pending=true"),
+                &BOARD_KEY
+            )
+            .await
+        )
+        .await,
+        json!([])
+    );
 }
 
 async fn delete_as(api: &Router, path: &str, key: &[u8; 32], body: Option<&Value>) -> Response {

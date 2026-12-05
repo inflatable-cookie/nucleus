@@ -115,7 +115,7 @@ test("sequence progress distinguishes waits and the authorization actions they a
   }
 });
 
-test("the built dark Board shows sequence waits and submits fenced lane and Inbox actions", async () => {
+test("the built dark Board shows sequence waits and keeps check-ins out of the Inbox", async () => {
   const assets = await mkdtemp(join(tmpdir(), "lane-sequence-board-"));
   const dom = new JSDOM("<!doctype html><div id='root'></div>", {
     url: "http://127.0.0.1",
@@ -129,7 +129,10 @@ test("the built dark Board shows sequence waits and submits fenced lane and Inbo
     paused: fixtureSequence("paused", "pending"),
     halted: fixtureSequence("halted", "halted"),
     running: fixtureSequence("running", "active"),
-    checkpoint: fixtureSequence("checkpoint", "reached"),
+    checkpoint: {
+      ...fixtureSequence("checkpoint", "reached"),
+      handoff: { id: "checkpoint-checkin", recommendation: null },
+    },
   };
   const titles = {
     paused: "Parked rollout",
@@ -179,6 +182,7 @@ test("the built dark Board shows sequence waits and submits fenced lane and Inbo
     ),
   );
   const writes: { path: string; body: unknown }[] = [];
+  let decisionReads = 0;
   const encoder = new TextEncoder();
   let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
   const fetcher: typeof fetch = async (input, options) => {
@@ -220,8 +224,10 @@ test("the built dark Board shows sequence waits and submits fenced lane and Inbo
     }
     if (path.startsWith("/planning/nucleus/history/lane/"))
       return Response.json([]);
-    if (path.startsWith("/planning/nucleus/decisions"))
+    if (path.startsWith("/planning/nucleus/decisions")) {
+      decisionReads += 1;
       return Response.json([...decisions.values()]);
+    }
     if (
       path.endsWith("/authorizations") ||
       path.endsWith("/synthetic-grant/revoke")
@@ -309,10 +315,9 @@ test("the built dark Board shows sequence waits and submits fenced lane and Inbo
       () => plan().includes("Waiting at checkpoint"),
       "plan sequence waits",
     );
-    assert.match(plan(), /Paused.*Halted.*In progress.*Waiting at checkpoint/);
     assert.match(
       plan(),
-      /Stage · Ship the change.*example#running · Working.*Checkpoint · Verify rollout/,
+      /Paused · Ship the change.*Halted · Ship the change.*Ship the change · 0\/1 done.*Waiting at checkpoint · Verify rollout/,
     );
 
     await click("Planning, 4 open lanes");
@@ -331,82 +336,28 @@ test("the built dark Board shows sequence waits and submits fenced lane and Inbo
       },
     ]);
 
-    await click("Needs you, 3");
-    const checkinCard = (choice: CheckinChoice) => {
-      const question = decisions.get(choice)?.question;
-      if (!question) return undefined;
-      return [
-        ...dom.window.document.querySelectorAll(
-          '[aria-label="Check-in for Nucleus"]',
-        ),
-      ].find((node) => node.textContent?.includes(question));
-    };
-    const awaiting = decisions.get("continue");
-    assert.ok(awaiting);
+    // The checkpoint lane points at the planner thread. Its check-in never
+    // becomes a Board or Inbox card, even when a legacy decision still exists.
+    await click("Back to Planning");
+    await click("Open lane Operator review");
     await eventually(
       () =>
-        checkinCard("continue")?.textContent?.includes(
-          "The planner is preparing the handoff.",
+        control("Lane sequence")?.textContent?.includes(
+          "Discuss in the planner thread",
         ),
-      "draft handoff visible",
+      "checkpoint lane points at the planner thread",
     );
-    const draft = checkinCard("continue");
-    assert.ok(draft);
-    assert.equal(Boolean(control("Continue", draft)), false);
-    awaiting.checkin.summary =
-      "Reviewed the rollout evidence and the upcoming work.";
-    awaiting.checkin.recommendation = "continue";
-    stream?.enqueue(encoder.encode("event: decisions\ndata: {}\n\n"));
-    await eventually(() => {
-      const card = checkinCard("continue");
-      return card && control("Continue", card);
-    }, "published handoff becomes actionable");
-
-    for (const choice of ["continue", "redirect", "pause"] as const) {
-      const card = checkinCard(choice);
-      assert.ok(card);
-      assert.match(card.textContent ?? "", /Reviewed the rollout evidence/);
-      assert.match(card.textContent ?? "", /Recommended/);
-      await click(options.find(({ id }) => id === choice)?.label ?? "", card);
-      if (choice === "redirect") {
-        const field = card.querySelector("textarea");
-        assert.ok(field);
-        assert.equal(
-          control("Send direction", card)?.getAttribute("aria-disabled"),
-          "true",
-        );
-        const setter = Object.getOwnPropertyDescriptor(
-          dom.window.HTMLTextAreaElement.prototype,
-          "value",
-        )?.set;
-        setter?.call(field, " Review the staged rollout ");
-        field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-        await click("Send direction", card);
-      }
-      await eventually(
-        () => !card.isConnected,
-        `${choice} closes its Inbox card`,
-      );
-    }
-    await click("Projects");
-    await eventually(
-      () => plan().includes("Sequence complete"),
-      "answer updates the plan",
+    await eventually(() => decisionReads > 0, "decisions read");
+    assert.equal(
+      dom.window.document.querySelectorAll('[aria-label^="Check-in for"]')
+        .length,
+      0,
     );
-    assert.deepEqual(writes, [
-      {
-        path: "/planning/nucleus/checkins/continue/answer",
-        body: { optionId: "continue", reason: null },
-      },
-      {
-        path: "/planning/nucleus/checkins/redirect/answer",
-        body: { optionId: "redirect", reason: "Review the staged rollout" },
-      },
-      {
-        path: "/planning/nucleus/checkins/pause/answer",
-        body: { optionId: "pause", reason: null },
-      },
-    ]);
+    assert.equal(
+      dom.window.document.body.textContent?.includes("Check-in in Inbox"),
+      false,
+    );
+    assert.deepEqual(writes.splice(0), []);
   } finally {
     stream?.close();
     dom.window.close();

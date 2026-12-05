@@ -45,11 +45,3 @@ export const rustLaneSequenceAuthorization = defineRpc({
   output: z.object({ revision: z.number().int().positive() }).strict(),
 });
 
-export const rustLaneCheckinAnswer = defineRpc({
-  name: "rust.lane-checkin.answer",
-  input: z.object({
-    project: z.string(), id: z.string(), optionId: checkinChoiceSchema,
-    reason: z.string().nullable(),
-  }).strict(),
-  output: decisionViewSchema,
-});

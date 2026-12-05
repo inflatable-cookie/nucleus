@@ -524,14 +524,6 @@ export function createRustApi(fetcher: typeof fetch = fetch) {
         : { revision: action.revision, startStepId: action.startStepId, driftWakeupId: action.driftWakeupId };
       return board.read(z.object({ revision: integer }), planning(project, path), json("POST", value));
     },
-    answerCheckin: (project: string, id: string, value: {
-      optionId: CheckinChoice;
-      reason: string | null;
-    }) => board.read(
-      decision,
-      planning(project, `/checkins/${encodeURIComponent(id)}/answer`),
-      json("POST", value),
-    ),
     decisions: (project: string) =>
       board.read(z.array(decision), planning(project, "/decisions")),
     answerDecision: (

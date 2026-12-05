@@ -4,11 +4,10 @@ use nucleus_core::{Head, QuestionDelivery};
 use nucleus_store::{
     TellDispatch, TellRows, TellState,
     planning::{
-        AssessmentOutcome, CheckinChoice, CheckpointHandoff, CheckpointHandoffInput, Decision,
-        DecisionAnswerInput, DecisionAnswerOrigin, ItemContent, ItemKind, ItemSource, ItemState,
-        LaneDocument, PromotionCheck, SequenceAssessment, SequenceAssessmentInput, SequenceFence,
-        SequenceLead, SequencePromotion, SequencePromotionProof, SequenceStep, SequenceTaskWait,
-        WriteAt,
+        AssessmentOutcome, CheckpointHandoffInput, ItemContent, ItemKind, ItemSource, ItemState,
+        LaneDocument, LaneSequence, PromotionCheck, SequenceAssessment, SequenceAssessmentInput,
+        SequenceFence, SequenceLead, SequencePromotion, SequencePromotionProof, SequenceStep,
+        SequenceTaskWait, WriteAt,
     },
 };
 use serde_json::{Value, json};
@@ -660,10 +659,10 @@ fn mundane_repairs_are_versioned_and_material_drift_needs_operator_acknowledgeme
             .authorize_lane_sequence(PROJECT, LANE, 1, "unsafe", "operator", "Proceed", STAMP)
             .is_err()
     );
-    let handoff = publish(&mut store, CheckinChoice::Continue);
     let sequence = store.lane_sequence(PROJECT, LANE).unwrap();
     assert_eq!(sequence.handoff.unwrap().wakeup_id, wake["id"]);
-    answer_checkin(&mut store, &handoff, CheckinChoice::Continue, None).unwrap();
+    assert!(store.decisions(PROJECT, true).unwrap().is_empty());
+    go_ahead(&mut store, "relayed", 1, wake["id"].as_str()).unwrap();
     let resumed = store.lane_sequence(PROJECT, LANE).unwrap();
     let authorization = resumed.authorization.unwrap();
     assert_eq!(authorization.start_step_id, "first");
@@ -785,9 +784,7 @@ fn regrant_acknowledges_only_the_latest_material_drift() {
         .unwrap();
     assert!(reconcile(&mut store));
     assert_eq!(drift_receipt(&store).as_deref(), Some(receipt.as_str()));
-    let handoff = publish(&mut store, CheckinChoice::Pause);
-    answer_checkin(&mut store, &handoff, CheckinChoice::Pause, None).unwrap();
-    assert!(store.lane_sequence(PROJECT, LANE).unwrap().drift_paused);
+    assert!(store.decisions(PROJECT, true).unwrap().is_empty());
     let resumed = store
         .authorize_lane_sequence_with_drift(
             PROJECT,
@@ -922,52 +919,27 @@ fn task_failure_fences_promotion_even_before_the_next_reconcile() {
     assert_eq!(attention(&store)[0]["transition"], "halted");
 }
 
-fn publish(store: &mut Store, recommendation: CheckinChoice) -> CheckpointHandoff {
-    let handoff = store.lane_sequence(PROJECT, LANE).unwrap().handoff.unwrap();
-    store
-        .prepare_checkpoint_handoff(
-            PROJECT,
-            LANE,
-            CheckpointHandoffInput {
-                revision: handoff.revision,
-                wakeup_id: handoff.wakeup_id,
-                previous_summary: None,
-                summary: "Review outcomes and upcoming work.".into(),
-                recommendation: Some(recommendation),
-            },
-            STAMP,
-        )
-        .unwrap()
-}
-
-fn answer_checkin(
+/// The planner's relayed go-ahead, as `lane.sequence.authorize --relayed` sends it.
+fn go_ahead(
     store: &mut Store,
-    handoff: &CheckpointHandoff,
-    choice: CheckinChoice,
-    note: Option<&str>,
-) -> Result<Decision, StoreError> {
-    store
-        .answer_decision_with_notice(
-            PROJECT,
-            handoff.decision_id.as_deref().unwrap(),
-            DecisionAnswerInput {
-                option_id: choice.id().into(),
-                answer: None,
-                based_on_option_id: None,
-                note: note.map(str::to_owned),
-            },
-            WriteAt {
-                actor: "operator",
-                at_ms: 300,
-            },
-            DecisionAnswerOrigin::Direct,
-            None,
-        )
-        .map(|(decision, _)| decision)
+    id: &str,
+    revision: i64,
+    drift: Option<&str>,
+) -> Result<LaneSequence, StoreError> {
+    store.authorize_lane_sequence_with_drift(
+        PROJECT,
+        LANE,
+        revision,
+        id,
+        "operator instruction relayed by planner test: Proceed",
+        "Operator authorized the sequence",
+        drift,
+        STAMP,
+    )
 }
 
 #[test]
-fn checkpoint_decision_survives_notice_failure_and_answer_rollback() {
+fn checkpoint_waits_for_the_planner_thread_without_an_inbox_decision() {
     let scratch = tempfile::tempdir().unwrap();
     let storage = fixture_storage(scratch.path());
     let mut store = Store::open(&storage).unwrap();
@@ -981,132 +953,74 @@ fn checkpoint_decision_survives_notice_failure_and_answer_rollback() {
     );
     grant(&mut store, "initial", 1);
     assert!(reconcile(&mut store));
-    let draft = store.lane_sequence(PROJECT, LANE).unwrap().handoff.unwrap();
-    assert_eq!(store.decisions(PROJECT, true).unwrap().len(), 1);
-    assert!(answer_checkin(&mut store, &draft, CheckinChoice::Continue, None).is_err());
-    store
-        .settle_tells(
-            TellRows::Receipt(&draft.wakeup_id),
-            TellDispatch::Advance(TellState::Refused),
-            210,
-        )
-        .unwrap();
-    drop(store);
-    let mut store = Store::open(&storage).unwrap();
-    assert!(!reconcile(&mut store));
-    let handoff = publish(&mut store, CheckinChoice::Continue);
-    assert_eq!(handoff.decision_id, draft.decision_id);
-    assert_eq!(store.decisions(PROJECT, true).unwrap().len(), 1);
-    assert_eq!(
-        store.checkin_decision_id(PROJECT, &handoff.id).unwrap(),
-        *handoff.decision_id.as_ref().unwrap()
-    );
-
-    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
-    db.execute_batch(
-        "CREATE TRIGGER fail_checkin_answer BEFORE UPDATE ON planning_decisions
-         WHEN json_extract(NEW.snapshot,'$.answer.optionId')='continue'
-         BEGIN SELECT raise(ABORT,'fixture answer failure'); END;",
-    )
-    .unwrap();
-    assert!(answer_checkin(&mut store, &handoff, CheckinChoice::Continue, None).is_err());
     let waiting = store.lane_sequence(PROJECT, LANE).unwrap();
     assert_eq!(waiting.status, "reached");
-    assert_eq!(waiting.authorization.unwrap().id, "initial");
-    assert_eq!(attention(&store)[0]["transition"], "reached");
-    assert_eq!(store.decisions(PROJECT, true).unwrap().len(), 1);
-    db.execute_batch("DROP TRIGGER fail_checkin_answer")
-        .unwrap();
-
-    let saved = answer_checkin(&mut store, &handoff, CheckinChoice::Continue, None).unwrap();
-    assert_eq!(
-        saved,
-        answer_checkin(&mut store, &handoff, CheckinChoice::Continue, None).unwrap()
-    );
-    assert!(matches!(
-        answer_checkin(&mut store, &handoff, CheckinChoice::Pause, None),
-        Err(StoreError::PlanningConflict)
-    ));
-    let current = store.lane_sequence(PROJECT, LANE).unwrap();
-    assert_eq!(current.steps[0].status, "done");
-    assert_eq!(
-        current.authorization.unwrap().end_step_id.as_deref(),
-        Some("verify")
-    );
+    let checkin = waiting.handoff.unwrap();
+    assert_eq!(checkin.revision, 1);
+    assert!(checkin.decision_id.is_none());
     assert!(store.decisions(PROJECT, true).unwrap().is_empty());
+    assert!(matches!(
+        store.checkin_decision_id(PROJECT, &checkin.id),
+        Err(StoreError::SequenceFence(_))
+    ));
+    assert!(matches!(
+        store.prepare_checkpoint_handoff(
+            PROJECT,
+            LANE,
+            CheckpointHandoffInput {
+                revision: 1,
+                wakeup_id: checkin.wakeup_id.clone(),
+                previous_summary: None,
+                summary: "Review outcomes.".into(),
+                recommendation: None,
+            },
+            STAMP,
+        ),
+        Err(StoreError::SequenceFence(_))
+    ));
+    assert_eq!(attention(&store)[0]["transition"], "reached");
+    assert!(!reconcile(&mut store));
+    assert!(store.decisions(PROJECT, true).unwrap().is_empty());
+
+    let saved = go_ahead(&mut store, "relayed", 1, None).unwrap();
+    assert_eq!(saved.steps[0].status, "done");
+    assert!(saved.handoff.is_none());
+    let authorization = saved.authorization.unwrap();
+    assert_eq!(authorization.state, "active");
+    assert_eq!(authorization.start_step_id, "ship");
+    assert_eq!(authorization.end_step_id.as_deref(), Some("verify"));
+    assert!(store.decisions(PROJECT, true).unwrap().is_empty());
+    assert!(go_ahead(&mut store, "again", 1, None).is_err());
     let wakes = attention(&store);
     assert_eq!(wakes.len(), 1);
     assert_eq!(wakes[0]["successor"], "ship");
 }
 
 #[test]
-fn checkpoint_pause_and_redirect_require_a_fresh_grant() {
-    for choice in [CheckinChoice::Pause, CheckinChoice::Redirect] {
-        let scratch = tempfile::tempdir().unwrap();
-        let storage = fixture_storage(scratch.path());
-        let mut store = Store::open(&storage).unwrap();
-        fixture(
-            &mut store,
-            vec![checkpoint("review"), stage("ship", &["a"])],
-        );
-        grant(&mut store, "initial", 1);
-        reconcile(&mut store);
-        let handoff = publish(&mut store, choice);
-        let redirect = choice == CheckinChoice::Redirect;
-        let direction = "Revise the rollout before requesting another go-ahead";
-        if redirect {
-            assert!(answer_checkin(&mut store, &handoff, choice, None).is_err());
-        }
-        answer_checkin(&mut store, &handoff, choice, redirect.then_some(direction)).unwrap();
-        let saved = store.lane_sequence(PROJECT, LANE).unwrap();
-        assert_eq!(saved.barrier.as_deref(), Some("ship"));
-        assert_eq!(saved.authorization.unwrap().state, "superseded");
-        assert!(store.decisions(PROJECT, true).unwrap().is_empty());
-        let wakes = attention(&store);
-        if redirect {
-            assert_eq!(wakes.len(), 1);
-            assert_eq!(wakes[0]["transition"], "redirected");
-            assert!(wakes[0]["action"].as_str().unwrap().contains(direction));
-            assert!(matches!(
-                store.authorize_lane_sequence(
-                    PROJECT, LANE, 1, "stale", "operator", "Proceed", STAMP
-                ),
-                Err(StoreError::SequenceFence(_))
-            ));
-            store
-                .set_lane_sequence(PROJECT, LANE, 1, saved.steps, "Revise upcoming work", STAMP)
-                .unwrap();
-        } else {
-            assert!(wakes.is_empty());
-        }
-        grant(&mut store, "fresh", if redirect { 2 } else { 1 });
-        assert_eq!(attention(&store)[0]["successor"], "ship");
-    }
-}
-
-#[test]
-fn replacing_a_reached_revision_withdraws_its_decision_and_fences_stale_answers() {
+fn revised_checkpoint_is_reraised_and_fences_stale_go_aheads() {
     let scratch = tempfile::tempdir().unwrap();
     let storage = fixture_storage(scratch.path());
     let mut store = Store::open(&storage).unwrap();
     fixture(&mut store, vec![checkpoint("review"), checkpoint("verify")]);
     grant(&mut store, "initial", 1);
     reconcile(&mut store);
-    let stale = publish(&mut store, CheckinChoice::Continue);
+    let stale = store.lane_sequence(PROJECT, LANE).unwrap().handoff.unwrap();
     let mut steps = store.lane_sequence(PROJECT, LANE).unwrap().steps;
     steps[1].title = "Revised verification".into();
     store
         .set_lane_sequence(PROJECT, LANE, 1, steps, "Revise the next checkpoint", STAMP)
         .unwrap();
-    assert!(answer_checkin(&mut store, &stale, CheckinChoice::Continue, None).is_err());
-    let revised = publish(&mut store, CheckinChoice::Continue);
-    assert_ne!(revised.decision_id, stale.decision_id);
-    answer_checkin(&mut store, &revised, CheckinChoice::Continue, None).unwrap();
+    assert!(go_ahead(&mut store, "stale", 1, None).is_err());
+    let revised = store.lane_sequence(PROJECT, LANE).unwrap();
+    assert_eq!(revised.revision, 2);
+    let reraised = revised.handoff.unwrap();
+    assert_eq!(reraised.revision, 2);
+    assert_ne!(reraised.id, stale.id);
+    go_ahead(&mut store, "fresh", 2, None).unwrap();
     let reached = store.lane_sequence(PROJECT, LANE).unwrap();
     assert_eq!(reached.status, "reached");
     assert_eq!(reached.barrier.as_deref(), Some("verify"));
-    let final_checkin = publish(&mut store, CheckinChoice::Continue);
-    answer_checkin(&mut store, &final_checkin, CheckinChoice::Continue, None).unwrap();
+    go_ahead(&mut store, "final", 2, None).unwrap();
     assert_eq!(
         store.lane_sequence(PROJECT, LANE).unwrap().status,
         "complete"
@@ -1115,7 +1029,7 @@ fn replacing_a_reached_revision_withdraws_its_decision_and_fences_stale_answers(
 }
 
 #[test]
-fn drift_redirect_can_replace_the_unpromoted_stage() {
+fn drift_check_in_lets_the_planner_revise_the_stage_before_a_fresh_go_ahead() {
     let scratch = tempfile::tempdir().unwrap();
     let storage = fixture_storage(scratch.path());
     let mut store = Store::open(&storage).unwrap();
@@ -1132,30 +1046,33 @@ fn drift_redirect_can_replace_the_unpromoted_stage() {
         None,
     )
     .unwrap();
-    let handoff = publish(&mut store, CheckinChoice::Redirect);
+    let checkin = store.lane_sequence(PROJECT, LANE).unwrap().handoff.unwrap();
+    assert!(checkin.decision_id.is_none());
+    assert!(store.decisions(PROJECT, true).unwrap().is_empty());
     assert!(!reconcile(&mut store));
-    assert_eq!(store.decisions(PROJECT, true).unwrap().len(), 1);
-    answer_checkin(
-        &mut store,
-        &handoff,
-        CheckinChoice::Redirect,
-        Some("Start with verification"),
-    )
-    .unwrap();
+    assert!(go_ahead(&mut store, "unacknowledged", 1, None).is_err());
     store
         .set_lane_sequence(
             PROJECT,
             LANE,
             1,
             vec![checkpoint("review")],
-            "Replace the stage",
+            "Replace the drifted stage",
             STAMP,
         )
         .unwrap();
+    assert!(
+        store
+            .lane_sequence(PROJECT, LANE)
+            .unwrap()
+            .handoff
+            .is_none()
+    );
     grant(&mut store, "fresh", 2);
     assert!(reconcile(&mut store));
     assert_eq!(
         store.lane_sequence(PROJECT, LANE).unwrap().status,
         "reached"
     );
+    assert!(store.decisions(PROJECT, true).unwrap().is_empty());
 }

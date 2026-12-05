@@ -1628,22 +1628,21 @@ async fn mcp_lane_sequence_promotion_uses_operator_grant_and_current_integration
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "exercise the handoff and operator response through both API surfaces"
-)]
-async fn mcp_can_publish_but_cannot_answer_a_checkpoint_checkin() {
+async fn mcp_checkpoint_waits_in_the_planner_thread_until_relayed_authority_advances_it() {
     const PROJECT: &str = crate::tests::REGISTERED_PROJECT;
-    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let (_home, service, _host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
     let service = Arc::new(service);
     let api = router(
         Arc::clone(&service),
-        [Controller {
-            credential: BOARD_KEY,
-            authority: Authority::Operator {
-                actor: "fixture".into(),
+        [
+            Controller {
+                credential: BOARD_KEY,
+                authority: Authority::Operator {
+                    actor: "fixture".into(),
+                },
             },
-        }],
+            planner_controller(PLANNER_KEY, "checkpoint-planner"),
+        ],
     );
     let (_, token) = create_mcp_token(&api, "checkpoint-planner").await;
     let lane = call_tool(&api,&token,"lane_put",json!({
@@ -1674,31 +1673,17 @@ async fn mcp_can_publish_but_cannot_answer_a_checkpoint_checkin() {
     let wake = &attention["structuredContent"]["laneWakeups"][0];
     assert_eq!(wake["transition"], "reached");
     assert_eq!(wake["boundary"], "review");
+    assert!(
+        wake["action"]
+            .as_str()
+            .unwrap()
+            .contains("lane.sequence.authorize")
+    );
     let pending = format!("/v1/planning/{PROJECT}/decisions?pending=true");
-    let entries = json_body(get_as(&api, &pending, &BOARD_KEY).await).await;
-    let checkin = &entries[0]["checkin"];
-    assert_eq!(checkin["id"], wake["id"]);
-    assert!(checkin["summary"].is_null());
-    let answer_path = format!(
-        "/v1/planning/{PROJECT}/checkins/{}/answer",
-        checkin["id"].as_str().unwrap()
-    );
-    let answer = json!({"optionId":"continue", "reason":"Checks reviewed"});
     assert_eq!(
-        post_as(&api, &answer_path, &BOARD_KEY, &answer)
-            .await
-            .status(),
-        StatusCode::CONFLICT
+        json_body(get_as(&api, &pending, &BOARD_KEY).await).await,
+        json!([])
     );
-
-    let draft = call_tool(&api,&token,"lane_checkpoint_prepare",json!({
-        "project":PROJECT,"lane":"release","handoff":{"revision":1,"wakeupId":wake["id"],"summary":"Checks clear. Ask the operator to review whether to proceed.","recommendation":"continue"},
-    })).await;
-    assert_eq!(draft["isError"], false, "{draft}");
-    let conflict = call_tool(&api,&token,"lane_checkpoint_prepare",json!({
-        "project":PROJECT,"lane":"release","handoff":{"revision":1,"wakeupId":wake["id"],"summary":"A competing draft."},
-    })).await;
-    assert_eq!(conflict["isError"], true);
     let next = call_tool(
         &api,
         &token,
@@ -1706,53 +1691,35 @@ async fn mcp_can_publish_but_cannot_answer_a_checkpoint_checkin() {
         json!({"project":PROJECT,"lane":"release"}),
     )
     .await;
-    let sequence = &next["structuredContent"];
-    assert_eq!(sequence["status"], "reached");
-    assert_eq!(sequence["authorization"]["state"], "superseded");
-    assert_eq!(sequence["handoff"], draft["structuredContent"]);
+    let reached = &next["structuredContent"];
+    assert_eq!(reached["status"], "reached");
+    assert!(reached["handoff"]["decisionId"].is_null());
+    assert_eq!(reached["handoff"]["wakeupId"], wake["id"]);
+
+    // Publishing a handoff is retired and fails closed; no Inbox decision appears.
+    let retired = call_tool(&api,&token,"lane_checkpoint_prepare",json!({
+        "project":PROJECT,"lane":"release","handoff":{"revision":1,"wakeupId":wake["id"],"summary":"Checks clear."},
+    })).await;
+    assert_eq!(retired["isError"], true);
+    assert!(retired.to_string().contains("retired"));
     assert_eq!(
-        post_as(&api, &grant, &BOARD_KEY, &json!({"revision":1}))
-            .await
-            .status(),
-        StatusCode::CONFLICT
+        json_body(get_as(&api, &pending, &BOARD_KEY).await).await,
+        json!([])
     );
-    let refused = api
-        .clone()
-        .oneshot(
-            Request::post(&answer_path)
-                .header(HOST, LOCAL_HOST)
-                .header(CONTENT_TYPE, "application/json")
-                .header(AUTHORIZATION, format!("Bearer {token}"))
-                .body(Body::from(answer.to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
-    let mcp_answer = post_mcp(
+
+    // The planner's relayed go-ahead passes the checkpoint through the planner's own authority.
+    let relayed = post_as(
         &api,
-        Some(&token),
-        &json!({
-            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-            "params": {
-                "name": "lane_checkin_answer",
-                "arguments": {"project":PROJECT, "id":checkin["id"], "optionId":"continue"},
-            }
-        }),
+        &grant,
+        &PLANNER_KEY,
+        &json!({"revision":1,"relayed":"Checks reviewed. Proceed."}),
     )
     .await;
-    assert_eq!(
-        json_body(mcp_answer).await["error"]["message"],
-        "unknown tool: lane_checkin_answer"
-    );
-    let response = post_as(&api, &answer_path, &BOARD_KEY, &answer).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let saved = json_body(response).await;
-    assert_eq!(saved["id"], entries[0]["id"]);
-    assert_eq!(saved["answer"]["optionId"], "continue");
-    let repeated = post_as(&api, &answer_path, &BOARD_KEY, &answer).await;
-    assert_eq!(repeated.status(), StatusCode::OK);
-    assert_eq!(json_body(repeated).await, saved);
+    assert_eq!(relayed.status(), StatusCode::OK);
+    let advanced = json_body(relayed).await;
+    assert!(advanced["handoff"].is_null());
+    assert_eq!(advanced["steps"][0]["status"], "done");
+    assert_eq!(advanced["status"], "complete");
     assert_eq!(
         json_body(get_as(&api, &pending, &BOARD_KEY).await).await,
         json!([])
@@ -1839,32 +1806,25 @@ async fn assert_revision_refreshes_drift_checkin(via_mcp: bool) {
     })).await;
     assert_eq!(assessment["isError"], false, "{assessment}");
     let halted = json_body(get_as(&api, &path, &BOARD_KEY).await).await;
-    let handoff = call_tool(
-        &api,
-        &token,
-        "lane_checkpoint_prepare",
-        json!({
-            "project":PROJECT,"lane":"delivery",
-            "handoff":{"revision":1,"wakeupId":halted["handoff"]["wakeupId"],
-                       "summary":"The rollout needs more operator review","recommendation":"pause"},
-        }),
+    assert!(halted["handoff"]["decisionId"].is_null());
+    let pending = format!("/v1/planning/{PROJECT}/decisions?pending=true");
+    assert_eq!(
+        json_body(get_as(&api, &pending, &BOARD_KEY).await).await,
+        json!([])
+    );
+
+    // Revising the drifted stage needs no Inbox round trip, and the old check-in is not carried over.
+    let revised = replace(
+        1,
+        json!([{"id":"ship","type":"stage","title":"Ship the revised change","leads":[{"leadId":lead}]}]),
     )
     .await;
-    assert_eq!(handoff["isError"], false, "{handoff}");
-    let handoff = &handoff["structuredContent"];
-    let pending = format!("/v1/planning/{PROJECT}/decisions?pending=true");
-    let before = json_body(get_as(&api, &pending, &BOARD_KEY).await).await;
-    assert_eq!(before[0]["id"], handoff["decisionId"]);
-    assert_eq!(before[0]["checkin"]["recommendation"], "pause");
-
-    let decisions = service.decision_changes.subscribe();
-    let revised = replace(1, halted["steps"].clone()).await;
     assert_eq!(revised["revision"], 2);
-    assert!(decisions.has_changed().unwrap());
-    let after = json_body(get_as(&api, &pending, &BOARD_KEY).await).await;
-    assert!(after.as_array().unwrap().iter().all(|decision| {
-        decision["id"] != handoff["decisionId"] && decision["checkin"]["revision"] == 2
-    }));
+    assert!(revised["handoff"].is_null());
+    assert_eq!(
+        json_body(get_as(&api, &pending, &BOARD_KEY).await).await,
+        json!([])
+    );
 }
 
 #[tokio::test]

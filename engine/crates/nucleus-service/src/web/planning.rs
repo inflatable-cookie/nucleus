@@ -625,11 +625,8 @@ async fn authorize_sequence(
         &reason,
         stamp(&caller),
     )?;
-    if saved.handoff.is_some() {
-        api.service.checkin_changed();
-    } else {
-        api.service.sequence_changed();
-    }
+    // A relayed go-ahead can resolve a check-in and withdraw its legacy decision.
+    api.service.checkin_changed();
     Ok(Json(saved))
 }
 

@@ -45,11 +45,7 @@ export function LaneSequenceProgress({
         </Text>
         {active && <Text style={muted(c)}>Authorized up to {boundary}</Text>}
         {sequence.handoff && (
-          <Text style={muted(c)}>
-            {sequence.handoff.recommendation
-              ? "Check-in in Inbox"
-              : "Planner preparing check-in"}
-          </Text>
+          <Text style={muted(c)}>Discuss in the planner thread</Text>
         )}
       </View>
       {sequence.steps.map((step) => {

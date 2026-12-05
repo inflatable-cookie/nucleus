@@ -186,7 +186,7 @@ fn sequence_tools() -> Vec<Value> {
         ),
         tool(
             "lane_checkpoint_prepare",
-            "Publish the Inbox handoff for a reached checkpoint or material drift at the exact revision and wakeup. Include completed outcomes, evidence, upcoming work and risks.",
+            "Retired: always refuses. Discuss a reached checkpoint or material drift with the operator in the planner thread, then authorize with the relayed go-ahead or revise the plan first.",
             json!({
                 "type": "object",
                 "properties": {

@@ -49,29 +49,28 @@ intent. Dispatch, scope changes and outward actions require their own authority.
 - Handle `lane_step_ready` wakeups after the stage barrier: read with
   `lane.sequence.get` or MCP `attention_list` (`laneWakeups`), then acknowledge
   handling with `lane.wakeup.acknowledge [PROJECT] ID` or
-  `lane_wakeup_acknowledge`. Publish a checkpoint or material-drift handoff
-  with `lane.sequence.handoff [PROJECT] LANE`, passing `revision`, `wakeupId`,
-  `summary` and `recommendation` (`continue`, `redirect` or `pause`) as JSON on
-  stdin. MCP uses `lane_checkpoint_prepare` for the handoff.
+  `lane_wakeup_acknowledge`.
+- A reached checkpoint or material-drift wakeup is a conversation for this
+  planner thread (Tom, 2026-12-05). Discuss it directly with the operator here,
+  with the evidence, consequences and your recommendation. Do not publish Inbox
+  decision cards for check-ins. If the plan needs to change, revise it first with
+  `lane.sequence.set`. Once the operator gives go-ahead, call
+  `lane.sequence.authorize [PROJECT] LANE REVISION --relayed QUOTE [--reason TEXT]`
+  with their exact words. For material drift, add `--drift-wakeup-id ID` from the
+  wakeup. The grant passes the checkpoint or resumes the stage, then authorizes the
+  next segment.
 - Only on the operator's instruction, grant or revoke a go-ahead with
-  `lane.sequence.authorize [PROJECT] LANE REVISION [--reason TEXT]
-  [--relayed QUOTE] [--drift-wakeup-id ID]` or
-  `lane.sequence.revoke [PROJECT] LANE REVISION --reason TEXT [--relayed
-  QUOTE]`. A planner relay must quote the operator's exact instruction; use
-  `--drift-wakeup-id` when authorizing after a material-drift check-in. The
-  operator resolves prepared Checkpoint Check-ins in Board Inbox: Continue
-  authorizes the next segment, Redirect requires a direction and grants no
-  authorization, and Pause leaves the lane unauthorized. If recording an
-  answer relayed in chat, use `lane.checkin.answer [PROJECT] ID OPTION
-  --reason TEXT [--relayed QUOTE]`; `OPTION` is `continue`, `redirect` or
-  `pause`, and `--relayed` carries the exact words. MCP exposes no
-  authorization, revocation or check-in-answer tool. Get `ID` from the `id` in
-  the `lane.sequence.handoff` result, `checkin.id` on a pending decision from
-  `decision.list --pending`, or `pendingDecisions[].checkin.id` in MCP
-  `attention_list`. The Project Plan and Roadmap show sequence progress; the
-  Inbox shows the handoff and actions. See
-  [Spec 074](../../docs/knowledge/specs/074-lane-sequencing.md#surfaces) for the
-  fences and recovery rules.
+  `lane.sequence.authorize` or `lane.sequence.revoke [PROJECT] LANE REVISION
+  --reason TEXT [--relayed QUOTE]`. A planner relay must quote the operator's
+  exact instruction. Never pass a checkpoint on your own judgement.
+- `lane.sequence.handoff` and MCP `lane_checkpoint_prepare` are retired and
+  refuse. `lane.checkin.answer [PROJECT] ID OPTION --reason TEXT` answers only
+  older Inbox check-in decisions, whose `checkin.id` appears on a pending
+  decision. MCP exposes no authorization, revocation or check-in-answer tool.
+  The Project Plan and Roadmap show a lane waiting at a checkpoint or halted for
+  drift. See
+  [Spec 074](../../docs/knowledge/specs/074-lane-sequencing.md#check-in-and-re-authorization)
+  for the fences and recovery rules.
 - Use one batch task for a highly repetitive sweep across hundreds or
   thousands of items in one repository. For ordinary work, keep one task per
   item. A batch uses one brief and a separate manifest, split into bounded

@@ -1,0 +1,1 @@
+Lane checkpoints and material-drift pauses now go to the project's planner thread instead of the Board and T3 Inbox. Nucleus no longer raises a one-click decision card for a checkpoint or drift check-in. The planner talks with the operator there, then resumes the lane with a relayed `lane.sequence.authorize`. Retired handoff commands refuse with guidance to use that route.
