@@ -201,16 +201,30 @@ impl Service {
         Ok(InboxSnapshot {
             pending: decisions
                 .into_iter()
+                .filter(|decision| decision.checkin.as_ref().is_none_or(|checkin| checkin.summary.is_some() && checkin.recommendation.is_some()))
                 .map(|decision| {
                     let field = inbox_field(&decision.project_id, &decision.id);
+                    let mut question = decision.input.question;
+                    if let Some(checkin) = &decision.checkin {
+                        if let Some(summary) = &checkin.summary {
+                            question.push_str("\n\n");
+                            question.push_str(summary);
+                        }
+                        if let Some(recommendation) = checkin.recommendation {
+                            question.push_str("\n\nRecommendation: ");
+                            question.push_str(recommendation.label());
+                        }
+                        question.push_str("\n\nTo redirect, give a direction in Board Inbox or ask the planner to record it.");
+                    }
                     InboxForm {
                         offer: matches!(&*observed, Observation::Pinned { forms, .. } if !forms.contains(&field)),
                         field,
-                        question: decision.input.question,
+                        question,
                         choices: decision
                             .input
                             .options
                             .into_iter()
+                            .filter(|option| decision.checkin.is_none() || option.id != "redirect")
                             .map(|option| InboxChoice {
                                 id: option.id,
                                 label: option.label,

@@ -1601,7 +1601,11 @@ async fn mcp_lane_sequence_promotion_uses_operator_grant_and_current_integration
 }
 
 #[tokio::test]
-async fn mcp_can_prepare_a_reached_checkpoint_handoff_under_its_exact_revision() {
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise the handoff and operator response through both API surfaces"
+)]
+async fn mcp_can_publish_but_cannot_answer_a_checkpoint_checkin() {
     const PROJECT: &str = crate::tests::REGISTERED_PROJECT;
     let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
     let service = Arc::new(service);
@@ -1643,8 +1647,25 @@ async fn mcp_can_prepare_a_reached_checkpoint_handoff_under_its_exact_revision()
     let wake = &attention["structuredContent"]["laneWakeups"][0];
     assert_eq!(wake["transition"], "reached");
     assert_eq!(wake["boundary"], "review");
+    let pending = format!("/v1/planning/{PROJECT}/decisions?pending=true");
+    let entries = json_body(get_as(&api, &pending, &BOARD_KEY).await).await;
+    let checkin = &entries[0]["checkin"];
+    assert_eq!(checkin["id"], wake["id"]);
+    assert!(checkin["summary"].is_null());
+    let answer_path = format!(
+        "/v1/planning/{PROJECT}/checkins/{}/answer",
+        checkin["id"].as_str().unwrap()
+    );
+    let answer = json!({"optionId":"continue", "reason":"Checks reviewed"});
+    assert_eq!(
+        post_as(&api, &answer_path, &BOARD_KEY, &answer)
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+
     let draft = call_tool(&api,&token,"lane_checkpoint_prepare",json!({
-        "project":PROJECT,"lane":"release","handoff":{"revision":1,"wakeupId":wake["id"],"summary":"Checks clear. Ask the operator to review whether to proceed."},
+        "project":PROJECT,"lane":"release","handoff":{"revision":1,"wakeupId":wake["id"],"summary":"Checks clear. Ask the operator to review whether to proceed.","recommendation":"continue"},
     })).await;
     assert_eq!(draft["isError"], false, "{draft}");
     let conflict = call_tool(&api,&token,"lane_checkpoint_prepare",json!({
@@ -1667,5 +1688,46 @@ async fn mcp_can_prepare_a_reached_checkpoint_handoff_under_its_exact_revision()
             .await
             .status(),
         StatusCode::CONFLICT
+    );
+    let refused = api
+        .clone()
+        .oneshot(
+            Request::post(&answer_path)
+                .header(HOST, LOCAL_HOST)
+                .header(CONTENT_TYPE, "application/json")
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::from(answer.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    let mcp_answer = post_mcp(
+        &api,
+        Some(&token),
+        &json!({
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {
+                "name": "lane_checkin_answer",
+                "arguments": {"project":PROJECT, "id":checkin["id"], "optionId":"continue"},
+            }
+        }),
+    )
+    .await;
+    assert_eq!(
+        json_body(mcp_answer).await["error"]["message"],
+        "unknown tool: lane_checkin_answer"
+    );
+    let response = post_as(&api, &answer_path, &BOARD_KEY, &answer).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let saved = json_body(response).await;
+    assert_eq!(saved["id"], entries[0]["id"]);
+    assert_eq!(saved["answer"]["optionId"], "continue");
+    let repeated = post_as(&api, &answer_path, &BOARD_KEY, &answer).await;
+    assert_eq!(repeated.status(), StatusCode::OK);
+    assert_eq!(json_body(repeated).await, saved);
+    assert_eq!(
+        json_body(get_as(&api, &pending, &BOARD_KEY).await).await,
+        json!([])
     );
 }

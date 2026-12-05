@@ -461,6 +461,7 @@ fn halt_for_assessment(
     if material {
         tx.execute("UPDATE lane_authorizations SET state='revoked',ended_at=?1,ended_by=?2,end_reason=?3 WHERE id=?4",
             params![now, assessment.actor, format!("Material drift: {}", assessment.reason), assessment.fence.authorization_id])?;
+        super::reconcile_barrier(tx, stage.project, stage.lane, now)?;
     }
     Ok(())
 }

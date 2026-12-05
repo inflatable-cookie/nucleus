@@ -334,11 +334,25 @@ pub(super) enum Action {
         #[arg(required = true, num_args = 2..=3)]
         args: Vec<String>,
     },
-    /// Prepare a reached checkpoint's handoff from JSON on stdin.
+    /// Publish a checkpoint or material-drift handoff from JSON on stdin.
     #[command(name = "lane.sequence.handoff")]
     LaneSequenceHandoff {
         #[arg(required = true, num_args = 1..=2)]
         args: Vec<String>,
+    },
+    /// Record the operator's answer to a sequence check-in.
+    #[command(
+        name = "lane.checkin.answer",
+        override_usage = "nucleus lane.checkin.answer [PROJECT] <ID> <OPTION> --reason TEXT [--relayed TEXT]"
+    )]
+    LaneCheckinAnswer {
+        #[arg(required = true, num_args = 2..=3, hide = true)]
+        args: Vec<String>,
+        #[arg(long)]
+        reason: String,
+        /// The operator's exact words when the asking planner records the answer.
+        #[arg(long)]
+        relayed: Option<String>,
     },
     /// Acknowledge a sequence wakeup after handling it.
     #[command(name = "lane.wakeup.acknowledge")]
@@ -891,6 +905,24 @@ impl Action {
                     project,
                     format!("lanes/{}/sequence/handoff", segment(&lane)?),
                     Some(serde_json::from_str(&stdin_text()?)?),
+                )
+            }
+            A::LaneCheckinAnswer {
+                args,
+                reason,
+                relayed,
+            } => {
+                let (project, [id, option]) = project_and_args(args)?;
+                if !matches!(option.as_str(), "continue" | "redirect" | "pause")
+                    || reason.trim().is_empty()
+                {
+                    return Err("use continue, redirect or pause with a nonblank reason".into());
+                }
+                (
+                    Method::POST,
+                    project,
+                    format!("checkins/{}/answer", segment(&id)?),
+                    Some(json!({"optionId": option, "reason": reason, "relayed": relayed})),
                 )
             }
             A::LaneWakeupAcknowledge { args } => {
@@ -2197,6 +2229,31 @@ mod sequence_tests {
         assert_eq!(
             body.unwrap(),
             json!({"revision":3,"reason":"go","relayed":"Please proceed"})
+        );
+    }
+    #[test]
+    fn checkin_answer_uses_the_bound_project_and_records_the_relay() {
+        let cli = Cli::try_parse_from([
+            "nucleus",
+            "lane.checkin.answer",
+            "checkin-123",
+            "redirect",
+            "--reason",
+            "Start with verification",
+            "--relayed",
+            "Redirect this to start with verification.",
+        ])
+        .unwrap();
+        let (method, path, body) = cli.action.request().unwrap();
+        assert_eq!(method, reqwest::Method::POST);
+        assert_eq!(path, "/v1/planning-current/checkins/checkin-123/answer");
+        assert_eq!(
+            body.unwrap(),
+            json!({
+                "optionId": "redirect",
+                "reason": "Start with verification",
+                "relayed": "Redirect this to start with verification.",
+            })
         );
     }
 }

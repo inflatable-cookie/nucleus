@@ -1818,3 +1818,91 @@ async fn lane_sequence_http_authorization_is_fenced_and_requires_operator_proven
             .contains('1')
     );
 }
+
+#[tokio::test]
+async fn checkin_answer_uses_the_operator_gate_for_instruction_and_exact_relay() {
+    let (_home, service, _host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [
+            planner_controller(PLANNER_KEY, "planner"),
+            Controller {
+                credential: BOARD_KEY,
+                authority: Authority::Operator {
+                    actor: "operator".into(),
+                },
+            },
+        ],
+    );
+    let lane = format!("{PROJECT}/lanes/delivery");
+    assert_eq!(
+        put_as(
+            &api,
+            &lane,
+            &PLANNER_KEY,
+            &json!({"version":0,"title":"Lane","aim":"Ship","document":""})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let sequence = format!("{lane}/sequence");
+    let steps = json!({"revision":0,"reason":"Sequence of reviews", "steps":[
+        {"id":"first", "type":"checkpoint", "kind":"ui_check", "title":"Verify"},
+        {"id":"second", "type":"checkpoint", "kind":"replan", "title":"Replan"},
+    ]});
+    assert_eq!(
+        put_as(&api, &sequence, &PLANNER_KEY, &steps).await.status(),
+        StatusCode::OK
+    );
+    let grant = format!("{sequence}/authorizations");
+    assert_eq!(
+        post_as(
+            &api,
+            &grant,
+            &BOARD_KEY,
+            &json!({"revision":1, "startStepId":"second"})
+        )
+        .await
+        .status(),
+        StatusCode::CONFLICT
+    );
+    let response = post_as(&api, &grant, &BOARD_KEY, &json!({"revision":1})).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    service.reconcile_lane_sequences().await.unwrap();
+    for (choice, quote) in [
+        ("continue", Some("Continue to the next checkpoint.")),
+        ("redirect", None),
+    ] {
+        let current = json_body(get_as(&api, &sequence, &BOARD_KEY).await).await;
+        let handoff = put_as(
+            &api, &format!("{sequence}/handoff"), &PLANNER_KEY,
+            &json!({"revision":1,"wakeupId":current["handoff"]["wakeupId"],"summary":"Reviewed the evidence","recommendation":choice})
+        ).await;
+        assert_eq!(handoff.status(), StatusCode::OK);
+        let published = json_body(handoff).await;
+        let answer = format!(
+            "{PROJECT}/checkins/{}/answer",
+            published["id"].as_str().unwrap()
+        );
+        assert_eq!(
+            post_as(&api, &answer, &PLANNER_KEY, &json!({"optionId":choice}))
+                .await
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        let reason =
+            json!({"optionId":choice, "reason":"Review the staged rollout", "relayed":quote});
+        let answered = post_as(&api, &answer, &PLANNER_KEY, &reason).await;
+        assert_eq!(answered.status(), StatusCode::OK);
+        let saved = json_body(answered).await;
+        assert_eq!(saved["answer"]["optionId"], choice);
+        assert_eq!(saved["answer"]["relayed"], json!(quote));
+        if quote.is_none() {
+            assert_eq!(saved["answer"]["onOperatorInstruction"], true);
+            let audit = json_body(get_as(&api, "/v1/planner/actions", &PLANNER_KEY).await).await;
+            assert!(audit.to_string().contains("decision.answer"));
+        }
+    }
+}

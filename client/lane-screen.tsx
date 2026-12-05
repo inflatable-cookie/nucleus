@@ -42,6 +42,8 @@ import {
 import { Pill } from "./planning-roadmap";
 import { PageSentinel } from "./board/page-sentinel";
 import { Markdown } from "./markdown";
+import { LaneSequenceControls, LaneSequenceProgress } from "./lane-sequence";
+import type { SequenceAuthorizationAction } from "../shared/schema/lane-sequences";
 
 /** The latest document as read. `null` is a lane with no document yet; `undefined` is not loaded. */
 export type LaneDocumentRead = {
@@ -256,6 +258,8 @@ export function LaneScreen({
   onRetryLeads,
   onSelectProject,
   onSetStatus,
+  onOpenTask,
+  onSequenceAuthorization,
   c,
 }: {
   lane: LaneView;
@@ -284,6 +288,8 @@ export function LaneScreen({
   onOpenLead: (lead: BoardLead) => void;
   onRetryLeads?: () => void;
   onSelectProject?: (key: string) => void;
+  onOpenTask?: (id: string) => void;
+  onSequenceAuthorization?: (action: SequenceAuthorizationAction) => Promise<unknown>;
   onSetStatus?: (status: "active" | "done" | "abandoned", note?: string) => void;
   c: Colors;
 }) {
@@ -1111,6 +1117,18 @@ export function LaneScreen({
               </Text>
             )}
           </View>
+        </View>
+      )}
+      {lane.sequence && (
+        <View style={box}>
+          {sectionTitle("Sequence")}
+          <LaneSequenceProgress sequence={lane.sequence} onOpenTask={onOpenTask} c={c} />
+          {open && onSequenceAuthorization && (
+            <LaneSequenceControls
+              key={JSON.stringify([lane.sequence.revision, lane.sequence.authorization?.id, lane.sequence.authorization?.state, lane.sequence.barrier])}
+              sequence={lane.sequence} onChange={onSequenceAuthorization} c={c}
+            />
+          )}
         </View>
       )}
       {inFlight}

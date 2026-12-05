@@ -4,8 +4,8 @@ use nucleus_core::{Authority, WaitReason};
 use nucleus_store::{
     TaskRow,
     planning::{
-        CheckpointHandoff, CheckpointHandoffInput, ItemSource, SequenceAssessment,
-        SequenceAssessmentInput, SequenceTaskWait,
+        AssessmentOutcome, CheckpointHandoff, CheckpointHandoffInput, ItemSource,
+        SequenceAssessment, SequenceAssessmentInput, SequenceTaskWait,
     },
 };
 
@@ -46,7 +46,11 @@ impl Service {
             input,
             stamp(caller),
         )?;
-        self.sequence_changed();
+        if assessment.outcome == AssessmentOutcome::MaterialDrift {
+            self.checkin_changed();
+        } else {
+            self.sequence_changed();
+        }
         Ok(assessment)
     }
 
@@ -62,7 +66,7 @@ impl Service {
         let saved = state
             .store
             .prepare_checkpoint_handoff(&project, lane, input, stamp(caller))?;
-        self.sequence_changed();
+        self.checkin_changed();
         Ok(saved)
     }
 
@@ -84,6 +88,11 @@ impl Service {
     pub(super) fn sequence_changed(&self) {
         self.planning_changes.send_replace(());
         self.tell_wake.notify_one();
+    }
+
+    pub(super) fn checkin_changed(&self) {
+        self.sequence_changed();
+        self.decision_changed();
     }
 
     /// Re-read committed task and planning evidence on either kind of change,
@@ -120,7 +129,7 @@ impl Service {
             |row| sequence_wait(row, waits.get(&row.task.identity().id), schedule),
         )?;
         if changed {
-            self.sequence_changed();
+            self.checkin_changed();
         }
         Ok(())
     }

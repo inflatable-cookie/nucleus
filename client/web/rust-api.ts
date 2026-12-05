@@ -1,3 +1,4 @@
+import { checkinDecisionSchema, laneSequenceSchema, type CheckinChoice, type SequenceAuthorizationAction } from "../../shared/schema/lane-sequences";
 import { z } from "zod";
 import { capabilityLevels } from "../../shared/schema/settings/capability";
 import { plannerModelSchema } from "../../shared/schema/settings/capacity";
@@ -260,6 +261,7 @@ export const planView = plan.extend({
     closedAtMs: z.number().int().nullable(),
   })).optional(),
   idle: z.boolean(),
+  sequences: z.record(z.string(), laneSequenceSchema).optional(),
 });
 export const item = z.object({
   id: z.string(),
@@ -304,6 +306,7 @@ export const decision = z.object({
     .nullable(),
   task: z.object({ taskId: z.string(), taskVersion: z.number(), kind: z.string().optional() }).optional(),
   withdrawn: z.boolean().optional(),
+  checkin: checkinDecisionSchema.optional(),
 });
 export const themeInputs = z.object({
   theme: z.object({ settings: z.unknown(), theme: z.unknown() }).nullable(),
@@ -511,6 +514,24 @@ export function createRustApi(fetcher: typeof fetch = fetch) {
         planning(project, `/items/${encodeURIComponent(id)}/assess`),
         json("POST", value),
       ),
+    setSequenceAuthorization: (project: string, lane: string, action: SequenceAuthorizationAction) => {
+      const base = `/lanes/${encodeURIComponent(lane)}/sequence/authorizations`;
+      const path = action.kind === "revoke"
+        ? `${base}/${encodeURIComponent(action.authorizationId)}/revoke`
+        : base;
+      const value = action.kind === "revoke"
+        ? { revision: action.revision, reason: "Revoked in Board" }
+        : { revision: action.revision, startStepId: action.startStepId, driftWakeupId: action.driftWakeupId };
+      return board.read(z.object({ revision: integer }), planning(project, path), json("POST", value));
+    },
+    answerCheckin: (project: string, id: string, value: {
+      optionId: CheckinChoice;
+      reason: string | null;
+    }) => board.read(
+      decision,
+      planning(project, `/checkins/${encodeURIComponent(id)}/answer`),
+      json("POST", value),
+    ),
     decisions: (project: string) =>
       board.read(z.array(decision), planning(project, "/decisions")),
     answerDecision: (

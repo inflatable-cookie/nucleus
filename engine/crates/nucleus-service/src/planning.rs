@@ -600,7 +600,7 @@ impl Service {
         } = &source
             && state.reconcile_lane_for_promotion(&source.project_id, &sequence.lane)?
         {
-            self.sequence_changed();
+            self.checkin_changed();
         }
         let attached = match &source {
             AdmissionSource::Direct => &[][..],
@@ -917,6 +917,10 @@ impl Service {
         )
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "record provenance and route one answer through the appropriate notice path"
+    )]
     pub(super) fn record_decision_answer(
         &self,
         state: &mut State,
@@ -963,6 +967,7 @@ impl Service {
             self.require_current_usage_permission(state, decision)?;
         }
         let notice = if let Some(decision) = &prior
+            && decision.checkin.is_none()
             && let Some(thread) =
                 asking_thread.filter(|thread| Some(thread.as_str()) != recording_thread)
         {
@@ -1021,7 +1026,11 @@ impl Service {
         if queued {
             self.tell_wake.notify_one();
         }
-        self.decision_changed();
+        if decision.checkin.is_some() {
+            self.checkin_changed();
+        } else {
+            self.decision_changed();
+        }
         Ok(decision)
     }
 

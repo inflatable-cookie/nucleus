@@ -174,6 +174,8 @@ pub struct Decision {
     pub answer: Option<DecisionAnswer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task: Option<DecisionTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkin: Option<super::CheckinDecision>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub withdrawn: bool,
 }

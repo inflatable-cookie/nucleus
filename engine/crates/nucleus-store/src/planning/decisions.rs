@@ -253,6 +253,13 @@ impl Store {
     ) -> Result<(Decision, bool), StoreError> {
         let tx = self.write_transaction()?;
         let mut decision: Decision = required(&tx, DecisionRecord, project, id)?;
+        if let Some(checkin) = decision.checkin.clone() {
+            let result = super::sequence_handoff::checkin_answer(
+                &tx, decision, &checkin, input, stamp, origin,
+            )?;
+            tx.commit()?;
+            return Ok(result);
+        }
         decision.validate_answer(&input, &origin)?;
         if let Some(target) = &decision.task {
             require_task_question(&tx, target)?;
@@ -403,7 +410,7 @@ pub(crate) fn insert_usage_permission(
     )
 }
 
-fn trimmed_note(note: Option<&str>) -> Option<&str> {
+pub(super) fn trimmed_note(note: Option<&str>) -> Option<&str> {
     note.map(str::trim).filter(|note| !note.is_empty())
 }
 
@@ -418,7 +425,7 @@ fn insert_decision_tell(
     crate::tells::insert_tell_in_tx(tx, project, tell, tell_id)
 }
 
-fn new_decision(
+pub(super) fn new_decision(
     project: &str,
     id: String,
     input: DecisionInput,
@@ -434,6 +441,7 @@ fn new_decision(
         created_at_ms: stamp.at_ms,
         answer: None,
         task,
+        checkin: None,
         withdrawn: false,
     })
 }

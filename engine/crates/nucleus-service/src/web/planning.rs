@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use axum::{
     Extension, Json, Router,
     extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State, rejection::JsonRejection},
@@ -13,7 +15,8 @@ use nucleus_store::planning::{
     CheckpointHandoff, CheckpointHandoffInput, Decision, DecisionAnswerInput, DecisionInput,
     History, Horizon, Item, ItemContent, ItemDisposition, ItemKind, ItemState, ItemWithTimes, Lane,
     LaneDisposition, LaneDocument, LaneSequence, MAX_TEXT_BYTES, Plan, PlanLane, RecordKind,
-    SequenceAssessment, SequenceAssessmentInput, SequencePromotion, SequenceStep,
+    SequenceAssessment, SequenceAssessmentInput, SequenceGrantFence, SequencePromotion,
+    SequenceStep,
 };
 use serde::{Deserialize, Serialize};
 
@@ -21,7 +24,7 @@ use super::{Api, ApiError, ControllerScope, Summary, body, credential, run_api_e
 use crate::{
     Service, ServiceError,
     diagnostics::StateGuard,
-    planning::{ItemPromotion, TaskAdmission, new_id, stamp},
+    planning::{DecisionAnswerSource, ItemPromotion, TaskAdmission, new_id, stamp},
     project_archive::ProjectArchived,
 };
 
@@ -156,6 +159,7 @@ pub(super) fn project_routes() -> Router<Api> {
         .route("/tasks", post(add_task).layer(DefaultBodyLimit::disable()))
         .route("/decisions", get(decisions).post(add_decision))
         .route("/decisions/{id}/answer", post(answer_decision))
+        .route("/checkins/{id}/answer", post(answer_checkin))
         .route("/history/{kind}/{id}", get(history))
         .layer(DefaultBodyLimit::max(PLANNING_BODY_LIMIT))
 }
@@ -280,6 +284,22 @@ pub(crate) struct PlanView {
     pub(crate) active_lanes: Vec<PlanLane>,
     pub(crate) finished_lanes: Vec<FinishedPlanLane>,
     pub(crate) idle: bool,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) sequences: BTreeMap<String, BoardLaneSequence>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BoardLaneSequence {
+    #[serde(flatten)]
+    sequence: LaneSequence,
+    tasks: BTreeMap<String, SequenceTask>,
+}
+
+#[derive(Serialize)]
+struct SequenceTask {
+    reference: String,
+    phase: nucleus_core::Phase,
 }
 
 #[derive(Serialize)]
@@ -328,12 +348,38 @@ pub(crate) fn build_plan_view(
             })
         })
         .collect();
+    let sequences = state
+        .store
+        .lane_sequences(project)?
+        .into_iter()
+        .map(|(key, sequence)| {
+            let mut tasks = BTreeMap::new();
+            for id in sequence
+                .steps
+                .iter()
+                .flat_map(|step| &step.leads)
+                .filter_map(|lead| lead.task_id.as_ref())
+            {
+                if let Some(row) = state.store.row(id)? {
+                    tasks.insert(
+                        id.clone(),
+                        SequenceTask {
+                            reference: row.task.identity().reference.clone(),
+                            phase: row.task.phase(),
+                        },
+                    );
+                }
+            }
+            Ok::<_, nucleus_store::StoreError>((key, BoardLaneSequence { sequence, tasks }))
+        })
+        .collect::<Result<_, _>>()?;
     Ok(PlanView {
         plan,
         documents,
         active_lanes,
         finished_lanes,
         idle,
+        sequences,
     })
 }
 
@@ -417,6 +463,7 @@ struct SequenceEdit {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct SequenceGrant {
     revision: i64,
+    start_step_id: Option<String>,
     reason: Option<String>,
     relayed: Option<String>,
     drift_wakeup_id: Option<String>,
@@ -464,7 +511,11 @@ async fn set_sequence(
         &input.reason,
         stamp(&caller),
     )?;
-    api.service.sequence_changed();
+    if saved.handoff.is_some() {
+        api.service.checkin_changed();
+    } else {
+        api.service.sequence_changed();
+    }
     Ok(Json(saved))
 }
 
@@ -542,17 +593,24 @@ async fn authorize_sequence(
         _ => return Err(ServiceError::DecisionOperator.into()),
     };
     let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
-    let saved = state.store.authorize_lane_sequence_with_drift(
+    let saved = state.store.authorize_lane_sequence_fenced(
         &project,
         &key,
-        input.revision,
+        SequenceGrantFence {
+            revision: input.revision,
+            start_step_id: input.start_step_id.as_deref(),
+            material_drift_wakeup_id: input.drift_wakeup_id.as_deref(),
+        },
         &new_id("la")?,
         &source,
         &reason,
-        input.drift_wakeup_id.as_deref(),
         stamp(&caller),
     )?;
-    api.service.sequence_changed();
+    if saved.handoff.is_some() {
+        api.service.checkin_changed();
+    } else {
+        api.service.sequence_changed();
+    }
     Ok(Json(saved))
 }
 
@@ -1120,6 +1178,67 @@ async fn answer_decision(
             .await?
     };
     Ok(Json(decision))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CheckinAnswerRequest {
+    option_id: String,
+    reason: Option<String>,
+    relayed: Option<String>,
+}
+
+async fn answer_checkin(
+    State(api): State<Api>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(RecordPath { id }): Path<RecordPath>,
+    Extension(caller): Extension<Authority>,
+    Extension(scope): Extension<ControllerScope>,
+    input: Result<Json<CheckinAnswerRequest>, JsonRejection>,
+) -> Result<Json<Decision>, ApiError> {
+    let input = body(input)?;
+    let source = match (&caller, input.relayed) {
+        (Authority::Operator { .. }, None) => DecisionAnswerSource::Operator(&caller),
+        (Authority::Planner { actor }, Some(quote)) if scope.actor() == Some(actor) => {
+            DecisionAnswerSource::Relayed {
+                thread: actor,
+                quote,
+            }
+        }
+        (Authority::Planner { actor }, None) if scope.actor() == Some(actor) => {
+            let reason = input
+                .reason
+                .as_deref()
+                .ok_or(ServiceError::DecisionOperator)?;
+            return Ok(Json(
+                api.service
+                    .answer_checkin_for_planner(
+                        &scope,
+                        project.as_deref(),
+                        &id,
+                        input.option_id,
+                        reason,
+                    )
+                    .await?,
+            ));
+        }
+        _ => return Err(ServiceError::DecisionOperator.into()),
+    };
+    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    let decision_id = state.store.checkin_decision_id(&project, &id)?;
+    let answer = DecisionAnswerInput {
+        option_id: input.option_id,
+        answer: None,
+        based_on_option_id: None,
+        note: input.reason,
+    };
+    Ok(Json(api.service.record_decision_answer(
+        &mut state,
+        &project,
+        &decision_id,
+        answer,
+        source,
+    )?))
 }
 
 async fn history(

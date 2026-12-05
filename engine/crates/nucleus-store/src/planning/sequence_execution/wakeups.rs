@@ -16,6 +16,7 @@ pub(super) enum Transition {
     Halted,
     Reached,
     Drained,
+    Redirected,
 }
 
 impl Transition {
@@ -25,6 +26,7 @@ impl Transition {
             Self::Halted => "halted",
             Self::Reached => "reached",
             Self::Drained => "drained",
+            Self::Redirected => "redirected",
         }
     }
 
@@ -34,12 +36,15 @@ impl Transition {
                 "Use lane.sequence.assess for every remaining lead at the published integration head, then item.promote --sequence with the saved assessment."
             }
             Self::Halted => {
-                "Resolve the reported cause using the existing task and planning commands. Escalate material or uncertain drift to the operator for fresh authorization."
+                "Resolve the reported cause using the existing task and planning commands. For material or uncertain drift, publish the handoff with lane.sequence.handoff."
             }
             Self::Reached => {
                 "Prepare the checkpoint handoff with lane.sequence.handoff. Promotion stops at this checkpoint."
             }
             Self::Drained => "Assess whether the lane can close under its normal closeout rules.",
+            Self::Redirected => {
+                "Revise upcoming work in the sequence and request a fresh operator go-ahead."
+            }
         }
     }
 }
@@ -161,7 +166,15 @@ pub(super) fn record_wakeup(
             auth.and_then(|a| a.end_step_id.clone())
         },
         evidence: wake.evidence,
-        action: wake.transition.action().into(),
+        action: if wake.transition == Transition::Redirected {
+            format!(
+                "{}\n\nOperator direction: {}",
+                wake.transition.action(),
+                wake.cause
+            )
+        } else {
+            wake.transition.action().into()
+        },
         created_at: wake.now,
     };
     let changed = tx.execute(
@@ -173,13 +186,6 @@ pub(super) fn record_wakeup(
     )?;
     if changed == 0 {
         return Ok(false);
-    }
-    if wake.transition == Transition::Reached {
-        tx.execute(
-            "INSERT INTO checkpoint_checkins (id,project_id,lane_key,revision,step_id,cause_key,created_at,updated_at)
-             VALUES (?1,?2,?3,?4,?5,'reached',?6,?6)",
-            params![id,barrier.project,barrier.lane,barrier.sequence.revision,barrier.step.id,wake.now],
-        )?;
     }
     let evidence = json!(payload);
     let text = format!(

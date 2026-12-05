@@ -177,7 +177,7 @@ fn sequence_tools() -> Vec<Value> {
         ),
         tool(
             "lane_checkpoint_prepare",
-            "Save a draft handoff for a reached checkpoint at the exact revision and wakeup. Include completed outcomes, evidence, upcoming work, risks and a recommendation.",
+            "Publish the Inbox handoff for a reached checkpoint or material drift at the exact revision and wakeup. Include completed outcomes, evidence, upcoming work and risks.",
             json!({
                 "type": "object",
                 "properties": {
@@ -189,7 +189,8 @@ fn sequence_tools() -> Vec<Value> {
                             "revision": { "type": "integer", "minimum": 1 },
                             "wakeupId": { "type": "string" },
                             "previousSummary": { "type": ["string", "null"] },
-                            "summary": { "type": "string" }
+                            "summary": { "type": "string" },
+                            "recommendation": { "enum": ["continue", "redirect", "pause"] }
                         },
                         "required": ["revision", "wakeupId", "summary"],
                         "additionalProperties": false

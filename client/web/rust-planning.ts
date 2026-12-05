@@ -1,3 +1,4 @@
+import { checkinChoiceLabels, type CheckinChoice, type LaneSequence, type SequenceAuthorizationAction } from "../../shared/schema/lane-sequences";
 import * as api from "../../shared/contracts";
 import { z, type output } from "zod";
 import { laneDocumentVersionSchema } from "../../shared/schema/lanes";
@@ -72,6 +73,7 @@ export function boardLane(
   lane: RustLane,
   project: RustProject,
   projectKey: string,
+  sequence?: LaneSequence,
 ): api.LaneView | null {
   const repos = repositories(project);
   if (!lane.title.trim() || !lane.aim.trim()) return null;
@@ -94,6 +96,7 @@ export function boardLane(
     terminalCount: 0,
     lastActivityAt: null,
     recentOutcomes: [],
+    ...(sequence && { sequence }),
   };
 }
 
@@ -183,7 +186,12 @@ export function boardDecision(
       papercuts: [],
     },
     status,
-    gate: Boolean(decision.task),
+    gate: Boolean(decision.task || decision.checkin),
+    ...(decision.checkin && {
+      checkin: decision.checkin,
+      details: decision.checkin.summary,
+      recommendation: decision.checkin.recommendation ? checkinChoiceLabels[decision.checkin.recommendation] : null,
+    }),
     answer:
       answer && (chosen || answer.answer)
         ? {
@@ -687,10 +695,12 @@ export function createRustPlanning(
             plan.documents,
             `${row.id} lane`,
             issues,
-            (value) =>
-              api.laneViewSchema.parse(
-                boardLane(lane.parse(value), row.project, row.board.key),
-              ),
+            (value) => {
+              const record = lane.parse(value);
+              return api.laneViewSchema.parse(
+                boardLane(record, row.project, row.board.key, plan.sequences?.[record.key]),
+              );
+            },
           );
           const projected = boardPlan(row.board.key, { ...plan, lanes: entries.map((entry) => ({
             key: entry.lane, horizon: entry.horizon, doneWhen: entry.doneWhen ?? "", statusNote: entry.note,
@@ -835,6 +845,27 @@ export function createRustPlanning(
         document: input.text,
       });
       return currentLaneRevision(row, saved);
+    },
+    "rust.lane-sequence.authorization": async (input: {
+      project: string;
+      key: string;
+      action: SequenceAuthorizationAction;
+    }) => {
+      const row = (await projects()).find(({ board }) => board.key === input.project);
+      if (!row) throw new Error(`Project ${input.project} has no accessible plan.`);
+      return rust.setSequenceAuthorization(row.id, input.key, input.action);
+    },
+    "rust.lane-checkin.answer": async (input: {
+      project: string;
+      id: string;
+      optionId: CheckinChoice;
+      reason: string | null;
+    }) => {
+      const row = (await projects()).find(({ board }) => board.key === input.project);
+      if (!row) throw new Error(`Project ${input.project} has no accessible Inbox.`);
+      const { id, optionId, reason } = input;
+      const saved = await rust.answerCheckin(row.id, id, { optionId, reason });
+      return boardDecision(saved, row.board.key, row.project);
     },
     "lane.status": async (input: {
       key: string;

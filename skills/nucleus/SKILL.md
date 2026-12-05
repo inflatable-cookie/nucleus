@@ -18,6 +18,23 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   has `key`, `horizon` (`now`, `next` or `later`), `doneWhen` and `statusNote`.
   Use the current version and keep unrelated entries. `lane.put` reads Markdown
   on stdin. `lane.status` records the disposition.
+- Read a sequenced lane with `lane.sequence.get [PROJECT] LANE`. Replace
+  upcoming steps with `lane.sequence.set [PROJECT] LANE REVISION` and a JSON
+  array on stdin. Saving a revision revokes its predecessor's go-ahead. Use
+  `lane.sequence.assess [PROJECT] LANE LEAD` before promotion and
+  `lane.sequence.handoff [PROJECT] LANE` to publish a checkpoint or
+  material-drift handoff. Pass `revision`, `wakeupId`, `summary` and
+  `recommendation` (`continue`, `redirect` or `pause`) as JSON on stdin.
+  See [Spec 074](../../docs/knowledge/specs/074-lane-sequencing.md#surfaces)
+  for the assessment and promotion fences.
+- On the operator's instruction, use `lane.sequence.authorize [PROJECT]
+  LANE REVISION --relayed QUOTE` or `lane.sequence.revoke [PROJECT] LANE
+  REVISION --reason TEXT --relayed QUOTE`. Use `lane.checkin.answer
+  [PROJECT] ID OPTION --reason TEXT` to record the operator's Check-in
+  answer. Get `ID` from the sequence handoff or `checkin.id` on the
+  pending decision. Supply the operator's direction as the reason for
+  `redirect`. If you raised the decision and the operator answered in
+  chat, add `--relayed QUOTE` with their exact words.
 - List leads and papercuts with `item.list`. Use `item.add`, `item.edit`,
   `item.park`, `item.drop` or `item.reopen` to maintain them. Reopen a parked or dropped item with `item.reopen [PROJECT] ID [--note NOTE]`; a due revisit stays parked until reopened. Promote approved work with
   `item.promote [PROJECT] ID`. Use `--repository OWNER/REPO` to select a
