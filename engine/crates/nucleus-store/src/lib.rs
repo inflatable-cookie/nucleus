@@ -73,7 +73,7 @@ pub use usage::{ProfileUsage, SubscriptionPause, UsageWindow};
 pub use volume::StorageDirectory;
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
-const SCHEMA_VERSION: i32 = 22;
+const SCHEMA_VERSION: i32 = 23;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
@@ -146,6 +146,14 @@ pub enum StoreError {
     SequenceConflict { current: i64 },
     #[error("{0}")]
     SequenceFence(&'static str),
+    #[error("milestone changed; current revision is {current}")]
+    MilestoneConflict { current: i64 },
+    #[error("milestone is {status}; current revision is {current}")]
+    MilestoneStateConflict { status: String, current: i64 },
+    #[error("membership_conflict: lane {lane} is active in milestone {milestone}")]
+    MilestoneMembershipConflict { lane: String, milestone: String },
+    #[error("{0}")]
+    MilestoneRule(&'static str),
     #[error("planning record conflicts with the current state")]
     PlanningConflict,
     #[error("Resolve the project's checkout cleanup obligations before removing it.")]
@@ -467,6 +475,7 @@ impl Store {
                 tx.execute_batch(planning::SCHEMA)?;
                 tx.execute_batch(planning::SEQUENCE_SCHEMA)?;
                 tx.execute_batch(planning::SEQUENCE_EXECUTION_SCHEMA)?;
+                tx.execute_batch(planning::MILESTONE_SCHEMA)?;
                 tx.execute_batch(numbers::SCHEMA)?;
                 tx.execute_batch(include_str!("parent_delivery.sql"))?;
                 tx.pragma_update(None, "application_id", APPLICATION_ID)?;
@@ -589,6 +598,9 @@ impl Store {
         }
         if version < 22 {
             tx.execute_batch(planning::SEQUENCE_EXECUTION_SCHEMA)?;
+        }
+        if version < 23 {
+            tx.execute_batch(planning::MILESTONE_SCHEMA)?;
         }
         if version < 16 {
             parent_delivery::migrate(tx)?;

@@ -263,6 +263,15 @@ async fn mcp_protocol_handshake_catalog_auth_and_http_boundary() {
         "lane_sequence_assess",
         "lane_checkpoint_prepare",
         "lane_wakeup_acknowledge",
+        "milestone_list",
+        "milestone_get",
+        "milestone_add",
+        "milestone_edit",
+        "milestone_lane_add",
+        "milestone_lane_remove",
+        "milestone_reopen",
+        "milestone_activate",
+        "milestone_cancel",
         "plan_set",
         "lane_put",
         "lane_status",
@@ -1838,4 +1847,214 @@ async fn assert_revision_refreshes_drift_checkin(via_mcp: bool) {
     assert!(after.as_array().unwrap().iter().all(|decision| {
         decision["id"] != handoff["decisionId"] && decision["checkin"]["revision"] == 2
     }));
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise MCP milestone parity, conflict reporting, and token standing"
+)]
+async fn http_and_mcp_milestone_parity_and_token_standing() {
+    const PROJECT: &str = crate::tests::REGISTERED_PROJECT;
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let api = router(
+        Arc::new(service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "operator".into(),
+            },
+        }],
+    );
+    let (token_id, token) = create_mcp_token(&api, "milestone-planner").await;
+
+    for key in ["qa", "delivery"] {
+        let res = call_tool(
+            &api,
+            &token,
+            "lane_put",
+            json!({
+                "project": PROJECT,
+                "key": key,
+                "version": 0,
+                "title": key,
+                "aim": "Ship",
+                "document": "",
+            }),
+        )
+        .await;
+        assert_eq!(res["isError"], false, "{res}");
+    }
+
+    // MCP actor cannot impersonate a T3 caller on HTTP controller routes.
+    let impersonate = api
+        .clone()
+        .oneshot(
+            Request::get(format!("/v1/projects/{PROJECT}/milestones"))
+                .header("host", LOCAL_HOST)
+                .header(
+                    "authorization",
+                    format!("Bearer {}", hex::encode(BOARD_KEY)),
+                )
+                .header(
+                    "x-nucleus-t3-caller",
+                    format!("mcp:{token_id}:milestone-planner"),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(impersonate.status(), StatusCode::UNAUTHORIZED);
+
+    let created = call_tool(
+        &api,
+        &token,
+        "milestone_add",
+        json!({
+            "project": PROJECT,
+            "id": "ms-mcp",
+            "title": "MCP Milestone",
+            "scope": "Cut 1",
+            "targetKind": "milestone_qa",
+            "reportLaneKey": "qa",
+        }),
+    )
+    .await;
+    assert_eq!(created["isError"], false, "{created}");
+    assert_eq!(created["structuredContent"]["revision"], 1);
+
+    let attached = call_tool(
+        &api,
+        &token,
+        "milestone_lane_add",
+        json!({"project": PROJECT, "id": "ms-mcp", "revision": 1, "lane": "delivery"}),
+    )
+    .await;
+    assert_eq!(attached["isError"], false, "{attached}");
+    assert_eq!(attached["structuredContent"]["revision"], 2);
+
+    // Stale revision surfaces current revision via MCP error text.
+    let stale = call_tool(
+        &api,
+        &token,
+        "milestone_edit",
+        json!({
+            "project": PROJECT,
+            "id": "ms-mcp",
+            "revision": 1,
+            "title": "Stale",
+            "targetKind": "checkpoint",
+        }),
+    )
+    .await;
+    assert_eq!(stale["isError"], true);
+    assert!(stale["content"][0]["text"].as_str().unwrap().contains('2'));
+
+    let edited = call_tool(
+        &api,
+        &token,
+        "milestone_edit",
+        json!({
+            "project": PROJECT,
+            "id": "ms-mcp",
+            "revision": 2,
+            "title": "MCP Milestone Edited",
+            "scope": "Expanded",
+            "targetKind": "milestone_qa",
+            "reportLaneKey": "qa",
+        }),
+    )
+    .await;
+    assert_eq!(edited["isError"], false, "{edited}");
+    assert_eq!(edited["structuredContent"]["revision"], 3);
+
+    let activated = call_tool(
+        &api,
+        &token,
+        "milestone_activate",
+        json!({"project": PROJECT, "id": "ms-mcp", "revision": 3}),
+    )
+    .await;
+    assert_eq!(activated["isError"], false, "{activated}");
+    assert_eq!(activated["structuredContent"]["status"], "open");
+
+    let reopened = call_tool(
+        &api,
+        &token,
+        "milestone_reopen",
+        json!({"project": PROJECT, "id": "ms-mcp", "revision": 4, "reason": "Remove lane"}),
+    )
+    .await;
+    assert_eq!(reopened["isError"], false, "{reopened}");
+    assert_eq!(reopened["structuredContent"]["status"], "draft");
+
+    let removed = call_tool(
+        &api,
+        &token,
+        "milestone_lane_remove",
+        json!({"project": PROJECT, "id": "ms-mcp", "revision": 5, "lane": "delivery", "reason": "Deferred"}),
+    )
+    .await;
+    assert_eq!(removed["isError"], false, "{removed}");
+    assert_eq!(removed["structuredContent"]["revision"], 6);
+
+    let cancelled = call_tool(
+        &api,
+        &token,
+        "milestone_cancel",
+        json!({"project": PROJECT, "id": "ms-mcp", "revision": 6, "reason": "Done testing"}),
+    )
+    .await;
+    assert_eq!(cancelled["isError"], false, "{cancelled}");
+    assert_eq!(cancelled["structuredContent"]["status"], "cancelled");
+
+    // Verify HTTP and MCP return identical milestone state.
+    let mcp_get = call_tool(
+        &api,
+        &token,
+        "milestone_get",
+        json!({"project": PROJECT, "id": "ms-mcp"}),
+    )
+    .await;
+    assert_eq!(mcp_get["isError"], false, "{mcp_get}");
+    let http_get = json_body(
+        get_as(
+            &api,
+            &format!("/v1/projects/{PROJECT}/milestones/ms-mcp"),
+            &BOARD_KEY,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(mcp_get["structuredContent"], http_get);
+
+    let mcp_list = call_tool(&api, &token, "milestone_list", json!({"project": PROJECT})).await;
+    assert_eq!(mcp_list["isError"], false, "{mcp_list}");
+    assert_eq!(
+        mcp_list["structuredContent"]["milestones"],
+        json!([http_get])
+    );
+
+    // Revoking the MCP token fails closed on subsequent milestone calls.
+    let revoke = post_as(
+        &api,
+        &format!("/v1/settings/mcp-tokens/{token_id}/revoke"),
+        &BOARD_KEY,
+        &json!({}),
+    )
+    .await;
+    assert_eq!(revoke.status(), StatusCode::OK);
+    let revoked_call = post_mcp(
+        &api,
+        Some(&token),
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 99,
+            "method": "tools/call",
+            "params": { "name": "milestone_list", "arguments": { "project": PROJECT } }
+        }),
+    )
+    .await;
+    assert_eq!(revoked_call.status(), StatusCode::UNAUTHORIZED);
 }

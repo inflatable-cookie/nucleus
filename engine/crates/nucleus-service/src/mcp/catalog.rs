@@ -25,6 +25,15 @@ const KNOWN_TOOLS: &[&str] = &[
     "lane_sequence_assess",
     "lane_checkpoint_prepare",
     "lane_wakeup_acknowledge",
+    "milestone_list",
+    "milestone_get",
+    "milestone_add",
+    "milestone_edit",
+    "milestone_lane_add",
+    "milestone_lane_remove",
+    "milestone_reopen",
+    "milestone_activate",
+    "milestone_cancel",
     // Planning & item writes
     "plan_set",
     "lane_put",
@@ -215,12 +224,163 @@ fn sequence_tools() -> Vec<Value> {
     ]
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "declarative JSON Schema catalog for milestones"
+)]
+fn milestone_tools() -> Vec<Value> {
+    vec![
+        tool(
+            "milestone_list",
+            "List scope-bound milestones for a project, including revision, status, outcome, and lane memberships.",
+            json!({
+                "type": "object",
+                "properties": { "project": project_prop() },
+                "required": ["project"],
+                "additionalProperties": false
+            }),
+            true,
+        ),
+        tool(
+            "milestone_get",
+            "Read one milestone by ID, including its revision, status, outcome, and lane memberships.",
+            json!({
+                "type": "object",
+                "properties": { "project": project_prop(), "id": { "type": "string" } },
+                "required": ["project", "id"],
+                "additionalProperties": false
+            }),
+            true,
+        ),
+        tool(
+            "milestone_add",
+            "Create a new draft milestone for a project. `milestone_qa` and `release` require `reportLaneKey`; `checkpoint` forbids it.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": project_prop(),
+                    "id": { "type": "string", "description": "Optional milestone ID (auto-generated when omitted)." },
+                    "title": { "type": "string", "description": "Nonempty milestone title." },
+                    "scope": { "type": "string", "description": "Optional milestone scope summary." },
+                    "targetKind": { "type": "string", "enum": ["milestone_qa", "release", "checkpoint"] },
+                    "reportLaneKey": { "type": ["string", "null"], "description": "Required delivery lane key for milestone_qa and release." },
+                    "lanes": { "type": "array", "items": { "type": "string" }, "description": "Optional initial lane keys to attach in draft." }
+                },
+                "required": ["project", "title", "targetKind"],
+                "additionalProperties": false
+            }),
+            false,
+        ),
+        tool(
+            "milestone_edit",
+            "Replace a draft milestone's editable fields at the expected revision.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": project_prop(),
+                    "id": { "type": "string" },
+                    "revision": { "type": "integer", "minimum": 1 },
+                    "title": { "type": "string" },
+                    "scope": { "type": "string" },
+                    "targetKind": { "type": "string", "enum": ["milestone_qa", "release", "checkpoint"] },
+                    "reportLaneKey": { "type": ["string", "null"] },
+                    "reason": { "type": "string" }
+                },
+                "required": ["project", "id", "revision", "title", "targetKind"],
+                "additionalProperties": false
+            }),
+            false,
+        ),
+        tool(
+            "milestone_lane_add",
+            "Attach an open or done lane to a draft milestone at the expected revision.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": project_prop(),
+                    "id": { "type": "string" },
+                    "revision": { "type": "integer", "minimum": 1 },
+                    "lane": { "type": "string" }
+                },
+                "required": ["project", "id", "revision", "lane"],
+                "additionalProperties": false
+            }),
+            false,
+        ),
+        tool(
+            "milestone_lane_remove",
+            "Remove an active lane from a draft milestone at the expected revision with a nonblank reason.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": project_prop(),
+                    "id": { "type": "string" },
+                    "revision": { "type": "integer", "minimum": 1 },
+                    "lane": { "type": "string" },
+                    "reason": { "type": "string" }
+                },
+                "required": ["project", "id", "revision", "lane", "reason"],
+                "additionalProperties": false
+            }),
+            false,
+        ),
+        tool(
+            "milestone_reopen",
+            "Reopen an open or qa_failed milestone back to draft at the expected revision with a nonblank reason, preserving memberships.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": project_prop(),
+                    "id": { "type": "string" },
+                    "revision": { "type": "integer", "minimum": 1 },
+                    "reason": { "type": "string" }
+                },
+                "required": ["project", "id", "revision", "reason"],
+                "additionalProperties": false
+            }),
+            false,
+        ),
+        tool(
+            "milestone_activate",
+            "Activate a draft milestone at the expected revision. Requires at least one active member.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": project_prop(),
+                    "id": { "type": "string" },
+                    "revision": { "type": "integer", "minimum": 1 }
+                },
+                "required": ["project", "id", "revision"],
+                "additionalProperties": false
+            }),
+            false,
+        ),
+        tool(
+            "milestone_cancel",
+            "Cancel a draft, open, or qa_failed milestone at the expected revision with a nonblank reason, ending active memberships.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": project_prop(),
+                    "id": { "type": "string" },
+                    "revision": { "type": "integer", "minimum": 1 },
+                    "reason": { "type": "string" }
+                },
+                "required": ["project", "id", "revision", "reason"],
+                "additionalProperties": false
+            }),
+            false,
+        ),
+    ]
+}
+
 /// Return the full MCP tool catalog exposed over both HTTP and stdio transports.
 #[must_use]
 pub(super) fn definitions() -> Vec<Value> {
     let mut tools = discovery_tools();
     tools.extend(planning_write_tools());
     tools.extend(sequence_tools());
+    tools.extend(milestone_tools());
     tools.extend(task_control_tools());
     tools
 }

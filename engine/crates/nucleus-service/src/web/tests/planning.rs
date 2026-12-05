@@ -1691,8 +1691,9 @@ fn expected_after_native_edits(seeded: &[Value]) -> Vec<Value> {
 )]
 async fn lane_sequence_http_authorization_is_fenced_and_requires_operator_provenance() {
     let (_home, service, _host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
+    let service = Arc::new(service);
     let api = router(
-        Arc::new(service),
+        Arc::clone(&service),
         [
             planner_controller(PLANNER_KEY, "planner"),
             Controller {
@@ -1905,4 +1906,297 @@ async fn checkin_answer_uses_the_operator_gate_for_instruction_and_exact_relay()
             assert!(audit.to_string().contains("decision.answer"));
         }
     }
+}
+
+async fn delete_as(api: &Router, path: &str, key: &[u8; 32], body: Option<&Value>) -> Response {
+    let mut request = Request::delete(path)
+        .header("host", LOCAL_HOST)
+        .header("authorization", format!("Bearer {}", hex::encode(key)));
+    if key == &PLANNER_KEY {
+        request = request.header("x-nucleus-t3-caller", "planner");
+    }
+    let body = match body {
+        Some(value) => {
+            request = request.header("content-type", "application/json");
+            Body::from(value.to_string())
+        }
+        None => Body::empty(),
+    };
+    api.clone()
+        .oneshot(request.body(body).unwrap())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise milestone HTTP routes, conflicts, membership, archive, and auth fences"
+)]
+async fn milestone_http_routes_enforce_auth_fences_and_membership_rules() {
+    let (_home, service, _host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [
+            planner_controller(PLANNER_KEY, "planner"),
+            Controller {
+                credential: BOARD_KEY,
+                authority: Authority::Operator {
+                    actor: "operator".into(),
+                },
+            },
+        ],
+    );
+    for key in ["qa", "delivery", "docs", "dropped-lane"] {
+        assert_eq!(
+            put_as(
+                &api,
+                &format!("{PROJECT}/lanes/{key}"),
+                &PLANNER_KEY,
+                &json!({"version":0,"title":key,"aim":"Ship","document":""}),
+            )
+            .await
+            .status(),
+            StatusCode::OK
+        );
+    }
+    assert_eq!(
+        post_as(
+            &api,
+            &format!("{PROJECT}/lanes/dropped-lane/status"),
+            &PLANNER_KEY,
+            &json!({"status":"dropped","note":"No longer needed"}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+
+    let milestones = "/v1/projects/fixture-product/milestones";
+    // Unauthenticated requests fail closed.
+    let unauth = api
+        .clone()
+        .oneshot(
+            Request::get(milestones)
+                .header("host", LOCAL_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+    // Unverified T3 caller fails closed.
+    let unverified_req = api.clone().oneshot(
+        Request::get(milestones)
+            .header("host", LOCAL_HOST)
+            .header(
+                "authorization",
+                format!("Bearer {}", hex::encode(PLANNER_KEY)),
+            )
+            .header("x-nucleus-t3-caller", "unrelated-planner")
+            .body(Body::empty())
+            .unwrap(),
+    );
+    tokio::pin!(unverified_req);
+    tokio::select! {
+        biased;
+        () = service.enrollment_wake.notified() => {}
+        _ = &mut unverified_req => panic!("unverified request finished before enrollment"),
+    }
+    assert_eq!(
+        service.take_enrollment().await.as_deref(),
+        Some("unrelated-planner")
+    );
+    service.complete_enrollment("unrelated-planner").await;
+    assert_eq!(
+        unverified_req.await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+
+    let create = post_as(
+        &api,
+        milestones,
+        &PLANNER_KEY,
+        &json!({
+            "id": "round-10",
+            "title": "Round 10 QA",
+            "scope": "Cut 1",
+            "targetKind": "milestone_qa",
+            "reportLaneKey": "qa"
+        }),
+    )
+    .await;
+    assert_eq!(create.status(), StatusCode::CREATED);
+    let created = json_body(create).await;
+    assert_eq!(created["revision"], 1);
+    assert_eq!(created["status"], "draft");
+
+    let item_path = format!("{milestones}/round-10");
+    let listed = json_body(get_as(&api, milestones, &BOARD_KEY).await).await;
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    let fetched = json_body(get_as(&api, &item_path, &PLANNER_KEY).await).await;
+    assert_eq!(fetched["id"], "round-10");
+
+    let edited = put_as(
+        &api,
+        &item_path,
+        &BOARD_KEY,
+        &json!({
+            "revision": 1,
+            "title": "Round 10 Release",
+            "scope": "Cut 1 + 2",
+            "targetKind": "release",
+            "reportLaneKey": "qa"
+        }),
+    )
+    .await;
+    assert_eq!(edited.status(), StatusCode::OK);
+    assert_eq!(json_body(edited).await["revision"], 2);
+
+    // Stale revision returns 409 with currentRevision.
+    let stale = put_as(
+        &api,
+        &item_path,
+        &PLANNER_KEY,
+        &json!({
+            "revision": 1,
+            "title": "Stale",
+            "targetKind": "checkpoint"
+        }),
+    )
+    .await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    let stale_body = json_body(stale).await;
+    assert_eq!(stale_body["currentRevision"], 2);
+    assert!(stale_body["error"].as_str().unwrap().contains('2'));
+
+    // Attach delivery & docs; reject dropped lane.
+    assert_eq!(
+        post_as(
+            &api,
+            &format!("{item_path}/lanes"),
+            &PLANNER_KEY,
+            &json!({"revision":2,"lane":"dropped-lane"}),
+        )
+        .await
+        .status(),
+        StatusCode::CONFLICT
+    );
+    let added = post_as(
+        &api,
+        &format!("{item_path}/lanes"),
+        &PLANNER_KEY,
+        &json!({"revision":2,"lane":"delivery"}),
+    )
+    .await;
+    assert_eq!(added.status(), StatusCode::OK);
+    assert_eq!(json_body(added).await["revision"], 3);
+
+    // Second milestone cannot attach delivery while active in round-10.
+    assert_eq!(
+        post_as(
+            &api,
+            milestones,
+            &PLANNER_KEY,
+            &json!({"id":"second","title":"Second","targetKind":"checkpoint"}),
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+    let conflict = post_as(
+        &api,
+        &format!("{milestones}/second/lanes"),
+        &PLANNER_KEY,
+        &json!({"revision":1,"lane":"delivery"}),
+    )
+    .await;
+    assert_eq!(conflict.status(), StatusCode::CONFLICT);
+    let conflict_body = json_body(conflict).await;
+    assert_eq!(conflict_body["code"], "membership_conflict");
+    assert_eq!(conflict_body["milestoneId"], "round-10");
+
+    // Activate -> non-draft membership write fails with currentRevision.
+    let activated = post_as(
+        &api,
+        &format!("{item_path}/activate"),
+        &PLANNER_KEY,
+        &json!({"revision":3}),
+    )
+    .await;
+    assert_eq!(activated.status(), StatusCode::OK);
+    assert_eq!(json_body(activated).await["status"], "open");
+
+    let non_draft = delete_as(
+        &api,
+        &format!("{item_path}/lanes/delivery"),
+        &PLANNER_KEY,
+        Some(&json!({"revision":4,"reason":"Remove while open"})),
+    )
+    .await;
+    assert_eq!(non_draft.status(), StatusCode::CONFLICT);
+    assert_eq!(json_body(non_draft).await["currentRevision"], 4);
+
+    // Reopen -> remove lane via query params -> cancel.
+    let reopened = post_as(
+        &api,
+        &format!("{item_path}/reopen"),
+        &PLANNER_KEY,
+        &json!({"revision":4,"reason":"Need to drop delivery"}),
+    )
+    .await;
+    assert_eq!(reopened.status(), StatusCode::OK);
+    assert_eq!(json_body(reopened).await["status"], "draft");
+
+    let removed = delete_as(
+        &api,
+        &format!("{item_path}/lanes/delivery?revision=5&reason=Deferred"),
+        &PLANNER_KEY,
+        None,
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    assert_eq!(json_body(removed).await["revision"], 6);
+
+    let cancelled = post_as(
+        &api,
+        &format!("{item_path}/cancel"),
+        &PLANNER_KEY,
+        &json!({"revision":6,"reason":"No longer needed"}),
+    )
+    .await;
+    assert_eq!(cancelled.status(), StatusCode::OK);
+    let cancelled_body = json_body(cancelled).await;
+    assert_eq!(cancelled_body["status"], "cancelled");
+    assert_eq!(cancelled_body["outcome"], "cancelled");
+
+    // Archiving keeps reads and blocks writes.
+    assert_eq!(
+        post_as(
+            &api,
+            &format!("{PROJECT}/archive"),
+            &PLANNER_KEY,
+            &json!({"reason":"Pause project"}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        get_as(&api, milestones, &BOARD_KEY).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        post_as(
+            &api,
+            milestones,
+            &BOARD_KEY,
+            &json!({"title":"Blocked","targetKind":"checkpoint"}),
+        )
+        .await
+        .status(),
+        StatusCode::BAD_REQUEST
+    );
 }

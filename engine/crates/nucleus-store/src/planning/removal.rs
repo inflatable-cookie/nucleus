@@ -335,8 +335,10 @@ fn clear_removed_project(
         ],
     )?;
     // Project removal is the explicit disposal of its planning history. Delete
-    // sequence dependents first; ordinary edits keep these foreign keys restricted.
+    // milestone and sequence dependents first; ordinary edits keep these foreign keys restricted.
     for table in [
+        "milestone_lanes",
+        "milestones",
         "lane_step_wakeups",
         "checkpoint_checkins",
         "lane_authorizations",

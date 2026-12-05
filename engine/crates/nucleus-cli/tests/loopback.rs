@@ -1328,3 +1328,258 @@ async fn lane_sequence_commands_round_trip_against_http() {
     server.abort();
     let _ = server.await;
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise the full milestone CLI lifecycle against loopback HTTP routes"
+)]
+async fn milestone_cli_commands_drive_the_milestone_http_routes() {
+    use axum::routing::delete;
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let endpoint = listener.local_addr().unwrap().to_string();
+    let state = Arc::new(tokio::sync::Mutex::new(json!({
+        "id": "ms-1",
+        "revision": 1,
+        "title": "Round 10",
+        "scope": "Cut 1",
+        "targetKind": "milestone_qa",
+        "reportLaneKey": "qa",
+        "status": "draft",
+        "members": []
+    })));
+    let app = Router::new()
+        .route(
+            "/v1/projects/fixture/milestones",
+            get({
+                let state = Arc::clone(&state);
+                move || {
+                    let state = Arc::clone(&state);
+                    async move { Json(json!([state.lock().await.clone()])) }
+                }
+            })
+            .post({
+                let state = Arc::clone(&state);
+                move |Json(body): Json<serde_json::Value>| {
+                    let state = Arc::clone(&state);
+                    async move {
+                        assert_eq!(body["title"], "Round 10");
+                        (StatusCode::CREATED, Json(state.lock().await.clone()))
+                    }
+                }
+            }),
+        )
+        .route(
+            "/v1/projects/fixture/milestones/ms-1",
+            get({
+                let state = Arc::clone(&state);
+                move || {
+                    let state = Arc::clone(&state);
+                    async move { Json(state.lock().await.clone()) }
+                }
+            })
+            .put({
+                let state = Arc::clone(&state);
+                move |Json(body): Json<serde_json::Value>| {
+                    let state = Arc::clone(&state);
+                    async move {
+                        assert_eq!(body["revision"], 1);
+                        let mut value = state.lock().await;
+                        value["revision"] = json!(2);
+                        value["title"] = body["title"].clone();
+                        Json(value.clone())
+                    }
+                }
+            }),
+        )
+        .route(
+            "/v1/projects/fixture/milestones/ms-1/lanes",
+            post({
+                let state = Arc::clone(&state);
+                move |Json(body): Json<serde_json::Value>| {
+                    let state = Arc::clone(&state);
+                    async move {
+                        assert_eq!(body["revision"], 2);
+                        assert_eq!(body["lane"], "delivery");
+                        let mut value = state.lock().await;
+                        value["revision"] = json!(3);
+                        value["members"] = json!([{"laneKey":"delivery","state":"active"}]);
+                        Json(value.clone())
+                    }
+                }
+            }),
+        )
+        .route(
+            "/v1/projects/fixture/milestones/ms-1/lanes/delivery",
+            delete({
+                let state = Arc::clone(&state);
+                move |Json(body): Json<serde_json::Value>| {
+                    let state = Arc::clone(&state);
+                    async move {
+                        assert_eq!(body["revision"], 5);
+                        assert_eq!(body["reason"], "Deferred");
+                        let mut value = state.lock().await;
+                        value["revision"] = json!(6);
+                        value["members"] = json!([{"laneKey":"delivery","state":"ended"}]);
+                        Json(value.clone())
+                    }
+                }
+            }),
+        )
+        .route(
+            "/v1/projects/fixture/milestones/ms-1/activate",
+            post({
+                let state = Arc::clone(&state);
+                move |Json(body): Json<serde_json::Value>| {
+                    let state = Arc::clone(&state);
+                    async move {
+                        assert_eq!(body["revision"], 3);
+                        let mut value = state.lock().await;
+                        value["revision"] = json!(4);
+                        value["status"] = json!("open");
+                        Json(value.clone())
+                    }
+                }
+            }),
+        )
+        .route(
+            "/v1/projects/fixture/milestones/ms-1/reopen",
+            post({
+                let state = Arc::clone(&state);
+                move |Json(body): Json<serde_json::Value>| {
+                    let state = Arc::clone(&state);
+                    async move {
+                        assert_eq!(body["revision"], 4);
+                        assert_eq!(body["reason"], "Remove lane");
+                        let mut value = state.lock().await;
+                        value["revision"] = json!(5);
+                        value["status"] = json!("draft");
+                        Json(value.clone())
+                    }
+                }
+            }),
+        )
+        .route(
+            "/v1/projects/fixture/milestones/ms-1/cancel",
+            post({
+                let state = Arc::clone(&state);
+                move |Json(body): Json<serde_json::Value>| {
+                    let state = Arc::clone(&state);
+                    async move {
+                        assert_eq!(body["revision"], 6);
+                        assert_eq!(body["reason"], "Done");
+                        let mut value = state.lock().await;
+                        value["revision"] = json!(7);
+                        value["status"] = json!("cancelled");
+                        Json(value.clone())
+                    }
+                }
+            }),
+        );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let run = |args: Vec<&'static str>, stdin: Option<&'static str>| {
+        let endpoint = endpoint.clone();
+        async move {
+            let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_nucleus"))
+                .args(["--endpoint", &endpoint])
+                .args(args)
+                .env("NUCLEUS_ENGINE_CONTROL_KEY", hex::encode([1; 32]))
+                .env_remove("NUCLEUS_ENGINE_T3_CALLER_KEY")
+                .stdin(if stdin.is_some() {
+                    Stdio::piped()
+                } else {
+                    Stdio::null()
+                })
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            if let Some(input) = stdin {
+                child
+                    .stdin
+                    .take()
+                    .unwrap()
+                    .write_all(input.as_bytes())
+                    .await
+                    .unwrap();
+            }
+            let output = timeout(Duration::from_secs(10), child.wait_with_output())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+        }
+    };
+    let created = run(
+        vec!["milestone.add", "fixture"],
+        Some(r#"{"title":"Round 10","scope":"Cut 1","targetKind":"milestone_qa","reportLaneKey":"qa"}"#),
+    )
+    .await;
+    assert_eq!(created["revision"], 1);
+    let listed = run(vec!["milestone.list", "fixture"], None).await;
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    let edited = run(
+        vec!["milestone.edit", "fixture", "ms-1", "1"],
+        Some(r#"{"title":"Round 10 Edited","scope":"Cut 1","targetKind":"milestone_qa","reportLaneKey":"qa"}"#),
+    )
+    .await;
+    assert_eq!(edited["revision"], 2);
+    let added = run(
+        vec!["milestone.lane.add", "fixture", "ms-1", "2", "delivery"],
+        None,
+    )
+    .await;
+    assert_eq!(added["revision"], 3);
+    let activated = run(vec!["milestone.activate", "fixture", "ms-1", "3"], None).await;
+    assert_eq!(activated["status"], "open");
+    let reopened = run(
+        vec![
+            "milestone.reopen",
+            "fixture",
+            "ms-1",
+            "4",
+            "--reason",
+            "Remove lane",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(reopened["status"], "draft");
+    let removed = run(
+        vec![
+            "milestone.lane.remove",
+            "fixture",
+            "ms-1",
+            "5",
+            "delivery",
+            "--reason",
+            "Deferred",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(removed["revision"], 6);
+    let cancelled = run(
+        vec![
+            "milestone.cancel",
+            "fixture",
+            "ms-1",
+            "6",
+            "--reason",
+            "Done",
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(cancelled["status"], "cancelled");
+    let fetched = run(vec!["milestone.get", "fixture", "ms-1"], None).await;
+    assert_eq!(fetched["revision"], 7);
+    server.abort();
+    let _ = server.await;
+}

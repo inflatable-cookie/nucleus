@@ -269,6 +269,7 @@ pub enum RecordKind {
     Lane,
     Item,
     Decision,
+    Milestone,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
