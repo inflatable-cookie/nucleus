@@ -1089,4 +1089,12 @@ test("project Plan groups milestone members alongside ungrouped lanes", async ()
   assert.match(milestone, /Waiting for planner conversation/);
   assert.match(milestone, /member/);
   assert.match(textOf(ui.get("Acowtancy plan")), /Next.*other/);
+  const failed = { ...plan.milestones[0]!, status: "qa_failed" as const, waitingState: "qa_failed" as const, currentBarrier: { attempt: 2, state: "closed" as const, phase: "qa" as const, verdict: "fail" as const, pinSha: "123456789abcdef", qaResult: { verdict: "fail" as const, faults: ["Broken test"] } } };
+  const terminal = { ...failed, id: "settled", title: "Old milestone", status: "settled" as const };
+  const cancelled = { ...failed, id: "cancelled", title: "Cancelled milestone", status: "cancelled" as const };
+  ui.update(render({ columns: projectOverviewColumns({ ...inputs, plans: [{ ...plan, milestones: [failed, terminal, cancelled] }] }) }));
+  const failure = textOf(ui.get("Milestone Checkpoint"));
+  assert.match(failure, /QA needs attention.*Barrier 2.*fail.*123456789abc.*Broken test/);
+  assert.equal(ui.query("Milestone Old milestone"), undefined);
+  assert.equal(ui.query("Milestone Cancelled milestone"), undefined);
 });

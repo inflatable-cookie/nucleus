@@ -677,8 +677,16 @@ export function createRustPlanning(
       collectProjects("Plans", async (row, issues) => {
         const raw = await planningRead(row, "plan", z.unknown());
         if (raw === undefined) return [];
-        const milestones = await planningRead(row, "milestones", z.array(api.milestoneSchema));
-        if (milestones === undefined) return [];
+        let milestones: api.Milestone[];
+        try {
+          const result = await planningRead(row, "milestones", z.array(api.milestoneSchema));
+          if (result === undefined) return [];
+          milestones = result;
+        } catch (error) {
+          if (isRustHttpError(error, 401)) throw error;
+          issues.push(`${row.id} milestones: ${errorText(error)}`);
+          milestones = [];
+        }
         try {
           const plan = rawPlan.parse(raw);
           // The saved order is one versioned record. Editing a partial order

@@ -4615,7 +4615,7 @@ test("plan reads retain the newest version across a same-pairing session refresh
   }
 });
 
-test("plan projection reads milestone status and retains it on refresh failure", async () => {
+test("plan projection reads milestone status and keeps the plan on refresh failure", async () => {
   const fake = engine();
   let fail = false;
   const fetcher: typeof fetch = async (url, init) => {
@@ -4633,5 +4633,28 @@ test("plan projection reads milestone status and retains it on refresh failure",
   assert.equal(milestone?.currentBarrier?.pinSha, "abc");
   fail = true;
   const retained = await adapter.rpc(api.plans, {});
-  assert.deepEqual(retained.find((plan) => plan.milestones?.length)?.milestones, [milestone]);
+  assert.deepEqual(retained.find((plan) => plan.project === result.find((item) => item.milestones?.length)?.project)?.milestones, []);
+});
+
+
+test("a failed or malformed milestone read leaves a cold plan visible and reports the issue", async () => {
+  for (const mode of ["error", "malformed"] as const) {
+    const fake = engine();
+    const fetcher: typeof fetch = async (url, init) => {
+      if (String(url).endsWith("/planning/Orbit_Main/milestones"))
+        return mode === "error" ? Response.json({ error: "milestones unavailable" }, { status: 500 }) : Response.json([{ id: "invalid" }]);
+      return fake.fetcher(url, init);
+    };
+    const adapter = createRustAdapter(createRustApi(fetcher));
+    let issues: string[] = [];
+    const stop = listenForPlanningIssues(adapter.rust, (collection, found) => {
+      if (collection === "Plans") issues = found;
+    });
+    const plans = await adapter.rpc(api.plans, {});
+    const plan = plans.find((entry) => entry.project === projectKey("Orbit_Main"));
+    assert.ok(plan?.entries.length);
+    assert.deepEqual(plan.milestones, []);
+    assert.ok(issues.some((issue) => issue.includes("Orbit_Main milestones")));
+    stop();
+  }
 });

@@ -1,12 +1,11 @@
-import { MilestoneGroup } from "../milestone-group";
 import React, { useEffect, useRef, useState } from "react";
+import { MilestoneGroup } from "../milestone-group";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import type {
   BoardLead,
   LeadListFacts,
   Project,
-  ProjectPlan,
-  Milestone,
+  ProjectPlanWithMilestones,
   LaneView,
   TaskSummary,
 } from "../../shared/contracts";
@@ -91,7 +90,7 @@ export type ProjectSelectorInputs = {
 
 export type ProjectOverviewColumn = {
   project: Project;
-  plan: (ProjectPlan & { milestones?: Milestone[] }) | undefined;
+  plan: ProjectPlanWithMilestones | undefined;
   plansLoaded: boolean;
   lanes: LaneView[];
   /** Active tasks in stage order; undefined until the task list loads. */
@@ -120,7 +119,7 @@ export function projectOverviewColumns({
   selector: ProjectSelectorInputs;
   leads: readonly BoardLead[] | undefined;
   tasks: readonly RustTask[] | undefined;
-  plans?: readonly (ProjectPlan & { laneViews?: LaneView[]; milestones?: Milestone[] })[];
+  plans?: readonly (ProjectPlanWithMilestones & { laneViews?: LaneView[] })[];
   nowMs?: number;
 }): ProjectOverviewColumn[] {
   const byKey = new Map(projects.map((project) => [project.key, project]));

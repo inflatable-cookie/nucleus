@@ -5,7 +5,7 @@ import type {
   LeadListFacts,
   Project,
   ProjectPlan,
-  Milestone,
+  ProjectPlanWithMilestones,
 } from "../shared/contracts";
 import {
   HORIZON_HINTS,
@@ -767,7 +767,7 @@ function CappedScroll({
 
 export type RoadmapSection = {
   project: Project;
-  latest?: ProjectPlan & { milestones?: Milestone[] };
+  latest?: ProjectPlanWithMilestones;
   /** The latest save's own membership, as stored; `latest` is the live projection. */
   saved?: ProjectPlan;
   error?: string;

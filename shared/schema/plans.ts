@@ -40,3 +40,5 @@ export const planningPlanSnapshotSchema = projectPlanSchema.extend({
 }).strict();
 
 export type PlanningPlanSnapshot = z.infer<typeof planningPlanSnapshotSchema>;
+/** A plan with its optional live milestone projection. */
+export type ProjectPlanWithMilestones = ProjectPlan & Pick<PlanningPlanSnapshot, "milestones">;
