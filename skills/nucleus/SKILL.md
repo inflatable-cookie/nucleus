@@ -18,23 +18,103 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   has `key`, `horizon` (`now`, `next` or `later`), `doneWhen` and `statusNote`.
   Use the current version and keep unrelated entries. `lane.put` reads Markdown
   on stdin. `lane.status` records the disposition.
-- Read a sequenced lane with `lane.sequence.get [PROJECT] LANE`. Replace
-  upcoming steps with `lane.sequence.set [PROJECT] LANE REVISION` and a JSON
-  array on stdin. Saving a revision revokes its predecessor's go-ahead. Use
-  `lane.sequence.assess [PROJECT] LANE LEAD` before promotion and
-  `lane.sequence.handoff [PROJECT] LANE` to publish a checkpoint or
-  material-drift handoff. Pass `revision`, `wakeupId`, `summary` and
-  `recommendation` (`continue`, `redirect` or `pause`) as JSON on stdin.
-  See [Spec 074](../../docs/knowledge/specs/074-lane-sequencing.md#surfaces)
-  for the assessment and promotion fences.
-- On the operator's instruction, use `lane.sequence.authorize [PROJECT]
-  LANE REVISION --relayed QUOTE` or `lane.sequence.revoke [PROJECT] LANE
-  REVISION --reason TEXT --relayed QUOTE`. Use `lane.checkin.answer
-  [PROJECT] ID OPTION --reason TEXT` to record the operator's Check-in
-  answer. Get `ID` from the sequence handoff or `checkin.id` on the
-  pending decision. Supply the operator's direction as the reason for
-  `redirect`. If you raised the decision and the operator answered in
-  chat, add `--relayed QUOTE` with their exact words.
+- A lane sequence orders **Stages** (groups of leads eligible for joint
+  promotion) and **Checkpoints** (`operator_review`, `ui_check`, `decision`,
+  `replan`). A saved sequence is a plan, not permission: an operator
+  authorization covers only the segment up to the next checkpoint, exclusive,
+  or lane end. Planners never authorize themselves across a checkpoint. The
+  engine advances a stage only after every mapped lead has a linked task and
+  every linked task is `done`; a failed, cancelled or unrecoverably blocked
+  task, or an unpromotable lead, halts it.
+- Read a sequence with `lane.sequence.get [PROJECT] LANE`; replace upcoming
+  steps with `lane.sequence.set [PROJECT] LANE REVISION [--reason TEXT]` and a
+  JSON array on stdin. A revision change revokes the current authorization.
+  MCP uses `lane_sequence_get` and `lane_sequence_set` for reading and editing.
+  Assess each lead against live `main` and the queue with
+  `lane.sequence.assess [PROJECT] LANE LEAD`, passing the current revision,
+  step and authorization fence, item version, observed full head, outcome and
+  reason as JSON. Use `ready` when unchanged, `repaired` with a complete
+  `repairedBrief` for mundane staleness such as paths, small refactors or queue
+  dependencies, and `material_drift` for scope, behavior, risk or uncertainty;
+  material drift stops further promotion for operator input. Use
+  `unpromotable` when a lead cannot be promoted. After assessments, promote a
+  sequenced lead with `item.promote ID --sequence` and `lane`, its current
+  fence and `assessmentId` on stdin. MCP uses `lane_sequence_assess` and
+  `item_promote` with `sequence`.
+- Handle `lane_step_ready` wakeups after the stage barrier: read with
+  `lane.sequence.get` or MCP `attention_list` (`laneWakeups`), then acknowledge
+  handling with `lane.wakeup.acknowledge [PROJECT] ID` or
+  `lane_wakeup_acknowledge`. Publish a checkpoint or material-drift handoff
+  with `lane.sequence.handoff [PROJECT] LANE`, passing `revision`, `wakeupId`,
+  `summary` and `recommendation` (`continue`, `redirect` or `pause`) as JSON on
+  stdin. MCP uses `lane_checkpoint_prepare` for the handoff.
+- Only on the operator's instruction, grant or revoke a go-ahead with
+  `lane.sequence.authorize [PROJECT] LANE REVISION [--reason TEXT]
+  [--relayed QUOTE] [--drift-wakeup-id ID]` or
+  `lane.sequence.revoke [PROJECT] LANE REVISION --reason TEXT [--relayed
+  QUOTE]`. A planner relay must quote the operator's exact instruction; use
+  `--drift-wakeup-id` when authorizing after a material-drift check-in. The
+  operator resolves prepared Checkpoint Check-ins in Board Inbox: Continue
+  authorizes the next segment, Redirect requires a direction and grants no
+  authorization, and Pause leaves the lane unauthorized. If recording an
+  answer relayed in chat, use `lane.checkin.answer [PROJECT] ID OPTION
+  --reason TEXT [--relayed QUOTE]`; `OPTION` is `continue`, `redirect` or
+  `pause`, and `--relayed` carries the exact words. MCP exposes no
+  authorization, revocation or check-in-answer tool. Get `ID` from the `id` in
+  the `lane.sequence.handoff` result, `checkin.id` on a pending decision from
+  `decision.list --pending`, or `pendingDecisions[].checkin.id` in MCP
+  `attention_list`. The Project Plan and Roadmap show sequence progress; the
+  Inbox shows the handoff and actions. See
+  [Spec 074](../../docs/knowledge/specs/074-lane-sequencing.md#surfaces) for the
+  fences and recovery rules.
+- Use one batch task for a highly repetitive sweep across hundreds or
+  thousands of items in one repository. For ordinary work, keep one task per
+  item. A batch uses one brief and a separate manifest, split into bounded
+  waves across at most 32 shards, which limits branches and PRs. See
+  [Spec 073](../../docs/knowledge/specs/073-batch-tasks.md).
+- Configure it with `queue.batch` in the brief front matter:
+
+  ```yaml
+  queue:
+    complexity: low
+    batch:
+      shards: 4
+      waveSize: 10
+      rotateEveryWaves: 5
+      reviewMode: final # or wave
+      exceptionSweep: {enabled: true}
+  ```
+
+  `shards` is 1–32 (default 1), capped by distinct shard groups; `waveSize` is
+  1–250 items per wave (default 10); optional `rotateEveryWaves` rotates child
+  threads after that many completed waves. `reviewMode` defaults to `final`
+  (review each shard PR once) and can be `wave` (review each wave before
+  continuing). `exceptionSweep` defaults to enabled and may set `complexity`
+  and `profileRequest`. A `queue.batch` brief requires a manifest; a manifest
+  without `queue.batch` uses these defaults.
+  Batch settings and items cannot be amended, and batches cannot be
+  report-only or review-entry tasks.
+- Admit with `nucleus task.add [PROJECT] --manifest PATH`, sending the brief on
+  stdin. Each JSON manifest has `version: 1` and a nonempty `items` array;
+  every item needs a unique `id` and JSON `payload`, while optional `shardKey`
+  keeps related items on one shard. MCP `task_add` takes the same object in
+  `manifest`.
+
+  ```json
+  {"version":1,"items":[{"id":"docs/a.md","shardKey":"docs","payload":{"path":"docs/a.md"}}]}
+  ```
+- Read aggregate batch and per-shard status with `nucleus next REF`. Steer one
+  shard by the zero-based index shown in `next` with
+  `nucleus answer REF --shard INDEX accept HEAD REASON` or
+  `work TEXT`, `nucleus move REF PHASE --shard INDEX`, and
+  `nucleus recheck REF --shard INDEX --version VERSION`. MCP `task_answer`,
+  `task_move` and `task_recheck` take the matching `shard` index.
+- When enabled (the default), the exception sweep retries failures once.
+  Remaining failures, or failures when the sweep is disabled, raise
+  `BatchExceptions`. Answer `accept HEAD REASON` to proceed with exceptions
+  recorded in the final report, or `work TEXT` to give guidance for one more
+  finite retry. Set `queue.batch.exceptionSweep.enabled: false` to skip the
+  sweep. Skipped items are recorded and do not block completion.
 - List leads and papercuts with `item.list`. Use `item.add`, `item.edit`,
   `item.park`, `item.drop` or `item.reopen` to maintain them. Reopen a parked or dropped item with `item.reopen [PROJECT] ID [--note NOTE]`; a due revisit stays parked until reopened. Promote approved work with
   `item.promote [PROJECT] ID`. Use `--repository OWNER/REPO` to select a
