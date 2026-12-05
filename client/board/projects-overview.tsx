@@ -8,6 +8,7 @@ import type {
   LaneView,
   TaskSummary,
 } from "../../shared/contracts";
+import { sequenceProgress } from "../../shared/lane-sequence";
 import { roadmapView, type RoadmapStep } from "../../shared/planning-tab";
 import {
   PLAN_HORIZONS,
@@ -40,6 +41,7 @@ import { useFocusVisible } from "../focus-modality";
 import {
   cardTitleColor,
   pillWash,
+  cardRow,
   radius,
   roles,
   space,
@@ -54,7 +56,7 @@ import {
   type RustTask,
 } from "../web/rust-board";
 import { CardProject } from "./cards";
-import { LaneSequenceProgress } from "../lane-sequence";
+import { StatusLine } from "./cards";
 import { RustListRows, type InboxListProps } from "./inbox-list";
 import { TriageLeadCard } from "./triage-lead-card";
 
@@ -364,7 +366,7 @@ function ProjectColumn({
         contentContainerStyle={{ gap: space.xs, paddingBottom: space.sm }}
       >
         {tab === "plan" ? (
-          <ProjectPlanRows c={c} column={column} selection={lanes} onOpenTask={rust.onSelect} />
+          <ProjectPlanRows c={c} column={column} selection={lanes} />
         ) : empty ? (
           <Text style={{ ...muted(c), textAlign: "center", padding: space.md }}>
             {emptyText[tab]}
@@ -672,11 +674,9 @@ function ProjectPlanRows({
   c,
   column,
   selection,
-  onOpenTask,
 }: {
   c: Colors;
   column: ProjectOverviewColumn;
-  onOpenTask: (id: string) => void;
   selection: {
     selected: { key: string; project: string } | null;
     onSelect: (key: string, project: string) => void;
@@ -692,7 +692,10 @@ function ProjectPlanRows({
   const roadmap = roadmapView({
     entries,
     unplanned: column.lanes
-      .filter((lane) => lane.sequence && !entries.some((entry) => entry.lane === lane.key))
+      .filter(
+        (lane) =>
+          lane.sequence && !entries.some((entry) => entry.lane === lane.key),
+      )
       .map((lane) => ({ lane: lane.key, note: "", horizon: "later" })),
     lanes: column.lanes,
     leads: [],
@@ -708,55 +711,220 @@ function ProjectPlanRows({
     const selected =
       selection.selected?.key === step.lane &&
       selection.selected.project === column.project.key;
+    const sequence = lane?.sequence;
+    const stages =
+      sequence?.steps.filter((item) => item.type === "stage") ?? [];
+    const current = sequence?.steps.find(
+      (item) => item.id === sequence.barrier,
+    );
+    const progress = sequence ? sequenceProgress(sequence) : null;
+    const done =
+      current?.leads.filter(
+        (lead) => lead.taskId && sequence?.tasks[lead.taskId]?.phase === "done",
+      ).length ?? 0;
     const attention = lane ? laneAttention(lane) : 0;
-    const surface = {
-      borderRadius: radius.card,
-      backgroundColor: roles(c).section,
-      borderWidth: 1,
-      borderColor: selected ? c.accent : roles(c).hairline,
-    };
-    const header = (
+    const warning = sequence
+      ? sequence.status === "reached" ||
+        sequence.status === "halted" ||
+        sequence.redirectPending
+      : attention > 0 || lane?.status === "paused";
+    const tone = warning
+      ? "warning"
+      : sequence?.status === "active"
+        ? "accent"
+        : lane?.status === "active" && !sequence
+          ? "success"
+          : sequence?.status === "complete" || lane?.status === "done"
+            ? "success"
+            : "muted";
+    const color =
+      tone === "warning"
+        ? c.statusWarning
+        : tone === "accent"
+          ? c.accent
+          : tone === "success"
+            ? c.statusSuccess
+            : c.foregroundMuted;
+    const counter =
+      sequence?.status === "complete"
+        ? "Done"
+        : sequence?.status === "reached"
+          ? "Checkpoint"
+          : sequence?.status === "halted"
+            ? "Halted"
+            : current?.type === "stage"
+              ? `Stage ${stages.indexOf(current) + 1}/${stages.length}`
+              : current?.type === "checkpoint"
+                ? "Checkpoint"
+                : undefined;
+    const summary = sequence
+      ? current?.type === "stage" && sequence.status === "active"
+        ? `${current.title} · ${done}/${current.leads.length} done`
+        : current
+          ? `${progress?.wait} · ${current.title}`
+          : (progress?.wait ?? "")
+      : `${attention ? `${attention} need you` : lane ? lane.status[0].toUpperCase() + lane.status.slice(1) : "Planned"}${lane?.note || step.note || step.doneWhen ? ` · ${lane?.note || step.note || step.doneWhen}` : ""}`;
+    return (
       <SurfacePress
         key={step.lane}
         c={c}
         label={`${step.title} lane`}
         selected={selected}
         onPress={() => selection.onSelect(step.lane, column.project.key)}
-        style={{ padding: space.sm, gap: space.xxs, ...(lane?.sequence ? {} : surface) }}
+        style={{
+          padding: space.sm,
+          gap: space.xs,
+          backgroundColor: roles(c).section,
+        }}
       >
-        <Text style={{ color: c.foreground, fontWeight: "600" }}>{step.title}</Text>
-        {!lane?.sequence && (
-          <Text style={muted(c)}>
-            {attention ? `${attention} need you` : lane
-              ? lane.status[0].toUpperCase() + lane.status.slice(1) : "Planned"}
-          </Text>
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "flex-start",
+            gap: space.sm,
+          }}
+        >
+          <View
+            accessibilityElementsHidden
+            importantForAccessibility="no"
+            style={{
+              width: cardRow.tile,
+              height: cardRow.tile,
+              borderRadius: radius.control,
+              alignItems: "center",
+              justifyContent: "center",
+              backgroundColor: toneSurface(color, c.surface2),
+              flexShrink: 0,
+            }}
+          >
+            <Icon name="Map" size={cardRow.tileIcon} color={color} />
+          </View>
+          <View style={{ flex: 1, minWidth: 0, gap: space.xxs }}>
+            <View
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: space.xs,
+              }}
+            >
+              <Text
+                numberOfLines={1}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  color: cardTitleColor(c, selected),
+                  ...typeScale.body,
+                }}
+              >
+                {step.title}
+              </Text>
+              {counter && (
+                <Text
+                  numberOfLines={1}
+                  style={{ color: c.foregroundMuted, ...typeScale.metadata }}
+                >
+                  {counter}
+                </Text>
+              )}
+            </View>
+            <StatusLine c={c} status={{ tone, state: summary }} />
+          </View>
+        </View>
+        {sequence && (
+          <View
+            accessibilityLabel="Lane sequence"
+            style={{
+              marginLeft: cardRow.tile + space.sm,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: space.xxs,
+            }}
+          >
+            {sequence.steps.map((item) => {
+              const itemDone = item.leads.filter(
+                (lead) =>
+                  lead.taskId && sequence.tasks[lead.taskId]?.phase === "done",
+              ).length;
+              const fraction =
+                item.status === "done"
+                  ? 1
+                  : item.leads.length
+                    ? itemDone / item.leads.length
+                    : 0;
+              const boundary =
+                progress?.active &&
+                sequence.authorization?.endStepId === item.id;
+              const itemColor =
+                item.status === "done"
+                  ? c.statusSuccess
+                  : item.status === "halted" ||
+                      item.status === "reached" ||
+                      boundary
+                    ? c.statusWarning
+                    : item.status === "active"
+                      ? c.accent
+                      : c.foregroundMuted;
+              return item.type === "checkpoint" ? (
+                <View
+                  key={item.id}
+                  accessibilityLabel={`Checkpoint ${item.title}: ${item.status}${boundary && item.status === "pending" ? ", authorized boundary" : ""}`}
+                  style={{
+                    width: cardRow.dot,
+                    height: cardRow.dot,
+                    borderRadius: radius.full,
+                    backgroundColor:
+                      item.status === "pending" && !boundary
+                        ? toneSurface(c.foregroundMuted, c.surface2)
+                        : itemColor,
+                  }}
+                />
+              ) : (
+                <View
+                  key={item.id}
+                  accessibilityLabel={`Stage ${item.title}: ${item.status}, ${itemDone}/${item.leads.length} done`}
+                  style={{
+                    flex: 1,
+                    height: space.xxs,
+                    borderRadius: radius.full,
+                    overflow: "hidden",
+                    backgroundColor: toneSurface(itemColor, c.surface2),
+                  }}
+                >
+                  <View
+                    style={{
+                      width: `${fraction * 100}%`,
+                      height: "100%",
+                      backgroundColor: itemColor,
+                      borderRadius: radius.full,
+                    }}
+                  />
+                </View>
+              );
+            })}
+          </View>
         )}
-        {step.note || step.doneWhen ? (
-          <Text numberOfLines={2} style={muted(c)}>{step.note || step.doneWhen}</Text>
-        ) : null}
       </SurfacePress>
     );
-    return lane?.sequence ? (
-      <View key={step.lane} style={surface}>
-        {header}
-        <View style={{ paddingHorizontal: space.sm, paddingBottom: space.sm }}>
-          <LaneSequenceProgress sequence={lane.sequence} onOpenTask={onOpenTask} c={c} />
-        </View>
-      </View>
-    ) : header;
   };
   const groups = [
-    ...PLAN_HORIZONS.map((horizon) => ({ title: horizonTitle(horizon), steps: roadmap[horizon] })),
+    ...PLAN_HORIZONS.map((horizon) => ({
+      title: horizonTitle(horizon),
+      steps: roadmap[horizon],
+    })),
     { title: "Other sequenced lanes", steps: roadmap.unplanned },
   ];
   return (
     <>
-      {groups.filter((group) => group.steps.length > 0).map(({ title, steps }) => (
-        <View key={title} style={{ gap: space.xxs }}>
-          <Text style={{ ...muted(c), paddingHorizontal: space.xs }}>{title}</Text>
-          {steps.map(row)}
-        </View>
-      ))}
+      {groups
+        .filter((group) => group.steps.length > 0)
+        .map(({ title, steps }) => (
+          <View key={title} style={{ gap: space.xxs }}>
+            <Text style={{ ...muted(c), paddingHorizontal: space.xs }}>
+              {title}
+            </Text>
+            {steps.map(row)}
+          </View>
+        ))}
     </>
   );
 }
