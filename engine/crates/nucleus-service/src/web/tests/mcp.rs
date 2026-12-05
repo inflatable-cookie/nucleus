@@ -836,6 +836,54 @@ async fn mcp_admits_and_promotes_tasks_for_unbound_registered_repository() {
 }
 
 #[tokio::test]
+async fn mcp_task_add_persists_the_manifest_and_creates_shard_executions() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+    );
+    let (_, token) = create_mcp_token(&api, "batch-fixture").await;
+    let id = "a".repeat(64);
+    let admitted = call_tool(
+        &api,
+        &token,
+        "task_add",
+        json!({
+            "project": REPOSITORY,
+            "id": id,
+            "brief": "---\nqueue:\n  complexity: low\n  batch: {shards: 2, waveSize: 1}\n---\n# Apply the manifest",
+            "manifest": {
+                "version": 1,
+                "items": [{"id": "first", "payload": 1}, {"id": "second", "payload": 2}]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(admitted["isError"], false, "{admitted}");
+    let state = service.state.lock().await;
+    let ids = state.store.batch_execution_ids(&id).unwrap();
+    assert_eq!(ids.len(), 2);
+    for (index, execution) in ids.iter().enumerate() {
+        let row = state.store.row(execution).unwrap().unwrap();
+        assert!(service.resolve_project(&state, row.task.identity()).is_ok());
+        assert_eq!(
+            state
+                .store
+                .batch_items(&id, i64::try_from(index).unwrap())
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "multi-step MCP task-control audit attribution test"

@@ -107,7 +107,7 @@ impl Service {
                 .dispatch
                 .as_ref()
                 .map_or(DispatchMode::Running, |dispatch| dispatch.mode);
-            if !mode.allows_launch(task.first_launch()) {
+            if !mode.allows_launch(state.first_launch(task)?) {
                 return Ok(LaunchSelection::Paused);
             }
             if state.settings.profiles.is_none() {

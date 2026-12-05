@@ -1,7 +1,7 @@
 //! Validated batch manifests and deterministic shard assignment.
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -91,6 +91,237 @@ impl Manifest {
     }
 }
 
+/// Durable stage of a single branch in a batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShardPhase {
+    Queued,
+    Working,
+    WaveReviewing,
+    WaveChanges,
+    PrPublishing,
+    PrReviewing,
+    Merging,
+    Closing,
+    Done,
+    Cancelled,
+    Blocked,
+    Error,
+}
+
+impl ShardPhase {
+    #[must_use]
+    pub const fn terminal(self) -> bool {
+        matches!(self, Self::Done | Self::Cancelled)
+    }
+
+    /// Project the standard PR lifecycle onto the shard, retaining its wave stage
+    /// when a worker is preparing, continuing or revising a published PR.
+    #[must_use]
+    pub const fn after_task_phase(self, phase: crate::Phase) -> Self {
+        use crate::Phase;
+        match phase {
+            Phase::Queued => Self::Queued,
+            Phase::Working => match self {
+                Self::PrPublishing | Self::PrReviewing | Self::Merging | Self::Closing => {
+                    Self::PrPublishing
+                }
+                _ => Self::Working,
+            },
+            Phase::Reviewing => Self::PrReviewing,
+            Phase::Merging => Self::Merging,
+            Phase::Closing => Self::Closing,
+            Phase::Done => Self::Done,
+            Phase::Cancelled => Self::Cancelled,
+            Phase::Blocked => Self::Blocked,
+            Phase::ReportReady | Phase::Error => Self::Error,
+        }
+    }
+
+    #[must_use]
+    pub const fn after_wave(more_items: bool, changed: bool) -> Self {
+        if more_items {
+            Self::Working
+        } else if changed {
+            Self::PrPublishing
+        } else {
+            Self::Closing
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskAttention {
+    Finished,
+    Waiting,
+    Active,
+    Attention,
+}
+
+/// Parent phase follows the earliest unresolved stage. Attention is independent.
+#[must_use]
+pub fn aggregate_phase(phases: &[ShardPhase]) -> crate::Phase {
+    use crate::Phase as P;
+    use ShardPhase as S;
+
+    if phases.iter().all(|s| *s == S::Queued) {
+        return P::Queued;
+    }
+    if phases.iter().all(|s| s.terminal()) {
+        return if phases.contains(&S::Done) {
+            P::Done
+        } else {
+            P::Cancelled
+        };
+    }
+    for (stages, phase) in [
+        (
+            &[
+                S::Queued,
+                S::Working,
+                S::WaveReviewing,
+                S::WaveChanges,
+                S::PrPublishing,
+            ][..],
+            P::Working,
+        ),
+        (&[S::Error][..], P::Error),
+        (&[S::Blocked][..], P::Blocked),
+        (&[S::PrReviewing][..], P::Reviewing),
+        (&[S::Merging][..], P::Merging),
+    ] {
+        if stages.iter().any(|stage| phases.contains(stage)) {
+            return phase;
+        }
+    }
+    P::Closing
+}
+
+#[must_use]
+pub fn aggregate_attention(
+    shards: impl IntoIterator<Item = (ShardPhase, TaskAttention)>,
+) -> TaskAttention {
+    shards
+        .into_iter()
+        .map(|(phase, attention)| match phase {
+            ShardPhase::Done | ShardPhase::Cancelled => TaskAttention::Finished,
+            ShardPhase::Blocked | ShardPhase::Error => TaskAttention::Attention,
+            _ => attention.max(TaskAttention::Waiting),
+        })
+        .max()
+        .unwrap_or(TaskAttention::Finished)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemReason {
+    pub id: String,
+    pub reason: String,
+}
+
+/// Worker outcomes for the still-leased items of one wave.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WaveComplete {
+    pub wave: i64,
+    pub head: crate::Head,
+    pub done_ids: Vec<String>,
+    pub skipped: Vec<ItemReason>,
+    pub failed: Vec<ItemReason>,
+    #[serde(default)]
+    pub context_pressure: bool,
+    pub summary: String,
+}
+
+/// Git and scratch attestations use the same wave identity as the callback.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WaveCheckpoint {
+    pub task: String,
+    pub shard: i64,
+    pub wave: i64,
+    pub done: Vec<String>,
+    pub skipped: Vec<ItemReason>,
+    pub failed: Vec<ItemReason>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemOutcome<'a> {
+    Done(&'a str),
+    Skipped(&'a ItemReason),
+    Failed(&'a ItemReason),
+}
+
+impl<'a> ItemOutcome<'a> {
+    #[must_use]
+    pub fn id(self) -> &'a str {
+        match self {
+            Self::Done(id) => id,
+            Self::Skipped(item) | Self::Failed(item) => &item.id,
+        }
+    }
+}
+
+impl WaveComplete {
+    pub fn outcomes(&self) -> impl Iterator<Item = ItemOutcome<'_>> {
+        outcomes(&self.done_ids, &self.skipped, &self.failed)
+    }
+}
+
+impl WaveCheckpoint {
+    pub fn outcomes(&self) -> impl Iterator<Item = ItemOutcome<'_>> {
+        outcomes(&self.done, &self.skipped, &self.failed)
+    }
+}
+
+fn outcomes<'a>(
+    done: &'a [String],
+    skipped: &'a [ItemReason],
+    failed: &'a [ItemReason],
+) -> impl Iterator<Item = ItemOutcome<'a>> {
+    done.iter()
+        .map(|id| ItemOutcome::Done(id))
+        .chain(skipped.iter().map(ItemOutcome::Skipped))
+        .chain(failed.iter().map(ItemOutcome::Failed))
+}
+
+/// Check the outcome IDs before a transition writes any items.
+#[must_use]
+pub fn valid_outcomes<'a>(
+    mut leased: BTreeSet<&str>,
+    outcomes: impl IntoIterator<Item = ItemOutcome<'a>>,
+    require_all: bool,
+) -> bool {
+    outcomes
+        .into_iter()
+        .all(|outcome| leased.remove(outcome.id()))
+        && (!require_all || leased.is_empty())
+}
+
+/// Choose how to resume once the exact previous turn has settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaveRecovery {
+    Complete,
+    Continue,
+    ReleaseLease,
+}
+
+#[must_use]
+pub const fn recover_wave(
+    remaining: bool,
+    attributed: bool,
+    clean_at_checkpoint: bool,
+) -> WaveRecovery {
+    if !remaining && clean_at_checkpoint {
+        WaveRecovery::Complete
+    } else if remaining && !attributed && clean_at_checkpoint {
+        WaveRecovery::ReleaseLease
+    } else {
+        WaveRecovery::Continue
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,6 +339,63 @@ mod tests {
         assert_eq!(assignment, manifest.partition(32).unwrap());
         assert_eq!(assignment[0], assignment[1]);
         assert_ne!(assignment[0], assignment[2]);
+    }
+
+    #[test]
+    fn aggregate_phase_and_attention_are_independent() {
+        use ShardPhase as S;
+        use TaskAttention as A;
+
+        assert_eq!(
+            aggregate_phase(&[S::Queued, S::Queued]),
+            crate::Phase::Queued
+        );
+        assert_eq!(
+            aggregate_phase(&[S::Queued, S::Done]),
+            crate::Phase::Working
+        );
+        assert_eq!(
+            aggregate_phase(&[S::Error, S::Working]),
+            crate::Phase::Working
+        );
+        assert_eq!(
+            aggregate_phase(&[S::Merging, S::PrReviewing]),
+            crate::Phase::Reviewing
+        );
+        assert_eq!(
+            aggregate_phase(&[S::Closing, S::Blocked]),
+            crate::Phase::Blocked
+        );
+        assert_eq!(
+            aggregate_phase(&[S::Done, S::Cancelled]),
+            crate::Phase::Done
+        );
+        assert_eq!(
+            aggregate_phase(&[S::Cancelled, S::Cancelled]),
+            crate::Phase::Cancelled
+        );
+        assert_eq!(
+            aggregate_attention([(S::Working, A::Active), (S::Error, A::Waiting)]),
+            A::Attention
+        );
+        assert_eq!(
+            aggregate_attention([(S::Merging, A::Waiting), (S::Working, A::Attention)]),
+            A::Attention
+        );
+        assert_eq!(
+            aggregate_attention([(S::Done, A::Attention), (S::Working, A::Active)]),
+            A::Active
+        );
+    }
+
+    #[test]
+    fn recovery_releases_only_an_unattributed_clean_wave() {
+        use WaveRecovery as R;
+        assert_eq!(recover_wave(true, false, true), R::ReleaseLease);
+        assert_eq!(recover_wave(true, true, true), R::Continue);
+        assert_eq!(recover_wave(true, false, false), R::Continue);
+        assert_eq!(recover_wave(false, true, false), R::Continue);
+        assert_eq!(recover_wave(false, true, true), R::Complete);
     }
 
     #[test]

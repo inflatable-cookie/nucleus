@@ -505,6 +505,29 @@ fn task_control_tools() -> Vec<Value> {
                     "planningCommit": {
                         "type": "string",
                         "description": "Optional 40-hex commit SHA for lane-backed report-only tasks."
+                    },
+                    "manifest": {
+                        "type": "object",
+                        "description": "Versioned item manifest for a brief with queue.batch.",
+                        "properties": {
+                            "version": { "type": "integer", "const": 1 },
+                            "items": {
+                                "type": "array",
+                                "minItems": 1,
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": { "type": "string" },
+                                        "shardKey": { "type": ["string", "null"] },
+                                        "payload": {}
+                                    },
+                                    "required": ["id", "payload"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        },
+                        "required": ["version", "items"],
+                        "additionalProperties": false
                     }
                 },
                 "required": ["project", "brief"],

@@ -326,6 +326,9 @@ pub(super) fn decorate(prior: &Task, task: &Task, audit: &EventDraft, store: &St
 
 fn report_outcome(task: &Task, report: &Report) -> Outcome {
     match report {
+        Report::WaveComplete(report) => Outcome::Report {
+            summary: summary_line(&report.summary).unwrap_or_default(),
+        },
         Report::Work(report) => Outcome::Work {
             url: report.pull_request.url.clone(),
             summary: report.summary.as_deref().and_then(summary_line),

@@ -44,6 +44,12 @@ use crate::{
     volume::{Limit, Step},
 };
 
+mod batch;
+#[cfg(test)]
+mod batch_tests;
+
+type BatchArtifact = (&'static str, Vec<u8>);
+
 const MAX_FORGE_RETRY: Duration = Duration::from_mins(4);
 
 fn write_prompt_artifacts(
@@ -52,6 +58,7 @@ fn write_prompt_artifacts(
     task: &Task,
     lanes: &LaneContext,
     size: &PromptSize,
+    artifact: Option<(&str, &[u8])>,
 ) -> Result<(), ServiceError> {
     let launch = run.launch();
     scratch::allocate(root, launch)?;
@@ -62,6 +69,9 @@ fn write_prompt_artifacts(
         Role::Worker => "worker",
     };
     let directory = launch.scratch.as_deref().ok_or(ServiceError::Ticket)?;
+    if let Some((name, bytes)) = artifact {
+        scratch::write_owned(directory, &directory.join(name), bytes, 0o444)?;
+    }
     scratch::write_prompt_size(directory, &launch.instance, role, size)
 }
 
@@ -321,6 +331,10 @@ impl Service {
             .map(|(action, _)| action)
     }
 
+    #[expect(
+        clippy::redundant_closure_for_method_calls,
+        reason = "the method path is not general over the checkout lifetime"
+    )]
     pub(super) async fn archive_done_in_pass(
         &self,
         row: &TaskRow,
@@ -356,6 +370,18 @@ impl Service {
             }
         };
         let id = &task.identity().id;
+        if self.state.lock().await.store.is_batch(id)? {
+            let work = self.worktrees();
+            let checkout = work.registered(&route.checkout, &identity.repository, id)?;
+            self.checkout_job(
+                &checkout,
+                "retiring an empty batch directory",
+                Limit::Change,
+                |checkout| checkout.remove_empty_batch_parent(),
+            )
+            .await?;
+            return Ok((Action::Nothing, None));
+        }
         let pending = {
             let state = self.state.lock().await;
             if state.store.checkout_cleanup_resolution(id)?.is_some() {
@@ -533,15 +559,13 @@ impl Service {
             &identity.repository,
             &identity.id,
         );
-        let branch = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or(ServiceError::Project)?;
-        let binding = route.thread_binding(&path, branch)?;
-        Ok(self.host.prepare_archive(
+        let branch = format!("ns-{}", identity.id);
+        let binding = route.thread_binding(&path, &branch)?;
+        Ok(self.host.prepare_archive_with_rotations(
             &binding,
             task.threads().get(Role::Reviewer),
             task.threads().get(Role::Worker),
+            task.threads().rotated_workers(),
         )?)
     }
 
@@ -589,10 +613,10 @@ impl Service {
     ) -> Result<Action, ServiceError> {
         let task = &row.task;
         let identity = task.identity();
-        // Cut 1 persists manifests; shard execution is introduced in Cut 2.
         if self.state.lock().await.store.is_batch(&identity.id)? {
-            return Ok(Action::Nothing);
+            return Box::pin(self.advance_batch_parent(row)).await;
         }
+        let shard = self.batch_execution(&identity.id).await?;
         let route = self.ensure_project_route(identity).await?;
         let forge_requested = self
             .state
@@ -602,6 +626,29 @@ impl Service {
             .contains(&task.identity().id);
         if !active(task) && !forge_requested {
             return Ok(Action::Nothing);
+        }
+        let worktrees = self.worktrees();
+        let checkout = worktrees.registered(&route.checkout, &identity.repository, &identity.id)?;
+        if let Some(shard) = &shard {
+            if shard.phase == nucleus_core::batch::ShardPhase::Working
+                && let Some(run) = task.run().filter(|run| !run.revoked())
+                && self.dispatch_mode().await != DispatchMode::Stopped
+            {
+                return Box::pin(self.advance_batch_wave(row, shard, &checkout, host, run)).await;
+            }
+            if task.phase() == Phase::Closing && task.pull_request().is_none() {
+                return Box::pin(self.close_empty_batch_shard(row, shard, &checkout, &route, host))
+                    .await;
+            }
+        }
+        if shard.is_some()
+            && let Some(run) = task
+                .run()
+                .filter(|run| !run.revoked() && run.report().is_some())
+            && self.dispatch_mode().await != DispatchMode::Stopped
+            && let Some(wait) = Box::pin(self.batch_report_settlement_wait(row, run, host)).await?
+        {
+            return Ok(Action::Wait(wait));
         }
         let run_host = if let Some(run) = task
             .run()
@@ -620,10 +667,10 @@ impl Service {
         } else {
             None
         };
-        let worktrees = self.worktrees();
-        let checkout = worktrees.registered(&route.checkout, &identity.repository, &identity.id)?;
         let (forge, target, base_tip, forge_error) = if task.report_task().is_some() {
             (Observed::Unknown, None, None, None)
+        } else if shard.is_some() && recorded_source(task).is_none() {
+            (Observed::Known(Forge::Absent), None, None, None)
         } else {
             match self.read_forge(task, &checkout).await {
                 Ok((forge, target, base)) => (Observed::Known(forge), target, base, None),
@@ -660,12 +707,23 @@ impl Service {
         if task.run().is_some_and(nucleus_core::Run::revoked)
             || (task.run().is_some() && self.dispatch_mode().await == DispatchMode::Stopped)
         {
-            return self.stop_run(row, &checkout, observation, host).await;
+            return Box::pin(self.stop_run(row, &checkout, observation, host)).await;
         }
         let workspace = match workspace {
             Err(error) if crate::volume::busy(&error) => return Err(error.into()),
             workspace => workspace,
         };
+        if let Some(shard) = &shard
+            && let Some(head) = &shard.head
+            && matches!(task.phase(), Phase::Working | Phase::Reviewing)
+            && (observation.workspace == Observed::Known(Workspace::Absent)
+                || (shard.phase == nucleus_core::batch::ShardPhase::Working
+                    && task.run().is_none()
+                    && !shard.resume_wave
+                    && observation.workspace != Observed::Known(Workspace::Clean(head.clone()))))
+        {
+            return Ok(Action::Wait(WaitReason::WorkspaceBlocked));
+        }
         if task.hold().is_none()
             && let Some(
                 error @ ServiceError::Forge(
@@ -717,11 +775,13 @@ impl Service {
                 Action::Launch { .. } | Action::Wait(WaitReason::HostUnknown)
             )
         {
-            if !self
-                .dispatch_mode()
-                .await
-                .allows_launch(task.first_launch())
-            {
+            let launch_allowed = {
+                let state = self.state.lock().await;
+                state
+                    .dispatch_mode()
+                    .allows_launch(state.first_launch(task)?)
+            };
+            if !launch_allowed {
                 return Ok(Action::Wait(WaitReason::DispatchPaused));
             }
             // A runless task needs retained-thread custody only when it can launch.
@@ -787,7 +847,7 @@ impl Service {
                 ..
             } => self.send_prepared(row, &checkout, observation, host).await,
             Action::Launch { role, .. } => {
-                self.reserve(row, &checkout, observation, role, host).await
+                Box::pin(self.reserve(row, &checkout, observation, role, host)).await
             }
             Action::RemindReport => {
                 self.reserve_report_reminder(row, &checkout, &observation)
@@ -1306,6 +1366,10 @@ impl Service {
         Ok(action)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "freeze the assignment, workspace and parent together"
+    )]
     async fn reserve(
         &self,
         row: &TaskRow,
@@ -1354,46 +1418,90 @@ impl Service {
             .profile_catalog()
             .await?
             .discovered_skill(&profile.instance_id, "nucleus");
+        let shard = self.batch_execution(&identity.id).await?;
+        let batch = if let Some(shard) = &shard
+            && role == Role::Worker
+        {
+            self.batch_worker_assignment(
+                shard,
+                row,
+                checkout,
+                &observation.workspace,
+                &scratch,
+                &ticket_path,
+            )
+            .await?
+        } else {
+            None
+        };
         let (lanes, dependencies) = self.prompt_context(row, &route).await?;
-        let description = self.revision_description(task, checkout, role, pr).await;
-        let assignment = Prompt {
-            row: &authored,
-            role,
-            via: &via,
-            replaced_thread: selected.intent.replaced_thread(),
-            instance: &instance,
-            checkout: checkout.path(),
-            scratch: &scratch,
-            branch: checkout.branch(),
-            checkout_head,
-            pr,
-            pr_description: description.as_deref(),
-            discovered_skill,
-            model: &profile.model,
-            shared_model: selected.intent.shared_model(),
-            lanes: &lanes,
-            dependencies: &dependencies,
-            command: &self.report_command,
-            ticket: &ticket_path,
-        }
-        .render();
+        let (assignment, page, artifact) = if let Some(batch) = batch {
+            (batch.assignment, batch.page, Some(batch.artifact))
+        } else {
+            let assignment = {
+                let description = self.revision_description(task, checkout, role, pr).await;
+                Prompt {
+                    row: &authored,
+                    role,
+                    via: &via,
+                    replaced_thread: selected.intent.replaced_thread(),
+                    instance: &instance,
+                    checkout: checkout.path(),
+                    scratch: &scratch,
+                    branch: checkout.branch(),
+                    checkout_head,
+                    pr,
+                    pr_description: description.as_deref(),
+                    discovered_skill,
+                    model: &profile.model,
+                    shared_model: selected.intent.shared_model(),
+                    lanes: &lanes,
+                    dependencies: &dependencies,
+                    command: &self.report_command,
+                    ticket: &ticket_path,
+                }
+                .render()
+            };
+            (assignment, None, None)
+        };
         if self.assignment_blocked(row, &assignment).await? {
             return Ok(Action::Wait(WaitReason::AssignmentTooLarge));
         }
         let binding = route.binding(checkout)?;
         let continuing_worker = role == Role::Worker && matches!(via, Launch::Continue { .. });
-        let parent = match self
-            .prepare_run_parent(row, checkout, &binding, continuing_worker)
-            .await?
-        {
-            ControlFlow::Continue(parent) => parent,
+        let parent = if shard.is_some() {
+            self.batch_parent_for_launch(&identity.id, &binding, continuing_worker)
+                .await?
+        } else {
+            match self
+                .prepare_run_parent(row, checkout, &binding, continuing_worker)
+                .await?
+            {
+                ControlFlow::Continue(parent) => ControlFlow::Continue((parent, None)),
+                ControlFlow::Break(reason) => ControlFlow::Break(reason),
+            }
+        };
+        let (parent, parent_binding) = match parent {
+            ControlFlow::Continue(prepared) => prepared,
             ControlFlow::Break(reason) => return Ok(Action::Wait(reason)),
+        };
+        let title = if let Some(shard) = &shard {
+            match (role, page.as_ref()) {
+                (Role::Worker, Some(page)) => {
+                    format!("Shard {} · Wave {}", shard.index, page.wave_number)
+                }
+                (Role::Worker, None) => format!("Shard {} · Publish or revise PR", shard.index),
+                (Role::Reviewer, _) => format!("Shard {} · Review PR", shard.index),
+            }
+        } else {
+            crate::titles::child_title(task, row.number, role)
         };
         let mut inputs = host.prepare_launch(LaunchRequest {
             binding,
             parent,
             reuse_parent: continuing_worker,
-            title: crate::titles::child_title(task, row.number, role),
+            parent_binding,
+            title,
             profile,
             via: &via,
             instance: &instance,
@@ -1401,10 +1509,27 @@ impl Service {
             text: assignment.text,
         })?;
         inputs.scratch = Some(scratch);
-        let (updated, credential) = freeze_launch(task, &observation, inputs, &selected)?;
+        let (mut updated, credential) = freeze_launch(task, &observation, inputs, &selected)?;
+        if shard.is_some() {
+            updated.retain_replaced_wave_worker();
+        }
         let prompt = (lanes, assignment.size);
-        self.persist_reservation(row, &updated, credential, &selected, (via, prompt))
-            .await
+        let wave = page
+            .as_ref()
+            .map(|page| nucleus_store::batch::WaveChange::Lease {
+                checkout: checkout.path(),
+                page,
+                fresh_worker: matches!(via, Launch::Create),
+            });
+        self.persist_reservation(
+            row,
+            &updated,
+            credential,
+            &selected,
+            (via, prompt, artifact),
+            wave,
+        )
+        .await
     }
 
     /// An unlaunched review entry with no declaration takes its authors from
@@ -1475,7 +1600,25 @@ impl Service {
         let prior = task.run().ok_or(ServiceError::Input)?;
         let instance = task.next_launch_instance()?;
         let (ticket_path, scratch) = self.launch_paths(checkout, &instance)?;
-        let assignment = report_reminder(task, prior, &self.report_command, &ticket_path);
+        let assignment = if let Some(shard) = self.batch_execution(&task.identity().id).await?
+            && shard.phase == nucleus_core::batch::ShardPhase::Working
+        {
+            let directory = prior
+                .launch()
+                .scratch
+                .as_deref()
+                .ok_or(ServiceError::Ticket)?;
+            let callback =
+                crate::prompt::bound_command(&self.report_command, "report", &ticket_path);
+            crate::prompt::batch_assignment(format!(
+                "Recover the actual result for shard {} wave {} from `{}` and the current checkout. Do not redo work. If the complete result can be proven and the checkout is clean, send the same wave_complete JSON format on stdin to `{callback}`. Exit status zero means accepted. If the result is incomplete, end this turn and the engine will reconcile it.",
+                shard.index,
+                shard.wave,
+                directory.join("wave.json").display()
+            ))
+        } else {
+            report_reminder(task, prior, &self.report_command, &ticket_path)
+        };
         let route = self.project_for(task.identity()).await?;
         let binding = self.checkout_binding(task.identity(), &route, checkout)?;
         let mut inputs =
@@ -1488,7 +1631,7 @@ impl Service {
         let run = updated.run().ok_or(ServiceError::Input)?;
         self.storage.database().verify()?;
         let prompt = (LaneContext::default(), assignment.size);
-        self.write_run_files(task, &updated, credential, prompt)
+        self.write_run_files(task, &updated, credential, prompt, None)
             .await?;
         let mut audit = event("run_reserved");
         audit.detail = serde_json::json!({
@@ -1550,17 +1693,24 @@ impl Service {
     pub(super) async fn reconcile_live_parent(&self, row: &TaskRow) -> Result<(), ServiceError> {
         let task = &row.task;
         let identity = task.identity();
+        if self.batch_execution(&identity.id).await?.is_some() {
+            return Ok(());
+        }
         let path = nucleus_work::checkout_path(
             self.storage.work().path(),
             &identity.repository,
             &identity.id,
         );
+        let waiting_for_child = {
+            let state = self.state.lock().await;
+            self.batch_has_active_children(&state, task)?
+        };
         if !self.host.projects_synchronized()
             || !crate::acp::wants_parent_hold(
                 row,
                 self.dispatch_mode().await,
                 false,
-                self.active_parent_role(task, &path),
+                self.active_parent_role(task, &path) || waiting_for_child,
                 now_ms(),
             )
         {
@@ -1615,8 +1765,12 @@ impl Service {
             if !crate::acp::wants_parent_hold(
                 row,
                 state.dispatch_mode(),
-                preparing_launch && state.dispatch_mode().allows_launch(task.first_launch()),
-                self.active_parent_role(task, checkout.path()),
+                preparing_launch
+                    && state
+                        .dispatch_mode()
+                        .allows_launch(state.first_launch(task)?),
+                self.active_parent_role(task, checkout.path())
+                    || self.batch_has_active_children(&state, task)?,
                 now,
             ) {
                 return Ok(None);
@@ -1793,7 +1947,8 @@ impl Service {
         updated: &Task,
         credential: CallbackCredential,
         selected: &SelectedLaunch,
-        (via, prompt): (Launch, (LaneContext, PromptSize)),
+        (via, prompt, artifact): (Launch, (LaneContext, PromptSize), Option<BatchArtifact>),
+        wave: Option<nucleus_store::batch::WaveChange<'_>>,
     ) -> Result<Action, ServiceError> {
         let run = updated.run().ok_or(ServiceError::Input)?;
         self.storage.database().verify()?;
@@ -1804,7 +1959,7 @@ impl Service {
             .iter()
             .map(nucleus_store::planning::Lane::artifact)
             .collect();
-        self.write_run_files(&row.task, updated, credential, prompt)
+        self.write_run_files(&row.task, updated, credential, prompt, artifact)
             .await?;
         let mut detail = serde_json::Map::new();
         if !pins.is_empty() {
@@ -1857,11 +2012,26 @@ impl Service {
             if state.store.dependency_blocked(&row.task.identity().id)? {
                 Ok(Action::Wait(WaitReason::Prerequisite))
             } else if selected.is_current(&state) {
-                self.commit(&mut state, row, updated, &audit, Some(&selected.group))
-                    .map(|_| Action::Launch {
-                        role: run.launch().role,
-                        via,
-                    })
+                let version = if let Some(wave) = wave {
+                    let allowance = state.allowance_transition(&row.task, updated, &audit.kind);
+                    let version = state.store.save_batch_wave(
+                        row,
+                        updated,
+                        &audit,
+                        Some(&selected.group),
+                        allowance,
+                        wave,
+                    )?;
+                    self.profile_usage_changes.send_replace(());
+                    self.task_committed(&mut state, row, updated, &audit, version);
+                    Ok(version)
+                } else {
+                    self.commit(&mut state, row, updated, &audit, Some(&selected.group))
+                };
+                version.map(|_| Action::Launch {
+                    role: run.launch().role,
+                    via,
+                })
             } else {
                 Ok(Action::Wait(WaitReason::Starting))
             }
@@ -1879,6 +2049,7 @@ impl Service {
         reserved: &Task,
         credential: CallbackCredential,
         (lanes, size): (LaneContext, PromptSize),
+        artifact: Option<BatchArtifact>,
     ) -> Result<(), ServiceError> {
         let (prior, reserved) = (prior.clone(), reserved.clone());
         let endpoint = format!("http://{}", self.callback);
@@ -1888,7 +2059,16 @@ impl Service {
             root.verify().map_err(WorkError::from)?;
             {
                 let _step = custody.mutate().map_err(WorkError::from)?;
-                write_prompt_artifacts(root, run, &prior, &lanes, &size)?;
+                write_prompt_artifacts(
+                    root,
+                    run,
+                    &prior,
+                    &lanes,
+                    &size,
+                    artifact
+                        .as_ref()
+                        .map(|(name, bytes)| (*name, bytes.as_slice())),
+                )?;
             }
             let _step = custody.mutate().map_err(WorkError::from)?;
             ticket::prepare(root, &reserved, run, &credential, &endpoint)
@@ -2141,6 +2321,10 @@ impl Service {
         Ok(())
     }
 
+    #[expect(
+        clippy::redundant_closure_for_method_calls,
+        reason = "the method path is not general over the checkout lifetime"
+    )]
     pub(super) async fn dispatch_gate(
         &self,
         task: &Task,
@@ -2209,6 +2393,15 @@ impl Service {
                         (self.observe_checkout(checkout).await? != Workspace::Absent)
                             .then_some(false)
                     }
+                } else if self.state.lock().await.store.is_batch(&identity.id)? {
+                    self.checkout_job(
+                        checkout,
+                        "checking the batch parent directory",
+                        Limit::Check,
+                        |checkout| checkout.batch_parent_exists(),
+                    )
+                    .await?
+                    .then_some(false)
                 } else {
                     (self.observe_checkout(checkout).await? != Workspace::Absent).then_some(false)
                 }
@@ -2299,9 +2492,8 @@ impl Service {
                 {
                     return Ok(stopping);
                 }
-                observation.host = Observed::Known(host);
-                let action = decide(task, &observation);
-                self.apply(row, &observation, action).await
+                self.apply_stopped_run(row, checkout, observation, host)
+                    .await
             }
             StopProgress::ReplayDue => {
                 if head.is_some() {
@@ -2329,14 +2521,39 @@ impl Service {
                         self.write_stop(&sent, checkout, host, dispatch).await
                     }
                     StopProgress::Settled(host) => {
-                        observation.host = Observed::Known(host);
-                        let action = decide(&sent.task, &observation);
-                        self.apply(&sent, &observation, action).await
+                        self.apply_stopped_run(&sent, checkout, observation, host)
+                            .await
                     }
                     _ => Ok(stopping),
                 }
             }
         }
+    }
+
+    async fn apply_stopped_run(
+        &self,
+        row: &TaskRow,
+        checkout: &Checkout<'_>,
+        mut observation: Observation,
+        host: Host,
+    ) -> Result<Action, ServiceError> {
+        let task = &row.task;
+        if let Host::Current { instance, state } = &host
+            && task
+                .run()
+                .is_some_and(|run| *instance == run.launch().instance)
+            && state.quiescent()
+            && let Some(shard) = self.batch_execution(&task.identity().id).await?
+            && shard.phase == nucleus_core::batch::ShardPhase::Working
+        {
+            let state = *state;
+            observation.host = Observed::Known(host);
+            return Box::pin(self.settle_batch_wave(row, &shard, checkout, observation, state))
+                .await;
+        }
+        observation.host = Observed::Known(host);
+        let action = decide(task, &observation);
+        self.apply(row, &observation, action).await
     }
 
     async fn write_stop(

@@ -57,6 +57,8 @@ pub enum RunState {
     ParentEnded,
     /// A host input-size check rejected the frozen assignment before execution.
     AssignmentRejected,
+    /// The exact provider turn ended after rejecting its context size.
+    ContextPressure,
     /// A previously confirmed run or thread disappeared on an authoritative read.
     Gone,
     /// A checked receipt or a proven pre-send failure confirms that the exact
@@ -65,7 +67,8 @@ pub enum RunState {
 }
 
 impl RunState {
-    pub(crate) const fn quiescent(self) -> bool {
+    #[must_use]
+    pub const fn quiescent(self) -> bool {
         matches!(
             self,
             Self::ReadyToSend
@@ -73,6 +76,7 @@ impl RunState {
                 | Self::UsageLimited
                 | Self::ParentEnded
                 | Self::AssignmentRejected
+                | Self::ContextPressure
                 | Self::Gone
                 | Self::Rejected
         )
@@ -314,9 +318,9 @@ fn signal(task: &Task, observation: &Observation) -> Signal {
             Some(RunState::Permission) => Signal::Wait(WaitReason::Permission),
             Some(RunState::Input) => Signal::Wait(WaitReason::Input),
             Some(RunState::UsageLimited) => Signal::Failed(role),
-            Some(RunState::ParentEnded | RunState::AssignmentRejected) => {
-                Signal::Stopped(task.phase)
-            }
+            Some(
+                RunState::ParentEnded | RunState::AssignmentRejected | RunState::ContextPressure,
+            ) => Signal::Stopped(task.phase),
             None => Signal::Wait(WaitReason::HostUnknown),
             Some(state @ (RunState::Ended | RunState::Gone | RunState::Rejected)) => {
                 settled(task, observation, role, Err(state))
@@ -400,9 +404,12 @@ fn settled(
     }
     match report {
         None => missing(),
-        Some(Report::ReportReady(_) | Report::Blocked(_) | Report::Error(_)) => {
-            Signal::Failed(role)
-        }
+        Some(
+            Report::WaveComplete(_)
+            | Report::ReportReady(_)
+            | Report::Blocked(_)
+            | Report::Error(_),
+        ) => Signal::Failed(role),
         Some(Report::Question { prompt, options }) => Signal::Question(Question::Work {
             prompt: prompt.clone(),
             options: options.clone(),

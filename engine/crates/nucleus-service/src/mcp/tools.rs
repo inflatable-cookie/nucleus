@@ -848,6 +848,7 @@ struct TaskAddArgs {
     reference: Option<String>,
     review: Option<PullRequest>,
     planning_commit: Option<Head>,
+    manifest: Option<nucleus_core::batch::Manifest>,
 }
 
 async fn task_add(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
@@ -865,7 +866,7 @@ async fn task_add(service: &Service, actor: &McpActor, arguments: Value) -> Tool
                 review: args.review,
                 author_declaration: None,
                 planning_commit: args.planning_commit,
-                manifest: None,
+                manifest: args.manifest,
             },
             &authority,
             &scope,

@@ -100,6 +100,7 @@ pub struct LaunchRequest<'a> {
     pub binding: Binding,
     pub parent: Option<ParentRun>,
     pub reuse_parent: bool,
+    pub parent_binding: Option<Binding>,
     pub via: &'a Launch,
     pub profile: &'a RoleProfile,
     pub title: String,
@@ -1095,9 +1096,15 @@ impl TaskHost for T3Pass<'_> {
             .as_ref()
             .map(|parent| parent.thread.clone())
             .or_else(|| {
-                request
-                    .reuse_parent
-                    .then(|| parent_thread(Path::new(&request.binding.worktree_path)))
+                request.reuse_parent.then(|| {
+                    parent_thread(Path::new(
+                        &request
+                            .parent_binding
+                            .as_ref()
+                            .unwrap_or(&request.binding)
+                            .worktree_path,
+                    ))
+                })
             });
         let (dispatch, thread) = match request.via {
             Launch::Create if let Some(parent) = request.parent => (
@@ -1129,7 +1136,12 @@ impl TaskHost for T3Pass<'_> {
             dispatch,
             text: request.text,
         }
-        .inputs(request.instance, thread, request.started_at)
+        .inputs_with_parent_binding(
+            request.instance,
+            thread,
+            request.started_at,
+            request.parent_binding,
+        )
     }
     async fn observe_retained_role(
         &self,
@@ -1152,10 +1164,15 @@ impl TaskHost for T3Pass<'_> {
     }
 
     async fn observe_run(&self, run: &Run, now_ms: u64) -> Result<RunObservation, HostError> {
-        if run.revoked() || run.report().is_some() {
+        if run.revoked() {
             return Err(HostError::Binding);
         }
         let wire = Wire::read(run)?;
+        // A batch callback records the outcome while its child is still alive.
+        // The shard keeps its slot until this exact turn settles.
+        if run.report().is_some() && wire.parent_binding.is_none() {
+            return Err(HostError::Binding);
+        }
         if run.last_send_at_ms().is_none() && wire.assignment_too_large() {
             return Ok(assignment_rejected(run));
         }
@@ -1210,6 +1227,13 @@ impl TaskHost for T3Pass<'_> {
             .and_then(|thread| self.terminal_limit(thread, &message, routing.as_ref()));
         let state = if background_pending {
             RunState::Running
+        } else if state == RunState::Ended
+            && wire.parent_binding.is_some()
+            && thread
+                .as_ref()
+                .is_some_and(|thread| thread.context_pressure(&message))
+        {
+            RunState::ContextPressure
         } else if provider_limit.is_some() {
             RunState::UsageLimited
         } else if state == RunState::Ended
@@ -1252,7 +1276,7 @@ impl TaskHost for T3Pass<'_> {
         if !queued && let Some(parent) = &wire.parent {
             let projection = self
                 .host
-                .thread(&wire.binding, parent)
+                .thread(wire.parent_binding(), parent)
                 .await?
                 .ok_or(HostError::Uncertain)?;
             if let Some(run) = wire.delegated_parent_run()?
@@ -1474,7 +1498,7 @@ impl T3Pass<'_> {
         };
         if !self
             .host
-            .thread(&wire.binding, parent)
+            .thread(wire.parent_binding(), parent)
             .await?
             .is_some_and(|projection| projection.terminal_run(&parent_run))
         {
@@ -1710,6 +1734,7 @@ mod tests {
         };
         let wire = |method| Wire {
             binding: binding.clone(),
+            parent_binding: None,
             parent: None,
             method,
             selection: None,

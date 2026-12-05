@@ -607,7 +607,9 @@ impl Service {
     ) -> Result<Vec<Landing>, ServiceError> {
         let state = self.state.lock().await;
         let mut landings = Vec::new();
-        for id in state.store.dependencies(&identity.id)?.before_dispatch {
+        let execution = state.store.batch_execution(&identity.id)?;
+        let task = execution.as_ref().map_or(&identity.id, |shard| &shard.task);
+        for id in state.store.dependencies(task)?.before_dispatch {
             let (prerequisite, reference) = match state.store.row(&id) {
                 Ok(Some(row)) => (row.task.identity().clone(), row.reference().into_owned()),
                 Err(StoreError::UnreadableTask(row)) => (row.identity, row.reference),
@@ -618,12 +620,19 @@ impl Service {
                 .repository
                 .eq_ignore_ascii_case(&identity.repository)
                 && prerequisite.base == identity.base
-                && let Some(commit) = state.store.merge_commit(&id)?
             {
-                landings.push(Landing {
-                    prerequisite: reference,
-                    commit,
-                });
+                let batch_heads = state.store.batch_landings(&id)?;
+                for commit in state
+                    .store
+                    .merge_commit(&id)?
+                    .into_iter()
+                    .chain(batch_heads)
+                {
+                    landings.push(Landing {
+                        prerequisite: reference.clone(),
+                        commit,
+                    });
+                }
             }
         }
         Ok(landings)

@@ -509,6 +509,33 @@ impl Projection {
             .max_by_key(|activity| activity.started_at)
     }
 
+    pub(crate) fn context_pressure(&self, message_id: &str) -> bool {
+        self.delivery(message_id).1.is_some_and(|run| {
+            run.user_message_id.as_deref() == Some(message_id)
+                && matches!(run.status, Status::Failed)
+                && self
+                    .turn_items
+                    .as_deref()
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|item| {
+                        item.run_id.as_ref() == Some(&run.id)
+                            && item.kind == "error"
+                            && item.failure.as_ref().is_some_and(|failure| {
+                                matches!(
+                                    failure["code"].as_str(),
+                                    Some("context_length_exceeded" | "context_window_exceeded")
+                                ) || failure["message"].as_str().is_some_and(|message| {
+                                    let message = message.to_ascii_lowercase();
+                                    message.contains("context_length_exceeded")
+                                        || message.contains("exceeds the context window")
+                                        || message.contains("prompt is too long")
+                                })
+                            })
+                    })
+        })
+    }
+
     pub(crate) fn rejected_assignment(&self, message_id: &str) -> bool {
         if self.windowed {
             return false;

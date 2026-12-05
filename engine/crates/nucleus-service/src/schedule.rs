@@ -829,6 +829,7 @@ impl Service {
             })
             .collect();
         ranked.sort_unstable_by_key(|(rank, _)| *rank);
+        let dispatch_mode = state.dispatch_mode();
         // Read full task state and its gates only as far as the first eligible rank.
         for ((_, _, _, _, _, _, id), ready) in ranked {
             #[cfg(test)]
@@ -843,7 +844,7 @@ impl Service {
                 Phase::Queued | Phase::Working | Phase::Reviewing
             ) || occupied_slot(&task)
                 || limits.blocks(occupancy.slots, task.weight()).is_some()
-                || !state.dispatch_mode().allows_launch(task.first_launch())
+                || !dispatch_mode.allows_launch(state.first_launch(&task)?)
                 || task.hold().is_some()
                 || task.question().is_some()
                 || self.task_scope(task.identity()).is_err()
@@ -854,6 +855,7 @@ impl Service {
             #[cfg(test)]
             state.schedule.ranking_reads.update(|reads| reads + 1);
             if !state.store.is_batch(id)?
+                && state.batch_launch_wait(&task)?.is_none()
                 && !state.store.dependency_blocked(id)?
                 && !state.has_open_usage_decision(&task)?
             {

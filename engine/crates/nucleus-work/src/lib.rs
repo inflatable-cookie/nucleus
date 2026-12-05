@@ -712,8 +712,27 @@ fn remove_trash_tree(
 /// Derive the path used for a task checkout without opening the filesystem.
 #[must_use]
 pub fn checkout_path(root: &Path, repository: &str, task: &str) -> PathBuf {
-    let bucket = hex::encode(Sha256::digest(repository.as_bytes()));
-    root.join(bucket).join(format!("ns-{task}"))
+    let bucket = root.join(hex::encode(Sha256::digest(repository.as_bytes())));
+    if let Some((parent, shard)) = task.rsplit_once("-s")
+        && parent
+            .strip_prefix("t-")
+            .is_some_and(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        && shard.parse::<u8>().is_ok_and(|index| index < 32)
+    {
+        return bucket
+            .join(format!("ns-{parent}"))
+            .join(format!("s{shard}"));
+    }
+    bucket.join(format!("ns-{task}"))
+}
+
+/// Local custody evidence for an interrupted batch wave.
+pub struct WaveObservation {
+    pub head: Head,
+    pub clean: bool,
+    /// One entry per commit in ancestry order. A commit with missing or
+    /// ambiguous trailers has no checkpoint.
+    pub commits: Vec<(Head, Option<String>)>,
 }
 
 impl<'a> Worktrees<'a> {
@@ -1009,6 +1028,112 @@ impl Checkout<'_> {
         } else {
             Ok(Workspace::Dirty)
         }
+    }
+
+    /// Create the task directory used by the shared read-only ACP parent.
+    ///
+    /// # Errors
+    /// Returns an error if the location is occupied or the work root changes.
+    pub fn ensure_batch_parent(&self) -> Result<(), WorkError> {
+        let relative = self
+            .path
+            .strip_prefix(self.worktrees.root.path())
+            .map_err(|_| WorkError::WrongCheckout)?;
+        let _step = self.admit()?;
+        self.worktrees.root.ensure_child(relative)?;
+        self.batch_parent_exists().and_then(|exists| {
+            if exists {
+                Ok(())
+            } else {
+                Err(WorkError::MissingCheckout)
+            }
+        })
+    }
+
+    /// Check the ACP parent directory without treating it as a Git worktree.
+    ///
+    /// # Errors
+    /// Returns an error if another checkout occupies the parent directory.
+    pub fn batch_parent_exists(&self) -> Result<bool, WorkError> {
+        if !self.present()? {
+            return Ok(false);
+        }
+        if !missing(&self.path.join(".git"))? {
+            return Err(WorkError::WrongCheckout);
+        }
+        Ok(true)
+    }
+
+    /// Retire the read-only ACP parent directory once it is empty.
+    ///
+    /// # Errors
+    /// Returns an error if the path cannot be verified or removal fails.
+    pub fn remove_empty_batch_parent(&self) -> Result<(), WorkError> {
+        if !self.batch_parent_exists()? {
+            return Ok(());
+        }
+        let _step = self.admit()?;
+        match fs::remove_dir(&self.path) {
+            Ok(()) => Ok(()),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::DirectoryNotEmpty | ErrorKind::NotFound
+                ) =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Read the branch tip, workspace cleanliness and wave trailers from Git.
+    ///
+    /// # Errors
+    /// Returns an error if custody or ancestry cannot be verified.
+    pub fn observe_wave(&self, checkpoint: &Head) -> Result<WaveObservation, WorkError> {
+        let workspace = self.observe()?;
+        let (head, clean) = match workspace {
+            Workspace::Clean(head) => (head, true),
+            Workspace::Dirty => (self.owned_identity()?.head_oid().parse()?, false),
+            Workspace::Absent => return Err(WorkError::MissingCheckout),
+        };
+        if !self.contains_in_graph(checkpoint, &head, CommitGraph::Original)? {
+            return Err(WorkError::WrongBranchHead);
+        }
+        let mut commits = Vec::new();
+        if &head != checkpoint {
+            let range = format!("{checkpoint}..{head}");
+            let log = self.git_named(
+                &self.path,
+                &[
+                    "--no-replace-objects",
+                    "log", "--reverse", "--topo-order",
+                    "--format=%H%x09%(trailers:key=Nucleus-Wave-Checkpoint,valueonly,separator=%x1f,unfold=true)",
+                    &range,
+                ],
+                "git log wave checkpoint trailers".into(),
+            )?;
+            for line in log.lines().filter(|line| !line.is_empty()) {
+                let (sha, trailer) = line.split_once('\t').unwrap_or((line, ""));
+                let trailer = trailer.trim();
+                commits.push((
+                    sha.parse()?,
+                    (!trailer.is_empty() && !trailer.contains('\u{1f}'))
+                        .then(|| trailer.to_owned()),
+                ));
+            }
+            if commits.last().is_none_or(|(sha, _)| sha != &head) {
+                return Err(WorkError::NotUpdated(
+                    "Wave commit inventory is incomplete.",
+                ));
+            }
+        }
+        Ok(WaveObservation {
+            head,
+            clean,
+            commits,
+        })
     }
 
     /// Observe the owned checkout for terminal task retirement. A folder at the

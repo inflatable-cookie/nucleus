@@ -171,10 +171,18 @@ impl T3 {
     ) -> Option<Vec<(String, PathBuf)>> {
         let candidate = |(id, row): (&String, &Arc<Value>)| {
             let path = Path::new(row["worktreePath"].as_str()?);
-            (!closed_row(row)
-                && path.parent().and_then(Path::parent) == Some(root)
-                && row["branch"].as_str() == path.file_name().and_then(|name| name.to_str()))
-            .then(|| (id.clone(), path.to_owned()))
+            let name = path.file_name()?.to_str()?;
+            let direct =
+                path.parent().and_then(Path::parent) == Some(root) && row["branch"] == name;
+            let shard = path
+                .parent()
+                .filter(|parent| parent.parent().and_then(Path::parent) == Some(root))
+                .and_then(Path::file_name)
+                .and_then(|parent| parent.to_str())
+                .is_some_and(|parent| {
+                    name.starts_with('s') && row["branch"] == format!("{parent}-{name}")
+                });
+            (!closed_row(row) && (direct || shard)).then(|| (id.clone(), path.to_owned()))
         };
         self.rpc.with_shell(|shell| {
             let rows = &shell?.rows;

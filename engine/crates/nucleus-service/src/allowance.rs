@@ -127,7 +127,7 @@ impl State {
         task: &Task,
         wait: Option<WaitReason>,
     ) -> Result<bool, StoreError> {
-        if !task.has_reserved_run() {
+        if !task.has_reserved_run() || self.store.batch_execution(&task.identity().id)?.is_some() {
             return Ok(false);
         }
         let mut observation = self.allowance_observation(task, wait, None);
@@ -180,16 +180,28 @@ impl Service {
         &self,
         row: &TaskRow,
     ) -> Result<Option<Action>, ServiceError> {
-        let task = &row.task;
-        if !task.has_reserved_run()
-            || task
-                .run()
-                .is_some_and(|run| run.last_send_at_ms().is_some())
+        let execution = &row.task;
+        if execution
+            .run()
+            .is_some_and(|run| run.last_send_at_ms().is_some())
         {
             return Ok(None);
         }
         let mut state = self.state.lock().await;
+        let parent = state
+            .store
+            .batch_execution(&execution.identity().id)?
+            .map(|shard| self.lookup(&state, &shard.task))
+            .transpose()?;
+        let row = parent.as_ref().unwrap_or(row);
+        let task = &row.task;
+        if parent.is_none() && !task.has_reserved_run() {
+            return Ok(None);
+        }
         let mut observation = state.allowance_observation(task, None, None);
+        if parent.is_some() {
+            observation.charging = state.store.batch_charging(&task.identity().id)?;
+        }
         let allowance = state.store.allowance(&task.identity().id)?;
         let view = allowance.view(task, observation.elapsed_ms);
         if !view.exhausted {

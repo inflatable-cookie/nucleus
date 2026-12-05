@@ -6,8 +6,8 @@ use sha2::{Digest, Sha256};
 
 use crate::settings_domains::{RemovedProject, RemovedRepository};
 use crate::{
-    PUBLIC_NUMBER, ProjectSettings, Projects, SettingsFile, SettingsSnapshot, StorageError, Store,
-    StoreError, TASK_COLUMNS, decode_task, numbers,
+    BATCH_LIFECYCLE, PUBLIC_NUMBER, ProjectSettings, Projects, SettingsFile, SettingsSnapshot,
+    StorageError, Store, StoreError, TASK_COLUMNS, decode_task, numbers,
 };
 
 #[cfg(test)]
@@ -231,7 +231,7 @@ fn preview(
         .collect();
     let origins = serde_json::to_string(&origins)?;
     let mut query = connection.prepare_cached(&format!(
-        "SELECT {TASK_COLUMNS}, version FROM tasks
+        "SELECT {TASK_COLUMNS}, version, {BATCH_LIFECYCLE} FROM tasks
          WHERE {PROJECT_TASK} AND (phase NOT IN ('done','cancelled') OR run IS NOT NULL
                OR json_extract(threads, '$.worker') IS NOT NULL
                OR json_extract(threads, '$.reviewer') IS NOT NULL)

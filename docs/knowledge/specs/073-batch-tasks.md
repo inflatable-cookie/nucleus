@@ -142,8 +142,8 @@ original manifest order (`ordinal`).
 The engine validates the brief, manifest and repository route before inserting
 `tasks`, `batch_configs`, `batch_shards` and `batch_items` in one SQLite
 transaction. Because the manifest lives in `batch_items` rather than
-`tasks.brief`, the brief stays small and readable. Until shard execution is
-available, admitted batches remain queued and do not dispatch as ordinary tasks.
+`tasks.brief`, the brief stays small and readable. Final-review batches
+dispatch by shard. Per-wave review batches remain queued until Cut 3.
 
 ## Durable store model
 
@@ -236,6 +236,12 @@ CREATE TABLE batch_items (
 CREATE INDEX batch_items_shard_state
   ON batch_items (task_id, shard_index, state, ordinal);
 ```
+
+For final review, each shard has an internal execution key for the standard
+role, review, merge and cleanup machinery. It has no public task number.
+The engine updates the shard, its execution state and the parent phase in the
+same transaction. Shard children bind to their own worktrees and share the
+parent's ACP session.
 
 ### Parent `tasks.phase` and attention aggregation
 
@@ -461,7 +467,12 @@ Committed `done` items record `commit_sha = head` and `wave_number = wave`.
 2. When no `pending`, `leased` or sweepable `failed` items remain:
    - If `shard.head == shard.base_head` (zero committed code changes) and
      `failed == 0`, no PR is needed; the shard moves directly to `done`.
-   - Otherwise, the shard enters `pr_publishing`: its retained worker pushes
+   - With failed items and zero committed changes, Cut 2 leaves the shard
+     blocked, keeps its checkout, and shows the failed count on the parent.
+     The planner can read the failures in the task history, submit a corrected
+     manifest, and cancel the blocked batch. Cut 3 adds the exception
+     disposition and guided retry.
+   - With committed changes, the shard enters `pr_publishing`: its retained worker pushes
      `shard.branch` to `origin`, opens **one non-draft PR** targeting `task.base`
      with a structured corpus summary (`done`, `skipped`, and any remaining
      `failed` items), and reports standard `{"work": {"head": "<shard.head>",

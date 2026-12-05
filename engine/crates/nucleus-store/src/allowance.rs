@@ -27,6 +27,8 @@ const MINUTE_MS: u64 = 60_000;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Allowance {
     affected_tests: bool,
+    #[serde(default)]
+    shard_count: u32,
     used_ms: u64,
     since_ms: Option<u64>,
     extensions: u32,
@@ -88,6 +90,7 @@ impl Allowance {
             .and_then(|policy| policy.complexity)
             .unwrap_or_default();
         MINUTE_MS
+            * u64::from(self.shard_count.max(1))
             * match (complexity, self.affected_tests) {
                 (Complexity::VeryLow | Complexity::Low, false) => 60,
                 (Complexity::VeryLow | Complexity::Low, true) => 120,
@@ -115,6 +118,12 @@ pub(crate) fn admit(
         )?;
     }
     Ok(())
+}
+
+pub(crate) fn scale_batch(tx: &Transaction<'_>, id: &str, shards: u32) -> Result<(), StoreError> {
+    let mut allowance = read(tx, id)?;
+    allowance.shard_count = shards;
+    write(tx, id, &allowance)
 }
 
 impl Store {

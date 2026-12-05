@@ -104,7 +104,12 @@ pub(super) fn materialize_lane_documents(
     Ok(())
 }
 
-fn write_owned(parent: &Path, path: &Path, bytes: &[u8], mode: u32) -> Result<(), ServiceError> {
+pub(super) fn write_owned(
+    parent: &Path,
+    path: &Path,
+    bytes: &[u8],
+    mode: u32,
+) -> Result<(), ServiceError> {
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.write_all(bytes)?;
     file.as_file()

@@ -254,6 +254,9 @@ impl Service {
             .as_ref()
             .is_some_and(|stored| stored.stage == ParentStage::Blocked);
         // Delegation needs a live run and node before its role reservation can be frozen.
+        let launch_allowed = state
+            .dispatch_mode()
+            .allows_launch(state.first_launch(task)?);
         let preparing = delivery.as_ref().is_some_and(|record| {
             record.version == row.version
                 && task.run().is_none()
@@ -262,9 +265,10 @@ impl Service {
                     || state.wait_reason(id) == Some(WaitReason::Starting),
                     |checkpoint| checkpoint.preparing_launch,
                 )
-                && state.dispatch_mode().allows_launch(task.first_launch())
+                && launch_allowed
         });
-        let active_role = self.active_parent_role(task, &checkout);
+        let active_role = self.active_parent_role(task, &checkout)
+            || self.batch_has_active_children(state, task)?;
         // Keep an attached turn through shell startup. New writes still require
         // the synchronized shell, and a stored prompt keeps its exact identity.
         let restoring = delivery.is_some()
@@ -530,8 +534,16 @@ impl Service {
                                 && !wants_parent_hold(
                                     row,
                                     dispatch,
-                                    preparing && dispatch.allows_launch(row.task.first_launch()),
-                                    self.active_parent_role(&row.task, &checkout),
+                                    preparing
+                                        && dispatch.allows_launch(
+                                            state
+                                                .first_launch(&row.task)
+                                                .map_err(|_| HostError::Uncertain)?,
+                                        ),
+                                    self.active_parent_role(&row.task, &checkout)
+                                        || self
+                                            .batch_has_active_children(state, &row.task)
+                                            .map_err(|_| HostError::Uncertain)?,
                                     crate::now_ms(),
                                 )
                         {

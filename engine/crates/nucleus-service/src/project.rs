@@ -69,7 +69,17 @@ impl Service {
     /// Every stored task is in the registry's scope when its ID is well formed.
     #[expect(clippy::unused_self, reason = "task reads ask the service")]
     pub(super) fn task_scope(&self, identity: &Identity) -> Result<(), ServiceError> {
-        check_task_id(&identity.id)
+        let id = &identity.id;
+        if id.len() > 64
+            && let Some((parent, shard)) = id.rsplit_once("-s")
+            && shard.len() <= 2
+            && shard.bytes().all(|byte| byte.is_ascii_digit())
+            && shard.parse::<u8>().is_ok_and(|index| index < 32)
+        {
+            // Admission still applies the regular limit to public task IDs.
+            return check_task_id(parent);
+        }
+        check_task_id(id)
     }
 
     /// The registered repository and project which own a task's origin and base.

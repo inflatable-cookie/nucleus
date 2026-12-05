@@ -36,6 +36,17 @@ pub(super) struct Assignment {
     pub(super) size: PromptSize,
 }
 
+pub(super) fn batch_assignment(text: String) -> Assignment {
+    let total = text.encode_utf16().count();
+    Assignment {
+        text,
+        size: PromptSize {
+            total,
+            sections: BTreeMap::from([("batch", total)]),
+        },
+    }
+}
+
 pub(super) fn report_reminder(
     task: &Task,
     prior: &Run,
@@ -490,12 +501,12 @@ impl Prompt<'_> {
         );
     }
 
-    fn bound_command(&self, verb: &str) -> String {
+    pub(super) fn bound_command(&self, verb: &str) -> String {
         bound_command(self.command, verb, self.ticket)
     }
 }
 
-fn bound_command(command: &Path, verb: &str, ticket: &Path) -> String {
+pub(super) fn bound_command(command: &Path, verb: &str, ticket: &Path) -> String {
     format!(
         "{} {verb} --ticket {}",
         shell_path(command),

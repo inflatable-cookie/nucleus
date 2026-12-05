@@ -532,7 +532,13 @@ impl Service {
         let number = source.admit(&mut state.store, &task, caller, facts)?;
         let wait = admission_wait(blocked, requested_permission);
         state.apply_task_wait(&task, wait, true);
-        if wait.is_none() && task.first_launch() {
+        let executions = state.store.batch_execution_ids(&task.identity().id)?;
+        if !executions.is_empty() {
+            self.wake_batch_executions(&mut state, &executions)?;
+        } else if wait.is_none()
+            && task.first_launch()
+            && !state.store.is_batch(&task.identity().id)?
+        {
             state.enqueue_capacity(&task)?;
         }
         if requested_permission {
