@@ -3,6 +3,11 @@ import { capabilityLevels } from "../../shared/schema/settings/capability";
 import { plannerModelSchema } from "../../shared/schema/settings/capacity";
 import { projectRemovalCleanupSchema } from "../../shared/schema/project-management";
 import {
+  createdMcpTokenSchema,
+  mcpTokenListSchema,
+  mcpTokenSchema,
+} from "../../shared/schema/mcp-tokens";
+import {
   CANONICAL_PROVIDERS,
   THINKING_LEVELS,
 } from "../../shared/profile-vocabulary";
@@ -522,6 +527,19 @@ export function createRustApi(fetcher: typeof fetch = fetch) {
         decision,
         planning(project, `/decisions/${encodeURIComponent(id)}/answer`),
         json("POST", value),
+      ),
+    mcpTokens: () => board.read(mcpTokenListSchema, "/settings/mcp-tokens"),
+    createMcpToken: (name: string) =>
+      board.read(
+        createdMcpTokenSchema,
+        "/settings/mcp-tokens",
+        json("POST", { name }),
+      ),
+    revokeMcpToken: (id: string) =>
+      board.read(
+        mcpTokenSchema,
+        `/settings/mcp-tokens/${encodeURIComponent(id)}/revoke`,
+        json("POST", {}),
       ),
   };
 }

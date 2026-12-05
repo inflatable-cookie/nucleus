@@ -93,6 +93,12 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   thread in an active project. Keep credentials and pairing material out of
   the reason. After a conflict, failure or lost reply, check
   `nucleus planner.actions` before reading a fresh revision or retrying.
+- Manage named MCP client tokens as an operator with `nucleus mcp.token.create NAME`
+  (prints the token once), `nucleus mcp.token.list` and
+  `nucleus mcp.token.revoke ID_OR_NAME`, or in Board Settings → MCP Tokens.
+  External HTTP clients connect to the loopback `/mcp` endpoint with a Bearer
+  token; local stdio clients run `nucleus mcp` with `--token`, `--token-env VAR`
+  or `NUCLEUS_MCP_TOKEN` and `--endpoint`.
 - On the operator's instruction, read Profiles with `nucleus profiles.get`
   and use `nucleus profiles.set REVISION --reason TEXT`. Pipe a JSON object
   with `profiles`, `pausedGroups` or both. Each supplied list replaces the

@@ -18,6 +18,7 @@ export const settingsViews = [
   // nucleus#1526: every work-volume path is a setting; Storage holds storage and backup placement.
   { id: "storage", label: "Storage", short: "Storage" },
   { id: "github-accounts", label: "GitHub", short: "GitHub" },
+  { id: "mcp-tokens", label: "MCP Tokens", short: "MCP" },
   { id: "devices", label: "Devices", short: "Devices" },
 ] as const;
 

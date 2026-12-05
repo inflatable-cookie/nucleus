@@ -1362,6 +1362,14 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   let githubFlowCount = 0;
   let invalidGitHubResponse = false;
   let githubSignOutGate: Promise<void> | undefined;
+  const mcpPath = "/settings/mcp-tokens";
+  let mcpTokens: Array<{
+    id: string;
+    name: string;
+    createdAtMs: number;
+    lastUsedAtMs: number | null;
+    revokedAtMs: number | null;
+  }> = [];
   const githubFlowView = () => {
     const id = `fixture-flow-${githubFlowCount}`;
     switch (githubFlow) {
@@ -1617,6 +1625,38 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
         return Response.json(githubSettings);
       }
       assert.fail("Unexpected GitHub settings request " + method + " " + route);
+    }
+    if (path.startsWith("/api/engine" + mcpPath)) {
+      assert.ok(operator, "planner sessions make no MCP token settings requests");
+      const route = path.slice(("/api/engine" + mcpPath).length);
+      const method = init?.method ?? "GET";
+      const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined;
+      if (method === "GET" && route === "") return Response.json(mcpTokens);
+      if (method === "POST" && route === "") {
+        const name = (body as { name: string }).name.trim();
+        const created = {
+          id: `tok-${mcpTokens.length + 1}`,
+          name,
+          createdAtMs: now,
+          lastUsedAtMs: null,
+          revokedAtMs: null,
+        };
+        mcpTokens = [...mcpTokens, created];
+        return Response.json({ ...created, token: `nmcp_${"b".repeat(64)}` });
+      }
+      const revokeMatch = /^\/([^/]+)\/revoke$/.exec(route);
+      if (method === "POST" && revokeMatch) {
+        let updated: (typeof mcpTokens)[number] | undefined;
+        mcpTokens = mcpTokens.map((entry) => {
+          if (entry.id === revokeMatch[1]) {
+            updated = { ...entry, revokedAtMs: now + 1_000 };
+            return updated;
+          }
+          return entry;
+        });
+        return Response.json(updated);
+      }
+      assert.fail("Unexpected MCP token request " + method + " " + route);
     }
     const domain = /^\/api\/engine\/settings\/(\w+)$/.exec(path)?.[1] as keyof typeof views | undefined;
     if (domain) {
@@ -2256,6 +2296,23 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   assert.equal(githubSettings.accounts.length, 0);
   t.diagnostic("GitHub Settings covered default and configured reviewers, device sign-in, cancel, expiry, reconnect, explicit sign-out and public fields.");
 
+  await click("MCP Tokens");
+  await eventually(() => selector("MCP endpoint URL")?.textContent === "http://127.0.0.1:4319/mcp",
+    "MCP Tokens shows the loopback Streamable HTTP URL");
+  const tokenNameInput = dom.window.document.querySelector<HTMLInputElement>('input[aria-label="Token name"]');
+  assert.ok(tokenNameInput);
+  const inputSetter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")?.set;
+  inputSetter?.call(tokenNameInput, "gemini-desktop");
+  tokenNameInput.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  await eventually(() => selector("Create token")?.getAttribute("aria-disabled") !== "true", "Create token enables for non-empty name");
+  await click("Create token");
+  await eventually(() => selector("Plaintext MCP token")?.textContent === `nmcp_${"b".repeat(64)}`,
+    "MCP Tokens reveals the newly created plaintext token once");
+  await eventually(() => Boolean(selector("Revoke gemini-desktop")), "active token appears with Revoke control");
+  await click("Revoke gemini-desktop");
+  await eventually(() => !selector("Revoke gemini-desktop") && text().includes("Revoked"),
+    "revoking an MCP token updates the built board immediately");
+
   await click("Profiles");
   await eventually(() => Boolean(selector("Fixture worker, all roles: 49 of 49 recent assignments")), "profile usage renders");
   const toggle = selector("Disable Fixture worker");
@@ -2524,6 +2581,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   await eventually(() => Boolean(selector("Fixture worker: On")), "the scoped planner sees the stored profile");
   assert.equal(selector("Fixture worker: On")?.getAttribute("aria-disabled"), "true");
   assert.equal(selector("GitHub"), null, "a planner session never has the GitHub Settings tab");
+  assert.equal(selector("MCP Tokens"), null, "a planner session never has the MCP Tokens Settings tab");
   await eventually(() => Boolean(selector("Fixture worker, all roles: 50 of 50 recent assignments")), "the planner also sees recorded usage");
   assert.equal(planningReads().length, afterProjectSettings);
 

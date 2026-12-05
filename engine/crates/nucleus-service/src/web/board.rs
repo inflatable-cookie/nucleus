@@ -264,6 +264,7 @@ impl Board {
             .merge(super::github_accounts::routes(
                 "/api/engine/settings/github-accounts",
             ))
+            .merge(super::mcp_tokens::routes("/api/engine/settings/mcp-tokens"))
             .nest(
                 "/api/engine/planning/{project}",
                 super::planning::project_routes(),

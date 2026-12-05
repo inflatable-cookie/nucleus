@@ -1,4 +1,5 @@
 mod ensure;
+mod mcp;
 mod planning;
 mod serve_log;
 mod supervise;
@@ -53,7 +54,7 @@ const T3_CALLER_KEY: &str = "NUCLEUS_ENGINE_T3_CALLER_KEY";
 #[command(name = "nucleus", about = "Run the Nucleus task engine")]
 struct Cli {
     /// The local engine API address for task commands [default: 127.0.0.1:4319].
-    #[arg(long, global = true)]
+    #[arg(long, global = true, value_parser = parse_endpoint)]
     endpoint: Option<SocketAddr>,
     #[command(subcommand)]
     action: Action,
@@ -67,6 +68,8 @@ enum Action {
         #[arg(long, hide = true)]
         ensure_launcher: Option<PathBuf>,
     },
+    /// Serve Nucleus MCP over newline-delimited JSON-RPC 2.0 on stdio.
+    Mcp(mcp::Args),
     /// Start the local engine if a verified instance is not running.
     Ensure(ensure::Args),
     /// Enable the engine and optionally set its storage placement and overrides.
@@ -321,6 +324,13 @@ async fn main() -> Result<()> {
             if let Err(error) = nucleus_acp::run(named, ensure_launcher).await {
                 // Runtime shutdown can wait indefinitely for Tokio's blocking stdin read.
                 eprintln!("Error: {error:?}");
+                std::process::exit(1);
+            }
+            Ok(())
+        }
+        Action::Mcp(args) => {
+            if let Err(error) = mcp::run(endpoint, args).await {
+                eprintln!("Error: {error}");
                 std::process::exit(1);
             }
             Ok(())
@@ -1010,6 +1020,28 @@ fn control_key(name: &str) -> Result<[u8; 32]> {
     hex::decode_to_slice(secret(name)?, &mut key)
         .map_err(|_| format!("{name} must contain 64 hex digits"))?;
     Ok(key)
+}
+
+fn parse_endpoint(raw: &str) -> std::result::Result<SocketAddr, String> {
+    if let Ok(address) = raw.parse::<SocketAddr>() {
+        return Ok(address);
+    }
+    let candidate = raw.strip_prefix("http://").map_or(raw, |rest| {
+        rest.strip_suffix("/mcp")
+            .or_else(|| rest.strip_suffix('/'))
+            .unwrap_or(rest)
+    });
+    if let Ok(address) = candidate.parse::<SocketAddr>() {
+        return Ok(address);
+    }
+    if let Some(port) = candidate.strip_prefix("localhost:")
+        && let Ok(port) = port.parse::<u16>()
+    {
+        return Ok(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port));
+    }
+    Err(format!(
+        "invalid local endpoint '{raw}'; expected HOST:PORT or http://127.0.0.1:PORT/mcp"
+    ))
 }
 
 fn loopback(address: SocketAddr) -> Result<()> {
