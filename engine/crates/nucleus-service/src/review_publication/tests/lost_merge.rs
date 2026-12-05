@@ -1,7 +1,7 @@
 //! Spec 070 ruling 77: a merge whose response was lost.
 
 use nucleus_core::{CommandError, Head, OperatorDecline, Phase, Repair};
-use nucleus_store::{MergeAttempts, MergeClaim, planning::DecisionAnswerInput};
+use nucleus_store::{MergeAttempts, MergeBinding, MergeClaim, planning::DecisionAnswerInput};
 
 use super::*;
 use crate::planning::DecisionAnswerSource;
@@ -245,8 +245,39 @@ async fn an_unanswered_merge_is_resent_a_minute_apart_then_handed_to_the_operato
 
 #[tokio::test]
 async fn a_merge_made_on_github_closes_the_operator_question_without_another_send() {
-    let (remote, _home, service, server) = approved(&[MergeReply::Lost; 3]).await;
-    let service = exhaust(service, &remote).await;
+    let (remote, _home, service, server) = approved(&[]).await;
+    let row = service.task(TASK).await.unwrap();
+    let pr = row.task.pull_request().unwrap();
+    let binding = MergeBinding {
+        pull_url: pr.url.clone(),
+        head: pr.head.clone(),
+        base: service.fixture().start.clone(),
+    };
+    let mut task = row.task.clone();
+    assert!(task.ask_operator_to_merge(&pr.head));
+    {
+        let mut state = service.state.lock().await;
+        for elapsed_ms in [0, 60_000, 120_000] {
+            assert!(matches!(
+                state
+                    .store
+                    .claim_merge_attempt(TASK, binding.clone(), START + elapsed_ms)
+                    .unwrap(),
+                MergeClaim::Claimed(_)
+            ));
+        }
+    }
+    service
+        .save(&row, task, &event("question_asked"))
+        .await
+        .unwrap();
+    let service = restarted(service, &remote, 900_000);
+    assert_eq!(unanswered(&service).await, Some(3));
+    assert_eq!(
+        service.task(TASK).await.unwrap().task.operator_question(),
+        Some(&binding.head)
+    );
+
     remote.merged.store(true, Ordering::Relaxed);
     assert_eq!(
         advance(&service).await.unwrap(),
@@ -257,7 +288,7 @@ async fn a_merge_made_on_github_closes_the_operator_question_without_another_sen
         Action::Advance(Phase::Closing)
     );
     assert!(service.task(TASK).await.unwrap().task.question().is_none());
-    assert_eq!(sent(&remote), 3);
+    assert_eq!(sent(&remote), 0);
     server.abort();
 }
 
@@ -834,31 +865,32 @@ async fn a_later_verified_contradiction_hands_off_the_receipt_before_the_open_de
 }
 
 #[tokio::test]
-async fn a_third_unanswered_write_can_be_due_at_its_readback() {
-    three_unanswered_before_worker_recovery(true).await;
-}
-
-#[tokio::test]
-async fn three_unanswered_writes_take_precedence_over_worker_recovery_on_the_next_pass() {
-    three_unanswered_before_worker_recovery(false).await;
-}
-
-async fn three_unanswered_before_worker_recovery(at_readback: bool) {
-    const BRIEF: &str = "worker";
+async fn three_unanswered_writes_take_precedence_over_worker_recovery() {
     let remote = ForgeFixture::new(10, Delivery::Saved);
+    let (_home, service, server) = create_service(&remote).await;
+    for (brief, at_readback) in [("worker-readback", true), ("worker-next-pass", false)] {
+        three_unanswered_before_worker_recovery(&service, &remote, brief, at_readback).await;
+    }
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+}
+
+async fn three_unanswered_before_worker_recovery(
+    service: &Service,
+    remote: &ForgeFixture,
+    brief: &str,
+    at_readback: bool,
+) {
+    let before = sent(remote);
+    *remote.graphql_reply.lock().unwrap() = None;
     remote
         .merge_replies
         .lock()
         .unwrap()
         .extend([MergeReply::Lost; 3]);
-    remote
-        .pull_changes
-        .lock()
-        .unwrap()
-        .push(("/head/ref", json!("ns-worker")));
-    let (_home, service, server) = create_service(&remote).await;
+    *remote.pull_changes.lock().unwrap() = vec![("/head/ref", json!(format!("ns-{brief}")))];
     let head = &service.fixture().start;
-    let (task, mut observation) = crate::tests::code_task_at_merge(BRIEF, head);
+    let (task, mut observation) = crate::tests::code_task_at_merge(brief, head);
     service
         .state
         .lock()
@@ -871,7 +903,7 @@ async fn three_unanswered_before_worker_recovery(at_readback: bool) {
         )
         .unwrap();
     let pass = || async {
-        let row = service.task(BRIEF).await.unwrap();
+        let row = service.task(brief).await.unwrap();
         Box::pin(service.advance(&row, &service.host.fixture_pass()))
             .await
             .unwrap()
@@ -883,16 +915,16 @@ async fn three_unanswered_before_worker_recovery(at_readback: bool) {
             .lock()
             .await
             .store
-            .merge_attempts(BRIEF, &pr.url, head)
+            .merge_attempts(brief, &pr.url, head)
             .unwrap()
             .unwrap()
             .unanswered
     };
     for elapsed_ms in [0, 60_000] {
-        at(&service, elapsed_ms);
+        at(service, elapsed_ms);
         assert_eq!(pass().await, WAITING);
     }
-    at(&service, 120_000);
+    at(service, 120_000);
     let conflict = || {
         let mut checks = forge_checks(head);
         let pr = &mut checks["data"]["repository"]["pullRequest"];
@@ -905,7 +937,7 @@ async fn three_unanswered_before_worker_recovery(at_readback: bool) {
         let release = async {
             remote.held.notified().await;
             assert_eq!(attempts().await, 3);
-            at(&service, 180_000);
+            at(service, 180_000);
             conflict();
             remote.release.notify_one();
         };
@@ -913,21 +945,20 @@ async fn three_unanswered_before_worker_recovery(at_readback: bool) {
     } else {
         assert_eq!(pass().await, WAITING);
         conflict();
-        at(&service, 179_999);
+        at(service, 179_999);
         assert_eq!(pass().await, WAITING);
-        at(&service, 180_000);
+        at(service, 180_000);
         pass().await
     };
-    assert_eq!(sent(&remote), 3);
-    assert_eq!(attempts().await, 3);
+    assert_eq!(sent(remote) - before, 3, "{brief}");
+    assert_eq!(attempts().await, 3, "{brief}");
     observation.forge = nucleus_core::Observed::Known(service.command_forge(&task).await.unwrap());
     assert_eq!(
         nucleus_core::decide(&task, &observation),
-        Action::Advance(Phase::Working)
+        Action::Advance(Phase::Working),
+        "{brief}"
     );
-    assert_eq!(result, HANDED_OVER);
-    server.abort();
-    assert!(server.await.unwrap_err().is_cancelled());
+    assert_eq!(result, HANDED_OVER, "{brief}");
 }
 
 fn journal_detail(service: &Service, kind: &str) -> String {
@@ -1438,14 +1469,7 @@ fn unreadable_graphql_reply(label: &str, head: &Head) -> (StatusCode, Value) {
 
 #[tokio::test]
 async fn unreadable_graphql_checks_hand_off_contradicted_receipt_and_exhausted_attempts() {
-    for label in [
-        "http_502",
-        "graphql_errors",
-        "missing_rollup",
-        "partial_error_matching",
-        "errors_null",
-        "envelope_array",
-    ] {
+    for label in ["http_502", "graphql_errors"] {
         // Contradicted receipt: respects 60s deadline, then hands off without another write,
         // and later closes cleanly on a confirmed merge.
         let (remote, _home, service, server) = approved(&[MergeReply::MergedReceiptStale]).await;
@@ -1489,12 +1513,7 @@ async fn unreadable_graphql_checks_hand_off_contradicted_receipt_and_exhausted_a
 
 #[tokio::test]
 async fn unreadable_graphql_checks_hand_off_three_unanswered_attempts_without_fourth_write() {
-    for label in [
-        "http_502",
-        "graphql_errors",
-        "missing_rollup",
-        "errors_null",
-    ] {
+    for label in ["http_502", "graphql_errors"] {
         let (remote, _home, mut service, server) = approved(&[MergeReply::Lost; 4]).await;
         let head = service.fixture().start.clone();
         for attempt in 1..=3 {

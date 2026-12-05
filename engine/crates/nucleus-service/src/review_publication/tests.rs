@@ -808,22 +808,18 @@ async fn set_dispatch(api: &Router, mode: &str) {
 
 /// Publish Stop while the pass is inside its last preflight read, or while its
 /// write waits for the account behind another request.
-async fn stop_before_egress(write: &str, queued: bool) {
-    let remote = ForgeFixture::new(10, Delivery::Saved);
-    let (_home, service, server) = create_service(&remote).await;
-    let service = Arc::new(service);
-    let operator = crate::Controller {
-        credential: [2; 32],
-        authority: nucleus_core::Authority::Operator {
-            actor: "fixture".into(),
-        },
-    };
-    let api = crate::router(service.clone(), [operator]);
-    let instance = record_report(&service, Review::Approve).await;
+async fn stop_before_egress(
+    service: &Service,
+    remote: &ForgeFixture,
+    api: &Router,
+    instance: &str,
+    write: &str,
+    queued: bool,
+) {
     let (route, nth, waiting) = if write == "merge" {
         assert_eq!(
-            advance(&service).await.unwrap(),
-            Action::Advance(Phase::Merging)
+            service.task(TASK).await.unwrap().task.phase(),
+            Phase::Merging
         );
         // The pass and the merge preflight each read the PR and its checks.
         // The merge's third PR read already holds the write's account turn, so a
@@ -841,10 +837,10 @@ async fn stop_before_egress(write: &str, queued: bool) {
         }
     };
     remote.hold_nth(route, nth);
-    let (result, ()) = tokio::join!(advance(&service), async {
+    let (result, ()) = tokio::join!(advance(service), async {
         remote.held.notified().await;
         if !queued {
-            set_dispatch(&api, "stopped").await;
+            set_dispatch(api, "stopped").await;
             remote.release.notify_one();
             return;
         }
@@ -863,13 +859,13 @@ async fn stop_before_egress(write: &str, queued: bool) {
                     .lock()
                     .await
                     .store
-                    .review_publication(TASK, &instance)
+                    .review_publication(TASK, instance)
                     .unwrap()
                     .is_none()
             {
                 tokio::task::yield_now().await;
             }
-            set_dispatch(&api, "stopped").await;
+            set_dispatch(api, "stopped").await;
             remote.release.notify_one();
         });
         user.unwrap();
@@ -887,8 +883,8 @@ async fn stop_before_egress(write: &str, queued: bool) {
         .merge_attempts(TASK, &pull_url, &head);
     assert_eq!(attempts.unwrap(), None);
     // Paused drains admitted work, so it permits the write again.
-    set_dispatch(&api, if queued { "paused" } else { "running" }).await;
-    let resumed = advance(&service).await;
+    set_dispatch(api, if queued { "paused" } else { "running" }).await;
+    let resumed = advance(service).await;
     assert_eq!(sent(), 1, "{write}, queued: {queued}: {resumed:?}");
     if write == "merge" {
         assert_eq!(
@@ -901,20 +897,32 @@ async fn stop_before_egress(write: &str, queued: bool) {
         assert_eq!(posts[0].1["commit_id"], json!(head));
         assert_eq!(posts[0].1["event"], "APPROVE");
     }
-    server.abort();
 }
 
 #[tokio::test]
-async fn acknowledged_stop_withholds_a_review_until_dispatch_permits_it() {
+async fn acknowledged_stop_withholds_review_and_merge_until_dispatch_permits_them() {
     for queued in [false, true] {
-        Box::pin(stop_before_egress("review", queued)).await;
-    }
-}
-
-#[tokio::test]
-async fn acknowledged_stop_withholds_a_merge_until_dispatch_permits_it() {
-    for queued in [false, true] {
-        Box::pin(stop_before_egress("merge", queued)).await;
+        let remote = ForgeFixture::new(10, Delivery::Saved);
+        let (_home, service, server) = create_service(&remote).await;
+        let service = Arc::new(service);
+        let operator = crate::Controller {
+            credential: [2; 32],
+            authority: nucleus_core::Authority::Operator {
+                actor: "fixture".into(),
+            },
+        };
+        let api = crate::router(service.clone(), [operator]);
+        let instance = record_report(&service, Review::Approve).await;
+        for write in ["review", "merge"] {
+            if queued && write == "merge" {
+                set_dispatch(&api, "running").await;
+            }
+            Box::pin(stop_before_egress(
+                &service, &remote, &api, &instance, write, queued,
+            ))
+            .await;
+        }
+        server.abort();
     }
 }
 
@@ -1096,13 +1104,10 @@ async fn changed_review_authority_invalidates_publication_wait_with_same_label()
 }
 
 #[tokio::test]
-async fn repeated_throttles_of_the_first_write_allow_later_publication() {
-    Box::pin(assert_throttled_publication(false)).await;
-}
-
-#[tokio::test]
-async fn throttled_resubmission_rechecks_the_original_before_retrying() {
-    Box::pin(assert_throttled_publication(true)).await;
+async fn repeated_throttles_allow_later_publication_and_recheck_the_original_on_resubmission() {
+    for resubmission in [false, true] {
+        Box::pin(assert_throttled_publication(resubmission)).await;
+    }
 }
 
 async fn assert_throttled_publication(resubmission: bool) {

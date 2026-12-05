@@ -188,6 +188,7 @@ struct Request {
     body: Option<Value>,
 }
 
+#[derive(Clone)]
 struct FixtureReply {
     status: u16,
     headers: &'static str,
@@ -2077,37 +2078,52 @@ async fn open_pr_evidence_survives_graphql_check_failures_and_blocks_merge() {
         .as_object_mut()
         .unwrap()
         .remove("statusCheckRollup");
+    let mut partial_error_matching = checks('a', "SUCCESS");
+    partial_error_matching["errors"] =
+        json!([{"type": "INTERNAL", "message": "check field unavailable"}]);
+    let mut errors_null = checks('a', "SUCCESS");
+    errors_null["errors"] = Value::Null;
     let failures = [
-        FixtureReply::ok(json!({"errors":[{"message":"checks unavailable","type":"INTERNAL"}]})),
-        FixtureReply::ok(missing_rollup),
-        FixtureReply {
-            status: 502,
-            headers: "",
-            body: json!({"message": "Bad Gateway"}),
-        },
+        (
+            "graphql_errors",
+            FixtureReply::ok(
+                json!({"errors":[{"message":"checks unavailable","type":"INTERNAL"}]}),
+            ),
+        ),
+        ("missing_rollup", FixtureReply::ok(missing_rollup)),
+        (
+            "partial_error_matching",
+            FixtureReply::ok(partial_error_matching),
+        ),
+        ("errors_null", FixtureReply::ok(errors_null)),
+        ("envelope_array", FixtureReply::ok(json!([]))),
+        (
+            "http_502",
+            FixtureReply {
+                status: 502,
+                headers: "",
+                body: json!({"message": "Bad Gateway"}),
+            },
+        ),
     ];
-    for failure in failures {
+    for (label, failure) in failures {
         let (forge, calls) = scripted(vec![
             Some(FixtureReply::ok(pull('a', false))),
-            Some(FixtureReply {
-                status: failure.status,
-                headers: failure.headers,
-                body: failure.body.clone(),
-            }),
+            Some(failure.clone()),
         ]);
-        assert_eq!(forge.observe(&target).await.unwrap(), expected);
-        assert_eq!(calls.join().unwrap().len(), 2);
+        assert_eq!(forge.observe(&target).await.unwrap(), expected, "{label}");
+        assert_eq!(calls.join().unwrap().len(), 2, "{label}");
 
         let (forge, calls) = scripted(vec![
             Some(FixtureReply::ok(pull('a', false))),
-            Some(FixtureReply {
-                status: failure.status,
-                headers: failure.headers,
-                body: failure.body.clone(),
-            }),
+            Some(failure.clone()),
         ]);
-        assert_eq!(forge.observe_for_merge(&target).await.unwrap(), expected);
-        assert_eq!(calls.join().unwrap().len(), 2);
+        assert_eq!(
+            forge.observe_for_merge(&target).await.unwrap(),
+            expected,
+            "{label}"
+        );
+        assert_eq!(calls.join().unwrap().len(), 2, "{label}");
 
         let (forge, calls) = scripted(vec![
             Some(FixtureReply::ok(pull('a', false))),
@@ -2117,14 +2133,15 @@ async fn open_pr_evidence_survives_graphql_check_failures_and_blocks_merge() {
             .merge_and_readback(&task_with_approval(), &target, false, admit_merge)
             .await
             .expect("preflight preserves open PR");
-        assert_eq!(attempt.write, MergeWrite::Skipped);
-        assert_eq!(attempt.observed.unwrap(), expected);
+        assert_eq!(attempt.write, MergeWrite::Skipped, "{label}");
+        assert_eq!(attempt.observed.unwrap(), expected, "{label}");
         let requests = calls.join().unwrap();
-        assert_eq!(requests.len(), 2);
+        assert_eq!(requests.len(), 2, "{label}");
         assert!(
             requests
                 .iter()
-                .all(|request| !request.method_and_path.starts_with("PUT "))
+                .all(|request| !request.method_and_path.starts_with("PUT ")),
+            "{label}"
         );
     }
 
