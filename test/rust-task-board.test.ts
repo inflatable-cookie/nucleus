@@ -1739,6 +1739,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       }
       return Response.json(view);
     }
+    if (path === "/api/engine/planning/fixture/milestones") return Response.json([]);
     if (path === "/api/engine/planning/fixture/plan")
       return Response.json({
         version: 1, idle: false,
@@ -1815,7 +1816,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   await eventually(() => menuCounts.every((label) => Boolean(selector(label))),
     "planning and decision counts settle before any navigation");
   assert.ok(stream, "the board subscribed to engine changes");
-  const initialPlanningReads = ["decisions?pending=true", "items", "plan"].map((key) => `/api/engine/planning/fixture/${key}`);
+  const initialPlanningReads = ["decisions?pending=true", "items", "milestones", "plan"].map((key) => `/api/engine/planning/fixture/${key}`);
   assert.deepEqual(planningReads().sort(), initialPlanningReads, "one store read per collection in scope");
   const notices = () => [...dom.window.document.querySelectorAll('[role="alert"]')].map(alert => alert.textContent ?? "");
   assert.ok(notices().some(message => message.includes("Project damaged") && message.includes("fixture decision damaged-decision")));
@@ -1850,12 +1851,12 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   assert.ok(notices().some(message => message.includes("Project damaged")));
   damagedProject = false;
   await eventually(() => Boolean(selector("Needs you, 0")), "a decision change updates the menu outside Needs you");
-  assert.deepEqual(planningReads().slice(3), [initialPlanningReads[0]]);
+  assert.deepEqual(planningReads().slice(4), [initialPlanningReads[0]]);
   const beforeSourceEdit = taskReads();
   emit("planning");
   await eventually(() => taskReads() > beforeSourceEdit, "a source item edit refreshes task lane membership");
-  await eventually(() => planningReads().length >= 6, "a planning change refreshes plans and items");
-  assert.deepEqual(planningReads().slice(4).sort(), initialPlanningReads.slice(1));
+  await eventually(() => planningReads().length >= 8, "a planning change refreshes plans and items");
+  assert.deepEqual(planningReads().slice(5).sort(), initialPlanningReads.slice(1));
   await eventually(() => text().includes("Standalone task"), "task title renders");
   const header = (card: HTMLElement, state: string, age: string) => {
     const ageText = [...card.querySelectorAll("div")].find(

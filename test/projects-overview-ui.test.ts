@@ -1070,3 +1070,31 @@ test("the Projects entry opens the overview, a tab stays on the board, and a lea
     false,
   );
 });
+
+
+test("project Plan groups milestone members alongside ungrouped lanes", async () => {
+  const inputs = await boardInputs();
+  const { projectOverviewColumns } = await import("../client/board/projects-overview");
+  const plan = {
+    project: "acowtancy", version: 1, author: null, createdAt: null,
+    entries: [{ lane: "member", horizon: "now" as const, note: "" }, { lane: "other", horizon: "next" as const, note: "" }],
+    milestones: [{ projectId: "acowtancy", id: "m", revision: 1, title: "Checkpoint", scope: "", targetKind: "checkpoint" as const, status: "check_in" as const, waitingState: "operator_conversation" as const, members: [{ laneKey: "member", state: "active" as const, laneStatus: "done" as const }] }],
+  };
+  const columns = projectOverviewColumns({ ...inputs, plans: [plan] });
+  const { ui, render } = await mountOverview(inputs);
+  ui.update(render({ columns }));
+  ui.press("Plan in Acowtancy");
+  const milestone = textOf(ui.get("Milestone Checkpoint"));
+  assert.match(milestone, /1 of 1 lanes done/);
+  assert.match(milestone, /Waiting for planner conversation/);
+  assert.match(milestone, /member/);
+  assert.match(textOf(ui.get("Acowtancy plan")), /Next.*other/);
+  const failed = { ...plan.milestones[0]!, status: "qa_failed" as const, waitingState: "qa_failed" as const, currentBarrier: { attempt: 2, state: "closed" as const, phase: "qa" as const, verdict: "fail" as const, pinSha: "123456789abcdef", qaResult: { verdict: "fail" as const, faults: ["Broken test"] } } };
+  const terminal = { ...failed, id: "settled", title: "Old milestone", status: "settled" as const };
+  const cancelled = { ...failed, id: "cancelled", title: "Cancelled milestone", status: "cancelled" as const };
+  ui.update(render({ columns: projectOverviewColumns({ ...inputs, plans: [{ ...plan, milestones: [failed, terminal, cancelled] }] }) }));
+  const failure = textOf(ui.get("Milestone Checkpoint"));
+  assert.match(failure, /QA needs attention.*Barrier 2.*fail.*123456789abc.*Broken test/);
+  assert.equal(ui.query("Milestone Old milestone"), undefined);
+  assert.equal(ui.query("Milestone Cancelled milestone"), undefined);
+});

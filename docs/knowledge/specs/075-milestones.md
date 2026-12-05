@@ -1,6 +1,6 @@
 # Spec 075 — Scope-bound milestones and barrier orchestration
 
-Status: approved design (Tom, 2026-12-04; updated 2026-12-05); Cuts 1–2 built, Cut 3 (Board) pending
+Status: approved design (Tom, 2026-12-04; updated 2026-12-05); Cuts 1–3 built
 Audience: planners, Board and engine maintainers
 
 ## Problem and authority

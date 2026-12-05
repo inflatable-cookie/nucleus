@@ -5,6 +5,7 @@ import type {
   LeadListFacts,
   Project,
   ProjectPlan,
+  ProjectPlanWithMilestones,
 } from "../shared/contracts";
 import {
   HORIZON_HINTS,
@@ -36,6 +37,7 @@ import {
   type Colors,
 } from "./controls";
 import { ReopenHelp } from "./lane-mark-done";
+import { MilestoneGroup } from "./milestone-group";
 import { LaneSequenceProgress } from "./lane-sequence";
 import {
   cardRow,
@@ -765,7 +767,7 @@ function CappedScroll({
 
 export type RoadmapSection = {
   project: Project;
-  latest?: ProjectPlan;
+  latest?: ProjectPlanWithMilestones;
   /** The latest save's own membership, as stored; `latest` is the live projection. */
   saved?: ProjectPlan;
   error?: string;
@@ -849,10 +851,12 @@ export function ProjectRoadmapView({
     lanes: scopedLanes,
     leads,
   });
+  const milestones = (latest?.milestones ?? []).filter((item) => item.status !== "settled" && item.status !== "cancelled");
+  const grouped = new Set(milestones.flatMap((item) => item.members.filter((member) => member.state === "active").map((member) => member.laneKey)));
   const sideBySide = roadmapSideBySide(width, forceStacked);
   const stacked = !sideBySide;
   const column = (horizon: PlanHorizon) => {
-    const steps = roadmap[horizon];
+    const steps = roadmap[horizon].filter((step) => !grouped.has(step.lane));
     const cards = (
       <>
         {steps.map((step) => (
@@ -1087,6 +1091,24 @@ export function ProjectRoadmapView({
           />
         </CappedScroll>
       )}
+      <CappedScroll active={sideBySide}>
+      {milestones.map((milestone) => {
+        const members = milestone.members.filter((member) => member.state === "active");
+        return (
+          <MilestoneGroup key={milestone.id} milestone={milestone} c={c}>
+            {members.map((member) => {
+              const lane = laneFor(member.laneKey);
+              const step = [...roadmap.now, ...roadmap.next, ...roadmap.later, ...roadmap.unplanned].find((entry) => entry.lane === member.laneKey);
+              return step ? <LaneCard key={member.laneKey} step={step} lane={lane} onOpen={() => onOpenLane(member.laneKey)} onOpenTask={onOpenTask} c={c} /> : (
+                <Pressable key={member.laneKey} accessibilityRole="button" accessibilityLabel={`Open lane ${lane?.title ?? member.laneKey}`} onPress={() => onOpenLane(member.laneKey)} style={{ padding: space.sm, borderRadius: radius.panel, backgroundColor: r.raised }}>
+                  <Text style={body(c)}>{lane?.title ?? member.laneKey} · {member.laneStatus === "done" ? "Done" : member.laneStatus === "dropped" ? "Abandoned" : member.laneStatus === "open" ? "Open" : "Status unavailable"}</Text>
+                </Pressable>
+              );
+            })}
+          </MilestoneGroup>
+        );
+      })}
+      </CappedScroll>
       {latest && <Banner plan={latest} lanes={scopedLanes} group={group} c={c} />}
       {!latest && group === "dormant" && (
         <Banner lanes={scopedLanes} group={group} c={c} />
@@ -1107,6 +1129,7 @@ export function ProjectRoadmapView({
       )}
       {latest &&
         !latest.entries.length &&
+        !milestones.length &&
         group !== "dormant" && (
           <Text style={{ ...body(c), color: r.muted }}>
             {unplanned.length
@@ -1115,10 +1138,10 @@ export function ProjectRoadmapView({
           </Text>
         )}
       <CappedScroll active={sideBySide}>
-        {roadmap.unplanned.length > 0 && (
+        {roadmap.unplanned.some((step) => !grouped.has(step.lane)) && (
           <View style={{ gap: space.xs, paddingBottom: space.sm }}>
             <GroupHeader title="Other sequenced lanes" c={c} />
-            {roadmap.unplanned.map((step) => (
+            {roadmap.unplanned.filter((step) => !grouped.has(step.lane)).map((step) => (
               <LaneCard
                 key={step.lane} step={step} lane={laneFor(step.lane)}
                 onOpen={() => onOpenLane(step.lane)} onOpenTask={onOpenTask} c={c}
@@ -1126,7 +1149,7 @@ export function ProjectRoadmapView({
             ))}
           </View>
         )}
-        {roadmap.done.length > 0 && (
+        {roadmap.done.some((item) => !grouped.has(item.lane)) && (
           <View
             accessibilityLabel="Finished lanes"
             style={{
@@ -1136,12 +1159,12 @@ export function ProjectRoadmapView({
           >
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`Finished lanes, ${roadmap.done.length}`}
+              accessibilityLabel={`Finished lanes, ${roadmap.done.filter((item) => !grouped.has(item.lane)).length}`}
               accessibilityState={{ expanded: finished }}
               onPress={() => setFinished(!finished)}
             >
               <Text style={{ ...body(c), color: r.muted }}>
-                {finished ? "▾" : "▸"} Finished lanes · {roadmap.done.length}
+                {finished ? "▾" : "▸"} Finished lanes · {roadmap.done.filter((item) => !grouped.has(item.lane)).length}
               </Text>
             </Pressable>
             {finished && (
@@ -1153,7 +1176,7 @@ export function ProjectRoadmapView({
                   rowGap: space.xxs,
                 }}
               >
-                {roadmap.done.map((item) => {
+                {roadmap.done.filter((item) => !grouped.has(item.lane)).map((item) => {
                   const sequence = laneFor(item.lane)?.sequence;
                   return (
                     <View
