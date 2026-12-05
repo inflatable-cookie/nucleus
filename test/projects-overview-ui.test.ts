@@ -729,6 +729,7 @@ test("plan cards summarize sequence steps and open lane detail", async () => {
         id: "build",
         type: "stage",
         title: "Build",
+        instructions: "",
         status: "active",
         leads: [
           { leadId: "a", taskId: "a" },
@@ -739,6 +740,7 @@ test("plan cards summarize sequence steps and open lane detail", async () => {
         id: "review",
         type: "checkpoint",
         title: "Review",
+        instructions: "",
         status: "pending",
         leads: [],
       },
@@ -746,6 +748,7 @@ test("plan cards summarize sequence steps and open lane detail", async () => {
         id: "ship",
         type: "stage",
         title: "Ship",
+        instructions: "",
         status: "pending",
         leads: [{ leadId: "c" }],
       },
