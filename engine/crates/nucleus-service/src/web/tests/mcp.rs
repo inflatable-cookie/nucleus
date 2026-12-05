@@ -258,6 +258,11 @@ async fn mcp_protocol_handshake_catalog_auth_and_http_boundary() {
         "task_next",
         "task_history",
         "attention_list",
+        "lane_sequence_get",
+        "lane_sequence_set",
+        "lane_sequence_assess",
+        "lane_checkpoint_prepare",
+        "lane_wakeup_acknowledge",
         "plan_set",
         "lane_put",
         "lane_status",
@@ -300,6 +305,9 @@ async fn mcp_protocol_handshake_catalog_auth_and_http_boundary() {
         "board_revoke",
         "decision_answer",
         "inbox_answer",
+        "lane_sequence_authorize",
+        "lane_sequence_revoke",
+        "lane_checkin_answer",
         "mcp_token_create",
         "mcp_token_revoke",
     ] {
@@ -1435,4 +1443,229 @@ async fn board_browser_session_manages_mcp_tokens_with_operator_authority() {
     assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
 
     host.abort();
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise real MCP and operator HTTP gates with concurrent promotion"
+)]
+async fn mcp_lane_sequence_promotion_uses_operator_grant_and_current_integration_head() {
+    const PROJECT: &str = crate::tests::REGISTERED_PROJECT;
+    let tip = Arc::new(AtomicBool::new(false));
+    let moved = Arc::clone(&tip);
+    let (forge, forge_server) = serve_forge(Router::new().route(
+        &format!("/repos/{REPOSITORY}/branches/main"),
+        axum::routing::get(move || async move {
+            let head = if moved.load(Ordering::Relaxed) {
+                "b"
+            } else {
+                "a"
+            };
+            Json(json!({"name":"main", "commit":{"sha":head.repeat(40)}}))
+        }),
+    ))
+    .await;
+    let (_home, service) = registry_fixture(forge);
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+    );
+    let (_, token) = create_mcp_token(&api, "planner-one").await;
+    let (_, other_token) = create_mcp_token(&api, "planner-two").await;
+    let lane = call_tool(&api,&token,"lane_put",json!({
+        "project":PROJECT, "key":"mcp-server","version":0,"title":"Sequence","aim":"Ship staged work","document":"",
+    })).await;
+    assert_eq!(lane["isError"], false, "{lane}");
+    let lead = call_tool(&api,&token,"item_add",json!({
+        "project":PROJECT,"kind":"lead","title":"Implement example","body":SAMPLE_BRIEF,"lanes":["mcp-server"],
+    })).await;
+    assert_eq!(lead["isError"], false, "{lead}");
+    let lead = lead["structuredContent"]["id"].as_str().unwrap();
+    let plan = json!({"project":PROJECT,"lane":"mcp-server","revision":0,"reason":"First sequence","steps":[
+        {"id":"stage","type":"stage","title":"Implement","leads":[{"leadId":lead}]},
+        {"id":"review","type":"checkpoint","kind":"operator_review","title":"Review delivery"},
+    ]});
+    let saved = call_tool(&api, &token, "lane_sequence_set", plan.clone()).await;
+    assert_eq!(saved["structuredContent"]["revision"], 1, "{saved}");
+    let read = call_tool(
+        &api,
+        &token,
+        "lane_sequence_get",
+        json!({"project":PROJECT,"lane":"mcp-server"}),
+    )
+    .await;
+    assert_eq!(read["structuredContent"]["authorization"], Value::Null);
+    assert_eq!(
+        call_tool(&api, &token, "lane_sequence_set", plan).await["isError"],
+        true
+    );
+    let ordinary = json!({"project":PROJECT,"id":lead});
+    assert_eq!(
+        call_tool(&api, &token, "item_promote", ordinary.clone()).await["isError"],
+        true
+    );
+
+    let grant_path = format!("/v1/planning/{PROJECT}/lanes/mcp-server/sequence/authorizations");
+    let response = api
+        .clone()
+        .oneshot(
+            Request::post(&grant_path)
+                .header(HOST, LOCAL_HOST)
+                .header(CONTENT_TYPE, "application/json")
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::from(r#"{"revision":1}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        response.status(),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+    ));
+    let grant =
+        json_body(post_as(&api, &grant_path, &BOARD_KEY, &json!({"revision":1})).await).await;
+    let fence =
+        json!({"revision":1,"stepId":"stage","authorizationId":grant["authorization"]["id"]});
+    let attention = call_tool(&api, &token, "attention_list", json!({"project":PROJECT})).await;
+    let wake = &attention["structuredContent"]["laneWakeups"][0];
+    assert_eq!(wake["kind"], "lane_step_ready");
+    assert_eq!(wake["transition"], "ready");
+    assert_eq!(wake["boundary"], "review");
+
+    let assessment = |main: &str| {
+        json!({
+            "project":PROJECT,"lane":"mcp-server","lead":lead,
+            "assessment":{"fence":fence,"itemVersion":grant["leadVersions"][lead],"head":main.repeat(40),"outcome":"ready","reason":"Integration and queue checked"},
+        })
+    };
+    let checked = call_tool(&api, &token, "lane_sequence_assess", assessment("a")).await;
+    assert_eq!(checked["isError"], false, "{checked}");
+    let promote = |assessment: &Value| {
+        json!({
+            "project":PROJECT,"id":lead,"sequence":{"lane":"mcp-server","fence":fence,"assessmentId":assessment["structuredContent"]["id"]},
+        })
+    };
+    tip.store(true, Ordering::Relaxed);
+    let stale = call_tool(&api, &token, "item_promote", promote(&checked)).await;
+    assert_eq!(stale["isError"], true);
+    assert!(
+        stale.to_string().contains("integration head changed"),
+        "{stale}"
+    );
+    let current = call_tool(&api, &token, "lane_sequence_assess", assessment("b")).await;
+    let promotion = promote(&current);
+    let (first, second) = tokio::join!(
+        call_tool(&api, &token, "item_promote", promotion.clone()),
+        call_tool(&api, &other_token, "item_promote", promotion),
+    );
+    assert_eq!(first["isError"], false, "{first}");
+    assert_eq!(second["isError"], false, "{second}");
+    assert_ne!(
+        first["structuredContent"]["created"],
+        second["structuredContent"]["created"]
+    );
+    let a = &first["structuredContent"]["task"]["identity"]["id"];
+    let b = &second["structuredContent"]["task"]["identity"]["id"];
+    assert_eq!(a, b);
+    assert!(a.is_string(), "{first}");
+    let cancelled = call_tool(&api, &token, "task_cancel", json!({"task":a})).await;
+    assert_eq!(cancelled["isError"], false, "{cancelled}");
+    service.reconcile_lane_sequences().await.unwrap();
+    service.reconcile_lane_sequences().await.unwrap();
+    let attention = call_tool(&api, &token, "attention_list", json!({"project":PROJECT})).await;
+    let wakes = attention["structuredContent"]["laneWakeups"]
+        .as_array()
+        .unwrap();
+    assert_eq!(wakes.len(), 1, "{attention}");
+    assert_eq!(wakes[0]["transition"], "halted");
+    assert_eq!(wakes[0]["evidence"][0]["state"], "cancelled");
+    let acknowledged = call_tool(
+        &api,
+        &token,
+        "lane_wakeup_acknowledge",
+        json!({"project":PROJECT,"id":wakes[0]["id"]}),
+    )
+    .await;
+    assert_eq!(acknowledged["isError"], false);
+    let attention = call_tool(&api, &token, "attention_list", json!({"project":PROJECT})).await;
+    assert_eq!(attention["structuredContent"]["laneWakeups"], json!([]));
+    forge_server.abort();
+    assert!(forge_server.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
+async fn mcp_can_prepare_a_reached_checkpoint_handoff_under_its_exact_revision() {
+    const PROJECT: &str = crate::tests::REGISTERED_PROJECT;
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+    );
+    let (_, token) = create_mcp_token(&api, "checkpoint-planner").await;
+    let lane = call_tool(&api,&token,"lane_put",json!({
+        "project":PROJECT,"key":"release","version":0,"title":"Release","aim":"Review the release","document":"",
+    })).await;
+    assert_eq!(lane["isError"], false, "{lane}");
+    let sequence = call_tool(
+        &api,
+        &token,
+        "lane_sequence_set",
+        json!({
+            "project":PROJECT,"lane":"release","revision":0,"reason":"Stage review","steps":[
+                {"id":"review","type":"checkpoint","kind":"decision","title":"Review"}
+            ],
+        }),
+    )
+    .await;
+    assert_eq!(sequence["isError"], false, "{sequence}");
+    let grant = format!("/v1/planning/{PROJECT}/lanes/release/sequence/authorizations");
+    assert_eq!(
+        post_as(&api, &grant, &BOARD_KEY, &json!({"revision":1}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    service.reconcile_lane_sequences().await.unwrap();
+    let attention = call_tool(&api, &token, "attention_list", json!({"project":PROJECT})).await;
+    let wake = &attention["structuredContent"]["laneWakeups"][0];
+    assert_eq!(wake["transition"], "reached");
+    assert_eq!(wake["boundary"], "review");
+    let draft = call_tool(&api,&token,"lane_checkpoint_prepare",json!({
+        "project":PROJECT,"lane":"release","handoff":{"revision":1,"wakeupId":wake["id"],"summary":"Checks clear. Ask the operator to review whether to proceed."},
+    })).await;
+    assert_eq!(draft["isError"], false, "{draft}");
+    let conflict = call_tool(&api,&token,"lane_checkpoint_prepare",json!({
+        "project":PROJECT,"lane":"release","handoff":{"revision":1,"wakeupId":wake["id"],"summary":"A competing draft."},
+    })).await;
+    assert_eq!(conflict["isError"], true);
+    let next = call_tool(
+        &api,
+        &token,
+        "lane_sequence_get",
+        json!({"project":PROJECT,"lane":"release"}),
+    )
+    .await;
+    let sequence = &next["structuredContent"];
+    assert_eq!(sequence["status"], "reached");
+    assert_eq!(sequence["authorization"]["state"], "superseded");
+    assert_eq!(sequence["handoff"], draft["structuredContent"]);
+    assert_eq!(
+        post_as(&api, &grant, &BOARD_KEY, &json!({"revision":1}))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
 }

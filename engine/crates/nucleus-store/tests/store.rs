@@ -19,6 +19,8 @@ use rusqlite::Connection;
 mod numbers;
 #[path = "store/planning.rs"]
 mod planning;
+#[path = "store/sequence_execution.rs"]
+mod sequence_execution;
 
 /// A save that charges no allowance time.
 const IDLE: AllowanceObservation = AllowanceObservation {
@@ -1506,7 +1508,7 @@ fn a_schema_fourteen_database_upgrades_with_its_rows() {
     let mut store = Store::open(&storage).expect("upgrade");
 
     let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
-    assert_eq!(stored_version(&db), 21);
+    assert_eq!(stored_version(&db), 22);
     let live = row(&store, "live");
     assert_eq!((live.version, live.number), (1, Some(1)));
     assert_eq!(
@@ -1608,7 +1610,7 @@ fn a_schema_fifteen_database_keeps_its_notices_per_recipient() {
 
     let store = Store::open(&storage).expect("upgrade");
 
-    assert_eq!(stored_version(&db), 21);
+    assert_eq!(stored_version(&db), 22);
     assert_eq!(
         store.completion_notices("done").unwrap(),
         [

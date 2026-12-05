@@ -302,6 +302,7 @@ fn assert_removal_evicts_finished_steps(path: RemovalPath) {
             .unwrap();
     }
     for table in [
+        "lane_step_wakeups",
         "checkpoint_checkins",
         "lane_authorizations",
         "lane_step_leads",
@@ -1620,7 +1621,10 @@ fn sequence_revisions_validate_membership_and_bound_authority() {
     reason = "verify migration and retained stage evidence across reopen"
 )]
 fn sequence_upgrade_preserves_existing_lanes_and_completed_steps_are_immutable() {
-    use nucleus_store::planning::{SequenceLead, SequenceStep};
+    use nucleus_store::planning::{
+        AssessmentOutcome, ItemSource, SequenceAssessmentInput, SequenceFence, SequenceLead,
+        SequenceStep,
+    };
     let scratch = tempfile::tempdir().unwrap();
     let storage = fixture_storage(scratch.path());
     let mut store = Store::open(&storage).unwrap();
@@ -1665,7 +1669,7 @@ fn sequence_upgrade_preserves_existing_lanes_and_completed_steps_are_immutable()
     db.execute_batch("INSERT INTO batch_shards (task_id, shard_index, phase, branch, threads) VALUES ('sequence-task', 0, 'queued', 'fixture', '{}');
         INSERT INTO batch_executions (execution_id, task_id, shard_index) VALUES ('sequence-task', 'sequence-task', 0);
         INSERT INTO batch_wave_receipts (execution_id, instance, run) VALUES ('sequence-task', 'instance', '{}');
-        DROP TABLE checkpoint_checkins; DROP TABLE lane_authorizations; DROP TABLE lane_step_leads; DROP TABLE lane_steps; DROP TABLE lane_sequence_revisions; PRAGMA user_version=20;").unwrap();
+        DROP TABLE lane_step_wakeups; DROP TABLE checkpoint_checkins; DROP TABLE lane_authorizations; DROP TABLE lane_step_leads; DROP TABLE lane_steps; DROP TABLE lane_sequence_revisions; PRAGMA user_version=20;").unwrap();
     drop(db);
     let mut store = Store::open(&storage).unwrap();
     let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
@@ -1694,11 +1698,51 @@ fn sequence_upgrade_preserves_existing_lanes_and_completed_steps_are_immutable()
     store
         .set_lane_sequence("project", "delivery", 0, vec![stage], "initial", STAMP)
         .unwrap();
+    store
+        .authorize_lane_sequence(
+            "project",
+            "delivery",
+            1,
+            "first-grant",
+            "operator",
+            "go",
+            STAMP,
+        )
+        .unwrap();
+    let item_version = store.items_with_times("project").unwrap()[0].version;
+    let assessment = store
+        .assess_sequence_lead(
+            &ItemSource {
+                project_id: "project".into(),
+                item_id: "lead".into(),
+            },
+            "delivery",
+            "example/fixture",
+            SequenceAssessmentInput {
+                fence: SequenceFence {
+                    revision: 1,
+                    step_id: "stage".into(),
+                    authorization_id: "first-grant".into(),
+                },
+                item_version,
+                repository: None,
+                head: "a".repeat(40).parse().unwrap(),
+                outcome: AssessmentOutcome::Ready,
+                reason: "Reviewed integration".into(),
+                repaired_brief: None,
+            },
+            STAMP,
+        )
+        .unwrap();
     drop(store);
     let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
     db.execute("UPDATE lane_steps SET status='active' WHERE id='stage'", [])
         .unwrap();
-    db.execute("UPDATE lane_step_leads SET task_id='sequence-task', assessment='evidence' WHERE step_id='stage'", []).unwrap();
+    db.execute(
+        "UPDATE lane_step_leads SET task_id='sequence-task' WHERE step_id='stage'",
+        [],
+    )
+    .unwrap();
     drop(db);
     let mut store = Store::open(&storage).unwrap();
     let current = store.lane_sequence("project", "delivery").unwrap();
@@ -1724,5 +1768,5 @@ fn sequence_upgrade_preserves_existing_lanes_and_completed_steps_are_immutable()
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(evidence, "evidence");
+    assert_eq!(evidence, serde_json::to_string(&assessment).unwrap());
 }

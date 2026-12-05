@@ -1,0 +1,1 @@
+Lane sequences now require assessed leads and an active operator authorization before promotion. Stages wait for every linked task to finish and surface ready, halted, and reached-checkpoint wakeups through T3 and MCP attention. MCP planners can also author sequences and record assessments.

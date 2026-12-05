@@ -425,6 +425,14 @@ impl Store {
         let next_state = match transition {
             TellDispatch::Send { notice, handle } => {
                 let id = ids.first().ok_or(StoreError::PlanningInput)?;
+                if id.starts_with(crate::planning::LANE_WAKEUP_PREFIX)
+                    && !tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM lane_step_wakeups WHERE id=?1 AND settled_at IS NULL)",
+                        [id], |row| row.get::<_, bool>(0),
+                    )?
+                {
+                    return Err(StoreError::PlanningConflict);
+                }
                 let oldest: Option<i64> = tx.query_row(
                     "SELECT max(first_at) FROM (
                        SELECT min(issued_at) AS first_at FROM tell_reply_handles

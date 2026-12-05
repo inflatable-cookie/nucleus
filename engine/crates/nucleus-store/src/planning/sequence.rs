@@ -1,9 +1,12 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use super::{Lane, LaneRecord, WriteAt, read};
+use super::{
+    CheckpointHandoff, Lane, LaneRecord, SequenceAssessment, WriteAt, read, sequence_execution,
+    sequence_handoff::checkpoint_handoff,
+};
 use crate::{Store, StoreError};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,20 +63,28 @@ pub struct LaneSequence {
     pub status: String,
     pub barrier: Option<String>,
     pub authorization: Option<SequenceAuthorization>,
+    pub assessments: Vec<SequenceAssessment>,
+    pub lead_versions: BTreeMap<String, i64>,
+    pub handoff: Option<CheckpointHandoff>,
+    pub material_drift_wakeup_id: Option<String>,
 }
 
 fn revision(db: &Connection, project: &str, lane: &str) -> Result<i64, StoreError> {
     Ok(db.query_row("SELECT coalesce(max(revision),0) FROM lane_sequence_revisions WHERE project_id=?1 AND lane_key=?2", params![project,lane], |r| r.get(0))?)
 }
 
-fn check_revision(current: i64, expected: i64) -> Result<(), StoreError> {
+pub(super) fn check_revision(current: i64, expected: i64) -> Result<(), StoreError> {
     if current != expected {
         return Err(StoreError::SequenceConflict { current });
     }
     Ok(())
 }
 
-fn read_sequence(db: &Connection, project: &str, lane: &str) -> Result<LaneSequence, StoreError> {
+pub(super) fn read_sequence(
+    db: &Connection,
+    project: &str,
+    lane: &str,
+) -> Result<LaneSequence, StoreError> {
     if read::<Lane>(db, LaneRecord, project, lane)?.is_none() {
         return Err(StoreError::PlanningMissing);
     }
@@ -103,7 +114,7 @@ fn read_sequence(db: &Connection, project: &str, lane: &str) -> Result<LaneSeque
             })?
             .collect::<Result<Vec<_>, _>>()?;
     }
-    let authorization = db.query_row("SELECT id,revision,start_step_id,end_step_id,actor,source,authorized_at,state,ended_at,reason,ended_by,end_reason FROM lane_authorizations WHERE project_id=?1 AND lane_key=?2 ORDER BY (state='active') DESC, authorized_at DESC, rowid DESC LIMIT 1", params![project,lane], |r| Ok(SequenceAuthorization { id:r.get(0)?,revision:r.get(1)?,start_step_id:r.get(2)?,end_step_id:r.get(3)?,actor:r.get(4)?,source:r.get(5)?,authorized_at:r.get(6)?,state:r.get(7)?,ended_at:r.get(8)?,reason:r.get(9)?,ended_by:r.get(10)?,end_reason:r.get(11)? })).optional()?;
+    let authorization = db.query_row("SELECT id,revision,start_step_id,end_step_id,actor,source,authorized_at,state,ended_at,reason,ended_by,end_reason FROM lane_authorizations WHERE project_id=?1 AND lane_key=?2 ORDER BY rowid DESC LIMIT 1", params![project,lane], |r| Ok(SequenceAuthorization { id:r.get(0)?,revision:r.get(1)?,start_step_id:r.get(2)?,end_step_id:r.get(3)?,actor:r.get(4)?,source:r.get(5)?,authorized_at:r.get(6)?,state:r.get(7)?,ended_at:r.get(8)?,reason:r.get(9)?,ended_by:r.get(10)?,end_reason:r.get(11)? })).optional()?;
     let status = if revision == 0 {
         "unconfigured"
     } else if steps.is_empty() {
@@ -115,16 +126,52 @@ fn read_sequence(db: &Connection, project: &str, lane: &str) -> Result<LaneSeque
             .map_or("complete", |step| step.status.as_str())
     }
     .to_owned();
-    let barrier = steps
-        .iter()
-        .find(|s| s.status != "done")
-        .map(|s| s.id.clone());
+    let current = steps.iter().find(|step| step.status != "done");
+    let lead_versions = match current.filter(|step| step.step_type == "stage") {
+        Some(step) => {
+            let mut query = db.prepare_cached(
+                "SELECT l.lead_id,c.version FROM lane_step_leads l JOIN planning_record_clocks c
+                 ON c.project=l.project_id AND c.kind='item' AND c.id=l.lead_id
+                 WHERE l.step_id=?1 AND l.revision=?2 AND l.task_id IS NULL",
+            )?;
+            query
+                .query_map(params![step.id, revision], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?
+                .collect::<Result<_, _>>()?
+        }
+        None => BTreeMap::new(),
+    };
+    let assessments = sequence_execution::assessments(db, project, lane, revision)?;
+    let handoff = current
+        .filter(|step| step.status == "reached")
+        .map(|step| checkpoint_handoff(db, project, lane, revision, &step.id))
+        .transpose()?
+        .flatten();
+    let material_drift_wakeup_id = current
+        .map(|step| {
+            sequence_execution::material_drift_wakeup(
+                db,
+                project,
+                lane,
+                step,
+                &assessments,
+                authorization.as_ref(),
+            )
+        })
+        .transpose()?
+        .flatten();
+    let barrier = current.map(|step| step.id.clone());
     Ok(LaneSequence {
         revision,
         steps,
         status,
         barrier,
         authorization,
+        assessments,
+        lead_versions,
+        handoff,
+        material_drift_wakeup_id,
     })
 }
 
@@ -134,7 +181,10 @@ impl Store {
     /// # Errors
     /// Returns an error if the lane or database cannot be read.
     pub fn lane_sequence(&self, project: &str, lane: &str) -> Result<LaneSequence, StoreError> {
-        read_sequence(&self.connection, project, lane)
+        let tx = self.connection.unchecked_transaction()?;
+        let sequence = read_sequence(&tx, project, lane)?;
+        tx.commit()?;
+        Ok(sequence)
     }
 
     /// Replace pending steps under an exact revision fence.
@@ -210,6 +260,7 @@ impl Store {
         let next = expected
             .checked_add(1)
             .ok_or(StoreError::PlanningConflict)?;
+        sequence_execution::settle_wakeups(&tx, project, lane, expected, None, at_ms)?;
         tx.execute("UPDATE lane_authorizations SET state='revoked',ended_at=?1,ended_by=?2,end_reason=?3 WHERE project_id=?4 AND lane_key=?5 AND state='active'", params![at_ms,stamp.actor,reason,project,lane])?;
         tx.execute(
             "INSERT INTO lane_sequence_revisions VALUES (?1,?2,?3,?4,?5,?6)",
@@ -254,6 +305,9 @@ impl Store {
             tx.execute("UPDATE lane_steps SET created_at=(SELECT created_at FROM lane_steps WHERE id=?1 AND revision=?2), updated_at=(SELECT updated_at FROM lane_steps WHERE id=?1 AND revision=?2) WHERE id=?1 AND revision=?3", params![step.id,expected,next])?;
             tx.execute("UPDATE lane_step_leads SET assessment=(SELECT old.assessment FROM lane_step_leads old WHERE old.step_id=?1 AND old.revision=?2 AND old.lead_id=lane_step_leads.lead_id), created_at=(SELECT old.created_at FROM lane_step_leads old WHERE old.step_id=?1 AND old.revision=?2 AND old.lead_id=lane_step_leads.lead_id), updated_at=(SELECT old.updated_at FROM lane_step_leads old WHERE old.step_id=?1 AND old.revision=?2 AND old.lead_id=lane_step_leads.lead_id) WHERE step_id=?1 AND revision=?3", params![step.id,expected,next])?;
         }
+        if steps.iter().any(|step| step.status == "reached") {
+            sequence_execution::reconcile_barrier(&tx, project, lane, at_ms)?;
+        }
         let result = read_sequence(&tx, project, lane)?;
         tx.commit()?;
         Ok(result)
@@ -277,6 +331,30 @@ impl Store {
         reason: &str,
         stamp: WriteAt<'_>,
     ) -> Result<LaneSequence, StoreError> {
+        self.authorize_lane_sequence_with_drift(
+            project, lane, expected, id, source, reason, None, stamp,
+        )
+    }
+
+    /// Authorize the next segment with explicit operator acknowledgement of any material drift.
+    ///
+    /// # Errors
+    /// Returns an error for invalid authorization or stale drift evidence.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "includes audit provenance and operator drift acknowledgement"
+    )]
+    pub fn authorize_lane_sequence_with_drift(
+        &mut self,
+        project: &str,
+        lane: &str,
+        expected: i64,
+        id: &str,
+        source: &str,
+        reason: &str,
+        drift_wakeup_id: Option<&str>,
+        stamp: WriteAt<'_>,
+    ) -> Result<LaneSequence, StoreError> {
         let at_ms = i64::try_from(stamp.at_ms).map_err(|_| StoreError::PlanningInput)?;
         let tx = self.write_transaction()?;
         let current = read_sequence(&tx, project, lane)?;
@@ -295,11 +373,40 @@ impl Store {
             .iter()
             .position(|s| s.status != "done")
             .ok_or(StoreError::PlanningInput)?;
+        if current.steps[start].status == "reached" {
+            return Err(StoreError::SequenceFence(
+                "The reached checkpoint requires an operator check-in.",
+            ));
+        }
+        let drift = current.material_drift_wakeup_id.as_deref();
+        if drift != drift_wakeup_id {
+            return Err(StoreError::SequenceFence(
+                "The material drift acknowledgement does not match the current sequence.",
+            ));
+        }
+        let drift_reason = drift.map(|id| format!("{reason} (acknowledged material drift {id})"));
+        let reason = drift_reason.as_deref().unwrap_or(reason);
         let end = current.steps[start..]
             .iter()
             .find(|s| s.step_type == "checkpoint")
             .map(|s| s.id.as_str());
         tx.execute("INSERT INTO lane_authorizations (id,project_id,lane_key,revision,start_step_id,end_step_id,actor,source,authorized_at,state,reason) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'active',?10)", params![id,project,lane,expected,current.steps[start].id,end,stamp.actor,source,at_ms,reason])?;
+        if drift.is_some() {
+            // Reconciliation records any blockers that still apply under this grant.
+            sequence_execution::settle_wakeups(
+                &tx,
+                project,
+                lane,
+                expected,
+                Some("halted"),
+                at_ms,
+            )?;
+        }
+        // The assessment wakeup belongs to the grant itself. A reached
+        // checkpoint is reconciled by the same barrier loop as later checkpoints.
+        if current.steps[start].step_type == "stage" {
+            sequence_execution::reconcile_barrier(&tx, project, lane, at_ms)?;
+        }
         let result = read_sequence(&tx, project, lane)?;
         tx.commit()?;
         Ok(result)
@@ -326,6 +433,7 @@ impl Store {
             return Err(StoreError::PlanningInput);
         }
         if tx.execute("UPDATE lane_authorizations SET state='revoked',ended_at=?1,ended_by=?2,end_reason=?3 WHERE id=?4 AND project_id=?5 AND lane_key=?6 AND revision=?7 AND state='active'", params![at_ms,stamp.actor,reason,id,project,lane,expected])? != 1 { return Err(StoreError::PlanningConflict); }
+        sequence_execution::settle_wakeups(&tx, project, lane, expected, Some("ready"), at_ms)?;
         let result = read_sequence(&tx, project, lane)?;
         tx.commit()?;
         Ok(result)

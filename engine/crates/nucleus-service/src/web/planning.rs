@@ -10,9 +10,10 @@ use nucleus_core::{
     profiles::{BriefPolicy, Complexity},
 };
 use nucleus_store::planning::{
-    Decision, DecisionAnswerInput, DecisionInput, History, Horizon, Item, ItemContent,
-    ItemDisposition, ItemKind, ItemState, ItemWithTimes, Lane, LaneDisposition, LaneDocument,
-    LaneSequence, MAX_TEXT_BYTES, Plan, PlanLane, RecordKind, SequenceStep,
+    CheckpointHandoff, CheckpointHandoffInput, Decision, DecisionAnswerInput, DecisionInput,
+    History, Horizon, Item, ItemContent, ItemDisposition, ItemKind, ItemState, ItemWithTimes, Lane,
+    LaneDisposition, LaneDocument, LaneSequence, MAX_TEXT_BYTES, Plan, PlanLane, RecordKind,
+    SequenceAssessment, SequenceAssessmentInput, SequencePromotion, SequenceStep,
 };
 use serde::{Deserialize, Serialize};
 
@@ -164,6 +165,18 @@ fn lane_routes() -> Router<Api> {
         .route("/plan", get(plan).put(set_plan))
         .route("/lanes/{key}", put(put_lane))
         .route("/lanes/{key}/status", post(lane_status))
+        .route(
+            "/lanes/{key}/sequence/leads/{id}/assessment",
+            post(assess_sequence_lead),
+        )
+        .route(
+            "/lane-wakeups/{id}/acknowledge",
+            post(acknowledge_lane_wakeup),
+        )
+        .route(
+            "/lanes/{key}/sequence/handoff",
+            put(prepare_checkpoint_handoff),
+        )
         .route("/lanes/{key}/sequence", get(get_sequence).put(set_sequence))
         .route(
             "/lanes/{key}/sequence/authorizations",
@@ -406,6 +419,7 @@ struct SequenceGrant {
     revision: i64,
     reason: Option<String>,
     relayed: Option<String>,
+    drift_wakeup_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -450,8 +464,57 @@ async fn set_sequence(
         &input.reason,
         stamp(&caller),
     )?;
-    api.service.planning_changes.send_replace(());
+    api.service.sequence_changed();
     Ok(Json(saved))
+}
+
+#[derive(Deserialize)]
+struct SequenceLeadPath {
+    key: String,
+    id: String,
+}
+
+async fn assess_sequence_lead(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(SequenceLeadPath { key, id }): Path<SequenceLeadPath>,
+    Extension(caller): Extension<Authority>,
+    input: Result<Json<SequenceAssessmentInput>, JsonRejection>,
+) -> Result<Json<SequenceAssessment>, ApiError> {
+    Ok(Json(
+        api.service
+            .assess_sequence_lead(project.as_deref(), &key, &id, body(input)?, &caller, &scope)
+            .await?,
+    ))
+}
+
+async fn prepare_checkpoint_handoff(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(LanePath { key }): Path<LanePath>,
+    Extension(caller): Extension<Authority>,
+    input: Result<Json<CheckpointHandoffInput>, JsonRejection>,
+) -> Result<Json<CheckpointHandoff>, ApiError> {
+    Ok(Json(
+        api.service
+            .prepare_checkpoint_handoff(project.as_deref(), &key, body(input)?, &caller, &scope)
+            .await?,
+    ))
+}
+
+async fn acknowledge_lane_wakeup(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(RecordPath { id }): Path<RecordPath>,
+    Extension(caller): Extension<Authority>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    api.service
+        .acknowledge_lane_wakeup(project.as_deref(), &id, &caller, &scope)
+        .await?;
+    Ok(Json(serde_json::json!({"id": id})))
 }
 
 async fn authorize_sequence(
@@ -479,16 +542,17 @@ async fn authorize_sequence(
         _ => return Err(ServiceError::DecisionOperator.into()),
     };
     let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
-    let saved = state.store.authorize_lane_sequence(
+    let saved = state.store.authorize_lane_sequence_with_drift(
         &project,
         &key,
         input.revision,
         &new_id("la")?,
         &source,
         &reason,
+        input.drift_wakeup_id.as_deref(),
         stamp(&caller),
     )?;
-    api.service.planning_changes.send_replace(());
+    api.service.sequence_changed();
     Ok(Json(saved))
 }
 
@@ -523,7 +587,7 @@ async fn revoke_sequence(
         &reason,
         stamp(&caller),
     )?;
-    api.service.planning_changes.send_replace(());
+    api.service.sequence_changed();
     Ok(Json(saved))
 }
 
@@ -593,7 +657,7 @@ async fn add_item(
         stamp(&caller),
     )?;
     let author_label = item_author_label(&api, state.settings.projects.as_ref(), &project, &item);
-    api.service.planning_changes.send_replace(());
+    api.service.sequence_changed();
     Ok((
         StatusCode::CREATED,
         Json(LabeledItem { item, author_label }),
@@ -920,6 +984,7 @@ struct Promotion {
     complexity: Option<Complexity>,
     /// The item version the caller saw; a later change refuses the promotion.
     version: Option<i64>,
+    sequence: Option<SequencePromotion>,
 }
 
 async fn promote(
@@ -934,6 +999,7 @@ async fn promote(
         repository,
         complexity,
         version,
+        sequence,
     } = input
         .map_err(|_| ApiError::Invalid)?
         .map(|Json(input)| input)
@@ -947,6 +1013,7 @@ async fn promote(
                 repository: repository.as_deref(),
                 complexity,
                 version,
+                sequence: sequence.as_ref(),
             },
             &caller,
             &scope,
