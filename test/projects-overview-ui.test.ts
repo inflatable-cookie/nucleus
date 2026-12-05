@@ -414,6 +414,50 @@ test("the header shows the five menu icons with accessible tab labels", async ()
   }
 });
 
+test("project tabs use borderless surfaces for rest, hover, focus and selection", async () => {
+  const { ui } = await mountOverview(await boardInputs());
+  const labels = [
+    "Plan in Orchard",
+    "2 Leads in Orchard",
+    "1 Papercuts in Orchard",
+    "3 Queue in Orchard",
+    "5 Active in Orchard",
+  ];
+  const surface = (alpha: number) => `rgba(245, 245, 245, ${alpha})`;
+  for (const label of labels) {
+    const tab = () => ui.get(label);
+    const selected = label === "5 Active in Orchard";
+    assert.equal(tab().props.style.borderRadius, 8);
+    assert.equal(tab().props.style.borderBottomWidth, undefined);
+    assert.equal(
+      tab().props.style.backgroundColor,
+      surface(selected ? 0.145 : 0.045),
+    );
+    tab().props.onHoverIn();
+    assert.equal(
+      tab().props.style.backgroundColor,
+      surface(selected ? 0.145 : 0.08),
+    );
+    tab().props.onHoverOut();
+    tab().props.onFocus();
+    assert.equal(
+      tab().props.style.backgroundColor,
+      surface(selected ? 0.145 : 0.08),
+    );
+    tab().props.onBlur();
+  }
+  const zero = () => ui.get("0 Leads in Nucleus");
+  const count = () =>
+    zero().children.find(
+      (child): child is HostNode =>
+        typeof child !== "string" && child.type === "Text",
+    );
+  assert.equal(count()?.props.style.color, "#818181");
+  zero().props.onPress();
+  assert.equal(zero().props.style.backgroundColor, surface(0.145));
+  assert.equal(count()?.props.style.color, "#f5f5f5");
+});
+
 test("all five tabs show their label in hover and keyboard-focus tooltips", async () => {
   const inputs = await boardInputs();
   const { ui, popoverLayerId } = await mountOverview(inputs);

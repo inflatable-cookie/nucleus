@@ -86,6 +86,10 @@ export const wash = {
   tone: 0.1,
 } as const;
 
+/** Tom, 2026-12-05: prefer borderless soft surfaces to hairlines or blue
+ * underlines for Board controls wherever contrast defines them clearly. */
+export const pillWash = { rest: 0.045, hover: 0.08, selected: 0.145 } as const;
+
 export const navigationTextOpacity = { normal: 0.85, dimmed: 0.72 } as const;
 
 /** T3's row labels use `text-secondary-label`; other hosts supply muted text. */

@@ -39,10 +39,11 @@ import { localStore, type ScopeStorage } from "../project-scope-controls";
 import { useFocusVisible } from "../focus-modality";
 import {
   cardTitleColor,
-  hoverSurface,
+  pillWash,
   radius,
   roles,
   space,
+  toneSurface,
   type as typeScale,
 } from "../design";
 import {
@@ -463,7 +464,7 @@ function ProjectHeaderCard({
       </View>
       <View
         accessibilityLabel={`${project.name} tabs`}
-        style={{ flexDirection: "row", alignItems: "stretch", gap: space.xxs }}
+        style={{ flexDirection: "row", alignItems: "stretch", gap: space.xs }}
       >
         {projectColumnTabs.map((id) => (
           <CountTab
@@ -535,7 +536,12 @@ function CountTab({
   const focus = useFocusVisible();
   const anchor = useRef<View | null>(null);
   const highlighted = hovered || focus.visible;
-  const color = cardTitleColor(c, selected || highlighted);
+  const color =
+    selected || highlighted
+      ? c.foreground
+      : value === 0
+        ? c.foregroundMuted
+        : cardTitleColor(c, false);
   const icon = tabIcon(tab);
   return (
     <Pressable
@@ -561,13 +567,18 @@ function CountTab({
         alignItems: "center",
         justifyContent: "center",
         gap: space.xxs,
-        paddingBottom: space.xxs - 2,
+        paddingBottom: space.xxs,
         paddingHorizontal: space.xxs,
-        borderTopLeftRadius: radius.control,
-        borderTopRightRadius: radius.control,
-        borderBottomWidth: 2,
-        borderBottomColor: selected ? c.accent : "transparent",
-        backgroundColor: highlighted ? hoverSurface(c) : "transparent",
+        borderRadius: radius.control,
+        backgroundColor: toneSurface(
+          c.foreground,
+          c.surface2,
+          selected
+            ? pillWash.selected
+            : highlighted
+              ? pillWash.hover
+              : pillWash.rest,
+        ),
         ...noOutline(),
       }}
     >
@@ -627,12 +638,16 @@ function PlanTab({
       onBlur={focus.onBlur}
       style={{
         padding: space.xxs,
-        borderTopLeftRadius: radius.control,
-        borderTopRightRadius: radius.control,
-        borderBottomWidth: 2,
-        borderBottomColor: selected ? c.accent : "transparent",
-        backgroundColor:
-          hovered || focus.visible ? hoverSurface(c) : "transparent",
+        borderRadius: radius.control,
+        backgroundColor: toneSurface(
+          c.foreground,
+          c.surface2,
+          selected
+            ? pillWash.selected
+            : hovered || focus.visible
+              ? pillWash.hover
+              : pillWash.rest,
+        ),
         ...noOutline(),
       }}
     >
