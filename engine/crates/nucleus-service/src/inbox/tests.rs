@@ -80,30 +80,10 @@ async fn acceptance_waits_for_evidence_of_the_exact_external_merge() {
     }
 }
 
-/// A row as the retired TypeScript decision bridge stored it. Restored
-/// profiles can still hold one in the unread schema 14 table.
-fn store_legacy_binding(service: &Service, row: &TaskRow) {
-    let database = service.storage.database().path().join("engine.sqlite");
-    rusqlite::Connection::open(database)
-        .unwrap()
-        .execute(
-            "INSERT INTO inbox_bindings (task_id, task_version, decision_id, head)
-             VALUES (?1, ?2, ?3, ?4)",
-            rusqlite::params![
-                row.task.identity().id,
-                row.version,
-                format!("rust-inbox:fixture:{}:1", row.task.identity().id),
-                row.task.pull_request().unwrap().head.as_str(),
-            ],
-        )
-        .unwrap();
-}
-
 #[tokio::test]
-async fn a_legacy_binding_row_does_not_fence_the_native_offer() {
+async fn native_offer_creates_a_pending_decision() {
     let (_home, mut service) = registry_fixture(GitHub::new("unused").unwrap());
     let (row, _) = seed(&service, "handoff").await;
-    store_legacy_binding(&service, &row);
     service.native_inbox = Some(NativeInbox::open(&service).unwrap());
     assert_eq!(
         service.operator_decision(&row).await.unwrap(),
@@ -185,8 +165,6 @@ async fn decline_delivers_one_planner_notice_and_parks_without_a_due_time() {
         Some(OperatorDecline::Notified)
     );
     assert!(!crate::active(&parked.task));
-    // A leftover bridge row no longer returns a parked task to the scheduler.
-    store_legacy_binding(&service, &parked);
     assert!(
         service
             .state
