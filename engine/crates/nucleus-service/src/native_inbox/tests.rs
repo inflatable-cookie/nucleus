@@ -20,17 +20,13 @@ use crate::{
 
 mod delegated;
 
-const LEGACY: &str = "thread:legacy-fixture";
 const PROJECT: &str = "project:nucleus-rust-inbox";
 const PROVIDER: &str = "fixture-acp";
 
 #[tokio::test]
-async fn legacy_process_decisions_are_closed_as_superseded_without_a_census() {
+async fn ordinary_decisions_remain_open_until_answered() {
     let (_home, service) = fixture(GitHub::new("fixture").unwrap());
     let mut state = service.state.lock().await;
-    let State {
-        store, settings, ..
-    } = &mut *state;
     let project = "fixture-product";
     let input = DecisionInput {
         question: "Fixture decision".into(),
@@ -45,36 +41,32 @@ async fn legacy_process_decisions_are_closed_as_superseded_without_a_census() {
             },
         ],
     };
-    // The key an older engine stored for one process lifetime.
-    let legacy = "closeout-process-91988-1".to_owned();
-    store
-        .add_decision(project, legacy.clone(), input.clone(), engine_stamp())
-        .unwrap();
-    store
-        .add_decision(project, "ordinary".into(), input.clone(), engine_stamp())
-        .unwrap();
-    // An answer now settles a process decision like any other. Nothing reopens it.
-    let answered = "closeout-process-91989-1";
-    store
-        .add_decision(project, answered.into(), input, engine_stamp())
-        .unwrap();
-    let answer = DecisionAnswerInput {
-        option_id: "checked".into(),
-        answer: None,
-        based_on_option_id: None,
-        note: None,
-    };
-    let (recorded, _) = store
+    for id in ["open", "answered"] {
+        state
+            .store
+            .add_decision(project, id.into(), input.clone(), engine_stamp())
+            .unwrap();
+    }
+    let (recorded, _) = state
+        .store
         .answer_decision_with_notice(
             project,
-            answered,
-            answer,
+            "answered",
+            DecisionAnswerInput {
+                option_id: "checked".into(),
+                answer: None,
+                based_on_option_id: None,
+                note: None,
+            },
             engine_stamp(),
             DecisionAnswerOrigin::Direct,
             None,
         )
         .unwrap();
     assert!(recorded.answer.is_some());
+    let State {
+        store, settings, ..
+    } = &mut *state;
     for _ in 0..2 {
         supersede_obsolete_decisions(store, settings).unwrap();
     }
@@ -82,35 +74,19 @@ async fn legacy_process_decisions_are_closed_as_superseded_without_a_census() {
         .planning_history(
             project,
             nucleus_store::planning::RecordKind::Decision,
-            &legacy,
+            "answered",
         )
         .unwrap();
-    assert_eq!(history.len(), 2);
-    assert_eq!(history[1].action, "supersede");
-    let kept = store
-        .planning_history(
-            project,
-            nucleus_store::planning::RecordKind::Decision,
-            answered,
-        )
-        .unwrap();
-    let actions: Vec<_> = kept.iter().map(|entry| entry.action.as_str()).collect();
-    assert_eq!(actions, ["add", "answer"]);
     assert_eq!(
-        history[1].snapshot["note"],
-        "Checkout retirement now follows Dispatch, T3, and Git."
+        history
+            .iter()
+            .map(|entry| entry.action.as_str())
+            .collect::<Vec<_>>(),
+        ["add", "answer"]
     );
     let open = pending(&state).unwrap();
     assert_eq!(open.len(), 1);
-    assert_eq!(open[0].id, "ordinary");
-    assert!(
-        state
-            .store
-            .decision(project, &legacy)
-            .unwrap()
-            .unwrap()
-            .withdrawn
-    );
+    assert_eq!(open[0].id, "open");
 }
 
 #[tokio::test]
@@ -341,7 +317,7 @@ async fn preview_opens_once_per_connection_and_each_claimed_ui_has_one_attempt()
                         }
                     }
                     Some("orchestration.subscribeShell") => {
-                        data["snapshot"]["threads"][1]["activeRunId"] = json!(ui_run(index));
+                        data["snapshot"]["threads"][0]["activeRunId"] = json!(ui_run(index));
                     }
                     _ => {}
                 }
@@ -511,7 +487,7 @@ fn preview_response(
                 ),
                 tab(INBOX_THREAD, "idle", json!({"_tag":"Idle"})),
                 tab(
-                    LEGACY,
+                    "thread:other-fixture",
                     "other-thread",
                     json!({"_tag":"Success","url":board_url,"title":"Board"}),
                 ),
@@ -780,7 +756,7 @@ async fn the_inbox_projects_the_configured_hosts_entire_planning_registry() {
 }
 
 #[tokio::test]
-async fn rust_inbox_installs_beside_the_legacy_pin_and_forms_use_the_shared_answer() {
+async fn native_inbox_installs_and_forms_use_the_shared_answer() {
     let (_home, mut service) = fixture(GitHub::new("unused").unwrap());
     service.set_fixture_acp_provider(PROVIDER);
     service.native_inbox = Some(NativeInbox::open(&service).unwrap());
@@ -969,16 +945,11 @@ fn native_response(req: &Value, seen: &AtomicUsize, root: &str) -> Value {
             }})
         }
         "orchestration.subscribeShell" if step >= 1 => {
-            let mut projects = vec![
-                json!({"id":"legacy-project","title":"Nucleus Inbox","workspaceRoot":"/synthetic/ts-inbox"}),
-            ];
+            let mut projects = vec![];
             if step > 1 {
                 projects.push(json!({"id":PROJECT,"workspaceRoot":root}));
             }
-            let mut threads = vec![json!({
-                "id":LEGACY,"projectId":"legacy-project","providerInstanceId":"nucleus",
-                "pinnedAt":"2026-11-24T00:00:00Z"
-            })];
+            let mut threads = vec![];
             if matches!(step, 3..=5 | 7) {
                 threads.push(fixture_inbox_thread(step));
             }
