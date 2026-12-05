@@ -1583,3 +1583,149 @@ async fn milestone_cli_commands_drive_the_milestone_http_routes() {
     server.abort();
     let _ = server.await;
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise stale revision conflicts, fallback revision reporting, and --request-id replay"
+)]
+async fn milestone_cli_reports_stale_revision_conflicts_and_replays_write_receipts() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let endpoint = listener.local_addr().unwrap().to_string();
+    let app = Router::new()
+        .route(
+            "/v1/projects/fixture/milestones/ms-1",
+            axum::routing::put(|Json(body): Json<serde_json::Value>| async move {
+                match (body["revision"].as_i64(), body["requestId"].as_str()) {
+                    (Some(1), Some("req-edit-replay")) => (
+                        StatusCode::OK,
+                        Json(json!({
+                            "id": "ms-1",
+                            "revision": 2,
+                            "title": body["title"],
+                            "scope": body["scope"],
+                            "targetKind": body["targetKind"],
+                            "reportLaneKey": body["reportLaneKey"],
+                            "status": "draft",
+                            "members": [],
+                            "receipt": {
+                                "receiptId": "msrec-1",
+                                "requestId": "req-edit-replay",
+                                "milestoneId": "ms-1",
+                                "operation": "edit",
+                                "expectedRevision": 1,
+                                "revision": 2,
+                                "actor": "controller",
+                                "recordedAt": 100,
+                                "replayed": true
+                            }
+                        })),
+                    ),
+                    _ => (
+                        StatusCode::CONFLICT,
+                        Json(json!({
+                            "error": "milestone changed; current revision is 3",
+                            "currentRevision": 3
+                        })),
+                    ),
+                }
+            }),
+        )
+        .route(
+            "/v1/projects/fixture/milestones/ms-1/activate",
+            post(|Json(_body): Json<serde_json::Value>| async move {
+                (
+                    StatusCode::CONFLICT,
+                    Json(json!({
+                        "error": "milestone changed",
+                        "currentRevision": 3
+                    })),
+                )
+            }),
+        );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let run_raw = |args: Vec<&'static str>, stdin: Option<&'static str>| {
+        let endpoint = endpoint.clone();
+        async move {
+            let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_nucleus"))
+                .args(["--endpoint", &endpoint])
+                .args(args)
+                .env("NUCLEUS_ENGINE_CONTROL_KEY", hex::encode([1; 32]))
+                .env_remove("NUCLEUS_ENGINE_T3_CALLER_KEY")
+                .stdin(if stdin.is_some() {
+                    Stdio::piped()
+                } else {
+                    Stdio::null()
+                })
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            if let Some(input) = stdin {
+                child
+                    .stdin
+                    .take()
+                    .unwrap()
+                    .write_all(input.as_bytes())
+                    .await
+                    .unwrap();
+            }
+            timeout(Duration::from_secs(10), child.wait_with_output())
+                .await
+                .unwrap()
+                .unwrap()
+        }
+    };
+
+    // Stale revision edit must fail non-zero and surface the current revision.
+    let stale_edit = run_raw(
+        vec!["milestone.edit", "fixture", "ms-1", "1"],
+        Some(
+            r#"{"title":"Stale","scope":"Cut 1","targetKind":"milestone_qa","reportLaneKey":"qa"}"#,
+        ),
+    )
+    .await;
+    assert!(!stale_edit.status.success());
+    let stale_edit_err = String::from_utf8_lossy(&stale_edit.stderr);
+    assert!(
+        stale_edit_err.contains("current revision is 3"),
+        "expected current revision in CLI stderr, got: {stale_edit_err}"
+    );
+
+    // Fallback when error text omits the number still surfaces currentRevision.
+    let stale_activate = run_raw(vec!["milestone.activate", "fixture", "ms-1", "1"], None).await;
+    assert!(!stale_activate.status.success());
+    let stale_activate_err = String::from_utf8_lossy(&stale_activate.stderr);
+    assert!(
+        stale_activate_err.contains("current revision: 3"),
+        "expected currentRevision fallback in CLI stderr, got: {stale_activate_err}"
+    );
+
+    // Replaying with --request-id succeeds and exposes the durable replayed receipt.
+    let replayed = run_raw(
+        vec![
+            "milestone.edit",
+            "fixture",
+            "ms-1",
+            "1",
+            "--request-id",
+            "req-edit-replay",
+        ],
+        Some(r#"{"title":"Recovered","scope":"Cut 1","targetKind":"milestone_qa","reportLaneKey":"qa"}"#),
+    )
+    .await;
+    assert!(
+        replayed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replayed.stderr)
+    );
+    let replayed_json: serde_json::Value = serde_json::from_slice(&replayed.stdout).unwrap();
+    assert_eq!(replayed_json["revision"], 2);
+    assert_eq!(replayed_json["receipt"]["receiptId"], "msrec-1");
+    assert_eq!(replayed_json["receipt"]["requestId"], "req-edit-replay");
+    assert_eq!(replayed_json["receipt"]["replayed"], true);
+
+    server.abort();
+    let _ = server.await;
+}

@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::{
     Lane, LaneDisposition, LaneRecord, MAX_TEXT_BYTES, RecordKind, WriteAt, read, record_history,
@@ -183,11 +184,38 @@ pub struct Milestone {
     pub members: Vec<MilestoneMember>,
 }
 
+/// Durable receipt returned by every committed or replayed milestone write.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MilestoneWriteReceipt {
+    pub receipt_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    pub milestone_id: String,
+    pub operation: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<i64>,
+    pub revision: i64,
+    pub actor: String,
+    pub recorded_at: i64,
+    pub replayed: bool,
+}
+
+/// Milestone state paired with the durable write receipt from the operation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MilestoneWriteResult {
+    #[serde(flatten)]
+    pub milestone: Milestone,
+    pub receipt: MilestoneWriteReceipt,
+}
+
 /// Fields needed to create a new draft milestone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateMilestoneInput {
-    pub id: String,
+    #[serde(default)]
+    pub id: Option<String>,
     pub title: String,
     #[serde(default)]
     pub scope: String,
@@ -217,6 +245,9 @@ pub struct UpdateMilestoneInput {
 struct MilestoneHistorySnapshot<'a> {
     #[serde(flatten)]
     milestone: &'a Milestone,
+    receipt_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     lane_key: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -452,31 +483,262 @@ fn require_draft(row: &MilestoneRow) -> Result<(), StoreError> {
     Ok(())
 }
 
+struct MilestoneHistoryMeta<'a> {
+    project: &'a str,
+    id: &'a str,
+    action: &'a str,
+    receipt_id: &'a str,
+    request_id: Option<&'a str>,
+    lane_key: Option<&'a str>,
+    reason: Option<&'a str>,
+    stamp: WriteAt<'a>,
+}
+
 fn record_milestone_history(
     tx: &Transaction<'_>,
-    project: &str,
-    id: &str,
-    action: &str,
-    lane_key: Option<&str>,
-    reason: Option<&str>,
-    stamp: WriteAt<'_>,
+    meta: &MilestoneHistoryMeta<'_>,
 ) -> Result<Milestone, StoreError> {
-    let milestone = read_milestone(tx, project, id)?.ok_or(StoreError::PlanningMissing)?;
+    let milestone =
+        read_milestone(tx, meta.project, meta.id)?.ok_or(StoreError::PlanningMissing)?;
     let snapshot = serde_json::to_string(&MilestoneHistorySnapshot {
         milestone: &milestone,
-        lane_key,
-        reason,
+        receipt_id: meta.receipt_id,
+        request_id: meta.request_id,
+        lane_key: meta.lane_key,
+        reason: meta.reason,
     })?;
     record_history(
         tx,
         RecordKind::Milestone,
-        project,
-        id,
-        action,
+        meta.project,
+        meta.id,
+        meta.action,
         &snapshot,
-        stamp,
+        meta.stamp,
     )?;
     Ok(milestone)
+}
+
+fn validate_request_id(request_id: Option<&str>) -> Result<Option<&str>, StoreError> {
+    match request_id {
+        None => Ok(None),
+        Some(value)
+            if !value.is_empty()
+                && value == value.trim()
+                && value.len() <= 256
+                && !value.bytes().any(|byte| byte.is_ascii_control()) =>
+        {
+            Ok(Some(value))
+        }
+        Some(_) => Err(StoreError::PlanningInput),
+    }
+}
+
+fn hash_request_digest<T: Serialize>(payload: &T) -> Result<String, StoreError> {
+    Ok(hex::encode(Sha256::digest(serde_json::to_vec(payload)?)))
+}
+
+fn new_milestone_id(prefix: &str) -> Result<String, StoreError> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|_| StoreError::PlanningConflict)?;
+    Ok(format!("{prefix}-{}", hex::encode(bytes)))
+}
+
+struct ExpectedReceiptMatch<'a> {
+    request_id: &'a str,
+    operation: &'a str,
+    milestone_id: Option<&'a str>,
+    expected_revision: Option<i64>,
+    request_digest: &'a str,
+}
+
+fn lookup_replay_receipt(
+    tx: &Transaction<'_>,
+    project: &str,
+    expected: &ExpectedReceiptMatch<'_>,
+) -> Result<Option<MilestoneWriteResult>, StoreError> {
+    let row = tx
+        .query_row(
+            "SELECT receipt_id, operation, milestone_id, expected_revision, resulting_revision,
+                    request_digest, actor, recorded_at, response_json
+             FROM milestone_write_receipts
+             WHERE project_id = ?1 AND request_id = ?2",
+            params![project, expected.request_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<i64>>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, i64>(7)?,
+                    row.get::<_, String>(8)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((
+        receipt_id,
+        operation,
+        milestone_id,
+        expected_revision,
+        revision,
+        request_digest,
+        actor,
+        recorded_at,
+        response_json,
+    )) = row
+    else {
+        return Ok(None);
+    };
+    let milestone_matches = expected
+        .milestone_id
+        .is_none_or(|target| target == milestone_id);
+    if operation != expected.operation
+        || !milestone_matches
+        || expected_revision != expected.expected_revision
+        || request_digest != expected.request_digest
+    {
+        return Err(StoreError::MilestoneRule(
+            "requestId was already used for a different milestone write",
+        ));
+    }
+    let milestone: Milestone = serde_json::from_str(&response_json)?;
+    Ok(Some(MilestoneWriteResult {
+        milestone,
+        receipt: MilestoneWriteReceipt {
+            receipt_id,
+            request_id: Some(expected.request_id.to_owned()),
+            milestone_id,
+            operation,
+            expected_revision,
+            revision,
+            actor,
+            recorded_at,
+            replayed: true,
+        },
+    }))
+}
+
+struct RevisionWriteSpec<'a> {
+    project: &'a str,
+    milestone_id: &'a str,
+    expected_revision: i64,
+    operation: &'a str,
+    request_id: Option<&'a str>,
+    request_digest: &'a str,
+    stamp: WriteAt<'a>,
+}
+
+enum PreparedRevisionWrite {
+    Replayed(Box<MilestoneWriteResult>),
+    Ready {
+        row: MilestoneRow,
+        at_ms: i64,
+        next_revision: i64,
+    },
+}
+
+fn prepare_revision_write(
+    tx: &Transaction<'_>,
+    spec: &RevisionWriteSpec<'_>,
+) -> Result<PreparedRevisionWrite, StoreError> {
+    let at_ms = i64::try_from(spec.stamp.at_ms).map_err(|_| StoreError::PlanningInput)?;
+    if let Some(req_id) = spec.request_id
+        && let Some(replayed) = lookup_replay_receipt(
+            tx,
+            spec.project,
+            &ExpectedReceiptMatch {
+                request_id: req_id,
+                operation: spec.operation,
+                milestone_id: Some(spec.milestone_id),
+                expected_revision: Some(spec.expected_revision),
+                request_digest: spec.request_digest,
+            },
+        )?
+    {
+        return Ok(PreparedRevisionWrite::Replayed(Box::new(replayed)));
+    }
+    let row =
+        check_milestone_revision(tx, spec.project, spec.milestone_id, spec.expected_revision)?;
+    let next_revision = row
+        .revision
+        .checked_add(1)
+        .ok_or(StoreError::PlanningConflict)?;
+    Ok(PreparedRevisionWrite::Ready {
+        row,
+        at_ms,
+        next_revision,
+    })
+}
+
+struct ReceiptInsert<'a> {
+    project: &'a str,
+    request_id: Option<&'a str>,
+    operation: &'a str,
+    milestone_id: &'a str,
+    expected_revision: Option<i64>,
+    request_digest: &'a str,
+    lane_key: Option<&'a str>,
+    reason: Option<&'a str>,
+    stamp: WriteAt<'a>,
+}
+
+fn finish_milestone_write(
+    tx: &Transaction<'_>,
+    meta: &ReceiptInsert<'_>,
+) -> Result<MilestoneWriteResult, StoreError> {
+    let at_ms = i64::try_from(meta.stamp.at_ms).map_err(|_| StoreError::PlanningInput)?;
+    let receipt_id = new_milestone_id("msrec")?;
+    let milestone = record_milestone_history(
+        tx,
+        &MilestoneHistoryMeta {
+            project: meta.project,
+            id: meta.milestone_id,
+            action: meta.operation,
+            receipt_id: &receipt_id,
+            request_id: meta.request_id,
+            lane_key: meta.lane_key,
+            reason: meta.reason,
+            stamp: meta.stamp,
+        },
+    )?;
+    let response_json = serde_json::to_string(&milestone)?;
+    tx.execute(
+        "INSERT INTO milestone_write_receipts (
+            project_id, receipt_id, request_id, operation, milestone_id,
+            expected_revision, resulting_revision, request_digest, actor, recorded_at, response_json
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            meta.project,
+            receipt_id,
+            meta.request_id,
+            meta.operation,
+            meta.milestone_id,
+            meta.expected_revision,
+            milestone.revision,
+            meta.request_digest,
+            meta.stamp.actor,
+            at_ms,
+            response_json,
+        ],
+    )?;
+    Ok(MilestoneWriteResult {
+        receipt: MilestoneWriteReceipt {
+            receipt_id,
+            request_id: meta.request_id.map(str::to_owned),
+            milestone_id: milestone.id.clone(),
+            operation: meta.operation.to_owned(),
+            expected_revision: meta.expected_revision,
+            revision: milestone.revision,
+            actor: meta.stamp.actor.to_owned(),
+            recorded_at: at_ms,
+            replayed: false,
+        },
+        milestone,
+    })
 }
 
 impl Store {
@@ -505,21 +767,51 @@ impl Store {
     }
 
     /// Create a new milestone in `draft` status, optionally attaching initial lanes.
+    /// When `request_id` is provided, matching replays return the original recorded result and
+    /// durable receipt.
     ///
     /// # Errors
-    /// Returns an error if input validation fails, the milestone ID already exists,
-    /// or any initial lane violates membership rules.
+    /// Returns an error if input validation fails, `request_id` was reused with different
+    /// arguments, the milestone ID already exists, or any initial lane violates membership rules.
     pub fn create_milestone(
         &mut self,
         project: &str,
         input: &CreateMilestoneInput,
+        request_id: Option<&str>,
         stamp: WriteAt<'_>,
-    ) -> Result<Milestone, StoreError> {
+    ) -> Result<MilestoneWriteResult, StoreError> {
+        let request_id = validate_request_id(request_id)?;
         let at_ms = i64::try_from(stamp.at_ms).map_err(|_| StoreError::PlanningInput)?;
-        if !valid_key(&input.id) {
+        if let Some(id) = input.id.as_deref()
+            && !valid_key(id)
+        {
             return Err(StoreError::PlanningInput);
         }
+        let request_digest = hash_request_digest(&(
+            "create",
+            &input.id,
+            &input.title,
+            &input.scope,
+            input.target_kind.as_str(),
+            &input.report_lane_key,
+            &input.lanes,
+        ))?;
         let tx = self.write_transaction()?;
+        if let Some(req_id) = request_id
+            && let Some(replayed) = lookup_replay_receipt(
+                &tx,
+                project,
+                &ExpectedReceiptMatch {
+                    request_id: req_id,
+                    operation: "create",
+                    milestone_id: input.id.as_deref(),
+                    expected_revision: None,
+                    request_digest: &request_digest,
+                },
+            )?
+        {
+            return Ok(replayed);
+        }
         validate_milestone_fields(
             &tx,
             project,
@@ -535,6 +827,10 @@ impl Store {
             }
             check_lane_joinable(&tx, project, lane_key)?;
         }
+        let id = match &input.id {
+            Some(id) => id.clone(),
+            None => new_milestone_id("ms")?,
+        };
         let inserted = tx.execute(
             "INSERT INTO milestones (
                 project_id, id, revision, title, scope, target_kind, report_lane_key,
@@ -543,7 +839,7 @@ impl Store {
              ON CONFLICT(project_id, id) DO NOTHING",
             params![
                 project,
-                input.id,
+                id,
                 input.title,
                 input.scope,
                 input.target_kind.as_str(),
@@ -561,38 +857,72 @@ impl Store {
                     project_id, milestone_id, lane_key, state, added_revision, added_by, added_at,
                     ended_at, ended_reason, ended_by, reason
                  ) VALUES (?1, ?2, ?3, 'active', 1, ?4, ?5, NULL, NULL, NULL, NULL)",
-                params![project, input.id, lane_key, stamp.actor, at_ms],
+                params![project, id, lane_key, stamp.actor, at_ms],
             )?;
         }
-        let saved = record_milestone_history(
+        let result = finish_milestone_write(
             &tx,
-            project,
-            &input.id,
-            "create",
-            None,
-            Some("Milestone created"),
-            stamp,
+            &ReceiptInsert {
+                project,
+                request_id,
+                operation: "create",
+                milestone_id: &id,
+                expected_revision: None,
+                request_digest: &request_digest,
+                lane_key: None,
+                reason: Some("Milestone created"),
+                stamp,
+            },
         )?;
         tx.commit()?;
-        Ok(saved)
+        Ok(result)
     }
 
     /// Replace a draft milestone's editable fields under an exact revision fence.
     ///
     /// # Errors
-    /// Returns an error if the milestone is missing, revision is stale, status is not `draft`,
-    /// or input validation fails.
+    /// Returns an error if the milestone is missing, revision is stale (unless replaying a
+    /// matching `request_id`), status is not `draft`, or input validation fails.
     pub fn update_milestone(
         &mut self,
         project: &str,
         id: &str,
         expected_revision: i64,
         input: &UpdateMilestoneInput,
+        request_id: Option<&str>,
         stamp: WriteAt<'_>,
-    ) -> Result<Milestone, StoreError> {
-        let at_ms = i64::try_from(stamp.at_ms).map_err(|_| StoreError::PlanningInput)?;
+    ) -> Result<MilestoneWriteResult, StoreError> {
+        let request_id = validate_request_id(request_id)?;
+        let request_digest = hash_request_digest(&(
+            "edit",
+            id,
+            expected_revision,
+            &input.title,
+            &input.scope,
+            input.target_kind.as_str(),
+            &input.report_lane_key,
+            &input.reason,
+        ))?;
         let tx = self.write_transaction()?;
-        let row = check_milestone_revision(&tx, project, id, expected_revision)?;
+        let (row, at_ms, next_revision) = match prepare_revision_write(
+            &tx,
+            &RevisionWriteSpec {
+                project,
+                milestone_id: id,
+                expected_revision,
+                operation: "edit",
+                request_id,
+                request_digest: &request_digest,
+                stamp,
+            },
+        )? {
+            PreparedRevisionWrite::Replayed(replayed) => return Ok(*replayed),
+            PreparedRevisionWrite::Ready {
+                row,
+                at_ms,
+                next_revision,
+            } => (row, at_ms, next_revision),
+        };
         require_draft(&row)?;
         validate_milestone_fields(
             &tx,
@@ -607,10 +937,6 @@ impl Store {
         {
             return Err(StoreError::PlanningInput);
         }
-        let next_revision = row
-            .revision
-            .checked_add(1)
-            .ok_or(StoreError::PlanningConflict)?;
         tx.execute(
             "UPDATE milestones
              SET revision = ?1, title = ?2, scope = ?3, target_kind = ?4, report_lane_key = ?5,
@@ -629,33 +955,63 @@ impl Store {
             ],
         )?;
         let reason = input.reason.as_deref().unwrap_or("Milestone updated");
-        let saved = record_milestone_history(&tx, project, id, "edit", None, Some(reason), stamp)?;
+        let result = finish_milestone_write(
+            &tx,
+            &ReceiptInsert {
+                project,
+                request_id,
+                operation: "edit",
+                milestone_id: id,
+                expected_revision: Some(expected_revision),
+                request_digest: &request_digest,
+                lane_key: None,
+                reason: Some(reason),
+                stamp,
+            },
+        )?;
         tx.commit()?;
-        Ok(saved)
+        Ok(result)
     }
 
     /// Attach a lane to a draft milestone under an exact revision fence.
     ///
     /// # Errors
-    /// Returns an error if the milestone is missing, revision is stale, status is not `draft`,
-    /// the lane is missing or dropped, or the lane is already active in a milestone.
+    /// Returns an error if the milestone is missing, revision is stale (unless replaying a
+    /// matching `request_id`), status is not `draft`, the lane is missing or dropped, or the
+    /// lane is already active in a milestone.
     pub fn attach_milestone_lane(
         &mut self,
         project: &str,
         id: &str,
         expected_revision: i64,
         lane_key: &str,
+        request_id: Option<&str>,
         stamp: WriteAt<'_>,
-    ) -> Result<Milestone, StoreError> {
-        let at_ms = i64::try_from(stamp.at_ms).map_err(|_| StoreError::PlanningInput)?;
+    ) -> Result<MilestoneWriteResult, StoreError> {
+        let request_id = validate_request_id(request_id)?;
+        let request_digest = hash_request_digest(&("lane_add", id, expected_revision, lane_key))?;
         let tx = self.write_transaction()?;
-        let row = check_milestone_revision(&tx, project, id, expected_revision)?;
+        let (row, at_ms, next_revision) = match prepare_revision_write(
+            &tx,
+            &RevisionWriteSpec {
+                project,
+                milestone_id: id,
+                expected_revision,
+                operation: "lane_add",
+                request_id,
+                request_digest: &request_digest,
+                stamp,
+            },
+        )? {
+            PreparedRevisionWrite::Replayed(replayed) => return Ok(*replayed),
+            PreparedRevisionWrite::Ready {
+                row,
+                at_ms,
+                next_revision,
+            } => (row, at_ms, next_revision),
+        };
         require_draft(&row)?;
         check_lane_joinable(&tx, project, lane_key)?;
-        let next_revision = row
-            .revision
-            .checked_add(1)
-            .ok_or(StoreError::PlanningConflict)?;
         tx.execute(
             "INSERT INTO milestone_lanes (
                 project_id, milestone_id, lane_key, state, added_revision, added_by, added_at,
@@ -668,24 +1024,34 @@ impl Store {
              WHERE project_id = ?4 AND id = ?5",
             params![next_revision, stamp.actor, at_ms, project, id],
         )?;
-        let saved = record_milestone_history(
+        let result = finish_milestone_write(
             &tx,
-            project,
-            id,
-            "lane_add",
-            Some(lane_key),
-            Some("Lane attached"),
-            stamp,
+            &ReceiptInsert {
+                project,
+                request_id,
+                operation: "lane_add",
+                milestone_id: id,
+                expected_revision: Some(expected_revision),
+                request_digest: &request_digest,
+                lane_key: Some(lane_key),
+                reason: Some("Lane attached"),
+                stamp,
+            },
         )?;
         tx.commit()?;
-        Ok(saved)
+        Ok(result)
     }
 
     /// Detach an active lane from a draft milestone with a required reason.
     ///
     /// # Errors
-    /// Returns an error if the milestone is missing, revision is stale, status is not `draft`,
-    /// the reason is blank, or the lane is not active in this milestone.
+    /// Returns an error if the milestone is missing, revision is stale (unless replaying a
+    /// matching `request_id`), status is not `draft`, the reason is blank, or the lane is
+    /// not active in this milestone.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "lane detachment carries expected revision, lane, reason, and request identity"
+    )]
     pub fn detach_milestone_lane(
         &mut self,
         project: &str,
@@ -693,11 +1059,32 @@ impl Store {
         expected_revision: i64,
         lane_key: &str,
         reason: &str,
+        request_id: Option<&str>,
         stamp: WriteAt<'_>,
-    ) -> Result<Milestone, StoreError> {
-        let at_ms = i64::try_from(stamp.at_ms).map_err(|_| StoreError::PlanningInput)?;
+    ) -> Result<MilestoneWriteResult, StoreError> {
+        let request_id = validate_request_id(request_id)?;
+        let request_digest =
+            hash_request_digest(&("lane_remove", id, expected_revision, lane_key, reason))?;
         let tx = self.write_transaction()?;
-        let row = check_milestone_revision(&tx, project, id, expected_revision)?;
+        let (row, at_ms, next_revision) = match prepare_revision_write(
+            &tx,
+            &RevisionWriteSpec {
+                project,
+                milestone_id: id,
+                expected_revision,
+                operation: "lane_remove",
+                request_id,
+                request_digest: &request_digest,
+                stamp,
+            },
+        )? {
+            PreparedRevisionWrite::Replayed(replayed) => return Ok(*replayed),
+            PreparedRevisionWrite::Ready {
+                row,
+                at_ms,
+                next_revision,
+            } => (row, at_ms, next_revision),
+        };
         require_draft(&row)?;
         if reason.trim().is_empty() || reason.len() > MAX_TEXT_BYTES || !valid_key(lane_key) {
             return Err(StoreError::PlanningInput);
@@ -713,43 +1100,64 @@ impl Store {
                 "lane is not an active member of this milestone",
             ));
         }
-        let next_revision = row
-            .revision
-            .checked_add(1)
-            .ok_or(StoreError::PlanningConflict)?;
         tx.execute(
             "UPDATE milestones SET revision = ?1, actor = ?2, updated_at = ?3
              WHERE project_id = ?4 AND id = ?5",
             params![next_revision, stamp.actor, at_ms, project, id],
         )?;
-        let saved = record_milestone_history(
+        let result = finish_milestone_write(
             &tx,
-            project,
-            id,
-            "lane_remove",
-            Some(lane_key),
-            Some(reason),
-            stamp,
+            &ReceiptInsert {
+                project,
+                request_id,
+                operation: "lane_remove",
+                milestone_id: id,
+                expected_revision: Some(expected_revision),
+                request_digest: &request_digest,
+                lane_key: Some(lane_key),
+                reason: Some(reason),
+                stamp,
+            },
         )?;
         tx.commit()?;
-        Ok(saved)
+        Ok(result)
     }
 
     /// Activate a draft milestone into `open` status when it has at least one active member.
     ///
     /// # Errors
-    /// Returns an error if the milestone is missing, revision is stale, status is not `draft`,
-    /// or the milestone has no active members.
+    /// Returns an error if the milestone is missing, revision is stale (unless replaying a
+    /// matching `request_id`), status is not `draft`, or the milestone has no active members.
     pub fn activate_milestone(
         &mut self,
         project: &str,
         id: &str,
         expected_revision: i64,
+        request_id: Option<&str>,
         stamp: WriteAt<'_>,
-    ) -> Result<Milestone, StoreError> {
-        let at_ms = i64::try_from(stamp.at_ms).map_err(|_| StoreError::PlanningInput)?;
+    ) -> Result<MilestoneWriteResult, StoreError> {
+        let request_id = validate_request_id(request_id)?;
+        let request_digest = hash_request_digest(&("activate", id, expected_revision))?;
         let tx = self.write_transaction()?;
-        let row = check_milestone_revision(&tx, project, id, expected_revision)?;
+        let (row, at_ms, next_revision) = match prepare_revision_write(
+            &tx,
+            &RevisionWriteSpec {
+                project,
+                milestone_id: id,
+                expected_revision,
+                operation: "activate",
+                request_id,
+                request_digest: &request_digest,
+                stamp,
+            },
+        )? {
+            PreparedRevisionWrite::Replayed(replayed) => return Ok(*replayed),
+            PreparedRevisionWrite::Ready {
+                row,
+                at_ms,
+                next_revision,
+            } => (row, at_ms, next_revision),
+        };
         require_draft(&row)?;
         let active_count: i64 = tx.query_row(
             "SELECT count(*) FROM milestone_lanes
@@ -762,44 +1170,65 @@ impl Store {
                 "milestone needs at least one active member before activation",
             ));
         }
-        let next_revision = row
-            .revision
-            .checked_add(1)
-            .ok_or(StoreError::PlanningConflict)?;
         tx.execute(
             "UPDATE milestones SET status = 'open', revision = ?1, actor = ?2, updated_at = ?3
              WHERE project_id = ?4 AND id = ?5",
             params![next_revision, stamp.actor, at_ms, project, id],
         )?;
-        let saved = record_milestone_history(
+        let result = finish_milestone_write(
             &tx,
-            project,
-            id,
-            "activate",
-            None,
-            Some("Milestone activated"),
-            stamp,
+            &ReceiptInsert {
+                project,
+                request_id,
+                operation: "activate",
+                milestone_id: id,
+                expected_revision: Some(expected_revision),
+                request_digest: &request_digest,
+                lane_key: None,
+                reason: Some("Milestone activated"),
+                stamp,
+            },
         )?;
         tx.commit()?;
-        Ok(saved)
+        Ok(result)
     }
 
     /// Reopen an `open` or `qa_failed` milestone back to `draft`, preserving its memberships.
     ///
     /// # Errors
-    /// Returns an error if the milestone is missing, revision is stale, status does not allow
-    /// reopening, or the reason is blank.
+    /// Returns an error if the milestone is missing, revision is stale (unless replaying a
+    /// matching `request_id`), status does not allow reopening, or the reason is blank.
     pub fn reopen_milestone(
         &mut self,
         project: &str,
         id: &str,
         expected_revision: i64,
         reason: &str,
+        request_id: Option<&str>,
         stamp: WriteAt<'_>,
-    ) -> Result<Milestone, StoreError> {
-        let at_ms = i64::try_from(stamp.at_ms).map_err(|_| StoreError::PlanningInput)?;
+    ) -> Result<MilestoneWriteResult, StoreError> {
+        let request_id = validate_request_id(request_id)?;
+        let request_digest = hash_request_digest(&("reopen", id, expected_revision, reason))?;
         let tx = self.write_transaction()?;
-        let row = check_milestone_revision(&tx, project, id, expected_revision)?;
+        let (row, at_ms, next_revision) = match prepare_revision_write(
+            &tx,
+            &RevisionWriteSpec {
+                project,
+                milestone_id: id,
+                expected_revision,
+                operation: "reopen",
+                request_id,
+                request_digest: &request_digest,
+                stamp,
+            },
+        )? {
+            PreparedRevisionWrite::Replayed(replayed) => return Ok(*replayed),
+            PreparedRevisionWrite::Ready {
+                row,
+                at_ms,
+                next_revision,
+            } => (row, at_ms, next_revision),
+        };
         if !matches!(
             row.status,
             MilestoneStatus::Open | MilestoneStatus::QaFailed
@@ -812,37 +1241,65 @@ impl Store {
         if reason.trim().is_empty() || reason.len() > MAX_TEXT_BYTES {
             return Err(StoreError::PlanningInput);
         }
-        let next_revision = row
-            .revision
-            .checked_add(1)
-            .ok_or(StoreError::PlanningConflict)?;
         tx.execute(
             "UPDATE milestones SET status = 'draft', revision = ?1, actor = ?2, updated_at = ?3
              WHERE project_id = ?4 AND id = ?5",
             params![next_revision, stamp.actor, at_ms, project, id],
         )?;
-        let saved =
-            record_milestone_history(&tx, project, id, "reopen", None, Some(reason), stamp)?;
+        let result = finish_milestone_write(
+            &tx,
+            &ReceiptInsert {
+                project,
+                request_id,
+                operation: "reopen",
+                milestone_id: id,
+                expected_revision: Some(expected_revision),
+                request_digest: &request_digest,
+                lane_key: None,
+                reason: Some(reason),
+                stamp,
+            },
+        )?;
         tx.commit()?;
-        Ok(saved)
+        Ok(result)
     }
 
     /// Cancel a `draft`, `open`, or `qa_failed` milestone and end its active memberships.
     ///
     /// # Errors
-    /// Returns an error if the milestone is missing, revision is stale, status does not allow
-    /// cancellation, or the reason is blank.
+    /// Returns an error if the milestone is missing, revision is stale (unless replaying a
+    /// matching `request_id`), status does not allow cancellation, or the reason is blank.
     pub fn cancel_milestone(
         &mut self,
         project: &str,
         id: &str,
         expected_revision: i64,
         reason: &str,
+        request_id: Option<&str>,
         stamp: WriteAt<'_>,
-    ) -> Result<Milestone, StoreError> {
-        let at_ms = i64::try_from(stamp.at_ms).map_err(|_| StoreError::PlanningInput)?;
+    ) -> Result<MilestoneWriteResult, StoreError> {
+        let request_id = validate_request_id(request_id)?;
+        let request_digest = hash_request_digest(&("cancel", id, expected_revision, reason))?;
         let tx = self.write_transaction()?;
-        let row = check_milestone_revision(&tx, project, id, expected_revision)?;
+        let (row, at_ms, next_revision) = match prepare_revision_write(
+            &tx,
+            &RevisionWriteSpec {
+                project,
+                milestone_id: id,
+                expected_revision,
+                operation: "cancel",
+                request_id,
+                request_digest: &request_digest,
+                stamp,
+            },
+        )? {
+            PreparedRevisionWrite::Replayed(replayed) => return Ok(*replayed),
+            PreparedRevisionWrite::Ready {
+                row,
+                at_ms,
+                next_revision,
+            } => (row, at_ms, next_revision),
+        };
         if !matches!(
             row.status,
             MilestoneStatus::Draft | MilestoneStatus::Open | MilestoneStatus::QaFailed
@@ -855,10 +1312,6 @@ impl Store {
         if reason.trim().is_empty() || reason.len() > MAX_TEXT_BYTES {
             return Err(StoreError::PlanningInput);
         }
-        let next_revision = row
-            .revision
-            .checked_add(1)
-            .ok_or(StoreError::PlanningConflict)?;
         tx.execute(
             "UPDATE milestone_lanes
              SET state = 'ended', ended_at = ?1, ended_reason = 'cancelled', ended_by = ?2, reason = ?3
@@ -872,9 +1325,21 @@ impl Store {
              WHERE project_id = ?4 AND id = ?5",
             params![at_ms, next_revision, stamp.actor, project, id],
         )?;
-        let saved =
-            record_milestone_history(&tx, project, id, "cancel", None, Some(reason), stamp)?;
+        let result = finish_milestone_write(
+            &tx,
+            &ReceiptInsert {
+                project,
+                request_id,
+                operation: "cancel",
+                milestone_id: id,
+                expected_revision: Some(expected_revision),
+                request_digest: &request_digest,
+                lane_key: None,
+                reason: Some(reason),
+                stamp,
+            },
+        )?;
         tx.commit()?;
-        Ok(saved)
+        Ok(result)
     }
 }

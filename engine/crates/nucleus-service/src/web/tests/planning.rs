@@ -2024,7 +2024,8 @@ async fn milestone_http_routes_enforce_auth_fences_and_membership_rules() {
             "title": "Round 10 QA",
             "scope": "Cut 1",
             "targetKind": "milestone_qa",
-            "reportLaneKey": "qa"
+            "reportLaneKey": "qa",
+            "requestId": "http-create-round-10"
         }),
     )
     .await;
@@ -2032,30 +2033,125 @@ async fn milestone_http_routes_enforce_auth_fences_and_membership_rules() {
     let created = json_body(create).await;
     assert_eq!(created["revision"], 1);
     assert_eq!(created["status"], "draft");
+    assert_eq!(created["receipt"]["replayed"], false);
+    assert_eq!(created["receipt"]["requestId"], "http-create-round-10");
+    let create_receipt_id = created["receipt"]["receiptId"].as_str().unwrap().to_owned();
+
+    // Auto-generated milestone ID with requestId (and via Idempotency-Key header) replays cleanly.
+    let auto_payload = json!({
+        "title": "Round 10 Auto",
+        "scope": "Lost create replay",
+        "targetKind": "checkpoint",
+        "lanes": ["qa"]
+    });
+    let auto_first = api
+        .clone()
+        .oneshot(
+            Request::post(milestones)
+                .header("host", LOCAL_HOST)
+                .header(
+                    "authorization",
+                    format!("Bearer {}", hex::encode(PLANNER_KEY)),
+                )
+                .header("x-nucleus-t3-caller", "planner")
+                .header("idempotency-key", "http-auto-create")
+                .header("content-type", "application/json")
+                .body(Body::from(auto_payload.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(auto_first.status(), StatusCode::CREATED);
+    let auto_first_body = json_body(auto_first).await;
+    let auto_id = auto_first_body["id"].as_str().unwrap().to_owned();
+    assert!(!auto_id.is_empty());
+    assert_eq!(auto_first_body["receipt"]["replayed"], false);
+    assert_eq!(auto_first_body["receipt"]["requestId"], "http-auto-create");
+
+    let mut auto_replay_payload = auto_payload;
+    auto_replay_payload["requestId"] = json!("http-auto-create");
+    let auto_replay = post_as(&api, milestones, &PLANNER_KEY, &auto_replay_payload).await;
+    assert_eq!(auto_replay.status(), StatusCode::OK);
+    let auto_replay_body = json_body(auto_replay).await;
+    assert_eq!(auto_replay_body["id"], auto_id);
+    assert_eq!(auto_replay_body["receipt"]["replayed"], true);
+    assert_eq!(
+        auto_replay_body["receipt"]["receiptId"],
+        auto_first_body["receipt"]["receiptId"]
+    );
+
+    // Mismatched body requestId vs Idempotency-Key rejects cleanly.
+    let mismatch_header = api
+        .clone()
+        .oneshot(
+            Request::post(milestones)
+                .header("host", LOCAL_HOST)
+                .header(
+                    "authorization",
+                    format!("Bearer {}", hex::encode(PLANNER_KEY)),
+                )
+                .header("x-nucleus-t3-caller", "planner")
+                .header("idempotency-key", "header-one")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "title": "Bad",
+                        "targetKind": "checkpoint",
+                        "requestId": "body-two"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(mismatch_header.status(), StatusCode::BAD_REQUEST);
 
     let item_path = format!("{milestones}/round-10");
     let listed = json_body(get_as(&api, milestones, &BOARD_KEY).await).await;
-    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed.as_array().unwrap().len(), 2);
     let fetched = json_body(get_as(&api, &item_path, &PLANNER_KEY).await).await;
     assert_eq!(fetched["id"], "round-10");
 
-    let edited = put_as(
+    let edit_v2_body = json!({
+        "revision": 1,
+        "title": "Round 10 Release",
+        "scope": "Cut 1 + 2",
+        "targetKind": "release",
+        "reportLaneKey": "qa",
+        "requestId": "http-edit-v2"
+    });
+    let edited = put_as(&api, &item_path, &BOARD_KEY, &edit_v2_body).await;
+    assert_eq!(edited.status(), StatusCode::OK);
+    let edited_body = json_body(edited).await;
+    assert_eq!(edited_body["revision"], 2);
+    assert_eq!(edited_body["receipt"]["replayed"], false);
+
+    // Replaying the initial create still returns rev-1 result and receipt even at rev 2.
+    let replayed_create = post_as(
         &api,
-        &item_path,
-        &BOARD_KEY,
+        milestones,
+        &PLANNER_KEY,
         &json!({
-            "revision": 1,
-            "title": "Round 10 Release",
-            "scope": "Cut 1 + 2",
-            "targetKind": "release",
-            "reportLaneKey": "qa"
+            "id": "round-10",
+            "title": "Round 10 QA",
+            "scope": "Cut 1",
+            "targetKind": "milestone_qa",
+            "reportLaneKey": "qa",
+            "requestId": "http-create-round-10"
         }),
     )
     .await;
-    assert_eq!(edited.status(), StatusCode::OK);
-    assert_eq!(json_body(edited).await["revision"], 2);
+    assert_eq!(replayed_create.status(), StatusCode::OK);
+    let replayed_create_body = json_body(replayed_create).await;
+    assert_eq!(replayed_create_body["revision"], 1);
+    assert_eq!(replayed_create_body["receipt"]["replayed"], true);
+    assert_eq!(
+        replayed_create_body["receipt"]["receiptId"],
+        create_receipt_id
+    );
 
-    // Stale revision returns 409 with currentRevision.
+    // Genuinely stale competing write returns 409 with currentRevision.
     let stale = put_as(
         &api,
         &item_path,
@@ -2063,7 +2159,8 @@ async fn milestone_http_routes_enforce_auth_fences_and_membership_rules() {
         &json!({
             "revision": 1,
             "title": "Stale",
-            "targetKind": "checkpoint"
+            "targetKind": "checkpoint",
+            "requestId": "http-competing-stale"
         }),
     )
     .await;
@@ -2072,27 +2169,41 @@ async fn milestone_http_routes_enforce_auth_fences_and_membership_rules() {
     assert_eq!(stale_body["currentRevision"], 2);
     assert!(stale_body["error"].as_str().unwrap().contains('2'));
 
-    // Attach delivery & docs; reject dropped lane.
+    // Replaying an edit after a subsequent revision bump returns its original rev-2 result.
+    let added = post_as(
+        &api,
+        &format!("{item_path}/lanes"),
+        &PLANNER_KEY,
+        &json!({"revision":2,"lane":"delivery","requestId":"http-lane-add-delivery"}),
+    )
+    .await;
+    assert_eq!(added.status(), StatusCode::OK);
+    let added_body = json_body(added).await;
+    assert_eq!(added_body["revision"], 3);
+    assert_eq!(added_body["receipt"]["replayed"], false);
+
+    let replayed_edit = put_as(&api, &item_path, &BOARD_KEY, &edit_v2_body).await;
+    assert_eq!(replayed_edit.status(), StatusCode::OK);
+    let replayed_edit_body = json_body(replayed_edit).await;
+    assert_eq!(replayed_edit_body["revision"], 2);
+    assert_eq!(replayed_edit_body["receipt"]["replayed"], true);
+    assert_eq!(
+        replayed_edit_body["receipt"]["receiptId"],
+        edited_body["receipt"]["receiptId"]
+    );
+
+    // Attach dropped lane refuses cleanly.
     assert_eq!(
         post_as(
             &api,
             &format!("{item_path}/lanes"),
             &PLANNER_KEY,
-            &json!({"revision":2,"lane":"dropped-lane"}),
+            &json!({"revision":3,"lane":"dropped-lane"}),
         )
         .await
         .status(),
         StatusCode::CONFLICT
     );
-    let added = post_as(
-        &api,
-        &format!("{item_path}/lanes"),
-        &PLANNER_KEY,
-        &json!({"revision":2,"lane":"delivery"}),
-    )
-    .await;
-    assert_eq!(added.status(), StatusCode::OK);
-    assert_eq!(json_body(added).await["revision"], 3);
 
     // Second milestone cannot attach delivery while active in round-10.
     assert_eq!(

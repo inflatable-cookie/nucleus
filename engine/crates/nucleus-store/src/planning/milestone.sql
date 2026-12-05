@@ -43,3 +43,23 @@ CREATE TABLE IF NOT EXISTS milestone_lanes (
 
 CREATE UNIQUE INDEX IF NOT EXISTS milestone_lanes_one_active ON milestone_lanes (project_id, lane_key)
   WHERE state = 'active';
+
+CREATE TABLE IF NOT EXISTS milestone_write_receipts (
+  project_id TEXT NOT NULL,
+  receipt_id TEXT NOT NULL CHECK(length(trim(receipt_id)) > 0),
+  request_id TEXT CHECK(request_id IS NULL OR length(trim(request_id)) > 0),
+  operation TEXT NOT NULL CHECK(operation IN ('create', 'edit', 'lane_add', 'lane_remove', 'activate', 'reopen', 'cancel')),
+  milestone_id TEXT NOT NULL,
+  expected_revision INTEGER CHECK(expected_revision IS NULL OR expected_revision > 0),
+  resulting_revision INTEGER NOT NULL CHECK(resulting_revision > 0),
+  request_digest TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  recorded_at INTEGER NOT NULL,
+  response_json TEXT NOT NULL CHECK(json_valid(response_json)),
+  PRIMARY KEY (project_id, receipt_id),
+  FOREIGN KEY (project_id, milestone_id) REFERENCES milestones(project_id, id)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS milestone_write_receipts_request
+  ON milestone_write_receipts (project_id, request_id)
+  WHERE request_id IS NOT NULL;

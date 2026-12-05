@@ -1918,21 +1918,66 @@ async fn http_and_mcp_milestone_parity_and_token_standing() {
             "scope": "Cut 1",
             "targetKind": "milestone_qa",
             "reportLaneKey": "qa",
+            "requestId": "mcp-create-ms-mcp"
         }),
     )
     .await;
     assert_eq!(created["isError"], false, "{created}");
     assert_eq!(created["structuredContent"]["revision"], 1);
+    assert_eq!(created["structuredContent"]["receipt"]["replayed"], false);
+    assert_eq!(
+        created["structuredContent"]["receipt"]["requestId"],
+        "mcp-create-ms-mcp"
+    );
 
-    let attached = call_tool(
+    // Auto-generated ID create with requestId replays original milestone & receipt without
+    // creating a duplicate or conflicting on lanes.
+    let auto_args = json!({
+        "project": PROJECT,
+        "title": "MCP Auto ID",
+        "scope": "Replay",
+        "targetKind": "checkpoint",
+        "lanes": ["delivery"],
+        "requestId": "mcp-create-auto"
+    });
+    let auto_created = call_tool(&api, &token, "milestone_add", auto_args.clone()).await;
+    assert_eq!(auto_created["isError"], false, "{auto_created}");
+    let auto_id = auto_created["structuredContent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let auto_replayed = call_tool(&api, &token, "milestone_add", auto_args).await;
+    assert_eq!(auto_replayed["isError"], false, "{auto_replayed}");
+    assert_eq!(auto_replayed["structuredContent"]["id"], auto_id);
+    assert_eq!(
+        auto_replayed["structuredContent"]["receipt"]["replayed"],
+        true
+    );
+    assert_eq!(
+        auto_replayed["structuredContent"]["receipt"]["receiptId"],
+        auto_created["structuredContent"]["receipt"]["receiptId"]
+    );
+    // Cancel the auto-created milestone so delivery lane is released for ms-mcp.
+    let cancel_auto = call_tool(
         &api,
         &token,
-        "milestone_lane_add",
-        json!({"project": PROJECT, "id": "ms-mcp", "revision": 1, "lane": "delivery"}),
+        "milestone_cancel",
+        json!({"project": PROJECT, "id": auto_id, "revision": 1, "reason": "Cleanup fixture"}),
     )
     .await;
+    assert_eq!(cancel_auto["isError"], false, "{cancel_auto}");
+
+    let attach_args = json!({
+        "project": PROJECT,
+        "id": "ms-mcp",
+        "revision": 1,
+        "lane": "delivery",
+        "requestId": "mcp-attach-delivery"
+    });
+    let attached = call_tool(&api, &token, "milestone_lane_add", attach_args.clone()).await;
     assert_eq!(attached["isError"], false, "{attached}");
     assert_eq!(attached["structuredContent"]["revision"], 2);
+    assert_eq!(attached["structuredContent"]["receipt"]["replayed"], false);
 
     // Stale revision surfaces current revision via MCP error text.
     let stale = call_tool(
@@ -1945,6 +1990,7 @@ async fn http_and_mcp_milestone_parity_and_token_standing() {
             "revision": 1,
             "title": "Stale",
             "targetKind": "checkpoint",
+            "requestId": "mcp-stale-competing"
         }),
     )
     .await;
@@ -1963,11 +2009,25 @@ async fn http_and_mcp_milestone_parity_and_token_standing() {
             "scope": "Expanded",
             "targetKind": "milestone_qa",
             "reportLaneKey": "qa",
+            "requestId": "mcp-edit-3"
         }),
     )
     .await;
     assert_eq!(edited["isError"], false, "{edited}");
     assert_eq!(edited["structuredContent"]["revision"], 3);
+
+    // Replay earlier attach receipt at rev 1 after rev moved to 3.
+    let attach_replay = call_tool(&api, &token, "milestone_lane_add", attach_args).await;
+    assert_eq!(attach_replay["isError"], false, "{attach_replay}");
+    assert_eq!(attach_replay["structuredContent"]["revision"], 2);
+    assert_eq!(
+        attach_replay["structuredContent"]["receipt"]["replayed"],
+        true
+    );
+    assert_eq!(
+        attach_replay["structuredContent"]["receipt"]["receiptId"],
+        attached["structuredContent"]["receipt"]["receiptId"]
+    );
 
     let activated = call_tool(
         &api,
@@ -2031,9 +2091,11 @@ async fn http_and_mcp_milestone_parity_and_token_standing() {
 
     let mcp_list = call_tool(&api, &token, "milestone_list", json!({"project": PROJECT})).await;
     assert_eq!(mcp_list["isError"], false, "{mcp_list}");
-    assert_eq!(
-        mcp_list["structuredContent"]["milestones"],
-        json!([http_get])
+    assert!(
+        mcp_list["structuredContent"]["milestones"]
+            .as_array()
+            .unwrap()
+            .contains(&http_get)
     );
 
     // Revoking the MCP token fails closed on subsequent milestone calls.

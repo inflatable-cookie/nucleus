@@ -224,6 +224,13 @@ fn sequence_tools() -> Vec<Value> {
     ]
 }
 
+fn request_id_prop() -> Value {
+    json!({
+        "type": "string",
+        "description": "Optional request ID for durable replay of a lost response."
+    })
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "declarative JSON Schema catalog for milestones"
@@ -264,7 +271,8 @@ fn milestone_tools() -> Vec<Value> {
                     "scope": { "type": "string", "description": "Optional milestone scope summary." },
                     "targetKind": { "type": "string", "enum": ["milestone_qa", "release", "checkpoint"] },
                     "reportLaneKey": { "type": ["string", "null"], "description": "Required delivery lane key for milestone_qa and release." },
-                    "lanes": { "type": "array", "items": { "type": "string" }, "description": "Optional initial lane keys to attach in draft." }
+                    "lanes": { "type": "array", "items": { "type": "string" }, "description": "Optional initial lane keys to attach in draft." },
+                    "requestId": request_id_prop()
                 },
                 "required": ["project", "title", "targetKind"],
                 "additionalProperties": false
@@ -284,7 +292,8 @@ fn milestone_tools() -> Vec<Value> {
                     "scope": { "type": "string" },
                     "targetKind": { "type": "string", "enum": ["milestone_qa", "release", "checkpoint"] },
                     "reportLaneKey": { "type": ["string", "null"] },
-                    "reason": { "type": "string" }
+                    "reason": { "type": "string" },
+                    "requestId": request_id_prop()
                 },
                 "required": ["project", "id", "revision", "title", "targetKind"],
                 "additionalProperties": false
@@ -300,7 +309,8 @@ fn milestone_tools() -> Vec<Value> {
                     "project": project_prop(),
                     "id": { "type": "string" },
                     "revision": { "type": "integer", "minimum": 1 },
-                    "lane": { "type": "string" }
+                    "lane": { "type": "string" },
+                    "requestId": request_id_prop()
                 },
                 "required": ["project", "id", "revision", "lane"],
                 "additionalProperties": false
@@ -317,7 +327,8 @@ fn milestone_tools() -> Vec<Value> {
                     "id": { "type": "string" },
                     "revision": { "type": "integer", "minimum": 1 },
                     "lane": { "type": "string" },
-                    "reason": { "type": "string" }
+                    "reason": { "type": "string" },
+                    "requestId": request_id_prop()
                 },
                 "required": ["project", "id", "revision", "lane", "reason"],
                 "additionalProperties": false
@@ -333,7 +344,8 @@ fn milestone_tools() -> Vec<Value> {
                     "project": project_prop(),
                     "id": { "type": "string" },
                     "revision": { "type": "integer", "minimum": 1 },
-                    "reason": { "type": "string" }
+                    "reason": { "type": "string" },
+                    "requestId": request_id_prop()
                 },
                 "required": ["project", "id", "revision", "reason"],
                 "additionalProperties": false
@@ -348,7 +360,8 @@ fn milestone_tools() -> Vec<Value> {
                 "properties": {
                     "project": project_prop(),
                     "id": { "type": "string" },
-                    "revision": { "type": "integer", "minimum": 1 }
+                    "revision": { "type": "integer", "minimum": 1 },
+                    "requestId": request_id_prop()
                 },
                 "required": ["project", "id", "revision"],
                 "additionalProperties": false
@@ -364,7 +377,8 @@ fn milestone_tools() -> Vec<Value> {
                     "project": project_prop(),
                     "id": { "type": "string" },
                     "revision": { "type": "integer", "minimum": 1 },
-                    "reason": { "type": "string" }
+                    "reason": { "type": "string" },
+                    "requestId": request_id_prop()
                 },
                 "required": ["project", "id", "revision", "reason"],
                 "additionalProperties": false

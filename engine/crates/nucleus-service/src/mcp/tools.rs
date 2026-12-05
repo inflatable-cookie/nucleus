@@ -673,6 +673,8 @@ struct MilestoneAddArgs {
     report_lane_key: Option<String>,
     #[serde(default)]
     lanes: Vec<String>,
+    #[serde(default)]
+    request_id: Option<String>,
 }
 
 async fn milestone_add(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
@@ -680,23 +682,22 @@ async fn milestone_add(service: &Service, actor: &McpActor, arguments: Value) ->
     let (mut state, project) = service
         .planning_state_in_scope(Some(&args.project), &ControllerScope::default())
         .await?;
-    let id = match args.id {
-        Some(id) => id,
-        None => new_id("ms")?,
-    };
     let saved = state.store.create_milestone(
         &project,
         &CreateMilestoneInput {
-            id,
+            id: args.id,
             title: args.title,
             scope: args.scope,
             target_kind: args.target_kind,
             report_lane_key: args.report_lane_key,
             lanes: args.lanes,
         },
+        args.request_id.as_deref(),
         stamp(&actor.authority()),
     )?;
-    service.planning_changes.send_replace(());
+    if !saved.receipt.replayed {
+        service.planning_changes.send_replace(());
+    }
     to_json(&saved)
 }
 
@@ -714,6 +715,8 @@ struct MilestoneEditArgs {
     report_lane_key: Option<String>,
     #[serde(default)]
     reason: Option<String>,
+    #[serde(default)]
+    request_id: Option<String>,
 }
 
 async fn milestone_edit(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
@@ -732,19 +735,24 @@ async fn milestone_edit(service: &Service, actor: &McpActor, arguments: Value) -
             report_lane_key: args.report_lane_key,
             reason: args.reason,
         },
+        args.request_id.as_deref(),
         stamp(&actor.authority()),
     )?;
-    service.planning_changes.send_replace(());
+    if !saved.receipt.replayed {
+        service.planning_changes.send_replace(());
+    }
     to_json(&saved)
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct MilestoneLaneAddArgs {
     project: String,
     id: String,
     revision: i64,
     lane: String,
+    #[serde(default)]
+    request_id: Option<String>,
 }
 
 async fn milestone_lane_add(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
@@ -757,20 +765,25 @@ async fn milestone_lane_add(service: &Service, actor: &McpActor, arguments: Valu
         &args.id,
         args.revision,
         &args.lane,
+        args.request_id.as_deref(),
         stamp(&actor.authority()),
     )?;
-    service.planning_changes.send_replace(());
+    if !saved.receipt.replayed {
+        service.planning_changes.send_replace(());
+    }
     to_json(&saved)
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct MilestoneLaneRemoveArgs {
     project: String,
     id: String,
     revision: i64,
     lane: String,
     reason: String,
+    #[serde(default)]
+    request_id: Option<String>,
 }
 
 async fn milestone_lane_remove(
@@ -788,19 +801,24 @@ async fn milestone_lane_remove(
         args.revision,
         &args.lane,
         &args.reason,
+        args.request_id.as_deref(),
         stamp(&actor.authority()),
     )?;
-    service.planning_changes.send_replace(());
+    if !saved.receipt.replayed {
+        service.planning_changes.send_replace(());
+    }
     to_json(&saved)
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct MilestoneReasonArgs {
     project: String,
     id: String,
     revision: i64,
     reason: String,
+    #[serde(default)]
+    request_id: Option<String>,
 }
 
 async fn milestone_reopen(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
@@ -813,18 +831,23 @@ async fn milestone_reopen(service: &Service, actor: &McpActor, arguments: Value)
         &args.id,
         args.revision,
         &args.reason,
+        args.request_id.as_deref(),
         stamp(&actor.authority()),
     )?;
-    service.planning_changes.send_replace(());
+    if !saved.receipt.replayed {
+        service.planning_changes.send_replace(());
+    }
     to_json(&saved)
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct MilestoneRevisionArgs {
     project: String,
     id: String,
     revision: i64,
+    #[serde(default)]
+    request_id: Option<String>,
 }
 
 async fn milestone_activate(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
@@ -836,9 +859,12 @@ async fn milestone_activate(service: &Service, actor: &McpActor, arguments: Valu
         &project,
         &args.id,
         args.revision,
+        args.request_id.as_deref(),
         stamp(&actor.authority()),
     )?;
-    service.planning_changes.send_replace(());
+    if !saved.receipt.replayed {
+        service.planning_changes.send_replace(());
+    }
     to_json(&saved)
 }
 
@@ -852,9 +878,12 @@ async fn milestone_cancel(service: &Service, actor: &McpActor, arguments: Value)
         &args.id,
         args.revision,
         &args.reason,
+        args.request_id.as_deref(),
         stamp(&actor.authority()),
     )?;
-    service.planning_changes.send_replace(());
+    if !saved.receipt.replayed {
+        service.planning_changes.send_replace(());
+    }
     to_json(&saved)
 }
 

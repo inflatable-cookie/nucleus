@@ -410,66 +410,82 @@ pub(super) enum Action {
     },
     /// Create a draft milestone from JSON on stdin.
     #[command(name = "milestone.add")]
-    MilestoneAdd { project: Option<String> },
+    MilestoneAdd {
+        project: Option<String>,
+        #[arg(long)]
+        request_id: Option<String>,
+    },
     /// Replace a draft milestone's editable fields from JSON on stdin.
     #[command(
         name = "milestone.edit",
-        override_usage = "nucleus milestone.edit [PROJECT] <ID> <REVISION>"
+        override_usage = "nucleus milestone.edit [OPTIONS] [PROJECT] <ID> <REVISION>"
     )]
     MilestoneEdit {
         #[arg(required = true, num_args = 2..=3, hide = true)]
         args: Vec<String>,
+        #[arg(long)]
+        request_id: Option<String>,
     },
     /// Attach a lane to a draft milestone.
     #[command(
         name = "milestone.lane.add",
-        override_usage = "nucleus milestone.lane.add [PROJECT] <ID> <REVISION> <LANE>"
+        override_usage = "nucleus milestone.lane.add [OPTIONS] [PROJECT] <ID> <REVISION> <LANE>"
     )]
     MilestoneLaneAdd {
         #[arg(required = true, num_args = 3..=4, hide = true)]
         args: Vec<String>,
+        #[arg(long)]
+        request_id: Option<String>,
     },
     /// Remove an active lane from a draft milestone with a reason.
     #[command(
         name = "milestone.lane.remove",
-        override_usage = "nucleus milestone.lane.remove [PROJECT] <ID> <REVISION> <LANE> --reason TEXT"
+        override_usage = "nucleus milestone.lane.remove [OPTIONS] [PROJECT] <ID> <REVISION> <LANE> --reason TEXT"
     )]
     MilestoneLaneRemove {
         #[arg(required = true, num_args = 3..=4, hide = true)]
         args: Vec<String>,
         #[arg(long)]
         reason: String,
+        #[arg(long)]
+        request_id: Option<String>,
     },
     /// Reopen an open or `qa_failed` milestone to draft, keeping its members.
     #[command(
         name = "milestone.reopen",
-        override_usage = "nucleus milestone.reopen [PROJECT] <ID> <REVISION> --reason TEXT"
+        override_usage = "nucleus milestone.reopen [OPTIONS] [PROJECT] <ID> <REVISION> --reason TEXT"
     )]
     MilestoneReopen {
         #[arg(required = true, num_args = 2..=3, hide = true)]
         args: Vec<String>,
         #[arg(long)]
         reason: String,
+        #[arg(long)]
+        request_id: Option<String>,
     },
     /// Activate a draft milestone.
     #[command(
         name = "milestone.activate",
-        override_usage = "nucleus milestone.activate [PROJECT] <ID> <REVISION>"
+        override_usage = "nucleus milestone.activate [OPTIONS] [PROJECT] <ID> <REVISION>"
     )]
     MilestoneActivate {
         #[arg(required = true, num_args = 2..=3, hide = true)]
         args: Vec<String>,
+        #[arg(long)]
+        request_id: Option<String>,
     },
     /// Cancel a draft, open, or `qa_failed` milestone with a reason.
     #[command(
         name = "milestone.cancel",
-        override_usage = "nucleus milestone.cancel [PROJECT] <ID> <REVISION> --reason TEXT"
+        override_usage = "nucleus milestone.cancel [OPTIONS] [PROJECT] <ID> <REVISION> --reason TEXT"
     )]
     MilestoneCancel {
         #[arg(required = true, num_args = 2..=3, hide = true)]
         args: Vec<String>,
         #[arg(long)]
         reason: String,
+        #[arg(long)]
+        request_id: Option<String>,
     },
     /// List leads and papercuts with their current states.
     #[command(name = "item.list")]
@@ -1075,21 +1091,24 @@ impl Action {
                     None,
                 ));
             }
-            A::MilestoneAdd { project } => {
-                let payload: Value = serde_json::from_str(&stdin_text()?)?;
-                if !payload.is_object() {
-                    return Err("milestone input must be a JSON object".into());
-                }
+            A::MilestoneAdd {
+                project,
+                request_id,
+            } => {
+                let mut payload: Map<String, Value> = serde_json::from_str(&stdin_text()?)
+                    .map_err(|_| "milestone input must be a JSON object")?;
+                merge_milestone_request_id(&mut payload, request_id)?;
                 return Ok((
                     Method::POST,
                     milestone_path(project.as_deref(), "milestones")?,
-                    Some(payload),
+                    Some(Value::Object(payload)),
                 ));
             }
-            A::MilestoneEdit { args } => {
+            A::MilestoneEdit { args, request_id } => {
                 let (project, [id, revision]) = project_and_args(args)?;
                 let revision = revision.parse::<i64>()?;
-                let mut payload: Map<String, Value> = serde_json::from_str(&stdin_text()?)?;
+                let mut payload: Map<String, Value> = serde_json::from_str(&stdin_text()?)
+                    .map_err(|_| "milestone edit input must be a JSON object")?;
                 if let Some(existing) = payload.get("revision").and_then(Value::as_i64) {
                     if existing != revision {
                         return Err("stdin revision does not match command argument".into());
@@ -1097,70 +1116,100 @@ impl Action {
                 } else {
                     payload.insert("revision".into(), json!(revision));
                 }
+                merge_milestone_request_id(&mut payload, request_id)?;
                 return Ok((
                     Method::PUT,
                     milestone_path(project.as_deref(), &format!("milestones/{}", segment(&id)?))?,
                     Some(Value::Object(payload)),
                 ));
             }
-            A::MilestoneLaneAdd { args } => {
+            A::MilestoneLaneAdd { args, request_id } => {
                 let (project, [id, revision, lane]) = project_and_args(args)?;
                 let revision = revision.parse::<i64>()?;
+                let body = with_optional_request_id(
+                    json!({ "revision": revision, "lane": lane }),
+                    request_id,
+                );
                 return Ok((
                     Method::POST,
                     milestone_path(
                         project.as_deref(),
                         &format!("milestones/{}/lanes", segment(&id)?),
                     )?,
-                    Some(json!({ "revision": revision, "lane": lane })),
+                    Some(body),
                 ));
             }
-            A::MilestoneLaneRemove { args, reason } => {
+            A::MilestoneLaneRemove {
+                args,
+                reason,
+                request_id,
+            } => {
                 let (project, [id, revision, lane]) = project_and_args(args)?;
                 let revision = revision.parse::<i64>()?;
+                let body = with_optional_request_id(
+                    json!({ "revision": revision, "reason": reason }),
+                    request_id,
+                );
                 return Ok((
                     Method::DELETE,
                     milestone_path(
                         project.as_deref(),
                         &format!("milestones/{}/lanes/{}", segment(&id)?, segment(&lane)?),
                     )?,
-                    Some(json!({ "revision": revision, "reason": reason })),
+                    Some(body),
                 ));
             }
-            A::MilestoneReopen { args, reason } => {
+            A::MilestoneReopen {
+                args,
+                reason,
+                request_id,
+            } => {
                 let (project, [id, revision]) = project_and_args(args)?;
                 let revision = revision.parse::<i64>()?;
+                let body = with_optional_request_id(
+                    json!({ "revision": revision, "reason": reason }),
+                    request_id,
+                );
                 return Ok((
                     Method::POST,
                     milestone_path(
                         project.as_deref(),
                         &format!("milestones/{}/reopen", segment(&id)?),
                     )?,
-                    Some(json!({ "revision": revision, "reason": reason })),
+                    Some(body),
                 ));
             }
-            A::MilestoneActivate { args } => {
+            A::MilestoneActivate { args, request_id } => {
                 let (project, [id, revision]) = project_and_args(args)?;
                 let revision = revision.parse::<i64>()?;
+                let body = with_optional_request_id(json!({ "revision": revision }), request_id);
                 return Ok((
                     Method::POST,
                     milestone_path(
                         project.as_deref(),
                         &format!("milestones/{}/activate", segment(&id)?),
                     )?,
-                    Some(json!({ "revision": revision })),
+                    Some(body),
                 ));
             }
-            A::MilestoneCancel { args, reason } => {
+            A::MilestoneCancel {
+                args,
+                reason,
+                request_id,
+            } => {
                 let (project, [id, revision]) = project_and_args(args)?;
                 let revision = revision.parse::<i64>()?;
+                let body = with_optional_request_id(
+                    json!({ "revision": revision, "reason": reason }),
+                    request_id,
+                );
                 return Ok((
                     Method::POST,
                     milestone_path(
                         project.as_deref(),
                         &format!("milestones/{}/cancel", segment(&id)?),
                     )?,
-                    Some(json!({ "revision": revision, "reason": reason })),
+                    Some(body),
                 ));
             }
             A::ItemList { project } => (Method::GET, project, "items".into(), None),
@@ -1355,6 +1404,32 @@ pub(super) fn milestone_path(project: Option<&str>, path: &str) -> Result<String
     url.query_pairs_mut().append_pair("project", project);
     let query = url.query().ok_or("missing project selector")?;
     Ok(format!("{}?{query}", url.path()))
+}
+
+fn merge_milestone_request_id(
+    payload: &mut Map<String, Value>,
+    request_id: Option<String>,
+) -> Result<()> {
+    let Some(flag_id) = request_id else {
+        return Ok(());
+    };
+    match payload.get("requestId").and_then(Value::as_str) {
+        Some(existing) if existing != flag_id => {
+            Err("stdin requestId does not match --request-id".into())
+        }
+        Some(_) => Ok(()),
+        None => {
+            payload.insert("requestId".into(), Value::String(flag_id));
+            Ok(())
+        }
+    }
+}
+
+fn with_optional_request_id(mut body: Value, request_id: Option<String>) -> Value {
+    if let (Some(map), Some(request_id)) = (body.as_object_mut(), request_id) {
+        map.insert("requestId".into(), Value::String(request_id));
+    }
+    body
 }
 
 fn stdin_text() -> Result<String> {
@@ -2323,10 +2398,18 @@ mod tests {
                 Some(json!({"revision": 4, "reason": "Revise scope"})),
             ),
             (
-                &["nucleus", "milestone.activate", "product", "ms-1", "5"][..],
+                &[
+                    "nucleus",
+                    "milestone.activate",
+                    "product",
+                    "ms-1",
+                    "5",
+                    "--request-id",
+                    "req-act-5",
+                ][..],
                 Method::POST,
                 "/v1/projects/product/milestones/ms-1/activate",
-                Some(json!({"revision": 5})),
+                Some(json!({"revision": 5, "requestId": "req-act-5"})),
             ),
             (
                 &[
