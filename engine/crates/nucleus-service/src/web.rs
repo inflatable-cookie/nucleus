@@ -1242,6 +1242,17 @@ async fn command(
     {
         return Err(ApiError::Invalid);
     }
+    if shard.is_some()
+        && !matches!(
+            &input,
+            TaskCommand::Recheck(_)
+                | TaskCommand::Lifecycle(
+                    Command::Answer(_) | Command::Move(_) | Command::MoveWork { .. }
+                )
+        )
+    {
+        return Err(ApiError::Invalid);
+    }
     let row = match input {
         TaskCommand::Recheck(input) => {
             api.service

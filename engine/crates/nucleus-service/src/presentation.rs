@@ -223,7 +223,16 @@ pub(super) fn landing(prior: &Task, task: &Task, audit: &EventDraft) -> Option<H
     serde_json::from_value(detail.get("mergeCommit")?.clone()).ok()
 }
 
-pub(super) fn decorate(prior: &Task, task: &Task, audit: &EventDraft, store: &Store) -> EventDraft {
+#[expect(
+    clippy::too_many_lines,
+    reason = "record lifecycle milestones in one ordered pass"
+)]
+pub(super) fn decorate(
+    prior: &Task,
+    task: &Task,
+    audit: &EventDraft,
+    store: &Store,
+) -> Result<EventDraft, StoreError> {
     let mut records = Vec::new();
     let prior_run = prior.run().filter(|run| run.last_send_at_ms().is_some());
     let run = task.run().filter(|run| run.last_send_at_ms().is_some());
@@ -243,7 +252,10 @@ pub(super) fn decorate(prior: &Task, task: &Task, audit: &EventDraft, store: &St
                 instance: launch.instance.clone(),
                 role: launch.role,
                 purpose: purpose(task, launch.role, round),
-                batch_label: stored_batch_label(store, task),
+                batch_label: store
+                    .batch_execution(&task.identity().id)?
+                    .as_ref()
+                    .map(batch_label),
                 review_head: launch.review_head.clone(),
                 thread: Some(launch.thread.clone()),
                 provider: launch.profile().map(|profile| profile.provider),
@@ -322,7 +334,7 @@ pub(super) fn decorate(prior: &Task, task: &Task, audit: &EventDraft, store: &St
         detail.insert("presentation".into(), json!(records));
         audit.detail = Value::Object(detail).to_string();
     }
-    audit
+    Ok(audit)
 }
 
 fn report_outcome(task: &Task, report: &Report) -> Outcome {
@@ -601,12 +613,4 @@ fn batch_label(shard: &nucleus_store::batch::Execution) -> String {
         }
         _ => format!("Shard {}", shard.index),
     }
-}
-
-fn stored_batch_label(store: &Store, task: &Task) -> Option<String> {
-    store
-        .batch_execution(&task.identity().id)
-        .ok()
-        .flatten()
-        .map(|shard| batch_label(&shard))
 }

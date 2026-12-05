@@ -625,17 +625,7 @@ fn batch_transcript(
             child_audit.transcript(&row.task, None, TranscriptRequest { activity: None });
         for card in &mut child.cards {
             if card.batch_label.is_none() {
-                card.batch_label = Some(
-                    if row
-                        .task
-                        .run()
-                        .is_some_and(|run| run.launch().instance == card.instance)
-                    {
-                        super::batch_label(&shard)
-                    } else {
-                        format!("Shard {}", shard.index)
-                    },
-                );
+                card.batch_label = Some(format!("Shard {}", shard.index));
             }
         }
         result.cards.extend(child.cards);

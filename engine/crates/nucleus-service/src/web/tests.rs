@@ -1753,7 +1753,8 @@ async fn seed_outcome_runs(service: &Service, head: &nucleus_core::Head) {
             &outcomes_task,
             &at_event("host_send", 20_000),
             &state.store,
-        );
+        )
+        .unwrap();
         crate::tests::save_row(&mut state.store, &row, &outcomes_task, &send_audit).unwrap();
     }
     let row = service.task("outcomes").await.unwrap();

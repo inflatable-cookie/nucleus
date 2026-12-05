@@ -588,11 +588,14 @@ pub(super) fn shards(state: &State, id: &str) -> Result<Vec<ShardView>, ServiceE
             .and_then(|row| row.task.run())
             .filter(|run| !run.revoked() && run.report().is_none())
             .map(|run| run.launch().role);
-        let wait_reason = row
-            .map(|row| state.effective_wait(&row.task))
-            .transpose()?
-            .flatten();
         let question = row.and_then(|row| row.task.question()).cloned();
+        let wait_reason = if question.is_some() {
+            Some(WaitReason::Question)
+        } else {
+            row.map(|row| state.effective_wait(&row.task))
+                .transpose()?
+                .flatten()
+        };
         views.push(ShardView {
             shard_index: shard.index,
             phase: shard.phase,
@@ -611,7 +614,7 @@ pub(super) fn shards(state: &State, id: &str) -> Result<Vec<ShardView>, ServiceE
 }
 
 impl Service {
-    fn batch_target(
+    pub(super) fn batch_target(
         &self,
         state: &State,
         parent: &TaskRow,
@@ -656,14 +659,27 @@ impl Service {
                 candidates.push((execution.index, id));
             }
         }
-        if requested.is_some() {
-            return Err(ServiceError::ReportInput("invalid shard index".into()));
+        if let Some(index) = requested {
+            let exists = state
+                .store
+                .batch_shards(&parent.task.identity().id)?
+                .iter()
+                .any(|shard| shard.index == index);
+            if !exists {
+                return Err(ServiceError::ReportInput("invalid shard index".into()));
+            }
         }
         match candidates.as_slice() {
             [(_, id)] => Ok(id.clone()),
-            [] => Err(ServiceError::ReportInput(
-                "no shard is eligible for this action".into(),
-            )),
+            [] => match command {
+                None => Err(ServiceError::RecheckUnavailable),
+                Some(nucleus_core::Command::Answer(_)) => {
+                    Err(CommandError::AnswerDoesNotMatch.into())
+                }
+                _ => Err(ServiceError::ReportInput(
+                    "no shard is eligible for this action".into(),
+                )),
+            },
             _ => Err(ServiceError::ReportInput(format!(
                 "multiple shards are eligible: {}; pass --shard <INDEX>",
                 candidates
@@ -673,6 +689,20 @@ impl Service {
                     .join(", ")
             ))),
         }
+    }
+
+    async fn authorize_batch_planner(
+        &self,
+        parent: &Task,
+        authority: &nucleus_core::Authority,
+    ) -> Result<(), ServiceError> {
+        if let nucleus_core::Authority::Planner { actor } = authority
+            && !crate::web::mcp_tokens::is_mcp_actor(actor)
+            && !self.is_task_planner(parent, actor).await?
+        {
+            return Err(ServiceError::PlannerAuthorityRefused);
+        }
+        Ok(())
     }
 
     pub(super) async fn batch_command(
@@ -686,6 +716,28 @@ impl Service {
     ) -> Result<TaskRow, ServiceError> {
         let fence = self.command_fence(id, session.is_some()).await?;
         self.storage.database().verify()?;
+        let parent = {
+            let state = self.state.lock().await;
+            let parent = self.command_row(&state, id, scope, session)?;
+            state.command_authority(authority)?;
+            if state.store.batch_execution(id)?.is_some() {
+                return Err(ServiceError::Missing);
+            }
+            let is_batch = state.store.is_batch(id)?;
+            if is_batch
+                && state
+                    .settings
+                    .project_for_task(parent.task.identity())
+                    .is_none()
+            {
+                return Err(ServiceError::Project);
+            }
+            is_batch.then_some(parent)
+        };
+        if let Some(parent) = &parent {
+            self.authorize_batch_planner(&parent.task, authority)
+                .await?;
+        }
         let target = {
             let state = self.state.lock().await;
             let parent = self.command_row(&state, id, scope, session)?;
@@ -710,6 +762,7 @@ impl Service {
             let call = crate::CommandCall {
                 id: &target,
                 parent: Some(id),
+                automatic_shard: shard.is_none(),
                 authority,
                 command,
                 brief_version: None,
@@ -737,7 +790,29 @@ impl Service {
     ) -> Result<TaskRow, ServiceError> {
         let fence = self.command_fence(id, session.is_some()).await?;
         self.storage.database().verify()?;
-        let mut state = self.state.lock().await;
+        let parent = {
+            let state = self.state.lock().await;
+            let parent = self.command_row(&state, id, scope, session)?;
+            state.command_authority(authority)?;
+            if state.store.batch_execution(id)?.is_some() {
+                return Err(ServiceError::Missing);
+            }
+            let is_batch = state.store.is_batch(id)?;
+            if is_batch
+                && state
+                    .settings
+                    .project_for_task(parent.task.identity())
+                    .is_none()
+            {
+                return Err(ServiceError::Project);
+            }
+            is_batch.then_some(parent)
+        };
+        if let Some(parent) = &parent {
+            self.authorize_batch_planner(&parent.task, authority)
+                .await?;
+        }
+        let state = self.state.lock().await;
         let parent = self.command_row(&state, id, scope, session)?;
         state.command_authority(authority)?;
         if !state.store.is_batch(id)? {
@@ -754,6 +829,17 @@ impl Service {
             return Err(ServiceError::RecheckUnavailable);
         }
         let target = self.batch_target(&state, &parent, shard, None)?;
+        drop(state);
+        let _shard_fence = self.command_fence(&target, session.is_some()).await?;
+        let mut state = self.state.lock().await;
+        let parent = self.command_row(&state, id, scope, session)?;
+        state.command_authority(authority)?;
+        if parent.version != version {
+            return Err(ServiceError::RecheckUnavailable);
+        }
+        if self.batch_target(&state, &parent, shard, None)? != target {
+            return Err(StoreError::StaleTask.into());
+        }
         let row = self.lookup(&state, &target)?;
         if !state.recheckable(&row.task) {
             return Err(ServiceError::RecheckUnavailable);

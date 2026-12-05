@@ -434,6 +434,7 @@ struct TrackedThread {
 struct CommandCall<'a> {
     id: &'a str,
     parent: Option<&'a str>,
+    automatic_shard: bool,
     authority: &'a Authority,
     command: Command,
     brief_version: Option<u64>,
@@ -2047,6 +2048,7 @@ impl Service {
         let call = CommandCall {
             id,
             parent: None,
+            automatic_shard: false,
             authority,
             command,
             brief_version,
@@ -2096,7 +2098,18 @@ impl Service {
         let Some(parent) = call.parent else {
             return self.command_row(state, call.id, call.scope, call.session);
         };
-        self.command_row(state, parent, call.scope, call.session)?;
+        let parent_row = self.command_row(state, parent, call.scope, call.session)?;
+        if call.automatic_shard
+            && matches!(call.command, Command::Answer(_))
+            && parent_row.task.question().is_some()
+        {
+            return Err(StoreError::StaleTask.into());
+        }
+        if call.automatic_shard
+            && self.batch_target(state, &parent_row, None, Some(&call.command))? != call.id
+        {
+            return Err(StoreError::StaleTask.into());
+        }
         let execution = state
             .store
             .batch_execution(call.id)?
@@ -2109,6 +2122,10 @@ impl Service {
 
     /// Decide a command on the current row under its task fence. Commit it, or
     /// name the proof still to be read. A proof for an older row is discarded.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "revalidate and commit one fenced command"
+    )]
     async fn fenced_command(
         &self,
         call: &CommandCall<'_>,
@@ -2117,6 +2134,7 @@ impl Service {
         let &CommandCall {
             id,
             parent: _,
+            automatic_shard: _,
             authority,
             ref command,
             brief_version,
@@ -2524,7 +2542,7 @@ impl Service {
         subscription_group: Option<&str>,
         cleanup: Option<(CheckoutCleanup, CheckoutObject)>,
     ) -> Result<i64, ServiceError> {
-        let audit = presentation::decorate(&prior.task, task, audit, &state.store);
+        let audit = presentation::decorate(&prior.task, task, audit, &state.store)?;
         let allowance = state.allowance_transition(&prior.task, task, &audit.kind);
         let (wait, state_changed) = state.task_wait_transition(&prior.task, task)?;
         let version = if let Some(cleanup) = cleanup {

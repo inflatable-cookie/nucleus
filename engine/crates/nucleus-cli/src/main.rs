@@ -1034,7 +1034,8 @@ fn shard_command_path(
 ) -> Result<(Method, String, Option<Value>)> {
     let (method, mut path, body) = command_path(id, command)?;
     if let Some(shard) = shard {
-        path.push_str(&format!("?shard={shard}"));
+        use std::fmt::Write as _;
+        write!(path, "?shard={shard}")?;
     }
     Ok((method, path, body))
 }
@@ -1405,6 +1406,47 @@ mod tests {
         assert_eq!(
             read_brief(oversized.as_bytes()).unwrap_err().to_string(),
             "brief is 65542 UTF-8 bytes and exceeds the 65536-byte limit"
+        );
+    }
+    #[test]
+    fn shard_flags_parse_and_are_transmitted_for_all_three_commands() {
+        use super::{Action, Cli, shard_command_path};
+        use clap::Parser;
+        let cases = [
+            vec!["nucleus", "answer", "repo#1", "--shard", "2", "retry"],
+            vec!["nucleus", "move", "repo#1", "working", "--shard", "2"],
+            vec![
+                "nucleus",
+                "recheck",
+                "repo#1",
+                "--version",
+                "7",
+                "--shard",
+                "2",
+            ],
+        ];
+        for args in cases {
+            let cli = Cli::try_parse_from(args).unwrap();
+            let (shard, command) = match cli.action {
+                Action::Answer { shard, answer, .. } => (
+                    shard,
+                    serde_json::to_value(nucleus_core::Command::Answer(answer.into())).unwrap(),
+                ),
+                Action::Move { shard, phase, .. } => (
+                    shard,
+                    serde_json::to_value(nucleus_core::Command::Move(phase)).unwrap(),
+                ),
+                Action::Recheck { shard, version, .. } => {
+                    (shard, serde_json::json!({"recheck":version}))
+                }
+                _ => panic!("expected a shard command"),
+            };
+            let (_, path, body) = shard_command_path("repo#1", shard, &command).unwrap();
+            assert!(path.ends_with("?shard=2"));
+            assert_eq!(body.unwrap(), command);
+        }
+        assert!(
+            Cli::try_parse_from(["nucleus", "answer", "repo#1", "retry", "--shard", "2"]).is_ok()
         );
     }
 }
