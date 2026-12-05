@@ -191,7 +191,7 @@ fn registry_config_template() -> &'static RegistryConfigTemplate {
 /// The production registry over one checkout: Projects settings register it, and
 /// the T3 shell reports its project, so the scheduler runs the registry branches.
 pub(super) fn registry_fixture(forge: GitHub) -> (tempfile::TempDir, Service) {
-    nucleus_core::durability::enable_test_fsync_elision();
+    nucleus_core::enable_test_fsync_elision!();
     let home = tempfile::tempdir().expect("fixture volume directory");
     let root = home.path().canonicalize().expect("portable root");
     let checkout = fixture_checkout(&root);

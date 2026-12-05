@@ -89,7 +89,7 @@ fn template_cache_root() -> std::path::PathBuf {
 
 fn fixture_storage(home: &Path) -> EngineStorage {
     static ENGINE_JSON: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-    nucleus_core::durability::enable_test_fsync_elision();
+    nucleus_core::enable_test_fsync_elision!();
     let engine_json = ENGINE_JSON.get_or_init(|| {
         let base = template_cache_root();
         let cached = base.join("store-engine.json");

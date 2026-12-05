@@ -71,7 +71,7 @@ fn worktrees_with_policy<'a>(
     redactor: Redactor,
     policy: &'a dyn GitPolicy,
 ) -> Worktrees<'a> {
-    nucleus_core::durability::enable_test_fsync_elision();
+    nucleus_core::enable_test_fsync_elision!();
     let settings = SettingsFile::open(home).expect("fixture settings");
     settings
         .configure(&settings.read().expect("fixture settings"), |current| {
@@ -1905,34 +1905,40 @@ fn git_timeout_aborts_slow_command_and_reports_elapsed_budget() {
     );
 }
 
+#[derive(Clone)]
+struct ToggleRemovalGit {
+    bin: PathBuf,
+    block_remove: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl GitPolicy for ToggleRemovalGit {
+    fn isolate(&self, command: &mut Command) {
+        LocalGit.isolate(command);
+        if self.block_remove.load(std::sync::atomic::Ordering::Relaxed)
+            && command.get_args().any(|arg| arg == "remove")
+        {
+            let path = std::env::join_paths([
+                self.bin.clone(),
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/bin"),
+            ])
+            .expect("join PATH");
+            command.env("PATH", path);
+        }
+    }
+
+    fn credential(&self, _: &str) -> Result<Option<GitCredential>, GitFailure> {
+        Ok(None)
+    }
+
+    fn refresh_credential(&self, _: &GitCredential) -> Option<GitCredential> {
+        None
+    }
+}
+
 #[test]
 fn git_removal_timeout_kills_process_group_and_reports_elapsed_budget() {
-    struct SlowRemovalGit {
-        bin: PathBuf,
-    }
-
-    impl GitPolicy for SlowRemovalGit {
-        fn isolate(&self, command: &mut Command) {
-            LocalGit.isolate(command);
-            if command.get_args().any(|arg| arg == "remove") {
-                let path = std::env::join_paths([
-                    self.bin.clone(),
-                    PathBuf::from("/usr/bin"),
-                    PathBuf::from("/bin"),
-                ])
-                .expect("join PATH");
-                command.env("PATH", path);
-            }
-        }
-
-        fn credential(&self, _: &str) -> Result<Option<GitCredential>, GitFailure> {
-            Ok(None)
-        }
-
-        fn refresh_credential(&self, _: &GitCredential) -> Option<GitCredential> {
-            None
-        }
-    }
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     let home = tempfile::tempdir().expect("scratch");
     let root = home.path().canonicalize().expect("canonical scratch");
@@ -1953,25 +1959,29 @@ fn git_removal_timeout_kills_process_group_and_reports_elapsed_budget() {
     .expect("write fake git wrapper");
     fs::set_permissions(&fake_git, fs::Permissions::from_mode(0o700)).expect("chmod fake git");
 
-    // Allocate the worktree with normal LocalGit.
-    let normal_worktrees = worktrees(&root);
-    let normal_checkout = normal_worktrees
-        .checkout(&repo, "fixture/repo", "removal-timeout-case")
-        .unwrap();
-    normal_checkout.allocate(&head).unwrap();
-
-    // Retire with SlowRemovalGit and a short injected timeout.
     let budget = Duration::from_millis(400);
-    let policy = SlowRemovalGit { bin };
-    let slow_worktrees =
-        worktrees_with_policy(&root, Redactor::new([], RedactionRules::common()), &policy)
-            .with_git_timeout(budget);
-    let slow_checkout = slow_worktrees
+    let block_remove = Arc::new(AtomicBool::new(true));
+    let policy = ToggleRemovalGit {
+        bin,
+        block_remove: Arc::clone(&block_remove),
+    };
+    let redactor = Redactor::new([], RedactionRules::common());
+    let worktrees =
+        worktrees_with_policy(&root, redactor.clone(), &policy).with_git_timeout(budget);
+    let checkout = worktrees
         .checkout(&repo, "fixture/repo", "removal-timeout-case")
         .unwrap();
-    let error = slow_checkout
-        .retire(&head)
-        .expect_err("slow git worktree remove must time out");
+    checkout.allocate(&head).unwrap();
+
+    // Run retirement through an explicit shared Custody so we can assert on
+    // the exact timed-out operation's custody and retry through it.
+    let custody = Arc::new(Custody::default());
+    let head_for_job = head.clone();
+    let timed_out_job = checkout.job(policy.clone(), redactor.clone(), move |c| {
+        c.retire(&head_for_job)
+    });
+    let error =
+        timed_out_job(Arc::clone(&custody)).expect_err("slow git worktree remove must time out");
     assert!(
         matches!(
             error,
@@ -1983,6 +1993,10 @@ fn git_removal_timeout_kills_process_group_and_reports_elapsed_budget() {
             } if command == "git worktree remove" && after == budget
         ),
         "expected git worktree remove timeout at {budget:?}, got {error:?}"
+    );
+    assert!(
+        !custody.mutating(),
+        "timed-out removal must release its own custody"
     );
 
     // The descendant process in the killed process group must be dead.
@@ -2001,6 +2015,18 @@ fn git_removal_timeout_kills_process_group_and_reports_elapsed_budget() {
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    // Subsequent retry with normal git succeeds cleanly (custody was released).
-    assert_eq!(normal_checkout.retire(&head).unwrap(), Retirement::Removed);
+    // Stop blocking removal and retry through the exact same custody.
+    block_remove.store(false, Ordering::Relaxed);
+    let retry_worktrees = worktrees_with_policy(&root, redactor.clone(), &policy);
+    let retry_checkout = retry_worktrees
+        .checkout(&repo, "fixture/repo", "removal-timeout-case")
+        .unwrap();
+    let head_for_retry = head.clone();
+    let retry_job =
+        retry_checkout.job(policy.clone(), redactor, move |c| c.retire(&head_for_retry));
+    assert_eq!(
+        retry_job(Arc::clone(&custody)).unwrap(),
+        Retirement::Removed
+    );
+    assert!(!custody.mutating());
 }

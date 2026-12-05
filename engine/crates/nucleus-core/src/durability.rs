@@ -5,10 +5,10 @@
 //! still exercising the exact write, rename, and claim paths.
 //!
 //! Elision requires both a debug build (`debug_assertions`) with the
-//! `test-elide-fsync` feature AND an explicit call to
-//! [`enable_test_fsync_elision`] from `#[cfg(test)]` code. Non-test binaries
-//! (including debug binaries affected by Cargo feature unification) and release
-//! builds always flush.
+//! `test-elide-fsync` feature AND an invocation of
+//! [`crate::enable_test_fsync_elision!`] from a `#[cfg(test)]` compilation
+//! unit. Non-test binaries cannot invoke the macro (compile error) and release
+//! builds cannot enable the feature (compile error).
 
 use std::{fs::File, io};
 
@@ -29,20 +29,35 @@ thread_local! {
     static FORCE_FSYNC: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Internal entry point expanded only by [`crate::enable_test_fsync_elision!`]
+/// inside `#[cfg(test)]` code.
+#[doc(hidden)]
+#[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
+pub fn __set_test_fsync_elision_from_cfg_test() {
+    TEST_FSYNC_ELIDED.store(true, Ordering::Relaxed);
+}
+
 /// Opts the current test process into eliding filesystem flushes.
 ///
-/// Must only be called from `#[cfg(test)]` code. Non-test binaries never call
-/// this, so durability stays enabled even if Cargo feature unification compiles
-/// `test-elide-fsync` into a debug binary.
+/// Expands to a `compile_error!` in any non-test compilation unit (`not(test)`),
+/// so a non-test executable cannot activate elision even when built in debug
+/// mode with `test-elide-fsync` unified by Cargo.
 #[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
-pub fn enable_test_fsync_elision() {
-    TEST_FSYNC_ELIDED.store(true, Ordering::Relaxed);
+#[macro_export]
+macro_rules! enable_test_fsync_elision {
+    () => {{
+        #[cfg(not(test))]
+        compile_error!(
+            "`enable_test_fsync_elision!` can only be invoked in a `#[cfg(test)]` build"
+        );
+        #[cfg(test)]
+        $crate::durability::__set_test_fsync_elision_from_cfg_test();
+    }};
 }
 
 /// Returns `true` when filesystem flushes are currently elided for tests.
 ///
-/// Always `false` in release builds and in any non-test binary that has not
-/// explicitly called [`enable_test_fsync_elision`].
+/// Always `false` in release builds and in any non-test binary.
 #[must_use]
 pub fn is_fsync_elided() -> bool {
     #[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
@@ -78,7 +93,7 @@ pub fn sync_data(file: &File) -> io::Result<()> {
 }
 
 /// Runs `f` with real OS filesystem flushes enforced on the current thread,
-/// even when [`enable_test_fsync_elision`] has been called.
+/// even when [`crate::enable_test_fsync_elision!`] has been invoked.
 #[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
 pub fn with_fsync_enforced<R>(f: impl FnOnce() -> R) -> R {
     struct Restore(bool);
@@ -121,7 +136,7 @@ mod tests {
 
         #[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
         {
-            enable_test_fsync_elision();
+            crate::enable_test_fsync_elision!();
             assert!(is_fsync_elided());
             assert!(sync_all(&pipe_file).is_ok());
             assert!(sync_data(&pipe_file).is_ok());

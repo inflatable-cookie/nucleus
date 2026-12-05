@@ -2128,7 +2128,7 @@ mod completion_notice_tests {
     }
 
     fn fixture() -> (tempfile::TempDir, Store) {
-        nucleus_core::durability::enable_test_fsync_elision();
+        nucleus_core::enable_test_fsync_elision!();
         let temporary = tempfile::tempdir().expect("fixture home");
         let root = temporary.path().canonicalize().expect("canonical home");
         let store = test_store(&root.join("engine"));
