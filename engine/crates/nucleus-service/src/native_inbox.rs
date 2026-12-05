@@ -201,7 +201,6 @@ impl Service {
         Ok(InboxSnapshot {
             pending: decisions
                 .into_iter()
-                .filter(|decision| decision.checkin.as_ref().is_none_or(|checkin| checkin.summary.is_some() && checkin.recommendation.is_some()))
                 .map(|decision| {
                     let field = inbox_field(&decision.project_id, &decision.id);
                     let mut question = decision.input.question;
@@ -455,10 +454,26 @@ pub(super) fn supersede_obsolete_decisions(
     Ok(())
 }
 
+/// Whether a pending decision is ready to be presented in the T3 Inbox.
+/// Unprepared lane checkpoint check-ins wait for the planner's handoff summary
+/// and recommendation before waking the Inbox or counting as ready forms.
+fn is_inbox_ready(decision: &Decision) -> bool {
+    decision
+        .checkin
+        .as_ref()
+        .is_none_or(|checkin| checkin.summary.is_some() && checkin.recommendation.is_some())
+}
+
 pub(super) fn pending(state: &State) -> Result<Vec<Decision>, StoreError> {
     let mut decisions = Vec::new();
     for project in state.settings.planning_projects() {
-        decisions.extend(state.store.decisions(project, true)?);
+        decisions.extend(
+            state
+                .store
+                .decisions(project, true)?
+                .into_iter()
+                .filter(is_inbox_ready),
+        );
     }
     Ok(decisions)
 }

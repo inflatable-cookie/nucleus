@@ -1957,3 +1957,66 @@ async fn decision_answer_notifies_author_falls_back_dedupes_replays_and_wakes_ta
     let text = sends.last().unwrap()["text"].as_str().unwrap();
     assert!(text.contains("Ship after checks (based on ship)"));
 }
+
+#[test]
+fn unprepared_checkpoint_checkins_are_excluded_from_inbox_ready_decisions() {
+    use nucleus_store::planning::{CheckinChoice, CheckinDecision, CheckinKind};
+
+    let base = Decision {
+        id: "d-1".into(),
+        project_id: "proj".into(),
+        author: "planner".into(),
+        created_at_ms: 1,
+        input: DecisionInput {
+            question: "Proceed?".into(),
+            options: vec![DecisionOption {
+                id: "continue".into(),
+                label: "Continue".into(),
+            }],
+        },
+        answer: None,
+        withdrawn: false,
+        task: None,
+        checkin: None,
+    };
+    assert!(is_inbox_ready(&base));
+
+    let unprepared = Decision {
+        checkin: Some(CheckinDecision {
+            id: "c-1".into(),
+            lane: "delivery".into(),
+            revision: 1,
+            kind: CheckinKind::Checkpoint,
+            summary: None,
+            recommendation: None,
+        }),
+        ..base.clone()
+    };
+    assert!(!is_inbox_ready(&unprepared));
+
+    let partial = Decision {
+        checkin: Some(CheckinDecision {
+            id: "c-1".into(),
+            lane: "delivery".into(),
+            revision: 1,
+            kind: CheckinKind::Checkpoint,
+            summary: Some("Stage 1 complete".into()),
+            recommendation: None,
+        }),
+        ..base.clone()
+    };
+    assert!(!is_inbox_ready(&partial));
+
+    let prepared = Decision {
+        checkin: Some(CheckinDecision {
+            id: "c-1".into(),
+            lane: "delivery".into(),
+            revision: 1,
+            kind: CheckinKind::Checkpoint,
+            summary: Some("Stage 1 complete".into()),
+            recommendation: Some(CheckinChoice::Continue),
+        }),
+        ..base
+    };
+    assert!(is_inbox_ready(&prepared));
+}
