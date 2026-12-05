@@ -1615,6 +1615,10 @@ fn sequence_revisions_validate_membership_and_bound_authority() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verify migration and retained stage evidence across reopen"
+)]
 fn sequence_upgrade_preserves_existing_lanes_and_completed_steps_are_immutable() {
     use nucleus_store::planning::{SequenceLead, SequenceStep};
     let scratch = tempfile::tempdir().unwrap();
@@ -1657,9 +1661,20 @@ fn sequence_upgrade_preserves_existing_lanes_and_completed_steps_are_immutable()
         .unwrap();
     drop(store);
     let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
-    db.execute_batch("DROP TABLE checkpoint_checkins; DROP TABLE lane_authorizations; DROP TABLE lane_step_leads; DROP TABLE lane_steps; DROP TABLE lane_sequence_revisions; PRAGMA user_version=20;").unwrap();
+    db.pragma_update(None, "foreign_keys", true).unwrap();
+    db.execute_batch("INSERT INTO batch_shards (task_id, shard_index, phase, branch, threads) VALUES ('sequence-task', 0, 'queued', 'fixture', '{}');
+        INSERT INTO batch_executions (execution_id, task_id, shard_index) VALUES ('sequence-task', 'sequence-task', 0);
+        INSERT INTO batch_wave_receipts (execution_id, instance, run) VALUES ('sequence-task', 'instance', '{}');
+        DROP TABLE checkpoint_checkins; DROP TABLE lane_authorizations; DROP TABLE lane_step_leads; DROP TABLE lane_steps; DROP TABLE lane_sequence_revisions; PRAGMA user_version=20;").unwrap();
     drop(db);
     let mut store = Store::open(&storage).unwrap();
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    let preserved: i64 = db.query_row("SELECT count(*) FROM batch_wave_receipts WHERE execution_id='sequence-task' AND instance='instance'", [], |row| row.get(0)).unwrap();
+    assert_eq!(
+        preserved, 1,
+        "schema 20 batch execution evidence survives the sequence upgrade"
+    );
+    drop(db);
     assert_eq!(
         store.lane_sequence("project", "delivery").unwrap().revision,
         0
