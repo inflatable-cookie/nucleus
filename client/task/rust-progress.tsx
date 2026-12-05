@@ -1,6 +1,7 @@
 import { StyleSheet, Text, View, type ViewStyle } from "react-native";
 import type { Colors } from "../controls";
 import { roles, space, taskDetail, toneSurface, rustTimeline as timelineSize, type as typeScale } from "../design";
+import { Badge } from "../board/badges";
 import { useTick } from "../use-tick";
 import type { RustLifecycle, RustTask } from "../web/rust-board";
 import { ProgressStrip } from "./progress-strip";
@@ -23,7 +24,7 @@ export function RustTaskProgress({
   c: Colors;
 }) {
   const steps = rustTimeline(task.lifecycle, { ...timelineContext(task), stateSinceMs: null, now: Date.now() });
-  return (
+  const progress = (
     <ProgressStrip
       c={c}
       compact
@@ -37,6 +38,29 @@ export function RustTaskProgress({
         hint: [step.label, step.value ?? stepStatus[step.state]].join(" · "),
       }))}
     />
+  );
+  if (!task.batch) return progress;
+
+  return (
+    <View style={{ gap: space.xxs }}>
+      <View
+        accessibilityLabel={`Batch progress: ${task.batch.shardCount} shards, ${task.batch.doneItems} of ${task.batch.totalItems} items done or approved${task.batch.failedItems > 0 ? `, ${task.batch.failedItems} failed` : ""}`}
+        style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space.xs }}
+      >
+        <Text style={{ ...metaText(c), flex: 1, minWidth: 0 }}>
+          {`${task.batch.shardCount} shards · ${task.batch.doneItems}/${task.batch.totalItems} items`}
+        </Text>
+        {task.batch.failedItems > 0 && (
+          <Badge
+            c={c}
+            tone="danger"
+            label={`${task.batch.failedItems} failed`}
+            a11y={`${task.batch.failedItems} failed items`}
+          />
+        )}
+      </View>
+      {progress}
+    </View>
   );
 }
 

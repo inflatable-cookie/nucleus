@@ -4,7 +4,9 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
+import React from "react";
 import { JSDOM } from "jsdom";
+import { mount, useNativeStubs } from "./support/render";
 import { rustTaskCard as task } from "./support/rust-task-card";
 import { nightlyProviders } from "./support/pool-shapes";
 import { profilesSnapshot, type storageView } from "../client/web/rust-api";
@@ -48,6 +50,42 @@ test("Rust board settings retain imported profile fields across edits", () => {
 });
 
 const head = "a".repeat(40);
+
+test("task-card progress shows batch totals and failures while leaving ordinary cards unchanged", async () => {
+  useNativeStubs();
+  const { RustTaskProgress } = await import("../client/task/rust-progress");
+  const colors = {
+    accent: "#346cf1", accentForeground: "#ffffff", surface0: "#0d1117", surface1: "#161b22",
+    surface2: "#30363d", border: "#30363d", foreground: "#f0f6fc", foregroundMuted: "#8b949e",
+    statusSuccess: "#19bc7d", statusWarning: "#f0883e", statusDanger: "#f85149",
+  } as never;
+  const batch: RustTask = {
+    ...task("batch-progress", "working"),
+    batch: {
+      shardCount: 3, totalItems: 12, doneItems: 6, failedItems: 2, reviewMode: "wave",
+      pending: 1, leased: 1, done: 5, approved: 1, failed: 2, skipped: 2,
+    },
+  };
+  const listTransport = createRustBoardTransport(async () => Response.json([batch]));
+  const [listBatch] = await listTransport.list(new AbortController().signal);
+  assert.ok(listBatch);
+  assert.deepEqual(listBatch.batch, batch.batch, "the task-list parser keeps the batch projection");
+
+  const h = React.createElement;
+  const ui = mount(h(RustTaskProgress, { task: listBatch, c: colors }));
+  assert.match(ui.text(), /3 shards · 6\/12 items/);
+  assert.ok(ui.query("2 failed items"), "the card flags failed items");
+  assert.ok(ui.query("Batch progress: 3 shards, 6 of 12 items done or approved, 2 failed"));
+
+  const plainTransport = createRustBoardTransport(async () => Response.json([task("ordinary-progress", "working")]));
+  const [plainTask] = await plainTransport.list(new AbortController().signal);
+  assert.ok(plainTask);
+  assert.equal(plainTask.batch, undefined, "the task-list parser leaves ordinary cards without a batch");
+  ui.update(h(RustTaskProgress, { task: plainTask, c: colors }));
+  assert.doesNotMatch(ui.text(), /shards|items|failed/);
+  assert.equal(ui.query(/Batch progress/), undefined, "ordinary card keeps the lifecycle strip alone");
+  ui.update(h(React.Fragment));
+});
 
 async function capturedTaskOrderRows(): Promise<RustTask[]> {
   const raw: unknown = JSON.parse(await readFile(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"));

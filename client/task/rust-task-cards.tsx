@@ -13,7 +13,7 @@ import {
   useSectionAutoSave,
   type Colors,
 } from "../controls";
-import { radius, roles, space, type as typeScale } from "../design";
+import { radius, roles, space, taskDetail, type as typeScale } from "../design";
 import { formatSpan } from "../../shared/task-detail-summary";
 import { relativeAge } from "../../shared/pipeline-board";
 import {
@@ -25,7 +25,7 @@ import {
   type RustTranscriptCard,
 } from "../web/rust-board";
 import { RustTimeline, timelineContext } from "./rust-progress";
-import { Dot, Hint, LabelRow, Meter, Pill, QuietButton, metaText } from "./rust-detail-parts";
+import { Dot, Hint, LabelRow, Meter, Pill, QuietButton, metaText, toneColor } from "./rust-detail-parts";
 import { clockTime, roundsFor, type TimelineTone } from "./rust-timeline";
 
 type CommandOutcome = { status: "pending"; version: number } | object;
@@ -84,6 +84,111 @@ export function Collapsible({
 
 const roleNames = { worker: "Worker", reviewer: "Reviewer" } as const;
 
+type BatchShard = RustTaskDetail["shards"][number];
+type BatchSummary = NonNullable<RustTaskDetail["batch"]>;
+
+function batchShardPhase(phase: BatchShard["phase"]): { label: string; tone: TimelineTone } {
+  switch (phase) {
+    case "queued": return { label: "Queued", tone: "muted" };
+    case "working": return { label: "Working", tone: "accent" };
+    case "wave_reviewing": return { label: "Wave review", tone: "accent" };
+    case "wave_changes": return { label: "Wave changes", tone: "warning" };
+    case "pr_publishing": return { label: "Publishing PR", tone: "accent" };
+    case "pr_reviewing": return { label: "PR review", tone: "accent" };
+    case "merging": return { label: "Merging", tone: "accent" };
+    case "closing": return { label: "Closing", tone: "accent" };
+    case "done": return { label: "Done", tone: "success" };
+    case "cancelled": return { label: "Cancelled", tone: "muted" };
+    case "blocked": return { label: "Blocked", tone: "danger" };
+    case "error": return { label: "Error", tone: "danger" };
+    default: {
+      const _exhaustive: never = phase;
+      return _exhaustive;
+    }
+  }
+}
+
+function batchShardActivity(shard: BatchShard): { label: string; tone: TimelineTone } {
+  if (shard.question) return { label: "Open question", tone: "warning" };
+  if (shard.activeRole) return { label: `${roleNames[shard.activeRole]} active`, tone: "accent" };
+  if (shard.waitReason) return { label: `Waiting · ${shard.waitReason.replaceAll("_", " ")}`, tone: "muted" };
+  return { label: "—", tone: "muted" };
+}
+
+function batchShardItems(shard: BatchShard): string {
+  const states = [
+    [shard.itemCounts.pending, "pending"], [shard.itemCounts.leased, "leased"],
+    [shard.itemCounts.done, "done"], [shard.itemCounts.approved, "approved"],
+    [shard.itemCounts.failed, "failed"], [shard.itemCounts.skipped, "skipped"],
+  ] as const;
+  const present = states.filter(([count]) => count > 0);
+  return present.length ? present.map(([count, state]) => `${count} ${state}`).join(" · ") : "No items";
+}
+
+function BatchShardTable({ shards, c }: { shards: readonly BatchShard[]; c: Colors }) {
+  if (shards.length === 0) return null;
+  const r = roles(c);
+  return (
+    <View accessibilityLabel={`Shard status, ${shards.length} shards`} style={{ gap: space.xs }}>
+      <Text style={{ ...typeScale.metadata, color: r.foreground, fontWeight: "600" }}>Shard status</Text>
+      {shards.map((shard) => {
+        const phase = batchShardPhase(shard.phase);
+        const activity = batchShardActivity(shard);
+        const pr = shard.pr;
+        return (
+          <View
+            key={shard.shardIndex}
+            accessibilityLabel={`Shard ${shard.shardIndex}: ${phase.label}, wave ${shard.currentWave}, reviewed wave ${shard.reviewedWave}, ${activity.label}, items ${batchShardItems(shard)}${pr ? ", pull request open" : ""}`}
+            style={{ gap: space.xxs, paddingVertical: space.xs, borderTopWidth: 1, borderTopColor: r.hairline }}
+          >
+            <View style={{ ...row, flexWrap: "wrap", gap: space.xs }}>
+              <Text style={{ ...typeScale.metadata, color: r.foreground, fontWeight: "600" }}>{`Shard ${shard.shardIndex}`}</Text>
+              <Pill c={c} tone={phase.tone} text={phase.label} />
+              <Text style={metaText(c)}>{`Wave ${shard.currentWave} / ${shard.reviewedWave}`}</Text>
+              <Text style={{ ...typeScale.metadata, color: toneColor(activity.tone, c) }}>{activity.label}</Text>
+              {pr && <Button c={c} small text="PR" icon="ExternalLink" label={`Open pull request for shard ${shard.shardIndex}`} onPress={() => void Linking.openURL(pr.url)} />}
+            </View>
+            <Text style={metaText(c)}>{`Items · ${batchShardItems(shard)}`}</Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+function BatchProgress({ batch, shards, c }: { batch: BatchSummary; shards: readonly BatchShard[]; c: Colors }) {
+  const categories: Array<{ label: string; count: number; tone: TimelineTone }> = [
+    { label: "Done / approved", count: batch.done + batch.approved, tone: "success" },
+    { label: "Skipped", count: batch.skipped, tone: "muted" },
+    { label: "Failed", count: batch.failed, tone: "danger" },
+    { label: "Leased / pending", count: batch.leased + batch.pending, tone: "accent" },
+  ];
+  const r = roles(c);
+  const label = categories.map(({ label: name, count }) => `${name} ${count}`).join(", ");
+  return (
+    <View accessibilityLabel="Batch progress" style={{ gap: space.sm }}>
+      <View style={{ ...row, flexWrap: "wrap", gap: space.xs }}>
+        <Text style={{ ...metaText(c), flex: 1, minWidth: 0 }}>{`${batch.shardCount} shards · ${batch.reviewMode === "wave" ? "Wave" : "Final"} review`}</Text>
+        <Text style={{ ...metaText(c), fontWeight: "600" }}>{`${batch.doneItems}/${batch.totalItems} items`}</Text>
+      </View>
+      <View accessible accessibilityRole="image" accessibilityLabel={`Batch items: ${label}`} style={{ flexDirection: "row", height: taskDetail.budgetBarHeight, borderRadius: radius.full, overflow: "hidden", backgroundColor: r.raised }}>
+        {categories.filter(({ count }) => count > 0).map((category) => (
+          <View key={category.label} style={{ flex: category.count, backgroundColor: toneColor(category.tone, c) }} />
+        ))}
+      </View>
+      <View style={{ ...row, flexWrap: "wrap", gap: space.xs }}>
+        {categories.map((category) => (
+          <View key={category.label} style={{ ...row, gap: space.xxs }}>
+            <Dot c={c} tone={category.tone} />
+            <Text style={metaText(c)}>{`${category.label} ${category.count}`}</Text>
+          </View>
+        ))}
+      </View>
+      {shards.length > 0 && <BatchShardTable shards={shards} c={c} />}
+    </View>
+  );
+}
+
 function latestCard(detail: RustTaskDetail, role: "worker" | "reviewer"): RustTranscriptCard | undefined {
   return detail.lifecycle.transcript?.cards.filter((card) => card.role === role).at(-1);
 }
@@ -116,6 +221,12 @@ export function ProgressCard({
         lifecycle={detail.lifecycle}
         context={timelineContext(detail)}
       />
+      {detail.batch && (
+        <>
+          <Divider c={c} />
+          <BatchProgress batch={detail.batch} shards={detail.shards} c={c} />
+        </>
+      )}
       {waitLine && (
         <View style={{ ...row, flexWrap: "nowrap", gap: space.xs }}>
           <Text style={{ ...metaText(c), flex: 1, minWidth: 0 }}>{waitLine.text}</Text>
