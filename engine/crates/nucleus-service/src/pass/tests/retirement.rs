@@ -1033,6 +1033,7 @@ async fn timed_out_removal_keeps_checkout_custody_until_the_child_exits() {
         if fail {
             fs::remove_file(fixture.gate.join("fail")).unwrap();
         }
+        Arc::get_mut(&mut fixture.service).unwrap().volume.change = Duration::from_secs(30);
         fixture.wake().await;
         assert_eq!(fixture.pass().await.unwrap(), Action::Nothing);
         assert!(!fixture.pending().await);

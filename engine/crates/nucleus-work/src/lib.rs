@@ -300,6 +300,7 @@ pub struct Worktrees<'a> {
     policy: &'a dyn GitPolicy,
     redactor: Redactor,
     custody: Arc<Custody>,
+    git_timeout: Duration,
 }
 
 pub struct Checkout<'a> {
@@ -748,7 +749,15 @@ impl<'a> Worktrees<'a> {
             policy,
             redactor,
             custody: Arc::default(),
+            git_timeout: GIT_TIMEOUT,
         }
+    }
+
+    /// Override the wall-clock timeout used for ordinary Git commands.
+    #[must_use]
+    pub fn with_git_timeout(mut self, timeout: Duration) -> Self {
+        self.git_timeout = timeout;
+        self
     }
 
     /// Resolve a deterministic path and branch for a task without allocating it.
@@ -835,6 +844,7 @@ impl Checkout<'_> {
         let path = self.path.clone();
         let branch = self.branch.clone();
         let cleanup = self.cleanup;
+        let git_timeout = self.worktrees.git_timeout;
         move |custody| {
             let worktrees = Worktrees {
                 root,
@@ -843,6 +853,7 @@ impl Checkout<'_> {
                 policy: &policy,
                 redactor,
                 custody,
+                git_timeout,
             };
             let checkout = Checkout {
                 worktrees: &worktrees,
@@ -1261,9 +1272,9 @@ impl Checkout<'_> {
         }
         let registrations = common.join("worktrees");
         if !missing(&registrations)? {
-            fs::File::open(registrations)?.sync_all()?;
+            nucleus_core::durability::sync_all(&fs::File::open(registrations)?)?;
         }
-        fs::File::open(common)?.sync_all()?;
+        nucleus_core::durability::sync_all(&fs::File::open(common)?)?;
         self.worktrees.root.verify()?;
         missing(&self.path)
     }
@@ -1272,7 +1283,7 @@ impl Checkout<'_> {
         let bucket = self.path.parent().expect("checkout repository bucket");
         let trash = entry.parent().expect("checkout trash root");
         for directory in [entry, trash, bucket, self.worktrees.root.path()] {
-            fs::File::open(directory)?.sync_all()?;
+            nucleus_core::durability::sync_all(&fs::File::open(directory)?)?;
         }
         Ok(())
     }
@@ -1416,7 +1427,7 @@ impl Checkout<'_> {
     fn wait_for_registration_removal(&self, mut child: Child) -> Result<(), WorkError> {
         let code = GitFailureCode::CommandUnavailable;
         let mut detail = Vec::new();
-        let status = wait_for_removal(&mut child, &mut detail);
+        let status = wait_for_removal(&mut child, &mut detail, self.worktrees.git_timeout);
         if status.is_err() {
             if let Some(group) = Pid::from_raw(child.id().cast_signed()) {
                 let _ = kill_process_group(group, Signal::KILL);
@@ -1441,7 +1452,7 @@ impl Checkout<'_> {
             Err(error) if error.kind() == ErrorKind::TimedOut => {
                 Err(self.removal_error(GitFailure::TimedOut {
                     code,
-                    after: GIT_TIMEOUT,
+                    after: self.worktrees.git_timeout,
                 }))
             }
             Err(error) => Err(self.removal_error(GitFailure::Unavailable {
@@ -1536,7 +1547,7 @@ impl Checkout<'_> {
             let _step = self.admit()?;
             let mut marker = fs::File::create_new(&pending)?;
             marker.write_all(quarantine_stamp(&name, &metadata).as_bytes())?;
-            marker.sync_all()?;
+            nucleus_core::durability::sync_all(&marker)?;
         }
         let moved = self.admit().and_then(|_step| {
             move_directory(&self.path, &destination).map_err(WorkError::QuarantineMove)
@@ -1970,7 +1981,7 @@ impl Checkout<'_> {
         let result = (|| {
             let mut marker = fs::File::create_new(&marker_path)?;
             marker.write_all(proof.as_bytes())?;
-            marker.sync_all()?;
+            nucleus_core::durability::sync_all(&marker)?;
             if self.cleanup.is_some() {
                 // The reservation must survive a crash after the first rename.
                 self.sync_cleanup_trash(&entry)?;
@@ -2425,7 +2436,7 @@ impl Checkout<'_> {
         command: String,
     ) -> Result<String, WorkError> {
         let (operation, timeout) = match args {
-            ["fetch", ..] => (GitOperation::Fetch, GIT_TIMEOUT),
+            ["fetch", ..] => (GitOperation::Fetch, self.worktrees.git_timeout),
             ["worktree", "add", ..] => (GitOperation::Add, WORKTREE_TIMEOUT),
             ["--no-optional-locks", "status", ..]
             | [
@@ -2436,8 +2447,8 @@ impl Checkout<'_> {
                 "--no-optional-locks",
                 "status",
                 ..,
-            ] => (GitOperation::Status, GIT_TIMEOUT),
-            _ => (GitOperation::Other, GIT_TIMEOUT),
+            ] => (GitOperation::Status, self.worktrees.git_timeout),
+            _ => (GitOperation::Other, self.worktrees.git_timeout),
         };
         self.worktrees
             .git
@@ -2462,13 +2473,17 @@ impl Checkout<'_> {
     }
 }
 
-fn wait_for_removal(child: &mut Child, detail: &mut Vec<u8>) -> std::io::Result<ExitStatus> {
+fn wait_for_removal(
+    child: &mut Child,
+    detail: &mut Vec<u8>,
+    timeout: Duration,
+) -> std::io::Result<ExitStatus> {
     let mut stderr = child
         .stderr
         .take()
         .ok_or_else(|| std::io::Error::other("missing Git stderr"))?;
     fcntl_setfl(&stderr, OFlags::NONBLOCK)?;
-    let deadline = Instant::now() + GIT_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     let mut buf = [0; 4096];
     loop {
         match stderr.read(&mut buf) {

@@ -1,15 +1,18 @@
 use std::{
     fs,
+    io::Write,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
+    time::Duration,
 };
 
 use longhorn_git_workspace::{GitCredential, GitFailure, GitPolicy};
 use longhorn_redact::{RedactionRules, Redactor};
 use nucleus_core::{Head, Workspace};
 use nucleus_store::SettingsFile;
-use nucleus_work::{Checkout, Custody, Landing, Retirement, WorkError, Worktrees};
+use nucleus_work::{Checkout, Custody, GitOperation, Landing, Retirement, WorkError, Worktrees};
 
 trait RetirementFixture {
     fn retire(&self, published: &Head) -> Result<Retirement, WorkError>;
@@ -40,7 +43,10 @@ impl GitPolicy for LocalGit {
     fn isolate(&self, command: &mut Command) {
         command
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null");
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "core.fsync")
+            .env("GIT_CONFIG_VALUE_0", "none");
     }
 
     fn credential(&self, _: &str) -> Result<Option<GitCredential>, GitFailure> {
@@ -65,6 +71,7 @@ fn worktrees_with_policy<'a>(
     redactor: Redactor,
     policy: &'a dyn GitPolicy,
 ) -> Worktrees<'a> {
+    nucleus_core::enable_test_fsync_elision!();
     let settings = SettingsFile::open(home).expect("fixture settings");
     settings
         .configure(&settings.read().expect("fixture settings"), |current| {
@@ -73,7 +80,7 @@ fn worktrees_with_policy<'a>(
         .expect("save fixture settings");
     let storage = settings.storage().expect("resolve storage");
     storage.work().ensure().expect("work root");
-    Worktrees::new(&storage, policy, redactor)
+    Worktrees::new(&storage, policy, redactor).with_git_timeout(Duration::from_mins(2))
 }
 
 fn git(root: &Path, args: &[&str]) -> String {
@@ -81,6 +88,9 @@ fn git(root: &Path, args: &[&str]) -> String {
         .current_dir(root)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "core.fsync")
+        .env("GIT_CONFIG_VALUE_0", "none")
         .args([
             "-c",
             "user.name=Fixture",
@@ -98,17 +108,90 @@ fn git(root: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).expect("Git fixture output")
 }
 
+fn copy_dir_tree(src: &Path, dst: &Path) {
+    fs::create_dir_all(dst).expect("create copied fixture dir");
+    for entry in fs::read_dir(src).expect("read template fixture dir") {
+        let entry = entry.expect("template dir entry");
+        let file_type = entry.file_type().expect("template entry type");
+        let target = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_tree(&entry.path(), &target);
+        } else if file_type.is_file() {
+            fs::copy(entry.path(), &target).expect("copy template file");
+            let permissions = entry.metadata().expect("template metadata").permissions();
+            fs::set_permissions(&target, permissions).expect("preserve template permissions");
+        } else if file_type.is_symlink() {
+            let link = fs::read_link(entry.path()).expect("read template symlink");
+            std::os::unix::fs::symlink(link, &target).expect("copy template symlink");
+        }
+    }
+}
+
+fn template_cache_root() -> PathBuf {
+    use sha2::{Digest, Sha256};
+
+    let exe = std::env::current_exe().expect("current test binary");
+    let meta = fs::metadata(&exe).expect("test binary metadata");
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    let mut hasher = Sha256::new();
+    hasher.update(exe.as_os_str().as_encoded_bytes());
+    hasher.update(meta.len().to_le_bytes());
+    hasher.update(modified.to_le_bytes());
+    let build_id = hex::encode(&hasher.finalize()[..6]);
+    let scope = std::env::var("NEXTEST_RUN_ID")
+        .ok()
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| format!("pid-{}", std::process::id()));
+    std::env::temp_dir().join(format!("nucleus-fixture-templates-{scope}-{build_id}"))
+}
+
 fn repository(path: &Path) -> Head {
-    fs::create_dir(path).expect("make fixture repository");
-    git(path, &["init", "-b", "main"]);
-    fs::write(path.join(".gitignore"), "local.settings\n").expect("write ignore fixture");
-    fs::write(path.join("README.md"), "fixture").expect("write tracked file");
-    git(path, &["add", "."]);
-    git(path, &["commit", "-m", "Start the fixture"]);
-    git(path, &["rev-parse", "HEAD"])
-        .trim()
-        .parse()
-        .expect("fixture head")
+    static TEMPLATE: OnceLock<(PathBuf, Head)> = OnceLock::new();
+    let (template_repo, head) = TEMPLATE.get_or_init(|| {
+        let base = template_cache_root();
+        let target = base.join("worktrees-repo");
+        if !target.join(".ready").is_file() {
+            fs::create_dir_all(&base).expect("create worktrees template root");
+            let staging = tempfile::Builder::new()
+                .prefix(".worktrees-repo-staging-")
+                .tempdir_in(&base)
+                .expect("template repo dir");
+            let repo = staging.path().join("repo");
+            fs::create_dir(&repo).expect("make fixture repository");
+            git(&repo, &["init", "-b", "main"]);
+            fs::write(repo.join(".gitignore"), "local.settings\n").expect("write ignore fixture");
+            fs::write(repo.join("README.md"), "fixture").expect("write tracked file");
+            git(&repo, &["add", "."]);
+            git(&repo, &["commit", "-m", "Start the fixture"]);
+            let mut config = fs::OpenOptions::new()
+                .append(true)
+                .open(repo.join(".git/config"))
+                .expect("open template git config");
+            config
+                .write_all(b"\n[core]\n\tfsync = none\n")
+                .expect("disable fsync in template");
+            let head = git(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
+            fs::write(staging.path().join("head.txt"), &head).expect("write template head");
+            fs::write(staging.path().join(".ready"), b"ok").expect("mark template ready");
+            let staging_path = staging.keep();
+            if fs::rename(&staging_path, &target).is_err() {
+                let _ = fs::remove_dir_all(&staging_path);
+                assert!(target.join(".ready").is_file());
+            }
+        }
+        let head = fs::read_to_string(target.join("head.txt"))
+            .expect("read template head")
+            .trim()
+            .parse()
+            .expect("fixture head");
+        (target.join("repo"), head)
+    });
+    copy_dir_tree(template_repo, path);
+    head.clone()
 }
 
 #[test]
@@ -1775,4 +1858,175 @@ fn detached_retirement_retains_when_metadata_registration_or_folder_changes_befo
             }
         }
     }
+}
+
+#[test]
+fn git_timeout_aborts_slow_command_and_reports_elapsed_budget() {
+    let home = tempfile::tempdir().expect("scratch");
+    let root = home.path().canonicalize().expect("canonical scratch");
+    let repo = root.join("registered");
+    repository(&repo);
+    git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "git@example.invalid:fixture/repo.git",
+        ],
+    );
+    let slow_ssh = root.join("slow-ssh");
+    fs::write(&slow_ssh, "#!/bin/sh\nexec sleep 5\n").expect("write slow ssh");
+    fs::set_permissions(&slow_ssh, fs::Permissions::from_mode(0o700)).expect("chmod slow ssh");
+    git(
+        &repo,
+        &["config", "core.sshCommand", slow_ssh.to_str().unwrap()],
+    );
+    git(&repo, &["config", "ssh.variant", "simple"]);
+
+    let budget = Duration::from_millis(150);
+    let worktrees = worktrees(&root).with_git_timeout(budget);
+    let checkout = worktrees
+        .checkout(&repo, "fixture/repo", "timeout-case")
+        .unwrap();
+    let error = checkout
+        .published_start("main", &[])
+        .expect_err("slow fetch must time out");
+    assert!(
+        matches!(
+            error,
+            WorkError::Git {
+                operation: GitOperation::Fetch,
+                source: GitFailure::TimedOut { after, .. },
+                ..
+            } if after == budget
+        ),
+        "expected fetch timeout at {budget:?}, got {error:?}"
+    );
+}
+
+#[derive(Clone)]
+struct ToggleRemovalGit {
+    bin: PathBuf,
+    block_remove: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl GitPolicy for ToggleRemovalGit {
+    fn isolate(&self, command: &mut Command) {
+        LocalGit.isolate(command);
+        if self.block_remove.load(std::sync::atomic::Ordering::Relaxed)
+            && command.get_args().any(|arg| arg == "remove")
+        {
+            let path = std::env::join_paths([
+                self.bin.clone(),
+                PathBuf::from("/usr/bin"),
+                PathBuf::from("/bin"),
+            ])
+            .expect("join PATH");
+            command.env("PATH", path);
+        }
+    }
+
+    fn credential(&self, _: &str) -> Result<Option<GitCredential>, GitFailure> {
+        Ok(None)
+    }
+
+    fn refresh_credential(&self, _: &GitCredential) -> Option<GitCredential> {
+        None
+    }
+}
+
+#[test]
+fn git_removal_timeout_kills_process_group_and_reports_elapsed_budget() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let home = tempfile::tempdir().expect("scratch");
+    let root = home.path().canonicalize().expect("canonical scratch");
+    let repo = root.join("registered");
+    let head = repository(&repo);
+
+    let bin = root.join("bin");
+    fs::create_dir(&bin).expect("create fake git bin dir");
+    let pid_file = root.join("descendant.pid");
+    let fake_git = bin.join("git");
+    fs::write(
+        &fake_git,
+        format!(
+            "#!/bin/sh\nsleep 30 &\necho $! > '{p}.tmp' && mv '{p}.tmp' '{p}'\nwait\n",
+            p = pid_file.display()
+        ),
+    )
+    .expect("write fake git wrapper");
+    fs::set_permissions(&fake_git, fs::Permissions::from_mode(0o700)).expect("chmod fake git");
+
+    let budget = Duration::from_millis(400);
+    let block_remove = Arc::new(AtomicBool::new(true));
+    let policy = ToggleRemovalGit {
+        bin,
+        block_remove: Arc::clone(&block_remove),
+    };
+    let redactor = Redactor::new([], RedactionRules::common());
+    let worktrees =
+        worktrees_with_policy(&root, redactor.clone(), &policy).with_git_timeout(budget);
+    let checkout = worktrees
+        .checkout(&repo, "fixture/repo", "removal-timeout-case")
+        .unwrap();
+    checkout.allocate(&head).unwrap();
+
+    // Run retirement through an explicit shared Custody so we can assert on
+    // the exact timed-out operation's custody and retry through it.
+    let custody = Arc::new(Custody::default());
+    let head_for_job = head.clone();
+    let timed_out_job = checkout.job(policy.clone(), redactor.clone(), move |c| {
+        c.retire(&head_for_job)
+    });
+    let error =
+        timed_out_job(Arc::clone(&custody)).expect_err("slow git worktree remove must time out");
+    assert!(
+        matches!(
+            error,
+            WorkError::Git {
+                operation: GitOperation::Other,
+                ref command,
+                source: GitFailure::TimedOut { after, .. },
+                ..
+            } if command == "git worktree remove" && after == budget
+        ),
+        "expected git worktree remove timeout at {budget:?}, got {error:?}"
+    );
+    assert!(
+        !custody.mutating(),
+        "timed-out removal must release its own custody"
+    );
+
+    // The descendant process in the killed process group must be dead.
+    let descendant_pid: i32 = fs::read_to_string(&pid_file)
+        .expect("read descendant pid")
+        .trim()
+        .parse()
+        .expect("parse descendant pid");
+    let pid = rustix::process::Pid::from_raw(descendant_pid).expect("nonzero pid");
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while rustix::process::test_kill_process(pid).is_ok() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "descendant pid {descendant_pid} survived process-group kill"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // Stop blocking removal and retry through the exact same custody.
+    block_remove.store(false, Ordering::Relaxed);
+    let retry_worktrees = worktrees_with_policy(&root, redactor.clone(), &policy);
+    let retry_checkout = retry_worktrees
+        .checkout(&repo, "fixture/repo", "removal-timeout-case")
+        .unwrap();
+    let head_for_retry = head.clone();
+    let retry_job =
+        retry_checkout.job(policy.clone(), redactor, move |c| c.retire(&head_for_retry));
+    assert_eq!(
+        retry_job(Arc::clone(&custody)).unwrap(),
+        Retirement::Removed
+    );
+    assert!(!custody.mutating());
 }

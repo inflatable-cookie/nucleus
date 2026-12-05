@@ -65,16 +65,62 @@ fn pause(store: &Store, group: &str, until_ms: u64, now_ms: u64) -> Result<(), S
     Ok(())
 }
 
+fn template_cache_root() -> std::path::PathBuf {
+    use sha2::{Digest, Sha256};
+
+    let exe = std::env::current_exe().expect("current test binary");
+    let meta = std::fs::metadata(&exe).expect("test binary metadata");
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    let mut hasher = Sha256::new();
+    hasher.update(exe.as_os_str().as_encoded_bytes());
+    hasher.update(meta.len().to_le_bytes());
+    hasher.update(modified.to_le_bytes());
+    let build_id = hex::encode(&hasher.finalize()[..6]);
+    let scope = std::env::var("NEXTEST_RUN_ID")
+        .ok()
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| format!("pid-{}", std::process::id()));
+    std::env::temp_dir().join(format!("nucleus-fixture-templates-{scope}-{build_id}"))
+}
+
 fn fixture_storage(home: &Path) -> EngineStorage {
+    static ENGINE_JSON: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    nucleus_core::enable_test_fsync_elision!();
+    let engine_json = ENGINE_JSON.get_or_init(|| {
+        let base = template_cache_root();
+        let cached = base.join("store-engine.json");
+        if let Ok(bytes) = std::fs::read(&cached) {
+            return bytes;
+        }
+        std::fs::create_dir_all(&base).expect("create template cache root");
+        let template = tempfile::tempdir().expect("template settings dir");
+        let settings = SettingsFile::open(template.path()).expect("open template settings");
+        publish(
+            &settings,
+            &EngineSettings {
+                enabled: true,
+                ..EngineSettings::default()
+            },
+        )
+        .expect("save template settings");
+        let bytes =
+            std::fs::read(template.path().join("state/engine.json")).expect("read template engine");
+        if let Ok(mut staging) = tempfile::NamedTempFile::new_in(&base) {
+            use std::io::Write;
+            if staging.write_all(&bytes).is_ok() {
+                let _ = staging.persist_noclobber(&cached);
+            }
+        }
+        bytes
+    });
+    let state_dir = home.join("state");
+    std::fs::create_dir_all(&state_dir).expect("prepare fixture state directory");
+    std::fs::write(state_dir.join("engine.json"), engine_json).expect("write fixture engine");
     let settings = SettingsFile::open(home).expect("open fixture settings");
-    publish(
-        &settings,
-        &EngineSettings {
-            enabled: true,
-            ..EngineSettings::default()
-        },
-    )
-    .expect("save fixture settings");
     let storage = settings.storage().expect("resolve fixture storage");
     storage
         .database()

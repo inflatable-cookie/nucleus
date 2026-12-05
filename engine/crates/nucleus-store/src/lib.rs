@@ -447,6 +447,9 @@ impl Store {
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW | flags,
         )?;
         connection.busy_timeout(Duration::from_secs(5))?;
+        if nucleus_core::durability::is_fsync_elided() {
+            connection.pragma_update(None, "synchronous", "OFF")?;
+        }
         Ok(connection)
     }
 
@@ -643,7 +646,7 @@ impl Store {
             .persist_noclobber(published)
             .map_err(|error| StorageError::from(error.error))?;
         std::fs::File::open(directory.path())
-            .and_then(|root| root.sync_all())
+            .and_then(|root| nucleus_core::durability::sync_all(&root))
             .map_err(StorageError::from)?;
         Ok(())
     }
@@ -669,6 +672,9 @@ impl Store {
                 backup.path(),
                 OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
             )?;
+            if nucleus_core::durability::is_fsync_elided() {
+                output.pragma_update(None, "synchronous", "OFF")?;
+            }
             rusqlite::backup::Backup::new(&source, &mut output)?.run_to_completion(
                 256,
                 Duration::from_millis(10),
@@ -684,7 +690,7 @@ impl Store {
         {
             return Err(StoreError::UpgradeBackup);
         }
-        backup.as_file().sync_all().map_err(StorageError::from)?;
+        nucleus_core::durability::sync_all(backup.as_file()).map_err(StorageError::from)?;
         Ok(backup)
     }
 
@@ -2122,6 +2128,7 @@ mod completion_notice_tests {
     }
 
     fn fixture() -> (tempfile::TempDir, Store) {
+        nucleus_core::enable_test_fsync_elision!();
         let temporary = tempfile::tempdir().expect("fixture home");
         let root = temporary.path().canonicalize().expect("canonical home");
         let store = test_store(&root.join("engine"));
@@ -2518,5 +2525,25 @@ mod completion_notice_tests {
                 .is_none()
         );
         assert!(store.create_mcp_token("client", 7).is_ok());
+    }
+
+    #[test]
+    fn test_store_relaxes_sqlite_synchronous_while_production_keeps_default() {
+        let (_home, store) = fixture();
+        let test_sync: i64 = store
+            .connection
+            .pragma_query_value(None, "synchronous", |row| row.get(0))
+            .unwrap();
+        assert_eq!(test_sync, 0, "test store should use synchronous=OFF");
+
+        let (_prod_home, prod_store) = nucleus_core::durability::with_fsync_enforced(fixture);
+        let prod_sync: i64 = prod_store
+            .connection
+            .pragma_query_value(None, "synchronous", |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            prod_sync, 2,
+            "production store must keep default synchronous=FULL"
+        );
     }
 }

@@ -891,7 +891,7 @@ fn prepare_binding<'a>(
     let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
     serde_json::to_writer(temporary.as_file_mut(), binding)
         .map_err(|_| ServiceError::AcpBinding)?;
-    temporary.as_file().sync_all()?;
+    nucleus_core::durability::sync_all(temporary.as_file())?;
     Ok((temporary, directory))
 }
 
@@ -903,7 +903,7 @@ fn publish_binding(
     temporary
         .persist(path)
         .map_err(|_| ServiceError::AcpBinding)?;
-    File::open(directory)?.sync_all()?;
+    nucleus_core::durability::sync_all(&File::open(directory)?)?;
     Ok(())
 }
 

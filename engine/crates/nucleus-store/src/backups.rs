@@ -158,7 +158,7 @@ impl Store {
                 let mut original = verified.reopen()?;
                 let mut encoder = GzEncoder::new(packed.as_file_mut(), Compression::fast());
                 io::copy(&mut original, &mut encoder)?;
-                encoder.finish()?.sync_all()?;
+                nucleus_core::durability::sync_all(encoder.finish()?)?;
                 original.rewind()?;
                 if digest(original)? != digest(MultiGzDecoder::new(packed.reopen()?))? {
                     return Err(io::Error::other("compressed database digest mismatch"));
@@ -211,7 +211,7 @@ impl Store {
             }
         }
         File::open(root.path())
-            .and_then(|d| d.sync_all())
+            .and_then(|d| nucleus_core::durability::sync_all(&d))
             .map_err(StorageError::from)?;
         Ok(captured_sequence)
     }
@@ -242,7 +242,7 @@ fn link_copy(source: &Path, target: &Path) -> io::Result<()> {
         )?;
         io::copy(&mut File::open(source)?, tmp.as_file_mut())?;
         tmp.flush()?;
-        tmp.as_file().sync_all()?;
+        nucleus_core::durability::sync_all(tmp.as_file())?;
         tmp.persist_noclobber(target).map_err(|e| e.error)?;
     }
     Ok(())

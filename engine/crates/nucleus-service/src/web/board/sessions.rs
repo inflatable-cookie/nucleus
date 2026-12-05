@@ -164,7 +164,7 @@ impl SessionStore {
         let mut stage = tempfile::NamedTempFile::new_in(root)?;
         serde_json::to_writer(&mut stage, &entries)?;
         if sync {
-            stage.as_file().sync_all()?;
+            nucleus_core::durability::sync_all(stage.as_file())?;
         }
         stage
             .persist(root.join(FILE))
@@ -174,7 +174,11 @@ impl SessionStore {
         if sync && self.fail_directory_sync {
             return Ok(Err(io::Error::other("synthetic directory sync failure")));
         }
-        Ok(if sync { directory.sync_all() } else { Ok(()) })
+        Ok(if sync {
+            nucleus_core::durability::sync_all(&directory)
+        } else {
+            Ok(())
+        })
     }
 }
 
@@ -199,6 +203,7 @@ fn least_recently_used(entries: &BTreeMap<String, Session>) -> Option<String> {
 
 #[test]
 fn session_slides_after_one_day_of_activity_and_expires_after_thirty_days_idle() {
+    nucleus_core::enable_test_fsync_elision!();
     let home = tempfile::tempdir().unwrap();
     let settings = nucleus_store::SettingsFile::open(&home.path().canonicalize().unwrap()).unwrap();
     let storage = settings.configured_storage().unwrap();
@@ -230,6 +235,7 @@ fn session_slides_after_one_day_of_activity_and_expires_after_thirty_days_idle()
 #[test]
 fn a_full_store_of_stale_sessions_accepts_a_new_pairing_without_eviction() {
     const CAPACITY: usize = 64;
+    nucleus_core::enable_test_fsync_elision!();
     let home = tempfile::tempdir().unwrap();
     let settings = nucleus_store::SettingsFile::open(&home.path().canonicalize().unwrap()).unwrap();
     let storage = settings.configured_storage().unwrap();
@@ -270,6 +276,7 @@ fn a_full_store_of_stale_sessions_accepts_a_new_pairing_without_eviction() {
 #[test]
 fn eviction_order_survives_a_restart() {
     const CAPACITY: usize = 64;
+    nucleus_core::enable_test_fsync_elision!();
     let home = tempfile::tempdir().unwrap();
     let settings = nucleus_store::SettingsFile::open(&home.path().canonicalize().unwrap()).unwrap();
     let storage = settings.configured_storage().unwrap();
@@ -314,6 +321,7 @@ fn eviction_order_survives_a_restart() {
 #[test]
 fn insert_distinguishes_pre_rename_error_from_directory_sync_failure() {
     const CAPACITY: usize = 2;
+    nucleus_core::enable_test_fsync_elision!();
     let home = tempfile::tempdir().unwrap();
     let settings = nucleus_store::SettingsFile::open(&home.path().canonicalize().unwrap()).unwrap();
     let storage = settings.configured_storage().unwrap();
