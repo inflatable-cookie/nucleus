@@ -43,7 +43,7 @@ and [project enrollment](../../../engine/crates/nucleus-service/src/enrollment.r
 [Spec 072](../specs/072-mcp-server.md) defines the shared MCP surface over
 loopback Streamable HTTP at `/mcp` and `nucleus mcp` stdio. Both transports
 require dedicated named client tokens and attribute writes to
-`mcp:<id>:<name>`. MCP grants planner and task control only; it excludes
+`mcp-client:<id>:<name>`. MCP grants planner and task control only; it excludes
 operator Settings, project administration, operator Inbox answers and
 merge-hold overrides. HTTP retains this service's loopback Host and Origin
 checks.

@@ -204,7 +204,7 @@ async fn assert_rejected_token(address: SocketAddr, token: &str) {
 async fn nucleus_mcp_stdio_round_trip_shares_http_auth_and_actor_attribution() {
     let server = TestMcpServer::start().await;
     let (token_id, token) = server.create_token("stdio-client").await;
-    let expected_actor = format!("mcp:{token_id}:stdio-client");
+    let expected_actor = format!("mcp-client:{token_id}:stdio-client");
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_nucleus"))
         .args(["mcp", "--endpoint", &server.address.to_string()])
