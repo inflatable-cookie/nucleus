@@ -139,6 +139,8 @@ enum Action {
     /// Move to a phase subject to the engine's hard gates.
     Move {
         id: String,
+        #[arg(long)]
+        shard: Option<i64>,
         #[arg(value_parser = parse_phase)]
         phase: Phase,
         #[arg(long)]
@@ -167,6 +169,8 @@ enum Action {
     /// Answer the current question.
     Answer {
         id: String,
+        #[arg(long, global = true)]
+        shard: Option<i64>,
         #[command(subcommand)]
         answer: AnswerArgs,
     },
@@ -187,6 +191,8 @@ enum Action {
     /// Recheck a repaired task at the version shown by Next.
     Recheck {
         id: String,
+        #[arg(long)]
+        shard: Option<i64>,
         #[arg(long)]
         version: i64,
     },
@@ -934,12 +940,14 @@ async fn control(endpoint: SocketAddr, action: Action) -> Result<()> {
             id,
             phase: Phase::Working,
             instruction: Some(instruction),
-        } => command_path(&id, Command::MoveWork { instruction })?,
+            shard,
+        } => shard_command_path(&id, shard, Command::MoveWork { instruction })?,
         A::Move {
             id,
             phase,
             instruction: None,
-        } => command_path(&id, Command::Move(phase))?,
+            shard,
+        } => shard_command_path(&id, shard, Command::Move(phase))?,
         A::Move { .. } => return Err("--instruction requires move to work".into()),
         A::Complete {
             id,
@@ -961,7 +969,9 @@ async fn control(endpoint: SocketAddr, action: Action) -> Result<()> {
             },
         )?,
         A::Done { id, reason } => command_path(&id, Command::Done { reason })?,
-        A::Answer { id, answer } => command_path(&id, Command::Answer(answer.into()))?,
+        A::Answer { id, shard, answer } => {
+            shard_command_path(&id, shard, Command::Answer(answer.into()))?
+        }
         A::Cancel { id } => command_path(&id, Command::Cancel)?,
         A::DeclareAuthorModels { id, file, relayed } => command_path(
             &id,
@@ -969,7 +979,9 @@ async fn control(endpoint: SocketAddr, action: Action) -> Result<()> {
         )?,
         A::Amend { id } => command_path(&id, Command::Amend(stdin_brief()?))?,
         A::Hold { id, reason } => command_path(&id, Command::Hold(reason))?,
-        A::Recheck { id, version } => command_path(&id, json!({ "recheck": version }))?,
+        A::Recheck { id, shard, version } => {
+            shard_command_path(&id, shard, json!({ "recheck": version }))?
+        }
         A::Promote { id, version } => command_path(&id, json!({ "promote": version }))?,
         A::Demote { id, version } => command_path(&id, json!({ "demote": version }))?,
         A::Release { id } => command_path(&id, Command::Release)?,
@@ -1013,6 +1025,19 @@ fn command_path(
         format!("/v1/tasks/{}/commands", task_segment(id)?),
         Some(serde_json::to_value(command)?),
     ))
+}
+
+fn shard_command_path(
+    id: &str,
+    shard: Option<i64>,
+    command: impl serde::Serialize,
+) -> Result<(Method, String, Option<Value>)> {
+    let (method, mut path, body) = command_path(id, command)?;
+    if let Some(shard) = shard {
+        use std::fmt::Write as _;
+        write!(path, "?shard={shard}")?;
+    }
+    Ok((method, path, body))
 }
 
 fn control_caller() -> Result<([u8; 32], Option<String>)> {
@@ -1381,6 +1406,47 @@ mod tests {
         assert_eq!(
             read_brief(oversized.as_bytes()).unwrap_err().to_string(),
             "brief is 65542 UTF-8 bytes and exceeds the 65536-byte limit"
+        );
+    }
+    #[test]
+    fn shard_flags_parse_and_are_transmitted_for_all_three_commands() {
+        use super::{Action, Cli, shard_command_path};
+        use clap::Parser;
+        let cases = [
+            vec!["nucleus", "answer", "repo#1", "--shard", "2", "retry"],
+            vec!["nucleus", "move", "repo#1", "working", "--shard", "2"],
+            vec![
+                "nucleus",
+                "recheck",
+                "repo#1",
+                "--version",
+                "7",
+                "--shard",
+                "2",
+            ],
+        ];
+        for args in cases {
+            let cli = Cli::try_parse_from(args).unwrap();
+            let (shard, command) = match cli.action {
+                Action::Answer { shard, answer, .. } => (
+                    shard,
+                    serde_json::to_value(nucleus_core::Command::Answer(answer.into())).unwrap(),
+                ),
+                Action::Move { shard, phase, .. } => (
+                    shard,
+                    serde_json::to_value(nucleus_core::Command::Move(phase)).unwrap(),
+                ),
+                Action::Recheck { shard, version, .. } => {
+                    (shard, serde_json::json!({"recheck":version}))
+                }
+                _ => panic!("expected a shard command"),
+            };
+            let (_, path, body) = shard_command_path("repo#1", shard, &command).unwrap();
+            assert!(path.ends_with("?shard=2"));
+            assert_eq!(body.unwrap(), command);
+        }
+        assert!(
+            Cli::try_parse_from(["nucleus", "answer", "repo#1", "retry", "--shard", "2"]).is_ok()
         );
     }
 }

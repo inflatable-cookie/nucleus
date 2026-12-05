@@ -110,6 +110,8 @@ pub enum Milestone {
         instance: String,
         role: Role,
         purpose: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        batch_label: Option<String>,
         review_head: Option<Head>,
         #[serde(skip_serializing_if = "Option::is_none")]
         thread: Option<String>,
@@ -209,6 +211,8 @@ pub struct RoleCard {
     #[serde(default)]
     pub round: Option<u64>,
     pub purpose: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch_label: Option<String>,
     pub thread_url: Option<String>,
     pub provider: Option<Provider>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

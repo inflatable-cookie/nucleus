@@ -212,6 +212,51 @@ impl Store {
     }
 }
 
+/// Item counts shared by batch and shard projections.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemCounts {
+    pub pending: i64,
+    pub leased: i64,
+    pub done: i64,
+    pub approved: i64,
+    pub failed: i64,
+    pub skipped: i64,
+}
+
+impl Store {
+    /// Count items by durable state for a batch or one shard.
+    ///
+    /// # Errors
+    /// Returns an error if the query fails or an unknown item state is stored.
+    pub fn batch_item_counts(
+        &self,
+        task: &str,
+        shard: Option<i64>,
+    ) -> Result<ItemCounts, StoreError> {
+        let mut query = self.connection.prepare(
+            "SELECT state, count(*) FROM batch_items WHERE task_id=?1 AND (?2 IS NULL OR shard_index=?2) GROUP BY state",
+        )?;
+        let rows = query.query_map(params![task, shard], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        let mut counts = ItemCounts::default();
+        for row in rows {
+            let (state, count) = row?;
+            match state.as_str() {
+                "pending" => counts.pending = count,
+                "leased" => counts.leased = count,
+                "done" => counts.done = count,
+                "approved" => counts.approved = count,
+                "failed" => counts.failed = count,
+                "skipped" => counts.skipped = count,
+                _ => return Err(StoreError::PlanningInput),
+            }
+        }
+        Ok(counts)
+    }
+}
+
 /// The immutable admission configuration and manifest fingerprint.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {

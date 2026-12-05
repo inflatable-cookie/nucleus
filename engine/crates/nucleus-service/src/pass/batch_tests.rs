@@ -397,18 +397,40 @@ async fn failures_from_a_prior_wave_require_planner_attention_without_a_pr() {
         actor: "fixture".into(),
     };
     service
-        .command(
-            id,
+        .batch_command(
+            PARENT,
+            None,
             &authority,
             nucleus_core::Command::Answer(nucleus_core::Answer::Work(
                 "Inspect the invalid input again".into(),
             )),
+            None,
+            &crate::web::ControllerScope::default(),
         )
         .await
         .unwrap();
     let retry = reserve_wave(&service, id, &checkout, true).await;
     assert_eq!(retry.2["isExceptionSweep"], true);
     assert_eq!(item_ids(&retry.2), ["item-0"]);
+    let detail = crate::web::task_detail_for(
+        &service,
+        PARENT,
+        &crate::web::ControllerScope::default(),
+        Some(&authority),
+    )
+    .await
+    .unwrap();
+    let detail = serde_json::to_value(detail).unwrap();
+    let labels: Vec<_> = detail["lifecycle"]["transcript"]["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|card| card["batchLabel"].as_str())
+        .collect();
+    assert!(labels.contains(&"Shard 0 · Wave 1"));
+    assert!(labels.contains(&"Shard 0 · Wave 2"));
+    assert!(labels.contains(&"Shard 0 · Exception sweep"));
+
     complete_wave(
         &service,
         id,
@@ -1512,4 +1534,340 @@ async fn sweep_releases_only_clean_unattributed_leases_and_reviews_recovered_com
     );
     let items = state.store.batch_items(PARENT, 0).unwrap();
     assert!(items.iter().all(|item| !item.sweep_eligible));
+}
+
+#[tokio::test]
+async fn batch_projections_include_shards_and_item_counts() {
+    let (_home, service, _ids) = fixture(2, 1, 4, false).await;
+    let authority = nucleus_core::Authority::Operator {
+        actor: "fixture".into(),
+    };
+    let scope = crate::web::ControllerScope::default();
+    let next = serde_json::to_value(
+        crate::web::task_next_for(&service, PARENT, &scope, &authority)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let detail = serde_json::to_value(
+        crate::web::task_detail_for(&service, PARENT, &scope, Some(&authority))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let listed = crate::web::task_list::list_for_service(&service, &scope, &authority)
+        .await
+        .unwrap();
+    let listed = serde_json::to_value(listed).unwrap();
+    assert_eq!(listed[0]["batch"]["totalItems"], 4);
+    assert_eq!(listed[0]["batch"]["doneItems"], 0);
+    for view in [&next, &detail] {
+        assert_eq!(view["batch"]["shardCount"], 2);
+        assert_eq!(view["batch"]["totalItems"], 4);
+        assert_eq!(view["batch"]["pending"], 4);
+        assert_eq!(view["batch"]["doneItems"], 0);
+        assert_eq!(view["shards"].as_array().unwrap().len(), 2);
+        assert_eq!(view["shards"][0]["shardIndex"], 0);
+        assert_eq!(view["shards"][0]["itemCounts"]["pending"], 2);
+    }
+}
+
+#[tokio::test]
+async fn shard_selection_reports_ambiguity_and_invalid_indices() {
+    let (_home, service, ids) = fixture(2, 1, 2, false).await;
+    let head = service.fixture().start;
+    for id in &ids {
+        let row = service.task(id).await.unwrap();
+        let mut task = row.task.clone();
+        task.ask_batch_exceptions(head.clone(), "Needs guidance".into());
+        service
+            .save(&row, task, &event("fixture_question"))
+            .await
+            .unwrap();
+    }
+    let authority = nucleus_core::Authority::Operator {
+        actor: "fixture".into(),
+    };
+    let command = nucleus_core::Command::Answer(nucleus_core::Answer::Work("Continue".into()));
+    let scope = crate::web::ControllerScope::default();
+    let error = service
+        .batch_command(PARENT, None, &authority, command.clone(), None, &scope)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("0, 1") && error.contains("--shard"));
+    let error = service
+        .batch_command(PARENT, Some(2), &authority, command, None, &scope)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("invalid shard index"));
+}
+
+#[tokio::test]
+async fn parent_transcript_aggregates_shard_role_cards() {
+    let (_home, service, ids) = fixture(2, 1, 2, false).await;
+    let project = service.fixture();
+    for id in &ids {
+        let work = service.worktrees();
+        let checkout = work.checkout(&project.checkout, REPOSITORY, id).unwrap();
+        checkout.allocate(&project.start).unwrap();
+        reserve_wave(&service, id, &checkout, true).await;
+    }
+    let scope = crate::web::ControllerScope::default();
+    let detail = serde_json::to_value(
+        crate::web::task_detail_for(&service, PARENT, &scope, None)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let cards = detail["lifecycle"]["transcript"]["cards"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cards.len(), 2);
+    assert_eq!(cards[0]["batchLabel"], "Shard 0 · Wave 1");
+    assert_eq!(cards[1]["batchLabel"], "Shard 1 · Wave 1");
+    assert_ne!(cards[0]["instance"], cards[1]["instance"]);
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise both authenticated transports over the same shard states"
+)]
+async fn http_and_mcp_route_shard_commands_using_parent_reference() {
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+    let (_home, service, ids) = fixture(2, 1, 2, false).await;
+    let start = service.fixture().start;
+    let row = service.task(&ids[0]).await.unwrap();
+    let mut task = row.task.clone();
+    task.ask_batch_exceptions(start.clone(), "Needs guidance".into());
+    service
+        .save(&row, task, &event("fixture_question"))
+        .await
+        .unwrap();
+    let (number, token) = {
+        let state = service.state.lock().await;
+        (
+            state.store.row(PARENT).unwrap().unwrap().number.unwrap(),
+            state.store.create_mcp_token("fixture", 1).unwrap().token,
+        )
+    };
+    let service = std::sync::Arc::new(service);
+    let key = [7_u8; 32];
+    let api = crate::web::router(
+        std::sync::Arc::clone(&service),
+        [crate::web::Controller {
+            credential: key,
+            authority: nucleus_core::Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+    );
+    let reference = format!("{REPOSITORY}#{number}");
+    let post = |path: String, body: serde_json::Value| {
+        api.clone().oneshot(
+            Request::post(path)
+                .header("host", "127.0.0.1:9")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {}", hex::encode(key)))
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+    };
+    let answer = json!({"answer":{"work":"Continue"}});
+    let response = post(format!("/v1/tasks/{PARENT}/commands"), answer)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        service
+            .task(&ids[0])
+            .await
+            .unwrap()
+            .task
+            .question()
+            .is_none()
+    );
+    let response = post(
+        format!("/v1/tasks/{PARENT}/commands?shard=1"),
+        json!({"move":"working"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = post(
+        format!("/v1/tasks/{PARENT}/commands"),
+        json!({"move":"working", "shard":99}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    {
+        let mut state = service.state.lock().await;
+        state.set_wait(&ids[1], Some(WaitReason::WorkspaceBlocked));
+    }
+    let version = service.task(PARENT).await.unwrap().version;
+    let response = post(
+        format!("/v1/tasks/{PARENT}/commands"),
+        json!({"recheck":version}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let row = service.task(&ids[0]).await.unwrap();
+    let mut task = row.task.clone();
+    task.ask_batch_exceptions(start, "Needs guidance again".into());
+    service
+        .save(&row, task, &event("fixture_question"))
+        .await
+        .unwrap();
+    let mcp = |name: &str, arguments: serde_json::Value| {
+        let payload = json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{"name":name,"arguments":arguments}});
+        api.clone().oneshot(
+            Request::post("/mcp")
+                .header("host", "127.0.0.1:9")
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::from(payload.to_string()))
+                .unwrap(),
+        )
+    };
+    let response = mcp(
+        "task_answer",
+        json!({"task":reference, "shard":0, "kind":"work", "text":"Continue"}),
+    )
+    .await
+    .unwrap();
+    let result: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(result["result"]["isError"], false, "{result}");
+    let response = mcp(
+        "task_move",
+        json!({"task":PARENT, "shard":1, "phase":"working"}),
+    )
+    .await
+    .unwrap();
+    let result: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(result["result"]["isError"], false, "{result}");
+    let version = service.task(PARENT).await.unwrap().version;
+    let response = mcp(
+        "task_recheck",
+        json!({"task":PARENT, "shard":1, "version":version}),
+    )
+    .await
+    .unwrap();
+    let result: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(result["result"]["isError"], false, "{result}");
+}
+
+#[tokio::test]
+async fn recheck_requires_one_eligible_shard_and_parent_version() {
+    let (_home, service, ids) = fixture(2, 1, 2, false).await;
+    let scope = crate::web::ControllerScope::default();
+    let authority = nucleus_core::Authority::Operator {
+        actor: "fixture".into(),
+    };
+    let version = service.task(PARENT).await.unwrap().version;
+    assert!(matches!(
+        service
+            .batch_recheck(PARENT, None, version, &authority, None, &scope)
+            .await,
+        Err(ServiceError::RecheckUnavailable)
+    ));
+    {
+        let mut state = service.state.lock().await;
+        for id in &ids {
+            state.set_wait(id, Some(WaitReason::WorkspaceBlocked));
+        }
+    }
+    let error = service
+        .batch_recheck(PARENT, None, version, &authority, None, &scope)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("0, 1") && error.contains("--shard"));
+    assert!(
+        service
+            .batch_recheck(PARENT, Some(1), version, &authority, None, &scope)
+            .await
+            .is_ok()
+    );
+    assert!(matches!(
+        service
+            .batch_recheck(PARENT, Some(1), version + 1, &authority, None, &scope)
+            .await,
+        Err(ServiceError::RecheckUnavailable)
+    ));
+    assert!(matches!(
+        service
+            .batch_recheck(&ids[1], None, version, &authority, None, &scope)
+            .await,
+        Err(ServiceError::Missing)
+    ));
+}
+
+#[tokio::test]
+async fn shard_move_requires_parent_and_rejects_ambiguous_omission() {
+    let (_home, service, ids) = fixture(2, 1, 2, false).await;
+    let scope = crate::web::ControllerScope::default();
+    let authority = nucleus_core::Authority::Operator {
+        actor: "fixture".into(),
+    };
+    let command = nucleus_core::Command::Move(Phase::Working);
+    let error = service
+        .batch_command(PARENT, None, &authority, command.clone(), None, &scope)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("0, 1") && error.contains("--shard"));
+    assert!(matches!(
+        service
+            .batch_command(&ids[0], None, &authority, command.clone(), None, &scope)
+            .await,
+        Err(ServiceError::Missing)
+    ));
+    service
+        .batch_command(PARENT, Some(1), &authority, command, None, &scope)
+        .await
+        .unwrap();
+    assert_eq!(
+        service.task(&ids[0]).await.unwrap().task.phase(),
+        Phase::Queued
+    );
+    assert_eq!(
+        service.task(&ids[1]).await.unwrap().task.phase(),
+        Phase::Working
+    );
+}
+
+#[tokio::test]
+async fn older_role_card_does_not_invent_a_wave() {
+    let (_home, service, ids) = fixture(1, 1, 1, false).await;
+    let row = service.task(&ids[0]).await.unwrap();
+    let mut audit = event("legacy_role");
+    audit.detail = json!({"presentation":[{"kind":"run_started", "instance":"legacy", "role":"worker", "purpose":"Work", "reviewHead":null, "thread":null, "provider":null, "model":null, "startedAtMs":1, "round":null}]}).to_string();
+    {
+        let mut state = service.state.lock().await;
+        crate::tests::save_row(&mut state.store, &row, &row.task, &audit).unwrap();
+    }
+    let detail = crate::web::task_detail_for(
+        &service,
+        PARENT,
+        &crate::web::ControllerScope::default(),
+        None,
+    )
+    .await
+    .unwrap();
+    let detail = serde_json::to_value(detail).unwrap();
+    assert_eq!(
+        detail["lifecycle"]["transcript"]["cards"][0]["batchLabel"], "Shard 0",
+        "{detail}"
+    );
 }

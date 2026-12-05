@@ -1008,6 +1008,7 @@ async fn task_add(service: &Service, actor: &McpActor, arguments: Value) -> Tool
 #[serde(deny_unknown_fields)]
 struct TaskMoveArgs {
     task: String,
+    shard: Option<i64>,
     phase: Phase,
     instruction: Option<String>,
 }
@@ -1025,13 +1026,14 @@ async fn task_move(service: &Service, actor: &McpActor, arguments: Value) -> Too
         }
         None => Command::Move(args.phase),
     };
-    run_task_command(service, actor, &args.task, command, None).await
+    run_batch_command(service, actor, &args.task, args.shard, command).await
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TaskAnswerArgs {
     task: String,
+    shard: Option<i64>,
     kind: String,
     text: Option<String>,
     head: Option<Head>,
@@ -1064,7 +1066,14 @@ async fn task_answer(service: &Service, actor: &McpActor, arguments: Value) -> T
             )));
         }
     };
-    run_task_command(service, actor, &args.task, Command::Answer(answer), None).await
+    run_batch_command(
+        service,
+        actor,
+        &args.task,
+        args.shard,
+        Command::Answer(answer),
+    )
+    .await
 }
 
 #[derive(Deserialize)]
@@ -1133,13 +1142,21 @@ async fn task_priority(
     to_json(&summary)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskRecheckArgs {
+    task: String,
+    version: i64,
+    shard: Option<i64>,
+}
+
 async fn task_recheck(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
-    let args: TaskVersionArgs = parse_args(arguments)?;
+    let args: TaskRecheckArgs = parse_args(arguments)?;
     let scope = ControllerScope::default();
     let authority = actor.authority();
     let id = resolve_task_id(service, &args.task, &scope).await?;
     let row = service
-        .recheck(&id, args.version, &authority, None, &scope)
+        .batch_recheck(&id, args.shard, args.version, &authority, None, &scope)
         .await?;
     let summary = summary_after(service, &row, &scope, &authority).await?;
     to_json(&summary)
@@ -1274,4 +1291,20 @@ async fn run_task_command(
         .await?;
     let summary = summary_after(service, &row, &scope, &authority).await?;
     to_json(&summary)
+}
+
+async fn run_batch_command(
+    service: &Service,
+    actor: &McpActor,
+    selector: &str,
+    shard: Option<i64>,
+    command: Command,
+) -> ToolResult {
+    let scope = ControllerScope::default();
+    let authority = actor.authority();
+    let id = resolve_task_id(service, selector, &scope).await?;
+    let row = service
+        .batch_command(&id, shard, &authority, command, None, &scope)
+        .await?;
+    to_json(&summary_after(service, &row, &scope, &authority).await?)
 }

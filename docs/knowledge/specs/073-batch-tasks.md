@@ -653,8 +653,10 @@ pending wave review has approved):
   `recheck`) accept `--shard <INDEX>` when multiple shards need action.
 - **ACP session & Board visibility:** All shard worker/reviewer threads stay
   child threads under the batch task's single ACP session ([Spec 070 ruling 6](070-small-engine.md#rulings)),
-  labelled `Shard {i} · Wave {n}` / `Shard {i} · Exception sweep`. The Board
-  list card shows aggregate batch progress (`S shards · done/total items` and
+  labelled `Shard {i} · Wave {n}` / `Shard {i} · Exception sweep`. New role
+  starts record that label. Legacy cards whose wave or sweep status cannot be
+  proved show `Shard {i}` rather than guessing from the current shard state.
+  The Board list card shows aggregate batch progress (`S shards · done/total items` and
   exception count when `failed > 0`), and the [Spec 071](071-detail-views.md)
   detail view adds a compact aggregate progress bar and per-shard status table
   inside the Progress card without introducing tabs.

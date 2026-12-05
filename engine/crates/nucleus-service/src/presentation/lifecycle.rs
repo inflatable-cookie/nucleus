@@ -88,6 +88,7 @@ impl Audit {
                     instance,
                     role,
                     purpose,
+                    batch_label,
                     thread,
                     provider,
                     model,
@@ -108,6 +109,7 @@ impl Audit {
                         role,
                         round: Some(resolved_round),
                         purpose,
+                        batch_label,
                         thread_url: thread.as_deref().and_then(nucleus_hosts::thread_link),
                         provider,
                         provider_instance: None,
@@ -419,6 +421,7 @@ impl Audit {
                     role: launch.role,
                     round: Some(next_round),
                     purpose: purpose(task, launch.role, review_round),
+                    batch_label: None,
                     thread_url: None,
                     provider: None,
                     provider_instance: None,
@@ -487,6 +490,10 @@ fn record_duration(card: &mut RoleCard, sent: Option<u64>, reported: Option<u64>
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "construct the lifecycle and its display projections together"
+)]
 pub(crate) fn read(
     task: &Task,
     store: &Store,
@@ -585,15 +592,46 @@ pub(crate) fn read(
             }
         })
         .collect();
+    let finished_at_ms = audit.finished_at_ms.filter(|_| phase.is_terminal());
+    let worker = participant(task, Role::Worker, &audit);
+    let reviewer = participant(task, Role::Reviewer, &audit);
+    let transcript = transcript
+        .map(|request| batch_transcript(store, task, audit, review_round, request))
+        .transpose()?;
     Ok(Lifecycle {
         steps,
         admitted_at_ms,
-        finished_at_ms: audit.finished_at_ms.filter(|_| phase.is_terminal()),
+        finished_at_ms,
         review_round,
-        worker: participant(task, Role::Worker, &audit),
-        reviewer: participant(task, Role::Reviewer, &audit),
-        transcript: transcript.map(|request| audit.transcript(task, review_round, request)),
+        worker,
+        reviewer,
+        transcript,
     })
+}
+
+fn batch_transcript(
+    store: &Store,
+    task: &Task,
+    audit: Audit,
+    review_round: Option<u64>,
+    request: TranscriptRequest<'_>,
+) -> Result<Transcript, StoreError> {
+    let mut result = audit.transcript(task, review_round, request);
+    for id in store.batch_execution_ids(&task.identity().id)? {
+        let row = store.row(&id)?.ok_or(StoreError::StaleTask)?;
+        let shard = store.batch_execution(&id)?.ok_or(StoreError::StaleTask)?;
+        let child_audit = Audit::read(store, &row.task)?;
+        let mut child =
+            child_audit.transcript(&row.task, None, TranscriptRequest { activity: None });
+        for card in &mut child.cards {
+            if card.batch_label.is_none() {
+                card.batch_label = Some(format!("Shard {}", shard.index));
+            }
+        }
+        result.cards.extend(child.cards);
+    }
+    result.cards.sort_by_key(|card| card.started_at_ms);
+    Ok(result)
 }
 
 const fn current_tone(phase: Phase, wait: Option<WaitReason>) -> StepTone {
