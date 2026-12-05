@@ -1960,6 +1960,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
             | nucleus_store::StoreError::AllowanceNotExhausted
             | nucleus_store::StoreError::NumbersNeedSeed
             | nucleus_store::StoreError::SequenceConflict { .. }
+            | nucleus_store::StoreError::SequenceFence(_)
             | nucleus_store::StoreError::PlanningConflict
             | nucleus_store::StoreError::ProjectCleanupPending,
         ) => StatusCode::CONFLICT,

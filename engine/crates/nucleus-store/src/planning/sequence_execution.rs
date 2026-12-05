@@ -1,0 +1,591 @@
+//! Reconcile the current stage or checkpoint from committed evidence.
+
+mod assessment;
+mod wakeups;
+
+use nucleus_core::{Phase, Report};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+
+use self::{
+    assessment::current_memberships,
+    wakeups::{Transition, Wakeup, record_wakeup},
+};
+pub use self::{
+    assessment::{
+        AssessmentOutcome, SequenceAssessment, SequenceAssessmentInput, SequenceFence,
+        SequencePromotion, SequencePromotionProof,
+    },
+    wakeups::{LANE_WAKEUP_PREFIX, LaneWakeup, SequenceEvidence},
+};
+pub(super) use self::{
+    assessment::{assessments, check_promotion, link_promotion, material_drift_wakeup},
+    wakeups::settle_wakeups,
+};
+
+use super::sequence::read_sequence;
+use super::{
+    ItemSource, ItemState, LaneSequence, SequenceAuthorization, SequenceStep, item_row, source_task,
+};
+use crate::{Store, StoreError, TaskRow, read_task_row};
+
+/// An observation of a linked task at its current version.
+pub enum SequenceTaskWait {
+    Unobserved,
+    Clear,
+    Blocked { state: String, reason: String },
+}
+
+struct Barrier<'a> {
+    project: &'a str,
+    lane: &'a str,
+    sequence: &'a LaneSequence,
+    step: &'a SequenceStep,
+}
+
+impl Barrier<'_> {
+    fn authorization(&self) -> Option<&SequenceAuthorization> {
+        self.sequence
+            .authorization
+            .as_ref()
+            .filter(|auth| auth.state == "active" && auth.revision == self.sequence.revision)
+    }
+
+    fn stage_authorization(&self) -> Option<&SequenceAuthorization> {
+        let auth = self.authorization()?;
+        let mut segment = self
+            .sequence
+            .steps
+            .iter()
+            .skip_while(|step| step.id != auth.start_step_id);
+        (self.step.step_type == "stage"
+            && segment
+                .by_ref()
+                .take_while(|step| Some(step.id.as_str()) != auth.end_step_id.as_deref())
+                .any(|step| step.id == self.step.id))
+        .then_some(auth)
+    }
+
+    fn set_status(&self, db: &Connection, status: &str, now: i64) -> Result<bool, StoreError> {
+        Ok(db.execute(
+            "UPDATE lane_steps SET status=?1,updated_at=?2 WHERE id=?3 AND revision=?4 AND status<>?1",
+            params![status, now, self.step.id, self.sequence.revision],
+        )? != 0)
+    }
+}
+
+fn current_barrier<'a>(
+    project: &'a str,
+    lane: &'a str,
+    sequence: &'a LaneSequence,
+) -> Option<Barrier<'a>> {
+    let step = sequence.steps.iter().find(|step| step.status != "done")?;
+    Some(Barrier {
+        project,
+        lane,
+        sequence,
+        step,
+    })
+}
+
+fn timestamp(value: u64) -> Result<i64, StoreError> {
+    i64::try_from(value).map_err(|_| StoreError::PlanningInput)
+}
+
+impl Store {
+    /// Reconcile current sequence barriers and record planner delivery intents.
+    ///
+    /// # Errors
+    /// Returns an error if the sequence or task evidence cannot be read or saved.
+    pub fn reconcile_sequences(
+        &mut self,
+        at_ms: u64,
+        active_project: impl Fn(&str) -> bool,
+        task_wait: impl Fn(&TaskRow) -> SequenceTaskWait,
+    ) -> Result<bool, StoreError> {
+        let lanes = {
+            let mut query = self.connection.prepare_cached(
+                "SELECT r.project_id,r.lane_key FROM lane_sequence_revisions r
+                 WHERE r.revision=(SELECT max(revision) FROM lane_sequence_revisions latest
+                                   WHERE latest.project_id=r.project_id AND latest.lane_key=r.lane_key)
+                 AND (EXISTS (SELECT 1 FROM lane_authorizations a WHERE a.project_id=r.project_id
+                      AND a.lane_key=r.lane_key AND a.revision=r.revision AND a.state='active')
+                      OR EXISTS (SELECT 1 FROM lane_steps s WHERE s.project_id=r.project_id
+                          AND s.lane_key=r.lane_key AND s.revision=r.revision AND s.status IN ('active','halted')))",
+            )?;
+            query
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let mut changed = false;
+        for (project, lane) in lanes
+            .into_iter()
+            .filter(|(project, _)| active_project(project))
+        {
+            changed |= self.reconcile_lane_sequence(&project, &lane, at_ms, &task_wait)?;
+        }
+        Ok(changed)
+    }
+
+    /// Reconcile the current barrier of one lane using known task waits.
+    ///
+    /// # Errors
+    /// Returns an error if current evidence cannot be read or persisted.
+    pub fn reconcile_lane_sequence(
+        &mut self,
+        project: &str,
+        lane: &str,
+        at_ms: u64,
+        task_wait: impl Fn(&TaskRow) -> SequenceTaskWait,
+    ) -> Result<bool, StoreError> {
+        let now = timestamp(at_ms)?;
+        let tx = self.write_transaction()?;
+        let sequence = read_sequence(&tx, project, lane)?;
+        let changed = current_barrier(project, lane, &sequence)
+            .map(|barrier| reconcile(&tx, &barrier, now, &task_wait))
+            .transpose()?
+            .unwrap_or_default();
+        tx.commit()?;
+        Ok(changed)
+    }
+}
+
+pub(super) fn reconcile_barrier(
+    tx: &Transaction<'_>,
+    project: &str,
+    lane: &str,
+    at_ms: i64,
+) -> Result<(), StoreError> {
+    let sequence = read_sequence(tx, project, lane)?;
+    if let Some(barrier) = current_barrier(project, lane, &sequence) {
+        reconcile(tx, &barrier, at_ms, &|_| SequenceTaskWait::Unobserved)?;
+    }
+    Ok(())
+}
+
+fn reconcile(
+    tx: &Transaction<'_>,
+    barrier: &Barrier<'_>,
+    now: i64,
+    wait: &impl Fn(&TaskRow) -> SequenceTaskWait,
+) -> Result<bool, StoreError> {
+    if barrier.step.step_type == "checkpoint" {
+        let predecessor = predecessor(barrier);
+        let evidence = barrier
+            .sequence
+            .steps
+            .iter()
+            .find(|step| Some(step.id.as_str()) == predecessor)
+            .map(|step| stage_evidence(tx, &Barrier { step, ..*barrier }, None, wait))
+            .transpose()?
+            .unwrap_or_default();
+        return open_barrier(tx, barrier, predecessor, evidence, now);
+    }
+    if barrier.authorization().is_none() && barrier.step.status == "pending" {
+        return Ok(false);
+    }
+    let previous = if barrier.step.status == "halted" {
+        latest_halt(tx, barrier)?
+    } else {
+        None
+    };
+    let evidence = stage_evidence(tx, barrier, previous.as_ref(), wait)?;
+    if has_block(&evidence) {
+        return halt(tx, barrier, evidence, now);
+    }
+    if !evidence.is_empty() && evidence.iter().all(|lead| lead.state == "done") {
+        return finish_stage(tx, barrier, evidence, now);
+    }
+    if barrier.step.status == "halted" && barrier.authorization().is_none() {
+        return Ok(false);
+    }
+    let recovered = barrier.step.status == "halted";
+    if recovered {
+        let status = if barrier.step.leads.iter().any(|lead| lead.task_id.is_some()) {
+            "active"
+        } else {
+            "pending"
+        };
+        barrier.set_status(tx, status, now)?;
+        settle_wakeups(
+            tx,
+            barrier.project,
+            barrier.lane,
+            barrier.sequence.revision,
+            Some("halted"),
+            now,
+        )?;
+    }
+    if barrier.step.status == "pending" || recovered {
+        let last_halt = if previous.is_some() {
+            previous
+        } else {
+            latest_halt(tx, barrier)?
+        };
+        let wrote = ready(
+            tx,
+            barrier,
+            predecessor(barrier),
+            evidence,
+            last_halt.as_ref(),
+            now,
+        )?;
+        return Ok(wrote || recovered);
+    }
+    Ok(false)
+}
+
+fn latest_halt(db: &Connection, barrier: &Barrier<'_>) -> Result<Option<LaneWakeup>, StoreError> {
+    let payload: Option<String> = db.query_row(
+        "SELECT payload FROM lane_step_wakeups WHERE project_id=?1 AND lane_key=?2 AND revision<=?3
+         AND step_id=?4 AND transition='halted' ORDER BY rowid DESC LIMIT 1",
+        params![barrier.project,barrier.lane,barrier.sequence.revision,barrier.step.id],
+        |row| row.get(0),
+    ).optional()?;
+    Ok(payload.as_deref().map(serde_json::from_str).transpose()?)
+}
+
+fn stage_evidence(
+    db: &Connection,
+    barrier: &Barrier<'_>,
+    previous: Option<&LaneWakeup>,
+    wait: &impl Fn(&TaskRow) -> SequenceTaskWait,
+) -> Result<Vec<SequenceEvidence>, StoreError> {
+    barrier
+        .step
+        .leads
+        .iter()
+        .map(|lead| {
+            let (state, reason, task_version) = if let Some(id) = &lead.task_id {
+                match read_task_row(db, id) {
+                    Ok(Some(row)) => task_evidence(db, &row, previous, wait)?,
+                    Ok(None) | Err(StoreError::UnreadableTask(_)) => (
+                        "blocked".into(),
+                        Some(
+                            "The linked task is missing or unreadable. Inspect the task record."
+                                .into(),
+                        ),
+                        None,
+                    ),
+                    Err(error) => return Err(error),
+                }
+            } else {
+                let (state, reason) = lead_evidence(db, barrier, &lead.lead_id)?;
+                (state.to_owned(), reason, None)
+            };
+            Ok(SequenceEvidence {
+                lead_id: lead.lead_id.clone(),
+                task_id: lead.task_id.clone(),
+                state,
+                reason,
+                task_version,
+            })
+        })
+        .collect()
+}
+
+fn lead_evidence(
+    db: &Connection,
+    barrier: &Barrier<'_>,
+    lead: &str,
+) -> Result<(&'static str, Option<String>), StoreError> {
+    let saved = match item_row(db, barrier.project, lead) {
+        Ok(saved) => saved,
+        Err(StoreError::PlanningMissing) => {
+            return Ok(("unpromotable", Some("The lead is missing.".into())));
+        }
+        Err(error) => return Err(error),
+    };
+    if let Some(assessment) = barrier.sequence.assessments.iter().find(|assessment| {
+        assessment.lead_id == lead && assessment.fence.step_id == barrier.step.id
+    }) {
+        let under_current_grant = barrier
+            .authorization()
+            .is_some_and(|grant| assessment.fence.authorization_id == grant.id);
+        if assessment.outcome == AssessmentOutcome::MaterialDrift
+            && barrier.authorization().is_none()
+        {
+            return Ok(("material_drift", Some(assessment.reason.clone())));
+        }
+        if assessment.outcome == AssessmentOutcome::Unpromotable
+            && under_current_grant
+            && assessment.item_version == saved.version
+        {
+            return Ok(("unpromotable", Some(assessment.reason.clone())));
+        }
+    }
+    let source = ItemSource {
+        project_id: barrier.project.into(),
+        item_id: lead.into(),
+    };
+    if let Some(task) = source_task(db, &source)? {
+        return Ok((
+            "unpromotable",
+            Some(format!(
+                "The lead already has task {task} outside this stage's promotion. Review its disposition."
+            )),
+        ));
+    }
+    if current_memberships(db, &source)?.len() > 1 {
+        return Ok(("unpromotable", Some("The lead is assigned to multiple unfinished lane sequences. Resolve its membership.".into())));
+    }
+    match &saved.item.state {
+        ItemState::Open => Ok(("awaiting_promotion", None)),
+        ItemState::Parked { reason, .. } => Ok((
+            "unpromotable",
+            Some(format!(
+                "The lead is parked. Reopen it after resolving: {reason}"
+            )),
+        )),
+        ItemState::Dropped { reason, .. } => Ok((
+            "unpromotable",
+            Some(format!(
+                "The lead was dropped. Review its disposition. {}",
+                reason.as_deref().unwrap_or_default()
+            )),
+        )),
+        ItemState::Promoted { .. } => Ok((
+            "unpromotable",
+            Some("The lead is already promoted. Check its source task.".into()),
+        )),
+    }
+}
+
+fn task_evidence(
+    db: &Connection,
+    row: &TaskRow,
+    previous: Option<&LaneWakeup>,
+    wait: &impl Fn(&TaskRow) -> SequenceTaskWait,
+) -> Result<(String, Option<String>, Option<i64>), StoreError> {
+    let task = &row.task;
+    let id = &task.identity().id;
+    let (state, reason) = match task.phase() {
+        Phase::Done => ("done".into(), None),
+        Phase::Cancelled => ("cancelled".into(), Some("The linked task was cancelled. Review its disposition in Next.".into())),
+        phase @ (Phase::Blocked | Phase::Error) => {
+            let state = if phase == Phase::Error { "failed" } else { "blocked" };
+            let reason = task.report_task().and_then(|report| report.failure.as_deref()).or_else(|| {
+                match task.run().and_then(nucleus_core::Run::report) {
+                    Some(Report::Blocked(report) | Report::Error(report)) => Some(report.summary.as_str()),
+                    _ => None,
+                }
+            }).unwrap_or("The linked task needs planner action. Read Next for its current wait.").to_owned();
+            (state.into(), Some(reason))
+        }
+        _ if crate::dependencies::dependency_gate(db, id, true)? => (
+            "prerequisite_blocked".into(),
+            Some("A prerequisite cannot finish. Repair the prerequisite or edit the dependency in Next.".into())
+        ),
+        phase => match wait(row) {
+            SequenceTaskWait::Blocked { state, reason } => (state, Some(reason)),
+            observed => {
+                // In-memory waits start empty after restart. Retain a known
+                // failure until this task advances or the scheduler observes it again.
+                if matches!(observed, SequenceTaskWait::Unobserved)
+                    && let Some(prior) = previous.and_then(|halt| halt.evidence.iter().find(|evidence|
+                        evidence.task_id.as_ref() == Some(id) && evidence.task_version == Some(row.version)
+                            && is_block(evidence)))
+                {
+                    (prior.state.clone(), prior.reason.clone())
+                } else {
+                    (serde_json::to_value(phase)?.as_str().unwrap_or("waiting").into(), None)
+                }
+            }
+        }
+    };
+    Ok((state, reason, Some(row.version)))
+}
+
+fn is_block(evidence: &SequenceEvidence) -> bool {
+    evidence.reason.is_some()
+}
+
+fn has_block(evidence: &[SequenceEvidence]) -> bool {
+    evidence.iter().any(is_block)
+}
+
+fn halt(
+    tx: &Transaction<'_>,
+    barrier: &Barrier<'_>,
+    evidence: Vec<SequenceEvidence>,
+    now: i64,
+) -> Result<bool, StoreError> {
+    let changed = barrier.set_status(tx, "halted", now)?;
+    settle_wakeups(
+        tx,
+        barrier.project,
+        barrier.lane,
+        barrier.sequence.revision,
+        Some("ready"),
+        now,
+    )?;
+    // Context can change while a halt is open; deduplicate the cause, not any
+    // changing wait text, task versions or unrelated progress in the stage.
+    let causes: Vec<_> = evidence
+        .iter()
+        .filter(|entry| is_block(entry))
+        .map(|entry| (&entry.lead_id, &entry.task_id, &entry.state))
+        .collect();
+    let authorization = barrier.sequence.authorization.as_ref().map(|auth| &auth.id);
+    let preceding_ready: Option<String> = tx
+        .query_row(
+            "SELECT id FROM lane_step_wakeups WHERE project_id=?1 AND lane_key=?2 AND revision=?3
+         AND step_id=?4 AND transition='ready' ORDER BY rowid DESC LIMIT 1",
+            params![
+                barrier.project,
+                barrier.lane,
+                barrier.sequence.revision,
+                barrier.step.id
+            ],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let cause = serde_json::to_string(&(authorization, preceding_ready, causes))?;
+    Ok(record_wakeup(
+        tx,
+        barrier,
+        Wakeup {
+            transition: Transition::Halted,
+            cause: &cause,
+            predecessor: predecessor(barrier),
+            successor: None,
+            evidence,
+            now,
+        },
+    )? || changed)
+}
+
+fn predecessor<'a>(barrier: &Barrier<'a>) -> Option<&'a str> {
+    barrier
+        .sequence
+        .steps
+        .iter()
+        .take_while(|step| step.id != barrier.step.id)
+        .last()
+        .map(|step| step.id.as_str())
+}
+
+fn finish_stage(
+    tx: &Transaction<'_>,
+    barrier: &Barrier<'_>,
+    evidence: Vec<SequenceEvidence>,
+    now: i64,
+) -> Result<bool, StoreError> {
+    barrier.set_status(tx, "done", now)?;
+    settle_wakeups(
+        tx,
+        barrier.project,
+        barrier.lane,
+        barrier.sequence.revision,
+        None,
+        now,
+    )?;
+    let successor = barrier
+        .sequence
+        .steps
+        .iter()
+        .skip_while(|step| step.id != barrier.step.id)
+        .nth(1);
+    if let Some(step) = successor {
+        let next = Barrier { step, ..*barrier };
+        open_barrier(tx, &next, Some(&barrier.step.id), evidence, now)?;
+    } else {
+        record_wakeup(
+            tx,
+            barrier,
+            Wakeup {
+                transition: Transition::Drained,
+                cause: "",
+                predecessor: Some(&barrier.step.id),
+                successor: None,
+                evidence,
+                now,
+            },
+        )?;
+        end_authorization(tx, barrier, "Lane sequence drained", now)?;
+    }
+    Ok(true)
+}
+
+fn open_barrier(
+    tx: &Transaction<'_>,
+    barrier: &Barrier<'_>,
+    predecessor: Option<&str>,
+    evidence: Vec<SequenceEvidence>,
+    now: i64,
+) -> Result<bool, StoreError> {
+    if barrier.step.step_type == "stage" {
+        if barrier.stage_authorization().is_none() {
+            return Ok(false);
+        }
+        let leads = stage_evidence(tx, barrier, None, &|_| SequenceTaskWait::Unobserved)?;
+        if has_block(&leads) {
+            return halt(tx, barrier, leads, now);
+        }
+        return ready(tx, barrier, predecessor, evidence, None, now);
+    }
+    if barrier.step.status != "reached"
+        && barrier
+            .authorization()
+            .is_none_or(|auth| auth.end_step_id.as_deref() != Some(&barrier.step.id))
+    {
+        return Ok(false);
+    }
+    let changed = barrier.set_status(tx, "reached", now)?;
+    let recorded = record_wakeup(
+        tx,
+        barrier,
+        Wakeup {
+            transition: Transition::Reached,
+            cause: "",
+            predecessor,
+            successor: Some(&barrier.step.id),
+            evidence,
+            now,
+        },
+    )?;
+    end_authorization(tx, barrier, "Checkpoint reached", now)?;
+    Ok(changed || recorded)
+}
+
+fn end_authorization(
+    tx: &Connection,
+    barrier: &Barrier<'_>,
+    reason: &str,
+    now: i64,
+) -> Result<(), StoreError> {
+    if let Some(auth) = barrier.authorization() {
+        tx.execute(
+            "UPDATE lane_authorizations SET state='superseded',ended_at=?1,ended_by='engine',end_reason=?2 WHERE id=?3",
+            params![now,reason,auth.id],
+        )?;
+    }
+    Ok(())
+}
+
+fn ready(
+    tx: &Transaction<'_>,
+    barrier: &Barrier<'_>,
+    predecessor: Option<&str>,
+    evidence: Vec<SequenceEvidence>,
+    previous: Option<&LaneWakeup>,
+    now: i64,
+) -> Result<bool, StoreError> {
+    let Some(auth) = barrier.stage_authorization() else {
+        return Ok(false);
+    };
+    let cause = serde_json::to_string(&(&auth.id, previous.map(|halt| &halt.id)))?;
+    record_wakeup(
+        tx,
+        barrier,
+        Wakeup {
+            transition: Transition::Ready,
+            cause: &cause,
+            predecessor,
+            successor: Some(&barrier.step.id),
+            evidence,
+            now,
+        },
+    )
+}

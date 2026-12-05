@@ -165,6 +165,39 @@ authorization. The CLI's optional `--relayed` records the operator's exact
 instruction when a verified planner grants or revokes authorization; a planner
 cannot grant authority by saving a sequence.
 
+Cut 2 records each assessment against the revision, step, authorization,
+lead version and observed integration head. A planner uses
+`lane.sequence.assess [PROJECT] LANE LEAD` or `lane_sequence_assess` with
+`fence: {revision, stepId, authorizationId}`, `itemVersion` from `leadVersions`,
+the full `head`, `outcome` and `reason`. For a mundane repair, use `repaired`
+and supply the complete `repairedBrief` with any added dependencies. An uncertain case uses
+`material_drift`. Record all remaining assessments before using
+`item.promote --sequence` (JSON on stdin) or MCP `item_promote` with
+`sequence: {lane, fence, assessmentId}`. Promotion rechecks the published
+integration heads for the remaining assessed leads. A changed item or head
+requires reassessment.
+
+A material drift report halts the stage and revokes its authorization. After
+escalation, an operator granting fresh authorization for the same stage must
+identify the `materialDriftWakeupId` from the sequence read. The CLI takes it
+as `--drift-wakeup-id`. Fresh authorization requires fresh assessment.
+A recoverable task or lead halt stays at its stage until the cause clears.
+A cancelled linked task remains a barrier.
+
+MCP `attention_list` returns unresolved `laneWakeups`, including their
+transition, predecessor, successor, authorization boundary and evidence.
+Acknowledge handling with `lane_wakeup_acknowledge` or
+`lane.wakeup.acknowledge [PROJECT] ID`. T3 delivery and attention are tracked
+independently, so a notice with an uncertain send remains discoverable until
+handling is acknowledged or progression makes it obsolete.
+
+A reached checkpoint stops the authorization and opens a handoff draft.
+Read it with the sequence and write the summary with `lane_checkpoint_prepare`
+or `lane.sequence.handoff [PROJECT] LANE`. The write requires `revision` and
+`wakeupId`. Pass `previousSummary` when replacing an existing draft. The draft
+records preparation only. The linked Inbox decision and its operator response
+are part of Cut 3.
+
 Authoring accepts ordered stage lead IDs and checkpoint kind, title and prompt;
 it grants no authority. Go-ahead identifies the exact revision and computed
 boundary for operator review. An explicitly instructed verified planner may

@@ -423,6 +423,12 @@ impl Schedule {
         doubled(*misses, LONG_RETRY)
     }
 
+    pub(super) fn at_failure_backoff_limit(&self, id: &str) -> bool {
+        self.failures
+            .get(id)
+            .is_some_and(|misses| doubled(*misses, LONG_RETRY) == LONG_RETRY)
+    }
+
     /// The next failure of this task starts again from [`RETRY`].
     pub(crate) fn reset_failures(&mut self, id: &str) {
         self.failures.remove(id);

@@ -73,7 +73,7 @@ pub use usage::{ProfileUsage, SubscriptionPause, UsageWindow};
 pub use volume::StorageDirectory;
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
-const SCHEMA_VERSION: i32 = 21;
+const SCHEMA_VERSION: i32 = 22;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
@@ -144,6 +144,8 @@ pub enum StoreError {
     DuplicateDecisionOptionLabel,
     #[error("sequence changed; current revision is {current}")]
     SequenceConflict { current: i64 },
+    #[error("{0}")]
+    SequenceFence(&'static str),
     #[error("planning record conflicts with the current state")]
     PlanningConflict,
     #[error("Resolve the project's checkout cleanup obligations before removing it.")]
@@ -372,6 +374,20 @@ fn one_row(changed: usize) -> Result<(), StoreError> {
     (changed == 1).then_some(()).ok_or(StoreError::StaleTask)
 }
 
+fn read_task_row(db: &Connection, id: &str) -> Result<Option<TaskRow>, StoreError> {
+    db
+            .query_row(
+                &format!(
+                    "SELECT {TASK_COLUMNS}, version, {PUBLIC_NUMBER}, {PAPERCUT_TITLE}, {BATCH_LIFECYCLE} FROM tasks WHERE id = ?1"
+                ),
+                [id],
+                decode_listed_row,
+            )
+            .optional()?
+            .transpose()
+            .map_err(StoreError::UnreadableTask)
+}
+
 impl Store {
     /// Begin an immediate write transaction, so a concurrent writer waits its turn.
     ///
@@ -450,6 +466,7 @@ impl Store {
                 tx.execute(titles::SCHEMA, [])?;
                 tx.execute_batch(planning::SCHEMA)?;
                 tx.execute_batch(planning::SEQUENCE_SCHEMA)?;
+                tx.execute_batch(planning::SEQUENCE_EXECUTION_SCHEMA)?;
                 tx.execute_batch(numbers::SCHEMA)?;
                 tx.execute_batch(include_str!("parent_delivery.sql"))?;
                 tx.pragma_update(None, "application_id", APPLICATION_ID)?;
@@ -570,6 +587,9 @@ impl Store {
         if version < 21 {
             tx.execute_batch(planning::SEQUENCE_SCHEMA)?;
         }
+        if version < 22 {
+            tx.execute_batch(planning::SEQUENCE_EXECUTION_SCHEMA)?;
+        }
         if version < 16 {
             parent_delivery::migrate(tx)?;
         }
@@ -654,17 +674,7 @@ impl Store {
     /// # Errors
     /// Returns an error if the row cannot be read or decoded.
     pub fn row(&self, id: &str) -> Result<Option<TaskRow>, StoreError> {
-        self.connection
-            .query_row(
-                &format!(
-                    "SELECT {TASK_COLUMNS}, version, {PUBLIC_NUMBER}, {PAPERCUT_TITLE}, {BATCH_LIFECYCLE} FROM tasks WHERE id = ?1"
-                ),
-                [id],
-                decode_listed_row,
-            )
-            .optional()?
-            .transpose()
-            .map_err(StoreError::UnreadableTask)
+        read_task_row(&self.connection, id)
     }
 
     /// Read active task IDs in admission order, with the ordinal for first workers.
@@ -2388,7 +2398,7 @@ mod completion_notice_tests {
         )
         .unwrap();
         db.execute_batch(
-            "DROP TABLE checkpoint_checkins; DROP TABLE lane_authorizations; DROP TABLE lane_step_leads; DROP TABLE lane_steps; DROP TABLE lane_sequence_revisions; DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs;",
+            "DROP TABLE lane_step_wakeups; DROP TABLE checkpoint_checkins; DROP TABLE lane_authorizations; DROP TABLE lane_step_leads; DROP TABLE lane_steps; DROP TABLE lane_sequence_revisions; DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs;",
         )
         .unwrap();
         db.pragma_update(None, "user_version", 16).unwrap();
@@ -2408,7 +2418,7 @@ mod completion_notice_tests {
         store
             .create_with_facts(&task, &event("admitted"), TaskAdmissionFacts::default())
             .unwrap();
-        store.connection.execute_batch("DROP TABLE checkpoint_checkins; DROP TABLE lane_authorizations; DROP TABLE lane_step_leads; DROP TABLE lane_steps; DROP TABLE lane_sequence_revisions; DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; PRAGMA user_version = 18;").unwrap();
+        store.connection.execute_batch("DROP TABLE lane_step_wakeups; DROP TABLE checkpoint_checkins; DROP TABLE lane_authorizations; DROP TABLE lane_step_leads; DROP TABLE lane_steps; DROP TABLE lane_sequence_revisions; DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; PRAGMA user_version = 18;").unwrap();
         drop(store);
         let root = home.path().canonicalize().unwrap().join("engine");
         let reopened = test_store(&root);
@@ -2445,7 +2455,7 @@ mod completion_notice_tests {
             .unwrap();
         store
             .connection
-            .execute_batch("DROP TABLE checkpoint_checkins; DROP TABLE lane_authorizations; DROP TABLE lane_step_leads; DROP TABLE lane_steps; DROP TABLE lane_sequence_revisions; DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; DROP TABLE mcp_tokens; PRAGMA user_version = 17;")
+            .execute_batch("DROP TABLE lane_step_wakeups; DROP TABLE checkpoint_checkins; DROP TABLE lane_authorizations; DROP TABLE lane_step_leads; DROP TABLE lane_steps; DROP TABLE lane_sequence_revisions; DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; DROP TABLE mcp_tokens; PRAGMA user_version = 17;")
             .unwrap();
         drop(store);
         let root = home.path().canonicalize().unwrap().join("engine");

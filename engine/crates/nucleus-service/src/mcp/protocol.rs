@@ -17,7 +17,7 @@ Nucleus manages software engineering projects, planning lanes, leads, papercuts,
 Start with `projects_list` to discover active project keys and registered repositories.\n\
 Use `plan_get`, `items_list`, `decisions_list`, `tasks_list`, and `attention_list` to inspect state without local filesystem access.\n\
 Task briefs use YAML frontmatter with `queue.complexity` (`very_low`, `low`, `medium`, `high`, `very_high`), optional `queue.weight` (`light`, `normal`, `heavy`), optional `queue.lanes`, and optional `queue.dependsOn`.\n\
-Version-fenced mutations (`plan_set`, `lane_put`, `task_promote`, `task_demote`, `task_recheck`, `task_complete`, `task_set_dependencies`, `task_set_prerequisite_wait`) require the current version from the corresponding read tool.";
+Version-fenced mutations (`plan_set`, `lane_put`, `lane_sequence_set`, `task_promote`, `task_demote`, `task_recheck`, `task_complete`, `task_set_dependencies`, `task_set_prerequisite_wait`) require the current version from the corresponding read tool.";
 
 /// Standard JSON-RPC 2.0 error codes.
 pub(crate) const PARSE_ERROR: i64 = -32700;

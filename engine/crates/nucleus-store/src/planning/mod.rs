@@ -3,7 +3,12 @@
 pub(super) mod decisions;
 mod model;
 mod sequence;
+mod sequence_execution;
+mod sequence_handoff;
 pub use sequence::*;
+pub use sequence_execution::*;
+pub use sequence_handoff::*;
+pub(super) const SEQUENCE_EXECUTION_SCHEMA: &str = include_str!("sequence_execution.sql");
 pub(super) const SEQUENCE_SCHEMA: &str = include_str!("sequence.sql");
 mod removal;
 mod retention;
@@ -562,6 +567,27 @@ impl Store {
         stamp: WriteAt<'_>,
         facts: TaskAdmissionFacts<'_>,
     ) -> Result<(Item, i64), StoreError> {
+        self.promote_planning_item(source, check, task, event, stamp, facts, None)
+    }
+
+    /// Atomically admit an item and link it to its assessed stage, if sequenced.
+    ///
+    /// # Errors
+    /// Returns an error if any item, sequence, authorization or assessment fence changed.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "share ordinary admission and stage promotion"
+    )]
+    pub fn promote_planning_item(
+        &mut self,
+        source: &ItemSource,
+        check: PromotionCheck<'_>,
+        task: &Task,
+        event: &EventDraft,
+        stamp: WriteAt<'_>,
+        facts: TaskAdmissionFacts<'_>,
+        sequence: Option<SequencePromotionProof<'_>>,
+    ) -> Result<(Item, i64), StoreError> {
         let tx = self.write_transaction()?;
         let ItemSource {
             project_id: project,
@@ -577,6 +603,18 @@ impl Store {
         {
             return Err(StoreError::PlanningConflict);
         }
+        let stage = sequence_execution::check_promotion(
+            &tx,
+            source,
+            &item,
+            sequence,
+            &task.identity().repository,
+        )?;
+        if stage.is_some() && check.source_body.is_some() {
+            return Err(StoreError::SequenceFence(
+                "Assess the updated brief before promoting it.",
+            ));
+        }
         if let Some(body) = check.source_body {
             item.content.body = body.into();
         }
@@ -586,6 +624,9 @@ impl Store {
             task_id: task.identity().id.clone(),
         };
         save(&tx, ItemRecord, project, id, "promote", &item, stamp)?;
+        if let Some(stage) = stage {
+            sequence_execution::link_promotion(&tx, stage, id, &task.identity().id, stamp)?;
+        }
         tx.commit()?;
         Ok((item, number))
     }
@@ -721,7 +762,7 @@ fn decode<T: DeserializeOwned>(row: &rusqlite::Row<'_>, column: usize) -> rusqli
 }
 
 /// One item with its clock, read inside the write transaction that will change it.
-fn item_row(tx: &Transaction<'_>, project: &str, id: &str) -> Result<ItemWithTimes, StoreError> {
+fn item_row(tx: &Connection, project: &str, id: &str) -> Result<ItemWithTimes, StoreError> {
     tx.prepare_cached(&format!("{ITEM_VIEW} WHERE i.project = ?1 AND i.id = ?2"))?
         .query_row([project, id], item_view)
         .optional()?

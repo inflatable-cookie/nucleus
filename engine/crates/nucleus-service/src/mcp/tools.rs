@@ -7,8 +7,8 @@ use nucleus_core::{
     profiles::Complexity,
 };
 use nucleus_store::planning::{
-    DecisionInput, ItemContent, ItemDisposition, ItemKind, ItemState, LaneDisposition,
-    LaneDocument, Plan,
+    CheckpointHandoffInput, DecisionInput, ItemContent, ItemDisposition, ItemKind, ItemState,
+    LaneDisposition, LaneDocument, Plan, SequenceAssessmentInput, SequencePromotion, SequenceStep,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -46,8 +46,13 @@ pub(super) async fn dispatch(
         "task_get" => task_get(service, actor, arguments).await,
         "task_next" => task_next(service, actor, arguments).await,
         "task_history" => task_history(service, arguments).await,
+        "lane_sequence_get" => lane_sequence_get(service, arguments).await,
         "attention_list" => attention_list(service, actor, arguments).await,
         // Planning & item writes
+        "lane_sequence_set" => lane_sequence_set(service, actor, arguments).await,
+        "lane_checkpoint_prepare" => lane_checkpoint_prepare(service, actor, arguments).await,
+        "lane_sequence_assess" => lane_sequence_assess(service, actor, arguments).await,
+        "lane_wakeup_acknowledge" => lane_wakeup_acknowledge(service, actor, arguments).await,
         "plan_set" => plan_set(service, actor, arguments).await,
         "lane_put" => lane_put(service, actor, arguments).await,
         "lane_status" => lane_status(service, actor, arguments).await,
@@ -453,7 +458,7 @@ async fn attention_list(service: &Service, actor: &McpActor, arguments: Value) -
         })
         .collect();
 
-    let pending_decisions = {
+    let (pending_decisions, lane_wakeups) = {
         let state = service.state.lock().await;
         let project_ids: Vec<String> = if let Some(selector) = args.project.as_deref() {
             vec![state.selected_project(&scope, Some(selector))?.to_owned()]
@@ -474,24 +479,145 @@ async fn attention_list(service: &Service, actor: &McpActor, arguments: Value) -
         };
         let projects = state.settings.projects.as_ref();
         let mut decisions = Vec::new();
+        let mut lane_wakeups = Vec::new();
         for project_id in project_ids {
+            if state.settings.require_active_project(&project_id).is_ok() {
+                lane_wakeups.extend(state.store.pending_lane_wakeups(&project_id)?);
+            }
             for item in state.store.decisions(&project_id, true)? {
                 let author_label = actor_label(service, projects, &project_id, &item.author);
                 decisions.push(LabeledItem { item, author_label });
             }
         }
-        decisions
+        (decisions, lane_wakeups)
     };
 
     Ok(json!({
         "tasks": tasks,
         "pendingDecisions": pending_decisions,
+        "laneWakeups": lane_wakeups,
     }))
 }
 
 // ---------------------------------------------------------------------------
 // Planning & item writes
 // ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaneSequenceGetArgs {
+    project: String,
+    lane: String,
+}
+
+async fn lane_sequence_get(service: &Service, arguments: Value) -> ToolResult {
+    let args: LaneSequenceGetArgs = parse_args(arguments)?;
+    let (state, project) = service
+        .planning_read_in_scope(Some(&args.project), &ControllerScope::default())
+        .await?;
+    to_json(&state.store.lane_sequence(&project, &args.lane)?)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaneSequenceSetArgs {
+    project: String,
+    lane: String,
+    revision: i64,
+    reason: String,
+    steps: Vec<SequenceStep>,
+}
+
+async fn lane_sequence_set(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: LaneSequenceSetArgs = parse_args(arguments)?;
+    let (mut state, project) = service
+        .planning_state_in_scope(Some(&args.project), &ControllerScope::default())
+        .await?;
+    let saved = state.store.set_lane_sequence(
+        &project,
+        &args.lane,
+        args.revision,
+        args.steps,
+        &args.reason,
+        stamp(&actor.authority()),
+    )?;
+    service.sequence_changed();
+    to_json(&saved)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaneSequenceAssessArgs {
+    project: String,
+    lane: String,
+    lead: String,
+    assessment: SequenceAssessmentInput,
+}
+
+async fn lane_sequence_assess(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: LaneSequenceAssessArgs = parse_args(arguments)?;
+    let assessment = service
+        .assess_sequence_lead(
+            Some(&args.project),
+            &args.lane,
+            &args.lead,
+            args.assessment,
+            &actor.authority(),
+            &ControllerScope::default(),
+        )
+        .await?;
+    to_json(&assessment)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaneCheckpointPrepareArgs {
+    project: String,
+    lane: String,
+    handoff: CheckpointHandoffInput,
+}
+
+async fn lane_checkpoint_prepare(
+    service: &Service,
+    actor: &McpActor,
+    arguments: Value,
+) -> ToolResult {
+    let args: LaneCheckpointPrepareArgs = parse_args(arguments)?;
+    let saved = service
+        .prepare_checkpoint_handoff(
+            Some(&args.project),
+            &args.lane,
+            args.handoff,
+            &actor.authority(),
+            &ControllerScope::default(),
+        )
+        .await?;
+    to_json(&saved)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaneWakeupArgs {
+    project: String,
+    id: String,
+}
+
+async fn lane_wakeup_acknowledge(
+    service: &Service,
+    actor: &McpActor,
+    arguments: Value,
+) -> ToolResult {
+    let args: LaneWakeupArgs = parse_args(arguments)?;
+    service
+        .acknowledge_lane_wakeup(
+            Some(&args.project),
+            &args.id,
+            &actor.authority(),
+            &ControllerScope::default(),
+        )
+        .await?;
+    Ok(json!({"id": args.id}))
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -784,6 +910,7 @@ struct ItemPromoteArgs {
     repository: Option<String>,
     complexity: Option<Complexity>,
     version: Option<i64>,
+    sequence: Option<SequencePromotion>,
 }
 
 async fn item_promote(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
@@ -798,6 +925,7 @@ async fn item_promote(service: &Service, actor: &McpActor, arguments: Value) -> 
                 repository: args.repository.as_deref(),
                 complexity: args.complexity,
                 version: args.version,
+                sequence: args.sequence.as_ref(),
             },
             &authority,
             &scope,

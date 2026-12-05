@@ -337,6 +337,7 @@ fn clear_removed_project(
     // Project removal is the explicit disposal of its planning history. Delete
     // sequence dependents first; ordinary edits keep these foreign keys restricted.
     for table in [
+        "lane_step_wakeups",
         "checkpoint_checkins",
         "lane_authorizations",
         "lane_step_leads",

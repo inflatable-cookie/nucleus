@@ -1,0 +1,694 @@
+use std::{collections::BTreeMap, sync::Barrier, thread};
+
+use nucleus_core::{Head, QuestionDelivery};
+use nucleus_store::{
+    TellDispatch, TellRows, TellState,
+    planning::{
+        AssessmentOutcome, ItemContent, ItemKind, ItemSource, ItemState, LaneDocument,
+        PromotionCheck, SequenceAssessment, SequenceAssessmentInput, SequenceFence, SequenceLead,
+        SequencePromotion, SequencePromotionProof, SequenceStep, SequenceTaskWait, WriteAt,
+    },
+};
+use serde_json::{Value, json};
+
+use super::*;
+
+const PROJECT: &str = "fixture";
+const LANE: &str = "delivery";
+const REPO: &str = "example/fixture";
+const STAMP: WriteAt<'_> = WriteAt {
+    actor: "planner",
+    at_ms: 100,
+};
+
+fn stage(id: &str, leads: &[&str]) -> SequenceStep {
+    SequenceStep {
+        id: id.into(),
+        step_type: "stage".into(),
+        title: id.into(),
+        kind: None,
+        instructions: String::new(),
+        status: "pending".into(),
+        leads: leads
+            .iter()
+            .map(|lead| SequenceLead {
+                lead_id: (*lead).into(),
+                task_id: None,
+            })
+            .collect(),
+    }
+}
+
+fn checkpoint(id: &str) -> SequenceStep {
+    SequenceStep {
+        step_type: "checkpoint".into(),
+        kind: Some("replan".into()),
+        ..stage(id, &[])
+    }
+}
+
+fn fixture(store: &mut Store, steps: Vec<SequenceStep>) {
+    store
+        .put_lane(
+            PROJECT,
+            LANE,
+            0,
+            LaneDocument {
+                title: "Delivery".into(),
+                aim: "Ship delivery work".into(),
+                document: String::new(),
+            },
+            STAMP,
+        )
+        .unwrap();
+    for lead in steps.iter().flat_map(|step| &step.leads) {
+        store
+            .add_item_with_author_project(
+                PROJECT,
+                lead.lead_id.clone(),
+                ItemKind::Lead,
+                ItemContent {
+                    title: lead.lead_id.clone(),
+                    body: "Original brief".into(),
+                    lanes: vec![LANE.into()],
+                },
+                None,
+                STAMP,
+            )
+            .unwrap();
+    }
+    store
+        .set_lane_sequence(PROJECT, LANE, 0, steps, "Initial sequence", STAMP)
+        .unwrap();
+}
+
+fn source(lead: &str) -> ItemSource {
+    ItemSource {
+        project_id: PROJECT.into(),
+        item_id: lead.into(),
+    }
+}
+
+fn fence(step: &str, grant: &str, revision: i64) -> SequenceFence {
+    SequenceFence {
+        revision,
+        step_id: step.into(),
+        authorization_id: grant.into(),
+    }
+}
+
+fn head() -> Head {
+    "a".repeat(40).parse().unwrap()
+}
+
+fn grant(store: &mut Store, id: &str, revision: i64) {
+    store
+        .authorize_lane_sequence(PROJECT, LANE, revision, id, "operator", "Proceed", STAMP)
+        .unwrap();
+}
+
+fn assess(
+    store: &mut Store,
+    lead: &str,
+    fence: SequenceFence,
+    outcome: AssessmentOutcome,
+    repair: Option<&str>,
+) -> Result<SequenceAssessment, StoreError> {
+    let item_version = store
+        .items_with_times(PROJECT)?
+        .into_iter()
+        .find(|saved| saved.item.id == lead)
+        .unwrap()
+        .version;
+    store.assess_sequence_lead(
+        &source(lead),
+        LANE,
+        REPO,
+        SequenceAssessmentInput {
+            fence,
+            item_version,
+            repository: None,
+            head: head(),
+            outcome,
+            reason: "Observed integration and queue evidence".into(),
+            repaired_brief: repair.map(str::to_owned),
+        },
+        STAMP,
+    )
+}
+
+fn request(assessment: &SequenceAssessment) -> SequencePromotion {
+    SequencePromotion {
+        lane: LANE.into(),
+        fence: assessment.fence.clone(),
+        assessment_id: assessment.id.clone(),
+    }
+}
+
+fn promote(
+    store: &mut Store,
+    lead: &str,
+    id: &str,
+    req: Option<&SequencePromotion>,
+    tip: Head,
+) -> Result<(), StoreError> {
+    let body = store.item(PROJECT, lead)?.unwrap().content.body;
+    let candidate = task(id, &format!("public-{id}"));
+    let heads = BTreeMap::from([(REPO.to_owned(), tip)]);
+    let proof = req.map(|request| SequencePromotionProof {
+        request,
+        published_heads: &heads,
+    });
+    let check = PromotionCheck {
+        body: &body,
+        version: None,
+        source_body: None,
+    };
+    store.promote_planning_item(
+        &source(lead),
+        check,
+        &candidate,
+        &event("admitted"),
+        STAMP,
+        TaskAdmissionFacts::default(),
+        proof,
+    )?;
+    Ok(())
+}
+
+fn phase(db: &Connection, id: &str, phase: &str) {
+    assert_eq!(
+        db.execute(
+            "UPDATE tasks SET phase=?1,version=version+1 WHERE id=?2",
+            [phase, id]
+        )
+        .unwrap(),
+        1
+    );
+}
+
+fn reconcile(store: &mut Store) -> bool {
+    store
+        .reconcile_sequences(200, |_| true, |_| SequenceTaskWait::Unobserved)
+        .unwrap()
+}
+
+fn attention(store: &Store) -> Vec<Value> {
+    store
+        .pending_lane_wakeups(PROJECT)
+        .unwrap()
+        .iter()
+        .map(|wake| json!(wake))
+        .collect()
+}
+
+#[test]
+fn a_stage_requires_current_authorization_and_every_current_assessment() {
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    let steps = vec![
+        stage("first", &["a", "b"]),
+        checkpoint("review"),
+        stage("beyond", &["c"]),
+    ];
+    fixture(&mut store, steps.clone());
+    let first = fence("first", "grant", 1);
+    assert!(
+        assess(
+            &mut store,
+            "a",
+            first.clone(),
+            AssessmentOutcome::Ready,
+            None
+        )
+        .is_err()
+    );
+    assert!(promote(&mut store, "a", "invalid", None, head()).is_err());
+    assert!(!reconcile(&mut store));
+    assert!(attention(&store).is_empty());
+    grant(&mut store, "grant", 1);
+    assert!(
+        assess(
+            &mut store,
+            "c",
+            fence("beyond", "grant", 1),
+            AssessmentOutcome::Ready,
+            None
+        )
+        .is_err()
+    );
+    let a = assess(
+        &mut store,
+        "a",
+        first.clone(),
+        AssessmentOutcome::Ready,
+        None,
+    )
+    .unwrap();
+    assert!(promote(&mut store, "a", "invalid", Some(&request(&a)), head()).is_err());
+    assess(&mut store, "b", first, AssessmentOutcome::Ready, None).unwrap();
+    assert!(
+        promote(
+            &mut store,
+            "a",
+            "invalid",
+            Some(&request(&a)),
+            "b".repeat(40).parse().unwrap()
+        )
+        .is_err()
+    );
+    store
+        .set_lane_sequence(PROJECT, LANE, 1, steps, "Revise upcoming work", STAMP)
+        .unwrap();
+    assert!(promote(&mut store, "a", "invalid", Some(&request(&a)), head()).is_err());
+    assert!(promote(&mut store, "a", "invalid", None, head()).is_err());
+    assert!(!reconcile(&mut store));
+    assert!(attention(&store).is_empty());
+    assert!(store.row("invalid").unwrap().is_none());
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise the same stage through competing writers and restart"
+)]
+fn competing_writers_restart_and_settle_only_after_all_linked_tasks_finish() {
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    fixture(
+        &mut store,
+        vec![
+            stage("first", &["a", "b"]),
+            stage("next", &["c"]),
+            checkpoint("review"),
+            stage("beyond", &["d"]),
+        ],
+    );
+    grant(&mut store, "grant", 1);
+    let a = request(
+        &assess(
+            &mut store,
+            "a",
+            fence("first", "grant", 1),
+            AssessmentOutcome::Ready,
+            None,
+        )
+        .unwrap(),
+    );
+    let b = request(
+        &assess(
+            &mut store,
+            "b",
+            fence("first", "grant", 1),
+            AssessmentOutcome::Ready,
+            None,
+        )
+        .unwrap(),
+    );
+    let start = Barrier::new(2);
+    let winners: Vec<_> = thread::scope(|scope| {
+        ["candidate-one", "candidate-two"]
+            .into_iter()
+            .map(|id| {
+                let (storage, start, a) = (&storage, &start, &a);
+                scope.spawn(move || {
+                    let mut store = Store::open(storage).unwrap();
+                    start.wait();
+                    promote(&mut store, "a", id, Some(a), head())
+                        .is_ok()
+                        .then_some(id)
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .filter_map(|thread| thread.join().unwrap())
+            .collect()
+    });
+    assert_eq!(winners.len(), 1);
+    let winner = winners[0];
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    phase(&db, winner, "done");
+    assert!(!reconcile(&mut store));
+    assert_eq!(store.lane_sequence(PROJECT, LANE).unwrap().status, "active");
+    assert_eq!(attention(&store)[0]["stepId"], "first");
+    promote(&mut store, "b", "task-b", Some(&b), head()).unwrap();
+    phase(&db, "task-b", "done");
+    drop(store);
+    let mut store = Store::open(&storage).unwrap();
+    assert!(reconcile(&mut store));
+    let next = attention(&store).pop().unwrap();
+    assert_eq!(next["predecessor"], "first");
+    assert_eq!(next["successor"], "next");
+    assert_eq!(next["evidence"].as_array().unwrap().len(), 2);
+    assert!(!reconcile(&mut store));
+    assert_eq!(attention(&store), std::slice::from_ref(&next));
+
+    let wake = next["id"].as_str().unwrap();
+    let notice = QuestionDelivery {
+        thread: "planner".into(),
+        command: "seeded-intent".into(),
+        payload: "{}".into(),
+        last_send_at_ms: Some(200),
+    };
+    store
+        .settle_tells(
+            TellRows::Receipt(wake),
+            TellDispatch::Send {
+                notice: notice.clone(),
+                handle: "r12345678".into(),
+            },
+            200,
+        )
+        .unwrap();
+    drop(store);
+    let mut store = Store::open(&storage).unwrap();
+    assert!(!reconcile(&mut store));
+    let batch = store.tell_batch(wake).unwrap();
+    assert_eq!(batch.len(), 1);
+    assert!(
+        matches!(&batch[0].state, TellState::InFlight(attempt) if attempt.command == notice.command)
+    );
+
+    let c = request(
+        &assess(
+            &mut store,
+            "c",
+            fence("next", "grant", 1),
+            AssessmentOutcome::Ready,
+            None,
+        )
+        .unwrap(),
+    );
+    promote(&mut store, "c", "task-c", Some(&c), head()).unwrap();
+    phase(&db, "task-c", "done");
+    assert!(reconcile(&mut store));
+    let read = store.lane_sequence(PROJECT, LANE).unwrap();
+    assert_eq!(read.steps[2].status, "reached");
+    assert_eq!(read.steps[3].status, "pending");
+    assert_eq!(read.authorization.unwrap().state, "superseded");
+    let reached = attention(&store);
+    assert_eq!(reached.len(), 1);
+    assert_eq!(reached[0]["transition"], "reached");
+    assert_eq!(reached[0]["boundary"], "review");
+    assert!(
+        assess(
+            &mut store,
+            "d",
+            fence("beyond", "grant", 1),
+            AssessmentOutcome::Ready,
+            None
+        )
+        .is_err()
+    );
+    assert!(!reconcile(&mut store));
+    assert_eq!(attention(&store), reached);
+}
+
+#[test]
+fn parked_lead_and_unrecovered_task_wait_halt_then_recover_at_the_same_barrier() {
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    fixture(&mut store, vec![stage("first", &["a"])]);
+    store
+        .set_item_state(
+            PROJECT,
+            "a",
+            ItemState::Parked {
+                reason: "Resolve ownership".into(),
+                revisit_at: None,
+            },
+            STAMP,
+        )
+        .unwrap();
+    grant(&mut store, "grant", 1);
+    let halted = attention(&store);
+    assert_eq!(halted[0]["transition"], "halted");
+    assert!(
+        halted[0]["evidence"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("Resolve ownership")
+    );
+    assert!(!reconcile(&mut store));
+    store.reopen_item(PROJECT, "a", None, None, STAMP).unwrap();
+    assert!(reconcile(&mut store));
+    let a = request(
+        &assess(
+            &mut store,
+            "a",
+            fence("first", "grant", 1),
+            AssessmentOutcome::Ready,
+            None,
+        )
+        .unwrap(),
+    );
+    promote(&mut store, "a", "task-a", Some(&a), head()).unwrap();
+    store
+        .reconcile_sequences(
+            300,
+            |_| true,
+            |_| SequenceTaskWait::Blocked {
+                state: "workspace_blocked".into(),
+                reason: "Inspect checkout ownership before Recheck".into(),
+            },
+        )
+        .unwrap();
+    let halt = attention(&store);
+    assert_eq!(halt.len(), 1);
+    assert_eq!(halt[0]["evidence"][0]["taskId"], "task-a");
+    assert_eq!(halt[0]["evidence"][0]["state"], "workspace_blocked");
+    drop(store);
+    let mut store = Store::open(&storage).unwrap();
+    assert!(!reconcile(&mut store));
+    assert_eq!(attention(&store), halt);
+    assert!(
+        store
+            .reconcile_sequences(400, |_| true, |_| SequenceTaskWait::Clear)
+            .unwrap()
+    );
+    assert_eq!(store.lane_sequence(PROJECT, LANE).unwrap().status, "active");
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    phase(&db, "task-a", "done");
+    assert!(reconcile(&mut store));
+    assert_eq!(attention(&store)[0]["transition"], "drained");
+    assert_eq!(
+        store.lane_sequence(PROJECT, LANE).unwrap().status,
+        "complete"
+    );
+}
+
+#[test]
+fn linked_failure_and_cancellation_never_advance_the_stage() {
+    for (terminal_state, evidence) in [
+        ("error", "failed"),
+        ("cancelled", "cancelled"),
+        ("blocked", "blocked"),
+    ] {
+        let scratch = tempfile::tempdir().unwrap();
+        let storage = fixture_storage(scratch.path());
+        let mut store = Store::open(&storage).unwrap();
+        fixture(
+            &mut store,
+            vec![stage("first", &["a"]), stage("next", &["b"])],
+        );
+        grant(&mut store, "grant", 1);
+        let a = request(
+            &assess(
+                &mut store,
+                "a",
+                fence("first", "grant", 1),
+                AssessmentOutcome::Ready,
+                None,
+            )
+            .unwrap(),
+        );
+        promote(&mut store, "a", "task-a", Some(&a), head()).unwrap();
+        let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+        let reason = "The worker could not verify the fixture artifact.";
+        if terminal_state != "cancelled" {
+            let admitted = row(&store, "task-a").task;
+            let report = Task::new_report_only(
+                admitted.identity().clone(),
+                admitted.brief().text.clone(),
+                PROJECT.into(),
+                None,
+            );
+            let mut stored_report = json!(report.report_task().unwrap());
+            stored_report["failure"] = json!(reason);
+            db.execute(
+                "UPDATE tasks SET report_task=?1 WHERE id='task-a'",
+                [stored_report.to_string()],
+            )
+            .unwrap();
+        }
+        phase(&db, "task-a", terminal_state);
+        assert!(reconcile(&mut store));
+        assert!(!reconcile(&mut store));
+        let halted = attention(&store);
+        assert_eq!(halted.len(), 1);
+        assert_eq!(halted[0]["evidence"][0]["state"], evidence);
+        if terminal_state == "cancelled" {
+            assert!(
+                halted[0]["evidence"][0]["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("cancelled")
+            );
+        } else {
+            assert_eq!(halted[0]["evidence"][0]["reason"], reason);
+        }
+        assert_eq!(
+            store.lane_sequence(PROJECT, LANE).unwrap().steps[1].status,
+            "pending"
+        );
+    }
+}
+
+#[test]
+fn mundane_repairs_are_versioned_and_material_drift_needs_operator_acknowledgement() {
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    fixture(
+        &mut store,
+        vec![stage("first", &["a", "b"]), checkpoint("review")],
+    );
+    grant(&mut store, "grant", 1);
+    let original = fence("first", "grant", 1);
+    let repaired = "Repaired brief with queue dependencies";
+    let a = assess(
+        &mut store,
+        "a",
+        original.clone(),
+        AssessmentOutcome::Repaired,
+        Some(repaired),
+    )
+    .unwrap();
+    assert!(a.previous_item_version.unwrap() < a.item_version);
+    assert_eq!(
+        store.item(PROJECT, "a").unwrap().unwrap().content.body,
+        repaired
+    );
+    assess(
+        &mut store,
+        "b",
+        original,
+        AssessmentOutcome::MaterialDrift,
+        None,
+    )
+    .unwrap();
+    assert!(!reconcile(&mut store));
+    let wake = attention(&store).pop().unwrap();
+    assert_eq!(wake["evidence"][0]["state"], "material_drift");
+    assert_eq!(
+        store
+            .lane_sequence(PROJECT, LANE)
+            .unwrap()
+            .authorization
+            .unwrap()
+            .state,
+        "revoked"
+    );
+    assert!(promote(&mut store, "a", "task-a", Some(&request(&a)), head()).is_err());
+    assert!(
+        store
+            .authorize_lane_sequence(PROJECT, LANE, 1, "unsafe", "operator", "Proceed", STAMP)
+            .is_err()
+    );
+    store
+        .authorize_lane_sequence_with_drift(
+            PROJECT,
+            LANE,
+            1,
+            "new-grant",
+            "operator",
+            "Accept the reviewed scope",
+            wake["id"].as_str(),
+            STAMP,
+        )
+        .unwrap();
+    assert!(promote(&mut store, "a", "task-a", Some(&request(&a)), head()).is_err());
+    let updated = fence("first", "new-grant", 1);
+    let a = request(
+        &assess(
+            &mut store,
+            "a",
+            updated.clone(),
+            AssessmentOutcome::Ready,
+            None,
+        )
+        .unwrap(),
+    );
+    assess(&mut store, "b", updated, AssessmentOutcome::Ready, None).unwrap();
+    promote(&mut store, "a", "task-a", Some(&a), head()).unwrap();
+}
+
+#[test]
+fn schema_twenty_one_authorization_recovers_its_initial_wakeup_on_restart() {
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    fixture(&mut store, vec![stage("first", &["a"])]);
+    grant(&mut store, "legacy-grant", 1);
+    drop(store);
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    db.execute_batch(
+        "DROP TABLE lane_step_wakeups;
+         DROP INDEX lane_step_leads_item;
+         ALTER TABLE checkpoint_checkins DROP COLUMN handoff_actor;
+         DELETE FROM project_tell_deliveries WHERE id LIKE 'lane-wakeup-%';
+         DELETE FROM project_tell_requests WHERE key LIKE 'lane-wakeup-%';
+         PRAGMA user_version=21;",
+    )
+    .unwrap();
+    drop(db);
+    let mut store = Store::open(&storage).unwrap();
+    assert!(reconcile(&mut store));
+    let pending = attention(&store);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0]["authorizationId"], "legacy-grant");
+    assert!(!reconcile(&mut store));
+    assert_eq!(attention(&store), pending);
+}
+
+#[test]
+fn task_failure_fences_promotion_even_before_the_next_reconcile() {
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    fixture(&mut store, vec![stage("first", &["a", "b"])]);
+    grant(&mut store, "grant", 1);
+    let a = request(
+        &assess(
+            &mut store,
+            "a",
+            fence("first", "grant", 1),
+            AssessmentOutcome::Ready,
+            None,
+        )
+        .unwrap(),
+    );
+    let b = request(
+        &assess(
+            &mut store,
+            "b",
+            fence("first", "grant", 1),
+            AssessmentOutcome::Ready,
+            None,
+        )
+        .unwrap(),
+    );
+    promote(&mut store, "a", "first-task", Some(&a), head()).unwrap();
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    phase(&db, "first-task", "cancelled");
+    assert!(matches!(
+        promote(&mut store, "b", "second-task", Some(&b), head()),
+        Err(StoreError::SequenceFence(_))
+    ));
+    assert!(store.row("second-task").unwrap().is_none());
+    assert!(reconcile(&mut store));
+    assert_eq!(attention(&store)[0]["transition"], "halted");
+}

@@ -328,6 +328,24 @@ pub(super) enum Action {
         #[arg(long, default_value = "Sequence revised")]
         reason: String,
     },
+    /// Record a lead assessment from JSON on stdin.
+    #[command(name = "lane.sequence.assess")]
+    LaneSequenceAssess {
+        #[arg(required = true, num_args = 2..=3)]
+        args: Vec<String>,
+    },
+    /// Prepare a reached checkpoint's handoff from JSON on stdin.
+    #[command(name = "lane.sequence.handoff")]
+    LaneSequenceHandoff {
+        #[arg(required = true, num_args = 1..=2)]
+        args: Vec<String>,
+    },
+    /// Acknowledge a sequence wakeup after handling it.
+    #[command(name = "lane.wakeup.acknowledge")]
+    LaneWakeupAcknowledge {
+        #[arg(required = true, num_args = 1..=2)]
+        args: Vec<String>,
+    },
     /// Record operator authorization through the next checkpoint.
     #[command(name = "lane.sequence.authorize")]
     LaneSequenceAuthorize {
@@ -337,6 +355,9 @@ pub(super) enum Action {
         reason: Option<String>,
         #[arg(long)]
         relayed: Option<String>,
+        /// The material drift wakeup the operator has reviewed and acknowledged.
+        #[arg(long)]
+        drift_wakeup_id: Option<String>,
     },
     /// Revoke the active authorization.
     #[command(name = "lane.sequence.revoke")]
@@ -437,6 +458,9 @@ pub(super) enum Action {
         /// Registered owner/repo to use for the task.
         #[arg(long, value_name = "OWNER/REPO")]
         repository: Option<String>,
+        /// Read the sequence promotion fence from JSON on stdin.
+        #[arg(long)]
+        sequence: bool,
     },
     /// Admit a task directly. Read the brief from stdin.
     #[command(name = "task.add")]
@@ -847,19 +871,53 @@ impl Action {
                     Some(json!({"revision": revision, "steps": steps, "reason": reason})),
                 )
             }
+            A::LaneSequenceAssess { args } => {
+                let (project, [lane, lead]) = project_and_args(args)?;
+                (
+                    Method::POST,
+                    project,
+                    format!(
+                        "lanes/{}/sequence/leads/{}/assessment",
+                        segment(&lane)?,
+                        segment(&lead)?
+                    ),
+                    Some(serde_json::from_str(&stdin_text()?)?),
+                )
+            }
+            A::LaneSequenceHandoff { args } => {
+                let (project, [lane]) = project_and_args(args)?;
+                (
+                    Method::PUT,
+                    project,
+                    format!("lanes/{}/sequence/handoff", segment(&lane)?),
+                    Some(serde_json::from_str(&stdin_text()?)?),
+                )
+            }
+            A::LaneWakeupAcknowledge { args } => {
+                let (project, [id]) = project_and_args(args)?;
+                (
+                    Method::POST,
+                    project,
+                    format!("lane-wakeups/{}/acknowledge", segment(&id)?),
+                    None,
+                )
+            }
             A::LaneSequenceAuthorize {
                 args,
                 reason,
                 relayed,
+                drift_wakeup_id,
             } => {
                 let (project, [key, revision]) = project_and_args(args)?;
+                let mut body = json!({"revision": revision.parse::<u64>()?, "reason": reason, "relayed": relayed});
+                if let Some(wakeup) = drift_wakeup_id {
+                    body["driftWakeupId"] = Value::String(wakeup);
+                }
                 (
                     Method::POST,
                     project,
                     format!("lanes/{}/sequence/authorizations", segment(&key)?),
-                    Some(
-                        json!({"revision": revision.parse::<u64>()?, "reason": reason, "relayed": relayed}),
-                    ),
+                    Some(body),
                 )
             }
             A::LaneSequenceRevoke {
@@ -958,13 +1016,18 @@ impl Action {
                 args,
                 complexity,
                 repository,
+                sequence,
             } => {
                 let (project, [id]) = project_and_args(args)?;
+                let mut body = json!({ "complexity": complexity, "repository": repository });
+                if sequence {
+                    body["sequence"] = serde_json::from_str(&stdin_text()?)?;
+                }
                 (
                     Method::POST,
                     project,
                     format!("items/{}/promote", segment(&id)?),
-                    Some(json!({ "complexity": complexity, "repository": repository })),
+                    Some(body),
                 )
             }
             A::TaskAdd {

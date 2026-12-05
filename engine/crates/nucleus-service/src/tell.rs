@@ -573,6 +573,15 @@ impl Service {
     }
 
     async fn send_tell(&self, row: &TellDelivery) -> Result<(), ServiceError> {
+        if row
+            .request_key
+            .starts_with(nucleus_store::planning::LANE_WAKEUP_PREFIX)
+            && !self.state.lock().await.store.lane_wakeup_owed(&row.id)?
+        {
+            return self
+                .save_tell(tell_rows(row), TellDispatch::Advance(TellState::Refused))
+                .await;
+        }
         let Some(PlannedTell {
             thread,
             ids,
@@ -700,6 +709,9 @@ impl Service {
             || row
                 .request_key
                 .starts_with(crate::batch::BATCH_EXCEPTION_NOTICE_PREFIX)
+            || row
+                .request_key
+                .starts_with(nucleus_store::planning::LANE_WAKEUP_PREFIX)
         {
             row.text.clone()
         } else {
