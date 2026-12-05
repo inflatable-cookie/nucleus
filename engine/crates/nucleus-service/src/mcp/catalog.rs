@@ -542,6 +542,7 @@ fn task_control_tools() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "task": task_prop(),
+                    "shard": { "type": "integer", "minimum": 0, "description": "Batch shard index." },
                     "phase": {
                         "type": "string",
                         "enum": ["queued", "working", "reviewing", "merging", "closing", "done", "cancelled"]
@@ -563,6 +564,7 @@ fn task_control_tools() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "task": task_prop(),
+                    "shard": { "type": "integer", "minimum": 0, "description": "Batch shard index." },
                     "kind": {
                         "type": "string",
                         "enum": ["work", "retry", "extend", "accept"],
@@ -669,6 +671,7 @@ fn task_control_tools() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "task": task_prop(),
+                    "shard": { "type": "integer", "minimum": 0, "description": "Batch shard index." },
                     "version": { "type": "integer", "minimum": 1, "description": "Current task version fence." }
                 },
                 "required": ["task", "version"],

@@ -873,6 +873,7 @@ async fn detail(
         shared_model: state.store.last_shared_model(&id)?,
         allowance: state.allowance_view(task)?,
         run,
+        shards: crate::batch::shards(&state, &id)?,
     }))
 }
 
@@ -908,6 +909,7 @@ pub(crate) async fn task_detail_for(
         shared_model: state.store.last_shared_model(id)?,
         allowance: state.allowance_view(task)?,
         run,
+        shards: crate::batch::shards(&state, id)?,
     })
 }
 
@@ -1064,6 +1066,8 @@ fn next_view(
         allowance: state.allowance_view(task)?,
         dependency_status: summary.dependency_status,
         dependency_edits,
+        batch: crate::batch::summary(state, id)?,
+        shards: crate::batch::shards(state, id)?,
         watchers: crate::report_only::WatcherSummary { count, watching },
         commands,
     })
@@ -1208,12 +1212,17 @@ struct VersionedAmend {
     brief_version: u64,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "dispatch the authenticated task command variants together"
+)]
 async fn command(
     State(api): State<Api>,
     Extension(authority): Extension<Authority>,
     Extension(scope): Extension<ControllerScope>,
     TaskPath(id): TaskPath,
     session: Option<Extension<WriteAccess>>,
+    Query(shard_query): Query<ShardQuery>,
     mut request: Request,
 ) -> Result<Response, ApiError> {
     // Measure the raw body, including JSON escapes and whitespace, during the same extraction.
@@ -1223,7 +1232,8 @@ async fn command(
     *request.body_mut() = Body::from_stream(incoming.into_data_stream().inspect_ok(move |chunk| {
         counted.fetch_add(chunk.len(), Ordering::Relaxed);
     }));
-    let input: TaskCommand = brief_json(request, &api).await?;
+    let mut input: serde_json::Value = brief_json(request, &api).await?;
+    let (input, shard) = parse_shard_command(&mut input, shard_query.shard)?;
     if size.load(Ordering::Relaxed) > DEFAULT_BODY_LIMIT
         && !matches!(
             &input,
@@ -1235,7 +1245,14 @@ async fn command(
     let row = match input {
         TaskCommand::Recheck(input) => {
             api.service
-                .recheck(&id, input.recheck, &authority, session.as_deref(), &scope)
+                .batch_recheck(
+                    &id,
+                    shard,
+                    input.recheck,
+                    &authority,
+                    session.as_deref(),
+                    &scope,
+                )
                 .await?
         }
         TaskCommand::QueuePriority(input) => {
@@ -1255,9 +1272,28 @@ async fn command(
                 .await?
         }
         TaskCommand::Lifecycle(command) => {
-            api.service
-                .command_with_session(&id, &authority, command, None, session.as_deref(), &scope)
-                .await?
+            if matches!(
+                command,
+                Command::Answer(_) | Command::Move(_) | Command::MoveWork { .. }
+            ) {
+                api.service
+                    .batch_command(&id, shard, &authority, command, session.as_deref(), &scope)
+                    .await?
+            } else {
+                if shard.is_some() {
+                    return Err(ApiError::Invalid);
+                }
+                api.service
+                    .command_with_session(
+                        &id,
+                        &authority,
+                        command,
+                        None,
+                        session.as_deref(),
+                        &scope,
+                    )
+                    .await?
+            }
         }
         TaskCommand::VersionedAmend(input) => {
             api.service
@@ -1293,6 +1329,28 @@ async fn command(
         }
     };
     Ok(Json(summary_after(&api.service, &row, &scope, &authority).await?).into_response())
+}
+
+fn parse_shard_command(
+    input: &mut serde_json::Value,
+    query_shard: Option<i64>,
+) -> Result<(TaskCommand, Option<i64>), ApiError> {
+    let shard = input
+        .as_object_mut()
+        .and_then(|object| object.remove("shard"))
+        .map(serde_json::from_value::<i64>)
+        .transpose()
+        .map_err(|_| ApiError::Invalid)?;
+    if shard.is_some() && query_shard.is_some() && shard != query_shard {
+        return Err(ApiError::Invalid);
+    }
+    let command = serde_json::from_value(std::mem::take(input)).map_err(|_| ApiError::Invalid)?;
+    Ok((command, shard.or(query_shard)))
+}
+
+#[derive(Deserialize)]
+struct ShardQuery {
+    shard: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -1492,6 +1550,8 @@ pub(crate) struct Card {
     pub(crate) question: Option<Question>,
     pub(crate) hold: Option<Hold>,
     pub(crate) pull_request: Option<PullRequest>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    batch: Option<crate::batch::BatchSummary>,
 }
 
 impl Summary {
@@ -1574,6 +1634,7 @@ impl Card {
             question: None,
             hold: None,
             pull_request: None,
+            batch: None,
         }
     }
 
@@ -1673,6 +1734,7 @@ impl Card {
             question: task.question().cloned(),
             hold: task.hold().or(merge_hold).cloned(),
             pull_request: task.pull_request().cloned(),
+            batch: crate::batch::summary(state, id)?,
         })
     }
 
@@ -1713,6 +1775,8 @@ pub(crate) struct Detail {
     critical_review_fallbacks: Vec<nucleus_store::CriticalReviewFallback>,
     allowance: nucleus_store::AllowanceView,
     run: Option<RunView>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    shards: Vec<crate::batch::ShardView>,
 }
 
 #[derive(Serialize)]
@@ -1787,6 +1851,10 @@ pub(crate) struct NextView {
     dependency_status: DependencyStatus,
     dependency_edits: DependencyEdits,
     allowance: nucleus_store::AllowanceView,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    batch: Option<crate::batch::BatchSummary>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    shards: Vec<crate::batch::ShardView>,
     watchers: crate::report_only::WatcherSummary,
     commands: Vec<CommandView>,
 }

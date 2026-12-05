@@ -397,18 +397,40 @@ async fn failures_from_a_prior_wave_require_planner_attention_without_a_pr() {
         actor: "fixture".into(),
     };
     service
-        .command(
-            id,
+        .batch_command(
+            PARENT,
+            None,
             &authority,
             nucleus_core::Command::Answer(nucleus_core::Answer::Work(
                 "Inspect the invalid input again".into(),
             )),
+            None,
+            &crate::web::ControllerScope::default(),
         )
         .await
         .unwrap();
     let retry = reserve_wave(&service, id, &checkout, true).await;
     assert_eq!(retry.2["isExceptionSweep"], true);
     assert_eq!(item_ids(&retry.2), ["item-0"]);
+    let detail = crate::web::task_detail_for(
+        &service,
+        PARENT,
+        &crate::web::ControllerScope::default(),
+        Some(&authority),
+    )
+    .await
+    .unwrap();
+    let detail = serde_json::to_value(detail).unwrap();
+    let labels: Vec<_> = detail["lifecycle"]["transcript"]["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|card| card["batchLabel"].as_str())
+        .collect();
+    assert!(labels.contains(&"Shard 0 · Wave 1"));
+    assert!(labels.contains(&"Shard 0 · Wave 2"));
+    assert!(labels.contains(&"Shard 0 · Exception sweep"));
+
     complete_wave(
         &service,
         id,
@@ -1512,4 +1534,92 @@ async fn sweep_releases_only_clean_unattributed_leases_and_reviews_recovered_com
     );
     let items = state.store.batch_items(PARENT, 0).unwrap();
     assert!(items.iter().all(|item| !item.sweep_eligible));
+}
+
+#[tokio::test]
+async fn batch_projections_include_shards_and_item_counts() {
+    let (_home, service, _ids) = fixture(2, 1, 4, false).await;
+    let authority = nucleus_core::Authority::Operator {
+        actor: "fixture".into(),
+    };
+    let scope = crate::web::ControllerScope::default();
+    let next = serde_json::to_value(
+        crate::web::task_next_for(&service, PARENT, &scope, &authority)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let detail = serde_json::to_value(
+        crate::web::task_detail_for(&service, PARENT, &scope, Some(&authority))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    for view in [&next, &detail] {
+        assert_eq!(view["batch"]["shardCount"], 2);
+        assert_eq!(view["batch"]["totalItems"], 4);
+        assert_eq!(view["batch"]["pending"], 4);
+        assert_eq!(view["batch"]["doneItems"], 0);
+        assert_eq!(view["shards"].as_array().unwrap().len(), 2);
+        assert_eq!(view["shards"][0]["shardIndex"], 0);
+        assert_eq!(view["shards"][0]["itemCounts"]["pending"], 2);
+    }
+}
+
+#[tokio::test]
+async fn shard_selection_reports_ambiguity_and_invalid_indices() {
+    let (_home, service, ids) = fixture(2, 1, 2, false).await;
+    let head = service.fixture().start;
+    for id in &ids {
+        let row = service.task(id).await.unwrap();
+        let mut task = row.task.clone();
+        task.ask_batch_exceptions(head.clone(), "Needs guidance".into());
+        service
+            .save(&row, task, &event("fixture_question"))
+            .await
+            .unwrap();
+    }
+    let authority = nucleus_core::Authority::Operator {
+        actor: "fixture".into(),
+    };
+    let command = nucleus_core::Command::Answer(nucleus_core::Answer::Work("Continue".into()));
+    let scope = crate::web::ControllerScope::default();
+    let error = service
+        .batch_command(PARENT, None, &authority, command.clone(), None, &scope)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("0, 1") && error.contains("--shard"));
+    let error = service
+        .batch_command(PARENT, Some(2), &authority, command, None, &scope)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("invalid shard index"));
+}
+
+#[tokio::test]
+async fn parent_transcript_aggregates_shard_role_cards() {
+    let (_home, service, ids) = fixture(2, 1, 2, false).await;
+    let project = service.fixture();
+    for id in &ids {
+        let work = service.worktrees();
+        let checkout = work.checkout(&project.checkout, REPOSITORY, id).unwrap();
+        checkout.allocate(&project.start).unwrap();
+        reserve_wave(&service, id, &checkout, true).await;
+    }
+    let scope = crate::web::ControllerScope::default();
+    let detail = serde_json::to_value(
+        crate::web::task_detail_for(&service, PARENT, &scope, None)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    let cards = detail["lifecycle"]["transcript"]["cards"]
+        .as_array()
+        .unwrap();
+    assert_eq!(cards.len(), 2);
+    assert_eq!(cards[0]["batchLabel"], "Shard 0 · Wave 1");
+    assert_eq!(cards[1]["batchLabel"], "Shard 1 · Wave 1");
+    assert_ne!(cards[0]["instance"], cards[1]["instance"]);
 }

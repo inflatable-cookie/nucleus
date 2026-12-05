@@ -527,3 +527,240 @@ pub(super) fn append_batch_exceptions(text: &mut String, exceptions: &[ShardExce
         );
     }
 }
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct BatchSummary {
+    shard_count: i64,
+    total_items: i64,
+    done_items: i64,
+    failed_items: i64,
+    review_mode: String,
+    #[serde(flatten)]
+    counts: nucleus_store::batch::ItemCounts,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ShardView {
+    shard_index: i64,
+    phase: String,
+    current_wave: i64,
+    reviewed_wave: i64,
+    reviewed_head: Option<String>,
+    head: Option<String>,
+    pr: Option<serde_json::Value>,
+    item_counts: nucleus_store::batch::ItemCounts,
+    active_role: Option<Role>,
+    wait_reason: Option<WaitReason>,
+    question: Option<nucleus_core::Question>,
+}
+
+pub(super) fn summary(state: &State, id: &str) -> Result<Option<BatchSummary>, ServiceError> {
+    let Some(config) = state.store.batch_config(id)? else {
+        return Ok(None);
+    };
+    let counts = state.store.batch_item_counts(id, None)?;
+    Ok(Some(BatchSummary {
+        shard_count: config.shard_count,
+        total_items: config.total_items,
+        done_items: counts.done + counts.approved,
+        failed_items: counts.failed,
+        review_mode: config.review_mode,
+        counts,
+    }))
+}
+
+pub(super) fn shards(state: &State, id: &str) -> Result<Vec<ShardView>, ServiceError> {
+    let mut executions = std::collections::HashMap::new();
+    for id in state.store.batch_execution_ids(id)? {
+        let execution = state
+            .store
+            .batch_execution(&id)?
+            .ok_or(StoreError::StaleTask)?;
+        let row = state.store.row(&id)?.ok_or(StoreError::StaleTask)?;
+        executions.insert(execution.index, row);
+    }
+    let mut views = Vec::new();
+    for shard in state.store.batch_shards(id)? {
+        let row = executions.get(&shard.index);
+        let active_role = row
+            .and_then(|row| row.task.run())
+            .filter(|run| !run.revoked() && run.report().is_none())
+            .map(|run| run.launch().role);
+        let wait_reason = row
+            .map(|row| state.effective_wait(&row.task))
+            .transpose()?
+            .flatten();
+        let question = row.and_then(|row| row.task.question()).cloned();
+        views.push(ShardView {
+            shard_index: shard.index,
+            phase: shard.phase,
+            current_wave: shard.current_wave,
+            reviewed_wave: shard.reviewed_wave,
+            reviewed_head: shard.reviewed_head,
+            head: shard.head,
+            pr: shard.pr,
+            item_counts: state.store.batch_item_counts(id, Some(shard.index))?,
+            active_role,
+            wait_reason,
+            question,
+        });
+    }
+    Ok(views)
+}
+
+impl Service {
+    fn batch_target(
+        &self,
+        state: &State,
+        parent: &TaskRow,
+        requested: Option<i64>,
+        command: Option<&nucleus_core::Command>,
+    ) -> Result<String, ServiceError> {
+        let mut candidates = Vec::new();
+        let ids = state
+            .store
+            .batch_execution_ids(&parent.task.identity().id)?;
+        for id in ids {
+            let execution = state
+                .store
+                .batch_execution(&id)?
+                .ok_or(StoreError::StaleTask)?;
+            if requested.is_some_and(|index| index != execution.index) {
+                continue;
+            }
+            let row = self.lookup(state, &id)?;
+            if requested.is_some() {
+                return Ok(id);
+            }
+            let eligible = match command {
+                Some(nucleus_core::Command::Answer(_)) => row.task.question().is_some(),
+                Some(command) => {
+                    let mut task = row.task.clone();
+                    let authority = nucleus_core::Authority::Operator {
+                        actor: "batch-preflight".into(),
+                    };
+                    matches!(
+                        task.command(
+                            command.clone(),
+                            &authority,
+                            &state.command_observation(&row)
+                        ),
+                        Ok(()) | Err(CommandError::HeadUnverified)
+                    )
+                }
+                None => state.recheckable(&row.task),
+            };
+            if eligible {
+                candidates.push((execution.index, id));
+            }
+        }
+        if requested.is_some() {
+            return Err(ServiceError::ReportInput("invalid shard index".into()));
+        }
+        match candidates.as_slice() {
+            [(_, id)] => Ok(id.clone()),
+            [] => Err(ServiceError::ReportInput(
+                "no shard is eligible for this action".into(),
+            )),
+            _ => Err(ServiceError::ReportInput(format!(
+                "multiple shards are eligible: {}; pass --shard <INDEX>",
+                candidates
+                    .iter()
+                    .map(|(index, _)| index.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))),
+        }
+    }
+
+    pub(super) async fn batch_command(
+        &self,
+        id: &str,
+        shard: Option<i64>,
+        authority: &nucleus_core::Authority,
+        command: nucleus_core::Command,
+        session: Option<&crate::acp::WriteAccess>,
+        scope: &crate::web::ControllerScope,
+    ) -> Result<TaskRow, ServiceError> {
+        let fence = self.command_fence(id, session.is_some()).await?;
+        self.storage.database().verify()?;
+        let target = {
+            let state = self.state.lock().await;
+            let parent = self.command_row(&state, id, scope, session)?;
+            state.command_authority(authority)?;
+            if !state.store.is_batch(id)? {
+                if shard.is_some() {
+                    return Err(ServiceError::ReportInput(
+                        "--shard requires a batch task".into(),
+                    ));
+                }
+                None
+            } else if shard.is_none()
+                && matches!(command, nucleus_core::Command::Answer(_))
+                && parent.task.question().is_some()
+            {
+                None
+            } else {
+                Some(self.batch_target(&state, &parent, shard, Some(&command))?)
+            }
+        };
+        if let Some(target) = target {
+            let call = crate::CommandCall {
+                id: &target,
+                parent: Some(id),
+                authority,
+                command,
+                brief_version: None,
+                session,
+                scope,
+            };
+            self.run_command(&call).await?;
+            let state = self.state.lock().await;
+            self.command_row(&state, id, scope, session)
+        } else {
+            drop(fence);
+            self.command_with_session(id, authority, command, None, session, scope)
+                .await
+        }
+    }
+
+    pub(super) async fn batch_recheck(
+        &self,
+        id: &str,
+        shard: Option<i64>,
+        version: i64,
+        authority: &nucleus_core::Authority,
+        session: Option<&crate::acp::WriteAccess>,
+        scope: &crate::web::ControllerScope,
+    ) -> Result<TaskRow, ServiceError> {
+        let fence = self.command_fence(id, session.is_some()).await?;
+        self.storage.database().verify()?;
+        let mut state = self.state.lock().await;
+        let parent = self.command_row(&state, id, scope, session)?;
+        state.command_authority(authority)?;
+        if !state.store.is_batch(id)? {
+            if shard.is_some() {
+                return Err(ServiceError::ReportInput(
+                    "--shard requires a batch task".into(),
+                ));
+            }
+            drop(state);
+            drop(fence);
+            return self.recheck(id, version, authority, session, scope).await;
+        }
+        if parent.version != version {
+            return Err(ServiceError::RecheckUnavailable);
+        }
+        let target = self.batch_target(&state, &parent, shard, None)?;
+        let row = self.lookup(&state, &target)?;
+        if !state.recheckable(&row.task) {
+            return Err(ServiceError::RecheckUnavailable);
+        }
+        crate::acp::recheck_parent_delivery(&mut state, &row)?;
+        state.schedule.recheck(&target, Instant::now());
+        self.wake.notify_one();
+        Ok(parent)
+    }
+}

@@ -139,6 +139,8 @@ enum Action {
     /// Move to a phase subject to the engine's hard gates.
     Move {
         id: String,
+        #[arg(long)]
+        shard: Option<i64>,
         #[arg(value_parser = parse_phase)]
         phase: Phase,
         #[arg(long)]
@@ -167,6 +169,8 @@ enum Action {
     /// Answer the current question.
     Answer {
         id: String,
+        #[arg(long, global = true)]
+        shard: Option<i64>,
         #[command(subcommand)]
         answer: AnswerArgs,
     },
@@ -187,6 +191,8 @@ enum Action {
     /// Recheck a repaired task at the version shown by Next.
     Recheck {
         id: String,
+        #[arg(long)]
+        shard: Option<i64>,
         #[arg(long)]
         version: i64,
     },
@@ -934,12 +940,14 @@ async fn control(endpoint: SocketAddr, action: Action) -> Result<()> {
             id,
             phase: Phase::Working,
             instruction: Some(instruction),
-        } => command_path(&id, Command::MoveWork { instruction })?,
+            shard,
+        } => shard_command_path(&id, shard, Command::MoveWork { instruction })?,
         A::Move {
             id,
             phase,
             instruction: None,
-        } => command_path(&id, Command::Move(phase))?,
+            shard,
+        } => shard_command_path(&id, shard, Command::Move(phase))?,
         A::Move { .. } => return Err("--instruction requires move to work".into()),
         A::Complete {
             id,
@@ -961,7 +969,9 @@ async fn control(endpoint: SocketAddr, action: Action) -> Result<()> {
             },
         )?,
         A::Done { id, reason } => command_path(&id, Command::Done { reason })?,
-        A::Answer { id, answer } => command_path(&id, Command::Answer(answer.into()))?,
+        A::Answer { id, shard, answer } => {
+            shard_command_path(&id, shard, Command::Answer(answer.into()))?
+        }
         A::Cancel { id } => command_path(&id, Command::Cancel)?,
         A::DeclareAuthorModels { id, file, relayed } => command_path(
             &id,
@@ -969,7 +979,9 @@ async fn control(endpoint: SocketAddr, action: Action) -> Result<()> {
         )?,
         A::Amend { id } => command_path(&id, Command::Amend(stdin_brief()?))?,
         A::Hold { id, reason } => command_path(&id, Command::Hold(reason))?,
-        A::Recheck { id, version } => command_path(&id, json!({ "recheck": version }))?,
+        A::Recheck { id, shard, version } => {
+            shard_command_path(&id, shard, json!({ "recheck": version }))?
+        }
         A::Promote { id, version } => command_path(&id, json!({ "promote": version }))?,
         A::Demote { id, version } => command_path(&id, json!({ "demote": version }))?,
         A::Release { id } => command_path(&id, Command::Release)?,
@@ -1013,6 +1025,18 @@ fn command_path(
         format!("/v1/tasks/{}/commands", task_segment(id)?),
         Some(serde_json::to_value(command)?),
     ))
+}
+
+fn shard_command_path(
+    id: &str,
+    shard: Option<i64>,
+    command: impl serde::Serialize,
+) -> Result<(Method, String, Option<Value>)> {
+    let (method, mut path, body) = command_path(id, command)?;
+    if let Some(shard) = shard {
+        path.push_str(&format!("?shard={shard}"));
+    }
+    Ok((method, path, body))
 }
 
 fn control_caller() -> Result<([u8; 32], Option<String>)> {

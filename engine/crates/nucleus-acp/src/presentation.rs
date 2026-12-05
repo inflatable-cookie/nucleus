@@ -105,7 +105,10 @@ impl Card {
             Role::Worker => "Worker",
             Role::Reviewer => "Reviewer",
         };
-        let mut title = role.to_owned();
+        let mut title = run
+            .batch_label
+            .as_ref()
+            .map_or_else(|| role.to_owned(), |label| format!("{label} · {role}"));
         if run.provider.is_none() && run.provider_instance.is_none() && run.model.is_none() {
             title.push_str(" · Provider and model unknown");
         } else {

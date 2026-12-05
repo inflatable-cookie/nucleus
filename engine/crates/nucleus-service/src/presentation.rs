@@ -243,6 +243,7 @@ pub(super) fn decorate(prior: &Task, task: &Task, audit: &EventDraft, store: &St
                 instance: launch.instance.clone(),
                 role: launch.role,
                 purpose: purpose(task, launch.role, round),
+                batch_label: stored_batch_label(store, task),
                 review_head: launch.review_head.clone(),
                 thread: Some(launch.thread.clone()),
                 provider: launch.profile().map(|profile| profile.provider),
@@ -585,4 +586,27 @@ pub(super) fn excerpt(value: &str, limit: usize) -> String {
     static REDACTOR: LazyLock<Redactor> =
         LazyLock::new(|| Redactor::new([], RedactionRules::common()));
     REDACTOR.redact(value).text.chars().take(limit).collect()
+}
+
+fn batch_label(shard: &nucleus_store::batch::Execution) -> String {
+    use nucleus_core::batch::ShardPhase;
+    match shard.phase {
+        ShardPhase::Working | ShardPhase::WaveChanges | ShardPhase::WaveReviewing
+            if shard.sweep_started =>
+        {
+            format!("Shard {} · Exception sweep", shard.index)
+        }
+        ShardPhase::Working | ShardPhase::WaveChanges | ShardPhase::WaveReviewing => {
+            format!("Shard {} · Wave {}", shard.index, shard.wave)
+        }
+        _ => format!("Shard {}", shard.index),
+    }
+}
+
+fn stored_batch_label(store: &Store, task: &Task) -> Option<String> {
+    store
+        .batch_execution(&task.identity().id)
+        .ok()
+        .flatten()
+        .map(|shard| batch_label(&shard))
 }
