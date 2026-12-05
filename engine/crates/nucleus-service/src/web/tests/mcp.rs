@@ -2201,3 +2201,188 @@ async fn http_and_mcp_milestone_parity_and_token_standing() {
     .await;
     assert_eq!(revoked_call.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise MCP attention_list milestoneWakeups, milestone_close, and milestone_wakeup_acknowledge"
+)]
+async fn mcp_milestone_cut2_exposes_wakeups_attention_and_close() {
+    const PROJECT: &str = crate::tests::REGISTERED_PROJECT;
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let api = router(
+        Arc::new(service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "operator".into(),
+            },
+        }],
+    );
+    let (_token_id, token) = create_mcp_token(&api, "milestone-cut2-planner").await;
+
+    assert_eq!(
+        call_tool(
+            &api,
+            &token,
+            "lane_put",
+            json!({
+                "project": PROJECT,
+                "key": "delivery",
+                "version": 0,
+                "title": "Delivery",
+                "aim": "Ship",
+                "document": "",
+            }),
+        )
+        .await["isError"],
+        false
+    );
+    assert_eq!(
+        call_tool(
+            &api,
+            &token,
+            "lane_status",
+            json!({
+                "project": PROJECT,
+                "key": "delivery",
+                "status": "done",
+                "note": "Ready"
+            }),
+        )
+        .await["isError"],
+        false
+    );
+
+    let created = call_tool(
+        &api,
+        &token,
+        "milestone_add",
+        json!({
+            "project": PROJECT,
+            "id": "ms-ckpt-mcp",
+            "title": "MCP Checkpoint",
+            "scope": "Cut 2 MCP",
+            "targetKind": "checkpoint",
+            "lanes": ["delivery"],
+            "requestId": "mcp-create-ckpt"
+        }),
+    )
+    .await;
+    assert_eq!(created["isError"], false, "{created}");
+
+    let activated = call_tool(
+        &api,
+        &token,
+        "milestone_activate",
+        json!({"project": PROJECT, "id": "ms-ckpt-mcp", "revision": 1}),
+    )
+    .await;
+    assert_eq!(activated["isError"], false, "{activated}");
+    assert_eq!(activated["structuredContent"]["status"], "check_in");
+    assert_eq!(
+        activated["structuredContent"]["waitingState"],
+        "operator_conversation"
+    );
+
+    // Zero Inbox decisions created; milestoneWakeups surfaced in attention_list.
+    let pending = call_tool(
+        &api,
+        &token,
+        "decisions_list",
+        json!({"project": PROJECT, "pending": true}),
+    )
+    .await;
+    assert_eq!(pending["structuredContent"]["decisions"], json!([]));
+
+    let attention = call_tool(&api, &token, "attention_list", json!({"project": PROJECT})).await;
+    assert_eq!(attention["isError"], false, "{attention}");
+    let wakes = attention["structuredContent"]["milestoneWakeups"]
+        .as_array()
+        .unwrap();
+    assert_eq!(wakes.len(), 1, "{attention}");
+    assert_eq!(wakes[0]["transition"], "milestone_barrier_ready");
+    let wake_id = wakes[0]["id"].as_str().unwrap().to_owned();
+
+    // Close via MCP (redirect first, then re-activate, then settle as checked).
+    let redirected = call_tool(
+        &api,
+        &token,
+        "milestone_close",
+        json!({
+            "project": PROJECT,
+            "id": "ms-ckpt-mcp",
+            "revision": 2,
+            "outcome": "redirected",
+            "reason": "Adjust scope after operator chat"
+        }),
+    )
+    .await;
+    assert_eq!(redirected["isError"], false, "{redirected}");
+    assert_eq!(redirected["structuredContent"]["status"], "draft");
+
+    let attention_after_redirect =
+        call_tool(&api, &token, "attention_list", json!({"project": PROJECT})).await;
+    let redirect_wakes = attention_after_redirect["structuredContent"]["milestoneWakeups"]
+        .as_array()
+        .unwrap();
+    assert!(redirect_wakes.iter().all(|w| w["id"] != wake_id));
+    let redirect_wake_id = redirect_wakes[0]["id"].as_str().unwrap().to_owned();
+
+    let ack = call_tool(
+        &api,
+        &token,
+        "milestone_wakeup_acknowledge",
+        json!({"project": PROJECT, "id": redirect_wake_id}),
+    )
+    .await;
+    assert_eq!(ack["isError"], false, "{ack}");
+
+    let reactivated = call_tool(
+        &api,
+        &token,
+        "milestone_activate",
+        json!({"project": PROJECT, "id": "ms-ckpt-mcp", "revision": 3}),
+    )
+    .await;
+    assert_eq!(reactivated["isError"], false, "{reactivated}");
+    let settled = call_tool(
+        &api,
+        &token,
+        "milestone_close",
+        json!({
+            "project": PROJECT,
+            "id": "ms-ckpt-mcp",
+            "revision": 4,
+            "outcome": "checked",
+            "reason": "Operator confirmed checkpoint",
+            "relayed": "Looks good, proceed"
+        }),
+    )
+    .await;
+    assert_eq!(settled["isError"], false, "{settled}");
+    assert_eq!(settled["structuredContent"]["status"], "settled");
+    assert_eq!(settled["structuredContent"]["outcome"], "checked");
+
+    // Stale close fails with stale_attempt.
+    let stale_close = call_tool(
+        &api,
+        &token,
+        "milestone_close",
+        json!({
+            "project": PROJECT,
+            "id": "ms-ckpt-mcp",
+            "revision": 5,
+            "outcome": "held",
+            "reason": "Too late"
+        }),
+    )
+    .await;
+    assert_eq!(stale_close["isError"], true);
+    assert!(
+        stale_close["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("stale_attempt")
+    );
+}

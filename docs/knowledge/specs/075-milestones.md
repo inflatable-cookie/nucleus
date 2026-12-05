@@ -1,6 +1,6 @@
 # Spec 075 — Scope-bound milestones and barrier orchestration
 
-Status: approved design (Tom, 2026-12-04); design reference, not yet built
+Status: approved design (Tom, 2026-12-04; updated 2026-12-05); Cuts 1–2 built, Cut 3 (Board) pending
 Audience: planners, Board and engine maintainers
 
 ## Problem and authority
@@ -42,6 +42,16 @@ Rulings by Tom, 2026-12-04:
 5. **One rule set across CLI, HTTP, MCP and the Board.** Each surface reads and
    writes the same records.
 
+Ruling by Tom, 2026-12-05:
+
+6. **Planner-thread check-ins and release readiness (no Inbox decision cards).**
+   Milestone `release` readiness, `checkpoint` handoffs, and next-milestone
+   proposals wake the **project's planner thread** for direct operator–planner
+   conversation rather than creating 1-click Board/T3 Inbox `planning_decisions`
+   cards. Explicit operator approval in conversation (recorded via
+   `milestone.close` / release confirmation) is still required before closing a
+   milestone or running any release mutation.
+
 ## Durable model
 
 The logical schema follows [Spec 074](074-lane-sequencing.md#durable-model):
@@ -53,7 +63,7 @@ engine transitions.
 | --- | --- |
 | `milestones` | `project_id`, `id`, `revision`, `title` (nonempty), `scope`, `target_kind` (`milestone_qa`, `release`, `checkpoint`), `report_lane_key` (required for `milestone_qa` and `release`; a lane of the project that holds the QA record), `status` (`draft`, `open`, `qa`, `qa_failed`, `check_in`, `settled`, `cancelled`), `outcome` (null until settled: `passed`, `release_approved`, `checked`, `held` or `cancelled`), actor and timestamps. Primary key `(project_id, id)`. `settled` and `cancelled` are terminal. |
 | `milestone_lanes` | `project_id`, `milestone_id`, `lane_key`, `state` (`active` or `ended`), `added_revision`, `added_by`, `added_at`, `ended_at`, `ended_reason` (`removed`, `settled` or `cancelled`), `ended_by` and `reason`. Foreign keys to `milestones` and to the project's lane. A partial unique index on `(project_id, lane_key)` where `state = 'active'`. |
-| `milestone_barriers` | `project_id`, `milestone_id`, `attempt` (1, 2, … per milestone), `state` (`running`, `closed` or `retired`), `phase` (`qa` or `check_in`), `pin_sha` (set once, fixed for the attempt), `qa_task_id` (unique when set), `verdict` (`pass`, `fail` or `incomplete`; null until accepted), `verdict_artifact` (lane key, version and digest), `cause` (`fail`, `incomplete`, `pin_mismatch`, `qa_cancelled`, or for a check-in outcome the answer), `retired_cause` (`member_reopened` or `member_dropped`), `decision_id` (unique when set; the Inbox decision for a check-in), and timestamps. Primary key `(project_id, milestone_id, attempt)`. A partial unique index allows one `running` attempt per milestone. |
+| `milestone_barriers` | `project_id`, `milestone_id`, `attempt` (1, 2, … per milestone), `state` (`running`, `closed` or `retired`), `phase` (`qa` or `check_in`), `pin_sha` (set once, fixed for the attempt), `qa_task_id` (unique when set), `verdict` (`pass`, `fail` or `incomplete`; null until accepted), `verdict_artifact` (lane key, version and digest), `qa_result_json` (validated JSON storing slices, faults and `nextAction`), `cause` (`fail`, `incomplete`, `pin_mismatch`, `qa_cancelled`, `redirected`, `passed`, `release_approved`, `checked`, `held`), `retired_cause` (`member_reopened` or `member_dropped`), and timestamps. Primary key `(project_id, milestone_id, attempt)`. A partial unique index allows one `running` attempt per milestone. |
 | `milestone_wakeups` | `id` (primary key), `project_id`, `milestone_id`, `attempt`, `transition`, `cause_key` unique with `(project_id, milestone_id, attempt, transition)`, `payload` (validated JSON), `created_at`, `settled_at` and `acknowledged_by`. |
 
 Wakeup transitions are `milestone_barrier_ready`, `milestone_qa_reported`,
@@ -64,9 +74,11 @@ Reuse, not duplication:
 
 - Lane completion is the `planning_lanes` status, which Spec 041 and Spec 074
   own. Sequence state is Spec 074's.
-- A check-in's answer is the `planning_decisions` record. The barrier stores the
-  decision ID only and never a second answer. Answering goes through the existing
-  Spec 032 path, and the milestone transition commits in that same transaction.
+- Check-ins (`release` readiness and `checkpoint` handoffs) use the milestone's
+  `check_in` state and `milestone_wakeups` delivered to the project's planner
+  thread for operator–planner conversation (no `planning_decisions` card is
+  created). Once the operator confirms in conversation, the planner records the
+  outcome via `milestone.close` in a single revision-fenced transaction.
 - The QA task, its lane document and its admission are Spec 070's and
   [milestone-qa.md](../contracts/milestone-qa.md)'s.
 - Every milestone write appends to the project's planning history with actor,
@@ -112,10 +124,10 @@ transaction. Membership writes are not evaluated, because they happen only in
 - A member leaving `done` (to `open` or `dropped`) while the milestone is `qa` or
   `check_in` retires the running attempt in that transaction. It sets the
   attempt's `state` to `retired` with `retired_cause` `member_reopened` or
-  `member_dropped`. It withdraws any open linked decision with that reason
-  (Spec 032 `decision.withdraw`), moves the milestone to `open`, bumps the
-  revision and writes `milestone_attempt_retired`. Memberships stay. A later
-  completion of every member starts a new attempt.
+  `member_dropped`, settles any pending running wakeups for that attempt, moves
+  the milestone to `open`, bumps the revision and writes
+  `milestone_attempt_retired`. Memberships stay. A later completion of every
+  member starts a new attempt.
 - A member leaving `done` while the milestone is `open` changes nothing else.
 - Activation (`draft` to `open`) starts a barrier at once if every member is
   complete. Otherwise the milestone waits in `open`.
@@ -133,23 +145,24 @@ history with no verdict effect.
 | --- | --- | --- |
 | `draft` | `milestone.activate`; members incomplete | `open` |
 | `draft` | `milestone.activate`; every member complete; `milestone_qa` or `release` | `qa`, with a new running attempt that pins `origin/main` |
-| `draft` | `milestone.activate`; every member complete; `checkpoint` | `check_in`, with a new running attempt and its decision |
+| `draft` | `milestone.activate`; every member complete; `checkpoint` | `check_in`, with a new running attempt and planner-thread wakeup |
 | `open` | A member becomes `done` and every member is then complete | `qa` or `check_in`, as above |
 | `open` | `milestone.reopen` | `draft`; no attempt exists |
-| `draft`, `open` or `qa_failed` | `milestone.cancel` | `cancelled`; memberships ended |
-| `qa` | Accepted `pass`; `milestone_qa` | `settled` (`passed`); attempt `closed` |
-| `qa` | Accepted `pass`; `release` | `check_in` (Release Readiness), same attempt |
-| `qa` | Accepted `fail` or `incomplete`, `pin_mismatch`, or QA cancelled | `qa_failed`; attempt `closed` with its cause |
+| `draft`, `open` or `qa_failed` | `milestone.cancel` | `cancelled`; memberships ended; `milestone_settled` wakeup |
+| `qa` | Accepted `pass`; `milestone_qa` | `settled` (`passed`); attempt `closed`; `milestone_settled` wakeup |
+| `qa` | Accepted `pass`; `release` | `check_in` (Release Readiness), same attempt; `milestone_checkin_raised` wakeup |
+| `qa` | Accepted `fail` or `incomplete`, `pin_mismatch`, or QA cancelled | `qa_failed`; attempt `closed` with its cause; `milestone_qa_failed` wakeup |
 | `qa` | Member leaves `done` | `open`; attempt `retired` |
 | `qa_failed` | `milestone.reopen` | `draft`; no attempt change |
-| `check_in` | Answer: Approve release, or Continue | `settled` (`release_approved` or `checked`); attempt `closed` |
-| `check_in` | Answer: Hold | `settled` (`held`); attempt `closed` |
-| `check_in` | Answer: Redirect | `draft`; attempt `closed` with outcome `redirected` |
-| `check_in` | Member leaves `done` | `open`; attempt `retired`; decision withdrawn |
+| `check_in` | `milestone.close`: `release_approved` or `checked` | `settled` (`release_approved` or `checked`); attempt `closed`; `milestone_settled` wakeup |
+| `check_in` | `milestone.close`: `held` | `settled` (`held`); attempt `closed`; `milestone_settled` wakeup |
+| `check_in` | `milestone.close`: `redirected` | `draft`; attempt `closed` with cause `redirected`; `milestone_redirected` wakeup |
+| `check_in` | Member leaves `done` | `open`; attempt `retired` |
 
 Cancel is refused from `qa` and `check_in`. From `qa`, the planner cancels the QA
 task, which leads to `qa_failed` and then reopen and cancel. From `check_in`, the
-operator answers Hold. Settled and cancelled are terminal.
+planner records `held` via `milestone.close` after consulting the operator. Settled
+and cancelled are terminal.
 
 Activation is the only explicit way to start an attempt from `draft`. A member
 completing in `open` is the only event that starts one from `open`. Membership
@@ -158,8 +171,8 @@ edits never start one. Every route therefore sees a complete, intended scope.
 A barrier transaction runs in one SQLite transaction. It checks the milestone's
 status and the revision it read, and that its members are all complete and at
 least one is active. It inserts the next attempt with its `phase`, moves the
-status, writes the `milestone_barrier_ready` wakeup and bumps the revision. For a
-checkpoint it also inserts the Inbox decision and links it. Commit those together.
+status, writes the `milestone_barrier_ready` wakeup and bumps the revision. No
+`planning_decisions` row is inserted for a check-in. Commit those together.
 
 Outward effects run after the commit, with intent recorded first. They apply
 only to a `qa`-phase attempt. A checkpoint attempt has no pin and no QA task.
@@ -168,8 +181,9 @@ only to a `qa`-phase attempt. A checkpoint attempt has no pin and no QA task.
   Admit a report-only task pinned there (`task.add --planning-commit`, per
   [milestone-qa.md](../contracts/milestone-qa.md)), with `queue.reportOnly` and
   `queue.reportLane` set to the milestone's report lane. The admission key is
-  `milestone:<id>:<attempt>`. Store the returned `qa_task_id`. An uncertain
-  admission is read back by that key before any retry, following the
+  `milestone:<project>:<id>:<attempt>`, scoped to the milestone's project. Store
+  the returned `qa_task_id`. An uncertain admission is read back by that project
+  and key before any retry, following the
   [no-blind-retry rule](../contracts/orchestration.md#durable-effects-and-unknown-delivery).
 - **Reconciliation.** On start and after lane, milestone or decision events,
   derive missing work from durable state. A running `qa`-phase attempt with no
@@ -219,33 +233,43 @@ not a decision and takes no answer.
 
 ## Check-ins, settlement and redirect
 
-Decisions follow Spec 032, with the options and consequences Spec 032 requires.
+Per Tom's 2026-12-05 ruling, `release` readiness and `checkpoint` check-ins wake
+the **project's planner thread** for direct operator–planner conversation (no
+1-click Board/T3 Inbox `planning_decisions` cards). Explicit operator approval in
+conversation is required before the planner records the closing outcome via
+`milestone.close`:
 
-- **Release Readiness** (`release`): the question names the pinned SHA. Choices
-  are `Approve release` (recommended when QA passed), `Redirect` and `Hold`.
-  Approval lets the planner run the release pipeline at that SHA, on the
-  operator's instruction ([Spec 070 ruling 78](070-small-engine.md#rulings)). It
-  does not replace Effigy's publish checkpoint, which stays the single approval
-  to tag and publish ([ruling 73](070-small-engine.md#rulings)). Nucleus never
-  runs or publishes a release itself.
-- **Milestone Check-in** (`checkpoint`): choices are `Continue` (recommended),
-  `Redirect` and `Hold`. The handoff summarises members, open papercuts and the
-  next lanes.
+- **Release Readiness** (`release`, after green QA): the wakeup names the pinned
+  SHA, QA verdict/artifact, member outcomes, open papercuts and `next`-horizon
+  lanes. After consulting the operator, the planner runs `milestone.close` with
+  `release_approved` (to approve release at that SHA), `held`, or `redirected`
+  (with a nonblank reason). Approval lets the planner run the release pipeline
+  at that SHA on the operator's instruction
+  ([Spec 070 ruling 78](070-small-engine.md#rulings)). It does not replace
+  Effigy's publish checkpoint, which stays the single approval to tag and publish
+  ([ruling 73](070-small-engine.md#rulings)). Nucleus never runs or publishes a
+  release itself.
+- **Milestone Check-in** (`checkpoint`): the wakeup summarises members, open
+  papercuts and `next`-horizon lanes. After consulting the operator, the planner
+  runs `milestone.close` with `checked` (continue), `held`, or `redirected`
+  (with a nonblank reason).
 
 One rule covers every outcome:
 
-- **Every settlement wakes the planner.** Approve, Continue, Hold and
-  cancellation each end the memberships, set the outcome and write
-  `milestone_settled` in the same transaction as the decision answer or
-  cancellation. The payload gives the results: member lanes and their final
-  status, the QA pin and verdict, open papercuts, the lanes in the plan's `next`
-  horizon, and the outcome with any note. The planner proposes the next
-  milestone. Nothing creates one automatically.
-- **Redirect** moves the milestone to `draft` and writes `milestone_redirected`
-  with the operator's direction. Redirect itself authorises nothing. The planner
-  revises scope in `draft` and activates it. Activation is the only point at which
-  the redirected attempt starts, so a redirect with no scope change re-runs the
-  same barrier only when the planner activates.
+- **Every settlement wakes the planner.** `passed` (QA pass for `milestone_qa`),
+  `release_approved`, `checked`, `held` and `cancelled` each end the memberships,
+  set the outcome and write `milestone_settled` in the same transaction as the
+  QA acceptance, `milestone.close` or cancellation. The payload gives the
+  results: member lanes and their final status, the QA pin and verdict, open
+  papercuts, the lanes in the plan's `next` horizon, and the outcome with any
+  reason. The planner proposes the next milestone. Nothing creates one
+  automatically.
+- **Redirect** (`milestone.close` with `redirected`) moves the milestone to
+  `draft`, closes the barrier attempt and writes `milestone_redirected` with the
+  operator's direction. Redirect itself authorises nothing. The planner revises
+  scope in `draft` and activates it. Activation is the only point at which the
+  redirected attempt starts, so a redirect with no scope change re-runs the same
+  barrier only when the planner activates.
 - A retired attempt writes `milestone_attempt_retired` to the planner with the
   member that caused it.
 
@@ -272,14 +296,17 @@ discoverable.
 | Reopen | `milestone.reopen PROJECT ID REVISION --reason TEXT` | `POST .../milestones/{id}/reopen` with `revision` and `reason` | `milestone_reopen` |
 | Activate | `milestone.activate PROJECT ID REVISION` | `POST .../milestones/{id}/activate` with `revision` | `milestone_activate` |
 | Cancel | `milestone.cancel PROJECT ID REVISION --reason TEXT` | `POST .../milestones/{id}/cancel` | `milestone_cancel` |
+| Wakeups | `milestone.wakeups [PROJECT]` | `GET /v1/projects/{project}/milestones/wakeups` | `attention_list` (`milestoneWakeups`) |
 | Acknowledge wakeup | `milestone.wakeup.acknowledge PROJECT ID` | `POST .../milestones/wakeups/{id}/acknowledge` | `milestone_wakeup_acknowledge` |
-| Answer check-in | `decision.answer` (Spec 032) | the existing decision endpoint | No operator-only answer. A planner may record a relayed chat answer that names an option, under [ruling 67](070-small-engine.md#rulings). |
+| Close / resolve check-in | `milestone.close PROJECT ID REVISION [--outcome OUTCOME] --reason TEXT [--relayed QUOTE]` | `POST .../milestones/{id}/close` with `revision`, `outcome`, `reason` | `milestone_close` |
 
 Authority: any verified controller that names the project may use these verbs
-([ruling 65](070-small-engine.md#rulings)). None is operator-only. The
-Release Readiness and Milestone Check-in answers stay operator answers on the
-Board Inbox or the CLI. An MCP token can't answer them
-([Spec 072](072-mcp-server.md#actor-identity-and-authority)).
+([ruling 65](070-small-engine.md#rulings)). Planners record Release Readiness
+and Milestone Check-in resolutions via `milestone.close` only after explicit
+operator approval in the planner-thread conversation. Explicit `outcome` is
+required for `release` (`release_approved`, `held`, `redirected`); `checkpoint`
+defaults to `checked` when `outcome` is omitted. No Board/T3 Inbox
+`planning_decisions` card is created for milestone check-ins.
 
 Concurrency: every planner write carries the expected `revision`. A mismatch
 fails with the current revision and writes nothing. Engine transitions read and
@@ -300,9 +327,9 @@ them ([ruling 75](070-small-engine.md#rulings)).
   milestone. It shows the title, target, progress and current wait: the lanes
   still open, QA at its pin, the failed-QA evidence, or the check-in. A dropped
   member offers Remove. No new tab.
-- **Board Inbox:** a check-in is a decision card titled with the milestone name,
-  showing its handoff and choices. The card and the planner's thread card read
-  the same record ([ruling 67](070-small-engine.md#rulings)).
+- **Board Inbox:** no 1-click `planning_decisions` cards are created for milestone
+  check-ins or Release Readiness; those conversations happen in the project's
+  planner thread.
 - Follow the board's label rules: one noun per control, explanations in popovers,
   nothing new in the board header. Check the dark theme in the installed board
   after the roll.
@@ -316,13 +343,15 @@ them ([ruling 75](070-small-engine.md#rulings)).
    wakeups yet.
 2. **Barrier, QA and check-ins.** The barrier transaction, attempts and
    retirement, the pinned QA task, verdict acceptance with its pin check, the
-   failure payload, the Release Readiness and Milestone Check-in decisions,
-   settlement, redirect, wakeups, MCP attention and acknowledgement, and the
-   milestone-qa.md verdict and slices lines. Tests cover restart, duplicate
-   events, lost responses, late answers and verdicts after retirement, checkpoint
-   restart with no QA admission, and draft assembly that starts no barrier.
-3. **Board.** The Planning Roadmap group, the Plan tab banner with the failed-QA
-   evidence, and the Inbox card copy.
+   failure payload, planner-thread Release Readiness and Milestone Check-in
+   wakeups (with zero `planning_decisions` Inbox cards), `milestone.close`
+   settlement and redirect, next-milestone completion wakeups, MCP attention and
+   acknowledgement, and the milestone-qa.md verdict and slices lines. Tests cover
+   restart, duplicate events, lost responses, late answers and verdicts after
+   retirement, checkpoint restart with no QA admission, and draft assembly that
+   starts no barrier.
+3. **Board.** The Planning Roadmap group and the Plan tab banner with the
+   waiting state and failed-QA evidence.
 
 ## Acceptance
 
@@ -345,10 +374,12 @@ them ([ruling 75](070-small-engine.md#rulings)).
 - A verdict counts only when accepted at the attempt's pinned SHA while the
   attempt is running. A failed, cancelled or mismatched QA never settles a
   milestone, and it always leaves a durable `milestone_qa_failed` payload.
-- A release never runs or publishes without a Release Readiness approval, and
-  the approval does not skip Effigy's publish checkpoint.
-- MCP tokens can't answer operator-only check-ins. The attention list shows the
-  wakeup, and acknowledgement is recorded.
+- Release Readiness and Milestone Check-in wake the project's planner thread
+  without creating `planning_decisions` Inbox cards. A release never runs or
+  publishes without explicit operator approval recorded via `milestone.close`,
+  and approval does not skip Effigy's publish checkpoint.
+- The MCP `attention_list` shows unresolved `milestoneWakeups`, and
+  acknowledgement is recorded across CLI, HTTP and MCP.
 - Every settlement, whatever its outcome, wakes the planner with the results,
   open papercuts and next lanes.
 

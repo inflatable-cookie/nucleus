@@ -573,7 +573,7 @@ impl Service {
     }
 
     async fn send_tell(&self, row: &TellDelivery) -> Result<(), ServiceError> {
-        if row
+        if (row
             .request_key
             .starts_with(nucleus_store::planning::LANE_WAKEUP_PREFIX)
             && !self
@@ -581,7 +581,16 @@ impl Service {
                 .lock()
                 .await
                 .store
-                .lane_wakeup_owed(&row.id, tell_clock())?
+                .lane_wakeup_owed(&row.id, tell_clock())?)
+            || (row
+                .request_key
+                .starts_with(nucleus_store::planning::MILESTONE_WAKEUP_PREFIX)
+                && !self
+                    .state
+                    .lock()
+                    .await
+                    .store
+                    .milestone_wakeup_owed(&row.id, tell_clock())?)
         {
             return self
                 .save_tell(tell_rows(row), TellDispatch::Advance(TellState::Refused))
@@ -717,6 +726,9 @@ impl Service {
             || row
                 .request_key
                 .starts_with(nucleus_store::planning::LANE_WAKEUP_PREFIX)
+            || row
+                .request_key
+                .starts_with(nucleus_store::planning::MILESTONE_WAKEUP_PREFIX)
         {
             row.text.clone()
         } else {

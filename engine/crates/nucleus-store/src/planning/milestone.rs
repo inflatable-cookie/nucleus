@@ -20,7 +20,7 @@ pub enum MilestoneTargetKind {
 }
 
 impl MilestoneTargetKind {
-    const fn as_str(self) -> &'static str {
+    pub(super) const fn as_str(self) -> &'static str {
         match self {
             Self::MilestoneQa => "milestone_qa",
             Self::Release => "release",
@@ -28,7 +28,7 @@ impl MilestoneTargetKind {
         }
     }
 
-    fn parse(raw: &str) -> Result<Self, StoreError> {
+    pub(super) fn parse(raw: &str) -> Result<Self, StoreError> {
         match raw {
             "milestone_qa" => Ok(Self::MilestoneQa),
             "release" => Ok(Self::Release),
@@ -52,7 +52,7 @@ pub enum MilestoneStatus {
 }
 
 impl MilestoneStatus {
-    const fn as_str(self) -> &'static str {
+    pub(super) const fn as_str(self) -> &'static str {
         match self {
             Self::Draft => "draft",
             Self::Open => "open",
@@ -161,7 +161,7 @@ pub struct MilestoneMember {
     pub reason: Option<String>,
 }
 
-/// Durable milestone record and its lane memberships.
+/// Durable milestone record and its lane memberships, barriers, and wakeups.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Milestone {
@@ -181,6 +181,14 @@ pub struct Milestone {
     pub updated_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settled_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_state: Option<super::milestone_barrier::MilestoneWaitingState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_barrier: Option<super::milestone_barrier::MilestoneBarrier>,
+    #[serde(default)]
+    pub barriers: Vec<super::milestone_barrier::MilestoneBarrier>,
+    #[serde(default)]
+    pub pending_wakeups: Vec<super::milestone_barrier::MilestoneWakeup>,
     pub members: Vec<MilestoneMember>,
 }
 
@@ -254,23 +262,23 @@ struct MilestoneHistorySnapshot<'a> {
     reason: Option<&'a str>,
 }
 
-struct MilestoneRow {
-    project_id: String,
-    id: String,
-    revision: i64,
-    title: String,
-    scope: String,
-    target_kind: MilestoneTargetKind,
-    report_lane_key: Option<String>,
-    status: MilestoneStatus,
-    outcome: Option<MilestoneOutcome>,
-    actor: String,
-    created_at: i64,
-    updated_at: i64,
-    settled_at: Option<i64>,
+pub(super) struct MilestoneRow {
+    pub(super) project_id: String,
+    pub(super) id: String,
+    pub(super) revision: i64,
+    pub(super) title: String,
+    pub(super) scope: String,
+    pub(super) target_kind: MilestoneTargetKind,
+    pub(super) report_lane_key: Option<String>,
+    pub(super) status: MilestoneStatus,
+    pub(super) outcome: Option<MilestoneOutcome>,
+    pub(super) actor: String,
+    pub(super) created_at: i64,
+    pub(super) updated_at: i64,
+    pub(super) settled_at: Option<i64>,
 }
 
-fn read_milestone_row(
+pub(super) fn read_milestone_row(
     db: &Connection,
     project: &str,
     id: &str,
@@ -314,7 +322,7 @@ fn decode_milestone_row(
     })())
 }
 
-fn read_members(
+pub(super) fn read_members(
     db: &Connection,
     project: &str,
     milestone_id: &str,
@@ -386,6 +394,15 @@ fn read_milestone(
         return Ok(None);
     };
     let members = read_members(db, project, id)?;
+    let barriers = super::milestone_barrier::read_barriers(db, project, id)?;
+    let current_barrier = barriers
+        .iter()
+        .find(|barrier| barrier.state == super::milestone_barrier::MilestoneBarrierState::Running)
+        .or_else(|| barriers.last())
+        .cloned();
+    let waiting_state =
+        super::milestone_barrier::waiting_state(row.status, current_barrier.as_ref());
+    let pending_wakeups = super::milestone_barrier::read_pending_wakeups(db, project, id)?;
     Ok(Some(Milestone {
         project_id: row.project_id,
         id: row.id,
@@ -400,6 +417,10 @@ fn read_milestone(
         created_at: row.created_at,
         updated_at: row.updated_at,
         settled_at: row.settled_at,
+        waiting_state,
+        current_barrier,
+        barriers,
+        pending_wakeups,
         members,
     }))
 }
@@ -458,7 +479,7 @@ fn check_lane_joinable(
     Ok(())
 }
 
-fn check_milestone_revision(
+pub(super) fn check_milestone_revision(
     tx: &Transaction<'_>,
     project: &str,
     id: &str,
@@ -483,18 +504,18 @@ fn require_draft(row: &MilestoneRow) -> Result<(), StoreError> {
     Ok(())
 }
 
-struct MilestoneHistoryMeta<'a> {
-    project: &'a str,
-    id: &'a str,
-    action: &'a str,
-    receipt_id: &'a str,
-    request_id: Option<&'a str>,
-    lane_key: Option<&'a str>,
-    reason: Option<&'a str>,
-    stamp: WriteAt<'a>,
+pub(super) struct MilestoneHistoryMeta<'a> {
+    pub(super) project: &'a str,
+    pub(super) id: &'a str,
+    pub(super) action: &'a str,
+    pub(super) receipt_id: &'a str,
+    pub(super) request_id: Option<&'a str>,
+    pub(super) lane_key: Option<&'a str>,
+    pub(super) reason: Option<&'a str>,
+    pub(super) stamp: WriteAt<'a>,
 }
 
-fn record_milestone_history(
+pub(super) fn record_milestone_history(
     tx: &Transaction<'_>,
     meta: &MilestoneHistoryMeta<'_>,
 ) -> Result<Milestone, StoreError> {
@@ -519,7 +540,7 @@ fn record_milestone_history(
     Ok(milestone)
 }
 
-fn validate_request_id(request_id: Option<&str>) -> Result<Option<&str>, StoreError> {
+pub(super) fn validate_request_id(request_id: Option<&str>) -> Result<Option<&str>, StoreError> {
     match request_id {
         None => Ok(None),
         Some(value)
@@ -534,7 +555,7 @@ fn validate_request_id(request_id: Option<&str>) -> Result<Option<&str>, StoreEr
     }
 }
 
-fn hash_request_digest<T: Serialize>(payload: &T) -> Result<String, StoreError> {
+pub(super) fn hash_request_digest<T: Serialize>(payload: &T) -> Result<String, StoreError> {
     Ok(hex::encode(Sha256::digest(serde_json::to_vec(payload)?)))
 }
 
@@ -677,17 +698,17 @@ fn lookup_replay_receipt(
     }))
 }
 
-struct RevisionWriteSpec<'a> {
-    project: &'a str,
-    milestone_id: &'a str,
-    expected_revision: i64,
-    operation: &'a str,
-    request_id: Option<&'a str>,
-    request_digest: &'a str,
-    stamp: WriteAt<'a>,
+pub(super) struct RevisionWriteSpec<'a> {
+    pub(super) project: &'a str,
+    pub(super) milestone_id: &'a str,
+    pub(super) expected_revision: i64,
+    pub(super) operation: &'a str,
+    pub(super) request_id: Option<&'a str>,
+    pub(super) request_digest: &'a str,
+    pub(super) stamp: WriteAt<'a>,
 }
 
-enum PreparedRevisionWrite {
+pub(super) enum PreparedRevisionWrite {
     Replayed(Box<MilestoneWriteResult>),
     Ready {
         row: Box<MilestoneRow>,
@@ -697,7 +718,7 @@ enum PreparedRevisionWrite {
     },
 }
 
-fn prepare_revision_write(
+pub(super) fn prepare_revision_write(
     tx: &Transaction<'_>,
     spec: &RevisionWriteSpec<'_>,
 ) -> Result<PreparedRevisionWrite, StoreError> {
@@ -780,20 +801,20 @@ fn insert_initial_lanes(
     Ok(())
 }
 
-struct ReceiptInsert<'a> {
-    project: &'a str,
-    request_id: Option<&'a str>,
-    recovery_key: Option<&'a str>,
-    operation: &'a str,
-    milestone_id: &'a str,
-    expected_revision: Option<i64>,
-    request_digest: &'a str,
-    lane_key: Option<&'a str>,
-    reason: Option<&'a str>,
-    stamp: WriteAt<'a>,
+pub(super) struct ReceiptInsert<'a> {
+    pub(super) project: &'a str,
+    pub(super) request_id: Option<&'a str>,
+    pub(super) recovery_key: Option<&'a str>,
+    pub(super) operation: &'a str,
+    pub(super) milestone_id: &'a str,
+    pub(super) expected_revision: Option<i64>,
+    pub(super) request_digest: &'a str,
+    pub(super) lane_key: Option<&'a str>,
+    pub(super) reason: Option<&'a str>,
+    pub(super) stamp: WriteAt<'a>,
 }
 
-fn finish_milestone_write(
+pub(super) fn finish_milestone_write(
     tx: &Transaction<'_>,
     meta: &ReceiptInsert<'_>,
 ) -> Result<MilestoneWriteResult, StoreError> {
@@ -1282,6 +1303,19 @@ impl Store {
              WHERE project_id = ?4 AND id = ?5",
             params![next_revision, stamp.actor, at_ms, project, id],
         )?;
+        let barrier_started = super::milestone_barrier::maybe_start_barrier_after_activate(
+            &tx,
+            project,
+            id,
+            next_revision,
+            at_ms,
+            stamp.actor,
+        )?;
+        let reason = if barrier_started {
+            "Milestone activated and barrier started"
+        } else {
+            "Milestone activated"
+        };
         let result = finish_milestone_write(
             &tx,
             &ReceiptInsert {
@@ -1293,7 +1327,7 @@ impl Store {
                 expected_revision: Some(expected_revision),
                 request_digest: &request_digest,
                 lane_key: None,
-                reason: Some("Milestone activated"),
+                reason: Some(reason),
                 stamp,
             },
         )?;
@@ -1435,6 +1469,15 @@ impl Store {
                  revision = ?2, actor = ?3, updated_at = ?1
              WHERE project_id = ?4 AND id = ?5",
             params![at_ms, next_revision, stamp.actor, project, id],
+        )?;
+        super::milestone_barrier::record_settled_on_cancel(
+            &tx,
+            project,
+            id,
+            next_revision,
+            reason,
+            stamp.actor,
+            at_ms,
         )?;
         let result = finish_milestone_write(
             &tx,

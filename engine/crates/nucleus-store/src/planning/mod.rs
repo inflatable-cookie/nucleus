@@ -2,11 +2,13 @@
 
 pub(super) mod decisions;
 mod milestone;
+mod milestone_barrier;
 mod model;
 mod sequence;
 mod sequence_execution;
 mod sequence_handoff;
 pub use milestone::*;
+pub use milestone_barrier::*;
 pub use sequence::*;
 pub use sequence_execution::*;
 pub use sequence_handoff::*;
@@ -266,6 +268,7 @@ impl Store {
         let mut lane: Lane = required(&tx, LaneRecord, project, key)?;
         lane.disposition = disposition;
         save(&tx, LaneRecord, project, key, "status", &lane, stamp)?;
+        milestone_barrier::on_lane_status_changed(&tx, project, key, &lane.disposition, stamp)?;
         tx.commit()?;
         Ok(lane)
     }

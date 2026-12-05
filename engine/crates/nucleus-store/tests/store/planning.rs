@@ -333,6 +333,8 @@ fn assert_removal_evicts_finished_steps(path: RemovalPath) {
             .unwrap();
     }
     for table in [
+        "milestone_wakeups",
+        "milestone_barriers",
         "milestone_write_receipts",
         "milestone_lanes",
         "milestones",
@@ -1872,6 +1874,8 @@ fn schema_22_upgrades_to_23_preserving_records_and_rejecting_stale_revisions() {
              VALUES ('ms-upgrade-task', 'ms-upgrade-task', 0);
          INSERT INTO batch_wave_receipts (execution_id, instance, run)
              VALUES ('ms-upgrade-task', 'instance', '{}');
+         DROP TABLE milestone_wakeups;
+         DROP TABLE milestone_barriers;
          DROP TABLE milestone_write_receipts;
          DROP TABLE milestone_lanes;
          DROP TABLE milestones;
@@ -1885,7 +1889,7 @@ fn schema_22_upgrades_to_23_preserving_records_and_rejecting_stale_revisions() {
     let version: i32 = db
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 23);
+    assert_eq!(version, 24);
     assert_eq!(
         db.query_row(
             "SELECT count(*) FROM batch_wave_receipts WHERE execution_id = 'ms-upgrade-task'",
@@ -2673,4 +2677,1432 @@ fn milestone_unkeyed_writes_replay_lost_responses_and_reject_competing_writes() 
         first.receipt.receipt_id
     );
     assert_eq!(store.milestones("project").unwrap().len(), 1);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise multi-lane barrier start, sequenced completion, attempt retirement, QA verdicts, release/checkpoint close without Inbox decisions, and settlement wakeups"
+)]
+fn milestone_barrier_lifecycle_retirement_sequenced_completion_and_wakeups() {
+    use nucleus_core::{
+        Entry, Head, Identity, LaunchInputs, Observation, Observed, Report, ReportDelivery,
+        RunState, Task, Workspace,
+    };
+    use nucleus_store::{
+        EventDraft, TaskAdmissionFacts,
+        planning::{
+            CloseMilestoneInput, CreateMilestoneInput, Horizon, ItemContent, ItemKind,
+            MilestoneBarrierPhase, MilestoneBarrierState, MilestoneCloseOutcome, MilestoneOutcome,
+            MilestoneRetiredCause, MilestoneStatus, MilestoneTargetKind, MilestoneWaitingState,
+            MilestoneWakeupTransition, Plan, PlanLane, SequenceStep,
+        },
+    };
+
+    let scratch = tempfile::tempdir().expect("scratch");
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).expect("store");
+    for key in ["qa", "lane-a", "lane-b", "lane-seq", "next-lane"] {
+        store
+            .put_lane(
+                "project",
+                key,
+                0,
+                LaneDocument {
+                    title: key.into(),
+                    aim: format!("Aim for {key}"),
+                    document: String::new(),
+                },
+                STAMP,
+            )
+            .unwrap();
+    }
+    store
+        .set_plan(
+            "project",
+            Plan {
+                version: 0,
+                lanes: vec![
+                    PlanLane {
+                        key: "lane-a".into(),
+                        horizon: Horizon::Now,
+                        done_when: "Done A".into(),
+                        status_note: String::new(),
+                    },
+                    PlanLane {
+                        key: "next-lane".into(),
+                        horizon: Horizon::Next,
+                        done_when: "Ship next".into(),
+                        status_note: "Queued next".into(),
+                    },
+                ],
+            },
+            STAMP,
+        )
+        .unwrap();
+    store
+        .add_item_with_author_project(
+            "project",
+            "pc-open".into(),
+            ItemKind::Papercut,
+            ItemContent {
+                title: "Open papercut".into(),
+                body: "Needs follow-up".into(),
+                lanes: vec!["next-lane".into()],
+            },
+            None,
+            STAMP,
+        )
+        .unwrap();
+
+    // Sequenced lane starts with a pending step, and lane-a is marked done.
+    store
+        .set_lane_sequence(
+            "project",
+            "lane-seq",
+            0,
+            vec![SequenceStep {
+                id: "s1".into(),
+                step_type: "checkpoint".into(),
+                kind: Some("ui_check".into()),
+                title: "UI Check".into(),
+                instructions: String::new(),
+                status: "pending".into(),
+                leads: vec![],
+            }],
+            "Seed sequence",
+            STAMP,
+        )
+        .unwrap();
+    store
+        .set_lane_status(
+            "project",
+            "lane-a",
+            LaneDisposition::Done {
+                note: "Lane A complete".into(),
+            },
+            STAMP,
+        )
+        .unwrap();
+    // Setting lane-seq status to done while its sequence has a pending step does NOT count as complete.
+    store
+        .set_lane_status(
+            "project",
+            "lane-seq",
+            LaneDisposition::Done {
+                note: "Premature done".into(),
+            },
+            STAMP,
+        )
+        .unwrap();
+
+    let ms = store
+        .create_milestone(
+            "project",
+            &CreateMilestoneInput {
+                id: Some("ms-qa".into()),
+                title: "Round 13 QA".into(),
+                scope: "Cut 2 barrier".into(),
+                target_kind: MilestoneTargetKind::MilestoneQa,
+                report_lane_key: Some("qa".into()),
+                lanes: vec!["lane-a".into(), "lane-b".into(), "lane-seq".into()],
+            },
+            Some("req-ms-qa"),
+            STAMP,
+        )
+        .unwrap()
+        .milestone;
+    assert_eq!(ms.revision, 1);
+
+    let activated = store
+        .activate_milestone("project", "ms-qa", 1, None, STAMP)
+        .unwrap()
+        .milestone;
+    assert_eq!(activated.status, MilestoneStatus::Open);
+    assert_eq!(
+        activated.waiting_state,
+        Some(MilestoneWaitingState::OpenMembers)
+    );
+    assert!(activated.current_barrier.is_none());
+
+    // Complete lane-b; lane-seq still has pending step s1, so barrier stays open.
+    store
+        .set_lane_status(
+            "project",
+            "lane-b",
+            LaneDisposition::Done {
+                note: "Lane B complete".into(),
+            },
+            STAMP,
+        )
+        .unwrap();
+    assert_eq!(
+        store.milestone("project", "ms-qa").unwrap().unwrap().status,
+        MilestoneStatus::Open
+    );
+
+    // Mark sequence step done -> reconciliation starts the barrier!
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    db.execute(
+        "UPDATE lane_steps SET status = 'done' WHERE project_id = 'project' AND lane_key = 'lane-seq'",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    assert!(store.reconcile_milestones_store(100, |_| true).unwrap());
+
+    let ms = store.milestone("project", "ms-qa").unwrap().unwrap();
+    assert_eq!(ms.status, MilestoneStatus::Qa);
+    assert_eq!(ms.waiting_state, Some(MilestoneWaitingState::QaAdmission));
+    let barrier = ms.current_barrier.as_ref().unwrap();
+    assert_eq!(barrier.attempt, 1);
+    assert_eq!(barrier.state, MilestoneBarrierState::Running);
+    assert_eq!(barrier.phase, MilestoneBarrierPhase::Qa);
+    assert_eq!(ms.pending_wakeups.len(), 1);
+    let wake1_id = ms.pending_wakeups[0].id.clone();
+    assert_eq!(
+        ms.pending_wakeups[0].transition,
+        MilestoneWakeupTransition::MilestoneBarrierReady
+    );
+    assert!(store.milestone_wakeup_owed(&wake1_id, 110).unwrap());
+
+    // Reopening lane-a during QA retires attempt 1, settles wake1, returns to open, and emits retired wakeup.
+    store
+        .set_lane_status("project", "lane-a", LaneDisposition::Open, STAMP)
+        .unwrap();
+    assert!(!store.milestone_wakeup_owed(&wake1_id, 120).unwrap());
+    let ms = store.milestone("project", "ms-qa").unwrap().unwrap();
+    assert_eq!(ms.status, MilestoneStatus::Open);
+    assert_eq!(ms.barriers[0].state, MilestoneBarrierState::Retired);
+    assert_eq!(
+        ms.barriers[0].retired_cause,
+        Some(MilestoneRetiredCause::MemberReopened)
+    );
+    assert!(
+        ms.pending_wakeups
+            .iter()
+            .any(|w| w.transition == MilestoneWakeupTransition::MilestoneAttemptRetired)
+    );
+
+    // Completing lane-a again starts attempt 2!
+    store
+        .set_lane_status(
+            "project",
+            "lane-a",
+            LaneDisposition::Done {
+                note: "Lane A redone".into(),
+            },
+            STAMP,
+        )
+        .unwrap();
+    let ms = store.milestone("project", "ms-qa").unwrap().unwrap();
+    assert_eq!(ms.status, MilestoneStatus::Qa);
+    assert_eq!(ms.current_barrier.as_ref().unwrap().attempt, 2);
+
+    // Admit QA task for attempt 2 at PIN, then test pin_mismatch failure path!
+    let pin = "0123456789abcdef0123456789abcdef01234567";
+    let wrong_pin = "fedcba9876543210fedcba9876543210fedcba98";
+    let pin_head: Head = pin.parse().unwrap();
+    let mut qa_task = Task::new_report_only(
+        Identity {
+            id: "qa-task-2".into(),
+            reference: "milestone:project:ms-qa:2".into(),
+            repository: "example/repo".into(),
+            base: "main".into(),
+            entry: Entry::Brief,
+            origin_thread: Some("planner".into()),
+        },
+        "---\nqueue:\n  complexity: medium\n  lanes: [qa]\n  reportOnly: true\n  reportLane: qa\n---\nQA".into(),
+        "project".into(),
+        Some(("qa".into(), pin_head.clone())),
+    );
+    let mut obs = Observation {
+        host: Observed::Unknown,
+        forge: Observed::Known(nucleus_core::Forge::Absent),
+        workspace: Observed::Known(Workspace::Clean(pin_head.clone())),
+    };
+    qa_task.reconcile(&obs);
+    assert!(
+        store
+            .admit_milestone_qa_task(
+                "project",
+                "ms-qa",
+                2,
+                pin,
+                &qa_task,
+                &EventDraft {
+                    at: 200,
+                    kind: "admitted".into(),
+                    detail: "Nucleus".into(),
+                },
+                TaskAdmissionFacts::default(),
+                200,
+            )
+            .unwrap()
+            .is_some()
+    );
+
+    // Write lane doc with mismatched pinSha and accept report -> qa_failed with pin_mismatch.
+    let bad_doc = format!(
+        "```yaml\npinSha: {wrong_pin}\nverdict: pass\nslices:\n  - selector: engine:fmt\n    runKey: qa-bad\n    exitCode: 0\n    failing: false\n```\n"
+    );
+    let lane = store
+        .put_lane(
+            "project",
+            "qa",
+            1,
+            LaneDocument {
+                title: "qa".into(),
+                aim: "Aim for qa".into(),
+                document: bad_doc,
+            },
+            STAMP,
+        )
+        .unwrap();
+    let artifact = lane.artifact();
+    let row = store.row("qa-task-2").unwrap().unwrap();
+    let cred = qa_task
+        .reserve_grouped_launch(
+            &obs,
+            LaunchInputs {
+                scratch: None,
+                thread: "worker".into(),
+                started_at: 210,
+                input: "run".into(),
+            },
+            &[7; 32],
+            None,
+            "grp".into(),
+        )
+        .unwrap();
+    let inst = qa_task.run().unwrap().launch().instance.clone();
+    qa_task.record_send(&inst, 211).unwrap();
+    qa_task
+        .record_report(
+            &inst,
+            cred.as_bytes(),
+            Report::ReportReady(ReportDelivery {
+                artifact: Some(artifact.clone()),
+                headline: None,
+                summary: "Done".into(),
+                head: Some(pin_head.clone()),
+            }),
+        )
+        .unwrap();
+    obs.host = Observed::Known(nucleus_core::Host::Current {
+        instance: inst,
+        state: RunState::Ended,
+    });
+    qa_task.reconcile(&obs);
+    store
+        .save_accounted(
+            &row,
+            &qa_task,
+            &EventDraft {
+                at: 212,
+                kind: "reported".into(),
+                detail: String::new(),
+            },
+            None,
+            nucleus_store::AllowanceObservation {
+                elapsed_ms: 0,
+                charging: false,
+                extension: None,
+            },
+            true,
+        )
+        .unwrap();
+    assert!(store.reconcile_milestones_store(215, |_| true).unwrap());
+    let ms = store.milestone("project", "ms-qa").unwrap().unwrap();
+    assert_eq!(ms.waiting_state, Some(MilestoneWaitingState::QaReportReady));
+    assert!(
+        ms.pending_wakeups
+            .iter()
+            .any(|w| w.transition == MilestoneWakeupTransition::MilestoneQaReported)
+    );
+
+    let row = store.row("qa-task-2").unwrap().unwrap();
+    qa_task
+        .command(
+            nucleus_core::Command::Complete {
+                version: row.version,
+                artifact: artifact.clone(),
+                reason: "Accept mismatch QA".into(),
+            },
+            &Authority::Planner {
+                actor: "planner".into(),
+            },
+            &obs,
+        )
+        .unwrap();
+    store
+        .save_accounted(
+            &row,
+            &qa_task,
+            &EventDraft {
+                at: 220,
+                kind: "completed".into(),
+                detail: String::new(),
+            },
+            None,
+            nucleus_store::AllowanceObservation {
+                elapsed_ms: 0,
+                charging: false,
+                extension: None,
+            },
+            true,
+        )
+        .unwrap();
+    assert!(store.reconcile_milestones_store(225, |_| true).unwrap());
+    let ms = store.milestone("project", "ms-qa").unwrap().unwrap();
+    assert_eq!(ms.status, MilestoneStatus::QaFailed);
+    assert_eq!(ms.waiting_state, Some(MilestoneWaitingState::QaFailed));
+    assert_eq!(
+        ms.current_barrier.as_ref().unwrap().cause.as_deref(),
+        Some("pin_mismatch")
+    );
+    let failed_wake = ms
+        .pending_wakeups
+        .iter()
+        .find(|w| w.transition == MilestoneWakeupTransition::MilestoneQaFailed)
+        .unwrap();
+    assert_eq!(failed_wake.payload["cause"], "pin_mismatch");
+    assert_eq!(failed_wake.payload["nextAction"], "reopen");
+
+    // Reopen -> edit to release -> re-activate -> admit attempt 3 -> passing QA enters check_in with ZERO Inbox decisions!
+    let rev = ms.revision;
+    store
+        .reopen_milestone("project", "ms-qa", rev, "Switch to release", None, STAMP)
+        .unwrap();
+    store
+        .update_milestone(
+            "project",
+            "ms-qa",
+            rev + 1,
+            &nucleus_store::planning::UpdateMilestoneInput {
+                title: "Round 13 Release".into(),
+                scope: "Cut 2 release".into(),
+                target_kind: MilestoneTargetKind::Release,
+                report_lane_key: Some("qa".into()),
+                reason: Some("Promote to release".into()),
+            },
+            None,
+            STAMP,
+        )
+        .unwrap();
+    let act3 = store
+        .activate_milestone("project", "ms-qa", rev + 2, None, STAMP)
+        .unwrap()
+        .milestone;
+    assert_eq!(act3.status, MilestoneStatus::Qa);
+    assert_eq!(act3.current_barrier.as_ref().unwrap().attempt, 3);
+
+    let mut qa_task3 = Task::new_report_only(
+        Identity {
+            id: "qa-task-3".into(),
+            reference: "milestone:project:ms-qa:3".into(),
+            repository: "example/repo".into(),
+            base: "main".into(),
+            entry: Entry::Brief,
+            origin_thread: Some("planner".into()),
+        },
+        "---\nqueue:\n  complexity: medium\n  lanes: [qa]\n  reportOnly: true\n  reportLane: qa\n---\nQA".into(),
+        "project".into(),
+        Some(("qa".into(), pin_head.clone())),
+    );
+    let mut obs3 = Observation {
+        host: Observed::Unknown,
+        forge: Observed::Known(nucleus_core::Forge::Absent),
+        workspace: Observed::Known(Workspace::Clean(pin_head.clone())),
+    };
+    qa_task3.reconcile(&obs3);
+    assert!(
+        store
+            .admit_milestone_qa_task(
+                "project",
+                "ms-qa",
+                3,
+                pin,
+                &qa_task3,
+                &EventDraft {
+                    at: 300,
+                    kind: "admitted".into(),
+                    detail: "Nucleus".into(),
+                },
+                TaskAdmissionFacts::default(),
+                300,
+            )
+            .unwrap()
+            .is_some()
+    );
+    let good_doc = format!(
+        "```yaml\npinSha: {pin}\nverdict: pass\nslices:\n  - selector: engine:fmt\n    runKey: qa-good\n    exitCode: 0\n    counts: \"1 passed\"\n    log: effigy run logs qa-good\n    failing: false\nfaults: []\n```\n"
+    );
+    let lane = store
+        .put_lane(
+            "project",
+            "qa",
+            lane.version,
+            LaneDocument {
+                title: "qa".into(),
+                aim: "Aim for qa".into(),
+                document: good_doc,
+            },
+            STAMP,
+        )
+        .unwrap();
+    let row3 = store.row("qa-task-3").unwrap().unwrap();
+    let cred3 = qa_task3
+        .reserve_grouped_launch(
+            &obs3,
+            LaunchInputs {
+                scratch: None,
+                thread: "worker".into(),
+                started_at: 310,
+                input: "run".into(),
+            },
+            &[8; 32],
+            None,
+            "grp".into(),
+        )
+        .unwrap();
+    let inst3 = qa_task3.run().unwrap().launch().instance.clone();
+    qa_task3.record_send(&inst3, 311).unwrap();
+    qa_task3
+        .record_report(
+            &inst3,
+            cred3.as_bytes(),
+            Report::ReportReady(ReportDelivery {
+                artifact: Some(lane.artifact()),
+                headline: None,
+                summary: "All green".into(),
+                head: Some(pin_head),
+            }),
+        )
+        .unwrap();
+    obs3.host = Observed::Known(nucleus_core::Host::Current {
+        instance: inst3,
+        state: RunState::Ended,
+    });
+    qa_task3.reconcile(&obs3);
+    qa_task3
+        .command(
+            nucleus_core::Command::Complete {
+                version: row3.version,
+                artifact: lane.artifact(),
+                reason: "Accept green QA".into(),
+            },
+            &Authority::Planner {
+                actor: "planner".into(),
+            },
+            &obs3,
+        )
+        .unwrap();
+    store
+        .save_accounted(
+            &row3,
+            &qa_task3,
+            &EventDraft {
+                at: 320,
+                kind: "completed".into(),
+                detail: String::new(),
+            },
+            None,
+            nucleus_store::AllowanceObservation {
+                elapsed_ms: 0,
+                charging: false,
+                extension: None,
+            },
+            true,
+        )
+        .unwrap();
+    assert!(store.reconcile_milestones_store(325, |_| true).unwrap());
+    // Restart idempotency: second reconcile does nothing.
+    assert!(!store.reconcile_milestones_store(326, |_| true).unwrap());
+    assert!(store.decisions("project", true).unwrap().is_empty());
+
+    let ms = store.milestone("project", "ms-qa").unwrap().unwrap();
+    assert_eq!(ms.status, MilestoneStatus::CheckIn);
+    assert_eq!(
+        ms.waiting_state,
+        Some(MilestoneWaitingState::OperatorConversation)
+    );
+    assert_eq!(
+        ms.current_barrier.as_ref().unwrap().verdict,
+        Some(nucleus_core::MilestoneQaVerdict::Pass)
+    );
+    let rr_wake = ms
+        .pending_wakeups
+        .iter()
+        .find(|w| w.transition == MilestoneWakeupTransition::MilestoneCheckinRaised)
+        .unwrap();
+    assert_eq!(rr_wake.payload["pinSha"], pin);
+    assert_eq!(rr_wake.payload["openPapercuts"][0]["id"], "pc-open");
+    assert_eq!(rr_wake.payload["nextLanes"][0]["key"], "next-lane");
+
+    // Omitting `outcome` on a `release` close refuses rather than granting approval.
+    assert!(matches!(
+        store.close_milestone(
+            "project",
+            "ms-qa",
+            ms.revision,
+            &CloseMilestoneInput {
+                outcome: None,
+                reason: "Hold release pending check".into(),
+                relayed: None,
+            },
+            None,
+            STAMP,
+        ),
+        Err(StoreError::PlanningInput)
+    ));
+    assert_eq!(
+        store.milestone("project", "ms-qa").unwrap().unwrap().status,
+        MilestoneStatus::CheckIn
+    );
+
+    // Close release milestone after operator approval -> settled + milestone_settled wakeup.
+    let closed = store
+        .close_milestone(
+            "project",
+            "ms-qa",
+            ms.revision,
+            &CloseMilestoneInput {
+                outcome: Some(MilestoneCloseOutcome::ReleaseApproved),
+                reason: "Operator confirmed release in planner thread".into(),
+                relayed: Some("Ship it at that SHA".into()),
+            },
+            Some("req-close-release"),
+            STAMP,
+        )
+        .unwrap();
+    assert_eq!(closed.milestone.status, MilestoneStatus::Settled);
+    assert_eq!(
+        closed.milestone.outcome,
+        Some(MilestoneOutcome::ReleaseApproved)
+    );
+    let settled_wake = closed
+        .milestone
+        .pending_wakeups
+        .iter()
+        .find(|w| w.transition == MilestoneWakeupTransition::MilestoneSettled)
+        .unwrap();
+    assert_eq!(settled_wake.payload["outcome"], "release_approved");
+    assert_eq!(settled_wake.payload["openPapercuts"][0]["id"], "pc-open");
+    assert_eq!(settled_wake.payload["nextLanes"][0]["key"], "next-lane");
+
+    // Stale close on settled milestone fails with stale_attempt.
+    assert!(matches!(
+        store.close_milestone(
+            "project",
+            "ms-qa",
+            closed.milestone.revision,
+            &CloseMilestoneInput {
+                outcome: Some(MilestoneCloseOutcome::Held),
+                reason: "Too late".into(),
+                relayed: None,
+            },
+            None,
+            STAMP,
+        ),
+        Err(StoreError::MilestoneStaleAttempt { .. })
+    ));
+
+    // Acknowledge wakeup.
+    store
+        .acknowledge_milestone_wakeup("project", &settled_wake.id, STAMP)
+        .unwrap();
+    assert!(
+        store
+            .pending_milestone_wakeups("project")
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "simulate a schema 23 database and verify upgrade to v24 barrier and close receipts"
+)]
+fn schema_23_upgrades_to_24_preserving_milestones_and_enabling_barriers() {
+    use nucleus_store::planning::{
+        CloseMilestoneInput, CreateMilestoneInput, MilestoneCloseOutcome, MilestoneOutcome,
+        MilestoneStatus, MilestoneTargetKind,
+    };
+
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    {
+        let mut store = Store::open(&storage).unwrap();
+        store
+            .put_lane(
+                "project",
+                "delivery",
+                0,
+                LaneDocument {
+                    title: "Delivery".into(),
+                    aim: "Ship".into(),
+                    document: String::new(),
+                },
+                STAMP,
+            )
+            .unwrap();
+        let created = store
+            .create_milestone(
+                "project",
+                &CreateMilestoneInput {
+                    id: Some("ms-v23".into()),
+                    title: "Pre-upgrade Checkpoint".into(),
+                    scope: "Check v23 upgrade".into(),
+                    target_kind: MilestoneTargetKind::Checkpoint,
+                    report_lane_key: None,
+                    lanes: vec!["delivery".into()],
+                },
+                Some("v23-create"),
+                STAMP,
+            )
+            .unwrap();
+        store
+            .activate_milestone(
+                "project",
+                "ms-v23",
+                created.milestone.revision,
+                Some("v23-activate"),
+                STAMP,
+            )
+            .unwrap();
+    }
+
+    // Downgrade schema shape back to v23: drop v24 barrier/wakeup tables and restore v23 write receipts CHECK.
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    db.execute_batch(
+        "DROP TABLE milestone_wakeups;
+         DROP TABLE milestone_barriers;
+         CREATE TABLE milestone_write_receipts_v23 (
+           project_id TEXT NOT NULL,
+           receipt_id TEXT NOT NULL CHECK(length(trim(receipt_id)) > 0),
+           request_id TEXT CHECK(request_id IS NULL OR length(trim(request_id)) > 0),
+           recovery_key TEXT CHECK(recovery_key IS NULL OR length(trim(recovery_key)) > 0),
+           operation TEXT NOT NULL CHECK(operation IN ('create', 'edit', 'lane_add', 'lane_remove', 'activate', 'reopen', 'cancel')),
+           milestone_id TEXT NOT NULL,
+           expected_revision INTEGER CHECK(expected_revision IS NULL OR expected_revision > 0),
+           resulting_revision INTEGER NOT NULL CHECK(resulting_revision > 0),
+           request_digest TEXT NOT NULL,
+           actor TEXT NOT NULL,
+           recorded_at INTEGER NOT NULL,
+           response_json TEXT NOT NULL CHECK(json_valid(response_json)),
+           PRIMARY KEY (project_id, receipt_id),
+           FOREIGN KEY (project_id, milestone_id) REFERENCES milestones(project_id, id)
+         ) STRICT;
+         INSERT INTO milestone_write_receipts_v23
+           SELECT project_id, receipt_id, request_id, recovery_key, operation, milestone_id,
+                  expected_revision, resulting_revision, request_digest, actor, recorded_at, response_json
+           FROM milestone_write_receipts;
+         DROP TABLE milestone_write_receipts;
+         ALTER TABLE milestone_write_receipts_v23 RENAME TO milestone_write_receipts;
+         CREATE UNIQUE INDEX milestone_write_receipts_request
+           ON milestone_write_receipts (project_id, request_id)
+           WHERE request_id IS NOT NULL;
+         CREATE INDEX milestone_write_receipts_recovery
+           ON milestone_write_receipts (project_id, recovery_key)
+           WHERE recovery_key IS NOT NULL;
+         PRAGMA user_version = 23;",
+    )
+    .unwrap();
+    drop(db);
+
+    let mut upgraded = Store::open(&storage).unwrap();
+    let ms = upgraded.milestone("project", "ms-v23").unwrap().unwrap();
+    assert_eq!(ms.status, MilestoneStatus::Open);
+
+    upgraded
+        .set_lane_status(
+            "project",
+            "delivery",
+            LaneDisposition::Done {
+                note: "Done after upgrade".into(),
+            },
+            STAMP,
+        )
+        .unwrap();
+    let check_in = upgraded.milestone("project", "ms-v23").unwrap().unwrap();
+    assert_eq!(check_in.status, MilestoneStatus::CheckIn);
+
+    let closed = upgraded
+        .close_milestone(
+            "project",
+            "ms-v23",
+            check_in.revision,
+            &CloseMilestoneInput {
+                outcome: Some(MilestoneCloseOutcome::Checked),
+                reason: "Confirmed after v24 upgrade".into(),
+                relayed: Some("Continue".into()),
+            },
+            Some("v24-close"),
+            STAMP,
+        )
+        .unwrap();
+    assert_eq!(closed.milestone.status, MilestoneStatus::Settled);
+    assert_eq!(closed.milestone.outcome, Some(MilestoneOutcome::Checked));
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercises milestone_qa pass settlement, ended memberships, wakeup payload, and cross-project isolation"
+)]
+fn milestone_qa_pass_settlement_and_cross_project_isolation() {
+    use nucleus_core::{
+        Entry, Head, Identity, LaunchInputs, MilestoneQaVerdict, Observation, Observed, Report,
+        ReportDelivery, RunState, Task, Workspace,
+    };
+    use nucleus_store::{
+        EventDraft, TaskAdmissionFacts,
+        planning::{
+            CreateMilestoneInput, Horizon, ItemContent, ItemKind, MilestoneBarrierState,
+            MilestoneMemberEndReason, MilestoneMemberState, MilestoneOutcome, MilestoneStatus,
+            MilestoneTargetKind, MilestoneWakeupTransition, Plan, PlanLane,
+        },
+    };
+
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    for (proj, lanes) in [
+        (
+            "project",
+            ["qa", "work-a", "work-b", "next-proj"].as_slice(),
+        ),
+        ("other-project", ["qa", "other-work"].as_slice()),
+    ] {
+        for key in lanes {
+            store
+                .put_lane(
+                    proj,
+                    key,
+                    0,
+                    LaneDocument {
+                        title: (*key).into(),
+                        aim: "Ship".into(),
+                        document: String::new(),
+                    },
+                    STAMP,
+                )
+                .unwrap();
+        }
+    }
+    store
+        .set_plan(
+            "project",
+            Plan {
+                version: 0,
+                lanes: vec![
+                    PlanLane {
+                        key: "work-a".into(),
+                        horizon: Horizon::Now,
+                        done_when: "Done".into(),
+                        status_note: String::new(),
+                    },
+                    PlanLane {
+                        key: "next-proj".into(),
+                        horizon: Horizon::Next,
+                        done_when: "Queued".into(),
+                        status_note: "Up next".into(),
+                    },
+                ],
+            },
+            STAMP,
+        )
+        .unwrap();
+    store
+        .add_item_with_author_project(
+            "project",
+            "pc-1".into(),
+            ItemKind::Papercut,
+            ItemContent {
+                title: "Post-QA papercut".into(),
+                body: "Handle later".into(),
+                lanes: vec!["next-proj".into()],
+            },
+            None,
+            STAMP,
+        )
+        .unwrap();
+
+    for (proj, members) in [
+        ("project", vec!["work-a".into(), "work-b".into()]),
+        ("other-project", vec!["other-work".into()]),
+    ] {
+        let created = store
+            .create_milestone(
+                proj,
+                &CreateMilestoneInput {
+                    id: Some("round-10".into()),
+                    title: format!("QA {proj}"),
+                    scope: "Verify pass settlement".into(),
+                    target_kind: MilestoneTargetKind::MilestoneQa,
+                    report_lane_key: Some("qa".into()),
+                    lanes: members,
+                },
+                Some(&format!("req-create-{proj}-round-10")),
+                STAMP,
+            )
+            .unwrap();
+        store
+            .activate_milestone(proj, "round-10", created.milestone.revision, None, STAMP)
+            .unwrap();
+    }
+    for (proj, key) in [
+        ("project", "work-a"),
+        ("project", "work-b"),
+        ("other-project", "other-work"),
+    ] {
+        store
+            .set_lane_status(
+                proj,
+                key,
+                LaneDisposition::Done {
+                    note: "Complete".into(),
+                },
+                STAMP,
+            )
+            .unwrap();
+    }
+
+    let pin = "11111111111111111111111111111111111111ab";
+    let pin_head: Head = pin.parse().unwrap();
+    let mut qa_task = Task::new_report_only(
+        Identity {
+            id: "qa-proj-1".into(),
+            reference: "milestone:project:round-10:1".into(),
+            repository: "example/repo".into(),
+            base: "main".into(),
+            entry: Entry::Brief,
+            origin_thread: Some("planner".into()),
+        },
+        "---\nqueue:\n  complexity: medium\n  lanes: [qa]\n  reportOnly: true\n  reportLane: qa\n---\nQA".into(),
+        "project".into(),
+        Some(("qa".into(), pin_head.clone())),
+    );
+    let mut obs = Observation {
+        host: Observed::Unknown,
+        forge: Observed::Known(nucleus_core::Forge::Absent),
+        workspace: Observed::Known(Workspace::Clean(pin_head.clone())),
+    };
+    qa_task.reconcile(&obs);
+    assert!(
+        store
+            .admit_milestone_qa_task(
+                "project",
+                "round-10",
+                1,
+                pin,
+                &qa_task,
+                &EventDraft {
+                    at: 100,
+                    kind: "admitted".into(),
+                    detail: "Nucleus".into(),
+                },
+                TaskAdmissionFacts::default(),
+                100,
+            )
+            .unwrap()
+            .is_some()
+    );
+    // Same milestone ID in another project keeps its own project-scoped key without colliding.
+    assert!(
+        store
+            .existing_milestone_qa_task("other-project", "milestone:other-project:round-10:1")
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .existing_milestone_qa_task("other-project", "milestone:project:round-10:1")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        store
+            .existing_milestone_qa_task("project", "milestone:project:round-10:1")
+            .unwrap()
+            .as_deref(),
+        Some("qa-proj-1")
+    );
+    let mut other_task = Task::new_report_only(
+        Identity {
+            id: "qa-other-1".into(),
+            reference: "milestone:other-project:round-10:1".into(),
+            repository: "example/repo".into(),
+            base: "main".into(),
+            entry: Entry::Brief,
+            origin_thread: None,
+        },
+        "---\nqueue:\n  complexity: medium\n  lanes: [qa]\n  reportOnly: true\n  reportLane: qa\n---\nQA".into(),
+        "other-project".into(),
+        Some(("qa".into(), pin_head.clone())),
+    );
+    other_task.reconcile(&obs);
+    assert!(
+        store
+            .admit_milestone_qa_task(
+                "other-project",
+                "round-10",
+                1,
+                pin,
+                &other_task,
+                &EventDraft {
+                    at: 105,
+                    kind: "admitted".into(),
+                    detail: "Nucleus".into(),
+                },
+                TaskAdmissionFacts::default(),
+                105,
+            )
+            .unwrap()
+            .is_some()
+    );
+
+    let pass_doc = format!(
+        "```yaml\npinSha: {pin}\nverdict: pass\nslices:\n  - selector: engine:nextest\n    runKey: pass-1\n    exitCode: 0\n    counts: \"5 passed\"\n    log: effigy run logs pass-1\n    failing: false\nfaults: []\n```\n"
+    );
+    let qa_lane = store
+        .put_lane(
+            "project",
+            "qa",
+            1,
+            LaneDocument {
+                title: "QA".into(),
+                aim: "Ship".into(),
+                document: pass_doc,
+            },
+            STAMP,
+        )
+        .unwrap();
+    let row = store.row("qa-proj-1").unwrap().unwrap();
+    let cred = qa_task
+        .reserve_grouped_launch(
+            &obs,
+            LaunchInputs {
+                scratch: None,
+                thread: "qa-worker".into(),
+                started_at: 110,
+                input: "qa".into(),
+            },
+            &[9; 32],
+            None,
+            "grp".into(),
+        )
+        .unwrap();
+    let inst = qa_task.run().unwrap().launch().instance.clone();
+    qa_task.record_send(&inst, 111).unwrap();
+    qa_task
+        .record_report(
+            &inst,
+            cred.as_bytes(),
+            Report::ReportReady(ReportDelivery {
+                artifact: Some(qa_lane.artifact()),
+                headline: None,
+                summary: "Green".into(),
+                head: Some(pin_head),
+            }),
+        )
+        .unwrap();
+    obs.host = Observed::Known(nucleus_core::Host::Current {
+        instance: inst,
+        state: RunState::Ended,
+    });
+    qa_task.reconcile(&obs);
+    qa_task
+        .command(
+            nucleus_core::Command::Complete {
+                version: row.version,
+                artifact: qa_lane.artifact(),
+                reason: "Accept green milestone QA".into(),
+            },
+            &Authority::Planner {
+                actor: "planner".into(),
+            },
+            &obs,
+        )
+        .unwrap();
+    store
+        .save_accounted(
+            &row,
+            &qa_task,
+            &EventDraft {
+                at: 120,
+                kind: "completed".into(),
+                detail: String::new(),
+            },
+            None,
+            nucleus_store::AllowanceObservation {
+                elapsed_ms: 0,
+                charging: false,
+                extension: None,
+            },
+            true,
+        )
+        .unwrap();
+
+    assert!(store.reconcile_milestones_store(125, |_| true).unwrap());
+    let settled = store.milestone("project", "round-10").unwrap().unwrap();
+    assert_eq!(settled.status, MilestoneStatus::Settled);
+    assert_eq!(settled.outcome, Some(MilestoneOutcome::Passed));
+    assert!(settled.members.iter().all(|m| {
+        m.state == MilestoneMemberState::Ended
+            && m.ended_reason == Some(MilestoneMemberEndReason::Settled)
+            && m.reason.as_deref() == Some("Milestone QA passed")
+    }));
+    let barrier = settled.current_barrier.as_ref().unwrap();
+    assert_eq!(barrier.state, MilestoneBarrierState::Closed);
+    assert_eq!(barrier.verdict, Some(MilestoneQaVerdict::Pass));
+    assert_eq!(settled.pending_wakeups.len(), 1);
+    let wake = &settled.pending_wakeups[0];
+    assert_eq!(wake.transition, MilestoneWakeupTransition::MilestoneSettled);
+    assert_eq!(wake.payload["outcome"], "passed");
+    assert_eq!(wake.payload["qa"]["pinSha"], pin);
+    assert_eq!(wake.payload["qa"]["verdict"], "pass");
+    assert_eq!(wake.payload["openPapercuts"][0]["id"], "pc-1");
+    assert_eq!(wake.payload["nextLanes"][0]["key"], "next-proj");
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers member_dropped retirement, late verdict ignored after retirement, qa_cancelled, and cancel wakeup"
+)]
+fn milestone_dropped_retirement_late_verdict_qa_cancelled_and_cancel_wakeup() {
+    use nucleus_core::{
+        Command, Entry, Head, Identity, LaunchInputs, MilestoneQaVerdict, Observation, Observed,
+        Report, ReportDelivery, RunState, Task, Workspace,
+    };
+    use nucleus_store::{
+        EventDraft, TaskAdmissionFacts,
+        planning::{
+            CreateMilestoneInput, MilestoneBarrierState, MilestoneMemberEndReason,
+            MilestoneMemberState, MilestoneOutcome, MilestoneRetiredCause, MilestoneStatus,
+            MilestoneTargetKind, MilestoneWaitingState, MilestoneWakeupTransition,
+        },
+    };
+
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    for key in ["qa", "r1", "r2"] {
+        store
+            .put_lane(
+                "project",
+                key,
+                0,
+                LaneDocument {
+                    title: key.into(),
+                    aim: "Ship".into(),
+                    document: String::new(),
+                },
+                STAMP,
+            )
+            .unwrap();
+    }
+    let created = store
+        .create_milestone(
+            "project",
+            &CreateMilestoneInput {
+                id: Some("ms-edge".into()),
+                title: "Edge Transitions".into(),
+                scope: "Verify retirement, late verdict, cancel".into(),
+                target_kind: MilestoneTargetKind::MilestoneQa,
+                report_lane_key: Some("qa".into()),
+                lanes: vec!["r1".into(), "r2".into()],
+            },
+            Some("req-create-ms-edge"),
+            STAMP,
+        )
+        .unwrap();
+    store
+        .activate_milestone(
+            "project",
+            "ms-edge",
+            created.milestone.revision,
+            None,
+            STAMP,
+        )
+        .unwrap();
+    for key in ["r1", "r2"] {
+        store
+            .set_lane_status(
+                "project",
+                key,
+                LaneDisposition::Done {
+                    note: "Done".into(),
+                },
+                STAMP,
+            )
+            .unwrap();
+    }
+
+    let pin = "22222222222222222222222222222222222222ab";
+    let pin_head: Head = pin.parse().unwrap();
+    let mut qa1 = Task::new_report_only(
+        Identity {
+            id: "qa-edge-1".into(),
+            reference: "milestone:project:ms-edge:1".into(),
+            repository: "example/repo".into(),
+            base: "main".into(),
+            entry: Entry::Brief,
+            origin_thread: None,
+        },
+        "---\nqueue:\n  complexity: medium\n  lanes: [qa]\n  reportOnly: true\n  reportLane: qa\n---\nQA".into(),
+        "project".into(),
+        Some(("qa".into(), pin_head.clone())),
+    );
+    let mut obs1 = Observation {
+        host: Observed::Unknown,
+        forge: Observed::Known(nucleus_core::Forge::Absent),
+        workspace: Observed::Known(Workspace::Clean(pin_head.clone())),
+    };
+    qa1.reconcile(&obs1);
+    store
+        .admit_milestone_qa_task(
+            "project",
+            "ms-edge",
+            1,
+            pin,
+            &qa1,
+            &EventDraft {
+                at: 100,
+                kind: "admitted".into(),
+                detail: "Nucleus".into(),
+            },
+            TaskAdmissionFacts::default(),
+            100,
+        )
+        .unwrap();
+
+    // Dropping a done member retires attempt 1 with `member_dropped` and returns to `open`.
+    store
+        .set_lane_status(
+            "project",
+            "r2",
+            LaneDisposition::Dropped {
+                note: "Cut from milestone".into(),
+            },
+            STAMP,
+        )
+        .unwrap();
+    let after_drop = store.milestone("project", "ms-edge").unwrap().unwrap();
+    assert_eq!(after_drop.status, MilestoneStatus::Open);
+    assert_eq!(
+        after_drop.waiting_state,
+        Some(MilestoneWaitingState::OpenMembers)
+    );
+    assert_eq!(after_drop.barriers[0].state, MilestoneBarrierState::Retired);
+    assert_eq!(
+        after_drop.barriers[0].retired_cause,
+        Some(MilestoneRetiredCause::MemberDropped)
+    );
+    assert!(after_drop.pending_wakeups.iter().any(|w| {
+        w.transition == MilestoneWakeupTransition::MilestoneAttemptRetired
+            && w.payload["retiredCause"] == "member_dropped"
+    }));
+
+    // Completing the retired attempt's QA task after retirement does not touch the milestone.
+    let pass_doc = format!(
+        "```yaml\npinSha: {pin}\nverdict: pass\nslices:\n  - selector: engine:nextest\n    runKey: late-1\n    exitCode: 0\n    counts: \"1 passed\"\n    log: log\n    failing: false\nfaults: []\n```\n"
+    );
+    let qa_lane = store
+        .put_lane(
+            "project",
+            "qa",
+            1,
+            LaneDocument {
+                title: "QA".into(),
+                aim: "Ship".into(),
+                document: pass_doc,
+            },
+            STAMP,
+        )
+        .unwrap();
+    let row1 = store.row("qa-edge-1").unwrap().unwrap();
+    let cred1 = qa1
+        .reserve_grouped_launch(
+            &obs1,
+            LaunchInputs {
+                scratch: None,
+                thread: "qa-worker".into(),
+                started_at: 110,
+                input: "qa".into(),
+            },
+            &[8; 32],
+            None,
+            "grp".into(),
+        )
+        .unwrap();
+    let inst1 = qa1.run().unwrap().launch().instance.clone();
+    qa1.record_send(&inst1, 111).unwrap();
+    qa1.record_report(
+        &inst1,
+        cred1.as_bytes(),
+        Report::ReportReady(ReportDelivery {
+            artifact: Some(qa_lane.artifact()),
+            headline: None,
+            summary: "Late green".into(),
+            head: Some(pin_head.clone()),
+        }),
+    )
+    .unwrap();
+    obs1.host = Observed::Known(nucleus_core::Host::Current {
+        instance: inst1,
+        state: RunState::Ended,
+    });
+    qa1.reconcile(&obs1);
+    qa1.command(
+        Command::Complete {
+            version: row1.version,
+            artifact: qa_lane.artifact(),
+            reason: "Late verdict".into(),
+        },
+        &Authority::Planner {
+            actor: "planner".into(),
+        },
+        &obs1,
+    )
+    .unwrap();
+    store
+        .save_accounted(
+            &row1,
+            &qa1,
+            &EventDraft {
+                at: 120,
+                kind: "completed".into(),
+                detail: String::new(),
+            },
+            None,
+            nucleus_store::AllowanceObservation {
+                elapsed_ms: 0,
+                charging: false,
+                extension: None,
+            },
+            true,
+        )
+        .unwrap();
+    assert!(!store.reconcile_milestones_store(125, |_| true).unwrap());
+    let still_open = store.milestone("project", "ms-edge").unwrap().unwrap();
+    assert_eq!(still_open.status, MilestoneStatus::Open);
+    assert!(still_open.barriers[0].verdict.is_none());
+
+    // Bring r2 back through Open -> Done -> starts attempt 2, then cancel its QA task -> qa_failed(qa_cancelled).
+    store
+        .set_lane_status("project", "r2", LaneDisposition::Open, STAMP)
+        .unwrap();
+    store
+        .set_lane_status(
+            "project",
+            "r2",
+            LaneDisposition::Done {
+                note: "Re-completed".into(),
+            },
+            STAMP,
+        )
+        .unwrap();
+    let mut qa2 = Task::new_report_only(
+        Identity {
+            id: "qa-edge-2".into(),
+            reference: "milestone:project:ms-edge:2".into(),
+            repository: "example/repo".into(),
+            base: "main".into(),
+            entry: Entry::Brief,
+            origin_thread: None,
+        },
+        "---\nqueue:\n  complexity: medium\n  lanes: [qa]\n  reportOnly: true\n  reportLane: qa\n---\nQA".into(),
+        "project".into(),
+        Some(("qa".into(), pin_head.clone())),
+    );
+    let obs2 = Observation {
+        host: Observed::Unknown,
+        forge: Observed::Known(nucleus_core::Forge::Absent),
+        workspace: Observed::Known(Workspace::Clean(pin_head)),
+    };
+    qa2.reconcile(&obs2);
+    store
+        .admit_milestone_qa_task(
+            "project",
+            "ms-edge",
+            2,
+            pin,
+            &qa2,
+            &EventDraft {
+                at: 200,
+                kind: "admitted".into(),
+                detail: "Nucleus".into(),
+            },
+            TaskAdmissionFacts::default(),
+            200,
+        )
+        .unwrap();
+    let row2 = store.row("qa-edge-2").unwrap().unwrap();
+    qa2.command(
+        Command::Cancel,
+        &Authority::Planner {
+            actor: "planner".into(),
+        },
+        &obs2,
+    )
+    .unwrap();
+    store
+        .save_accounted(
+            &row2,
+            &qa2,
+            &EventDraft {
+                at: 210,
+                kind: "cancelled".into(),
+                detail: String::new(),
+            },
+            None,
+            nucleus_store::AllowanceObservation {
+                elapsed_ms: 0,
+                charging: false,
+                extension: None,
+            },
+            true,
+        )
+        .unwrap();
+    assert!(store.reconcile_milestones_store(215, |_| true).unwrap());
+    let qa_failed = store.milestone("project", "ms-edge").unwrap().unwrap();
+    assert_eq!(qa_failed.status, MilestoneStatus::QaFailed);
+    let failed_barrier = qa_failed.current_barrier.as_ref().unwrap();
+    assert_eq!(failed_barrier.state, MilestoneBarrierState::Closed);
+    assert_eq!(failed_barrier.cause.as_deref(), Some("qa_cancelled"));
+    assert_eq!(failed_barrier.verdict, Some(MilestoneQaVerdict::Incomplete));
+    assert!(qa_failed.pending_wakeups.iter().any(|w| {
+        w.transition == MilestoneWakeupTransition::MilestoneQaFailed
+            && w.payload["cause"] == "qa_cancelled"
+            && w.payload["nextAction"] == "reopen"
+    }));
+
+    // Cancel the qa_failed milestone -> status cancelled, memberships ended cancelled, milestone_settled wakeup.
+    let cancelled = store
+        .cancel_milestone(
+            "project",
+            "ms-edge",
+            qa_failed.revision,
+            "Superseded by next cycle",
+            None,
+            STAMP,
+        )
+        .unwrap()
+        .milestone;
+    assert_eq!(cancelled.status, MilestoneStatus::Cancelled);
+    assert_eq!(cancelled.outcome, Some(MilestoneOutcome::Cancelled));
+    assert!(cancelled.members.iter().all(|m| {
+        m.state == MilestoneMemberState::Ended
+            && m.ended_reason == Some(MilestoneMemberEndReason::Cancelled)
+    }));
+    let settled_wake = cancelled
+        .pending_wakeups
+        .iter()
+        .find(|w| w.transition == MilestoneWakeupTransition::MilestoneSettled)
+        .unwrap();
+    assert_eq!(settled_wake.payload["outcome"], "cancelled");
 }

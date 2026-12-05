@@ -33,7 +33,7 @@ use super::*;
 
 pub(super) const REPOSITORY: &str = "inflatable-cookie/nucleus-fixture";
 pub(super) const REGISTERED_PROJECT: &str = "fixture-product";
-const HOST_PROJECT: &str = "local-fixture";
+pub(super) const HOST_PROJECT: &str = "local-fixture";
 const PR: &str = "https://github.com/inflatable-cookie/nucleus-fixture/pull/1";
 
 pub(super) fn author_declaration() -> AuthorDeclaration {

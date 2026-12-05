@@ -1962,6 +1962,13 @@ impl IntoResponse for ApiError {
                         nucleus_store::StoreError::MilestoneConflict { current }
                         | nucleus_store::StoreError::MilestoneStateConflict { current, .. },
                     ) => json!({ "error": error.to_string(), "currentRevision": current }),
+                    ServiceError::Store(nucleus_store::StoreError::MilestoneStaleAttempt {
+                        current,
+                    }) => json!({
+                        "error": error.to_string(),
+                        "code": "stale_attempt",
+                        "currentRevision": current,
+                    }),
                     ServiceError::Store(
                         nucleus_store::StoreError::MilestoneMembershipConflict { lane, milestone },
                     ) => json!({
@@ -2061,6 +2068,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
             | nucleus_store::StoreError::SequenceFence(_)
             | nucleus_store::StoreError::MilestoneConflict { .. }
             | nucleus_store::StoreError::MilestoneStateConflict { .. }
+            | nucleus_store::StoreError::MilestoneStaleAttempt { .. }
             | nucleus_store::StoreError::MilestoneMembershipConflict { .. }
             | nucleus_store::StoreError::MilestoneRule(_)
             | nucleus_store::StoreError::PlanningConflict

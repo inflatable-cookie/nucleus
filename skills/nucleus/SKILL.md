@@ -73,6 +73,25 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   drift. See
   [Spec 074](../../docs/knowledge/specs/074-lane-sequencing.md#check-in-and-re-authorization)
   for the fences and recovery rules.
+- Group parallel lanes under a scope-bound milestone (`milestone_qa`, `release`,
+  or `checkpoint`) using `milestone.list`, `milestone.get`, `milestone.add`
+  (JSON on stdin with `--request-id`), `milestone.edit`, `milestone.lane.add`,
+  `milestone.lane.remove`, `milestone.activate`, `milestone.reopen`,
+  `milestone.cancel`, `milestone.close`, `milestone.wakeups`, and
+  `milestone.wakeup.acknowledge` (or MCP `milestone_*` and `attention_list`).
+  Assemble and edit scope in `draft`, then `milestone.activate`. Once all
+  member lanes reach `done` (and any lane sequence finishes), the barrier
+  starts automatically: `milestone_qa` and `release` pin `origin/main` and run
+  report-only Milestone QA (`milestone-qa.md`), while `checkpoint` (and
+  `release` after green QA) enter `check_in` and wake the project's planner
+  thread for direct operator–planner conversation (no Inbox `planning_decisions`
+  card). Record explicit operator confirmation with `milestone.close [PROJECT]
+  ID REVISION --outcome release_approved|checked|held|redirected --reason TEXT`
+  (`--outcome` is required for `release` and defaults to `checked` for
+  `checkpoint`; use `--relayed QUOTE` when quoting chat), and acknowledge handled
+  wakeups with `milestone.wakeup.acknowledge [PROJECT] ID`. Settlement wakes the
+  planner with outcomes, open papercuts, and `next`-horizon lanes to propose
+  the next milestone. See [Spec 075](../../docs/knowledge/specs/075-milestones.md).
 - Use one batch task for a highly repetitive sweep across hundreds or
   thousands of items in one repository. For ordinary work, keep one task per
   item. A batch uses one brief and a separate manifest, split into bounded

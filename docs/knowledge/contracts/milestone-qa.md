@@ -102,6 +102,28 @@ was skipped or not reached; `pass`, `fail` or `incomplete` with the runner's own
 exit status and counts; execution and cleanup faults named separately; and the
 logs plus durable run keys.
 
+Include a machine-readable YAML block (as document frontmatter or a fenced
+````yaml` block) with a `verdict` line (`pass`, `fail` or `incomplete`), the
+pinned commit `pinSha`, a `slices` block, and a separate `faults` list so
+milestone barriers can verify the pinned SHA and extract slice evidence:
+
+```yaml
+pinSha: "<full-40-char-sha>"
+verdict: pass # pass | fail | incomplete
+slices:
+  - selector: "engine:fmt"
+    runKey: "qa-<sha7>-engine-fmt"
+    exitCode: 0
+    counts: "1 passed, 0 failed, 0 skipped"
+    log: "effigy run logs qa-<sha7>-engine-fmt"
+    failing: false
+faults: []
+```
+
+Each slice carries its `selector`, `runKey`, `exitCode`, test `counts`, retained
+`log` reference, and a boolean `failing` flag. Record execution or cleanup
+faults in `faults` apart from `slices`.
+
 An infrastructure, log or teardown fault never overwrites a recorded test
 result, and never turns an unfinished scope into a pass: unproved scope stays
 `incomplete`. File repair work from a failing slice only once it is proven a

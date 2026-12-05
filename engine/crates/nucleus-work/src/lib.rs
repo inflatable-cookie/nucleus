@@ -889,8 +889,11 @@ impl Checkout<'_> {
         }
     }
 
-    // Fetch only the configured base into its remote-tracking ref.
-    fn fetch_base(&self, base: &str) -> Result<Head, WorkError> {
+    /// Fetch only the configured base into its remote-tracking ref.
+    ///
+    /// # Errors
+    /// Returns an error if Git fetch fails or the remote tracking ref cannot be read.
+    pub fn fetch_base(&self, base: &str) -> Result<Head, WorkError> {
         let tracking = format!("refs/remotes/origin/{base}");
         {
             let _step = self.admit()?;

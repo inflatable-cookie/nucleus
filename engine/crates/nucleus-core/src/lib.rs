@@ -4,6 +4,7 @@ pub mod batch;
 pub mod acp;
 mod command;
 mod decision;
+pub mod milestone_qa;
 mod model;
 pub mod profiles;
 
@@ -11,6 +12,10 @@ pub use command::{Answer, Command, CommandError};
 pub use decision::{
     Action, CheckState, CloseWorkspace, Forge, Host, Launch, Observation, Observed, RetainedThread,
     RunState, WaitReason, Workspace, decide,
+};
+pub use milestone_qa::{
+    MilestoneQaEvaluation, MilestoneQaRecord, MilestoneQaSlice, MilestoneQaVerdict,
+    evaluate_milestone_qa_record, parse_milestone_qa_record,
 };
 pub use model::{
     Acceptance, AuthorDeclaration, Authority, Brief, CallbackCredential, Entry, Head, Hold, HoldBy,
