@@ -21,8 +21,21 @@ import { isRustRefusal } from "./rust-board";
 export const MCP_TOKENS_KEY = ["nucleus", "mcp-tokens"] as const;
 
 type PendingReconcile =
-  | { kind: "create"; name: string; detail: string }
-  | { kind: "revoke"; tokenId: string; tokenName: string; detail: string };
+  | {
+      kind: "create";
+      name: string;
+      detail: string;
+      knownIdsBefore: ReadonlySet<string> | null;
+      status: "refresh-failed" | "uncertain-absent";
+      readError?: string;
+    }
+  | {
+      kind: "revoke";
+      tokenId: string;
+      tokenName: string;
+      detail: string;
+      readError: string;
+    };
 
 type Notice = { text: string; tone: "danger" | "warning" };
 
@@ -71,6 +84,16 @@ function formatTimestamp(ms: number): string {
   return formatLocalDateTime(new Date(ms).toISOString());
 }
 
+function reconcilePrompt(pending: PendingReconcile): string {
+  if (pending.kind === "create") {
+    if (pending.status === "uncertain-absent") {
+      return `Creation of "${pending.name}" was not confirmed (${pending.detail}). Refreshed token metadata does not currently show a new active token with that name, though an in-flight write may still complete. Refresh again before retrying or dismiss to continue.`;
+    }
+    return `Could not confirm whether "${pending.name}" was created (${pending.detail}), and refreshing token metadata failed (${pending.readError ?? "unknown error"}). Refresh token metadata before retrying so you do not create an unshown orphan.`;
+  }
+  return `Could not confirm revocation for "${pending.tokenName}" (${pending.detail}), and refreshing token metadata failed (${pending.readError}). Refresh token metadata to inspect its status.`;
+}
+
 export function McpTokensSettings({
   c,
   inset,
@@ -110,36 +133,67 @@ export function McpTokensSettings({
   function settlePending(
     pending: PendingReconcile,
     fresh: McpToken[],
-  ): Notice {
+  ): { nextPending: PendingReconcile | null; notice: Notice } {
     if (pending.kind === "create") {
-      const committed = fresh.find(
+      const matchingActive = fresh.find(
         (entry) => entry.revokedAtMs === null && entry.name === pending.name,
       );
-      if (committed) {
+      if (matchingActive) {
+        if (pending.knownIdsBefore === null) {
+          return {
+            nextPending: null,
+            notice: {
+              tone: "warning",
+              text: `Creation of "${pending.name}" was not confirmed (${pending.detail}). An active token named "${pending.name}" is listed below, but prior token metadata was unavailable so it may be pre-existing; inspect it before taking action.`,
+            },
+          };
+        }
+        if (pending.knownIdsBefore.has(matchingActive.id)) {
+          return {
+            nextPending: null,
+            notice: {
+              tone: "warning",
+              text: `An active token named "${pending.name}" already existed before this request, and creation was not confirmed (${pending.detail}). The existing token was left untouched.`,
+            },
+          };
+        }
         setName("");
         return {
-          tone: "warning",
-          text: `Token "${pending.name}" was created, but its response was lost so its one-time secret cannot be shown. Revoke "${pending.name}" before creating a replacement.`,
+          nextPending: null,
+          notice: {
+            tone: "warning",
+            text: `A new active token named "${pending.name}" appeared after the unconfirmed create, so its one-time secret cannot be viewed. Inspect it below or revoke it if you need a new secret.`,
+          },
         };
       }
       return {
-        tone: "warning",
-        text: `Token creation was unconfirmed (${pending.detail}). Refreshed token metadata shows "${pending.name}" is not active.`,
+        nextPending: { ...pending, status: "uncertain-absent", readError: undefined },
+        notice: {
+          tone: "warning",
+          text: `Creation of "${pending.name}" remains unconfirmed (${pending.detail}).`,
+        },
       };
     }
+
     const current = fresh.find((entry) => entry.id === pending.tokenId);
     if (!current || current.revokedAtMs !== null) {
       if (createdToken?.id === pending.tokenId) {
         setCreatedToken(null);
       }
       return {
-        tone: "warning",
-        text: `Revocation for "${pending.tokenName}" was unconfirmed, and refreshed token metadata confirms it is now revoked.`,
+        nextPending: null,
+        notice: {
+          tone: "warning",
+          text: `Revocation for "${pending.tokenName}" was unconfirmed, and refreshed token metadata confirms it is now revoked.`,
+        },
       };
     }
     return {
-      tone: "warning",
-      text: `Could not confirm revocation for "${pending.tokenName}" (${pending.detail}). Refreshed metadata shows it is still active; you can revoke it again.`,
+      nextPending: null,
+      notice: {
+        tone: "warning",
+        text: `Revocation for "${pending.tokenName}" was not confirmed (${pending.detail}). Refreshed metadata still shows it active (an in-flight revoke may still finish); refresh again or try revoking again.`,
+      },
     };
   }
 
@@ -147,8 +201,9 @@ export function McpTokensSettings({
     try {
       const result = await tokensQuery.refetch({ throwOnError: true });
       const fresh = result.data ?? [];
-      setPendingReconcile(null);
-      setNotice(settlePending(pending, fresh));
+      const settled = settlePending(pending, fresh);
+      setPendingReconcile(settled.nextPending);
+      setNotice(settled.nextPending ? null : settled.notice);
     } catch (readFailure) {
       if (
         pending.kind === "revoke" &&
@@ -157,14 +212,13 @@ export function McpTokensSettings({
         // Never keep a potentially-revoked plaintext secret displayed as active.
         setCreatedToken(null);
       }
-      setPendingReconcile(pending);
-      setNotice({
-        tone: "warning",
-        text:
-          pending.kind === "create"
-            ? `Could not confirm whether "${pending.name}" was created (${pending.detail}), and refreshing token metadata failed (${errorText(readFailure)}). Refresh token metadata before retrying so you do not create an unshown orphan.`
-            : `Could not confirm revocation for "${pending.tokenName}" (${pending.detail}), and refreshing token metadata failed (${errorText(readFailure)}). Refresh token metadata to inspect its status.`,
-      });
+      const message = errorText(readFailure);
+      setPendingReconcile(
+        pending.kind === "create"
+          ? { ...pending, status: "refresh-failed", readError: message }
+          : { ...pending, readError: message },
+      );
+      setNotice(null);
     }
   }
 
@@ -191,6 +245,10 @@ export function McpTokensSettings({
   async function createToken() {
     const trimmed = name.trim();
     if (!trimmed || busy || pendingReconcile?.kind === "create") return;
+    const knownIdsBefore =
+      tokensQuery.isSuccess && Array.isArray(tokensQuery.data)
+        ? new Set(tokensQuery.data.map((entry) => entry.id))
+        : null;
     setBusy(true);
     setNotice(null);
     setCopiedTarget(null);
@@ -213,6 +271,8 @@ export function McpTokensSettings({
           kind: "create",
           name: trimmed,
           detail: errorText(failure),
+          knownIdsBefore,
+          status: "refresh-failed",
         });
       }
     } finally {
@@ -245,6 +305,7 @@ export function McpTokensSettings({
           tokenId: token.id,
           tokenName: token.name,
           detail: errorText(failure),
+          readError: "",
         });
       }
     } finally {
@@ -407,19 +468,20 @@ export function McpTokensSettings({
           </View>
         )}
 
-        {notice && (
-          <View style={row}>
-            <Text
-              accessibilityRole="alert"
-              style={{
-                color: notice.tone === "warning" ? r.warning : r.danger,
-                flex: 1,
-                flexShrink: 1,
-              }}
-            >
-              {notice.text}
+        {pendingReconcile && (
+          <View
+            accessibilityLabel="MCP token reconciliation"
+            style={{
+              gap: space.xs,
+              padding: space.md,
+              borderRadius: radius.card,
+              backgroundColor: toneWash(r.warning, r.section),
+            }}
+          >
+            <Text accessibilityRole="alert" style={{ color: r.warning }}>
+              {reconcilePrompt(pendingReconcile)}
             </Text>
-            {pendingReconcile && (
+            <View style={row}>
               <Button
                 small
                 c={c}
@@ -428,8 +490,31 @@ export function McpTokensSettings({
                 disabled={busy}
                 onPress={() => void retryRefresh()}
               />
-            )}
+              {pendingReconcile.kind === "create" &&
+                pendingReconcile.status === "uncertain-absent" && (
+                  <Button
+                    small
+                    c={c}
+                    text="Dismiss"
+                    label="Dismiss unconfirmed create"
+                    disabled={busy}
+                    onPress={() => setPendingReconcile(null)}
+                  />
+                )}
+            </View>
           </View>
+        )}
+
+        {notice && (
+          <Text
+            accessibilityRole="alert"
+            style={{
+              color: notice.tone === "warning" ? r.warning : r.danger,
+              flexShrink: 1,
+            }}
+          >
+            {notice.text}
+          </Text>
         )}
       </Section>
 

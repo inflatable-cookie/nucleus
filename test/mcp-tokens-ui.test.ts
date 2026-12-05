@@ -250,15 +250,21 @@ test("McpTokensSettings reconciles committed creates and revokes when responses 
   await settle(() => Boolean(ui.query("Revoke orphan-candidate")));
   assert.equal(createCalls, 1, "must not retry unconfirmed POST create");
   assert.equal(ui.query("Plaintext MCP token"), undefined);
-  assert.match(ui.text(), /one-time secret cannot be shown/i);
-  assert.match(ui.text(), /Revoke "orphan-candidate" before creating a replacement/);
+  assert.match(ui.text(), /one-time secret cannot be viewed/i);
 
-  // 2. Committed create where both POST and initial GET fail offers Retry refresh and blocks duplicate create.
+  // 2. Unconfirmed create + failed GET keeps Retry refresh available even after editing name and copying endpoint.
   failGet = true;
   ui.type("Token name", "second-orphan");
   ui.press("Create token");
   await settle(() => Boolean(ui.query("Retry refresh MCP tokens")));
   assert.equal(createCalls, 2);
+  ui.type("Token name", "edited-while-pending");
+  ui.press("Copy MCP endpoint URL");
+  await settle(() => ui.text().includes("Copied"));
+  assert.ok(
+    ui.query("Retry refresh MCP tokens"),
+    "editing name or copying endpoint must keep Retry refresh available",
+  );
   assert.equal(ui.get("Create token").props.accessibilityState.disabled, true);
   failGet = false;
   ui.press("Retry refresh MCP tokens");
@@ -299,4 +305,97 @@ test("McpTokensSettings reconciles committed creates and revokes when responses 
       ui.text().includes("confirms it is now revoked"),
   );
   assert.equal(revokeCalls, 2);
+});
+
+test("McpTokensSettings preserves uncertainty for pre-existing same-name tokens and delayed in-flight creates", async (t) => {
+  const { McpTokensSettings } = await import("../client/web/mcp-tokens");
+  const createdMs = 1_800_000_000_000;
+  let tokens: McpToken[] = [
+    {
+      id: "tok-existing",
+      name: "gemini-desktop",
+      createdAtMs: createdMs,
+      lastUsedAtMs: createdMs + 1000,
+      revokedAtMs: null,
+    },
+  ];
+  let postAttempts = 0;
+  let mode: "fail-before-service" | "delayed-commit" = "fail-before-service";
+  let delayedCommitReady = false;
+
+  const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    const body = typeof init?.body === "string" ? init.body : undefined;
+
+    if (method === "GET" && url === "/api/engine/settings/mcp-tokens") {
+      if (mode === "delayed-commit" && delayedCommitReady) {
+        if (!tokens.some((entry) => entry.id === "tok-delayed")) {
+          tokens = [
+            ...tokens,
+            {
+              id: "tok-delayed",
+              name: "delayed-client",
+              createdAtMs: createdMs + 5000,
+              lastUsedAtMs: null,
+              revokedAtMs: null,
+            },
+          ];
+        }
+      }
+      return Response.json(tokens);
+    }
+    if (method === "POST" && url === "/api/engine/settings/mcp-tokens") {
+      postAttempts += 1;
+      void body;
+      throw new Error("network response lost");
+    }
+    return new Response(JSON.stringify({ error: "unexpected route" }), {
+      status: 404,
+    });
+  }) as typeof fetch;
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const ui = mount(
+    h(QueryClientProvider, {
+      client,
+      children: h(McpTokensSettings, {
+        c: colors,
+        inset: 16,
+        fetcher,
+        endpoint: "http://127.0.0.1:4319/mcp",
+        copy: () => true,
+      }),
+    }),
+  );
+  t.after(() => ui.update(h("View")));
+
+  await settle(() => Boolean(ui.query("Revoke gemini-desktop")));
+
+  // 1. Pre-existing active token with same name: never tell operator to revoke it as newly created.
+  mode = "fail-before-service";
+  ui.type("Token name", "gemini-desktop");
+  ui.press("Create token");
+  await settle(() => ui.text().includes("already existed before this request"));
+  assert.equal(postAttempts, 1);
+  assert.doesNotMatch(ui.text(), /Revoke "gemini-desktop" before creating/i);
+  assert.ok(ui.query("Revoke gemini-desktop"));
+
+  // 2. Write still in flight during initial refresh, then commits before second refresh.
+  mode = "delayed-commit";
+  ui.type("Token name", "delayed-client");
+  ui.press("Create token");
+  await settle(() => Boolean(ui.query("Retry refresh MCP tokens")));
+  assert.equal(postAttempts, 2);
+  assert.match(ui.text(), /in-flight write may still complete/i);
+  assert.equal(ui.get("Create token").props.accessibilityState.disabled, true);
+
+  delayedCommitReady = true;
+  ui.press("Retry refresh MCP tokens");
+  await settle(() => Boolean(ui.query("Revoke delayed-client")));
+  assert.equal(postAttempts, 2, "must not send a second POST create");
+  assert.match(ui.text(), /A new active token named "delayed-client" appeared/i);
+  assert.equal(ui.query("Retry refresh MCP tokens"), undefined);
 });
