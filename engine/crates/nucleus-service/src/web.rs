@@ -256,7 +256,7 @@ fn routes(
         .route("/v1/tasks/{id}/next", get(next))
         .route("/v1/health", get(settings::health))
         .merge(github_accounts::routes("/v1/settings/github-accounts"))
-        .merge(mcp_tokens::routes())
+        .merge(mcp_tokens::routes("/v1/settings/mcp-tokens"))
         .route(
             "/v1/settings/{domain}",
             get(settings::get).put(settings::put),

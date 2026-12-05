@@ -175,6 +175,7 @@ export function WebApp() {
               "project-settings",
               "capacity-state",
               "hosts",
+              "mcp-tokens",
             ].some((key) => key === area) ||
             (area === "github-accounts" && detail === "settings"),
         });

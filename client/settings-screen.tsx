@@ -33,6 +33,7 @@ import { DispatchLimits, type PendingOverrideRemovalPhase } from "./limits";
 import { HostsPanel } from "./hosts-settings";
 import { ProjectsSection } from "./projects-settings";
 import { GitHubReviewerSettings } from "./web/github-reviewer-settings";
+import { McpTokensSettings } from "./web/mcp-tokens";
 import { DevicesSettings } from "./web/device-pairing";
 /** A board from a service that predates Spec 052 carries no dispatch routing policy. */
 
@@ -293,7 +294,9 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
               label: view.label,
             }))
             .filter(
-              (tab) => tab.id !== "github-accounts" || canManageGitHub,
+              (tab) =>
+                (tab.id !== "github-accounts" && tab.id !== "mcp-tokens") ||
+                canManageGitHub,
             )}
           value={settingsTab}
           onChange={setSettingsTab}
@@ -495,6 +498,9 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
           )}
           {settingsTab === "github-accounts" && canManageGitHub && (
             <GitHubReviewerSettings c={c} inset={inset} />
+          )}
+          {settingsTab === "mcp-tokens" && canManageGitHub && (
+            <McpTokensSettings c={c} inset={inset} />
           )}
           {settingsTab === "devices" && <DevicesSettings c={c} inset={inset} />}
         </View>

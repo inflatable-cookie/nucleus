@@ -76,7 +76,7 @@ test("Settings keeps shared sections and the operator GitHub section behind the 
   // Hosts holds the host catalogue and the default host picker (nucleus#1325); Hosts sits after Projects (nucleus#1494).
   // Storage is its own page (nucleus#1526) and holds backups (Spec 070 ruling 17).
   // Telemetry and standalone Backups screens were removed under Spec 070 rulings 16, 17 and 53.
-  assert.equal(settingsViews.length, 7);
+  assert.equal(settingsViews.length, 8);
   assert.deepEqual(
     settingsViews.map((view) => view.label),
     [
@@ -86,6 +86,7 @@ test("Settings keeps shared sections and the operator GitHub section behind the 
       "Hosts",
       "Storage",
       "GitHub",
+      "MCP Tokens",
       "Devices",
     ],
   );
@@ -98,11 +99,13 @@ test("Settings keeps shared sections and the operator GitHub section behind the 
       "Hosts",
       "Storage",
       "GitHub",
+      "MCP",
       "Devices",
     ],
   );
   const operator = settingsViews.filter(
-    ({ id }) => id !== "github-accounts" && id !== "devices",
+    ({ id }) =>
+      id !== "github-accounts" && id !== "mcp-tokens" && id !== "devices",
   );
   for (const views of [operator, [...settingsViews]]) {
     assert.ok(

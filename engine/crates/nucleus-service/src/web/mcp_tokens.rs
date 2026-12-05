@@ -80,10 +80,10 @@ pub async fn authenticate_mcp_token(
     })
 }
 
-pub(super) fn routes() -> Router<Api> {
+pub(super) fn routes(prefix: &str) -> Router<Api> {
     Router::new()
-        .route("/v1/settings/mcp-tokens", get(list).post(create))
-        .route("/v1/settings/mcp-tokens/{id}/revoke", post(revoke))
+        .route(prefix, get(list).post(create))
+        .route(&format!("{prefix}/{{id}}/revoke"), post(revoke))
 }
 fn operator(authority: &Authority) -> Result<(), ApiError> {
     if matches!(authority, Authority::Operator { .. }) {
@@ -124,6 +124,8 @@ async fn create(
             }
             other => ApiError::from(other),
         })?;
+    drop(state);
+    api.service.settings_changes.send_replace(());
     Ok(Json(token))
 }
 
@@ -134,11 +136,12 @@ async fn revoke(
 ) -> Result<Json<McpToken>, ApiError> {
     operator(&authority)?;
     let state = api.service.state.lock().await;
-    Ok(Json(
-        state
-            .store
-            .revoke_mcp_token(&id, i64::try_from(now_ms()).unwrap_or(i64::MAX))
-            .map_err(ApiError::from)?
-            .ok_or_else(|| ApiError::from(nucleus_store::StoreError::PlanningMissing))?,
-    ))
+    let revoked = state
+        .store
+        .revoke_mcp_token(&id, i64::try_from(now_ms()).unwrap_or(i64::MAX))
+        .map_err(ApiError::from)?
+        .ok_or_else(|| ApiError::from(nucleus_store::StoreError::PlanningMissing))?;
+    drop(state);
+    api.service.settings_changes.send_replace(());
+    Ok(Json(revoked))
 }

@@ -1303,3 +1303,88 @@ async fn mcp_cancelled_unbound_task_settles_after_t3_discovery_with_notices_disa
     ))
     .await;
 }
+
+#[tokio::test]
+async fn board_browser_session_manages_mcp_tokens_with_operator_authority() {
+    let (_home, service, api, host) = board_pair_fixture().await;
+    let mut settings_changes = service.settings_changes.subscribe();
+    let cookie = pair_board(&api, &BOARD_KEY).await;
+
+    let initial = browser_request(
+        &api,
+        Method::GET,
+        "/api/engine/settings/mcp-tokens",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(initial.status(), StatusCode::OK);
+    assert_eq!(json_body(initial).await, json!([]));
+
+    let created_response = browser_request(
+        &api,
+        Method::POST,
+        "/api/engine/settings/mcp-tokens",
+        Some(&cookie),
+        Some(&json!({ "name": "gemini-desktop" })),
+    )
+    .await;
+    assert_eq!(created_response.status(), StatusCode::OK);
+    assert!(settings_changes.has_changed().unwrap());
+    settings_changes.borrow_and_update();
+    let created = json_body(created_response).await;
+    let id = created["id"].as_str().unwrap().to_owned();
+    let token = created["token"].as_str().unwrap().to_owned();
+    assert!(token.starts_with("nmcp_"));
+    assert_eq!(created["name"], "gemini-desktop");
+
+    let listed = browser_request(
+        &api,
+        Method::GET,
+        "/api/engine/settings/mcp-tokens",
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let list_body = json_body(listed).await;
+    assert_eq!(list_body.as_array().unwrap().len(), 1);
+    assert_eq!(list_body[0]["id"], id);
+    assert!(list_body[0].get("token").is_none());
+
+    let duplicate = browser_request(
+        &api,
+        Method::POST,
+        "/api/engine/settings/mcp-tokens",
+        Some(&cookie),
+        Some(&json!({ "name": "gemini-desktop" })),
+    )
+    .await;
+    assert_eq!(duplicate.status(), StatusCode::CONFLICT);
+
+    let revoked_response = browser_request(
+        &api,
+        Method::POST,
+        &format!("/api/engine/settings/mcp-tokens/{id}/revoke"),
+        Some(&cookie),
+        Some(&json!({})),
+    )
+    .await;
+    assert_eq!(revoked_response.status(), StatusCode::OK);
+    assert!(settings_changes.has_changed().unwrap());
+    let revoked = json_body(revoked_response).await;
+    assert!(revoked["revokedAtMs"].is_number());
+
+    // Unauthenticated browser requests must be rejected.
+    let unauthenticated = browser_request(
+        &api,
+        Method::GET,
+        "/api/engine/settings/mcp-tokens",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
+
+    host.abort();
+}
