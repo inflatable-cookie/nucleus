@@ -89,6 +89,10 @@ send rules: deliver to the responsible T3 planner when routable; expose pending
 attention for a compatible MCP planner under [Spec 072](072-mcp-server.md).
 An unavailable route keeps attention discoverable. Redelivery after a crash
 uses the same identity; an uncertain native send is not blindly repeated.
+When the final lead of a stage is promoted, its open `ready` wakeups are
+retired in the same transaction. Before delivery, the engine also retires a
+`ready` wakeup if its stage no longer needs promotion under that authorization.
+Partial stages and checkpoint handoffs still receive attention.
 Planner acknowledgement records handling, not promotion or consent. Duplicate
 notifications and interrupted handling are safe because each mutation is fenced
 by revision and current state and promotion is idempotent.

@@ -205,6 +205,66 @@ fn attention(store: &Store) -> Vec<Value> {
 }
 
 #[test]
+fn ready_wakeup_tracks_remaining_promotions_and_next_stage() {
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    fixture(
+        &mut store,
+        vec![stage("first", &["a", "b"]), stage("next", &["c"])],
+    );
+    grant(&mut store, "grant", 1);
+    let wake = attention(&store)[0]["id"].as_str().unwrap().to_owned();
+    let a = request(
+        &assess(
+            &mut store,
+            "a",
+            fence("first", "grant", 1),
+            AssessmentOutcome::Ready,
+            None,
+        )
+        .unwrap(),
+    );
+    let b = request(
+        &assess(
+            &mut store,
+            "b",
+            fence("first", "grant", 1),
+            AssessmentOutcome::Ready,
+            None,
+        )
+        .unwrap(),
+    );
+    promote(&mut store, "a", "task-a", Some(&a), head()).unwrap();
+    assert!(store.lane_wakeup_owed(&wake, 150).unwrap());
+    assert_eq!(attention(&store).len(), 1);
+    promote(&mut store, "b", "task-b", Some(&b), head()).unwrap();
+    assert!(attention(&store).is_empty());
+    assert!(!store.lane_wakeup_owed(&wake, 150).unwrap());
+
+    // A legacy pending wakeup is rechecked and retired at delivery time too.
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    db.execute(
+        "UPDATE lane_step_wakeups SET settled_at=NULL WHERE id=?1",
+        [&wake],
+    )
+    .unwrap();
+    assert!(!store.lane_wakeup_owed(&wake, 150).unwrap());
+    assert!(attention(&store).is_empty());
+    phase(&db, "task-a", "done");
+    phase(&db, "task-b", "done");
+    assert!(reconcile(&mut store));
+    let next = attention(&store);
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0]["stepId"], "next");
+    assert!(
+        store
+            .lane_wakeup_owed(next[0]["id"].as_str().unwrap(), 200)
+            .unwrap()
+    );
+}
+
+#[test]
 fn a_stage_requires_current_authorization_and_every_current_assessment() {
     let scratch = tempfile::tempdir().unwrap();
     let storage = fixture_storage(scratch.path());

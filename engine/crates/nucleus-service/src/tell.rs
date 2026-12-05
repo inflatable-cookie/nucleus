@@ -576,7 +576,12 @@ impl Service {
         if row
             .request_key
             .starts_with(nucleus_store::planning::LANE_WAKEUP_PREFIX)
-            && !self.state.lock().await.store.lane_wakeup_owed(&row.id)?
+            && !self
+                .state
+                .lock()
+                .await
+                .store
+                .lane_wakeup_owed(&row.id, tell_clock())?
         {
             return self
                 .save_tell(tell_rows(row), TellDispatch::Advance(TellState::Refused))

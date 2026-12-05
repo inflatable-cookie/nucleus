@@ -625,7 +625,14 @@ impl Store {
         };
         save(&tx, ItemRecord, project, id, "promote", &item, stamp)?;
         if let Some(stage) = stage {
-            sequence_execution::link_promotion(&tx, stage, id, &task.identity().id, stamp)?;
+            sequence_execution::link_promotion(
+                &tx,
+                stage,
+                project,
+                id,
+                &task.identity().id,
+                stamp,
+            )?;
         }
         tx.commit()?;
         Ok((item, number))

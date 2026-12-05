@@ -1,10 +1,11 @@
 //! Durable sequence attention and T3 delivery intent.
 
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{Barrier, timestamp};
+use super::{Barrier, current_barrier, timestamp};
+use crate::planning::sequence::read_sequence;
 use crate::{Store, StoreError, TellSubmission, planning::WriteAt, tells::insert_tell_in_tx};
 
 pub const LANE_WAKEUP_PREFIX: &str = "lane-wakeup-";
@@ -122,12 +123,35 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the delivery's attention record cannot be read.
-    pub fn lane_wakeup_owed(&self, id: &str) -> Result<bool, StoreError> {
-        Ok(self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM lane_step_wakeups WHERE id=?1 AND settled_at IS NULL)",
-            [id],
-            |row| row.get(0),
-        )?)
+    pub fn lane_wakeup_owed(&mut self, id: &str, at_ms: i64) -> Result<bool, StoreError> {
+        let tx = self.write_transaction()?;
+        let wake: Option<String> = tx
+            .query_row(
+                "SELECT payload FROM lane_step_wakeups WHERE id=?1 AND settled_at IS NULL",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(wake) = wake else { return Ok(false) };
+        let wake: LaneWakeup = serde_json::from_str(&wake)?;
+        let owed = if wake.transition == Transition::Ready {
+            let sequence = read_sequence(&tx, &wake.project, &wake.lane)?;
+            current_barrier(&wake.project, &wake.lane, &sequence).is_some_and(|barrier| {
+                sequence.revision == wake.revision
+                    && barrier.step.id == wake.step_id
+                    && barrier
+                        .stage_authorization()
+                        .is_some_and(|auth| Some(&auth.id) == wake.authorization_id.as_ref())
+                    && barrier.step.leads.iter().any(|lead| lead.task_id.is_none())
+            })
+        } else {
+            true
+        };
+        if !owed {
+            tx.execute("UPDATE lane_step_wakeups SET settled_at=?1, acknowledged_by='engine' WHERE id=?2 AND settled_at IS NULL", params![at_ms, id])?;
+        }
+        tx.commit()?;
+        Ok(owed)
     }
 }
 
