@@ -420,6 +420,25 @@ async fn serve_records_clean_and_unannounced_exits() {
     })
     .await
     .expect("engine releases the port");
+    // Closing the listener and releasing the profile lock are separate parts
+    // of process teardown, particularly after the whole group is killed.
+    let storage = nucleus_store::SettingsFile::open(&fixture.home)
+        .unwrap()
+        .configured_storage()
+        .unwrap();
+    let lock = fs::File::open(storage.database().path().join("service.lock")).unwrap();
+    timeout(Duration::from_secs(8), async {
+        loop {
+            match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+                Ok(()) => break,
+                Err(Errno::WOULDBLOCK) => sleep(Duration::from_millis(30)).await,
+                Err(error) => panic!("profile lock cannot be checked: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("engine releases the profile lock");
+    drop(lock);
     let _fifth = fixture.serve(endpoint).await;
     let log = fixture.log("serve.log");
     let previous = log[before..]
