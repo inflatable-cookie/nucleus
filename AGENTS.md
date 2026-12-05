@@ -113,9 +113,9 @@ All affected crates in one `-p A -p B` invocation share one target directory,
 so their common dependencies build once; a separate `-p` run per crate rebuilds
 shared dependencies because per-package feature resolution differs.
 
-`effigy engine:clippy` runs `--all-targets --all-features`, so it checks the
-same code as `effigy engine:check`. Run `engine:check` only where clippy cannot
-run.
+`effigy engine:clippy` runs `--all-targets --all-features`, so it checks at
+least the same code as `effigy engine:check` and adds the lint. Run
+`engine:check` only where clippy cannot run.
 
 Every crate validates on this host. Leave `--platform` unset, or pass
 `--platform local` to be explicit. Do not pass `--platform any`: it asks Barge
