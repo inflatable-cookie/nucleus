@@ -1192,11 +1192,8 @@ queue:
 Cancelled before T3 discovers the repository checkout.
 ";
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "end-to-end helper for cancelled unbound MCP task settlement"
-)]
-async fn assert_cancelled_unbound_task_settles(brief: &str) {
+#[tokio::test]
+async fn mcp_cancelled_unbound_task_settles_after_t3_discovery() {
     let (_home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
     let checkout = service.fixture().checkout.clone();
     let discovered = Arc::new(AtomicBool::new(false));
@@ -1228,6 +1225,41 @@ async fn assert_cancelled_unbound_task_settles(brief: &str) {
     .await;
     service.host = host;
 
+    let service = Arc::new(service);
+    for (name, brief) in [
+        ("notices-enabled", SAMPLE_BRIEF),
+        ("notices-disabled", NO_CLOSEOUT_NOTICE_BRIEF),
+    ] {
+        Box::pin(assert_cancelled_unbound_task_settles(
+            &service,
+            &discovered,
+            name,
+            brief,
+        ))
+        .await;
+    }
+    server.abort();
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end helper for cancelled unbound MCP task settlement"
+)]
+async fn assert_cancelled_unbound_task_settles(
+    service: &Arc<Service>,
+    discovered: &AtomicBool,
+    name: &str,
+    brief: &str,
+) {
+    discovered.store(false, Ordering::Relaxed);
+    {
+        let (sender, mut hints) = tokio::sync::mpsc::channel(4);
+        let hint = tokio::select! {
+            result = service.host.watch_threads(&sender, None, None) => panic!("shell ended: {result:?}"),
+            hint = hints.recv() => hint.unwrap(),
+        };
+        assert!(hint.synchronized());
+    }
     {
         let projects = service.settings.read::<nucleus_store::Projects>().unwrap();
         let mut state = service.state.lock().await;
@@ -1250,9 +1282,8 @@ async fn assert_cancelled_unbound_task_settles(brief: &str) {
             .unwrap();
     }
 
-    let service = Arc::new(service);
     let api = router(
-        Arc::clone(&service),
+        Arc::clone(service),
         [Controller {
             credential: BOARD_KEY,
             authority: Authority::Operator {
@@ -1260,7 +1291,7 @@ async fn assert_cancelled_unbound_task_settles(brief: &str) {
             },
         }],
     );
-    let (_token_id, token) = create_mcp_token(&api, "gemini-desktop").await;
+    let (_token_id, token) = create_mcp_token(&api, name).await;
     let projects = call_tool(&api, &token, "projects_list", json!({})).await;
     let project_key = projects["structuredContent"]["projects"][0]["key"]
         .as_str()
@@ -1353,20 +1384,6 @@ async fn assert_cancelled_unbound_task_settles(brief: &str) {
         !archive_pending,
         "cancelled task must finish terminal archive settlement"
     );
-    server.abort();
-}
-
-#[tokio::test]
-async fn mcp_cancelled_unbound_task_settles_after_t3_discovery_with_notices_enabled() {
-    Box::pin(assert_cancelled_unbound_task_settles(SAMPLE_BRIEF)).await;
-}
-
-#[tokio::test]
-async fn mcp_cancelled_unbound_task_settles_after_t3_discovery_with_notices_disabled() {
-    Box::pin(assert_cancelled_unbound_task_settles(
-        NO_CLOSEOUT_NOTICE_BRIEF,
-    ))
-    .await;
 }
 
 #[tokio::test]
