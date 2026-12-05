@@ -541,11 +541,7 @@ async fn lane_sequence_set(service: &Service, actor: &McpActor, arguments: Value
         &args.reason,
         stamp(&actor.authority()),
     )?;
-    if saved.handoff.is_some() {
-        service.checkin_changed();
-    } else {
-        service.sequence_changed();
-    }
+    service.checkin_changed();
     to_json(&saved)
 }
 

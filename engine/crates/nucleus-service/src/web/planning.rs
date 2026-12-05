@@ -511,11 +511,8 @@ async fn set_sequence(
         &input.reason,
         stamp(&caller),
     )?;
-    if saved.handoff.is_some() {
-        api.service.checkin_changed();
-    } else {
-        api.service.sequence_changed();
-    }
+    // A revision can withdraw check-ins independently of the saved handoff.
+    api.service.checkin_changed();
     Ok(Json(saved))
 }
 

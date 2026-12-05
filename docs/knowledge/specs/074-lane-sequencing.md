@@ -129,7 +129,7 @@ presents these exact actions:
   the planner with the operator's direction. The planner revises upcoming work
   and requests a fresh go-ahead; redirect itself authorizes no promotion.
 - **Pause:** record the response and leave the lane without active authorization.
-  Resume requires a fresh go-ahead.
+  Resume requires a fresh go-ahead. A later wakeup leaves the lane paused.
 
 Every answer closes the reached checkpoint. Redirect requires a revised
 sequence and a fresh go-ahead. If the operator pauses a material-drift check-in,
@@ -139,12 +139,15 @@ An operator may revoke an active go-ahead at any time.
 
 The response, decision closure, authorization change and any wakeup intent
 commit together under the check-in and revision fence. Duplicate answers return
-the recorded outcome. A revision change withdraws older unanswered decisions.
-The Board and planner-thread cards represent the same decision. An explicitly
-relayed operator answer follows Spec 070's decision rules. MCP planners can
-query attention and publish a handoff. Operator answers and go-ahead use the
-Board or verified T3 planner routes. The decision remains in the Inbox if a
-planner or notification route is unavailable.
+the recorded outcome. Conflicting or stale answers fail without side effects.
+A revision change withdraws older unanswered decisions. The Board and
+planner-thread cards represent the same decision. The native Inbox offers
+Continue and Pause. Record Redirect with its direction in Board Inbox or
+through a verified planner. An explicitly relayed operator answer follows
+Spec 070's decision rules. MCP planners can query attention and publish a
+handoff, but their token alone cannot answer an operator-only check-in or
+grant go-ahead (Spec 072). The decision remains in the Inbox if a planner or
+notification route is unavailable.
 
 ## Surfaces
 
@@ -157,7 +160,7 @@ checks; all writes return revision and durable receipt.
 | Replace upcoming sequence | `lane.sequence.set PROJECT LANE REVISION` (JSON on stdin) | `PUT .../sequence` with expected revision and steps | `lane_sequence_set` |
 | Operator go-ahead or revoke | `lane.sequence.authorize PROJECT LANE REVISION` / `lane.sequence.revoke PROJECT LANE REVISION --reason TEXT` | `POST .../sequence/authorizations` / `POST .../sequence/authorizations/{id}/revoke` | no autonomous operator grant; an explicitly instructed planner route records the operator and reason under Spec 070 |
 | Publish handoff | `lane.sequence.handoff PROJECT LANE` (JSON on stdin) | `PUT .../sequence/handoff` | `lane_checkpoint_prepare` |
-| Answer check-in | `lane.checkin.answer PROJECT ID OPTION --reason TEXT` | `POST /v1/planning/{project}/checkins/{id}/answer` | read through attention |
+| Answer check-in | `lane.checkin.answer PROJECT ID OPTION --reason TEXT` | `POST /v1/planning/{project}/checkins/{id}/answer` | Read through attention. No operator-only answer. |
 
 Cut 1 accepts `revision`, `steps` and a `reason` for sequence writes. A step
 has a stable `id` (generated when omitted), `type`, `title`, `instructions`,
@@ -181,7 +184,8 @@ requires reassessment.
 
 A material drift report halts the stage, revokes its authorization and opens
 an Inbox check-in. To grant fresh authorization after a Pause on that check-in,
-pass the recorded `materialDriftWakeupId` as `--drift-wakeup-id`. A fresh
+pass the recorded `materialDriftWakeupId` as `--drift-wakeup-id`. The
+acknowledgement stays effective if the new grant is later revoked. A fresh
 grant for a partially promoted stage wakes the planner to reassess its
 remaining leads. A recoverable task or lead halt stays at its stage until
 the cause clears. A cancelled linked task remains a barrier.

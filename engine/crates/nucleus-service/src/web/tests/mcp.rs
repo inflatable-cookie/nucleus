@@ -1731,3 +1731,111 @@ async fn mcp_can_publish_but_cannot_answer_a_checkpoint_checkin() {
         json!([])
     );
 }
+
+#[tokio::test]
+async fn http_and_mcp_sequence_revisions_refresh_withdrawn_drift_checkins() {
+    for via_mcp in [false, true] {
+        assert_revision_refreshes_drift_checkin(via_mcp).await;
+    }
+}
+
+async fn assert_revision_refreshes_drift_checkin(via_mcp: bool) {
+    const PROJECT: &str = crate::tests::REGISTERED_PROJECT;
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "operator".into(),
+            },
+        }],
+    );
+    let (_, token) = create_mcp_token(&api, "drift-planner").await;
+    let lane = call_tool(&api, &token, "lane_put", json!({
+        "project":PROJECT,"key":"delivery","version":0,"title":"Delivery","aim":"Ship the change","document":"",
+    })).await;
+    assert_eq!(lane["isError"], false, "{lane}");
+    let lead = call_tool(&api, &token, "item_add", json!({
+        "project":PROJECT,"kind":"lead","title":"Ship the change","body":SAMPLE_BRIEF.replace("mcp-server", "delivery"),"lanes":["delivery"],
+    })).await;
+    assert_eq!(lead["isError"], false, "{lead}");
+    let lead = lead["structuredContent"]["id"].as_str().unwrap();
+    let path = format!("/v1/planning/{PROJECT}/lanes/delivery/sequence");
+    let replace = |revision, steps: Value| {
+        let api = &api;
+        let token = &token;
+        let path = &path;
+        async move {
+            let input =
+                json!({"revision":revision, "steps":steps, "reason":"Update delivery sequence"});
+            if via_mcp {
+                let mut input = input;
+                input["project"] = json!(PROJECT);
+                input["lane"] = json!("delivery");
+                let saved = call_tool(api, token, "lane_sequence_set", input).await;
+                assert_eq!(saved["isError"], false, "{saved}");
+                saved["structuredContent"].clone()
+            } else {
+                let response = super::planning::put_as(api, path, &BOARD_KEY, &input).await;
+                assert_eq!(response.status(), StatusCode::OK);
+                json_body(response).await
+            }
+        }
+    };
+    let decisions = service.decision_changes.subscribe();
+    let saved = replace(
+        0,
+        json!([{"id":"ship","type":"stage","title":"Ship","leads":[{"leadId":lead}]}]),
+    )
+    .await;
+    assert!(saved["handoff"].is_null());
+    assert!(decisions.has_changed().unwrap());
+
+    let response = post_as(
+        &api,
+        &format!("{path}/authorizations"),
+        &BOARD_KEY,
+        &json!({"revision":1}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let grant = json_body(response).await;
+    let assessment = call_tool(&api, &token, "lane_sequence_assess", json!({
+        "project":PROJECT,"lane":"delivery","lead":lead,
+        "assessment":{
+            "fence":{"revision":1,"stepId":"ship","authorizationId":grant["authorization"]["id"]},
+            "itemVersion":grant["leadVersions"][lead],"head":"a".repeat(40),
+            "outcome":"material_drift","reason":"The rollout needs more operator review",
+        },
+    })).await;
+    assert_eq!(assessment["isError"], false, "{assessment}");
+    let halted = json_body(get_as(&api, &path, &BOARD_KEY).await).await;
+    let handoff = call_tool(
+        &api,
+        &token,
+        "lane_checkpoint_prepare",
+        json!({
+            "project":PROJECT,"lane":"delivery",
+            "handoff":{"revision":1,"wakeupId":halted["handoff"]["wakeupId"],
+                       "summary":"The rollout needs more operator review","recommendation":"pause"},
+        }),
+    )
+    .await;
+    assert_eq!(handoff["isError"], false, "{handoff}");
+    let handoff = &handoff["structuredContent"];
+    let pending = format!("/v1/planning/{PROJECT}/decisions?pending=true");
+    let before = json_body(get_as(&api, &pending, &BOARD_KEY).await).await;
+    assert_eq!(before[0]["id"], handoff["decisionId"]);
+    assert_eq!(before[0]["checkin"]["recommendation"], "pause");
+
+    let decisions = service.decision_changes.subscribe();
+    let revised = replace(1, halted["steps"].clone()).await;
+    assert_eq!(revised["revision"], 2);
+    assert!(decisions.has_changed().unwrap());
+    let after = json_body(get_as(&api, &pending, &BOARD_KEY).await).await;
+    assert!(after.as_array().unwrap().iter().all(|decision| {
+        decision["id"] != handoff["decisionId"] && decision["checkin"]["revision"] == 2
+    }));
+}

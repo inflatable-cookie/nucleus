@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { JSDOM } from "jsdom";
+import { sequenceProgress } from "../shared/lane-sequence";
 import type {
   CheckinChoice,
   LaneSequence,
@@ -67,6 +68,52 @@ const fixtureSequence = (
     },
   };
 };
+
+test("sequence progress distinguishes waits and the authorization actions they allow", () => {
+  const paused = fixtureSequence("delivery", "pending");
+  const drift = {
+    ...fixtureSequence("delivery", "halted"),
+    materialDriftWakeupId: "drift-wakeup",
+  };
+  const goAhead = {
+    kind: "authorize",
+    revision: 7,
+    startStepId: "delivery-stage",
+    driftWakeupId: null,
+  };
+  const cases = [
+    { sequence: paused, wait: "Paused", action: goAhead },
+    { sequence: drift, wait: "Halted", action: null },
+    {
+      sequence: { ...drift, driftPaused: true },
+      wait: "Paused",
+      action: { ...goAhead, driftWakeupId: "drift-wakeup" },
+    },
+    {
+      sequence: { ...paused, redirectPending: true },
+      wait: "Paused for revision",
+      action: null,
+    },
+    {
+      sequence: fixtureSequence("delivery", "reached"),
+      wait: "Waiting at checkpoint",
+      action: null,
+    },
+    {
+      sequence: fixtureSequence("delivery", "active"),
+      wait: "In progress",
+      action: { kind: "revoke", revision: 7, authorizationId: "fixture-grant" },
+    },
+  ];
+  for (const { sequence, wait, action } of cases) {
+    assert.deepEqual(sequenceProgress(sequence), {
+      wait,
+      action,
+      boundary: "Verify rollout",
+      active: action?.kind === "revoke",
+    });
+  }
+});
 
 test("the built dark Board shows sequence waits and submits fenced lane and Inbox actions", async () => {
   const assets = await mkdtemp(join(tmpdir(), "lane-sequence-board-"));
