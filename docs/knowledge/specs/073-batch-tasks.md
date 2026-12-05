@@ -142,7 +142,8 @@ original manifest order (`ordinal`).
 The engine validates the brief, manifest and repository route before inserting
 `tasks`, `batch_configs`, `batch_shards` and `batch_items` in one SQLite
 transaction. Because the manifest lives in `batch_items` rather than
-`tasks.brief`, the brief stays small and readable.
+`tasks.brief`, the brief stays small and readable. Until shard execution is
+available, admitted batches remain queued and do not dispatch as ordinary tasks.
 
 ## Durable store model
 

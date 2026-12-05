@@ -305,3 +305,90 @@ async fn promotion_checks_the_final_brief_without_limiting_lane_documents() {
     ).await;
     assert_eq!(lane.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn batch_manifest_is_admitted_separately_from_brief() {
+    let (_home, service, _host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [planner_controller(PLANNER_KEY, "planner")],
+    );
+    let brief = "---\nqueue:\n  complexity: low\n  batch: {shards: 4}\n---\nWork";
+    let items: Vec<_> = (0..1001).map(|n| json!({"id":format!("item-{n}"),"shardKey":format!("group-{}",n%3),"payload":{"n":n,"padding":"x".repeat(1024)}})).collect();
+    let response = post_as(&api, "/v1/planning-current/tasks", &PLANNER_KEY, &json!({"repository":REPOSITORY,"id":"batch-admission","reference":"batch-admission","brief":brief,"manifest":{"version":1,"items":items}})).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let no_manifest = post_as(&api, "/v1/planning-current/tasks", &PLANNER_KEY, &json!({"repository":REPOSITORY,"id":"missing-manifest","reference":"missing-manifest","brief":brief})).await;
+    assert_eq!(no_manifest.status(), StatusCode::BAD_REQUEST);
+    let duplicate = post_as(&api, "/v1/planning-current/tasks", &PLANNER_KEY, &json!({"repository":REPOSITORY,"id":"duplicate","reference":"duplicate","brief":brief,"manifest":{"version":1,"items":[{"id":"a","payload":null},{"id":"a","payload":null}]}})).await;
+    assert_eq!(duplicate.status(), StatusCode::BAD_REQUEST);
+    let state = service.state.lock().await;
+    assert!(state.store.row("duplicate").unwrap().is_none());
+    assert_eq!(
+        state
+            .store
+            .row("batch-admission")
+            .unwrap()
+            .unwrap()
+            .task
+            .brief()
+            .text,
+        brief
+    );
+    assert_eq!(
+        state
+            .store
+            .batch_config("batch-admission")
+            .unwrap()
+            .unwrap()
+            .total_items,
+        1001
+    );
+    assert_eq!(
+        state.store.batch_shards("batch-admission").unwrap().len(),
+        3
+    );
+}
+
+#[tokio::test]
+async fn paired_board_admits_a_manifest() {
+    let (home, service, _host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
+    let service = Arc::new(service);
+    let assets = home.path().join("batch-board");
+    std::fs::create_dir(&assets).unwrap();
+    std::fs::write(assets.join("index.html"), "<script src='/app.js'></script>").unwrap();
+    std::fs::write(assets.join("app.js"), "document.title = 'Fixture Board';").unwrap();
+    let api = router_with_board(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "operator".into(),
+            },
+        }],
+        &assets,
+    )
+    .unwrap();
+    let browser = pair_board(&api, &BOARD_KEY).await;
+    let brief = "---\nqueue: {complexity: low}\n---\nWork";
+    let input = json!({"repository":REPOSITORY,"id":"board-batch","reference":"board-batch","brief":brief,"manifest":{"version":1,"items":[{"id":"a","payload":null}]}});
+    let response = browser_request(
+        &api,
+        Method::POST,
+        "/api/engine/tasks",
+        Some(&browser),
+        Some(&input),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let state = service.state.lock().await;
+    assert_eq!(
+        state
+            .store
+            .batch_config("board-batch")
+            .unwrap()
+            .unwrap()
+            .total_items,
+        1
+    );
+}

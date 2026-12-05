@@ -1,4 +1,5 @@
 //! The task model and its decisions. Adapters supply observations and apply effects.
+pub mod batch;
 
 pub mod acp;
 mod command;

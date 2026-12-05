@@ -67,6 +67,13 @@ async fn bind_acp_requests_read_only_access_with_or_without_the_legacy_flag() {
 
 #[tokio::test]
 async fn task_add_sends_the_cli_brief_and_options_on_the_planning_route() {
+    let directory = tempfile::tempdir().unwrap();
+    let manifest_path = directory.path().join("manifest.json");
+    std::fs::write(
+        &manifest_path,
+        r#"{"version":1,"items":[{"id":"item","payload":null}]}"#,
+    )
+    .unwrap();
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("loopback");
     let endpoint = listener.local_addr().unwrap().to_string();
     let app = Router::new().route(
@@ -77,7 +84,8 @@ async fn task_add_sends_the_cli_brief_and_options_on_the_planning_route() {
                 json!({
                     "id": "fixture-id", "reference": "fixture-ref", "repository": "example/repo",
                     "brief": "---\nqueue: {complexity: low}\n---\n# Fixture\n",
-                    "planningCommit": null, "authorDeclaration": null, "review": null
+                    "planningCommit": null, "authorDeclaration": null, "review": null,
+                    "manifest": {"version":1,"items":[{"id":"item","payload":null}]}
                 })
             );
             Json(json!({"accepted": true}))
@@ -96,6 +104,8 @@ async fn task_add_sends_the_cli_brief_and_options_on_the_planning_route() {
             "fixture-ref",
             "--repository",
             "example/repo",
+            "--manifest",
+            manifest_path.to_str().unwrap(),
         ])
         .env("NUCLEUS_ENGINE_CONTROL_KEY", hex::encode([1; 32]))
         .env_remove("NUCLEUS_ENGINE_T3_CALLER_KEY")

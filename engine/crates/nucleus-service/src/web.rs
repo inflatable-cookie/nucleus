@@ -790,6 +790,7 @@ struct Admission {
     id: String,
     reference: String,
     brief: String,
+    manifest: Option<nucleus_core::batch::Manifest>,
 }
 
 async fn admit(
@@ -798,14 +799,24 @@ async fn admit(
     Extension(scope): Extension<ControllerScope>,
     request: Request,
 ) -> Result<(StatusCode, Json<Summary>), ApiError> {
-    let input: Admission = brief_json(request, &api).await?;
+    let input: Admission = Json::<Admission>::from_request(request, &api)
+        .await
+        .map_err(|_| ServiceError::Input)?
+        .0;
     let task = api
         .service
-        .admit_in_scope(
-            input.repository.as_deref(),
-            input.id,
-            input.reference,
-            input.brief,
+        .add_planned_task(
+            None,
+            crate::planning::TaskAdmission {
+                repository: input.repository,
+                id: Some(input.id),
+                reference: Some(input.reference),
+                brief: input.brief,
+                review: None,
+                author_declaration: None,
+                planning_commit: None,
+                manifest: input.manifest,
+            },
             &authority,
             &scope,
         )

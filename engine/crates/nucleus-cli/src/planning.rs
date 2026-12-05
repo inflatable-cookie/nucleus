@@ -419,6 +419,9 @@ pub(super) enum Action {
         /// Read the external author declaration as JSON.
         #[arg(long, requires = "review", value_name = "FILE")]
         author_declaration: Option<PathBuf>,
+        /// Read a batch manifest as JSON.
+        #[arg(long, conflicts_with_all = ["review", "planning_commit"], value_name = "PATH")]
+        manifest: Option<PathBuf>,
         /// Match this exact published integration tip at report-only admission.
         #[arg(long)]
         planning_commit: Option<Head>,
@@ -877,6 +880,7 @@ impl Action {
                 review,
                 author_declaration,
                 planning_commit,
+                manifest,
             } => (
                 Method::POST,
                 project,
@@ -884,6 +888,7 @@ impl Action {
                 Some(json!({
                     "id": id, "reference": reference, "repository": repository, "brief": stdin_brief()?,
                     "planningCommit": planning_commit,
+                    "manifest": manifest.map(|path| -> Result<Value> { Ok(serde_json::from_slice(&std::fs::read(path)?)?) }).transpose()?,
                     "authorDeclaration": author_declaration.map(read_author_declaration).transpose()?,
                     "review": match review.as_slice() {
                         [url, head] => Some(json!({"url": url, "head": head})),

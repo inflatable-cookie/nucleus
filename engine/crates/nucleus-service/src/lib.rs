@@ -597,6 +597,7 @@ impl Service {
         })
     }
 
+    #[cfg(test)]
     async fn admit_in_scope(
         &self,
         repository: Option<&str>,
@@ -616,6 +617,7 @@ impl Service {
                 review: None,
                 author_declaration: None,
                 planning_commit: None,
+                manifest: None,
             },
             caller,
             scope,

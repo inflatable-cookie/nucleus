@@ -42,6 +42,7 @@ pub(crate) struct TaskAdmission {
     pub author_declaration: Option<AuthorDeclaration>,
     #[serde(rename = "planningCommit")]
     pub planning_commit: Option<Head>,
+    pub manifest: Option<nucleus_core::batch::Manifest>,
 }
 
 enum AdmissionSource<'a> {
@@ -115,6 +116,7 @@ struct Admission<'a> {
     author_declaration: Option<AuthorDeclaration>,
     planning_commit: Option<Head>,
     policy: BriefPolicy,
+    batch: Option<nucleus_store::batch::Admission>,
     lane: Option<String>,
     source: AdmissionSource<'a>,
     caller: &'a Authority,
@@ -193,6 +195,34 @@ impl Service {
         scope: &ControllerScope,
     ) -> Result<TaskRow, ServiceError> {
         let policy = check_brief(&input.brief)?;
+        if input.manifest.is_none() && policy.batch.is_some() {
+            return Err(ServiceError::ReportInput(
+                "queue.batch requires a manifest".into(),
+            ));
+        }
+        if input.manifest.is_some()
+            && (policy.report_only == Some(true)
+                || input.review.is_some()
+                || input.planning_commit.is_some())
+        {
+            return Err(ServiceError::ReportInput(
+                "a manifest cannot be combined with report-only or review entry".into(),
+            ));
+        }
+        let batch = input
+            .manifest
+            .map(|manifest| {
+                let config = policy.batch.clone().unwrap_or_default();
+                let assignment = manifest
+                    .partition(config.shards)
+                    .map_err(|error| ServiceError::ReportInput(error.into()))?;
+                Ok::<_, ServiceError>(nucleus_store::batch::Admission {
+                    policy: config,
+                    manifest,
+                    assignment,
+                })
+            })
+            .transpose()?;
         self.storage.database().verify()?;
         let (state, route, binding_revision) = self
             .admission_route(scope, project, input.repository.as_deref())
@@ -240,6 +270,7 @@ impl Service {
                 }),
                 planning_commit: input.planning_commit,
                 policy,
+                batch,
                 lane,
                 source: AdmissionSource::Direct,
                 caller,
@@ -352,6 +383,11 @@ impl Service {
             _ => item.content.body.clone(),
         };
         let policy = check_brief(&brief)?;
+        if policy.batch.is_some() {
+            return Err(ServiceError::ReportInput(
+                "queue.batch requires a manifest".into(),
+            ));
+        }
         let task_id = new_id("t")?;
         let identity = admission_identity(task_id.clone(), task_id, None, caller, &route)?;
         let attached = &item.content.lanes;
@@ -371,6 +407,7 @@ impl Service {
             author_declaration: None,
             planning_commit: None,
             policy,
+            batch: None,
             lane,
             source: AdmissionSource::Item {
                 source: &source,
@@ -384,6 +421,10 @@ impl Service {
         .await
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keep admission checks and transaction together"
+    )]
     async fn publish_admission(
         &self,
         admission: Admission<'_>,
@@ -399,6 +440,7 @@ impl Service {
             author_declaration,
             planning_commit,
             policy,
+            batch,
             lane,
             source,
             caller,
@@ -462,6 +504,7 @@ impl Service {
             prerequisites: &prerequisites,
             usage_permission: permission,
             affected_tests,
+            batch: batch.as_ref(),
         };
         if let Some(revision) = binding_revision {
             self.bind_admission_checkout(&mut state, &route, &revision, caller)?;

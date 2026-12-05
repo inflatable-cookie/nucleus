@@ -250,7 +250,12 @@ impl Board {
                 "/api/engine/profiles/pauses/{group}/clear",
                 post(settings::clear_fallback_pause),
             )
-            .route("/api/engine/tasks", get(super::list).post(super::admit))
+            .route(
+                "/api/engine/tasks",
+                get(super::list)
+                    .post(super::admit)
+                    .layer(axum::extract::DefaultBodyLimit::disable()),
+            )
             .route("/api/engine/tasks/{id}", get(super::detail))
             .route("/api/engine/tasks/{id}/next", get(super::next))
             .route("/api/engine/tasks/{id}/history", get(super::history))

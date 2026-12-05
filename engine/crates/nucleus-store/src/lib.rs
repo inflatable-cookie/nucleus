@@ -3,6 +3,7 @@
 mod allowance;
 mod backups;
 mod barge;
+pub mod batch;
 mod board_state;
 pub use board_state::BoardTimes;
 mod checkout_cleanup;
@@ -72,7 +73,7 @@ pub use usage::{ProfileUsage, SubscriptionPause, UsageWindow};
 pub use volume::StorageDirectory;
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
-const SCHEMA_VERSION: i32 = 18;
+const SCHEMA_VERSION: i32 = 19;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
@@ -314,6 +315,7 @@ pub struct TaskAdmissionFacts<'a> {
     pub prerequisites: &'a [String],
     pub usage_permission: Option<planning::UsagePermission<'a>>,
     pub affected_tests: bool,
+    pub batch: Option<&'a batch::Admission>,
 }
 
 /// Pending completion notice recipient (`None` for the dispatching planner, `Some(thread)` for a watcher).
@@ -404,6 +406,7 @@ impl Store {
                 })? == 0 =>
             {
                 tx.execute_batch(TASK_SCHEMA)?;
+                tx.execute_batch(include_str!("batch.sql"))?;
                 tx.execute_batch(include_str!("schema.sql"))?;
                 tx.execute(OCCUPIED_SLOTS_INDEX, [])?;
                 tx.execute(ACP_SESSIONS, [])?;
@@ -521,6 +524,9 @@ impl Store {
                 DROP TABLE completion_notices;
                 ALTER TABLE completion_notices_v15 RENAME TO completion_notices;",
             )?;
+        }
+        if version < 19 {
+            tx.execute_batch(include_str!("batch.sql"))?;
         }
         if version < 16 {
             parent_delivery::migrate(tx)?;
@@ -1772,6 +1778,9 @@ fn admit(
     append(tx, &identity.id, event)?;
     board_state::record(tx, &identity.id, event.at)?;
     allowance::admit(tx, &identity.id, facts.affected_tests)?;
+    if let Some(batch) = facts.batch {
+        batch::insert(tx, &identity.id, batch, event.at)?;
+    }
     if !facts.prerequisites.is_empty() {
         dependencies::initial_edges(tx, &identity.id, facts.prerequisites)?;
     }
@@ -2176,6 +2185,10 @@ mod completion_notice_tests {
             rusqlite::params!["legacy-session", [1_u8; 32], [2_u8; 32], [3_u8; 32]],
         )
         .unwrap();
+        db.execute_batch(
+            "DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs;",
+        )
+        .unwrap();
         db.pragma_update(None, "user_version", 16).unwrap();
         drop(db);
 
@@ -2186,6 +2199,37 @@ mod completion_notice_tests {
         assert_eq!(session.controller, [3; 32]);
         assert!(session.controller_thread.is_none());
     }
+    #[test]
+    fn batch_schema_upgrades_version_18_without_losing_data() {
+        let (home, mut store) = fixture();
+        let task = Task::new(identity("pre-batch"), PLAIN.into(), None);
+        store
+            .create_with_facts(&task, &event("admitted"), TaskAdmissionFacts::default())
+            .unwrap();
+        store.connection.execute_batch("DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; PRAGMA user_version = 18;").unwrap();
+        drop(store);
+        let root = home.path().canonicalize().unwrap().join("engine");
+        let reopened = test_store(&root);
+        assert_eq!(
+            reopened
+                .row("pre-batch")
+                .unwrap()
+                .unwrap()
+                .task
+                .brief()
+                .text,
+            PLAIN
+        );
+        assert!(reopened.batch_config("pre-batch").unwrap().is_none());
+        assert_eq!(
+            reopened
+                .connection
+                .pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))
+                .unwrap(),
+            super::SCHEMA_VERSION
+        );
+    }
+
     #[test]
     fn mcp_tokens_upgrade_and_lifecycle() {
         let (home, store) = fixture();
@@ -2199,7 +2243,7 @@ mod completion_notice_tests {
             .unwrap();
         store
             .connection
-            .execute_batch("DROP TABLE mcp_tokens; PRAGMA user_version = 17;")
+            .execute_batch("DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; DROP TABLE mcp_tokens; PRAGMA user_version = 17;")
             .unwrap();
         drop(store);
         let root = home.path().canonicalize().unwrap().join("engine");
