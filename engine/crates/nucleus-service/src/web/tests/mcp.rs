@@ -1293,10 +1293,13 @@ async fn assert_cancelled_unbound_task_settles(brief: &str) {
 
 #[tokio::test]
 async fn mcp_cancelled_unbound_task_settles_after_t3_discovery_with_notices_enabled() {
-    assert_cancelled_unbound_task_settles(SAMPLE_BRIEF).await;
+    Box::pin(assert_cancelled_unbound_task_settles(SAMPLE_BRIEF)).await;
 }
 
 #[tokio::test]
 async fn mcp_cancelled_unbound_task_settles_after_t3_discovery_with_notices_disabled() {
-    assert_cancelled_unbound_task_settles(NO_CLOSEOUT_NOTICE_BRIEF).await;
+    Box::pin(assert_cancelled_unbound_task_settles(
+        NO_CLOSEOUT_NOTICE_BRIEF,
+    ))
+    .await;
 }
