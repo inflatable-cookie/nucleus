@@ -1,0 +1,1148 @@
+//! MCP tool handlers mapped directly onto [`Service`] with planner-level MCP authority.
+
+use std::collections::BTreeSet;
+
+use nucleus_core::{
+    Answer, Authority, Command, Head, Phase, PullRequest, QueuePriority, ReportArtifact,
+    profiles::Complexity,
+};
+use nucleus_store::planning::{
+    DecisionInput, ItemContent, ItemDisposition, ItemKind, ItemState, LaneDisposition,
+    LaneDocument, Plan,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{
+    DependencyCommand, McpActor, Service, ServiceError,
+    attention::TaskAttention,
+    planning::{ItemPromotion, TaskAdmission, new_id, stamp},
+    presentation::HistoryEvent,
+    web::{
+        ControllerScope,
+        planning::{BoardItem, LabeledItem, actor_label, build_plan_view, item_author_label_for},
+        summary_after, task_detail_for,
+        task_list::list_for_service,
+        task_next_for,
+    },
+};
+
+use super::protocol::ToolCallResult;
+
+/// Execute a validated MCP tool call against [`Service`] on behalf of `actor`.
+pub(super) async fn dispatch(
+    service: &Service,
+    actor: &McpActor,
+    name: &str,
+    arguments: Value,
+) -> ToolCallResult {
+    let outcome = match name {
+        // Discovery & reads
+        "projects_list" => projects_list(service, arguments).await,
+        "plan_get" => plan_get(service, arguments).await,
+        "items_list" => items_list(service, arguments).await,
+        "decisions_list" => decisions_list(service, arguments).await,
+        "tasks_list" => tasks_list(service, actor, arguments).await,
+        "task_get" => task_get(service, actor, arguments).await,
+        "task_next" => task_next(service, actor, arguments).await,
+        "task_history" => task_history(service, arguments).await,
+        "attention_list" => attention_list(service, actor, arguments).await,
+        // Planning & item writes
+        "plan_set" => plan_set(service, actor, arguments).await,
+        "lane_put" => lane_put(service, actor, arguments).await,
+        "lane_status" => lane_status(service, actor, arguments).await,
+        "item_add" => item_add(service, actor, arguments).await,
+        "item_edit" => item_edit(service, actor, arguments).await,
+        "item_park" => item_park(service, actor, arguments).await,
+        "item_drop" => item_drop(service, actor, arguments).await,
+        "item_reopen" => item_reopen(service, actor, arguments).await,
+        "item_promote" => item_promote(service, actor, arguments).await,
+        "decision_add" => decision_add(service, actor, arguments).await,
+        // Task control
+        "task_add" => task_add(service, actor, arguments).await,
+        "task_move" => task_move(service, actor, arguments).await,
+        "task_answer" => task_answer(service, actor, arguments).await,
+        "task_amend" => task_amend(service, actor, arguments).await,
+        "task_hold" => task_hold(service, actor, arguments).await,
+        "task_release" => task_release(service, actor, arguments).await,
+        "task_cancel" => task_cancel(service, actor, arguments).await,
+        "task_promote" => task_priority(service, actor, arguments, QueuePriority::Promoted).await,
+        "task_demote" => task_priority(service, actor, arguments, QueuePriority::Normal).await,
+        "task_recheck" => task_recheck(service, actor, arguments).await,
+        "task_done" => task_done(service, actor, arguments).await,
+        "task_complete" => task_complete(service, actor, arguments).await,
+        "task_set_dependencies" => task_set_dependencies(service, actor, arguments).await,
+        "task_set_prerequisite_wait" => task_set_prerequisite_wait(service, actor, arguments).await,
+        other => Err(ToolError::Message(format!("unknown tool: {other}"))),
+    };
+
+    match outcome {
+        Ok(value) => ToolCallResult::ok(value),
+        Err(error) => ToolCallResult::error(error.to_string()),
+    }
+}
+
+enum ToolError {
+    Service(ServiceError),
+    Message(String),
+}
+
+impl From<ServiceError> for ToolError {
+    fn from(error: ServiceError) -> Self {
+        Self::Service(error)
+    }
+}
+
+impl From<nucleus_store::StoreError> for ToolError {
+    fn from(error: nucleus_store::StoreError) -> Self {
+        Self::Service(ServiceError::from(error))
+    }
+}
+
+impl std::fmt::Display for ToolError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Service(error) => write!(formatter, "{error}"),
+            Self::Message(message) => formatter.write_str(message),
+        }
+    }
+}
+
+type ToolResult = Result<Value, ToolError>;
+
+fn parse_args<T: for<'de> Deserialize<'de>>(arguments: Value) -> Result<T, ToolError> {
+    serde_json::from_value(arguments)
+        .map_err(|error| ToolError::Message(format!("invalid arguments: {error}")))
+}
+
+fn to_json<T: Serialize>(value: &T) -> ToolResult {
+    serde_json::to_value(value)
+        .map_err(|error| ToolError::Message(format!("serialization error: {error}")))
+}
+
+async fn resolve_task_id(
+    service: &Service,
+    selector: &str,
+    scope: &ControllerScope,
+) -> Result<String, ServiceError> {
+    if selector.contains('#') {
+        service.resolve_task_reference(selector, scope).await
+    } else {
+        Ok(selector.to_owned())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Discovery & reads
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmptyArgs {}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct McpRepositoryView {
+    origin: String,
+    base: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct McpProjectView {
+    key: String,
+    name: String,
+    has_planner_claim: bool,
+    require_up_to_date_base: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pre_merge_check: Option<String>,
+    repositories: Vec<McpRepositoryView>,
+}
+
+async fn projects_list(service: &Service, arguments: Value) -> ToolResult {
+    let _: EmptyArgs = parse_args(arguments)?;
+    let state = service.state.lock().await;
+    let projects: Vec<McpProjectView> = state
+        .settings
+        .projects
+        .as_ref()
+        .map(|registry| {
+            registry
+                .projects
+                .iter()
+                .filter(|(_, project)| !project.archived)
+                .map(|(key, project)| McpProjectView {
+                    key: key.clone(),
+                    name: project.name.clone(),
+                    has_planner_claim: project.planner_claim.is_some(),
+                    require_up_to_date_base: project.require_up_to_date_base,
+                    pre_merge_check: project.pre_merge_check.clone(),
+                    repositories: project
+                        .repositories
+                        .iter()
+                        .map(|repo| McpRepositoryView {
+                            origin: repo.origin.clone(),
+                            base: repo.base.clone(),
+                        })
+                        .collect(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(json!({ "projects": projects }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectArgs {
+    project: String,
+}
+
+async fn plan_get(service: &Service, arguments: Value) -> ToolResult {
+    let args: ProjectArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let (state, project) = service
+        .planning_read_in_scope(Some(&args.project), &scope)
+        .await?;
+    let view = build_plan_view(&state, &project)?;
+    to_json(&view)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ItemStateFilter {
+    Open,
+    Parked,
+    Promoted,
+    Dropped,
+}
+
+impl ItemStateFilter {
+    const fn matches(&self, state: &ItemState) -> bool {
+        matches!(
+            (self, state),
+            (Self::Open, ItemState::Open)
+                | (Self::Parked, ItemState::Parked { .. })
+                | (Self::Promoted, ItemState::Promoted { .. })
+                | (Self::Dropped, ItemState::Dropped { .. })
+        )
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemsListArgs {
+    project: String,
+    kind: Option<ItemKind>,
+    state: Option<ItemStateFilter>,
+}
+
+async fn items_list(service: &Service, arguments: Value) -> ToolResult {
+    let args: ItemsListArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let (state, project) = service
+        .planning_read_in_scope(Some(&args.project), &scope)
+        .await?;
+    let projects = state.settings.projects.as_ref();
+    let items: Vec<BoardItem> = state
+        .store
+        .items_with_times(&project)?
+        .into_iter()
+        .filter(|entry| args.kind.is_none_or(|kind| entry.item.kind == kind))
+        .filter(|entry| {
+            args.state
+                .as_ref()
+                .is_none_or(|filter| filter.matches(&entry.item.state))
+        })
+        .map(|entry| {
+            let author_label = item_author_label_for(service, projects, &project, &entry.item);
+            BoardItem::new(entry, author_label)
+        })
+        .collect();
+    Ok(json!({ "project": project, "items": items }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecisionsListArgs {
+    project: String,
+    #[serde(default)]
+    pending: bool,
+}
+
+async fn decisions_list(service: &Service, arguments: Value) -> ToolResult {
+    let args: DecisionsListArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let (state, project) = service
+        .planning_read_in_scope(Some(&args.project), &scope)
+        .await?;
+    let projects = state.settings.projects.as_ref();
+    let decisions: Vec<LabeledItem<_>> = state
+        .store
+        .decisions(&project, args.pending)?
+        .into_iter()
+        .map(|item| {
+            let author_label = actor_label(service, projects, &project, &item.author);
+            LabeledItem { item, author_label }
+        })
+        .collect();
+    Ok(json!({ "project": project, "decisions": decisions }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AttentionFilter {
+    Attention,
+    Active,
+    Waiting,
+    Finished,
+}
+
+impl AttentionFilter {
+    const fn matches(&self, attention: TaskAttention) -> bool {
+        matches!(
+            (self, attention),
+            (Self::Attention, TaskAttention::Attention)
+                | (Self::Active, TaskAttention::Active)
+                | (Self::Waiting, TaskAttention::Waiting)
+                | (Self::Finished, TaskAttention::Finished)
+        )
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TasksListArgs {
+    project: Option<String>,
+    phase: Option<Phase>,
+    lane: Option<String>,
+    attention: Option<AttentionFilter>,
+}
+
+async fn tasks_list(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: TasksListArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let authority = actor.authority();
+    let project_repos = resolve_project_repo_filter(service, args.project.as_deref()).await?;
+    let tasks: Vec<_> = list_for_service(service, &scope, &authority)
+        .await?
+        .into_iter()
+        .filter(|task| {
+            project_repos
+                .as_ref()
+                .is_none_or(|repos| repos.contains(&task.summary.card.identity.repository))
+        })
+        .filter(|task| {
+            args.phase
+                .is_none_or(|phase| task.summary.card.phase == phase)
+        })
+        .filter(|task| {
+            args.lane
+                .as_deref()
+                .is_none_or(|lane| task.lanes.iter().any(|entry| entry == lane))
+        })
+        .filter(|task| {
+            args.attention
+                .as_ref()
+                .is_none_or(|filter| filter.matches(task.summary.card.attention))
+        })
+        .collect();
+    Ok(json!({ "tasks": tasks }))
+}
+
+async fn resolve_project_repo_filter(
+    service: &Service,
+    project: Option<&str>,
+) -> Result<Option<BTreeSet<String>>, ServiceError> {
+    let Some(selector) = project else {
+        return Ok(None);
+    };
+    let scope = ControllerScope::default();
+    let (state, project_id) = service
+        .planning_read_in_scope(Some(selector), &scope)
+        .await?;
+    let repos = state
+        .settings
+        .projects
+        .as_ref()
+        .and_then(|registry| registry.projects.get(&project_id))
+        .map(|project| {
+            project
+                .repositories
+                .iter()
+                .map(|repo| repo.origin.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(Some(repos))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskArgs {
+    task: String,
+}
+
+async fn task_get(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: TaskArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let authority = actor.authority();
+    let id = resolve_task_id(service, &args.task, &scope).await?;
+    let detail = task_detail_for(service, &id, &scope, Some(&authority)).await?;
+    to_json(&detail)
+}
+
+async fn task_next(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: TaskArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let authority = actor.authority();
+    let id = resolve_task_id(service, &args.task, &scope).await?;
+    let view = task_next_for(service, &id, &scope, &authority).await?;
+    to_json(&view)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskHistoryArgs {
+    task: String,
+    before: Option<i64>,
+    limit: Option<u32>,
+}
+
+async fn task_history(service: &Service, arguments: Value) -> ToolResult {
+    let args: TaskHistoryArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let id = resolve_task_id(service, &args.task, &scope).await?;
+    let limit = args.limit.unwrap_or(30).clamp(1, 200);
+    let events: Vec<HistoryEvent> = service
+        .history_in_scope(&id, args.before, limit, &scope)
+        .await?
+        .into_iter()
+        .map(HistoryEvent::from)
+        .collect();
+    Ok(json!({ "task": id, "events": events }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttentionListArgs {
+    project: Option<String>,
+}
+
+async fn attention_list(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: AttentionListArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let authority = actor.authority();
+    let project_repos = resolve_project_repo_filter(service, args.project.as_deref()).await?;
+
+    let tasks: Vec<_> = list_for_service(service, &scope, &authority)
+        .await?
+        .into_iter()
+        .filter(|task| {
+            project_repos
+                .as_ref()
+                .is_none_or(|repos| repos.contains(&task.summary.card.identity.repository))
+        })
+        .filter(|task| {
+            let card = &task.summary.card;
+            !card.phase.is_terminal()
+                && (card.attention == TaskAttention::Attention
+                    || card.question.is_some()
+                    || card.hold.is_some()
+                    || card.wait.is_some())
+        })
+        .collect();
+
+    let pending_decisions = {
+        let state = service.state.lock().await;
+        let project_ids: Vec<String> = if let Some(selector) = args.project.as_deref() {
+            vec![state.selected_project(&scope, Some(selector))?.to_owned()]
+        } else {
+            state
+                .settings
+                .projects
+                .as_ref()
+                .map(|registry| {
+                    registry
+                        .projects
+                        .iter()
+                        .filter(|(_, project)| !project.archived)
+                        .map(|(id, _)| id.clone())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let projects = state.settings.projects.as_ref();
+        let mut decisions = Vec::new();
+        for project_id in project_ids {
+            for item in state.store.decisions(&project_id, true)? {
+                let author_label = actor_label(service, projects, &project_id, &item.author);
+                decisions.push(LabeledItem { item, author_label });
+            }
+        }
+        decisions
+    };
+
+    Ok(json!({
+        "tasks": tasks,
+        "pendingDecisions": pending_decisions,
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// Planning & item writes
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PlanSetArgs {
+    project: String,
+    version: u64,
+    lanes: Vec<nucleus_store::planning::PlanLane>,
+}
+
+async fn plan_set(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: PlanSetArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let authority = actor.authority();
+    let (mut state, project) = service
+        .planning_state_in_scope(Some(&args.project), &scope)
+        .await?;
+    let saved = state.store.set_plan(
+        &project,
+        Plan {
+            version: args.version,
+            lanes: args.lanes,
+        },
+        stamp(&authority),
+    )?;
+    service.planning_changes.send_replace(());
+    to_json(&saved)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LanePutArgs {
+    project: String,
+    key: String,
+    version: u64,
+    title: String,
+    aim: String,
+    document: String,
+}
+
+async fn lane_put(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: LanePutArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let authority = actor.authority();
+    let (mut state, project) = service
+        .planning_state_in_scope(Some(&args.project), &scope)
+        .await?;
+    let saved = state.store.put_lane(
+        &project,
+        &args.key,
+        args.version,
+        LaneDocument {
+            title: args.title,
+            aim: args.aim,
+            document: args.document,
+        },
+        stamp(&authority),
+    )?;
+    service.planning_changes.send_replace(());
+    to_json(&saved)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaneStatusArgs {
+    project: String,
+    key: String,
+    status: String,
+    note: Option<String>,
+}
+
+async fn lane_status(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: LaneStatusArgs = parse_args(arguments)?;
+    let disposition = match args.status.as_str() {
+        "open" => LaneDisposition::Open,
+        "done" => LaneDisposition::Done {
+            note: args.note.unwrap_or_default(),
+        },
+        "dropped" => LaneDisposition::Dropped {
+            note: args.note.unwrap_or_default(),
+        },
+        other => {
+            return Err(ToolError::Message(format!(
+                "invalid lane status `{other}`; expected `open`, `done`, or `dropped`"
+            )));
+        }
+    };
+    let scope = ControllerScope::default();
+    let authority = actor.authority();
+    let (mut state, project) = service
+        .planning_state_in_scope(Some(&args.project), &scope)
+        .await?;
+    let saved = state
+        .store
+        .set_lane_status(&project, &args.key, disposition, stamp(&authority))?;
+    service.planning_changes.send_replace(());
+    to_json(&saved)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemAddArgs {
+    project: String,
+    kind: ItemKind,
+    title: String,
+    body: String,
+    #[serde(default)]
+    lanes: Vec<String>,
+}
+
+async fn item_add(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: ItemAddArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let authority = actor.authority();
+    let (mut state, project) = service
+        .planning_state_in_scope(Some(&args.project), &scope)
+        .await?;
+    let item = state.store.add_item_with_author_project(
+        &project,
+        new_id("i")?,
+        args.kind,
+        ItemContent {
+            title: args.title,
+            body: args.body,
+            lanes: args.lanes,
+        },
+        None,
+        stamp(&authority),
+    )?;
+    let author_label =
+        item_author_label_for(service, state.settings.projects.as_ref(), &project, &item);
+    service.planning_changes.send_replace(());
+    to_json(&LabeledItem { item, author_label })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemEditArgs {
+    project: String,
+    id: String,
+    title: String,
+    body: String,
+    #[serde(default)]
+    lanes: Vec<String>,
+    version: Option<i64>,
+}
+
+async fn item_edit(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: ItemEditArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let authority = actor.authority();
+    let (mut state, project) = service
+        .planning_state_in_scope(Some(&args.project), &scope)
+        .await?;
+    let saved = state.store.edit_item(
+        &project,
+        &args.id,
+        ItemContent {
+            title: args.title,
+            body: args.body,
+            lanes: args.lanes,
+        },
+        args.version,
+        stamp(&authority),
+    )?;
+    let author_label = item_author_label_for(
+        service,
+        state.settings.projects.as_ref(),
+        &project,
+        &saved.item,
+    );
+    service.planning_changes.send_replace(());
+    to_json(&LabeledItem {
+        item: saved,
+        author_label,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ItemParkArgs {
+    project: String,
+    id: String,
+    reason: String,
+    revisit_at: Option<String>,
+}
+
+async fn item_park(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: ItemParkArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let authority = actor.authority();
+    let (mut state, project) = service
+        .planning_state_in_scope(Some(&args.project), &scope)
+        .await?;
+    let saved = state.store.set_item_state(
+        &project,
+        &args.id,
+        ItemState::Parked {
+            reason: args.reason,
+            revisit_at: args.revisit_at,
+        },
+        stamp(&authority),
+    )?;
+    let author_label =
+        item_author_label_for(service, state.settings.projects.as_ref(), &project, &saved);
+    service.planning_changes.send_replace(());
+    to_json(&LabeledItem {
+        item: saved,
+        author_label,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemDropArgs {
+    project: String,
+    id: String,
+    #[serde(default)]
+    disposition: ItemDisposition,
+    reason: Option<String>,
+    version: Option<i64>,
+}
+
+async fn item_drop(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: ItemDropArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let authority = actor.authority();
+    let (mut state, project) = service
+        .planning_state_in_scope(Some(&args.project), &scope)
+        .await?;
+    let saved = state.store.set_item_state_at_version(
+        &project,
+        &args.id,
+        ItemState::Dropped {
+            reason: args.reason,
+            disposition: args.disposition,
+        },
+        args.version,
+        stamp(&authority),
+    )?;
+    let author_label =
+        item_author_label_for(service, state.settings.projects.as_ref(), &project, &saved);
+    service.planning_changes.send_replace(());
+    to_json(&LabeledItem {
+        item: saved,
+        author_label,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemReopenArgs {
+    project: String,
+    id: String,
+    note: Option<String>,
+    version: Option<i64>,
+}
+
+async fn item_reopen(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: ItemReopenArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let authority = actor.authority();
+    let (mut state, project) = service
+        .planning_state_in_scope(Some(&args.project), &scope)
+        .await?;
+    let saved = state.store.reopen_item(
+        &project,
+        &args.id,
+        args.version,
+        args.note.as_deref(),
+        stamp(&authority),
+    )?;
+    let author_label = item_author_label_for(
+        service,
+        state.settings.projects.as_ref(),
+        &project,
+        &saved.item,
+    );
+    service.planning_changes.send_replace(());
+    to_json(&LabeledItem {
+        item: saved,
+        author_label,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemPromoteArgs {
+    project: String,
+    id: String,
+    repository: Option<String>,
+    complexity: Option<Complexity>,
+    version: Option<i64>,
+}
+
+async fn item_promote(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: ItemPromoteArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let authority = actor.authority();
+    let (created, row) = service
+        .promote_planning_item(
+            Some(&args.project),
+            &args.id,
+            ItemPromotion {
+                repository: args.repository.as_deref(),
+                complexity: args.complexity,
+                version: args.version,
+            },
+            &authority,
+            &scope,
+        )
+        .await?;
+    service.planning_changes.send_replace(());
+    let summary = summary_after(service, &row, &scope, &authority).await?;
+    Ok(json!({ "created": created, "task": summary }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecisionAddArgs {
+    project: String,
+    question: String,
+    options: Vec<nucleus_store::planning::DecisionOption>,
+}
+
+async fn decision_add(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: DecisionAddArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let authority = actor.authority();
+    let decision = service
+        .add_decision_in_scope(
+            Some(&args.project),
+            DecisionInput {
+                question: args.question,
+                options: args.options,
+            },
+            &authority,
+            &scope,
+        )
+        .await?;
+    to_json(&decision)
+}
+
+// ---------------------------------------------------------------------------
+// Task control
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TaskAddArgs {
+    project: String,
+    brief: String,
+    repository: Option<String>,
+    id: Option<String>,
+    reference: Option<String>,
+    review: Option<PullRequest>,
+    planning_commit: Option<Head>,
+}
+
+async fn task_add(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: TaskAddArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let authority = actor.authority();
+    let row = service
+        .add_planned_task(
+            Some(&args.project),
+            TaskAdmission {
+                id: args.id,
+                reference: args.reference,
+                repository: args.repository,
+                brief: args.brief,
+                review: args.review,
+                author_declaration: None,
+                planning_commit: args.planning_commit,
+                manifest: None,
+            },
+            &authority,
+            &scope,
+        )
+        .await?;
+    let summary = summary_after(service, &row, &scope, &authority).await?;
+    to_json(&summary)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskMoveArgs {
+    task: String,
+    phase: Phase,
+    instruction: Option<String>,
+}
+
+async fn task_move(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: TaskMoveArgs = parse_args(arguments)?;
+    let command = match args.instruction {
+        Some(instruction) => {
+            if args.phase != Phase::Working {
+                return Err(ToolError::Message(
+                    "`instruction` is only supported when moving a task to `working`".into(),
+                ));
+            }
+            Command::MoveWork { instruction }
+        }
+        None => Command::Move(args.phase),
+    };
+    run_task_command(service, actor, &args.task, command, None).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskAnswerArgs {
+    task: String,
+    kind: String,
+    text: Option<String>,
+    head: Option<Head>,
+    reason: Option<String>,
+}
+
+async fn task_answer(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: TaskAnswerArgs = parse_args(arguments)?;
+    let answer = match args.kind.as_str() {
+        "work" => {
+            let text = args.text.ok_or_else(|| {
+                ToolError::Message("`text` is required when `kind` is `work`".into())
+            })?;
+            Answer::Work(text)
+        }
+        "retry" => Answer::Retry,
+        "extend" => Answer::Extend,
+        "accept" => {
+            let head = args.head.ok_or_else(|| {
+                ToolError::Message("`head` is required when `kind` is `accept`".into())
+            })?;
+            let reason = args.reason.ok_or_else(|| {
+                ToolError::Message("`reason` is required when `kind` is `accept`".into())
+            })?;
+            Answer::Accept { head, reason }
+        }
+        other => {
+            return Err(ToolError::Message(format!(
+                "invalid answer kind `{other}`; expected `work`, `retry`, `extend`, or `accept`"
+            )));
+        }
+    };
+    run_task_command(service, actor, &args.task, Command::Answer(answer), None).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TaskAmendArgs {
+    task: String,
+    brief: String,
+    brief_version: Option<u64>,
+}
+
+async fn task_amend(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: TaskAmendArgs = parse_args(arguments)?;
+    run_task_command(
+        service,
+        actor,
+        &args.task,
+        Command::Amend(args.brief),
+        args.brief_version,
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskHoldArgs {
+    task: String,
+    reason: String,
+}
+
+async fn task_hold(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: TaskHoldArgs = parse_args(arguments)?;
+    run_task_command(service, actor, &args.task, Command::Hold(args.reason), None).await
+}
+
+async fn task_release(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: TaskArgs = parse_args(arguments)?;
+    run_task_command(service, actor, &args.task, Command::Release, None).await
+}
+
+async fn task_cancel(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: TaskArgs = parse_args(arguments)?;
+    run_task_command(service, actor, &args.task, Command::Cancel, None).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskVersionArgs {
+    task: String,
+    version: i64,
+}
+
+async fn task_priority(
+    service: &Service,
+    actor: &McpActor,
+    arguments: Value,
+    priority: QueuePriority,
+) -> ToolResult {
+    let args: TaskVersionArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let authority = actor.authority();
+    let id = resolve_task_id(service, &args.task, &scope).await?;
+    let row = service
+        .set_queue_priority(&id, args.version, priority, &authority, None, &scope)
+        .await?;
+    let summary = summary_after(service, &row, &scope, &authority).await?;
+    to_json(&summary)
+}
+
+async fn task_recheck(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: TaskVersionArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let authority = actor.authority();
+    let id = resolve_task_id(service, &args.task, &scope).await?;
+    let row = service
+        .recheck(&id, args.version, &authority, None, &scope)
+        .await?;
+    let summary = summary_after(service, &row, &scope, &authority).await?;
+    to_json(&summary)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskDoneArgs {
+    task: String,
+    reason: String,
+}
+
+async fn task_done(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: TaskDoneArgs = parse_args(arguments)?;
+    run_task_command(
+        service,
+        actor,
+        &args.task,
+        Command::Done {
+            reason: args.reason,
+        },
+        None,
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskCompleteArgs {
+    task: String,
+    version: i64,
+    artifact: ReportArtifact,
+    reason: String,
+}
+
+async fn task_complete(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: TaskCompleteArgs = parse_args(arguments)?;
+    run_task_command(
+        service,
+        actor,
+        &args.task,
+        Command::Complete {
+            version: args.version,
+            artifact: args.artifact,
+            reason: args.reason,
+        },
+        None,
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TaskSetDependenciesArgs {
+    task: String,
+    version: i64,
+    depends_on: Vec<String>,
+}
+
+async fn task_set_dependencies(
+    service: &Service,
+    actor: &McpActor,
+    arguments: Value,
+) -> ToolResult {
+    let args: TaskSetDependenciesArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let authority = actor.authority();
+    let id = resolve_task_id(service, &args.task, &scope).await?;
+    let row = service
+        .command_dependencies_in_scope(
+            &id,
+            &authority,
+            DependencyCommand::SetDependencies {
+                version: args.version,
+                depends_on: args.depends_on,
+            },
+            None,
+            &scope,
+        )
+        .await?;
+    let summary = summary_after(service, &row, &scope, &authority).await?;
+    to_json(&summary)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TaskSetPrerequisiteWaitArgs {
+    task: String,
+    version: i64,
+    waits_for: Vec<String>,
+    reason: String,
+}
+
+async fn task_set_prerequisite_wait(
+    service: &Service,
+    actor: &McpActor,
+    arguments: Value,
+) -> ToolResult {
+    let args: TaskSetPrerequisiteWaitArgs = parse_args(arguments)?;
+    let scope = ControllerScope::default();
+    let authority = actor.authority();
+    let id = resolve_task_id(service, &args.task, &scope).await?;
+    let row = service
+        .command_dependencies_in_scope(
+            &id,
+            &authority,
+            DependencyCommand::SetPrerequisiteWait {
+                version: args.version,
+                waits_for: args.waits_for,
+                reason: args.reason,
+            },
+            None,
+            &scope,
+        )
+        .await?;
+    let summary = summary_after(service, &row, &scope, &authority).await?;
+    to_json(&summary)
+}
+
+async fn run_task_command(
+    service: &Service,
+    actor: &McpActor,
+    selector: &str,
+    command: Command,
+    brief_version: Option<u64>,
+) -> ToolResult {
+    let scope = ControllerScope::default();
+    let authority: Authority = actor.authority();
+    let id = resolve_task_id(service, selector, &scope).await?;
+    let row = service
+        .command_with_session(&id, &authority, command, brief_version, None, &scope)
+        .await?;
+    let summary = summary_after(service, &row, &scope, &authority).await?;
+    to_json(&summary)
+}

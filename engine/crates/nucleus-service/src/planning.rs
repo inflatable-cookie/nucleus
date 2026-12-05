@@ -22,6 +22,13 @@ use crate::{
     profiles::usage, schedule::Priority,
 };
 
+fn is_mcp_authority(caller: &Authority) -> bool {
+    matches!(
+        caller,
+        Authority::Planner { actor } if crate::web::mcp_tokens::is_mcp_actor(actor)
+    )
+}
+
 fn admission_wait(blocked: bool, permission: bool) -> Option<WaitReason> {
     if blocked {
         Some(WaitReason::Prerequisite)
@@ -168,14 +175,22 @@ impl Service {
         scope: &ControllerScope,
         project: Option<&str>,
         repository: Option<&str>,
+        caller: &Authority,
     ) -> Result<(StateGuard<'_>, PlanningRepository, Option<String>), ServiceError> {
         let _projects = self.project_writes.read().await;
         let mut state = self.state.lock().await;
-        let route = self.planning_repository(&mut state, scope, project, repository)?;
+        let route = self.planning_repository(
+            &mut state,
+            scope,
+            project,
+            repository,
+            is_mcp_authority(caller),
+        )?;
         let registered = state
             .settings
             .repository(&route.project_id, &route.repository)?;
-        let binding_revision = if registered.host_project.is_none() {
+        let binding_revision = if registered.host_project.is_none() && route.host_project.is_some()
+        {
             let before = self.settings.read::<Projects>()?;
             if state.settings.projects.as_ref() != Some(&before.value) {
                 return Err(StorageError::SettingsConflict.into());
@@ -225,7 +240,7 @@ impl Service {
             .transpose()?;
         self.storage.database().verify()?;
         let (state, route, binding_revision) = self
-            .admission_route(scope, project, input.repository.as_deref())
+            .admission_route(scope, project, input.repository.as_deref(), caller)
             .await?;
         let id = match input.id {
             Some(id) => id,
@@ -356,8 +371,9 @@ impl Service {
             version,
         } = request;
         self.storage.database().verify()?;
-        let (state, route, binding_revision) =
-            self.admission_route(scope, project, repository).await?;
+        let (state, route, binding_revision) = self
+            .admission_route(scope, project, repository, caller)
+            .await?;
         let item = state
             .store
             .item(&route.project_id, id)?
@@ -476,7 +492,8 @@ impl Service {
         // A concurrent promotion can return its task before attempting to save the binding.
         let _projects = self.project_writes.write().await;
         let mut state = self.state.lock().await;
-        if self.planning_repository(&mut state, scope, project, repository)? != route {
+        let mcp = is_mcp_authority(caller);
+        if self.planning_repository(&mut state, scope, project, repository, mcp)? != route {
             return Err(StorageError::SettingsConflict.into());
         }
         let attached = match &source {
@@ -508,7 +525,7 @@ impl Service {
         };
         if let Some(revision) = binding_revision {
             self.bind_admission_checkout(&mut state, &route, &revision, caller)?;
-            if self.planning_repository(&mut state, scope, project, repository)? != route {
+            if self.planning_repository(&mut state, scope, project, repository, mcp)? != route {
                 return Err(StorageError::SettingsConflict.into());
             }
         }
@@ -539,7 +556,10 @@ impl Service {
         revision: &str,
         caller: &Authority,
     ) -> Result<(), ServiceError> {
-        let native = self.host.cached_project(&route.host_project)?;
+        let Some(host_project) = route.host_project.as_deref() else {
+            return Ok(());
+        };
+        let native = self.host.cached_project(host_project)?;
         self.publish_projects(
             state,
             revision,
@@ -556,7 +576,7 @@ impl Service {
                         })
                     })
                     .ok_or(StorageError::SettingsConflict)?;
-                repo.host_project = Some(route.host_project.clone());
+                repo.host_project = Some(host_project.to_owned());
                 repo.host_project_title = host_project_title(native.title);
                 Ok(())
             },
@@ -891,12 +911,14 @@ impl Service {
                 .task
                 .identity()
                 .origin_thread
-                .clone());
+                .clone()
+                .filter(|origin| !crate::web::mcp_tokens::is_mcp_actor(origin)));
         }
         if decision.author == "Nucleus"
             || decision.author == "operator"
             || decision.author == "fixture-operator"
             || decision.author.starts_with("operator via ")
+            || crate::web::mcp_tokens::is_mcp_actor(&decision.author)
         {
             return Ok(None);
         }

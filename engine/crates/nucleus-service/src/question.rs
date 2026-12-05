@@ -250,6 +250,7 @@ impl Service {
     ) -> Result<Option<String>, ServiceError> {
         let route = self.project_for(task.identity()).await?;
         if let Some(origin) = &task.identity().origin_thread
+            && !crate::web::mcp_tokens::is_mcp_actor(origin)
             && self.host.planner_routable(origin).await?
         {
             return Ok(Some(origin.clone()));
