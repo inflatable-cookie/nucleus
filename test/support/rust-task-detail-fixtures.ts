@@ -88,6 +88,8 @@ export type Fixture = {
   verdict?: Json | null;
   run?: Json | null;
   allowance?: Json;
+  batch?: Json;
+  shards?: Json[];
   dependencies?: Json[];
   commands: Json[];
   history?: Json[];
@@ -149,6 +151,8 @@ export function engineTask(id: string, fixture: Fixture) {
     verdict: fixture.verdict ?? null,
     allowance,
     run: fixture.run ?? null,
+    ...(fixture.batch ? { batch: fixture.batch } : {}),
+    ...(fixture.shards ? { shards: fixture.shards } : {}),
   };
   const next = { ...current, allowance, dependencyStatus, dependencyEdits: detail.dependencyEdits, commands: fixture.commands };
   return { detail, next, history: fixture.history ?? [] };

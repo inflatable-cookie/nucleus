@@ -66,6 +66,7 @@ export * from "./schema/settings";
 export * from "./schema/repository-identity";
 export * from "./schema/qa-fence";
 export * from "./schema/tasks";
+export * from "./schema/batch";
 export * from "./schema/lanes";
 export * from "./schema/validation";
 export * from "./host-kind";

@@ -132,6 +132,7 @@ test("working: no panel, a live round, the worker's activity and routine actions
     "Review · not started", "Merge · not started", "Close · not started",
   ]);
   assert.deepEqual(looks(ui), ["solid success", "solid accent", "track muted", "track muted", "track muted"]);
+  assert.equal(ui.query("Batch progress"), undefined, "non-batch task detail keeps its existing Progress card");
   assert.match(ui.get(/^Step Queued:/).props.accessibilityLabel, /^Step Queued: done · 17h 9m$/);
   assert.match(ui.get(/^Step Working:/).props.accessibilityLabel, /^Step Working: current · 5[01]m \d+s$/);
   assert.match(ui.text(), /Running engine tests/);
@@ -143,6 +144,61 @@ test("working: no panel, a live round, the worker's activity and routine actions
   assert.match(ui.text(), /board-fixture#233/);
   assert.match(ui.text(), /Fixture task working/);
   assert.ok(ui.query("State: Working"), "status sits under the title");
+});
+
+test("batch Progress card shows aggregate state and per-shard status with an opened PR link", async () => {
+  const pr = "https://github.com/example/board-fixture/pull/234";
+  const { ui } = await open("batch", {
+    phase: "working", stateLabel: "Working", attention: "active",
+    steps: steps(
+      done("queued", now - 3 * HOUR, now - 2 * HOUR),
+      { key: "working", state: "current", activeSinceMs: now - 2 * HOUR },
+      { key: "review", state: "todo" }, { key: "merge", state: "todo" }, { key: "close", state: "todo" },
+    ),
+    batch: {
+      shardCount: 3, totalItems: 12, doneItems: 6, failedItems: 2, reviewMode: "wave",
+      pending: 1, leased: 1, done: 5, approved: 1, failed: 2, skipped: 2,
+    },
+    shards: [
+      {
+        shardIndex: 0, phase: "working", currentWave: 2, reviewedWave: 1,
+        reviewedHead: null, head: null, pr: null,
+        itemCounts: { pending: 1, leased: 1, done: 2, approved: 0, failed: 0, skipped: 0 },
+        activeRole: "worker", waitReason: "running", question: null,
+      },
+      {
+        shardIndex: 1, phase: "blocked", currentWave: 1, reviewedWave: 1,
+        reviewedHead: "b".repeat(40), head: "b".repeat(40), pr: { url: pr, head: "b".repeat(40) },
+        itemCounts: { pending: 0, leased: 0, done: 1, approved: 0, failed: 2, skipped: 1 },
+        activeRole: null, waitReason: "question",
+        question: { work: { prompt: "Retry these failures?", options: ["Retry", "Leave failed"] } },
+      },
+      {
+        shardIndex: 2, phase: "done", currentWave: 2, reviewedWave: 2,
+        reviewedHead: "c".repeat(40), head: "c".repeat(40), pr: null,
+        itemCounts: { pending: 0, leased: 0, done: 2, approved: 1, failed: 0, skipped: 1 },
+        activeRole: null, waitReason: null, question: null,
+      },
+    ],
+    commands: baseCommands,
+  });
+
+  assert.ok(ui.query("Batch progress"));
+  assert.match(ui.text(), /3 shards · Wave review/);
+  assert.match(ui.text(), /6\/12 items/);
+  assert.ok(ui.query("Batch items: Done \/ approved 6, Skipped 2, Failed 2, Leased \/ pending 2"));
+  assert.ok(ui.query("Shard status, 3 shards"));
+  assert.ok(ui.query(/^Shard 0: Working, wave 2, reviewed wave 1, Worker active/));
+  assert.ok(ui.query(/^Shard 1: Blocked, wave 1, reviewed wave 1, Open question/));
+  assert.match(ui.text(), /Items · 1 done · 2 failed · 1 skipped/);
+  assert.match(ui.text(), /Shard 2/);
+
+  const { Linking } = await import("react-native");
+  const opened = Reflect.get(Linking, "opened");
+  assert.ok(Array.isArray(opened));
+  const before = opened.length;
+  ui.get("Open pull request for shard 1").props.onPress();
+  assert.equal(opened[before], pr, "the shard PR action opens its URL");
 });
 
 test("planner question: a warning panel with the Answer form collapsed, then answered", async () => {

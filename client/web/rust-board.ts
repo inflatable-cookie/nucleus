@@ -5,6 +5,7 @@ import {
   projectActivityRows,
 } from "../../shared/project-activity";
 import type { Project, leadBoard } from "../../shared/contracts";
+import { batchShardViewSchema, batchSummarySchema } from "../../shared/schema/batch";
 import {
   useInfiniteQuery,
   useQuery,
@@ -196,6 +197,7 @@ const summary = current.extend({
     })
     .nullable(),
   pullRequest: pullRequest.nullish(),
+  batch: batchSummarySchema.optional(),
 });
 const verdict = z.union([
   z.object({
@@ -265,6 +267,7 @@ const detail = summary.extend({
         .nullable(),
     })
     .nullable(),
+  shards: z.array(batchShardViewSchema).default([]),
 });
 const readiness = z.enum(["ready", "pending", "unavailable"]);
 const commandName = z.enum([
