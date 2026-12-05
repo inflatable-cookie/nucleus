@@ -19,6 +19,7 @@ import {
 import { planningFixture } from "./support/planning-fixture";
 import { planningEntry } from "./support/inbox";
 import * as api from "../shared/contracts";
+import { laneSequenceSchema } from "../shared/schema/lane-sequences";
 import { projectSelectorRows } from "../shared/project-scope";
 import {
   createRustBoardTransport,
@@ -701,6 +702,172 @@ test("Plan tab persists and shows planned lanes in horizon order", async () => {
     restored.ui.get("Plan in Acowtancy").props.accessibilityState.selected,
     true,
   );
+});
+
+test("plan cards summarize sequence steps and open lane detail", async () => {
+  const inputs = await boardInputs();
+  const { projectOverviewColumns } = await import(
+    "../client/board/projects-overview"
+  );
+  const sequence = laneSequenceSchema.parse({
+    revision: 1,
+    status: "active",
+    barrier: "build",
+    driftPaused: false,
+    redirectPending: false,
+    materialDriftWakeupId: null,
+    handoff: null,
+    authorization: {
+      id: "grant",
+      revision: 1,
+      state: "active",
+      startStepId: "build",
+      endStepId: "review",
+    },
+    steps: [
+      {
+        id: "build",
+        type: "stage",
+        title: "Build",
+        status: "active",
+        leads: [
+          { leadId: "a", taskId: "a" },
+          { leadId: "b", taskId: "b" },
+        ],
+      },
+      {
+        id: "review",
+        type: "checkpoint",
+        title: "Review",
+        status: "pending",
+        leads: [],
+      },
+      {
+        id: "ship",
+        type: "stage",
+        title: "Ship",
+        status: "pending",
+        leads: [{ leadId: "c" }],
+      },
+    ],
+    tasks: {
+      a: { reference: "example#1", phase: "done" },
+      b: { reference: "example#2", phase: "working" },
+    },
+  });
+  const lane = api.laneViewSchema.parse({
+    id: "delivery",
+    key: "delivery",
+    title: "Delivery",
+    aim: "Ship",
+    status: "active",
+    note: "",
+    repositories: [],
+    createdAt: "",
+    updatedAt: "",
+    liveByPhase: {},
+    liveByRepository: {},
+    terminalCount: 0,
+    lastActivityAt: null,
+    sequence,
+  });
+  const plain = api.laneViewSchema.parse({
+    ...lane,
+    id: "plain",
+    key: "plain",
+    title: "Plain",
+    note: "A short note",
+    sequence: undefined,
+  });
+  const plan = {
+    project: "acowtancy",
+    version: 1,
+    author: "planner",
+    createdAt: "",
+    updatedAt: null,
+    entries: [
+      { lane: "delivery", horizon: "now" as const, note: "" },
+      { lane: "plain", horizon: "next" as const, note: "" },
+    ],
+    laneViews: [lane, plain],
+  };
+  const columns = projectOverviewColumns({ ...inputs, plans: [plan] });
+  const { ui, render } = await mountOverview(inputs);
+  const opened: string[] = [];
+  const show = (updatedColumns: typeof columns) =>
+    ui.update(
+      render({
+        columns: updatedColumns,
+        lanes: {
+          selected: null,
+          onSelect: (key: string, project: string) =>
+            opened.push(`${project}/${key}`),
+        },
+      }),
+    );
+  show(columns);
+  ui.press("Plan in Acowtancy");
+  assert.match(
+    textOf(ui.get("Delivery lane")),
+    /Delivery Stage 1\/2.*Build · 1\/2 done/,
+  );
+  assert.match(textOf(ui.get("Plain lane")), /Plain.*Active · A short note/);
+  assert.equal(
+    ui.get("Stage Build: active, 1/2 done").children[0] &&
+      (ui.get("Stage Build: active, 1/2 done").children[0] as HostNode).props
+        .style.width,
+    "50%",
+  );
+  assert.ok(ui.get("Checkpoint Review: pending, authorized boundary"));
+  assert.ok(ui.get("Stage Ship: pending, 0/1 done"));
+  ui.press("Delivery lane");
+  ui.press("Plain lane");
+  assert.deepEqual(opened, ["acowtancy/delivery", "acowtancy/plain"]);
+  const reached = {
+    ...sequence,
+    status: "reached" as const,
+    barrier: "review",
+    authorization: null,
+    steps: sequence.steps.map((step) =>
+      step.id === "build"
+        ? { ...step, status: "done" as const }
+        : step.id === "review"
+          ? { ...step, status: "reached" as const }
+          : step,
+    ),
+  };
+  show(
+    projectOverviewColumns({
+      ...inputs,
+      plans: [{ ...plan, laneViews: [{ ...lane, sequence: reached }, plain] }],
+    }),
+  );
+  assert.match(
+    textOf(ui.get("Delivery lane")),
+    /Checkpoint.*Waiting at checkpoint · Review/,
+  );
+  assert.equal(
+    (ui.get("Stage Build: done, 1/2 done").children[0] as HostNode).props.style
+      .width,
+    "100%",
+  );
+  assert.ok(ui.get("Checkpoint Review: reached"));
+  const halted = {
+    ...sequence,
+    status: "halted" as const,
+    authorization: null,
+    steps: sequence.steps.map((step) =>
+      step.id === "build" ? { ...step, status: "halted" as const } : step,
+    ),
+  };
+  show(
+    projectOverviewColumns({
+      ...inputs,
+      plans: [{ ...plan, laneViews: [{ ...lane, sequence: halted }, plain] }],
+    }),
+  );
+  assert.match(textOf(ui.get("Delivery lane")), /Halted.*Halted · Build/);
+  assert.ok(ui.get("Stage Build: halted, 1/2 done"));
 });
 
 test("each card type opens its detail and the column keeps its tab", async () => {
