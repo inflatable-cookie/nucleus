@@ -245,6 +245,7 @@ pub(in crate::planning) fn check_promotion<'a>(
 pub(in crate::planning) fn link_promotion(
     db: &Connection,
     stage: &SequencePromotion,
+    project: &str,
     lead: &str,
     task: &str,
     stamp: WriteAt<'_>,
@@ -262,6 +263,14 @@ pub(in crate::planning) fn link_promotion(
     db.execute(
         "UPDATE lane_steps SET status='active',updated_at=?1 WHERE id=?2 AND revision=?3 AND status='pending'",
         params![now,step_id,revision],
+    )?;
+    db.execute(
+        "UPDATE lane_step_wakeups SET settled_at=?1, acknowledged_by='engine'
+         WHERE project_id=?2 AND lane_key=?3 AND revision=?4 AND step_id=?5
+         AND transition='ready' AND settled_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM lane_step_leads WHERE project_id=?2 AND lane_key=?3
+                         AND revision=?4 AND step_id=?5 AND task_id IS NULL)",
+        params![now, project, stage.lane, revision, step_id],
     )?;
     Ok(())
 }
