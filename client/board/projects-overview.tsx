@@ -557,6 +557,10 @@ function CountTab({
         flex: 1,
         minWidth: 0,
         paddingTop: space.xxs,
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: space.xxs,
         paddingBottom: space.xxs - 2,
         paddingHorizontal: space.xxs,
         borderTopLeftRadius: radius.control,
@@ -567,6 +571,13 @@ function CountTab({
         ...noOutline(),
       }}
     >
+      {icon && (
+        <Icon
+          name={icon}
+          size={14}
+          color={selected || highlighted ? c.foreground : c.foregroundMuted}
+        />
+      )}
       <Text
         style={{
           color,
@@ -577,13 +588,6 @@ function CountTab({
       >
         {value ?? "–"}
       </Text>
-      {icon && (
-        <Icon
-          name={icon}
-          size={14}
-          color={selected || highlighted ? c.foreground : c.foregroundMuted}
-        />
-      )}
       <ProjectTabTooltip
         c={c}
         anchor={anchor}
