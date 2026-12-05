@@ -2,6 +2,9 @@
 
 pub(super) mod decisions;
 mod model;
+mod sequence;
+pub use sequence::*;
+pub(super) const SEQUENCE_SCHEMA: &str = include_str!("sequence.sql");
 mod removal;
 mod retention;
 

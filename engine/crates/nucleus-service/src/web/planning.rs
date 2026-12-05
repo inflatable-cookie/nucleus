@@ -12,7 +12,7 @@ use nucleus_core::{
 use nucleus_store::planning::{
     Decision, DecisionAnswerInput, DecisionInput, History, Horizon, Item, ItemContent,
     ItemDisposition, ItemKind, ItemState, ItemWithTimes, Lane, LaneDisposition, LaneDocument,
-    MAX_TEXT_BYTES, Plan, PlanLane, RecordKind,
+    LaneSequence, MAX_TEXT_BYTES, Plan, PlanLane, RecordKind, SequenceStep,
 };
 use serde::{Deserialize, Serialize};
 
@@ -164,6 +164,15 @@ fn lane_routes() -> Router<Api> {
         .route("/plan", get(plan).put(set_plan))
         .route("/lanes/{key}", put(put_lane))
         .route("/lanes/{key}/status", post(lane_status))
+        .route("/lanes/{key}/sequence", get(get_sequence).put(set_sequence))
+        .route(
+            "/lanes/{key}/sequence/authorizations",
+            post(authorize_sequence),
+        )
+        .route(
+            "/lanes/{key}/sequence/authorizations/{id}/revoke",
+            post(revoke_sequence),
+        )
         .layer(DefaultBodyLimit::max(PLANNING_BODY_LIMIT))
 }
 
@@ -379,6 +388,141 @@ async fn lane_status(
     let saved = state
         .store
         .set_lane_status(&project, &key, input, stamp(&caller))?;
+    api.service.planning_changes.send_replace(());
+    Ok(Json(saved))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct SequenceEdit {
+    revision: i64,
+    steps: Vec<SequenceStep>,
+    reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct SequenceGrant {
+    revision: i64,
+    reason: Option<String>,
+    relayed: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct SequenceRevocation {
+    revision: i64,
+    reason: String,
+    relayed: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SequenceAuthorizationPath {
+    key: String,
+    id: String,
+}
+
+async fn get_sequence(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(LanePath { key }): Path<LanePath>,
+) -> Result<Json<LaneSequence>, ApiError> {
+    let (state, project) = reading_in(&api, project.as_deref(), &scope).await?;
+    Ok(Json(state.store.lane_sequence(&project, &key)?))
+}
+
+async fn set_sequence(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(LanePath { key }): Path<LanePath>,
+    Extension(caller): Extension<Authority>,
+    input: Result<Json<SequenceEdit>, JsonRejection>,
+) -> Result<Json<LaneSequence>, ApiError> {
+    let input = body(input)?;
+    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    let saved = state.store.set_lane_sequence(
+        &project,
+        &key,
+        input.revision,
+        input.steps,
+        &input.reason,
+        stamp(&caller),
+    )?;
+    api.service.planning_changes.send_replace(());
+    Ok(Json(saved))
+}
+
+async fn authorize_sequence(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(LanePath { key }): Path<LanePath>,
+    Extension(caller): Extension<Authority>,
+    input: Result<Json<SequenceGrant>, JsonRejection>,
+) -> Result<Json<LaneSequence>, ApiError> {
+    let input = body(input)?;
+    let (source, reason) = match (&caller, input.relayed, input.reason) {
+        (Authority::Operator { .. }, None, reason) => (
+            "operator".to_owned(),
+            reason.unwrap_or_else(|| "Operator authorized sequence".into()),
+        ),
+        (Authority::Planner { actor }, Some(quote), reason)
+            if scope.actor() == Some(actor) && !quote.trim().is_empty() =>
+        {
+            (
+                format!("operator instruction relayed by planner {actor}: {quote}"),
+                reason.unwrap_or_else(|| "Operator authorized sequence".into()),
+            )
+        }
+        _ => return Err(ServiceError::DecisionOperator.into()),
+    };
+    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    let saved = state.store.authorize_lane_sequence(
+        &project,
+        &key,
+        input.revision,
+        &new_id("la")?,
+        &source,
+        &reason,
+        stamp(&caller),
+    )?;
+    api.service.planning_changes.send_replace(());
+    Ok(Json(saved))
+}
+
+async fn revoke_sequence(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(SequenceAuthorizationPath { key, id }): Path<SequenceAuthorizationPath>,
+    Extension(caller): Extension<Authority>,
+    input: Result<Json<SequenceRevocation>, JsonRejection>,
+) -> Result<Json<LaneSequence>, ApiError> {
+    let input = body(input)?;
+    if input.reason.trim().is_empty() {
+        return Err(ServiceError::Input.into());
+    }
+    match (&caller, &input.relayed) {
+        (Authority::Operator { .. }, None) => (),
+        (Authority::Planner { actor }, Some(quote))
+            if scope.actor() == Some(actor) && !quote.trim().is_empty() => {}
+        _ => return Err(ServiceError::DecisionOperator.into()),
+    }
+    let reason = match &input.relayed {
+        Some(quote) => format!("{}; operator instruction: {}", input.reason, quote),
+        None => input.reason.clone(),
+    };
+    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    let saved = state.store.revoke_lane_sequence(
+        &project,
+        &key,
+        input.revision,
+        &id,
+        &reason,
+        stamp(&caller),
+    )?;
     api.service.planning_changes.send_replace(());
     Ok(Json(saved))
 }

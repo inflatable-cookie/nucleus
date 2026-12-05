@@ -1,0 +1,333 @@
+use std::collections::HashSet;
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+
+use super::{Lane, LaneRecord, WriteAt, read};
+use crate::{Store, StoreError};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SequenceStep {
+    #[serde(default)]
+    pub id: String,
+    #[serde(rename = "type")]
+    pub step_type: String,
+    pub kind: Option<String>,
+    pub title: String,
+    #[serde(default)]
+    pub instructions: String,
+    #[serde(default = "pending")]
+    pub status: String,
+    #[serde(default)]
+    pub leads: Vec<SequenceLead>,
+}
+
+fn pending() -> String {
+    "pending".into()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SequenceLead {
+    pub lead_id: String,
+    #[serde(default)]
+    pub task_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SequenceAuthorization {
+    pub id: String,
+    pub revision: i64,
+    pub start_step_id: String,
+    pub end_step_id: Option<String>,
+    pub actor: String,
+    pub source: String,
+    pub authorized_at: i64,
+    pub state: String,
+    pub ended_at: Option<i64>,
+    pub reason: String,
+    pub ended_by: Option<String>,
+    pub end_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaneSequence {
+    pub revision: i64,
+    pub steps: Vec<SequenceStep>,
+    pub status: String,
+    pub barrier: Option<String>,
+    pub authorization: Option<SequenceAuthorization>,
+}
+
+fn revision(db: &Connection, project: &str, lane: &str) -> Result<i64, StoreError> {
+    Ok(db.query_row("SELECT coalesce(max(revision),0) FROM lane_sequence_revisions WHERE project_id=?1 AND lane_key=?2", params![project,lane], |r| r.get(0))?)
+}
+
+fn check_revision(current: i64, expected: i64) -> Result<(), StoreError> {
+    if current != expected {
+        return Err(StoreError::SequenceConflict { current });
+    }
+    Ok(())
+}
+
+fn read_sequence(db: &Connection, project: &str, lane: &str) -> Result<LaneSequence, StoreError> {
+    if read::<Lane>(db, LaneRecord, project, lane)?.is_none() {
+        return Err(StoreError::PlanningMissing);
+    }
+    let revision = revision(db, project, lane)?;
+    let mut query = db.prepare("SELECT id,type,kind,title,instructions,status FROM lane_steps WHERE project_id=?1 AND lane_key=?2 AND revision=?3 ORDER BY position")?;
+    let mut steps = query
+        .query_map(params![project, lane, revision], |r| {
+            Ok(SequenceStep {
+                id: r.get(0)?,
+                step_type: r.get(1)?,
+                kind: r.get(2)?,
+                title: r.get(3)?,
+                instructions: r.get(4)?,
+                status: r.get(5)?,
+                leads: Vec::new(),
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for step in &mut steps {
+        let mut query = db.prepare("SELECT lead_id,task_id FROM lane_step_leads WHERE step_id=?1 AND revision=?2 ORDER BY position")?;
+        step.leads = query
+            .query_map(params![step.id, revision], |r| {
+                Ok(SequenceLead {
+                    lead_id: r.get(0)?,
+                    task_id: r.get(1)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+    }
+    let authorization = db.query_row("SELECT id,revision,start_step_id,end_step_id,actor,source,authorized_at,state,ended_at,reason,ended_by,end_reason FROM lane_authorizations WHERE project_id=?1 AND lane_key=?2 ORDER BY (state='active') DESC, authorized_at DESC, rowid DESC LIMIT 1", params![project,lane], |r| Ok(SequenceAuthorization { id:r.get(0)?,revision:r.get(1)?,start_step_id:r.get(2)?,end_step_id:r.get(3)?,actor:r.get(4)?,source:r.get(5)?,authorized_at:r.get(6)?,state:r.get(7)?,ended_at:r.get(8)?,reason:r.get(9)?,ended_by:r.get(10)?,end_reason:r.get(11)? })).optional()?;
+    let status = if revision == 0 {
+        "unconfigured"
+    } else if steps.is_empty() {
+        "empty"
+    } else {
+        steps
+            .iter()
+            .find(|step| step.status != "done")
+            .map_or("complete", |step| step.status.as_str())
+    }
+    .to_owned();
+    let barrier = steps
+        .iter()
+        .find(|s| s.status != "done")
+        .map(|s| s.id.clone());
+    Ok(LaneSequence {
+        revision,
+        steps,
+        status,
+        barrier,
+        authorization,
+    })
+}
+
+impl Store {
+    /// Read a lane's current sequence and most recent authorization.
+    ///
+    /// # Errors
+    /// Returns an error if the lane or database cannot be read.
+    pub fn lane_sequence(&self, project: &str, lane: &str) -> Result<LaneSequence, StoreError> {
+        read_sequence(&self.connection, project, lane)
+    }
+
+    /// Replace pending steps under an exact revision fence.
+    ///
+    /// # Errors
+    /// Returns an error for stale or invalid input or a database failure.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validate and persist the complete revision under one transaction"
+    )]
+    pub fn set_lane_sequence(
+        &mut self,
+        project: &str,
+        lane: &str,
+        expected: i64,
+        mut steps: Vec<SequenceStep>,
+        reason: &str,
+        stamp: WriteAt<'_>,
+    ) -> Result<LaneSequence, StoreError> {
+        let at_ms = i64::try_from(stamp.at_ms).map_err(|_| StoreError::PlanningInput)?;
+        let tx = self.write_transaction()?;
+        let old = read_sequence(&tx, project, lane)?;
+        check_revision(old.revision, expected)?;
+        if reason.trim().is_empty() {
+            return Err(StoreError::PlanningInput);
+        }
+        let protected = old
+            .steps
+            .iter()
+            .take_while(|s| s.status != "pending")
+            .count();
+        if steps.len() < protected
+            || steps[..protected] != old.steps[..protected]
+            || old.steps[protected..].iter().any(|s| s.status != "pending")
+        {
+            return Err(StoreError::PlanningInput);
+        }
+        for step in &mut steps[protected..] {
+            if step.id.is_empty() {
+                step.id = format!("ls-{}", uuid::Uuid::new_v4());
+            }
+        }
+        let mut ids = HashSet::new();
+        let mut leads = HashSet::new();
+        for (index, step) in steps.iter().enumerate() {
+            if step.id.trim().is_empty()
+                || step.title.trim().is_empty()
+                || !ids.insert(&step.id)
+                || (index >= protected
+                    && (step.status != "pending" || step.leads.iter().any(|l| l.task_id.is_some())))
+            {
+                return Err(StoreError::PlanningInput);
+            }
+            let other_lane: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM lane_steps WHERE id=?1 AND (project_id!=?2 OR lane_key!=?3))", params![step.id,project,lane], |r| r.get(0))?;
+            if other_lane {
+                return Err(StoreError::PlanningInput);
+            }
+            match (step.step_type.as_str(), step.kind.as_deref()) {
+                ("stage", None) if !step.leads.is_empty() => (),
+                ("checkpoint", Some("operator_review" | "ui_check" | "decision" | "replan"))
+                    if step.leads.is_empty() => {}
+                _ => return Err(StoreError::PlanningInput),
+            }
+            for lead in &step.leads {
+                if !leads.insert(&lead.lead_id)
+                    || !read::<super::Item>(&tx, super::ItemRecord, project, &lead.lead_id)?
+                        .is_some_and(|item| item.kind == super::ItemKind::Lead)
+                {
+                    return Err(StoreError::PlanningInput);
+                }
+            }
+        }
+        let next = expected
+            .checked_add(1)
+            .ok_or(StoreError::PlanningConflict)?;
+        tx.execute("UPDATE lane_authorizations SET state='revoked',ended_at=?1,ended_by=?2,end_reason=?3 WHERE project_id=?4 AND lane_key=?5 AND state='active'", params![at_ms,stamp.actor,reason,project,lane])?;
+        tx.execute(
+            "INSERT INTO lane_sequence_revisions VALUES (?1,?2,?3,?4,?5,?6)",
+            params![project, lane, next, stamp.actor, reason, at_ms],
+        )?;
+        for (position, step) in steps.iter().enumerate() {
+            let position = i64::try_from(position).map_err(|_| StoreError::PlanningInput)?;
+            tx.execute(
+                "INSERT INTO lane_steps VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11)",
+                params![
+                    step.id,
+                    project,
+                    lane,
+                    next,
+                    position,
+                    step.step_type,
+                    step.kind,
+                    step.title,
+                    step.instructions,
+                    step.status,
+                    at_ms
+                ],
+            )?;
+            for (position, lead) in step.leads.iter().enumerate() {
+                let position = i64::try_from(position).map_err(|_| StoreError::PlanningInput)?;
+                tx.execute(
+                    "INSERT INTO lane_step_leads VALUES (?1,?2,?3,?4,?5,?6,?7,NULL,?8,?8)",
+                    params![
+                        step.id,
+                        next,
+                        project,
+                        lane,
+                        position,
+                        lead.lead_id,
+                        lead.task_id,
+                        at_ms
+                    ],
+                )?;
+            }
+        }
+        for step in &steps[..protected] {
+            tx.execute("UPDATE lane_steps SET created_at=(SELECT created_at FROM lane_steps WHERE id=?1 AND revision=?2), updated_at=(SELECT updated_at FROM lane_steps WHERE id=?1 AND revision=?2) WHERE id=?1 AND revision=?3", params![step.id,expected,next])?;
+            tx.execute("UPDATE lane_step_leads SET assessment=(SELECT old.assessment FROM lane_step_leads old WHERE old.step_id=?1 AND old.revision=?2 AND old.lead_id=lane_step_leads.lead_id), created_at=(SELECT old.created_at FROM lane_step_leads old WHERE old.step_id=?1 AND old.revision=?2 AND old.lead_id=lane_step_leads.lead_id), updated_at=(SELECT old.updated_at FROM lane_step_leads old WHERE old.step_id=?1 AND old.revision=?2 AND old.lead_id=lane_step_leads.lead_id) WHERE step_id=?1 AND revision=?3", params![step.id,expected,next])?;
+        }
+        let result = read_sequence(&tx, project, lane)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    /// Authorize the current segment up to its first checkpoint.
+    ///
+    /// # Errors
+    /// Returns an error if stale, empty, already authorized, or the write fails.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "authorization includes the lane fence and audit provenance"
+    )]
+    pub fn authorize_lane_sequence(
+        &mut self,
+        project: &str,
+        lane: &str,
+        expected: i64,
+        id: &str,
+        source: &str,
+        reason: &str,
+        stamp: WriteAt<'_>,
+    ) -> Result<LaneSequence, StoreError> {
+        let at_ms = i64::try_from(stamp.at_ms).map_err(|_| StoreError::PlanningInput)?;
+        let tx = self.write_transaction()?;
+        let current = read_sequence(&tx, project, lane)?;
+        check_revision(current.revision, expected)?;
+        if source.trim().is_empty()
+            || reason.trim().is_empty()
+            || current
+                .authorization
+                .as_ref()
+                .is_some_and(|a| a.state == "active")
+        {
+            return Err(StoreError::PlanningInput);
+        }
+        let start = current
+            .steps
+            .iter()
+            .position(|s| s.status != "done")
+            .ok_or(StoreError::PlanningInput)?;
+        let end = current.steps[start..]
+            .iter()
+            .find(|s| s.step_type == "checkpoint")
+            .map(|s| s.id.as_str());
+        tx.execute("INSERT INTO lane_authorizations (id,project_id,lane_key,revision,start_step_id,end_step_id,actor,source,authorized_at,state,reason) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'active',?10)", params![id,project,lane,expected,current.steps[start].id,end,stamp.actor,source,at_ms,reason])?;
+        let result = read_sequence(&tx, project, lane)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    /// Revoke the active authorization under its revision and identity fences.
+    ///
+    /// # Errors
+    /// Returns an error for a stale revision, absent authorization, invalid reason, or database failure.
+    pub fn revoke_lane_sequence(
+        &mut self,
+        project: &str,
+        lane: &str,
+        expected: i64,
+        id: &str,
+        reason: &str,
+        stamp: WriteAt<'_>,
+    ) -> Result<LaneSequence, StoreError> {
+        let at_ms = i64::try_from(stamp.at_ms).map_err(|_| StoreError::PlanningInput)?;
+        let tx = self.write_transaction()?;
+        let current = read_sequence(&tx, project, lane)?;
+        check_revision(current.revision, expected)?;
+        if reason.trim().is_empty() {
+            return Err(StoreError::PlanningInput);
+        }
+        if tx.execute("UPDATE lane_authorizations SET state='revoked',ended_at=?1,ended_by=?2,end_reason=?3 WHERE id=?4 AND project_id=?5 AND lane_key=?6 AND revision=?7 AND state='active'", params![at_ms,stamp.actor,reason,id,project,lane,expected])? != 1 { return Err(StoreError::PlanningConflict); }
+        let result = read_sequence(&tx, project, lane)?;
+        tx.commit()?;
+        Ok(result)
+    }
+}

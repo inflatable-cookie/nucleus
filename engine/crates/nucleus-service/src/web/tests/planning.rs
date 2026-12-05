@@ -1683,3 +1683,81 @@ fn expected_after_native_edits(seeded: &[Value]) -> Vec<Value> {
     lanes.push(moved);
     lanes
 }
+
+#[tokio::test]
+async fn lane_sequence_http_authorization_is_fenced_and_requires_operator_provenance() {
+    let (_home, service, _host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
+    let api = router(
+        Arc::new(service),
+        [
+            planner_controller(PLANNER_KEY, "planner"),
+            Controller {
+                credential: BOARD_KEY,
+                authority: Authority::Operator {
+                    actor: "operator".into(),
+                },
+            },
+        ],
+    );
+    let lane = format!("{PROJECT}/lanes/sequence-test");
+    assert_eq!(
+        put_as(
+            &api,
+            &lane,
+            &PLANNER_KEY,
+            &json!({"version":0,"title":"Lane","aim":"Ship","document":""})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let sequence = format!("{lane}/sequence");
+    let write = json!({"revision":0,"reason":"initial", "steps":[{"id":"check", "type":"checkpoint", "kind":"ui_check", "title":"Review"}]});
+    assert_eq!(
+        put_as(&api, &sequence, &PLANNER_KEY, &write).await.status(),
+        StatusCode::OK
+    );
+    let grant = format!("{sequence}/authorizations");
+    assert_eq!(
+        post_as(&api, &grant, &PLANNER_KEY, &json!({"revision":1}))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let response = post_as(&api, &grant, &BOARD_KEY, &json!({"revision":1})).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let saved = json_body(response).await;
+    assert_eq!(saved["authorization"]["endStepId"], "check");
+    let id = saved["authorization"]["id"].as_str().unwrap();
+    assert_eq!(
+        post_as(
+            &api,
+            &format!("{grant}/{id}/revoke"),
+            &PLANNER_KEY,
+            &json!({"revision":1,"reason":"pause"})
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+    let response = post_as(
+        &api,
+        &format!("{grant}/{id}/revoke"),
+        &BOARD_KEY,
+        &json!({"revision":1,"reason":"pause"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        json_body(response).await["authorization"]["endReason"],
+        "pause"
+    );
+    let conflict = put_as(&api, &sequence, &PLANNER_KEY, &write).await;
+    assert_eq!(conflict.status(), StatusCode::CONFLICT);
+    assert!(
+        json_body(conflict).await["error"]
+            .as_str()
+            .unwrap()
+            .contains('1')
+    );
+}

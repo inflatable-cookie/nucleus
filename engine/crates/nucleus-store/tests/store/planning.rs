@@ -1345,3 +1345,250 @@ fn a_cancelled_task_that_still_holds_a_run_refuses_the_drop() {
     ));
     assert_eq!(refused_drop_snapshot(&store, "project", "idea"), before);
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise the full sequence and authorization lifecycle"
+)]
+fn sequence_revisions_validate_membership_and_bound_authority() {
+    use nucleus_store::planning::{SequenceLead, SequenceStep};
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    store
+        .put_lane(
+            "project",
+            "delivery",
+            0,
+            LaneDocument {
+                title: "Delivery".into(),
+                aim: "Ship".into(),
+                document: String::new(),
+            },
+            STAMP,
+        )
+        .unwrap();
+    for id in ["one", "two"] {
+        store
+            .add_item_with_author_project(
+                "project",
+                id.into(),
+                ItemKind::Lead,
+                ItemContent {
+                    title: id.into(),
+                    body: String::new(),
+                    lanes: vec![],
+                },
+                None,
+                STAMP,
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        store.lane_sequence("project", "delivery").unwrap().revision,
+        0
+    );
+    let stage = |id: &str, lead: &str| SequenceStep {
+        id: id.into(),
+        step_type: "stage".into(),
+        kind: None,
+        title: id.into(),
+        instructions: String::new(),
+        status: "pending".into(),
+        leads: vec![SequenceLead {
+            lead_id: lead.into(),
+            task_id: None,
+        }],
+    };
+    let checkpoint = |id: &str| SequenceStep {
+        id: id.into(),
+        step_type: "checkpoint".into(),
+        kind: Some("ui_check".into()),
+        title: id.into(),
+        instructions: String::new(),
+        status: "pending".into(),
+        leads: vec![],
+    };
+    let steps = vec![
+        stage("first", "one"),
+        checkpoint("check"),
+        checkpoint("again"),
+        stage("last", "two"),
+        checkpoint("end"),
+    ];
+    let saved = store
+        .set_lane_sequence("project", "delivery", 0, steps.clone(), "initial", STAMP)
+        .unwrap();
+    assert_eq!(saved.revision, 1);
+    let granted = store
+        .authorize_lane_sequence("project", "delivery", 1, "auth", "operator", "go", STAMP)
+        .unwrap()
+        .authorization
+        .unwrap();
+    assert_eq!(granted.start_step_id, "first");
+    assert_eq!(granted.end_step_id.as_deref(), Some("check"));
+    assert!(matches!(
+        store.set_lane_sequence("project", "delivery", 0, vec![], "stale", STAMP),
+        Err(StoreError::SequenceConflict { current: 1 })
+    ));
+    for invalid in [
+        vec![stage("a", "one"), stage("b", "one")],
+        vec![SequenceStep {
+            title: " ".into(),
+            ..checkpoint("blank")
+        }],
+        vec![SequenceStep {
+            leads: vec![],
+            ..stage("empty", "one")
+        }],
+        vec![SequenceStep {
+            kind: Some("unknown".into()),
+            ..checkpoint("bad")
+        }],
+    ] {
+        assert!(matches!(
+            store.set_lane_sequence("project", "delivery", 1, invalid, "invalid", STAMP),
+            Err(StoreError::PlanningInput)
+        ));
+    }
+    let revised = store
+        .set_lane_sequence(
+            "project",
+            "delivery",
+            1,
+            vec![checkpoint("leading"), stage("last", "two")],
+            "redirect",
+            STAMP,
+        )
+        .unwrap();
+    assert_eq!(revised.authorization.unwrap().state, "revoked");
+    let grant = store
+        .authorize_lane_sequence("project", "delivery", 2, "auth2", "operator", "go", STAMP)
+        .unwrap()
+        .authorization
+        .unwrap();
+    assert_eq!(grant.end_step_id.as_deref(), Some("leading"));
+    let revoked = store
+        .revoke_lane_sequence(
+            "project",
+            "delivery",
+            2,
+            "auth2",
+            "pause",
+            WriteAt {
+                actor: "operator",
+                at_ms: 11,
+            },
+        )
+        .unwrap()
+        .authorization
+        .unwrap();
+    assert_eq!(revoked.ended_by.as_deref(), Some("operator"));
+    assert_eq!(revoked.end_reason.as_deref(), Some("pause"));
+    assert_eq!(revoked.ended_at, Some(11));
+    drop(store);
+    let store = Store::open(&storage).unwrap();
+    assert_eq!(
+        store.lane_sequence("project", "delivery").unwrap().revision,
+        2
+    );
+}
+
+#[test]
+fn sequence_upgrade_preserves_existing_lanes_and_completed_steps_are_immutable() {
+    use nucleus_store::planning::{SequenceLead, SequenceStep};
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    store
+        .put_lane(
+            "project",
+            "delivery",
+            0,
+            LaneDocument {
+                title: "Delivery".into(),
+                aim: "Ship".into(),
+                document: String::new(),
+            },
+            STAMP,
+        )
+        .unwrap();
+    store
+        .add_item_with_author_project(
+            "project",
+            "lead".into(),
+            ItemKind::Lead,
+            ItemContent {
+                title: "Lead".into(),
+                body: String::new(),
+                lanes: vec![],
+            },
+            None,
+            STAMP,
+        )
+        .unwrap();
+    let linked_task = task("sequence-task", "fixture#3");
+    store
+        .create_with_facts(
+            &linked_task,
+            &event("admitted"),
+            TaskAdmissionFacts::default(),
+        )
+        .unwrap();
+    drop(store);
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    db.execute_batch("DROP TABLE checkpoint_checkins; DROP TABLE lane_authorizations; DROP TABLE lane_step_leads; DROP TABLE lane_steps; DROP TABLE lane_sequence_revisions; PRAGMA user_version=20;").unwrap();
+    drop(db);
+    let mut store = Store::open(&storage).unwrap();
+    assert_eq!(
+        store.lane_sequence("project", "delivery").unwrap().revision,
+        0
+    );
+    let stage = SequenceStep {
+        id: "stage".into(),
+        step_type: "stage".into(),
+        kind: None,
+        title: "Stage".into(),
+        instructions: String::new(),
+        status: "pending".into(),
+        leads: vec![SequenceLead {
+            lead_id: "lead".into(),
+            task_id: None,
+        }],
+    };
+    store
+        .set_lane_sequence("project", "delivery", 0, vec![stage], "initial", STAMP)
+        .unwrap();
+    drop(store);
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    db.execute("UPDATE lane_steps SET status='active' WHERE id='stage'", [])
+        .unwrap();
+    db.execute("UPDATE lane_step_leads SET task_id='sequence-task', assessment='evidence' WHERE step_id='stage'", []).unwrap();
+    drop(db);
+    let mut store = Store::open(&storage).unwrap();
+    let current = store.lane_sequence("project", "delivery").unwrap();
+    let mut changed = current.steps.clone();
+    changed[0].leads[0].task_id = None;
+    assert!(matches!(
+        store.set_lane_sequence("project", "delivery", 1, changed, "invalid", STAMP),
+        Err(StoreError::PlanningInput)
+    ));
+    let saved = store
+        .set_lane_sequence("project", "delivery", 1, current.steps, "retain", STAMP)
+        .unwrap();
+    assert_eq!(
+        saved.steps[0].leads[0].task_id.as_deref(),
+        Some("sequence-task")
+    );
+    drop(store);
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    let evidence: String = db
+        .query_row(
+            "SELECT assessment FROM lane_step_leads WHERE revision=2",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(evidence, "evidence");
+}

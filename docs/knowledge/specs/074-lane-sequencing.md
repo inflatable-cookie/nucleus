@@ -155,6 +155,14 @@ checks; all writes return revision and durable receipt.
 | Operator go-ahead or revoke | `lane.sequence.authorize PROJECT LANE REVISION` / `lane.sequence.revoke PROJECT LANE REVISION --reason TEXT` | `POST .../sequence/authorizations` / `POST .../sequence/authorizations/{id}/revoke` | no autonomous operator grant; an explicitly instructed planner route records the operator and reason under Spec 070 |
 | Answer check-in | `lane.checkin.answer PROJECT ID OPTION --reason TEXT` | `POST /v1/planning/{project}/checkins/{id}/answer` | read through attention; no operator-only answer |
 
+Cut 1 accepts `revision`, `steps` and a `reason` for sequence writes. A step
+has a stable `id` (generated when omitted), `type`, `title`, `instructions`,
+checkpoint `kind`, and stage `leads` with `leadId`. Reads return the current
+revision, ordered steps, first unfinished barrier and active or most recent
+authorization. The CLI's optional `--relayed` records the operator's exact
+instruction when a verified planner grants or revokes authorization; a planner
+cannot grant authority by saving a sequence.
+
 Authoring accepts ordered stage lead IDs and checkpoint kind, title and prompt;
 it grants no authority. Go-ahead identifies the exact revision and computed
 boundary for operator review. An explicitly instructed verified planner may
