@@ -1685,6 +1685,10 @@ fn expected_after_native_edits(seeded: &[Value]) -> Vec<Value> {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise direct and relayed authorization in one lifecycle"
+)]
 async fn lane_sequence_http_authorization_is_fenced_and_requires_operator_provenance() {
     let (_home, service, _host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
     let api = router(
@@ -1751,6 +1755,59 @@ async fn lane_sequence_http_authorization_is_fenced_and_requires_operator_proven
     assert_eq!(
         json_body(response).await["authorization"]["endReason"],
         "pause"
+    );
+    assert_eq!(
+        post_as(
+            &api,
+            &grant,
+            &PLANNER_KEY,
+            &json!({"revision":1,"relayed":"  "})
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+    let relayed = post_as(
+        &api,
+        &grant,
+        &PLANNER_KEY,
+        &json!({"revision":1,"reason":"go","relayed":"Please proceed"}),
+    )
+    .await;
+    assert_eq!(relayed.status(), StatusCode::OK);
+    let relayed = json_body(relayed).await;
+    assert!(
+        relayed["authorization"]["source"]
+            .as_str()
+            .unwrap()
+            .contains("Please proceed")
+    );
+    let id = relayed["authorization"]["id"].as_str().unwrap();
+    let revoke = format!("{grant}/{id}/revoke");
+    assert_eq!(
+        post_as(
+            &api,
+            &revoke,
+            &PLANNER_KEY,
+            &json!({"revision":1,"reason":"pause","relayed":"  "})
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+    let revoked = post_as(
+        &api,
+        &revoke,
+        &PLANNER_KEY,
+        &json!({"revision":1,"reason":"pause","relayed":"Stop here"}),
+    )
+    .await;
+    assert_eq!(revoked.status(), StatusCode::OK);
+    assert!(
+        json_body(revoked).await["authorization"]["endReason"]
+            .as_str()
+            .unwrap()
+            .contains("Stop here")
     );
     let conflict = put_as(&api, &sequence, &PLANNER_KEY, &write).await;
     assert_eq!(conflict.status(), StatusCode::CONFLICT);

@@ -30,8 +30,10 @@ restricted rather than cascading away history. A sequence revision is a
 monotonic integer per project and lane. The existing project and lane identities,
 item, task and decision records remain authoritative. Steps have stable IDs;
 order is unique within a revision and lane. Revision snapshots preserve prior
-steps, their lead mappings and authorization evidence. Implementations may use
-normalized history tables as long as they preserve these constraints.
+steps, their lead mappings and authorization evidence. Confirmed project removal
+explicitly disposes of its sequence history with the other planning records;
+ordinary edits do not delete it. Implementations may use normalized history
+tables as long as they preserve these constraints.
 
 | Table | Columns and constraints |
 | --- | --- |

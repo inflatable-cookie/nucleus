@@ -153,6 +153,63 @@ enum RemovalPath {
     Recovery,
 }
 
+fn add_removal_sequence(store: &mut Store, project: &str, lane: &str) {
+    use nucleus_store::planning::{SequenceLead, SequenceStep};
+    store
+        .add_item_with_author_project(
+            project,
+            "lead".into(),
+            ItemKind::Lead,
+            ItemContent {
+                title: "Lead".into(),
+                body: String::new(),
+                lanes: vec![],
+            },
+            None,
+            STAMP,
+        )
+        .unwrap();
+    let stage = SequenceStep {
+        id: format!("{project}-stage"),
+        step_type: "stage".into(),
+        kind: None,
+        title: "Stage".into(),
+        instructions: String::new(),
+        status: "pending".into(),
+        leads: vec![SequenceLead {
+            lead_id: "lead".into(),
+            task_id: None,
+        }],
+    };
+    let checkpoint = SequenceStep {
+        id: format!("{project}-check"),
+        step_type: "checkpoint".into(),
+        kind: Some("decision".into()),
+        title: "Review".into(),
+        instructions: String::new(),
+        status: "pending".into(),
+        leads: vec![],
+    };
+    store
+        .set_lane_sequence(project, lane, 0, vec![stage, checkpoint], "Initial", STAMP)
+        .unwrap();
+    store
+        .authorize_lane_sequence(
+            project,
+            lane,
+            1,
+            &format!("{project}-auth"),
+            "operator",
+            "Proceed",
+            STAMP,
+        )
+        .unwrap();
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise each project-removal path and verify isolation"
+)]
 fn assert_removal_evicts_finished_steps(path: RemovalPath) {
     use nucleus_store::{ProjectSettings, Projects, RemovedProject};
     let scratch = tempfile::tempdir().expect("scratch");
@@ -168,7 +225,32 @@ fn assert_removal_evicts_finished_steps(path: RemovalPath) {
         })
         .unwrap();
     let mut store = Store::open(&storage).unwrap();
+    store
+        .put_lane(
+            "other",
+            "delivery",
+            0,
+            LaneDocument {
+                title: "Other".into(),
+                aim: "Ship".into(),
+                document: String::new(),
+            },
+            STAMP,
+        )
+        .unwrap();
+    add_removal_sequence(&mut store, "other", "delivery");
     let old_clock = save_finished_step(&mut store, "Old");
+    add_removal_sequence(&mut store, "project", "delivery");
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    db.pragma_update(None, "foreign_keys", true).unwrap();
+    for project in ["project", "other"] {
+        db.execute(
+            "INSERT INTO planning_decisions (project, id, snapshot) VALUES (?1, 'decision', '{}')",
+            [project],
+        )
+        .unwrap();
+        db.execute("INSERT INTO checkpoint_checkins (id, project_id, lane_key, revision, step_id, cause_key, decision_id, created_at, updated_at) VALUES (?1, ?2, 'delivery', 1, ?3, 'reached', 'decision', 10, 10)", rusqlite::params![format!("{project}-checkin"), project, format!("{project}-check")]).unwrap();
+    }
     assert_eq!(
         store
             .finished_plan_lanes("project", &store.lanes("project").unwrap())
@@ -218,6 +300,24 @@ fn assert_removal_evicts_finished_steps(path: RemovalPath) {
                 |_| false,
             )
             .unwrap();
+    }
+    for table in [
+        "checkpoint_checkins",
+        "lane_authorizations",
+        "lane_step_leads",
+        "lane_steps",
+        "lane_sequence_revisions",
+    ] {
+        let count = |project: &str| -> i64 {
+            db.query_row(
+                &format!("SELECT count(*) FROM {table} WHERE project_id=?1"),
+                [project],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(count("project"), 0, "{table} removed");
+        assert!(count("other") > 0, "{table} for another project survives");
     }
     let revision = settings.read::<Projects>().unwrap().revision;
     settings
@@ -1487,11 +1587,30 @@ fn sequence_revisions_validate_membership_and_bound_authority() {
     assert_eq!(revoked.ended_by.as_deref(), Some("operator"));
     assert_eq!(revoked.end_reason.as_deref(), Some("pause"));
     assert_eq!(revoked.ended_at, Some(11));
+    store
+        .set_lane_sequence(
+            "project",
+            "delivery",
+            2,
+            vec![stage("last", "two")],
+            "No checkpoint",
+            STAMP,
+        )
+        .unwrap();
+    let lane_end = store
+        .authorize_lane_sequence(
+            "project", "delivery", 3, "auth3", "operator", "Proceed", STAMP,
+        )
+        .unwrap()
+        .authorization
+        .unwrap();
+    assert_eq!(lane_end.start_step_id, "last");
+    assert_eq!(lane_end.end_step_id, None);
     drop(store);
     let store = Store::open(&storage).unwrap();
     assert_eq!(
         store.lane_sequence("project", "delivery").unwrap().revision,
-        2
+        3
     );
 }
 
