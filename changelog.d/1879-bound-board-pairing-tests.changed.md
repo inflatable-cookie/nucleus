@@ -1,0 +1,1 @@
+Engine tests now stop a hung test after ten minutes and name it in the output, and the board pairing tests run against a two-device fixture instead of sixty-four, so the suite no longer waits on their session-file rewrites.

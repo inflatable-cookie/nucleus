@@ -1,5 +1,10 @@
 use super::*;
 
+/// Paired devices the pairing fixtures hold before eviction. Least-recently-used
+/// eviction needs two devices to show which one is reclaimed, so two is the
+/// smallest store that proves it. Production keeps its own capacity.
+const PAIRING_CAPACITY: usize = 2;
+
 #[tokio::test]
 async fn a_finished_role_reopened_during_downtime_reenters_housekeeping() {
     let (_home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
@@ -1150,10 +1155,16 @@ async fn board_pairing_at_capacity_reclaims_the_least_recently_used_device() {
             actor: "operator".into(),
         },
     }];
-    let api = router_with_board(Arc::new(service), controllers, &assets).unwrap();
+    let service = Arc::new(service);
+    let api = router_with_board(service.clone(), controllers, &assets).unwrap();
+    service
+        .board
+        .get()
+        .unwrap()
+        .set_session_limit_for_test(PAIRING_CAPACITY);
     let session_path = "/api/engine/session";
     let mut cookies = Vec::new();
-    for _ in 0..64 {
+    for _ in 0..PAIRING_CAPACITY {
         cookies.push(pair_board(&api, &BOARD_KEY).await);
     }
     // Device 1 opens an event stream first, then every other device is used
@@ -2037,8 +2048,13 @@ async fn full_board_fixture() -> (
     BodyDataStream,
 ) {
     let (home, service, api, host) = board_pair_fixture().await;
+    service
+        .board
+        .get()
+        .unwrap()
+        .set_session_limit_for_test(PAIRING_CAPACITY);
     let mut cookies = Vec::new();
-    for _ in 0..64 {
+    for _ in 0..PAIRING_CAPACITY {
         cookies.push(pair_board(&api, &BOARD_KEY).await);
     }
     let mut idle_events = browser_request(
@@ -2128,7 +2144,7 @@ async fn board_pairing_eviction_closes_stream_when_directory_sync_fails() {
     let file = service.storage.database().path().join("web-sessions.json");
     let before: serde_json::Map<String, Value> =
         serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    assert_eq!(before.len(), 64);
+    assert_eq!(before.len(), PAIRING_CAPACITY);
 
     service
         .board
@@ -2159,7 +2175,7 @@ async fn board_pairing_eviction_closes_stream_when_directory_sync_fails() {
     assert_board_session(&api, &cookies[0], StatusCode::OK).await;
     let after: serde_json::Map<String, Value> =
         serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-    assert_eq!(after.len(), 64);
+    assert_eq!(after.len(), PAIRING_CAPACITY);
     assert_ne!(
         after.keys().collect::<Vec<_>>(),
         before.keys().collect::<Vec<_>>()
