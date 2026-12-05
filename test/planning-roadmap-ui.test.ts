@@ -895,3 +895,30 @@ test("a failed save shows why, keeps the draft, and stays retryable", async () =
   ui.press("Save alpha plan");
   assert.equal(calls.saves[0][1].version, 4);
 });
+
+test("milestones group active members and show barrier and planner waits", async () => {
+  const milestone = {
+    projectId: "alpha", id: "m1", revision: 1, title: "Release scope", scope: "",
+    targetKind: "release" as const, status: "qa_failed" as const, waitingState: "qa_failed" as const,
+    members: [
+      { laneKey: "n1", state: "active" as const, laneStatus: "open" as const },
+      { laneKey: "d-old", state: "active" as const, laneStatus: "done" as const },
+      { laneKey: "x1", state: "ended" as const, laneStatus: "open" as const },
+    ],
+    currentBarrier: { attempt: 2, state: "closed" as const, phase: "qa" as const, verdict: "fail" as const, pinSha: "0123456789abcdef", qaResult: { verdict: "fail" as const, faults: ["Tests failed"] } },
+  };
+  const { ui } = await mountTab({ sections: [{ project: projects[0], latest: { ...latest, milestones: [milestone] }, saved }] });
+  const group = JSON.stringify(ui.get("Milestone Release scope"));
+  assert.match(group, /Title n1/);
+  assert.match(group, /Title d-old/);
+  assert.doesNotMatch(group, /Title x1/);
+  assert.match(ui.text(), /1 of 2 lanes done/);
+  assert.match(group, /QA needs attention/);
+  assert.match(group, /0123456789ab/);
+  assert.match(group, /Tests failed/);
+  assert.doesNotMatch(JSON.stringify(ui.get("Now column")), /Title n1/);
+  assert.match(JSON.stringify(ui.get("Next column")), /Title x1/);
+  const waiting = await mountTab({ sections: [{ project: projects[0], latest: { ...latest, milestones: [{ ...milestone, status: "check_in", waitingState: "operator_conversation" }] }, saved }] });
+  assert.match(waiting.ui.text(), /Waiting for planner conversation/);
+  assert.doesNotMatch(waiting.ui.text(), /Approve release/);
+});

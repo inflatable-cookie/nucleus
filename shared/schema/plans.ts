@@ -2,6 +2,7 @@ import { z } from "zod";
 import { laneKeySchema } from "../schema/task-primitives";
 import { planningTriageSchema } from "./triage";
 import { laneViewSchema } from "./lanes";
+import { milestoneSchema } from "./milestones";
 
 /** Preserve stored text so a planner can read and correct an older step. */
 export const planEntrySchema = z.object({ lane: laneKeySchema, note: z.string().default(""), horizon: z.enum(["now", "next", "later"]).default("now"), doneWhen: z.string().optional() }).strict();
@@ -32,6 +33,7 @@ export type ProjectPlan = z.infer<typeof projectPlanSchema>;
 /** Batched board read includes the immutable saved membership alongside the current lane projection. */
 export const planningPlanSnapshotSchema = projectPlanSchema.extend({
   savedEntries: orderedEntries(planEntrySchema),
+  milestones: z.array(milestoneSchema).optional(),
   triage: planningTriageSchema.optional(),
   laneViews: z.array(laneViewSchema).optional(),
   laneViewsComplete: z.boolean().optional(),

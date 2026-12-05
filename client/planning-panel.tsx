@@ -84,7 +84,7 @@ import {
 /** `error` is set when the plan or its saved version could not be read; `latest` is then the last version read, if any. */
 export type PlanSection = {
   project: Project;
-  latest?: ProjectPlan;
+  latest?: ProjectPlan & { milestones?: import("../shared/contracts").Milestone[] };
   saved?: ProjectPlan;
   error?: string;
 };

@@ -1,3 +1,4 @@
+import { MilestoneGroup } from "../milestone-group";
 import React, { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import type {
@@ -5,6 +6,7 @@ import type {
   LeadListFacts,
   Project,
   ProjectPlan,
+  Milestone,
   LaneView,
   TaskSummary,
 } from "../../shared/contracts";
@@ -89,7 +91,7 @@ export type ProjectSelectorInputs = {
 
 export type ProjectOverviewColumn = {
   project: Project;
-  plan: ProjectPlan | undefined;
+  plan: (ProjectPlan & { milestones?: Milestone[] }) | undefined;
   plansLoaded: boolean;
   lanes: LaneView[];
   /** Active tasks in stage order; undefined until the task list loads. */
@@ -118,7 +120,7 @@ export function projectOverviewColumns({
   selector: ProjectSelectorInputs;
   leads: readonly BoardLead[] | undefined;
   tasks: readonly RustTask[] | undefined;
-  plans?: readonly (ProjectPlan & { laneViews?: LaneView[] })[];
+  plans?: readonly (ProjectPlan & { laneViews?: LaneView[]; milestones?: Milestone[] })[];
   nowMs?: number;
 }): ProjectOverviewColumn[] {
   const byKey = new Map(projects.map((project) => [project.key, project]));
@@ -158,7 +160,8 @@ export function projectOverviewColumns({
       column.papercuts?.length === 0 &&
       column.queue?.length === 0 &&
       plans !== undefined &&
-      (plan?.entries.length ?? 0) === 0;
+      (plan?.entries.length ?? 0) === 0 &&
+      !(plan?.milestones ?? []).some((item) => item.status !== "settled" && item.status !== "cancelled");
     return empty ? [] : [column];
   });
 }
@@ -700,7 +703,9 @@ function ProjectPlanRows({
     lanes: column.lanes,
     leads: [],
   });
-  if (!entries.length && !roadmap.unplanned.length)
+  const milestones = (column.plan?.milestones ?? []).filter((item) => item.status !== "settled" && item.status !== "cancelled");
+  const grouped = new Set(milestones.flatMap((item) => item.members.filter((member) => member.state === "active").map((member) => member.laneKey)));
+  if (!entries.length && !roadmap.unplanned.length && !milestones.length)
     return (
       <Text style={{ ...muted(c), textAlign: "center", padding: space.md }}>
         No planned lanes
@@ -923,12 +928,20 @@ function ProjectPlanRows({
   const groups = [
     ...PLAN_HORIZONS.map((horizon) => ({
       title: horizonTitle(horizon),
-      steps: roadmap[horizon],
+      steps: roadmap[horizon].filter((step) => !grouped.has(step.lane)),
     })),
-    { title: "Other sequenced lanes", steps: roadmap.unplanned },
+    { title: "Other sequenced lanes", steps: roadmap.unplanned.filter((step) => !grouped.has(step.lane)) },
   ];
   return (
     <>
+      {milestones.map((milestone) => {
+        const members = milestone.members.filter((member) => member.state === "active");
+        const memberSteps = roadmapView({
+          entries: members.map((member) => entries.find((entry) => entry.lane === member.laneKey) ?? { lane: member.laneKey, note: "", horizon: "later" as const }),
+          unplanned: [], lanes: column.lanes, leads: [],
+        });
+        return <MilestoneGroup key={milestone.id} milestone={milestone} c={c}>{[...memberSteps.now, ...memberSteps.next, ...memberSteps.later].map(row)}</MilestoneGroup>;
+      })}
       {groups
         .filter((group) => group.steps.length > 0)
         .map(({ title, steps }) => (

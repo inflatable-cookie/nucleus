@@ -325,7 +325,7 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
     }
     if (domain) return json(views[domain]!());
     const [, project, collection] =
-      /^\/planning\/([^/]+)\/(plan|items|decisions)$/.exec(
+      /^\/planning\/([^/]+)\/(plan|items|decisions|milestones)$/.exec(
         path.split("?")[0]!,
       ) ?? [];
     if (
@@ -371,6 +371,7 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
         return json(lane);
       }
     }
+    if (collection === "milestones") return json([]);
     if (collection === "plan")
       return json({
         version: 1,
@@ -2204,6 +2205,7 @@ test("Rust board loads scoped collections on entry and shares them across views"
   const scopedReads = [
     "GET /planning/Orbit_Main/decisions?pending=true",
     "GET /planning/Orbit_Main/items",
+    "GET /planning/Orbit_Main/milestones",
     "GET /planning/Orbit_Main/plan",
   ];
   assert.deepEqual(fake.planningReads().sort(), scopedReads);
@@ -2220,21 +2222,21 @@ test("Rust board loads scoped collections on entry and shares them across views"
   const push = createPushInvalidator(client);
   push({ queryKey: ["nucleus", "decisions"] });
   await waitFor(
-    () => fake.planningReads().length === 4,
+    () => fake.planningReads().length === 5,
     HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
     "decisions refresh outside Needs you",
   );
-  assert.deepEqual(fake.planningReads().slice(3), [
+  assert.deepEqual(fake.planningReads().slice(4), [
     "GET /planning/Orbit_Main/decisions?pending=true",
   ]);
   assert.equal(await adapter.refreshSession(), false);
   push({ queryKey: ["nucleus"] });
   await waitFor(
-    () => fake.planningReads().length === 7,
+    () => fake.planningReads().length === 9,
     HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
     "reconnect refresh",
   );
-  assert.deepEqual(fake.planningReads().slice(4).sort(), scopedReads);
+  assert.deepEqual(fake.planningReads().slice(5).sort(), scopedReads);
 });
 
 test("a stored Rust plan note survives the aggregate board read in full", async () => {
@@ -4611,4 +4613,25 @@ test("plan reads retain the newest version across a same-pairing session refresh
     );
     stop();
   }
+});
+
+test("plan projection reads milestone status and retains it on refresh failure", async () => {
+  const fake = engine();
+  let fail = false;
+  const fetcher: typeof fetch = async (url, init) => {
+    if (String(url).endsWith("/planning/Orbit_Main/milestones")) {
+      if (fail) return Response.json({ error: "milestones unavailable" }, { status: 500 });
+      return Response.json([{ projectId: "Orbit_Main", id: "m1", revision: 3, title: "Cut", scope: "", targetKind: "release", status: "qa", waitingState: "qa_running", members: [{ laneKey: "Delivery", state: "active", laneStatus: "done" }], currentBarrier: { attempt: 1, state: "running", phase: "qa", pinSha: "abc", qaTaskPhase: "working" } }]);
+    }
+    return fake.fetcher(url, init);
+  };
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  const result = await adapter.rpc(api.plans, {});
+  const milestone = result.find((plan) => plan.milestones?.length)?.milestones?.[0];
+  assert.equal(milestone?.waitingState, "qa_running");
+  assert.equal(milestone?.members[0]?.laneStatus, "done");
+  assert.equal(milestone?.currentBarrier?.pinSha, "abc");
+  fail = true;
+  const retained = await adapter.rpc(api.plans, {});
+  assert.deepEqual(retained.find((plan) => plan.milestones?.length)?.milestones, [milestone]);
 });
