@@ -126,6 +126,8 @@ pub enum ServiceError {
     ParentHoldBackoff { until: Instant },
     #[error("run scratch is already reserved for another run")]
     RunScratchConflict,
+    #[error("waiting for T3 to discover the registered repository checkout")]
+    DeferredRepositoryBinding,
     #[error("the task is outside this engine's configured project")]
     Project,
     #[error("The task changed or has no mechanical wait to recheck. Read Next again.")]
@@ -844,6 +846,15 @@ impl Service {
         if row.task.phase() == Phase::ReportReady {
             return Box::pin(self.notify_report_ready(row)).await;
         }
+        if self
+            .state
+            .lock()
+            .await
+            .has_unbound_registered_repository(task.identity())
+            && !self.try_bind_deferred_project(task.identity()).await?
+        {
+            return Err(ServiceError::DeferredRepositoryBinding);
+        }
         if task.first_launch() && task.hold().is_none() && task.question().is_none() {
             let state = self.state.lock().await;
             if !state.forge_requested.contains(&task.identity().id)
@@ -1136,7 +1147,18 @@ impl Service {
             return Ok(Some((WaitReason::DispatchPaused, None)));
         }
         let identity = task.identity();
-        let route = self.resolve_project(state, identity)?;
+        let route = match self.resolve_project(state, identity) {
+            Ok(route) => route,
+            Err(ServiceError::Project) if state.has_unbound_registered_repository(identity) => {
+                return Ok(Some((
+                    WaitReason::HostUnknown,
+                    Some(WaitDetail::Observation(
+                        "Waiting for T3 to discover the registered repository checkout.",
+                    )),
+                )));
+            }
+            Err(error) => return Err(error),
+        };
         if let Some(limit) = route.slots {
             let running = state
                 .store
@@ -2775,6 +2797,10 @@ fn task_wait(
             (Some(Wait::ForgeUnknown), None)
         }
         Err(ServiceError::InboxUnavailable { .. }) => (Some(Wait::Question), None),
+        Err(ServiceError::DeferredRepositoryBinding) => observation(
+            Wait::HostUnknown,
+            "Waiting for T3 to discover the registered repository checkout.",
+        ),
         Ok(Action::Wait(Wait::DispatchPaused)) => {
             observation(Wait::DispatchPaused, "Waiting for Dispatch to resume.")
         }

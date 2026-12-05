@@ -952,3 +952,164 @@ async fn mcp_attributes_task_control_audit_events_to_second_client() {
         "expected hold, release, amend, and cancel command events attributed to {steerer_actor}, got {command_count}: {events:?}"
     );
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end test of deferred T3 binding from uncached admission through dispatch readiness"
+)]
+async fn mcp_defers_binding_when_t3_project_is_uncached_then_dispatches_on_discovery() {
+    let (_home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let checkout = service.fixture().checkout.clone();
+    let discovered = Arc::new(AtomicBool::new(false));
+    let discovered_flag = Arc::clone(&discovered);
+    let root_for_host = checkout.clone();
+    let (host, server) = crate::tests::native_fixture(move |request| {
+        if request["tag"] == "orchestration.subscribeShell" {
+            let projects = if discovered_flag.load(Ordering::Relaxed) {
+                json!([{
+                    "id": "deferred-host-project",
+                    "workspaceRoot": root_for_host,
+                    "title": "Deferred Fixture",
+                    "repositoryIdentity": {
+                        "canonicalKey": format!("github.com/{REPOSITORY}")
+                    }
+                }])
+            } else {
+                json!([])
+            };
+            return json!([
+                {"_tag": "Chunk", "requestId": request["id"], "values": [
+                    {"kind": "snapshot", "snapshot": {"projects": projects, "threads": []}}
+                ]},
+                {"_tag": "Chunk", "requestId": request["id"], "values": [{"kind": "synchronized"}]}
+            ]);
+        }
+        json!({"_tag": "Exit", "requestId": request["id"], "exit": {"_tag": "Success", "value": null}})
+    })
+    .await;
+    service.host = host;
+
+    // Clear host_project on the registered repository while T3 has NO cached projects.
+    {
+        let projects = service.settings.read::<nucleus_store::Projects>().unwrap();
+        let mut state = service.state.lock().await;
+        service
+            .publish_projects(
+                &mut state,
+                &projects.revision,
+                "fixture",
+                "clear host_project with uncached T3",
+                |registry| {
+                    for project in registry.projects.values_mut() {
+                        for repo in &mut project.repositories {
+                            repo.host_project = None;
+                            repo.host_project_title = None;
+                        }
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+    }
+
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+    );
+    let (_token_id, token) = create_mcp_token(&api, "gemini-desktop").await;
+    let projects = call_tool(&api, &token, "projects_list", json!({})).await;
+    let project_key = projects["structuredContent"]["projects"][0]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let repo_origin = projects["structuredContent"]["projects"][0]["repositories"][0]["origin"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // 1. Admit task while T3 has NOT yet discovered the repository checkout.
+    let admitted = call_tool(
+        &api,
+        &token,
+        "task_add",
+        json!({
+            "project": project_key,
+            "repository": repo_origin,
+            "brief": SAMPLE_BRIEF
+        }),
+    )
+    .await;
+    assert_eq!(
+        admitted["isError"], false,
+        "task_add must succeed even when T3 has not cached the project: {admitted}"
+    );
+    let task_id = admitted["structuredContent"]["identity"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Confirm host_project is still None (deferred branch was exercised).
+    {
+        let state = service.state.lock().await;
+        let saved_host = state.settings.projects.as_ref().unwrap().projects[&project_key]
+            .repositories[0]
+            .host_project
+            .clone();
+        assert_eq!(
+            saved_host, None,
+            "binding must remain deferred while T3 is uncached"
+        );
+    }
+
+    // 2. Reconciliation pass while uncached preserves a meaningful wait instead of failing fatally.
+    let _ = service.pass().await.unwrap();
+    let next = call_tool(&api, &token, "task_next", json!({ "task": task_id })).await;
+    assert_eq!(next["isError"], false);
+    assert_eq!(next["structuredContent"]["wait"], "host_unknown");
+    assert_eq!(
+        next["structuredContent"]["waitDetail"],
+        "Waiting for T3 to discover the registered repository checkout."
+    );
+
+    // 3. T3 later discovers the repository checkout and synchronizes its shell snapshot.
+    discovered.store(true, Ordering::Relaxed);
+    service
+        .host
+        .check_project("deferred-host-project", checkout.to_str().unwrap())
+        .await
+        .expect("T3 shell now exposes the discovered project");
+
+    // 4. Next reconciliation pass binds host_project automatically and unblocks dispatch.
+    {
+        let mut state = service.state.lock().await;
+        state.schedule.wake(
+            &task_id,
+            tokio::time::Instant::now(),
+            crate::schedule::Priority::Wake,
+        );
+    }
+    let _ = service.pass().await.unwrap();
+
+    let row = service.task(&task_id).await.unwrap();
+    let route = service
+        .project_for(row.task.identity())
+        .await
+        .expect("deferred repository binding should now be persisted");
+    assert_eq!(route.host_project, "deferred-host-project");
+    let launch_wait = {
+        let state = service.state.lock().await;
+        service.launch_wait_in(&state, &row.task, false).unwrap()
+    };
+    assert!(
+        launch_wait.is_none(),
+        "task must now pass launch capacity/route gate after deferred binding"
+    );
+    server.abort();
+}

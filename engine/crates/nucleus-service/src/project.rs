@@ -107,6 +107,109 @@ impl Service {
         self.resolve_project(&state, identity)
     }
 
+    /// Resolve a task's project route, attempting deferred T3 host binding for
+    /// registered-but-unbound repositories (such as MCP-admitted tasks).
+    pub(super) async fn ensure_project_route(
+        &self,
+        identity: &Identity,
+    ) -> Result<ProjectRoute, ServiceError> {
+        match self.project_for(identity).await {
+            Ok(route) => Ok(route),
+            Err(ServiceError::Project)
+                if self
+                    .state
+                    .lock()
+                    .await
+                    .has_unbound_registered_repository(identity) =>
+            {
+                if self.try_bind_deferred_project(identity).await? {
+                    self.project_for(identity).await
+                } else {
+                    Err(ServiceError::DeferredRepositoryBinding)
+                }
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Attempt to bind a registered repository's `host_project` from T3's project
+    /// snapshot when it was admitted before T3 discovered the checkout.
+    pub(super) async fn try_bind_deferred_project(
+        &self,
+        identity: &Identity,
+    ) -> Result<bool, ServiceError> {
+        let (project_id, origin, checkout) = {
+            let state = self.state.lock().await;
+            let Some((project_id, project, repo)) = state.settings.project_for_task(identity)
+            else {
+                return Ok(false);
+            };
+            if project.archived {
+                return Ok(false);
+            }
+            if repo.host_project.is_some() {
+                return Ok(true);
+            }
+            (
+                project_id.to_owned(),
+                repo.origin.clone(),
+                repo.path.clone(),
+            )
+        };
+        let Ok(nucleus_hosts::RepositoryProject::Found(host_project, native)) =
+            self.host.repository_project(&origin, &checkout).await
+        else {
+            return Ok(false);
+        };
+        let _projects = self.project_writes.write().await;
+        let mut state = self.state.lock().await;
+        if let Some((_, _, repo)) = state.settings.project_for_task(identity)
+            && repo.host_project.is_some()
+        {
+            return Ok(true);
+        }
+        if state.has_native_project(&host_project) {
+            return Ok(false);
+        }
+        let before = self.settings.read::<nucleus_store::Projects>()?;
+        if state.settings.projects.as_ref() != Some(&before.value) {
+            return Ok(false);
+        }
+        self.publish_projects(
+            &mut state,
+            &before.revision,
+            "Nucleus",
+            "Bound T3 checkout before dispatch",
+            |registry| {
+                let repo = registry
+                    .projects
+                    .get_mut(&project_id)
+                    .filter(|project| !project.archived)
+                    .and_then(|project| {
+                        project
+                            .repositories
+                            .iter_mut()
+                            .find(|repo| repo.origin == origin && repo.host_project.is_none())
+                    })
+                    .ok_or(StorageError::SettingsConflict)?;
+                repo.host_project = Some(host_project.clone());
+                repo.host_project_title = crate::enrollment::host_project_title(native.title);
+                Ok(())
+            },
+        )?;
+        Ok(true)
+    }
+}
+
+impl State {
+    pub(super) fn has_unbound_registered_repository(&self, identity: &Identity) -> bool {
+        self.settings
+            .project_for_task(identity)
+            .is_some_and(|(_, project, repo)| !project.archived && repo.host_project.is_none())
+    }
+}
+
+impl Service {
     pub(super) async fn verify_route(
         &self,
         identity: &Identity,

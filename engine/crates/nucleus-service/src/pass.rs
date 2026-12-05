@@ -333,7 +333,7 @@ impl Service {
         let identity = task.identity();
         let route = {
             let _projects = self.project_writes.read().await;
-            let route = self.project_for(identity).await?;
+            let route = self.ensure_project_route(identity).await?;
             match self.prepare_terminal_archive(task, &route)? {
                 DoneArchive::Finished => route,
                 DoneArchive::Wait(cause) => return Err(ServiceError::ArchiveEvidence(cause)),
@@ -591,7 +591,7 @@ impl Service {
         if self.state.lock().await.store.is_batch(&identity.id)? {
             return Ok(Action::Nothing);
         }
-        let route = self.project_for(identity).await?;
+        let route = self.ensure_project_route(identity).await?;
         let forge_requested = self
             .state
             .lock()
@@ -740,7 +740,7 @@ impl Service {
                     return Err(workspace.err().unwrap_or(WorkError::MissingCheckout).into());
                 }
                 let _fence = self.effect(row).await?;
-                let route = self.project_for(identity).await?;
+                let route = self.ensure_project_route(identity).await?;
                 let Some(slots) = route.slots else {
                     return Ok(Action::Wait(WaitReason::ProjectArchived));
                 };
@@ -879,7 +879,7 @@ impl Service {
 
     pub(super) async fn command_forge(&self, task: &Task) -> Result<Forge, ServiceError> {
         let identity = task.identity();
-        let route = self.project_for(identity).await?;
+        let route = self.ensure_project_route(identity).await?;
         let worktrees = self.worktrees();
         let checkout = worktrees.registered(&route.checkout, &identity.repository, &identity.id)?;
         self.read_forge(task, &checkout)
@@ -895,7 +895,7 @@ impl Service {
         self.check_forge_ready()?;
         let _step = Step::enter("reading GitHub");
         let identity = task.identity();
-        let route = self.project_for(identity).await?;
+        let route = self.ensure_project_route(identity).await?;
         route.binding(checkout)?;
         let review_entry = task.identity().entry == nucleus_core::Entry::ReviewEntry;
         let branches = task_branches(task, checkout)?;
@@ -961,7 +961,7 @@ impl Service {
         review: Option<(&Head, i32)>,
     ) -> Result<ControlFlow<WaitReason, Workspace>, ServiceError> {
         let identity = task.identity();
-        let route = self.project_for(identity).await?;
+        let route = self.ensure_project_route(identity).await?;
         let Some(slots) = route.slots else {
             return Ok(ControlFlow::Break(WaitReason::ProjectArchived));
         };
@@ -1311,7 +1311,7 @@ impl Service {
         let authored = self.with_trailer_authors(row).await;
         let task = &authored.task;
         let identity = task.identity();
-        let route = self.project_for(identity).await?;
+        let route = self.ensure_project_route(identity).await?;
         let selected = match self.select_launch(task, &observation, role, host).await? {
             LaunchSelection::Profile(selected) => selected,
             LaunchSelection::Paused => return Ok(Action::Wait(WaitReason::DispatchPaused)),
@@ -1558,7 +1558,7 @@ impl Service {
         }
 
         let _fence = self.effect(row).await?;
-        let route = self.project_for(identity).await?;
+        let route = self.ensure_project_route(identity).await?;
         let worktrees = self.worktrees();
         let checkout = worktrees.registered(&route.checkout, &identity.repository, &identity.id)?;
         let binding = self.checkout_binding(identity, &route, &checkout)?;
@@ -2137,7 +2137,7 @@ impl Service {
         target: DispatchTarget<'_>,
     ) -> Result<Option<DispatchPermit<'_>>, ServiceError> {
         let identity = task.identity();
-        let route = self.project_for(identity).await?;
+        let route = self.ensure_project_route(identity).await?;
         match &target {
             DispatchTarget::Run {
                 frozen, checkout, ..

@@ -107,7 +107,7 @@ impl State {
         );
     }
 
-    fn has_native_project(&self, id: &str) -> bool {
+    pub(super) fn has_native_project(&self, id: &str) -> bool {
         self.settings
             .projects
             .iter()
