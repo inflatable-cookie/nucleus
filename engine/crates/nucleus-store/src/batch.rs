@@ -327,7 +327,7 @@ mod tests {
 }
 
 mod execution;
-pub use execution::{Execution, ItemResult, WaveChange, WavePage};
+pub use execution::{Execution, ItemResult, ShardException, WaveChange, WavePage};
 pub(crate) use execution::{
     charging, execution, propagate_controls, save_execution, start_executions,
 };

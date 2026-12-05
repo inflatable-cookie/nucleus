@@ -1,7 +1,7 @@
 //! The standard lifecycle's internal execution keys and transactional wave receipts.
 
 use nucleus_core::{
-    Head, Phase, Run, Task,
+    Head, Phase, Question, Review, Run, Task,
     batch::{ItemOutcome, ShardPhase, aggregate_phase},
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -19,6 +19,9 @@ pub struct Execution {
     pub phase: ShardPhase,
     pub base_head: Option<Head>,
     pub head: Option<Head>,
+    pub reviewed_head: Option<Head>,
+    pub reviewed_wave: i64,
+    pub sweep_started: bool,
     pub wave: i64,
     pub resume_wave: bool,
     pub waves_since_rotation: i64,
@@ -62,7 +65,7 @@ impl WaveItem {
             ordinal: item.ordinal,
             id: item.id,
             shard_key: item.shard_key,
-            payload: (!settled).then_some(item.payload),
+            payload: Some(item.payload),
             prior_attempts: item.attempts,
             prior_note: item.note,
             state: settled.then_some(item.state),
@@ -77,12 +80,12 @@ pub struct ShardSummary {
     exceptions: Vec<ShardException>,
 }
 
-#[derive(Serialize)]
-struct ShardException {
-    id: String,
-    state: String,
-    reason: Option<String>,
-    attempts: i64,
+#[derive(Debug, Serialize)]
+pub struct ShardException {
+    pub id: String,
+    pub state: String,
+    pub reason: Option<String>,
+    pub attempts: i64,
 }
 
 pub struct ItemResult<'a> {
@@ -107,11 +110,14 @@ pub enum WaveChange<'a> {
         release: bool,
         complete: bool,
     },
+    Review(Review),
+    StartSweep,
+    Publish,
 }
 
 pub(crate) fn execution(db: &Connection, id: &str) -> Result<Option<Execution>, StoreError> {
     Ok(db.query_row(
-        "SELECT execution_id, e.task_id, e.shard_index, phase, base_head, head, current_wave, waves_since_rotation, resume_wave
+        "SELECT execution_id, e.task_id, e.shard_index, phase, base_head, head, current_wave, waves_since_rotation, resume_wave, reviewed_head, reviewed_wave, sweep_started
           FROM batch_executions e JOIN batch_shards s USING (task_id, shard_index) WHERE execution_id=?1",
         [id],
         |row| {
@@ -125,6 +131,9 @@ pub(crate) fn execution(db: &Connection, id: &str) -> Result<Option<Execution>, 
                 wave: row.get(6)?,
                 waves_since_rotation: row.get(7)?,
                 resume_wave: row.get(8)?,
+                reviewed_head: head_column(row, 9)?,
+                reviewed_wave: row.get(10)?,
+                sweep_started: row.get(11)?,
             })
         },
     ).optional()?)
@@ -249,6 +258,7 @@ pub(crate) fn propagate_controls(
 pub(crate) fn save_execution(
     tx: &Transaction<'_>,
     shard: &Execution,
+    prior: &Task,
     task: &Task,
     event: &EventDraft,
     change: Option<WaveChange<'_>>,
@@ -262,35 +272,47 @@ pub(crate) fn save_execution(
             params![shard.id, run.launch().instance],
         )?;
     }
-    let mut phase = shard.phase.after_task_phase(task.phase());
-    if shard.phase == ShardPhase::Working
-        && task.phase() == Phase::Working
-        && task.run().is_none()
+    let guided_retry = matches!(prior.question(), Some(Question::BatchExceptions { .. }))
         && task.question().is_none()
-        && shard.wave > 0
-        && shard.base_head.is_some()
-    {
-        let more = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM batch_items WHERE task_id=?1 AND shard_index=?2 AND state IN ('pending','leased'))",
-            params![shard.task,shard.index], |row| row.get(0),
-        )?;
-        let current = execution(tx, &shard.id)?.ok_or(StoreError::StaleTask)?;
-        if !current.resume_wave && (more || current.head != current.base_head) {
-            phase = ShardPhase::after_wave(more, current.head != current.base_head);
-        }
+        && task.work_instruction().is_some()
+        && event.kind == "batch_exception_retry";
+    if guided_retry {
+        start_sweep(tx, shard)?;
     }
+    let phase = match change {
+        Some(WaveChange::Review(Review::Approve)) => ShardPhase::Working,
+        Some(WaveChange::Review(Review::Changes)) => ShardPhase::WaveChanges,
+        Some(WaveChange::Publish) => ShardPhase::PrPublishing,
+        _ if task.wave_review_head().is_some() => ShardPhase::WaveReviewing,
+        _ if guided_retry => ShardPhase::Working,
+        _ => shard.phase.after_task_phase(task.phase()),
+    };
+    let pr_head = task.pull_request().map(|pr| pr.head.as_str());
+    let pr_lifecycle = !matches!(
+        phase,
+        ShardPhase::Working
+            | ShardPhase::WaveChanges
+            | ShardPhase::WaveReviewing
+            | ShardPhase::PrPublishing
+    );
+    let observed_pr = pr_lifecycle || prior.pull_request() != task.pull_request();
+    let invalidate = (pr_lifecycle && event.kind == "batch_force_pr_review")
+        || (observed_pr
+            && shard
+                .reviewed_head
+                .as_ref()
+                .is_some_and(|head| pr_head.is_some_and(|pr_head| pr_head != head.as_str())));
     tx.execute(
         "UPDATE batch_shards SET phase=?2,
          threads=(SELECT threads FROM tasks WHERE id=?1), run=(SELECT run FROM tasks WHERE id=?1),
          pr=(SELECT pr FROM tasks WHERE id=?1), verdict=(SELECT verdict FROM tasks WHERE id=?1),
          attempts=(SELECT attempts FROM tasks WHERE id=?1), question=(SELECT question FROM tasks WHERE id=?1),
          work_continuation=(SELECT work_continuation FROM tasks WHERE id=?1),
-         head=coalesce(json_extract((SELECT pr FROM tasks WHERE id=?1), '$.head'), head),
-         reviewed_head=CASE WHEN json_extract((SELECT verdict FROM tasks WHERE id=?1), '$.reviewed.decision')='approve'
-                     THEN json_extract((SELECT verdict FROM tasks WHERE id=?1), '$.reviewed.head') END,
+         head=coalesce(?3, head),
+         reviewed_head=CASE WHEN ?4 THEN NULL ELSE reviewed_head END,
          version=version+1
          WHERE (task_id,shard_index)=(SELECT task_id,shard_index FROM batch_executions WHERE execution_id=?1)",
-        params![shard.id, phase_text(phase)?],
+        params![shard.id, phase_text(phase)?, pr_head.filter(|_| pr_lifecycle), invalidate],
     )?;
     refresh_parent(tx, shard, phase, event)
 }
@@ -308,36 +330,7 @@ fn apply_wave(
             checkout,
             fresh_worker,
         } => {
-            if page.shard_index != shard.index || page.task_id != shard.task {
-                return Err(StoreError::StaleTask);
-            }
-            if page.wave_number != shard.wave {
-                if page.wave_number != shard.wave + 1 || page.items.is_empty() {
-                    return Err(StoreError::StaleTask);
-                }
-                for item in &page.items {
-                    one_row(tx.execute(
-                        "UPDATE batch_items SET state='leased',wave_number=?4,updated_at_ms=?5
-                         WHERE task_id=?1 AND shard_index=?2 AND item_id=?3 AND state='pending'",
-                        params![shard.task, shard.index, item.id, page.wave_number, event.at],
-                    )?)?;
-                }
-            }
-            one_row(tx.execute(
-                "UPDATE batch_shards SET current_wave=?3,base_head=coalesce(base_head,?4),
-                 head=coalesce(head,?5),worktree_path=?6,
-                 waves_since_rotation=CASE WHEN ?7 THEN 0 ELSE waves_since_rotation END
-                 WHERE task_id=?1 AND shard_index=?2",
-                params![
-                    shard.task,
-                    shard.index,
-                    page.wave_number,
-                    page.base_head.as_str(),
-                    page.prev_wave_head.as_str(),
-                    checkout.to_str().ok_or(StoreError::PlanningInput)?,
-                    fresh_worker
-                ],
-            )?)?;
+            lease_wave(tx, shard, page, (checkout, fresh_worker), event.at)?;
         }
         WaveChange::Report { head, items } => {
             write_results(tx, shard, event.at, head, items)?;
@@ -376,9 +369,16 @@ fn apply_wave(
             write_results(tx, shard, event.at, head, items)?;
             if release {
                 tx.execute(
-                    "UPDATE batch_items SET state='pending',wave_number=NULL,updated_at_ms=?4
+                    "UPDATE batch_items SET state=CASE WHEN ?5 THEN 'failed' ELSE 'pending' END,
+                     sweep_eligible=?5,wave_number=NULL,updated_at_ms=?4
                      WHERE task_id=?1 AND shard_index=?2 AND wave_number=?3 AND state='leased'",
-                    params![shard.task, shard.index, shard.wave, event.at],
+                    params![
+                        shard.task,
+                        shard.index,
+                        shard.wave,
+                        event.at,
+                        shard.sweep_started
+                    ],
                 )?;
             }
             if complete {
@@ -389,7 +389,86 @@ fn apply_wave(
                 )?;
             }
         }
+        WaveChange::Review(decision) => {
+            let approved = decision == Review::Approve;
+            tx.execute(
+                "UPDATE batch_items SET state=?4, updated_at_ms=?5
+                 WHERE task_id=?1 AND shard_index=?2 AND wave_number=?3 AND state='done'",
+                params![
+                    shard.task,
+                    shard.index,
+                    shard.wave,
+                    if approved { "approved" } else { "leased" },
+                    event.at
+                ],
+            )?;
+            if approved {
+                tx.execute(
+                    "UPDATE batch_shards SET reviewed_head=head, reviewed_wave=current_wave WHERE task_id=?1 AND shard_index=?2",
+                    params![shard.task, shard.index],
+                )?;
+            }
+            tx.execute(
+                "UPDATE batch_executions SET resume_wave=?2 WHERE execution_id=?1",
+                params![shard.id, !approved],
+            )?;
+        }
+        WaveChange::StartSweep => start_sweep(tx, shard)?,
+        WaveChange::Publish => {}
     }
+    Ok(())
+}
+
+fn lease_wave(
+    tx: &Transaction<'_>,
+    shard: &Execution,
+    page: &WavePage,
+    (checkout, fresh_worker): (&Path, bool),
+    at: i64,
+) -> Result<(), StoreError> {
+    if page.shard_index != shard.index || page.task_id != shard.task {
+        return Err(StoreError::StaleTask);
+    }
+    if page.wave_number != shard.wave {
+        if page.wave_number != shard.wave + 1 || page.items.is_empty() {
+            return Err(StoreError::StaleTask);
+        }
+        for item in &page.items {
+            one_row(tx.execute(
+                        "UPDATE batch_items SET state='leased',sweep_eligible=0,wave_number=?4,updated_at_ms=?5
+                         WHERE task_id=?1 AND shard_index=?2 AND item_id=?3
+                         AND ((?6 AND state='failed' AND sweep_eligible=1) OR (NOT ?6 AND state='pending'))",
+                        params![shard.task, shard.index, item.id, page.wave_number, at, shard.sweep_started],
+                    )?)?;
+        }
+    }
+    one_row(tx.execute(
+        "UPDATE batch_shards SET current_wave=?3,base_head=coalesce(base_head,?4),
+                 head=coalesce(head,?5),worktree_path=?6,
+                 waves_since_rotation=CASE WHEN ?7 THEN 0 ELSE waves_since_rotation END
+                 WHERE task_id=?1 AND shard_index=?2",
+        params![
+            shard.task,
+            shard.index,
+            page.wave_number,
+            page.base_head.as_str(),
+            page.prev_wave_head.as_str(),
+            checkout.to_str().ok_or(StoreError::PlanningInput)?,
+            fresh_worker
+        ],
+    )?)?;
+    Ok(())
+}
+
+fn start_sweep(tx: &Transaction<'_>, shard: &Execution) -> Result<(), StoreError> {
+    tx.execute(
+        "UPDATE batch_shards SET sweep_started=1 WHERE task_id=?1 AND shard_index=?2",
+        params![shard.task, shard.index],
+    )?;
+    tx.execute(
+        "UPDATE batch_items SET sweep_eligible=1 WHERE task_id=?1 AND shard_index=?2 AND state='failed'",
+        params![shard.task, shard.index],
+    )?;
     Ok(())
 }
 
@@ -531,10 +610,10 @@ impl Store {
         pending: bool,
         limit: i64,
     ) -> Result<Vec<Item>, StoreError> {
-        let filter = if pending {
-            "state='pending'"
-        } else {
-            "wave_number=?4"
+        let filter = match (pending, shard.sweep_started) {
+            (true, true) => "state='failed' AND sweep_eligible=1",
+            (true, false) => "state='pending'",
+            (false, _) => "wave_number=?4",
         };
         let mut query = self.connection.prepare(&format!(
             "SELECT {columns} FROM batch_items WHERE task_id=?1 AND shard_index=?2 AND {filter} ORDER BY ordinal LIMIT ?3",
@@ -569,8 +648,10 @@ impl Store {
     /// Returns an error if the shard's pending item count cannot be read.
     pub fn wave_has_pending(&self, shard: &Execution) -> Result<bool, StoreError> {
         Ok(self.connection.query_row(
-            "SELECT EXISTS (SELECT 1 FROM batch_items WHERE task_id=?1 AND shard_index=?2 AND state='pending')",
-            params![shard.task,shard.index], |row| row.get(0),
+            "SELECT EXISTS (SELECT 1 FROM batch_items WHERE task_id=?1 AND shard_index=?2
+             AND ((NOT ?3 AND state='pending') OR (?3 AND state='failed' AND sweep_eligible=1)))",
+            params![shard.task, shard.index, shard.sweep_started],
+            |row| row.get(0),
         )?)
     }
 
@@ -584,40 +665,71 @@ impl Store {
         )?)
     }
 
-    /// Return the total failed item count and the first failed item of shards
-    /// blocked without a commit to review.
+    /// Read one active exception question for the parent task's attention.
     ///
     /// # Errors
-    /// Returns an error if the batch outcomes cannot be read.
-    pub fn unpublished_batch_failures(
-        &self,
-        parent: &str,
-    ) -> Result<Option<(i64, String)>, StoreError> {
-        Ok(self
-            .connection
-            .query_row(
-                "SELECT count(*) OVER (), i.item_id
-             FROM batch_shards s JOIN batch_items i USING (task_id, shard_index)
-             WHERE s.task_id=?1 AND s.phase='blocked' AND s.head=s.base_head AND i.state='failed'
-             ORDER BY i.ordinal LIMIT 1",
-                [parent],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?)
+    /// Returns an error if the stored question cannot be read.
+    pub fn batch_exception_question(&self, parent: &str) -> Result<Option<String>, StoreError> {
+        Ok(self.connection.query_row(
+            "SELECT json_extract(question,'$.question.batch_exceptions.prompt') FROM batch_shards
+             WHERE task_id=?1 AND json_type(question,'$.question.batch_exceptions')='object'
+             ORDER BY shard_index LIMIT 1",
+            [parent], |row| row.get(0),
+        ).optional()?)
     }
 
+    /// Check whether the local watermark covers every completed item.
+    ///
     /// # Errors
-    /// Returns an error if the publication summary cannot be read.
-    pub fn wave_summary(&self, shard: &Execution) -> Result<ShardSummary, StoreError> {
-        let done = self.connection.query_row(
-            "SELECT count(*) FROM batch_items WHERE task_id=?1 AND shard_index=?2 AND state='done'",
+    /// Returns an error if the item's review state cannot be read.
+    pub fn batch_has_unapproved_items(&self, shard: &Execution) -> Result<bool, StoreError> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM batch_items WHERE task_id=?1 AND shard_index=?2 AND (state IN ('pending','leased','done') OR sweep_eligible=1))",
             params![shard.task, shard.index],
             |row| row.get(0),
-        )?;
+        )?)
+    }
+
+    /// Read the number of approved waves and recent summaries in wave order.
+    ///
+    /// # Errors
+    /// Returns an error if review evidence cannot be read.
+    pub fn batch_wave_approvals(
+        &self,
+        shard: &Execution,
+    ) -> Result<(i64, Vec<(i64, String)>), StoreError> {
         let mut query = self.connection.prepare(
-            "SELECT item_id,state,note,attempts FROM batch_items WHERE task_id=?1 AND shard_index=?2 AND state IN ('skipped','failed') ORDER BY ordinal",
+            "SELECT count(*) OVER (), json_extract(detail,'$.wave'), substr(json_extract(detail,'$.summary'),1,500)
+             FROM events WHERE task_id=?1 AND kind='batch_wave_approved'
+             ORDER BY sequence DESC LIMIT 12",
         )?;
-        let rows = query.query_map(params![shard.task, shard.index], |row| {
+        let mut count = 0;
+        let mut summaries = Vec::new();
+        for row in query.query_map([&shard.id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })? {
+            let (total, wave, summary) = row?;
+            count = total;
+            summaries.push((wave, summary));
+        }
+        summaries.reverse();
+        Ok((count, summaries))
+    }
+
+    /// Read remaining exceptions for planner attention and closeout.
+    ///
+    /// # Errors
+    /// Returns an error if item outcomes cannot be read.
+    pub fn batch_exceptions(
+        &self,
+        task: &str,
+        shard: Option<i64>,
+    ) -> Result<Vec<ShardException>, StoreError> {
+        let mut query = self.connection.prepare(
+            "SELECT item_id,state,note,attempts FROM batch_items WHERE task_id=?1
+             AND (?2 IS NULL OR shard_index=?2) AND state IN ('skipped','failed') ORDER BY ordinal",
+        )?;
+        let rows = query.query_map(params![task, shard], |row| {
             Ok(ShardException {
                 id: row.get(0)?,
                 state: row.get(1)?,
@@ -625,14 +737,30 @@ impl Store {
                 attempts: row.get(3)?,
             })
         })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// # Errors
+    /// Returns an error if the publication summary cannot be read.
+    pub fn wave_summary(&self, shard: &Execution) -> Result<ShardSummary, StoreError> {
+        let done = self.connection.query_row(
+            "SELECT count(*) FROM batch_items WHERE task_id=?1 AND shard_index=?2 AND state IN ('done','approved')",
+            params![shard.task, shard.index],
+            |row| row.get(0),
+        )?;
         Ok(ShardSummary {
             done,
-            exceptions: rows.collect::<Result<_, _>>()?,
+            exceptions: self.batch_exceptions(&shard.task, Some(shard.index))?,
         })
     }
 }
 
 impl Execution {
+    #[must_use]
+    pub fn review_base(&self) -> Option<&Head> {
+        self.reviewed_head.as_ref().or(self.base_head.as_ref())
+    }
+
     /// # Errors
     /// Returns an error if the page has neither an observed nor recorded base.
     pub fn page(
@@ -673,7 +801,7 @@ impl Execution {
             shard_index: self.index,
             shard_count,
             wave_number,
-            is_exception_sweep: false,
+            is_exception_sweep: self.sweep_started,
             prev_wave_head: self.head.clone().unwrap_or_else(|| base_head.clone()),
             base_head,
             completed_in_wave,

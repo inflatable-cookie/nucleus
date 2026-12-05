@@ -14,8 +14,8 @@ pub use brief::{
 };
 pub(crate) use launch::{BoundProfile, applied_changes, model_key};
 pub use launch::{
-    LaunchPolicy, ProfileLaunch, ProfileLaunchError, decide_profile_launch, decide_weighted_launch,
-    pending_complexity_reselection,
+    LaunchPolicy, ProfileLaunch, ProfileLaunchError, decide_profile_launch, decide_sweep_launch,
+    decide_weighted_launch, pending_complexity_reselection,
 };
 pub use slots::{SlotBlock, Slots, TaskWeight};
 pub use trailers::trailer_models;

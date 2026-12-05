@@ -1,12 +1,14 @@
 //! Manifest-parent coordination and authenticated shard callbacks.
 
+use std::fmt::Write as _;
+
 use nucleus_core::{
-    Action, CommandError, Head, Phase, Report, Role, Task, WaitReason,
+    Action, CommandError, Head, Phase, Report, Review, Role, Task, Verdict, WaitReason,
     batch::{ShardPhase, WaveComplete, valid_outcomes},
 };
 use nucleus_store::{
     EventDraft, StoreError, TaskRow,
-    batch::{Execution, ItemResult, WaveChange},
+    batch::{Execution, ItemResult, ShardException, WaveChange},
 };
 use nucleus_work::WorkError;
 use tokio::time::Instant;
@@ -25,10 +27,6 @@ impl Service {
             return self.notify_question(row).await;
         }
         let mut state = self.state.lock().await;
-        let config = state.store.batch_config(id)?.ok_or(ServiceError::Missing)?;
-        if config.review_mode != "final" {
-            return Ok(Action::Nothing);
-        }
         if state.store.dependency_blocked(id)? {
             return Ok(Action::Wait(WaitReason::Prerequisite));
         }
@@ -131,7 +129,7 @@ impl Service {
             let run = row.task.authenticate_run(instance, credential)?;
             if run.launch().role != Role::Worker
                 || run.last_send_at_ms().is_none()
-                || shard.phase != ShardPhase::Working
+                || !shard.phase.wave_worker()
                 || report.wave != shard.wave
             {
                 return Err(CommandError::ReportDoesNotMatch.into());
@@ -159,13 +157,9 @@ impl Service {
             ));
         }
         let previous = shard.head.as_ref().ok_or(StoreError::StaleTask)?;
-        self.verify_batch_head(
-            &row.task,
-            &report.head,
-            Some(previous),
-            !report.done_ids.is_empty(),
-        )
-        .await?;
+        let require_commit = wave_requires_commit(&row.task, &shard, previous, &report)?;
+        self.verify_batch_head(&row.task, &report.head, Some(previous), require_commit)
+            .await?;
         let mut updated = row.task.clone();
         let head = report.head.clone();
         updated.record_wave_report(instance, credential, report.clone())?;
@@ -194,6 +188,26 @@ impl Service {
         Ok(())
     }
 
+    pub(super) async fn ask_batch_exceptions(
+        &self,
+        row: &TaskRow,
+        shard: &Execution,
+        head: &Head,
+    ) -> Result<Action, ServiceError> {
+        let exceptions = self
+            .state
+            .lock()
+            .await
+            .store
+            .batch_exceptions(&shard.task, Some(shard.index))?;
+        let mut prompt = format!("Shard {} has unresolved batch exceptions.\n", shard.index);
+        append_batch_exceptions(&mut prompt, &exceptions);
+        let mut updated = row.task.clone();
+        let question = updated.ask_batch_exceptions(head.clone(), prompt);
+        self.save(row, updated, &event("batch_exceptions")).await?;
+        Ok(Action::Ask(question))
+    }
+
     pub(super) async fn verify_batch_publication(
         &self,
         id: &str,
@@ -201,24 +215,28 @@ impl Service {
         credential: &[u8; 32],
         pull: &nucleus_core::PullRequest,
     ) -> Result<(), ServiceError> {
-        let (row, shard) = {
+        let (row, shard, wave_review) = {
             let state = self.state.lock().await;
             let Some(shard) = state.store.batch_execution(id)? else {
                 return Ok(());
             };
             let row = self.lookup(&state, id)?;
             row.task.authenticate_run(instance, credential)?;
-            (row, shard)
+            let config = state
+                .store
+                .batch_config(&shard.task)?
+                .ok_or(ServiceError::Missing)?;
+            (row, shard, config.review_mode == "wave")
         };
         let first = row.task.pull_request().is_none();
         if shard.phase != ShardPhase::PrPublishing
-            || (first && shard.head.as_ref() != Some(&pull.head))
+            || (first && !wave_review && shard.head.as_ref() != Some(&pull.head))
         {
             return Err(CommandError::ReportDoesNotMatch.into());
         }
         self.verify_batch_head(&row.task, &pull.head, None, false)
             .await?;
-        if first {
+        if first || row.task.work_instruction().is_none() {
             let identity = row.task.identity();
             let branches = nucleus_forge::Branches::new(
                 &identity.repository,
@@ -406,5 +424,43 @@ impl State {
             return Ok(Some(WaitReason::UsagePermission));
         }
         Ok(None)
+    }
+}
+
+fn wave_requires_commit(
+    task: &Task,
+    shard: &Execution,
+    previous: &Head,
+    report: &WaveComplete,
+) -> Result<bool, CommandError> {
+    let reworking = shard.phase == ShardPhase::WaveChanges;
+    let unchanged_allowed = reworking
+        && report.code_changed == Some(false)
+        && matches!(
+            task.verdict(),
+            Some(Verdict::Reviewed {
+                decision: Review::Changes,
+                no_code_defect: true,
+                ..
+            })
+        );
+    if report.code_changed == Some(false) && &report.head != previous {
+        return Err(CommandError::ReportDoesNotMatch);
+    }
+    let new_revision_required = reworking
+        && matches!(task.verdict(),
+            Some(Verdict::Reviewed { head, .. }) if head == previous
+        );
+    Ok((!report.done_ids.is_empty() || new_revision_required) && !unchanged_allowed)
+}
+
+pub(super) fn append_batch_exceptions(text: &mut String, exceptions: &[ShardException]) {
+    for item in exceptions {
+        let reason = item.reason.as_deref().unwrap_or_default();
+        let _ = writeln!(
+            text,
+            "- {} ({}, {} attempts) {}",
+            item.id, item.state, item.attempts, reason
+        );
     }
 }

@@ -115,6 +115,11 @@ impl ShardPhase {
         matches!(self, Self::Done | Self::Cancelled)
     }
 
+    #[must_use]
+    pub const fn wave_worker(self) -> bool {
+        matches!(self, Self::Working | Self::WaveChanges)
+    }
+
     /// Project the standard PR lifecycle onto the shard, retaining its wave stage
     /// when a worker is preparing, continuing or revising a published PR.
     #[must_use]
@@ -123,12 +128,16 @@ impl ShardPhase {
         match phase {
             Phase::Queued => Self::Queued,
             Phase::Working => match self {
+                Self::WaveChanges => Self::WaveChanges,
                 Self::PrPublishing | Self::PrReviewing | Self::Merging | Self::Closing => {
                     Self::PrPublishing
                 }
                 _ => Self::Working,
             },
-            Phase::Reviewing => Self::PrReviewing,
+            Phase::Reviewing => match self {
+                Self::WaveReviewing => Self::WaveReviewing,
+                _ => Self::PrReviewing,
+            },
             Phase::Merging => Self::Merging,
             Phase::Closing => Self::Closing,
             Phase::Done => Self::Done,
@@ -231,6 +240,8 @@ pub struct WaveComplete {
     pub failed: Vec<ItemReason>,
     #[serde(default)]
     pub context_pressure: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_changed: Option<bool>,
     pub summary: String,
 }
 

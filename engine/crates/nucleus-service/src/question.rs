@@ -326,6 +326,9 @@ fn notice_text(reference: &str, question: &Question, limit: Option<&str>) -> Str
             format!("{prompt}\n\nOptions\n- {}", options.join("\n- "))
         }
         Question::Work { prompt, .. } => prompt.clone(),
+        Question::BatchExceptions { head, prompt } => format!(
+            "{prompt}\n- Proceed with exceptions using `nucleus answer {reference} accept {head} REASON`.\n- Retry failed items once with `nucleus answer {reference} work TEXT`."
+        ),
         Question::Retry { role } => limit.map_or_else(
             || format!("The {role:?} stopped three times. Decide whether to retry."),
             |cause| format!("{cause} The role reached its attempt limit. Decide whether to retry."),

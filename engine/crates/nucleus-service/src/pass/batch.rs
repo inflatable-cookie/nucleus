@@ -9,8 +9,8 @@ use nucleus_store::batch::{Execution, ItemResult, WaveChange, WavePage};
 use serde::Deserialize;
 
 use nucleus_core::{
-    Action, Forge, Head, Host, Observation, Observed, Phase, Report, Run, RunState, WaitReason,
-    Workspace,
+    Action, Forge, Head, Host, Observation, Observed, Phase, Report, Review, Run, RunState,
+    Verdict, WaitReason, Workspace,
 };
 use nucleus_hosts::{Binding, HostError, ParentRun, TaskHost};
 use nucleus_store::{StoreError, TaskRow};
@@ -47,9 +47,7 @@ impl Service {
         scratch: &Path,
         ticket: &Path,
     ) -> Result<Option<BatchAssignment>, ServiceError> {
-        if !matches!(shard.phase, ShardPhase::Working | ShardPhase::PrPublishing)
-            || row.task.pull_request().is_some()
-        {
+        if !shard.phase.wave_worker() && shard.phase != ShardPhase::PrPublishing {
             return Ok(None);
         }
         let state = self.state.lock().await;
@@ -65,20 +63,15 @@ impl Service {
             parent.task.identity().base,
         );
         if shard.phase == ShardPhase::PrPublishing {
-            let head = shard.head.as_ref().ok_or(StoreError::StaleTask)?;
-            let summary = state.store.wave_summary(shard)?;
-            let name = "batch-summary.json";
-            let _ = write!(
+            return Self::batch_publication_assignment(
+                &state.store,
+                shard,
+                row,
+                scratch,
+                &callback,
                 text,
-                "Publish this shard at {head}. Leave the checkout clean. Find and reuse any open PR for this exact branch before opening one non-draft PR. Push only this branch. Summarize done, skipped and failed items in the PR body using `{}`. Report `{{\"work\":{{\"head\":\"{head}\",\"url\":\"PR_URL\",\"summary\":\"SUMMARY\"}}}}` on stdin to `{callback}`. Exit status zero means accepted.\n\n{brief}\n",
-                scratch.join(name).display(),
+                brief,
             );
-            let artifact = serde_json::to_vec(&summary).map_err(StoreError::from)?;
-            return Ok(Some(BatchAssignment {
-                assignment: crate::prompt::batch_assignment(text),
-                page: None,
-                artifact: (name, artifact),
-            }));
         }
         let config = state
             .store
@@ -105,6 +98,26 @@ impl Service {
             page.wave_number,
             page.wave_number,
         );
+        if page.is_exception_sweep {
+            text.push_str("This is an exception sweep. Use the saved attempts and notes to address previously failed items.\n");
+        }
+        if shard.phase == ShardPhase::WaveChanges
+            && let Some(Verdict::Reviewed {
+                summary,
+                no_code_defect,
+                ..
+            }) = row.task.verdict()
+        {
+            let _ = writeln!(
+                text,
+                "\nRework every re-leased item in this wave. Reviewer findings: {summary}"
+            );
+            if *no_code_defect {
+                text.push_str(
+                    "If no code needs to change, include `code_changed: false` in wave_complete.\n",
+                );
+            }
+        }
         if shard.resume_wave {
             let prior = page.prev_wave_head.clone();
             let observed = self
@@ -131,6 +144,189 @@ impl Service {
             page: Some(page),
             artifact: (name, artifact),
         }))
+    }
+
+    fn batch_publication_assignment(
+        store: &nucleus_store::Store,
+        shard: &Execution,
+        row: &TaskRow,
+        scratch: &Path,
+        callback: &str,
+        mut text: String,
+        brief: &str,
+    ) -> Result<Option<BatchAssignment>, ServiceError> {
+        if row.task.pull_request().is_some()
+            && (row.task.work_instruction().is_some()
+                || matches!(
+                    row.task.verdict(),
+                    Some(Verdict::Reviewed {
+                        decision: Review::Changes,
+                        ..
+                    })
+                ))
+        {
+            return Ok(None);
+        }
+        let head = shard.head.as_ref().ok_or(StoreError::StaleTask)?;
+        let summary = store.wave_summary(shard)?;
+        let name = "batch-summary.json";
+        let _ = write!(
+            text,
+            "Publish this shard at {head}. Leave the checkout clean. Find and reuse any open PR for this exact branch before opening one non-draft PR. Push only this branch. Use `{}` to summarize completed work and include a Batch Exceptions section listing every failed and skipped item, its attempt count, and its latest note. Report the exact clean published head as `{{\"work\":{{\"head\":\"FULL_SHA\",\"url\":\"PR_URL\",\"summary\":\"SUMMARY\"}}}}` on stdin to `{callback}`. Exit status zero means accepted.\n\n{brief}\n",
+            scratch.join(name).display(),
+        );
+        let artifact = serde_json::to_vec(&summary).map_err(StoreError::from)?;
+        Ok(Some(BatchAssignment {
+            assignment: crate::prompt::batch_assignment(text),
+            page: None,
+            artifact: (name, artifact),
+        }))
+    }
+
+    pub(super) async fn batch_review_assignment(
+        &self,
+        shard: &Execution,
+        scratch: &Path,
+        ticket: &Path,
+        checkout: &Checkout<'_>,
+        shared_model: Option<&str>,
+    ) -> Result<BatchAssignment, ServiceError> {
+        let state = self.state.lock().await;
+        let parent = self.lookup(&state, &shard.task)?;
+        let config = state
+            .store
+            .batch_config(&shard.task)?
+            .ok_or(ServiceError::Missing)?;
+        let wave = state.store.read_wave(shard, false, config.wave_size)?;
+        let mut page = shard.page(&parent, config.shard_count, None, Vec::new(), wave)?;
+        let head = shard.head.as_ref().ok_or(StoreError::StaleTask)?;
+        let base = shard.review_base().ok_or(StoreError::StaleTask)?;
+        page.prev_wave_head = base.clone();
+        let callback = bound_command(&self.report_command, "report", ticket);
+        let name = "wave.json";
+        let brief = &parent.task.brief().text;
+        let model_notice = shared_model.unwrap_or_default();
+        let text = format!(
+            "Nucleus batch review for {} shard {} wave {}\n\nReview `git diff {base}..{head}` in `{}` against the full wave item slice in `{}`. The checkout is read-only. Leave files, commits and GitHub unchanged. {model_notice}\n\nSend `{{\"review\":{{\"head\":\"{head}\",\"decision\":\"approve or changes\",\"summary\":\"SUMMARY\",\"finding_titles\":[]}}}}` as JSON on stdin to `{callback}`. Include actionable findings for local rework; set `no_code_defect` only if no finding needs a code change. Exit status zero means accepted. End the turn after reporting.\n\n{brief}\n",
+            parent.reference(),
+            shard.index,
+            shard.wave,
+            checkout.path().display(),
+            scratch.join(name).display(),
+        );
+        Ok(BatchAssignment {
+            assignment: crate::prompt::batch_assignment(text),
+            page: None,
+            artifact: (name, serde_json::to_vec(&page).map_err(StoreError::from)?),
+        })
+    }
+
+    pub(super) async fn finish_batch_review(
+        &self,
+        row: &TaskRow,
+        shard: &Execution,
+        observation: &Observation,
+    ) -> Result<Action, ServiceError> {
+        let _fence = self.effect(row).await?;
+        let run = row.task.run().ok_or(StoreError::StaleTask)?;
+        let Some(Report::Review {
+            decision,
+            head,
+            summary,
+            finding_titles,
+            ..
+        }) = run.report()
+        else {
+            return Err(StoreError::StaleTask.into());
+        };
+        let config = self
+            .state
+            .lock()
+            .await
+            .store
+            .batch_config(&shard.task)?
+            .ok_or(ServiceError::Missing)?;
+        let rotate = config
+            .rotate_every_waves
+            .is_some_and(|limit| shard.wave / limit > shard.reviewed_wave / limit);
+        let mut updated = row.task.clone();
+        if !updated.finish_wave_review(observation, rotate) {
+            return Ok(Action::Wait(WaitReason::WorkspaceBlocked));
+        }
+        let mut audit = event(match decision {
+            Review::Approve => "batch_wave_approved",
+            Review::Changes => "batch_wave_changes",
+        });
+        audit.detail = serde_json::json!({
+            "wave": shard.wave, "base": shard.review_base(), "head": head,
+            "summary": summary, "findingTitles": finding_titles,
+        })
+        .to_string();
+        self.save_batch_change(row, &updated, &audit, None, WaveChange::Review(*decision))
+            .await?;
+        self.clear_ticket(&shard.id, run).await;
+        Ok(Action::Advance(Phase::Working))
+    }
+
+    pub(super) async fn plan_batch_wave(
+        &self,
+        row: &TaskRow,
+        shard: &Execution,
+    ) -> Result<Option<Action>, ServiceError> {
+        let head = shard.head.as_ref().ok_or(StoreError::StaleTask)?;
+        let (review, sweep, failed) = {
+            let state = self.state.lock().await;
+            let config = state
+                .store
+                .batch_config(&shard.task)?
+                .ok_or(ServiceError::Missing)?;
+            let review = config.review_mode == "wave" && Some(head) != shard.review_base();
+            if !review && state.store.wave_has_pending(shard)? {
+                return Ok(None);
+            }
+            let sweep = !shard.sweep_started && config.exception_sweep["enabled"] == true;
+            (review, sweep, state.store.shard_failed_count(shard)?)
+        };
+        let _fence = self.effect(row).await?;
+        if review {
+            // A planner question can have settled the wave before review dispatch.
+            let mut updated = row.task.clone();
+            updated.begin_wave_review(head.clone());
+            self.save(row, updated, &event("batch_wave_review_ready"))
+                .await?;
+            return Ok(Some(Action::Advance(Phase::Reviewing)));
+        }
+        if sweep && failed > 0 {
+            self.save_batch_change(
+                row,
+                &row.task,
+                &event("batch_sweep_started"),
+                None,
+                WaveChange::StartSweep,
+            )
+            .await?;
+            return Ok(Some(Action::Advance(Phase::Working)));
+        }
+        if Some(head) != shard.base_head.as_ref() || row.task.pull_request().is_some() {
+            let mut updated = row.task.clone();
+            updated.finish_batch_waves();
+            self.save_batch_change(
+                row,
+                &updated,
+                &event("batch_shard_ready_to_publish"),
+                None,
+                WaveChange::Publish,
+            )
+            .await?;
+            return Ok(Some(Action::Advance(Phase::Working)));
+        }
+        if failed > 0 && !row.task.batch_exceptions_accepted() {
+            return self.ask_batch_exceptions(row, shard, head).await.map(Some);
+        }
+        let mut updated = row.task.clone();
+        updated.set_batch_phase(Phase::Closing);
+        self.save(row, updated, &event("batch_shard_empty")).await?;
+        Ok(Some(Action::Advance(Phase::Closing)))
     }
 
     pub(super) async fn batch_parent_for_launch(
@@ -168,20 +364,22 @@ impl Service {
         }
     }
 
-    pub(super) async fn batch_report_settlement_wait(
+    pub(super) async fn observe_batch_report_settlement(
         &self,
         row: &TaskRow,
         run: &Run,
         host: &impl TaskHost,
-    ) -> Result<Option<WaitReason>, ServiceError> {
+    ) -> Result<ControlFlow<WaitReason, Observed<Host>>, ServiceError> {
         let (seen, error, _) = self.read_current_run(row, run, host).await?;
         if let Some(error) = error {
             return Err(error.into());
         }
         Ok(match exact_state(run, &seen) {
-            Some(state) if state.quiescent() && state != RunState::ReadyToSend => None,
-            Some(state) => Some(wait_for_turn(state)),
-            None => Some(WaitReason::HostUnknown),
+            Some(state) if state.quiescent() && state != RunState::ReadyToSend => {
+                ControlFlow::Continue(seen)
+            }
+            Some(state) => ControlFlow::Break(wait_for_turn(state)),
+            None => ControlFlow::Break(WaitReason::HostUnknown),
         })
     }
 
@@ -258,15 +456,14 @@ impl Service {
             )
             .await?
         };
-        let (config, wave_items, pending) = {
+        let (config, wave_items) = {
             let state = self.state.lock().await;
             let config = state
                 .store
                 .batch_config(&shard.task)?
                 .ok_or(ServiceError::Missing)?;
             let items = state.store.read_wave(shard, false, config.wave_size)?;
-            let pending = state.store.wave_has_pending(shard)?;
-            (config, items, pending)
+            (config, items)
         };
         let receipt = run.report().and_then(|report| match report {
             Report::WaveComplete(wave) => Some(wave),
@@ -357,7 +554,8 @@ impl Service {
                 latest = &saved.head;
             }
         }
-        let attributed = previous_items > 0 || !results.is_empty();
+        let attributed =
+            previous_items > 0 || !results.is_empty() || shard.phase == ShardPhase::WaveChanges;
         let recovery = recover_wave(
             !leased.is_empty(),
             attributed,
@@ -383,15 +581,8 @@ impl Service {
             if !updated.settle_wave_worker(&observation, rotate) {
                 return Err(StoreError::StaleTask.into());
             }
-            if complete && !pending && Some(latest) == shard.base_head.as_ref() {
-                // Recovery at the base has no commits to attribute. Any failures
-                // from this or earlier waves are already durable in the store.
-                let failed = self.state.lock().await.store.shard_failed_count(shard)?;
-                updated.set_batch_phase(if failed == 0 {
-                    Phase::Closing
-                } else {
-                    Phase::Blocked
-                });
+            if complete && config.review_mode == "wave" && Some(latest) != shard.review_base() {
+                updated.begin_wave_review(latest.clone());
             }
             Action::Advance(updated.phase())
         };
@@ -432,14 +623,6 @@ impl Service {
             return Err(StoreError::StaleTask.into());
         }
         let _fence = self.effect(row).await?;
-        let failed = self.state.lock().await.store.shard_failed_count(shard)?;
-        if failed > 0 {
-            let mut updated = task.clone();
-            updated.set_batch_phase(Phase::Blocked);
-            self.save(row, updated, &event("batch_shard_blocked_without_pr"))
-                .await?;
-            return Ok(Action::Advance(Phase::Blocked));
-        }
         let binding = route.binding(checkout)?;
         let workspace = self.observe_checkout_for_retirement(checkout).await?;
         let already_absent = workspace == Workspace::Absent;

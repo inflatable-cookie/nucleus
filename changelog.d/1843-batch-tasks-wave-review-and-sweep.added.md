@@ -1,0 +1,2 @@
+- Batch tasks can opt into independent review of each changed wave. Approved waves carry forward to the shard PR, where Nucleus publishes a verified GitHub approval at the unchanged head. A rewritten head gets a fresh full-PR review.
+- Batch shards can make one paged exception sweep with an optional worker profile or complexity override. Remaining failures go to the planner, and skipped and failed items appear in the PR and completion report.

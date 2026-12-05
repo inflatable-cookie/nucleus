@@ -453,7 +453,7 @@ impl Prompt<'_> {
                 );
             }
             Role::Reviewer => {
-                text.push_str("Report the verdict and complete findings here. Nucleus publishes your summary on GitHub. Cite command results and omit local paths.\n");
+                text.push_str("Review the full PR diff from its base to this exact head. Report the verdict and complete findings here. Nucleus publishes your summary on GitHub. Cite command results and omit local paths.\n");
                 text.push_str("Pending checks are not a finding: the merge gate waits for them and handles failures, so judge the code at this head. Set no_code_defect to true only when no finding needs a code change (a PR description or missing evidence, for example); the worker is then told no push is needed.\n");
                 // The launcher already requires an observed open PR for a review.
                 let head = self.pr.map_or("FULL_SHA", |pr| pr.head.as_str());

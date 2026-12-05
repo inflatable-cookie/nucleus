@@ -279,6 +279,10 @@ pub enum Question {
     Retry {
         role: Role,
     },
+    BatchExceptions {
+        head: Head,
+        prompt: String,
+    },
     Accept {
         head: Head,
     },
@@ -702,6 +706,12 @@ pub struct Threads {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) applied_review_sequence: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) wave_review_head: Option<Head>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) batch_approval_instance: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) batch_exceptions_accepted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) same_head_revision_summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) settled_scratch: Option<PathBuf>,
@@ -732,7 +742,7 @@ impl Threads {
         }
     }
 
-    /// Former batch workers whose native threads still have checkout custody.
+    /// Former batch roles whose native threads still have checkout custody.
     pub fn rotated_workers(&self) -> impl Iterator<Item = &str> {
         self.rotated_workers.iter().map(String::as_str)
     }
@@ -741,14 +751,6 @@ impl Threads {
     #[must_use]
     pub fn missing_report_from(&self) -> Option<&str> {
         self.missing_report_from.as_deref()
-    }
-
-    pub(crate) fn preserve_worker(&mut self, replacement: &str) {
-        if let Some(thread) = &self.worker
-            && thread != replacement
-        {
-            self.rotated_workers.insert(thread.clone());
-        }
     }
 
     pub(crate) fn bind(&mut self, launch: &PreparedLaunch) {

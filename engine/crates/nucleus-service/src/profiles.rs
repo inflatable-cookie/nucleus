@@ -6,8 +6,9 @@ use std::{
 use nucleus_core::{
     Action, Observation, Role, Run, Task, WaitReason,
     profiles::{
-        BriefPolicy, Candidate, LaunchPolicy, ProfileLaunch, ProfileLaunchError, RotationCounts,
-        UsageLevel, decide_profile_launch, decide_weighted_launch, pending_complexity_reselection,
+        BriefPolicy, Candidate, ExceptionSweep, LaunchPolicy, ProfileLaunch, ProfileLaunchError,
+        RotationCounts, UsageLevel, decide_profile_launch, decide_sweep_launch,
+        decide_weighted_launch, pending_complexity_reselection,
     },
 };
 use nucleus_hosts::{
@@ -116,7 +117,23 @@ impl Service {
         }
         let catalog = host.profile_catalog().await?;
         let mut state = self.state.lock().await;
-        select_profile(&mut state, task, observation, role, catalog)
+        let sweep = if role == Role::Worker
+            && let Some(shard) = state.store.batch_execution(&task.identity().id)?
+            && shard.phase.wave_worker()
+            && shard.sweep_started
+        {
+            let config = state
+                .store
+                .batch_config(&shard.task)?
+                .ok_or(ServiceError::Missing)?;
+            Some(
+                serde_json::from_value(config.exception_sweep)
+                    .map_err(nucleus_store::StoreError::from)?,
+            )
+        } else {
+            None
+        };
+        select_profile(&mut state, task, observation, role, catalog, sweep.as_ref())
     }
 
     pub(super) fn effective_profile_groups<'a>(
@@ -166,6 +183,7 @@ fn select_profile(
     observation: &Observation,
     role: Role,
     catalog: &ProfileCatalog,
+    sweep: Option<&ExceptionSweep>,
 ) -> Result<LaunchSelection, ServiceError> {
     let profiles = state
         .settings
@@ -222,6 +240,9 @@ fn select_profile(
     };
     let choose = |candidates: &[Candidate<'_>]| {
         let policy = LaunchPolicy { usage, candidates };
+        if let Some(sweep) = sweep {
+            return decide_sweep_launch(task, observation, &policy, sample, sweep);
+        }
         sample.map_or_else(
             || decide_profile_launch(task, observation, &policy),
             |sample| decide_weighted_launch(task, observation, &policy, sample),

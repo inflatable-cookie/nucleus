@@ -573,7 +573,11 @@ async fn an_external_merge_with_only_a_pending_report_requires_source_acceptance
 
 async fn aged_claim(service: &Service, instance: &str) -> (ReviewIntent, ReviewBody) {
     let row = service.task(TASK).await.unwrap();
-    let body = review_body(row.task.run().unwrap(), "Synthetic summary", &[]);
+    let body = review_body(
+        &row.task.run().unwrap().launch().instance,
+        "Synthetic summary",
+        &[],
+    );
     let intent = ReviewIntent {
         instance: instance.into(),
         pull_url: forge_pull(&service.fixture().start)["html_url"]

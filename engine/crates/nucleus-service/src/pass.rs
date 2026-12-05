@@ -630,7 +630,7 @@ impl Service {
         let worktrees = self.worktrees();
         let checkout = worktrees.registered(&route.checkout, &identity.repository, &identity.id)?;
         if let Some(shard) = &shard {
-            if shard.phase == nucleus_core::batch::ShardPhase::Working
+            if shard.phase.wave_worker()
                 && let Some(run) = task.run().filter(|run| !run.revoked())
                 && self.dispatch_mode().await != DispatchMode::Stopped
             {
@@ -641,15 +641,19 @@ impl Service {
                     .await;
             }
         }
-        if shard.is_some()
+        let settled_host = if shard.is_some()
             && let Some(run) = task
                 .run()
                 .filter(|run| !run.revoked() && run.report().is_some())
             && self.dispatch_mode().await != DispatchMode::Stopped
-            && let Some(wait) = Box::pin(self.batch_report_settlement_wait(row, run, host)).await?
         {
-            return Ok(Action::Wait(wait));
-        }
+            match Box::pin(self.observe_batch_report_settlement(row, run, host)).await? {
+                ControlFlow::Continue(seen) => seen,
+                ControlFlow::Break(wait) => return Ok(Action::Wait(wait)),
+            }
+        } else {
+            Observed::Unknown
+        };
         let run_host = if let Some(run) = task
             .run()
             .filter(|run| !run.revoked() && run.report().is_none())
@@ -669,7 +673,11 @@ impl Service {
         };
         let (forge, target, base_tip, forge_error) = if task.report_task().is_some() {
             (Observed::Unknown, None, None, None)
-        } else if shard.is_some() && recorded_source(task).is_none() {
+        } else if shard.as_ref().is_some_and(|shard| {
+            shard.phase.wave_worker()
+                || task.wave_review_head().is_some()
+                || recorded_source(task).is_none()
+        }) {
             (Observed::Known(Forge::Absent), None, None, None)
         } else {
             match self.read_forge(task, &checkout).await {
@@ -724,6 +732,29 @@ impl Service {
         {
             return Ok(Action::Wait(WaitReason::WorkspaceBlocked));
         }
+        if let Some(shard) = &shard
+            && task.run().is_none()
+            && task.hold().is_none()
+            && task.question().is_none()
+        {
+            if shard.phase.wave_worker()
+                && shard.head.is_some()
+                && !shard.resume_wave
+                && let Some(action) = self.plan_batch_wave(row, shard).await?
+            {
+                return Ok(action);
+            }
+            if shard.phase == nucleus_core::batch::ShardPhase::PrReviewing
+                && let (Some(target), Observed::Known(Forge::Open { pr, .. })) =
+                    (&target, &observation.forge)
+                && task.pull_request() == Some(pr)
+                && let Some(action) = self
+                    .batch_pr_review(row, shard, target, pr, &observation.workspace)
+                    .await?
+            {
+                return Ok(action);
+            }
+        }
         if task.hold().is_none()
             && let Some(
                 error @ ServiceError::Forge(
@@ -753,8 +784,7 @@ impl Service {
                 ControlFlow::Break(wait) => return Ok(Action::Wait(wait)),
             }
         }
-        let (host_state, mut host_error, limit) =
-            run_host.unwrap_or((Observed::Unknown, None, None));
+        let (host_state, mut host_error, limit) = run_host.unwrap_or((settled_host, None, None));
         observation.host = host_state;
         let mut action = decide(task, &observation);
         if let Some(target) = target.as_ref()
@@ -852,6 +882,12 @@ impl Service {
             Action::RemindReport => {
                 self.reserve_report_reminder(row, &checkout, &observation)
                     .await
+            }
+            Action::Advance(Phase::Working)
+                if task.wave_review_head().is_some()
+                    && let Some(shard) = &shard =>
+            {
+                self.finish_batch_review(row, shard, &observation).await
             }
             action @ Action::Advance(_)
                 if let Some(target) = target.as_ref()
@@ -1231,7 +1267,12 @@ impl Service {
         Ok(in_flight < slots.saturating_mul(2))
     }
 
-    async fn reconcile_applied(&self, kind: &str, task: &Task, observation: &Observation) -> Task {
+    async fn reconcile_applied(
+        &self,
+        kind: &str,
+        task: &Task,
+        observation: &Observation,
+    ) -> Result<Task, ServiceError> {
         let pre_merge_check = if kind == "merge_returned_to_work" {
             self.project_for(task.identity())
                 .await
@@ -1247,7 +1288,17 @@ impl Service {
         };
         let mut updated = task.clone();
         let _ = updated.reconcile_with_pre_merge_check(observation, pre_merge_check.as_deref());
-        updated
+        if updated.phase() == Phase::Reviewing
+            && let Some(pr) = updated.pull_request()
+            && let Some(shard) = self.batch_execution(&updated.identity().id).await?
+            && shard
+                .reviewed_head
+                .as_ref()
+                .is_some_and(|head| head != &pr.head)
+        {
+            updated.rotate_wave_reviewer();
+        }
+        Ok(updated)
     }
 
     pub(super) async fn apply(
@@ -1311,7 +1362,7 @@ impl Service {
             Action::Ask(_) => "question_asked",
             _ => return Ok(action),
         };
-        let mut updated = self.reconcile_applied(kind, &row.task, observation).await;
+        let mut updated = self.reconcile_applied(kind, &row.task, observation).await?;
         let mut audit = event(kind);
         if kind == "provider_limit" {
             audit.detail =
@@ -1405,7 +1456,9 @@ impl Service {
         let instance = task.next_launch_instance()?;
         let pr = match &observation.forge {
             Observed::Known(Forge::Open { pr, .. }) => Some(pr),
-            _ if role == Role::Reviewer => return Ok(Action::Wait(WaitReason::ForgeUnknown)),
+            _ if role == Role::Reviewer && task.wave_review_head().is_none() => {
+                return Ok(Action::Wait(WaitReason::ForgeUnknown));
+            }
             _ => task.pull_request(),
         };
         let checkout_head = match &observation.workspace {
@@ -1419,20 +1472,29 @@ impl Service {
             .await?
             .discovered_skill(&profile.instance_id, "nucleus");
         let shard = self.batch_execution(&identity.id).await?;
-        let batch = if let Some(shard) = &shard
-            && role == Role::Worker
-        {
-            self.batch_worker_assignment(
-                shard,
-                row,
-                checkout,
-                &observation.workspace,
-                &scratch,
-                &ticket_path,
-            )
-            .await?
-        } else {
-            None
+        let batch = match (shard.as_ref(), role) {
+            (Some(shard), Role::Worker) => {
+                self.batch_worker_assignment(
+                    shard,
+                    row,
+                    checkout,
+                    &observation.workspace,
+                    &scratch,
+                    &ticket_path,
+                )
+                .await?
+            }
+            (Some(shard), Role::Reviewer) if task.wave_review_head().is_some() => Some(
+                self.batch_review_assignment(
+                    shard,
+                    &scratch,
+                    &ticket_path,
+                    checkout,
+                    selected.intent.shared_model(),
+                )
+                .await?,
+            ),
+            _ => None,
         };
         let (lanes, dependencies) = self.prompt_context(row, &route).await?;
         let (assignment, page, artifact) = if let Some(batch) = batch {
@@ -1469,8 +1531,9 @@ impl Service {
         }
         let binding = route.binding(checkout)?;
         let continuing_worker = role == Role::Worker && matches!(via, Launch::Continue { .. });
+        let continuing_batch_role = shard.is_some() && matches!(via, Launch::Continue { .. });
         let parent = if shard.is_some() {
-            self.batch_parent_for_launch(&identity.id, &binding, continuing_worker)
+            self.batch_parent_for_launch(&identity.id, &binding, continuing_batch_role)
                 .await?
         } else {
             match self
@@ -1487,10 +1550,16 @@ impl Service {
         };
         let title = if let Some(shard) = &shard {
             match (role, page.as_ref()) {
+                (Role::Worker, Some(page)) if page.is_exception_sweep => {
+                    format!("Shard {} · Exception sweep", shard.index)
+                }
                 (Role::Worker, Some(page)) => {
                     format!("Shard {} · Wave {}", shard.index, page.wave_number)
                 }
                 (Role::Worker, None) => format!("Shard {} · Publish or revise PR", shard.index),
+                (Role::Reviewer, _) if task.wave_review_head().is_some() => {
+                    format!("Shard {} · Review wave {}", shard.index, shard.wave)
+                }
                 (Role::Reviewer, _) => format!("Shard {} · Review PR", shard.index),
             }
         } else {
@@ -1499,7 +1568,7 @@ impl Service {
         let mut inputs = host.prepare_launch(LaunchRequest {
             binding,
             parent,
-            reuse_parent: continuing_worker,
+            reuse_parent: continuing_worker || continuing_batch_role,
             parent_binding,
             title,
             profile,
@@ -1511,7 +1580,7 @@ impl Service {
         inputs.scratch = Some(scratch);
         let (mut updated, credential) = freeze_launch(task, &observation, inputs, &selected)?;
         if shard.is_some() {
-            updated.retain_replaced_wave_worker();
+            updated.retain_replaced_batch_role();
         }
         let prompt = (lanes, assignment.size);
         let wave = page
@@ -1601,7 +1670,7 @@ impl Service {
         let instance = task.next_launch_instance()?;
         let (ticket_path, scratch) = self.launch_paths(checkout, &instance)?;
         let assignment = if let Some(shard) = self.batch_execution(&task.identity().id).await?
-            && shard.phase == nucleus_core::batch::ShardPhase::Working
+            && shard.phase.wave_worker()
         {
             let directory = prior
                 .launch()
@@ -2093,7 +2162,9 @@ impl Service {
         }
         let role = task.run().ok_or(ServiceError::Input)?.launch().role;
         if role == Role::Reviewer {
-            observation.forge = Observed::Known(self.read_forge(task, checkout).await?.0);
+            if task.wave_review_head().is_none() {
+                observation.forge = Observed::Known(self.read_forge(task, checkout).await?.0);
+            }
             observation.workspace = seen_workspace(self.observe_checkout(checkout).await)?;
         }
         let action = decide(task, &observation);
@@ -2544,7 +2615,7 @@ impl Service {
                 .is_some_and(|run| *instance == run.launch().instance)
             && state.quiescent()
             && let Some(shard) = self.batch_execution(&task.identity().id).await?
-            && shard.phase == nucleus_core::batch::ShardPhase::Working
+            && shard.phase.wave_worker()
         {
             let state = *state;
             observation.host = Observed::Known(host);

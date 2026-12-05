@@ -1096,7 +1096,7 @@ fn command_options(
             }
             Question::Work { .. } | Question::Repair(_) => Answer::Work("Continue work".into()),
             Question::Allowance { .. } => Answer::Extend,
-            Question::Accept { head } => Answer::Accept {
+            Question::Accept { head } | Question::BatchExceptions { head, .. } => Answer::Accept {
                 head: head.clone(),
                 reason: "Accept verified source".into(),
             },
@@ -1626,21 +1626,17 @@ impl Card {
         } else {
             None
         };
-        let batch_failure_detail = if inputs.attention == crate::attention::TaskAttention::Attention
-        {
-            state.store.unpublished_batch_failures(id)?.map(|(count, first)| {
-                format!(
-                    "Items failed on shards with no commit to review ({count} total, starting with {first}). See task history and submit a corrected manifest for the failed items. Cancel this batch when it can be retired."
-                )
-            })
-        } else {
-            None
-        };
+        let batch_exception_detail =
+            if inputs.attention == crate::attention::TaskAttention::Attention {
+                state.store.batch_exception_question(id)?
+            } else {
+                None
+            };
         let wait_detail = archive_detail
             .or(task.hold().map(|hold| hold.reason.as_str()))
             .or(merge_hold.map(|hold| hold.reason.as_str()))
             .or(prerequisite_detail.as_deref())
-            .or(batch_failure_detail.as_deref())
+            .or(batch_exception_detail.as_deref())
             .or_else(|| {
                 if wait != reason
                     || task.hold().is_some()

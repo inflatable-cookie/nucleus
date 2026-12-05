@@ -1,8 +1,8 @@
 use std::{num::NonZeroU64, time::SystemTime};
 
 use nucleus_core::{
-    Action, Forge, Observation, Observed, Phase, PullRequest, Report, Review, Run, Verdict,
-    WaitReason,
+    Action, Forge, Observation, Observed, Phase, PullRequest, Report, Review, Verdict, WaitReason,
+    Workspace,
 };
 use nucleus_forge::{ForgeError, GitHub, PullTarget, ReviewBinding, ReviewError, ReviewWrite};
 use nucleus_store::{
@@ -210,7 +210,7 @@ impl Service {
             instance: &run.launch().instance,
             pull: pr,
             decision: *decision,
-            body: review_body(run, summary, finding_titles),
+            body: review_body(&run.launch().instance, summary, finding_titles),
         };
         let publication = self
             .state
@@ -254,18 +254,127 @@ impl Service {
             return Ok(action);
         }
 
-        if let Some(record) = &publication
+        if self
+            .publish_review(id, target, &request, publication.as_ref())
+            .await?
+        {
+            self.apply(row, observation, action).await
+        } else {
+            Ok(Action::Wait(WaitReason::Stopping))
+        }
+    }
+
+    pub(super) async fn batch_pr_review(
+        &self,
+        row: &TaskRow,
+        shard: &nucleus_store::batch::Execution,
+        target: &PullTarget,
+        pull: &PullRequest,
+        workspace: &Observed<Workspace>,
+    ) -> Result<Option<Action>, ServiceError> {
+        let (exceptions, approvals) = {
+            let state = self.state.lock().await;
+            let exceptions =
+                !row.task.batch_exceptions_accepted() && state.store.shard_failed_count(shard)? > 0;
+            let eligible = shard.reviewed_head.as_ref() == Some(&pull.head)
+                && !state.store.batch_has_unapproved_items(shard)?;
+            let approvals = eligible
+                .then(|| state.store.batch_wave_approvals(shard))
+                .transpose()?;
+            (exceptions, approvals)
+        };
+        if exceptions {
+            let _fence = self.effect(row).await?;
+            return self
+                .ask_batch_exceptions(row, shard, &pull.head)
+                .await
+                .map(Some);
+        }
+        let Some((count, summaries)) = approvals.filter(|(count, _)| *count > 0) else {
+            return Ok(None);
+        };
+        if *workspace != Observed::Known(Workspace::Clean(pull.head.clone())) {
+            return Ok(None);
+        }
+        if self.dispatch_mode().await == DispatchMode::Stopped {
+            return Ok(Some(Action::Wait(WaitReason::Stopping)));
+        }
+        let _fence = self.effect(row).await?;
+        let _projects = self.project_writes.read().await;
+        if !self.forge.open_reviewable(target, &pull.head).await? {
+            return Err(PublicationError::StaleHead.into());
+        }
+        let id = &shard.id;
+        let instance = format!(
+            "{id}-wave-approval-{}",
+            digest(&format!("{}:{}", pull.url, pull.head))
+        );
+        let mut summary = format!(
+            "Independent reviewers approved {count} waves through commit {}.",
+            pull.head
+        );
+        if count > i64::try_from(summaries.len()).unwrap_or_default() {
+            summary.push_str("\n\nMost recent wave verdicts");
+        }
+        for (wave, verdict) in summaries {
+            use std::fmt::Write as _;
+            let _ = write!(summary, "\n\nWave {wave} — {}", verdict.trim());
+        }
+        let request = ReviewInput {
+            instance: &instance,
+            pull,
+            decision: Review::Approve,
+            body: review_body(&instance, &summary, &[]),
+        };
+        let publication = self
+            .state
+            .lock()
+            .await
+            .store
+            .review_publication(id, &instance)?;
+        if publication
+            .as_ref()
+            .is_some_and(|record| !request.matches(&record.intent))
+        {
+            return Err(PublicationError::Unverified.into());
+        }
+        let verified = self
+            .publish_review(id, target, &request, publication.as_ref())
+            .await
+            .map_err(|error| match error {
+                ServiceError::Forge(ForgeError::Deferred { until }) => {
+                    ServiceError::ReviewTransitionDeferred { until }
+                }
+                other => other,
+            })?;
+        if !verified {
+            return Ok(Some(Action::Wait(WaitReason::Stopping)));
+        }
+        let mut updated = row.task.clone();
+        if !updated.apply_batch_approval(pull, instance, summary) {
+            return Err(nucleus_store::StoreError::StaleTask.into());
+        }
+        self.save(row, updated, &event("batch_pr_approval_verified"))
+            .await?;
+        Ok(Some(Action::Advance(Phase::Merging)))
+    }
+
+    async fn publish_review(
+        &self,
+        id: &str,
+        target: &PullTarget,
+        request: &ReviewInput<'_>,
+        publication: Option<&ReviewPublication>,
+    ) -> Result<bool, ServiceError> {
+        if let Some(record) = publication
             && self
                 .reconcile_before_retry(id, target, record, &request.body)
                 .await?
         {
-            return self.apply(row, observation, action).await;
+            return Ok(true);
         }
-        let Some(publication) = self
-            .start_review(id, target, &request, publication.as_ref())
-            .await?
-        else {
-            return Ok(Action::Wait(WaitReason::Stopping));
+        let Some(publication) = self.start_review(id, target, request, publication).await? else {
+            return Ok(false);
         };
         if !self
             .reconcile_review(id, target, &publication, &request.body)
@@ -273,7 +382,7 @@ impl Service {
         {
             return Err(PublicationError::UnknownDelivery.into());
         }
-        self.apply(row, observation, action).await
+        Ok(true)
     }
 
     async fn reconcile_before_retry(
@@ -673,6 +782,9 @@ impl Service {
             .store
             .review_publication(&task.identity().id, &instance)?;
         let Some(publication) = publication else {
+            if task.has_batch_approval() {
+                return Err(PublicationError::Unverified.into());
+            }
             // Approvals applied before publication shipped keep their original authority.
             return Ok(());
         };
@@ -776,8 +888,8 @@ fn binding(intent: &ReviewIntent) -> ReviewBinding<'_> {
     }
 }
 
-fn review_body(run: &Run, summary: &str, findings: &[String]) -> ReviewBody {
-    let marker = format!("<!-- nucleus-review:{} -->", digest(&run.launch().instance));
+fn review_body(instance: &str, summary: &str, findings: &[String]) -> ReviewBody {
+    let marker = format!("<!-- nucleus-review:{} -->", digest(instance));
     let mut body = summary.trim().replace("\r\n", "\n");
     if !findings.is_empty() {
         body.push_str("\n\nFindings\n");

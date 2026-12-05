@@ -8,7 +8,7 @@ use crate::{EventDraft, Store, StoreError, append};
 
 const EVENT: &str = "review_publication";
 
-/// The immutable GitHub write authorized by one authenticated reviewer run.
+/// The immutable GitHub write authorized by an authenticated review or a shard watermark.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewIntent {
     pub instance: String,
@@ -46,7 +46,7 @@ pub struct ReviewPublication {
 }
 
 impl Store {
-    /// Read the most recent publication record for an exact reviewer run.
+    /// Read the most recent publication record for an exact review instance.
     ///
     /// # Errors
     /// Returns an error if the journal is unreadable.

@@ -597,16 +597,18 @@ impl Service {
                 false,
             )
         };
+        let outcome = row
+            .task
+            .phase()
+            .is_terminal()
+            .then(|| batch_completion_text(&state.store, &row))
+            .transpose()?;
         Ok(WatchResponse {
             reference: row.reference().into_owned(),
             title: crate::titles::brief(&row.task),
             phase: row.task.phase(),
             watching,
-            outcome: row
-                .task
-                .phase()
-                .is_terminal()
-                .then(|| completion_notice_text(&row)),
+            outcome,
         })
     }
 
@@ -616,7 +618,7 @@ impl Service {
         if pending.is_empty() {
             return Ok(());
         }
-        let text = completion_notice_text(row);
+        let text = batch_completion_text(&self.state.lock().await.store, row)?;
         let report = row.task.text_report().map(|delivery| {
             format!(
                 "Nucleus report for {}\n{}\n\n{}",
@@ -1074,6 +1076,21 @@ fn completion_notice_text(row: &TaskRow) -> String {
         }
         text
     }
+}
+
+fn batch_completion_text(
+    store: &nucleus_store::Store,
+    row: &TaskRow,
+) -> Result<String, ServiceError> {
+    let mut text = completion_notice_text(row);
+    if row.task.phase() == Phase::Done && store.is_batch(&row.task.identity().id)? {
+        let exceptions = store.batch_exceptions(&row.task.identity().id, None)?;
+        if !exceptions.is_empty() {
+            text.push_str("\n\nBatch Exceptions\n");
+            crate::batch::append_batch_exceptions(&mut text, &exceptions);
+        }
+    }
+    Ok(text)
 }
 
 fn watcher_completion_command(id: &str, watcher: &str, retry: bool) -> String {

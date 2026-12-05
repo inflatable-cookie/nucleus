@@ -1563,7 +1563,7 @@ impl Store {
         let shard = batch::execution(&tx, &task.identity().id)?;
         if let Some(shard) = &shard {
             let wave = accounted.as_mut().and_then(|update| update.wave.take());
-            batch::save_execution(&tx, shard, task, event, wave)?;
+            batch::save_execution(&tx, shard, &row.task, task, event, wave)?;
         } else if expected.task != *task {
             batch::propagate_controls(&tx, task, event)?;
         }
@@ -1975,9 +1975,7 @@ fn admit(
     allowance::admit(tx, &identity.id, facts.affected_tests)?;
     if let Some(batch) = facts.batch {
         batch::insert(tx, &identity.id, batch, event.at)?;
-        if batch.policy.review_mode == nucleus_core::profiles::BatchReviewMode::Final {
-            batch::start_executions(tx, task, event.at)?;
-        }
+        batch::start_executions(tx, task, event.at)?;
     }
     if !facts.prerequisites.is_empty() {
         dependencies::initial_edges(tx, &identity.id, facts.prerequisites)?;
