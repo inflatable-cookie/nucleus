@@ -867,7 +867,7 @@ struct StoredTask {
     #[serde(rename = "report_task")]
     report_state: Option<ReportTask>,
     #[serde(default)]
-    batch_parent: bool,
+    batch_lifecycle: bool,
     #[serde(default)]
     queue_priority: QueuePriority,
 }
@@ -887,11 +887,12 @@ impl TryFrom<StoredTask> for Task {
         {
             return Err("stored acceptance is not authorized for this task entry".into());
         }
-        if (matches!(
-            stored.phase,
-            Phase::ReportReady | Phase::Blocked | Phase::Error
-        ) && stored.report_state.is_none()
-            && !stored.batch_parent)
+        let needs_report_state = match stored.phase {
+            Phase::ReportReady => true,
+            Phase::Blocked | Phase::Error => !stored.batch_lifecycle,
+            _ => false,
+        };
+        if (needs_report_state && stored.report_state.is_none())
             || stored.report_state.as_ref().is_some_and(|report| {
                 stored.identity.entry != Entry::Brief
                     || stored.pr.is_some()

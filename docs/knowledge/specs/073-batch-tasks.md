@@ -467,7 +467,12 @@ Committed `done` items record `commit_sha = head` and `wave_number = wave`.
 2. When no `pending`, `leased` or sweepable `failed` items remain:
    - If `shard.head == shard.base_head` (zero committed code changes) and
      `failed == 0`, no PR is needed; the shard moves directly to `done`.
-   - Otherwise, the shard enters `pr_publishing`: its retained worker pushes
+   - With failed items and zero committed changes, Cut 2 leaves the shard
+     blocked, keeps its checkout, and shows the failed count on the parent.
+     The planner can read the failures in the task history, submit a corrected
+     manifest, and cancel the blocked batch. Cut 3 adds the exception
+     disposition and guided retry.
+   - With committed changes, the shard enters `pr_publishing`: its retained worker pushes
      `shard.branch` to `origin`, opens **one non-draft PR** targeting `task.base`
      with a structured corpus summary (`done`, `skipped`, and any remaining
      `failed` items), and reports standard `{"work": {"head": "<shard.head>",

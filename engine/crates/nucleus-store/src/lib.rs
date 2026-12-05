@@ -91,8 +91,8 @@ CREATE TABLE IF NOT EXISTS legacy_project_import (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
   pending TEXT CHECK (json_valid(pending))
 ) STRICT";
-const BATCH_PARENT: &str =
-    "EXISTS (SELECT 1 FROM batch_configs WHERE task_id = tasks.id) AS batch_parent";
+const BATCH_LIFECYCLE: &str = "(EXISTS (SELECT 1 FROM batch_configs WHERE task_id = tasks.id)
+    OR EXISTS (SELECT 1 FROM batch_executions WHERE execution_id = tasks.id)) AS batch_lifecycle";
 const PAPERCUT_TITLE: &str = "(SELECT CASE WHEN json_valid(i.snapshot) THEN
     CASE WHEN json_extract(i.snapshot, '$.kind')='papercut' AND json_type(i.snapshot, '$.title')='text'
     THEN json_extract(i.snapshot, '$.title') END END
@@ -651,7 +651,7 @@ impl Store {
         self.connection
             .query_row(
                 &format!(
-                    "SELECT {TASK_COLUMNS}, version, {PUBLIC_NUMBER}, {PAPERCUT_TITLE}, {BATCH_PARENT} FROM tasks WHERE id = ?1"
+                    "SELECT {TASK_COLUMNS}, version, {PUBLIC_NUMBER}, {PAPERCUT_TITLE}, {BATCH_LIFECYCLE} FROM tasks WHERE id = ?1"
                 ),
                 [id],
                 decode_listed_row,
@@ -1281,7 +1281,7 @@ impl Store {
 
     fn list_rows(&self, clause: &str) -> Result<TaskList, StoreError> {
         let mut query = self.connection.prepare_cached(&format!(
-            "SELECT {TASK_COLUMNS}, version, {PUBLIC_NUMBER}, {PAPERCUT_TITLE}, {BATCH_PARENT} FROM tasks {clause}"
+            "SELECT {TASK_COLUMNS}, version, {PUBLIC_NUMBER}, {PAPERCUT_TITLE}, {BATCH_LIFECYCLE} FROM tasks {clause}"
         ))?;
         let mut tasks = TaskList::default();
         for row in query.query_map([], decode_listed_row)? {
@@ -1873,7 +1873,7 @@ fn event_from_row(row: &Row<'_>) -> rusqlite::Result<Event> {
 fn load(connection: &Connection, id: &str) -> rusqlite::Result<Option<TaskRow>> {
     connection
         .query_row(
-            &format!("SELECT {TASK_COLUMNS}, version, {PUBLIC_NUMBER}, {PAPERCUT_TITLE}, {BATCH_PARENT} FROM tasks WHERE id = ?1"),
+            &format!("SELECT {TASK_COLUMNS}, version, {PUBLIC_NUMBER}, {PAPERCUT_TITLE}, {BATCH_LIFECYCLE} FROM tasks WHERE id = ?1"),
             [id],
             decode_row,
         )
@@ -1944,7 +1944,7 @@ fn decode_task(row: &Row<'_>) -> rusqlite::Result<Task> {
         "work_continuation": json_column(row, 16)?,
         "queue_priority": row.get::<_, String>(17)?,
         "merge_hold": json_column(row, 18)?,
-        "batch_parent": row.get::<_, bool>("batch_parent")?,
+        "batch_lifecycle": row.get::<_, bool>("batch_lifecycle")?,
     });
     serde_json::from_value(value).map_err(|error| decode_error(0, error))
 }

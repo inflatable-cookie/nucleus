@@ -341,6 +341,22 @@ fn apply_wave(
         }
         WaveChange::Report { head, items } => {
             write_results(tx, shard, event.at, head, items)?;
+            if Some(head) == shard.base_head.as_ref() {
+                let failures: Vec<_> = items
+                    .iter()
+                    .filter_map(|item| match item.outcome {
+                        ItemOutcome::Failed(failure) => Some(failure),
+                        _ => None,
+                    })
+                    .collect();
+                if !failures.is_empty() {
+                    append(tx, &shard.task, &EventDraft {
+                        at: event.at,
+                        kind: "batch_wave_failures".into(),
+                        detail: serde_json::json!({"shard": shard.index, "wave": shard.wave, "failed": failures}).to_string(),
+                    })?;
+                }
+            }
             let run = task.run().ok_or(StoreError::StaleTask)?;
             tx.execute(
                 "INSERT INTO batch_wave_receipts VALUES (?1,?2,?3)",
@@ -556,6 +572,38 @@ impl Store {
             "SELECT EXISTS (SELECT 1 FROM batch_items WHERE task_id=?1 AND shard_index=?2 AND state='pending')",
             params![shard.task,shard.index], |row| row.get(0),
         )?)
+    }
+
+    /// # Errors
+    /// Returns an error if the shard's failed items cannot be counted.
+    pub fn shard_failed_count(&self, shard: &Execution) -> Result<i64, StoreError> {
+        Ok(self.connection.query_row(
+            "SELECT count(*) FROM batch_items WHERE task_id=?1 AND shard_index=?2 AND state='failed'",
+            params![shard.task, shard.index],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Return the total failed item count and the first failed item of shards
+    /// blocked without a commit to review.
+    ///
+    /// # Errors
+    /// Returns an error if the batch outcomes cannot be read.
+    pub fn unpublished_batch_failures(
+        &self,
+        parent: &str,
+    ) -> Result<Option<(i64, String)>, StoreError> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT count(*) OVER (), i.item_id
+             FROM batch_shards s JOIN batch_items i USING (task_id, shard_index)
+             WHERE s.task_id=?1 AND s.phase='blocked' AND s.head=s.base_head AND i.state='failed'
+             ORDER BY i.ordinal LIMIT 1",
+                [parent],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?)
     }
 
     /// # Errors

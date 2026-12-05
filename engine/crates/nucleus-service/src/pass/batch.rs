@@ -384,7 +384,14 @@ impl Service {
                 return Err(StoreError::StaleTask.into());
             }
             if complete && !pending && Some(latest) == shard.base_head.as_ref() {
-                updated.set_batch_phase(Phase::Closing);
+                // Recovery at the base has no commits to attribute. Any failures
+                // from this or earlier waves are already durable in the store.
+                let failed = self.state.lock().await.store.shard_failed_count(shard)?;
+                updated.set_batch_phase(if failed == 0 {
+                    Phase::Closing
+                } else {
+                    Phase::Blocked
+                });
             }
             Action::Advance(updated.phase())
         };
@@ -425,6 +432,14 @@ impl Service {
             return Err(StoreError::StaleTask.into());
         }
         let _fence = self.effect(row).await?;
+        let failed = self.state.lock().await.store.shard_failed_count(shard)?;
+        if failed > 0 {
+            let mut updated = task.clone();
+            updated.set_batch_phase(Phase::Blocked);
+            self.save(row, updated, &event("batch_shard_blocked_without_pr"))
+                .await?;
+            return Ok(Action::Advance(Phase::Blocked));
+        }
         let binding = route.binding(checkout)?;
         let workspace = self.observe_checkout_for_retirement(checkout).await?;
         let already_absent = workspace == Workspace::Absent;

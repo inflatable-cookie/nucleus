@@ -273,6 +273,95 @@ async fn bounded_pages_authenticate_all_outcomes_and_rotate_on_the_same_branch()
 }
 
 #[tokio::test]
+async fn failures_from_a_prior_wave_block_unchanged_shard_closeout() {
+    let (_home, service, ids) = fixture(1, 1, 2, false).await;
+    let project = service.fixture();
+    let work = service.worktrees();
+    let id = &ids[0];
+    let checkout = work.checkout(&project.checkout, REPOSITORY, id).unwrap();
+    checkout.allocate(&project.start).unwrap();
+
+    for (wave, expected) in [(1, Phase::Working), (2, Phase::Blocked)] {
+        let (instance, token, page) = reserve_wave(&service, id, &checkout, true).await;
+        let item = ItemReason {
+            id: item_ids(&page).remove(0),
+            reason: if wave == 1 {
+                "Invalid input"
+            } else {
+                "Already current"
+            }
+            .into(),
+        };
+        let (failed, skipped) = if wave == 1 {
+            (vec![item], vec![])
+        } else {
+            (vec![], vec![item])
+        };
+        service
+            .report(
+                id,
+                &instance,
+                &token,
+                Report::WaveComplete(WaveComplete {
+                    wave,
+                    head: project.start.clone(),
+                    done_ids: vec![],
+                    skipped,
+                    failed,
+                    context_pressure: false,
+                    summary: "No changes committed".into(),
+                }),
+            )
+            .await
+            .unwrap();
+        let row = service.task(id).await.unwrap();
+        assert_eq!(
+            Box::pin(service.advance(&row, &host(RunState::Ended)))
+                .await
+                .unwrap(),
+            Action::Advance(expected)
+        );
+    }
+
+    service.state.lock().await.store = Store::open(&service.storage).unwrap();
+    let row = service.task(id).await.unwrap();
+    assert_eq!(row.task.phase(), Phase::Blocked);
+    assert!(row.task.run().is_none() && row.task.pull_request().is_none());
+    assert_eq!(checkout.observe().unwrap(), Workspace::Clean(project.start));
+
+    let next = Box::pin(crate::web::task_next_for(
+        &service,
+        PARENT,
+        &crate::web::ControllerScope::default(),
+        &nucleus_core::Authority::Operator {
+            actor: "fixture".into(),
+        },
+    ))
+    .await
+    .unwrap();
+    let next = serde_json::to_value(next).unwrap();
+    assert_eq!(next["phase"], "blocked");
+    assert_eq!(next["attention"], "attention");
+    assert!(
+        next["waitDetail"]
+            .as_str()
+            .unwrap()
+            .contains("1 total, starting with item-0")
+    );
+
+    let events = service.history(PARENT, None, 30).await.unwrap();
+    let failure = events
+        .iter()
+        .find(|event| event.content.kind == "batch_wave_failures")
+        .unwrap();
+    let detail: serde_json::Value = serde_json::from_str(&failure.content.detail).unwrap();
+    assert_eq!(
+        detail["failed"],
+        json!([{"id":"item-0","reason":"Invalid input"}])
+    );
+}
+
+#[tokio::test]
 async fn quiescent_restart_attributes_commits_and_keeps_unfinished_dirty_wave() {
     let (_home, service, ids) = fixture(1, 2, 3, false).await;
     let project = service.fixture();
