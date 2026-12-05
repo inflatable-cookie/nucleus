@@ -169,10 +169,13 @@ fn non_test_binaries_keep_durability_and_reject_test_activation() {
     );
 
     // 3. Calling the hidden setter directly from a non-test debug binary WITH
-    //    `test-elide-fsync` unified still leaves durability enabled and flushes.
+    //    `test-elide-fsync` unified — even at a Cargo-shaped `deps/...-<16hex>`
+    //    executable path — still leaves durability enabled and flushes.
+    let deps_dir = scratch.join("deps");
+    fs::create_dir_all(&deps_dir).expect("create deps dir");
     build_and_run_must_flush(
         &direct_rs,
-        &scratch.join("debug-direct-setter"),
+        &deps_dir.join("probe-0123456789abcdef"),
         &[
             "-C",
             "debug-assertions=on",
