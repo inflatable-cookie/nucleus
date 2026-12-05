@@ -1383,13 +1383,10 @@ async fn interrupted_checkout_with_a_sent_worker_is_preserved() {
 }
 
 #[tokio::test]
-async fn a_bounced_worker_keeps_admission_order_and_its_native_parent() {
-    Box::pin(exercise_queue_parent(false)).await;
-}
-
-#[tokio::test]
-async fn a_lost_parent_reply_keeps_one_native_launch_across_capacity() {
-    Box::pin(exercise_queue_parent(true)).await;
+async fn queue_parent_survives_a_bounced_worker_or_lost_reply() {
+    for lose_launch_reply in [false, true] {
+        Box::pin(exercise_queue_parent(lose_launch_reply)).await;
+    }
 }
 
 #[expect(

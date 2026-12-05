@@ -40,13 +40,10 @@ async fn project_removal_rechecks_positive_activity_for_a_finished_task() {
 }
 
 #[tokio::test]
-async fn project_removal_recreates_the_same_project_after_pending_cleanup() {
-    assert_removal_restoration(None).await;
-}
-
-#[tokio::test]
-async fn project_removal_restores_an_origin_under_a_different_project() {
-    assert_removal_restoration(Some("restored-project")).await;
+async fn project_removal_restores_an_origin_to_the_same_or_a_different_project() {
+    for destination in [None, Some("restored-project")] {
+        assert_removal_restoration(destination).await;
+    }
 }
 
 #[tokio::test]

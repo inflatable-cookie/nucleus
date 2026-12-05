@@ -295,13 +295,10 @@ async fn holds_and_resumes(gone: Gone) {
 }
 
 #[tokio::test]
-async fn a_removed_work_root_holds_checkout_work_and_resumes_when_it_returns() {
-    holds_and_resumes(Gone::WorkRoot).await;
-}
-
-#[tokio::test]
-async fn an_empty_substitute_work_root_is_refused_until_the_original_returns() {
-    holds_and_resumes(Gone::SubstitutedWorkRoot).await;
+async fn a_missing_or_substituted_work_root_holds_checkout_work_until_it_returns() {
+    for gone in [Gone::WorkRoot, Gone::SubstitutedWorkRoot] {
+        holds_and_resumes(gone).await;
+    }
 }
 
 #[tokio::test]
