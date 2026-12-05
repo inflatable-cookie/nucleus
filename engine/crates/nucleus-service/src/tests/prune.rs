@@ -23,10 +23,6 @@ async fn archived_sweep_bounds_refusals_and_still_prunes() {
                 json!({"_tag":"Exit", "requestId":request["id"], "exit":{"_tag":"Success", "value":{"sequence":2}}})
             }
         }).await;
-        host.fixture_project_shell(
-            &json!({"snapshotSequence":1,"projects":[],"threads":[]}),
-            "fixture-acp",
-        );
         service.host = host;
         let db =
             rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))

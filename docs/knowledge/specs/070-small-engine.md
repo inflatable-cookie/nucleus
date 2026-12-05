@@ -672,9 +672,10 @@ Later decisions carry their own attribution.
       retention settings, defaulting to 3 days and a 12-hour sweep, as ruled on
       2026-11-19. Only the engine's recorded task parents, workers and
       reviewers are deleted. Your own threads are never touched. A sweep skips
-      candidates refused at the final check until the next interval, including
-      an archive whose socket-time fence no longer matches. A busy state lock
-      is retried at most three times in the current sweep.
+      refused archive occurrences until the next interval. See
+      [Archived task threads](../contracts/orchestration.md#archived-task-threads)
+      for the final check. A busy state lock is retried at most three times in
+      the current sweep.
     - The 1,500 archived threads left by the stopped TypeScript engine, each
       matched to its recorded task agents or parent bindings, are deleted once
       in bounded batches.

@@ -57,7 +57,7 @@ pub enum PruneOutcome {
 pub struct PruneWrite {
     pub thread: String,
     pub archived_ms: i64,
-    inventory: ThreadFence,
+    archive_seq: u64,
 }
 
 /// Parent turn evidence from the synchronized shell.
@@ -784,26 +784,25 @@ impl T3 {
         })
     }
 
-    /// Whether background retention can use a synchronized shell now.
+    /// Whether background retention can request the archive listing now.
     #[must_use]
     pub fn can_prune(&self) -> bool {
-        self.request_retry_at().is_none() && self.rpc.with_shell(|shell| shell.is_some())
+        self.request_retry_at().is_none()
     }
 
-    /// Read one native archive inventory against the synchronized shell.
+    /// Read one native archive listing for the batch.
     ///
     /// # Errors
-    /// Returns an error if either view is unavailable.
+    /// Returns an error if the archive listing is unavailable or invalid.
     pub async fn prune_candidates(
         &self,
         owns: impl Fn(&str, i64) -> bool + Send + Sync,
         cutoff: u64,
     ) -> Result<(Vec<PruneWrite>, bool), HostError> {
-        let before = self
-            .rpc
-            .with_shell(|shell| shell.map(|s| self.rpc.fence_at("", Some(s))))
-            .ok_or(HostError::Uncertain)?;
         let value = self.archived_shell().await?;
+        let archive_seq = value["snapshotSequence"]
+            .as_u64()
+            .ok_or(HostError::Protocol)?;
         let rows = value["threads"].as_array().ok_or(HostError::Protocol)?;
         let mut candidates = Vec::new();
         for row in rows {
@@ -817,7 +816,7 @@ impl T3 {
                 candidates.push(PruneWrite {
                     thread: id.into(),
                     archived_ms: stamp,
-                    inventory: before.clone(),
+                    archive_seq,
                 });
             }
         }
@@ -846,19 +845,19 @@ impl T3 {
                 payload,
                 Read::Background,
                 || {
+                    // The batch listing supplies archive evidence. Only changes
+                    // observed for this target can supersede it.
                     let same = self.rpc.with_shell(|shell| {
-                        let Some(shell) = shell else { return false };
-                        if let Some(row) = shell.marker(id) {
-                            row.get("deletedAt").is_some_and(Value::is_null)
-                                && row["archivedAt"]
-                                    .as_str()
-                                    .and_then(|at| crate::task_row::timestamp_ms(at).ok())
-                                    == u64::try_from(write.archived_ms).ok()
-                        } else {
-                            // An unlisted row relies on the archive walk. Discard it after a
-                            // shell change or reconnect, including unarchive then rearchive.
-                            self.rpc.fence_at("", Some(shell)).matches(&write.inventory)
-                        }
+                        shell.is_none_or(|shell| match shell.marker(id) {
+                            Some(row) => {
+                                row.get("deletedAt").is_some_and(Value::is_null)
+                                    && row["archivedAt"]
+                                        .as_str()
+                                        .and_then(|at| timestamp_ms(at).ok())
+                                        == u64::try_from(write.archived_ms).ok()
+                            }
+                            None => !shell.thread_removed_since(id, write.archive_seq),
+                        })
                     });
                     if same {
                         outcome = claim()?;

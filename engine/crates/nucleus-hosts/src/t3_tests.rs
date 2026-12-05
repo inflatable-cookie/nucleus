@@ -2868,7 +2868,7 @@ async fn retention_walk_removes_only_an_old_owned_archive_still_closed_at_the_wi
     let mut deleted = row("gone", old);
     deleted["deletedAt"] = json!(old);
     let inventory = json!({"schemaVersion":2,"snapshotSequence":14,"projects":[],"threads":[
-        row("old",old),row("reopened",old),row("foreign",old),
+        row("old",old),row("reopened",old),row("rearchived",old),row("cycled",old),row("foreign",old),
         row("recent","2026-11-24T11:00:00.000Z"),deleted
     ]});
     let (host, wire) = server(vec![
@@ -2889,22 +2889,32 @@ async fn retention_walk_removes_only_an_old_owned_archive_still_closed_at_the_wi
     assert!(!more);
     assert_eq!(
         work.iter().map(|w| w.thread.as_str()).collect::<Vec<_>>(),
-        ["old", "reopened"]
+        ["cycled", "old", "rearchived", "reopened"]
     );
     assert_eq!(
-        host.prune_thread(&work[0], || Ok(PruneOutcome::Pruned))
+        host.prune_thread(&work[1], || Ok(PruneOutcome::Pruned))
             .await
             .unwrap(),
         PruneOutcome::Pruned
     );
     host.rpc.fixture_shell(&json!({"kind":"thread.updated","sequence":15,"thread":{"id":"reopened","archivedAt":null,"deletedAt":null}}));
-    assert_eq!(
-        host.prune_thread(&work[1], || panic!("no claim on a reopened thread"))
-            .await
-            .unwrap(),
-        PruneOutcome::Refused
+    host.rpc.fixture_shell(&json!({"kind":"thread.updated","sequence":16,"thread":row("rearchived", "2026-11-24T11:00:00Z")}));
+    host.rpc.fixture_shell(&json!({"kind":"thread.updated","sequence":17,"thread":{"id":"cycled","archivedAt":null,"deletedAt":null}}));
+    host.rpc.fixture_shell(
+        &json!({"kind":"thread.removed","sequence":18,"threadId":"cycled","location":"active"}),
     );
+    for index in [0, 2, 3] {
+        assert_eq!(
+            host.prune_thread(&work[index], || panic!("no claim on a changed archive"))
+                .await
+                .unwrap(),
+            PruneOutcome::Refused,
+            "{}",
+            work[index].thread
+        );
+    }
     let writes = wire.await.unwrap();
+    assert_eq!(writes.len(), 2);
     let cmd: Value = serde_json::from_str(writes.last().unwrap().payload.get()).unwrap();
     assert_eq!(cmd["type"], "thread.delete");
     assert_eq!(cmd["threadId"], "old");
@@ -2912,13 +2922,13 @@ async fn retention_walk_removes_only_an_old_owned_archive_still_closed_at_the_wi
 }
 
 #[tokio::test]
-async fn retention_walk_drains_seventy_archives_in_three_bounded_batches() {
+async fn retention_walk_drains_seventy_archives_while_the_active_shell_changes() {
     let mut steps = Vec::new();
     for start in [0, 32, 64] {
         let rows:Vec<_>=(start..70).map(|n|json!({"id":format!("t-{n:02}"), "archivedAt":"2026-11-18T00:00:00Z", "deletedAt":null})).collect();
         steps.push((
             "orchestration.getArchivedShellSnapshot",
-            Response::Value(json!({"snapshotSequence":101,"projects":[],"threads":rows})),
+            Response::Value(json!({"schemaVersion":2,"snapshotSequence":101+start,"projects":[],"threads":rows})),
         ));
         for _ in start..(start + 32).min(70) {
             steps.push(("orchestration.dispatchCommand", Response::Success));
@@ -2929,23 +2939,57 @@ async fn retention_walk_drains_seventy_archives_in_three_bounded_batches() {
         &json!({"kind":"snapshot","snapshot":{"snapshotSequence":101,"projects":[],"threads":[]}}),
     );
     let mut sizes = Vec::new();
+    let mut sequence = 101;
     loop {
         let (batch, more) = host.prune_candidates(|_, _| true, u64::MAX).await.unwrap();
         sizes.push(batch.len());
         for write in batch {
+            sequence += 1;
+            host.rpc.fixture_shell(&json!({
+                "kind":"thread.updated","sequence":sequence,
+                "thread":{"id":"active","archivedAt":null,"deletedAt":null,"latestRunId":format!("run-{sequence}")}
+            }));
+            if sequence == 102 {
+                host.rpc.clear_shell();
+            }
             assert_eq!(
                 host.prune_thread(&write, || Ok(PruneOutcome::Pruned))
                     .await
                     .unwrap(),
                 PruneOutcome::Pruned
             );
+            if sequence == 102 {
+                host.rpc.fixture_shell(
+                    &json!({"kind":"snapshot","snapshot":{"snapshotSequence":sequence,"projects":[],"threads":[]}}),
+                );
+            }
         }
         if !more {
             break;
         }
     }
     assert_eq!(sizes, [32, 32, 6]);
-    assert_eq!(wire.await.unwrap().len(), 73);
+    let requests = wire.await.unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.tag == "orchestration.getArchivedShellSnapshot")
+            .count(),
+        sizes.len()
+    );
+    let deleted: Vec<_> = requests
+        .iter()
+        .filter(|request| request.tag == "orchestration.dispatchCommand")
+        .map(|request| {
+            let payload: Value = serde_json::from_str(request.payload.get()).unwrap();
+            assert_eq!(payload["type"], "thread.delete");
+            payload["threadId"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(
+        deleted,
+        (0..70).map(|n| format!("t-{n:02}")).collect::<Vec<_>>()
+    );
 }
 
 #[tokio::test]
