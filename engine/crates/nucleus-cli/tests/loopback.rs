@@ -1517,7 +1517,7 @@ async fn milestone_cli_commands_drive_the_milestone_http_routes() {
         }
     };
     let created = run(
-        vec!["milestone.add", "fixture"],
+        vec!["milestone.add", "fixture", "--request-id", "loopback-add-1"],
         Some(r#"{"title":"Round 10","scope":"Cut 1","targetKind":"milestone_qa","reportLaneKey":"qa"}"#),
     )
     .await;
@@ -1866,10 +1866,25 @@ async fn milestone_cli_unkeyed_and_keyed_retries_replay_against_real_service() {
         );
     }
 
-    // 1. Unkeyed milestone.add without id or --request-id replays the first milestone.
-    let add_payload = r#"{"title":"CLI Unkeyed","scope":"Lost create","targetKind":"milestone_qa","reportLaneKey":"qa","lanes":["delivery"]}"#;
-    let first_add = run_cli(
+    // 1. milestone.add without requestId fails closed cleanly without creating a milestone.
+    let add_payload = r#"{"title":"CLI Create","scope":"Lost create","targetKind":"milestone_qa","reportLaneKey":"qa"}"#;
+    let missing_key = run_cli(
         vec!["milestone.add".into(), "fixture".into()],
+        Some(add_payload.into()),
+    )
+    .await;
+    assert!(!missing_key.status.success());
+    assert!(String::from_utf8_lossy(&missing_key.stderr).contains("requestId"));
+
+    // Distinct identical creates with different --request-id create two separate milestones, and
+    // retrying the first requestId after subsequent edits or cancellation still replays its receipt.
+    let first_add = run_cli(
+        vec![
+            "milestone.add".into(),
+            "fixture".into(),
+            "--request-id".into(),
+            "cli-create-a".into(),
+        ],
         Some(add_payload.into()),
     )
     .await;
@@ -1882,28 +1897,28 @@ async fn milestone_cli_unkeyed_and_keyed_retries_replay_against_real_service() {
     let id = first_json["id"].as_str().unwrap().to_owned();
     assert_eq!(first_json["receipt"]["replayed"], false);
 
-    let retry_add = run_cli(
-        vec!["milestone.add".into(), "fixture".into()],
+    let second_add = run_cli(
+        vec![
+            "milestone.add".into(),
+            "fixture".into(),
+            "--request-id".into(),
+            "cli-create-b".into(),
+        ],
         Some(add_payload.into()),
     )
     .await;
     assert!(
-        retry_add.status.success(),
+        second_add.status.success(),
         "{}",
-        String::from_utf8_lossy(&retry_add.stderr)
+        String::from_utf8_lossy(&second_add.stderr)
     );
-    let retry_json: serde_json::Value = serde_json::from_slice(&retry_add.stdout).unwrap();
-    assert_eq!(retry_json["id"], id);
-    assert_eq!(retry_json["receipt"]["replayed"], true);
-    assert_eq!(
-        retry_json["receipt"]["receiptId"],
-        first_json["receipt"]["receiptId"]
-    );
+    let second_json: serde_json::Value = serde_json::from_slice(&second_add.stdout).unwrap();
+    assert_ne!(second_json["id"].as_str().unwrap(), id);
 
     let listed = run_cli(vec!["milestone.list".into(), "fixture".into()], None).await;
     assert!(listed.status.success());
     let listed_json: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
-    assert_eq!(listed_json.as_array().unwrap().len(), 1);
+    assert_eq!(listed_json.as_array().unwrap().len(), 2);
 
     // 2. Unkeyed edit at rev 1 -> subsequent lane attach bumps to rev 3 -> unkeyed edit retry
     // recovers rev-2 result, while competing stale edit at rev 1 fails reporting rev 3.
@@ -2012,7 +2027,7 @@ async fn milestone_cli_unkeyed_and_keyed_retries_replay_against_real_service() {
         vec![
             "milestone.edit".into(),
             "fixture".into(),
-            id,
+            id.clone(),
             "3".into(),
             "--request-id".into(),
             "cli-keyed-4".into(),
@@ -2035,6 +2050,49 @@ async fn milestone_cli_unkeyed_and_keyed_retries_replay_against_real_service() {
     assert_eq!(
         keyed_replay_json["receipt"]["receiptId"],
         keyed_json["receipt"]["receiptId"]
+    );
+
+    let cancelled = run_cli(
+        vec![
+            "milestone.cancel".into(),
+            "fixture".into(),
+            id.clone(),
+            "4".into(),
+            "--reason".into(),
+            "Terminal cancel".into(),
+        ],
+        None,
+    )
+    .await;
+    assert!(
+        cancelled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cancelled.stderr)
+    );
+
+    // Late retry of cli-create-a after cancellation still returns its original rev-1 receipt.
+    let late_create = run_cli(
+        vec![
+            "milestone.add".into(),
+            "fixture".into(),
+            "--request-id".into(),
+            "cli-create-a".into(),
+        ],
+        Some(add_payload.into()),
+    )
+    .await;
+    assert!(
+        late_create.status.success(),
+        "{}",
+        String::from_utf8_lossy(&late_create.stderr)
+    );
+    let late_create_json: serde_json::Value = serde_json::from_slice(&late_create.stdout).unwrap();
+    assert_eq!(late_create_json["id"], id);
+    assert_eq!(late_create_json["revision"], 1);
+    assert_eq!(late_create_json["receipt"]["replayed"], true);
+    assert_eq!(
+        late_create_json["receipt"]["receiptId"],
+        first_json["receipt"]["receiptId"]
     );
 
     server.abort();

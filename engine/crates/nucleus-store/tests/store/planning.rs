@@ -2028,7 +2028,7 @@ fn milestone_membership_invariants_and_partial_unique_index() {
                 report_lane_key: Some("qa".into()),
                 lanes: vec![],
             },
-            None,
+            Some("inv-bad-checkpoint"),
             STAMP,
         ),
         Err(StoreError::PlanningInput)
@@ -2044,7 +2044,7 @@ fn milestone_membership_invariants_and_partial_unique_index() {
                 report_lane_key: None,
                 lanes: vec![],
             },
-            None,
+            Some("inv-bad-qa"),
             STAMP,
         ),
         Err(StoreError::PlanningInput)
@@ -2061,7 +2061,7 @@ fn milestone_membership_invariants_and_partial_unique_index() {
                 report_lane_key: Some("qa".into()),
                 lanes: vec![],
             },
-            None,
+            Some("inv-ms-1"),
             STAMP,
         )
         .unwrap()
@@ -2107,7 +2107,7 @@ fn milestone_membership_invariants_and_partial_unique_index() {
                 report_lane_key: None,
                 lanes: vec![],
             },
-            None,
+            Some("inv-ms-2"),
             STAMP,
         )
         .unwrap()
@@ -2282,6 +2282,59 @@ fn milestone_write_receipts_replay_after_bumps_and_reject_stale_competing_writes
             .unwrap();
     }
 
+    // 0. Create without requestId fails closed (even when explicit id is set).
+    assert!(matches!(
+        store.create_milestone(
+            "project",
+            &CreateMilestoneInput {
+                id: None,
+                title: "Missing Key".into(),
+                scope: String::new(),
+                target_kind: MilestoneTargetKind::Checkpoint,
+                report_lane_key: None,
+                lanes: vec![],
+            },
+            None,
+            STAMP,
+        ),
+        Err(StoreError::MilestoneInput(_))
+    ));
+    assert!(matches!(
+        store.create_milestone(
+            "project",
+            &CreateMilestoneInput {
+                id: Some("explicit-missing-key".into()),
+                title: "Missing Key".into(),
+                scope: String::new(),
+                target_kind: MilestoneTargetKind::Checkpoint,
+                report_lane_key: None,
+                lanes: vec![],
+            },
+            None,
+            STAMP,
+        ),
+        Err(StoreError::MilestoneInput(_))
+    ));
+    assert!(store.milestones("project").unwrap().is_empty());
+
+    // Distinct identical creates with different requestIds create two separate milestones.
+    let identical_checkpoint = CreateMilestoneInput {
+        id: None,
+        title: "Identical Checkpoint".into(),
+        scope: "Same payload".into(),
+        target_kind: MilestoneTargetKind::Checkpoint,
+        report_lane_key: None,
+        lanes: vec![],
+    };
+    let distinct_a = store
+        .create_milestone("project", &identical_checkpoint, Some("req-ident-a"), STAMP)
+        .unwrap();
+    let distinct_b = store
+        .create_milestone("project", &identical_checkpoint, Some("req-ident-b"), STAMP)
+        .unwrap();
+    assert_ne!(distinct_a.milestone.id, distinct_b.milestone.id);
+    assert_eq!(store.milestones("project").unwrap().len(), 2);
+
     // 1. Auto-generated milestone ID with requestId replays the first milestone rather than
     // creating a second one or hitting a lane membership conflict.
     let create_input = CreateMilestoneInput {
@@ -2312,7 +2365,7 @@ fn milestone_write_receipts_replay_after_bumps_and_reject_stale_competing_writes
         created_replay.receipt.receipt_id,
         created.receipt.receipt_id
     );
-    assert_eq!(store.milestones("project").unwrap().len(), 1);
+    assert_eq!(store.milestones("project").unwrap().len(), 3);
 
     // Reusing the same requestId with different parameters is rejected cleanly.
     let mismatched_create = CreateMilestoneInput {
@@ -2459,12 +2512,25 @@ fn milestone_write_receipts_replay_after_bumps_and_reject_stale_competing_writes
         .unwrap();
     assert!(activated_replay.receipt.replayed);
     assert_eq!(activated_replay.milestone, activated.milestone);
+
+    // Late retry of the lost create response after cancellation still returns the original receipt
+    // instead of creating another milestone or failing.
+    let late_create_replay = store
+        .create_milestone("project", &create_input, Some("req-create-auto"), STAMP)
+        .unwrap();
+    assert!(late_create_replay.receipt.replayed);
+    assert_eq!(
+        late_create_replay.receipt.receipt_id,
+        created.receipt.receipt_id
+    );
+    assert_eq!(late_create_replay.milestone, created.milestone);
+    assert_eq!(store.milestones("project").unwrap().len(), 3);
 }
 
 #[test]
 #[expect(
     clippy::too_many_lines,
-    reason = "exercise unkeyed create/edit/activate replay alongside competing stale rejections"
+    reason = "exercise unkeyed revisioned replay (including after cancellation) alongside competing stale rejections"
 )]
 fn milestone_unkeyed_writes_replay_lost_responses_and_reject_competing_writes() {
     use nucleus_store::planning::{
@@ -2491,34 +2557,24 @@ fn milestone_unkeyed_writes_replay_lost_responses_and_reject_competing_writes() 
 
     let create_input = CreateMilestoneInput {
         id: None,
-        title: "Round 12 Unkeyed".into(),
+        title: "Round 12 Keyed Create".into(),
         scope: "Lost response recovery".into(),
         target_kind: MilestoneTargetKind::MilestoneQa,
         report_lane_key: Some("qa".into()),
         lanes: vec!["delivery".into()],
     };
     let first = store
-        .create_milestone("project", &create_input, None, STAMP)
+        .create_milestone("project", &create_input, Some("req-round-12"), STAMP)
         .unwrap();
     assert!(!first.receipt.replayed);
-    assert!(first.receipt.request_id.is_none());
     let milestone_id = first.milestone.id.clone();
-
-    // Unkeyed lost-response retry at a later timestamp recovers the first milestone & receipt.
     let retry_stamp = WriteAt {
         actor: STAMP.actor,
         at_ms: STAMP.at_ms + 50,
     };
-    let replayed = store
-        .create_milestone("project", &create_input, None, retry_stamp)
-        .unwrap();
-    assert!(replayed.receipt.replayed);
-    assert_eq!(replayed.receipt.receipt_id, first.receipt.receipt_id);
-    assert_eq!(replayed.milestone, first.milestone);
-    assert_eq!(store.milestones("project").unwrap().len(), 1);
 
-    // Unkeyed edit at rev 1 -> competing operator edit bumps to rev 3 -> unkeyed retry still
-    // recovers rev-2 result, while competing actor or differing payload at rev 1 fails with 3.
+    // Unkeyed edit at rev 1 -> competing operator edit bumps to rev 3 -> unkeyed retry recovers
+    // rev-2 result, while competing actor or differing payload at rev 1 fails with current=3.
     let edit_v2 = UpdateMilestoneInput {
         title: "Round 12 V2".into(),
         scope: "Unkeyed edit".into(),
@@ -2531,6 +2587,7 @@ fn milestone_unkeyed_writes_replay_lost_responses_and_reject_competing_writes() 
         .unwrap();
     assert_eq!(edited.milestone.revision, 2);
     assert!(!edited.receipt.replayed);
+    assert!(edited.receipt.request_id.is_none());
 
     let op_stamp = WriteAt {
         actor: "operator",
@@ -2560,14 +2617,6 @@ fn milestone_unkeyed_writes_replay_lost_responses_and_reject_competing_writes() 
     assert!(replayed_edit.receipt.replayed);
     assert_eq!(replayed_edit.receipt.receipt_id, edited.receipt.receipt_id);
     assert_eq!(replayed_edit.milestone, edited.milestone);
-    assert_eq!(
-        store
-            .milestone("project", &milestone_id)
-            .unwrap()
-            .unwrap()
-            .revision,
-        3
-    );
 
     // Competing actor retrying same payload at stale rev 1 fails with current=3.
     assert!(matches!(
@@ -2590,7 +2639,8 @@ fn milestone_unkeyed_writes_replay_lost_responses_and_reject_competing_writes() 
         Err(StoreError::MilestoneConflict { current: 3 })
     ));
 
-    // Cancel ends the first milestone so a future unkeyed create can start a new milestone.
+    // Cancellation ends the milestone, yet both keyed create and unkeyed revisioned retries still
+    // replay their original recorded results across the terminal transition.
     let cancelled = store
         .cancel_milestone("project", &milestone_id, 3, "Superseded", None, STAMP)
         .unwrap();
@@ -2605,9 +2655,22 @@ fn milestone_unkeyed_writes_replay_lost_responses_and_reject_competing_writes() 
         cancelled.receipt.receipt_id
     );
 
-    let second = store
-        .create_milestone("project", &create_input, None, retry_stamp)
+    let post_cancel_edit_replay = store
+        .update_milestone("project", &milestone_id, 1, &edit_v2, None, retry_stamp)
         .unwrap();
-    assert!(!second.receipt.replayed);
-    assert_ne!(second.milestone.id, milestone_id);
+    assert!(post_cancel_edit_replay.receipt.replayed);
+    assert_eq!(
+        post_cancel_edit_replay.receipt.receipt_id,
+        edited.receipt.receipt_id
+    );
+
+    let post_cancel_create_replay = store
+        .create_milestone("project", &create_input, Some("req-round-12"), retry_stamp)
+        .unwrap();
+    assert!(post_cancel_create_replay.receipt.replayed);
+    assert_eq!(
+        post_cancel_create_replay.receipt.receipt_id,
+        first.receipt.receipt_id
+    );
+    assert_eq!(store.milestones("project").unwrap().len(), 1);
 }

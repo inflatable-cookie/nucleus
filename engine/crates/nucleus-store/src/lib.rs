@@ -154,6 +154,8 @@ pub enum StoreError {
     MilestoneMembershipConflict { lane: String, milestone: String },
     #[error("{0}")]
     MilestoneRule(&'static str),
+    #[error("{0}")]
+    MilestoneInput(&'static str),
     #[error("planning record conflicts with the current state")]
     PlanningConflict,
     #[error("Resolve the project's checkout cleanup obligations before removing it.")]

@@ -1095,14 +1095,7 @@ impl Action {
                 project,
                 request_id,
             } => {
-                let mut payload: Map<String, Value> = serde_json::from_str(&stdin_text()?)
-                    .map_err(|_| "milestone input must be a JSON object")?;
-                merge_milestone_request_id(&mut payload, request_id)?;
-                return Ok((
-                    Method::POST,
-                    milestone_path(project.as_deref(), "milestones")?,
-                    Some(Value::Object(payload)),
-                ));
+                return milestone_add_request(project.as_deref(), request_id, io::stdin().lock());
             }
             A::MilestoneEdit { args, request_id } => {
                 let (project, [id, revision]) = project_and_args(args)?;
@@ -1404,6 +1397,28 @@ pub(super) fn milestone_path(project: Option<&str>, path: &str) -> Result<String
     url.query_pairs_mut().append_pair("project", project);
     let query = url.query().ok_or("missing project selector")?;
     Ok(format!("{}?{query}", url.path()))
+}
+
+fn milestone_add_request(
+    project: Option<&str>,
+    request_id: Option<String>,
+    source: impl io::Read,
+) -> Result<(Method, String, Option<Value>)> {
+    let mut payload: Map<String, Value> = serde_json::from_str(&stdin_text_from(source)?)
+        .map_err(|_| "milestone input must be a JSON object")?;
+    merge_milestone_request_id(&mut payload, request_id)?;
+    if payload
+        .get("requestId")
+        .and_then(Value::as_str)
+        .is_none_or(|value| value.trim().is_empty())
+    {
+        return Err("milestone.add requires --request-id (or requestId in stdin JSON)".into());
+    }
+    Ok((
+        Method::POST,
+        milestone_path(project, "milestones")?,
+        Some(Value::Object(payload)),
+    ))
 }
 
 fn merge_milestone_request_id(
@@ -2435,6 +2450,54 @@ mod tests {
             assert_eq!(path, expected_path);
             assert_eq!(body, expected_body);
         }
+    }
+
+    #[test]
+    fn milestone_add_requires_request_id_unless_supplied_on_stdin() {
+        let missing = Cli::try_parse_from(["nucleus", "milestone.add", "product"]).unwrap();
+        let Action::Planning(super::Action::MilestoneAdd {
+            project,
+            request_id,
+        }) = missing.action
+        else {
+            panic!("expected milestone.add action");
+        };
+        let err = super::milestone_add_request(
+            project.as_deref(),
+            request_id,
+            r#"{"title":"No Key","targetKind":"checkpoint"}"#.as_bytes(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("requestId"));
+
+        let with_flag = Cli::try_parse_from([
+            "nucleus",
+            "milestone.add",
+            "product",
+            "--request-id",
+            "cli-req-1",
+        ])
+        .unwrap();
+        let Action::Planning(super::Action::MilestoneAdd {
+            project,
+            request_id,
+        }) = with_flag.action
+        else {
+            panic!("expected milestone.add action");
+        };
+        let (method, path, body) = super::milestone_add_request(
+            project.as_deref(),
+            request_id,
+            r#"{"title":"Keyed","targetKind":"checkpoint"}"#.as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(method, Method::POST);
+        assert_eq!(path, "/v1/projects/product/milestones");
+        assert_eq!(
+            body.unwrap(),
+            json!({"title":"Keyed","targetKind":"checkpoint","requestId":"cli-req-1"})
+        );
     }
 
     #[test]

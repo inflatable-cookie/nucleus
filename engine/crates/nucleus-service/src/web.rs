@@ -2005,6 +2005,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
         | ServiceError::TaskReferenceNeedsRepository
         | ServiceError::Store(
             nucleus_store::StoreError::PlanningInput
+            | nucleus_store::StoreError::MilestoneInput(_)
             | nucleus_store::StoreError::DuplicateDecisionOptionLabel,
         )
         | ServiceError::Project

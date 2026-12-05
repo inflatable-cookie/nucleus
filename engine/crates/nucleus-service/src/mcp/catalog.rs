@@ -272,9 +272,9 @@ fn milestone_tools() -> Vec<Value> {
                     "targetKind": { "type": "string", "enum": ["milestone_qa", "release", "checkpoint"] },
                     "reportLaneKey": { "type": ["string", "null"], "description": "Required delivery lane key for milestone_qa and release." },
                     "lanes": { "type": "array", "items": { "type": "string" }, "description": "Optional initial lane keys to attach in draft." },
-                    "requestId": request_id_prop()
+                    "requestId": { "type": "string", "description": "Required caller-known request ID for durable replay of a lost response." }
                 },
-                "required": ["project", "title", "targetKind"],
+                "required": ["project", "title", "targetKind", "requestId"],
                 "additionalProperties": false
             }),
             false,

@@ -1930,40 +1930,69 @@ async fn http_and_mcp_milestone_parity_and_token_standing() {
         "mcp-create-ms-mcp"
     );
 
-    // Unkeyed create without id or requestId replays the first milestone on retry.
-    let unkeyed_args = json!({
-        "project": PROJECT,
-        "title": "MCP Unkeyed",
-        "scope": "Lost unkeyed replay",
-        "targetKind": "checkpoint"
-    });
-    let unkeyed_created = call_tool(&api, &token, "milestone_add", unkeyed_args.clone()).await;
-    assert_eq!(unkeyed_created["isError"], false, "{unkeyed_created}");
-    let unkeyed_id = unkeyed_created["structuredContent"]["id"]
+    // Unkeyed milestone_add fails closed without requestId.
+    let unkeyed_create = call_tool(
+        &api,
+        &token,
+        "milestone_add",
+        json!({
+            "project": PROJECT,
+            "title": "MCP Unkeyed Rejected",
+            "targetKind": "checkpoint"
+        }),
+    )
+    .await;
+    assert_eq!(unkeyed_create["isError"], true);
+    assert!(
+        unkeyed_create["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("requestId")
+    );
+
+    // Identical milestone_add calls with distinct requestIds create distinct milestones, and
+    // unkeyed edits replay unambiguously even across cancellation.
+    let ident_a = call_tool(
+        &api,
+        &token,
+        "milestone_add",
+        json!({
+            "project": PROJECT,
+            "title": "MCP Identical",
+            "scope": "Distinct",
+            "targetKind": "checkpoint",
+            "requestId": "mcp-ident-a"
+        }),
+    )
+    .await;
+    assert_eq!(ident_a["isError"], false, "{ident_a}");
+    let ident_a_id = ident_a["structuredContent"]["id"]
         .as_str()
         .unwrap()
         .to_owned();
-    assert_eq!(
-        unkeyed_created["structuredContent"]["receipt"]["replayed"],
-        false
+    let ident_b = call_tool(
+        &api,
+        &token,
+        "milestone_add",
+        json!({
+            "project": PROJECT,
+            "title": "MCP Identical",
+            "scope": "Distinct",
+            "targetKind": "checkpoint",
+            "requestId": "mcp-ident-b"
+        }),
+    )
+    .await;
+    assert_eq!(ident_b["isError"], false, "{ident_b}");
+    assert_ne!(
+        ident_a_id,
+        ident_b["structuredContent"]["id"].as_str().unwrap()
     );
 
-    let unkeyed_replayed = call_tool(&api, &token, "milestone_add", unkeyed_args).await;
-    assert_eq!(unkeyed_replayed["isError"], false, "{unkeyed_replayed}");
-    assert_eq!(unkeyed_replayed["structuredContent"]["id"], unkeyed_id);
-    assert_eq!(
-        unkeyed_replayed["structuredContent"]["receipt"]["replayed"],
-        true
-    );
-    assert_eq!(
-        unkeyed_replayed["structuredContent"]["receipt"]["receiptId"],
-        unkeyed_created["structuredContent"]["receipt"]["receiptId"]
-    );
-
-    // Unkeyed edit replays original rev-2 result after rev moves to 3.
+    // Unkeyed edit replays original rev-2 result after rev moves to 3 and after cancellation.
     let unkeyed_edit_args = json!({
         "project": PROJECT,
-        "id": unkeyed_id,
+        "id": ident_a_id,
         "revision": 1,
         "title": "MCP Unkeyed V2",
         "targetKind": "checkpoint"
@@ -1977,7 +2006,7 @@ async fn http_and_mcp_milestone_parity_and_token_standing() {
         "milestone_edit",
         json!({
             "project": PROJECT,
-            "id": unkeyed_id,
+            "id": ident_a_id,
             "revision": 2,
             "title": "MCP Unkeyed V3",
             "targetKind": "checkpoint"
@@ -1985,6 +2014,14 @@ async fn http_and_mcp_milestone_parity_and_token_standing() {
     )
     .await;
     assert_eq!(bump["isError"], false, "{bump}");
+    let cancel_ident_a = call_tool(
+        &api,
+        &token,
+        "milestone_cancel",
+        json!({"project": PROJECT, "id": ident_a_id, "revision": 3, "reason": "Cleanup unkeyed"}),
+    )
+    .await;
+    assert_eq!(cancel_ident_a["isError"], false, "{cancel_ident_a}");
     let unkeyed_edit_replay = call_tool(&api, &token, "milestone_edit", unkeyed_edit_args).await;
     assert_eq!(
         unkeyed_edit_replay["isError"], false,
@@ -1995,17 +2032,9 @@ async fn http_and_mcp_milestone_parity_and_token_standing() {
         unkeyed_edit_replay["structuredContent"]["receipt"]["replayed"],
         true
     );
-    let cancel_unkeyed = call_tool(
-        &api,
-        &token,
-        "milestone_cancel",
-        json!({"project": PROJECT, "id": unkeyed_id, "revision": 3, "reason": "Cleanup unkeyed"}),
-    )
-    .await;
-    assert_eq!(cancel_unkeyed["isError"], false, "{cancel_unkeyed}");
 
-    // Auto-generated ID create with requestId replays original milestone & receipt without
-    // creating a duplicate or conflicting on lanes.
+    // Auto-generated ID create with requestId replays original milestone & receipt even after
+    // cancellation, without creating a duplicate or conflicting on lanes.
     let auto_args = json!({
         "project": PROJECT,
         "title": "MCP Auto ID",
@@ -2020,6 +2049,15 @@ async fn http_and_mcp_milestone_parity_and_token_standing() {
         .as_str()
         .unwrap()
         .to_owned();
+    // Cancel the auto-created milestone so delivery lane is released for ms-mcp.
+    let cancel_auto = call_tool(
+        &api,
+        &token,
+        "milestone_cancel",
+        json!({"project": PROJECT, "id": auto_id, "revision": 1, "reason": "Cleanup fixture"}),
+    )
+    .await;
+    assert_eq!(cancel_auto["isError"], false, "{cancel_auto}");
     let auto_replayed = call_tool(&api, &token, "milestone_add", auto_args).await;
     assert_eq!(auto_replayed["isError"], false, "{auto_replayed}");
     assert_eq!(auto_replayed["structuredContent"]["id"], auto_id);
@@ -2031,15 +2069,6 @@ async fn http_and_mcp_milestone_parity_and_token_standing() {
         auto_replayed["structuredContent"]["receipt"]["receiptId"],
         auto_created["structuredContent"]["receipt"]["receiptId"]
     );
-    // Cancel the auto-created milestone so delivery lane is released for ms-mcp.
-    let cancel_auto = call_tool(
-        &api,
-        &token,
-        "milestone_cancel",
-        json!({"project": PROJECT, "id": auto_id, "revision": 1, "reason": "Cleanup fixture"}),
-    )
-    .await;
-    assert_eq!(cancel_auto["isError"], false, "{cancel_auto}");
 
     let attach_args = json!({
         "project": PROJECT,

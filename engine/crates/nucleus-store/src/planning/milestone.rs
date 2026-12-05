@@ -604,12 +604,8 @@ fn lookup_replay_receipt(
     project: &str,
     expected: &ExpectedReceiptMatch<'_>,
 ) -> Result<Option<MilestoneWriteResult>, StoreError> {
-    let row = match (
-        expected.request_id,
-        expected.recovery_key,
-        expected.operation,
-    ) {
-        (Some(req_id), _, _) => tx
+    let row = match (expected.request_id, expected.recovery_key) {
+        (Some(req_id), _) => tx
             .query_row(
                 "SELECT receipt_id, operation, milestone_id, expected_revision, resulting_revision,
                         request_digest, actor, recorded_at, response_json
@@ -619,24 +615,7 @@ fn lookup_replay_receipt(
                 decode_receipt_row,
             )
             .optional()?,
-        (None, Some(recovery_key), "create") => tx
-            .query_row(
-                "SELECT r.receipt_id, r.operation, r.milestone_id, r.expected_revision,
-                        r.resulting_revision, r.request_digest, r.actor, r.recorded_at,
-                        r.response_json
-                 FROM milestone_write_receipts r
-                 JOIN milestones m ON m.project_id = r.project_id AND m.id = r.milestone_id
-                 WHERE r.project_id = ?1
-                   AND r.recovery_key = ?2
-                   AND r.request_id IS NULL
-                   AND m.status NOT IN ('settled', 'cancelled')
-                 ORDER BY r.rowid DESC
-                 LIMIT 1",
-                params![project, recovery_key],
-                decode_receipt_row,
-            )
-            .optional()?,
-        (None, Some(recovery_key), _) => tx
+        (None, Some(recovery_key)) => tx
             .query_row(
                 "SELECT receipt_id, operation, milestone_id, expected_revision, resulting_revision,
                         request_digest, actor, recorded_at, response_json
@@ -648,7 +627,7 @@ fn lookup_replay_receipt(
                 decode_receipt_row,
             )
             .optional()?,
-        (None, None, _) => None,
+        (None, None) => None,
     };
     let Some((
         receipt_id,
@@ -896,12 +875,15 @@ impl Store {
     }
 
     /// Create a new milestone in `draft` status, optionally attaching initial lanes.
-    /// When `request_id` is provided, matching replays return the original recorded result and
-    /// durable receipt.
+    ///
+    /// A caller-known `request_id` is required before committing so repeated creates reliably
+    /// return the recorded milestone and receipt (including after terminal transitions) without
+    /// confusing distinct identical creates.
     ///
     /// # Errors
-    /// Returns an error if input validation fails, `request_id` was reused with different
-    /// arguments, the milestone ID already exists, or any initial lane violates membership rules.
+    /// Returns an error if `request_id` is omitted or invalid, input validation fails,
+    /// `request_id` was reused with different arguments, the milestone ID already exists,
+    /// or any initial lane violates membership rules.
     pub fn create_milestone(
         &mut self,
         project: &str,
@@ -909,7 +891,9 @@ impl Store {
         request_id: Option<&str>,
         stamp: WriteAt<'_>,
     ) -> Result<MilestoneWriteResult, StoreError> {
-        let request_id = validate_request_id(request_id)?;
+        let request_id = Some(validate_request_id(request_id)?.ok_or(
+            StoreError::MilestoneInput("milestone create requires requestId"),
+        )?);
         let at_ms = i64::try_from(stamp.at_ms).map_err(|_| StoreError::PlanningInput)?;
         if let Some(id) = input.id.as_deref()
             && !valid_key(id)
@@ -925,26 +909,13 @@ impl Store {
             &input.report_lane_key,
             &input.lanes,
         ))?;
-        let recovery_key = request_id
-            .is_none()
-            .then(|| {
-                unkeyed_recovery_key(
-                    project,
-                    stamp.actor,
-                    "create",
-                    input.id.as_deref(),
-                    None,
-                    &request_digest,
-                )
-            })
-            .transpose()?;
         let tx = self.write_transaction()?;
         if let Some(replayed) = lookup_replay_receipt(
             &tx,
             project,
             &ExpectedReceiptMatch {
                 request_id,
-                recovery_key: recovery_key.as_deref(),
+                recovery_key: None,
                 operation: "create",
                 milestone_id: input.id.as_deref(),
                 expected_revision: None,
@@ -993,7 +964,7 @@ impl Store {
             &ReceiptInsert {
                 project,
                 request_id,
-                recovery_key: recovery_key.as_deref(),
+                recovery_key: None,
                 operation: "create",
                 milestone_id: &id,
                 expected_revision: None,

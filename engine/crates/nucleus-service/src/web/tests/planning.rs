@@ -2211,7 +2211,7 @@ async fn milestone_http_routes_enforce_auth_fences_and_membership_rules() {
             &api,
             milestones,
             &PLANNER_KEY,
-            &json!({"id":"second","title":"Second","targetKind":"checkpoint"}),
+            &json!({"id":"second","title":"Second","targetKind":"checkpoint","requestId":"http-create-second"}),
         )
         .await
         .status(),
@@ -2304,7 +2304,7 @@ async fn milestone_http_routes_enforce_auth_fences_and_membership_rules() {
             &api,
             milestones,
             &BOARD_KEY,
-            &json!({"title":"Blocked","targetKind":"checkpoint"}),
+            &json!({"title":"Blocked","targetKind":"checkpoint","requestId":"http-create-blocked"}),
         )
         .await
         .status(),
@@ -2313,6 +2313,10 @@ async fn milestone_http_routes_enforce_auth_fences_and_membership_rules() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise unkeyed create fail-closed, distinct identical creates, post-cancel replay, and unkeyed revision recovery"
+)]
 async fn milestone_http_unkeyed_retries_replay_and_reject_competing_writes() {
     let (_home, service, _planner_host) =
         enrolled_fixture(GitHub::new("fixture").expect("client")).await;
@@ -2344,28 +2348,23 @@ async fn milestone_http_unkeyed_retries_replay_and_reject_competing_writes() {
     }
 
     let milestones = "/v1/projects/fixture-product/milestones";
-    let create_payload = json!({
-        "title": "Unkeyed HTTP",
-        "scope": "Lost create replay",
-        "targetKind": "milestone_qa",
-        "reportLaneKey": "qa",
-        "lanes": ["delivery"]
-    });
-    let first = post_as(&api, milestones, &PLANNER_KEY, &create_payload).await;
-    assert_eq!(first.status(), StatusCode::CREATED);
-    let first_body = json_body(first).await;
-    let id = first_body["id"].as_str().unwrap().to_owned();
-    assert_eq!(first_body["receipt"]["replayed"], false);
-    assert!(first_body["receipt"].get("requestId").is_none());
-
-    let retry = post_as(&api, milestones, &PLANNER_KEY, &create_payload).await;
-    assert_eq!(retry.status(), StatusCode::OK);
-    let retry_body = json_body(retry).await;
-    assert_eq!(retry_body["id"], id);
-    assert_eq!(retry_body["receipt"]["replayed"], true);
-    assert_eq!(
-        retry_body["receipt"]["receiptId"],
-        first_body["receipt"]["receiptId"]
+    // Unkeyed POST without requestId or Idempotency-Key fails closed and creates nothing.
+    let unkeyed_create = post_as(
+        &api,
+        milestones,
+        &PLANNER_KEY,
+        &json!({
+            "title": "Unkeyed Create",
+            "targetKind": "checkpoint"
+        }),
+    )
+    .await;
+    assert_eq!(unkeyed_create.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        json_body(unkeyed_create).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("requestId")
     );
     assert_eq!(
         json_body(get_as(&api, milestones, &BOARD_KEY).await)
@@ -2373,8 +2372,28 @@ async fn milestone_http_unkeyed_retries_replay_and_reject_competing_writes() {
             .as_array()
             .unwrap()
             .len(),
-        1
+        0
     );
+
+    // Distinct identical creates with different requestIds create two separate milestones.
+    let identical_payload = json!({
+        "title": "Identical HTTP",
+        "scope": "Cut 1",
+        "targetKind": "checkpoint"
+    });
+    let mut create_a = identical_payload.clone();
+    create_a["requestId"] = json!("http-ident-a");
+    let mut create_b = identical_payload;
+    create_b["requestId"] = json!("http-ident-b");
+    let first = post_as(&api, milestones, &PLANNER_KEY, &create_a).await;
+    let second = post_as(&api, milestones, &PLANNER_KEY, &create_b).await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    assert_eq!(second.status(), StatusCode::CREATED);
+    let first_body = json_body(first).await;
+    let second_body = json_body(second).await;
+    let id = first_body["id"].as_str().unwrap().to_owned();
+    assert_ne!(id, second_body["id"].as_str().unwrap());
+    assert_eq!(first_body["receipt"]["replayed"], false);
 
     let item_path = format!("{milestones}/{id}");
     let edit_v2 = json!({
@@ -2390,7 +2409,7 @@ async fn milestone_http_unkeyed_retries_replay_and_reject_competing_writes() {
     assert_eq!(edited_body["revision"], 2);
     assert_eq!(edited_body["receipt"]["replayed"], false);
 
-    // Operator bumps to revision 3.
+    // Operator bumps to revision 3, then cancels to revision 4.
     let competing = put_as(
         &api,
         &item_path,
@@ -2420,4 +2439,34 @@ async fn milestone_http_unkeyed_retries_replay_and_reject_competing_writes() {
     let stale = put_as(&api, &item_path, &BOARD_KEY, &edit_v2).await;
     assert_eq!(stale.status(), StatusCode::CONFLICT);
     assert_eq!(json_body(stale).await["currentRevision"], 3);
+
+    let cancelled = post_as(
+        &api,
+        &format!("{item_path}/cancel"),
+        &BOARD_KEY,
+        &json!({"revision":3,"reason":"Operator cancelled"}),
+    )
+    .await;
+    assert_eq!(cancelled.status(), StatusCode::OK);
+
+    // Late retry of the lost create response after cancellation still returns the original
+    // milestone and receipt instead of creating a new one.
+    let late_create = post_as(&api, milestones, &PLANNER_KEY, &create_a).await;
+    assert_eq!(late_create.status(), StatusCode::OK);
+    let late_body = json_body(late_create).await;
+    assert_eq!(late_body["id"], id);
+    assert_eq!(late_body["revision"], 1);
+    assert_eq!(late_body["receipt"]["replayed"], true);
+    assert_eq!(
+        late_body["receipt"]["receiptId"],
+        first_body["receipt"]["receiptId"]
+    );
+    assert_eq!(
+        json_body(get_as(&api, milestones, &BOARD_KEY).await)
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
 }
