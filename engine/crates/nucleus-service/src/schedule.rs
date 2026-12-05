@@ -773,8 +773,8 @@ impl Service {
         let limits = slot_limits(state);
         #[cfg(test)]
         state.schedule.ranking_reads.update(|reads| reads + 1);
-        let (occupied, repositories) = state.store.slot_occupancy()?;
-        if occupied.total >= limits.total {
+        let occupancy = state.store.slot_occupancy()?;
+        if occupancy.slots.total >= limits.total {
             return Ok(None);
         }
         let ids: Vec<_> = candidates.iter().map(|(key, _)| key.3.as_str()).collect();
@@ -786,7 +786,7 @@ impl Service {
             .into_iter()
             .filter_map(|(key, ready)| {
                 let (weight, priority, admission, id) = key;
-                if weight.0 && occupied.heavy >= limits.heavy {
+                if weight.0 && occupancy.slots.heavy >= limits.heavy {
                     return None;
                 }
                 let (project_id, project, repository) =
@@ -794,21 +794,43 @@ impl Service {
                 if project.archived || repository.host_project.is_none() {
                     return None;
                 }
-                let running = *projects.entry(project_id).or_insert_with(|| {
-                    project
-                        .repositories
-                        .iter()
-                        .filter_map(|repo| repositories.get(&repo.origin.to_ascii_lowercase()))
-                        .copied()
-                        .fold(0_u32, u32::saturating_add)
-                });
-                (running < state.settings.project_slots(project_id))
-                    .then_some(((priority, running, weight, admission, id), ready))
+                let (running, active_in_flight, last_dispatched) =
+                    *projects.entry(project_id).or_insert_with(|| {
+                        let mut running = 0_u32;
+                        let mut active_in_flight = 0_u32;
+                        let mut last_dispatched = (0_u64, 0_u64);
+                        for repo in &project.repositories {
+                            let origin = repo.origin.to_ascii_lowercase();
+                            if let Some(entry) = occupancy.repositories.get(&origin) {
+                                running = running.saturating_add(entry.running);
+                                active_in_flight =
+                                    active_in_flight.saturating_add(entry.active_in_flight);
+                                last_dispatched =
+                                    last_dispatched.max((entry.last_dispatched_at_ms, 0));
+                            }
+                            if let Some(&recorded) = state.last_dispatched.get(&origin) {
+                                last_dispatched = last_dispatched.max(recorded);
+                            }
+                        }
+                        (running, active_in_flight, last_dispatched)
+                    });
+                (running < state.settings.project_slots(project_id)).then_some((
+                    (
+                        priority,
+                        running,
+                        active_in_flight,
+                        last_dispatched,
+                        weight,
+                        admission,
+                        id,
+                    ),
+                    ready,
+                ))
             })
             .collect();
         ranked.sort_unstable_by_key(|(rank, _)| *rank);
         // Read full task state and its gates only as far as the first eligible rank.
-        for ((_, _, _, _, id), ready) in ranked {
+        for ((_, _, _, _, _, _, id), ready) in ranked {
             #[cfg(test)]
             state.schedule.ranking_reads.update(|reads| reads + 1);
             let task = match state.store.row(id) {
@@ -820,7 +842,7 @@ impl Service {
                 task.phase(),
                 Phase::Queued | Phase::Working | Phase::Reviewing
             ) || occupied_slot(&task)
-                || limits.blocks(occupied, task.weight()).is_some()
+                || limits.blocks(occupancy.slots, task.weight()).is_some()
                 || !state.dispatch_mode().allows_launch(task.first_launch())
                 || task.hold().is_some()
                 || task.question().is_some()

@@ -1840,3 +1840,135 @@ fn scheduled_backup_restores_the_live_rows_and_rotates_verified_utc_tiers() {
     assert_eq!(storage.scheduled_list().unwrap().verified.len(), 2);
     assert_eq!(fs::read(foreign).unwrap(), b"keep");
 }
+
+fn occupancy_task(id: &str, repository: &str, weight: &str, phase: Option<&str>) -> Task {
+    let task = Task::new(
+        Identity {
+            id: id.into(),
+            reference: id.into(),
+            repository: repository.into(),
+            base: "main".into(),
+            entry: Entry::Brief,
+            origin_thread: None,
+        },
+        format!("---\nqueue: {{weight: {weight}}}\n---\nFixture"),
+        None,
+    );
+    let Some(phase) = phase else {
+        return task;
+    };
+    let mut value = serde_json::to_value(&task).unwrap();
+    value["phase"] = serde_json::json!(phase);
+    serde_json::from_value(value).unwrap()
+}
+
+fn reserve_occupancy_run(
+    task: &mut Task,
+    clean: &Observation,
+    started_at: u64,
+    send_at: Option<u64>,
+) {
+    task.reconcile(clean);
+    task.reserve_grouped_launch(
+        clean,
+        LaunchInputs {
+            scratch: None,
+            thread: format!("thread-{}", task.identity().id),
+            started_at,
+            input: "wire".into(),
+        },
+        &[1; 32],
+        None,
+        "group-1".into(),
+    )
+    .unwrap();
+    if let Some(at) = send_at {
+        let instance = task.run().unwrap().launch().instance.clone();
+        task.record_send(&instance, at).unwrap();
+    }
+}
+
+#[test]
+fn slot_occupancy_tracks_running_active_in_flight_and_last_dispatched() {
+    use nucleus_store::RepositoryOccupancy;
+
+    let root = tempfile::tempdir().expect("scratch directory");
+    let storage = fixture_storage(root.path());
+    let mut store = Store::open(&storage).expect("open");
+    let head = "a".repeat(40).parse().unwrap();
+    let clean = Observation {
+        forge: Observed::Known(Forge::Absent),
+        host: Observed::Unknown,
+        workspace: Observed::Known(Workspace::Clean(head)),
+    };
+
+    let mut unsent = occupancy_task("alpha-unsent", "Example/Alpha", "light", None);
+    reserve_occupancy_run(&mut unsent, &clean, 2_500, None);
+    let reviewing = occupancy_task("alpha-review", "example/alpha", "normal", Some("reviewing"));
+    let merging = occupancy_task("alpha-merge", "example/alpha", "normal", Some("merging"));
+    let mut running = occupancy_task("beta-running", "example/beta", "heavy", None);
+    reserve_occupancy_run(&mut running, &clean, 3_000, Some(4_000));
+    let queued = occupancy_task("gamma-queued", "example/gamma", "normal", None);
+    let done = occupancy_task("gamma-done", "example/gamma", "normal", Some("done"));
+
+    for row in [&unsent, &reviewing, &merging, &running, &queued, &done] {
+        store
+            .create_with_facts(row, &event("admitted"), TaskAdmissionFacts::default())
+            .unwrap();
+    }
+
+    let occupancy = store.slot_occupancy().expect("slot occupancy");
+    assert_eq!(occupancy.slots.total, 1);
+    assert_eq!(occupancy.slots.heavy, 1);
+    assert_eq!(
+        occupancy.repositories.get("example/alpha"),
+        Some(&RepositoryOccupancy {
+            running: 0,
+            active_in_flight: 3,
+            last_dispatched_at_ms: 2_500,
+        })
+    );
+    assert_eq!(
+        occupancy.repositories.get("example/beta"),
+        Some(&RepositoryOccupancy {
+            running: 1,
+            active_in_flight: 1,
+            last_dispatched_at_ms: 4_000,
+        })
+    );
+    assert!(!occupancy.repositories.contains_key("example/gamma"));
+
+    // Settled runs still retain their durable dispatch recency via host_send/run_reserved events.
+    let mut settled_alpha = occupancy_task("alpha-settled", "example/alpha", "normal", None);
+    reserve_occupancy_run(&mut settled_alpha, &clean, 5_000, Some(6_000));
+    store
+        .create_with_facts(
+            &settled_alpha,
+            &event("admitted"),
+            TaskAdmissionFacts::default(),
+        )
+        .unwrap();
+    let expected = row(&store, "alpha-settled");
+    let send_event = EventDraft {
+        at: 6_000,
+        kind: "host_send".into(),
+        detail: "host_send".into(),
+    };
+    save_row(&mut store, &expected, &settled_alpha, &send_event).unwrap();
+    let expected = row(&store, "alpha-settled");
+    let done_alpha = occupancy_task("alpha-settled", "example/alpha", "normal", Some("done"));
+    save_row(&mut store, &expected, &done_alpha, &event("done")).unwrap();
+    drop(store);
+
+    let reopened = Store::open(&storage).expect("reopen");
+    let seed = reopened
+        .latest_dispatches_by_repository()
+        .expect("latest dispatches");
+    assert!(seed.max_event_sequence > 0);
+    assert_eq!(
+        seed.repositories.get("example/alpha").map(|(at, _)| *at),
+        Some(6_000)
+    );
+    assert_eq!(seed.repositories.get("example/beta"), Some(&(4_000, 0)));
+    assert!(!seed.repositories.contains_key("example/gamma"));
+}

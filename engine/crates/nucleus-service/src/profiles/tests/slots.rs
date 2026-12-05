@@ -315,28 +315,32 @@ impl Fleet {
 }
 
 /// Scheduler fixtures use persisted tasks and synthetic send records.
+fn configure_project_slots(state: &mut crate::State, total: u32) {
+    state.settings.dispatch = Some(DispatchSettings {
+        heavy_slots: total,
+        total_slots: total,
+        project_default_slots: total,
+        ..DispatchSettings::default()
+    });
+    let projects = &mut state.settings.projects.as_mut().unwrap().projects;
+    let first_project = projects.values_mut().next().unwrap();
+    let fixture = first_project.clone();
+    let mut sibling = fixture.repositories[0].clone();
+    sibling.origin = SIBLING_REPO.into();
+    first_project.repositories.push(sibling);
+    for repository in [SECOND_REPO, THIRD_REPO] {
+        let mut project = fixture.clone();
+        project.repositories[0].origin = repository.into();
+        projects.insert(repository.into(), project);
+    }
+}
+
 async fn project_slots(total: u32) -> (tempfile::TempDir, Service) {
     let (home, service) =
         crate::tests::registry_fixture(nucleus_forge::GitHub::new("fixture").unwrap());
     {
         let mut state = service.state.lock().await;
-        state.settings.dispatch = Some(DispatchSettings {
-            heavy_slots: total,
-            total_slots: total,
-            project_default_slots: total,
-            ..DispatchSettings::default()
-        });
-        let projects = &mut state.settings.projects.as_mut().unwrap().projects;
-        let first_project = projects.values_mut().next().unwrap();
-        let fixture = first_project.clone();
-        let mut sibling = fixture.repositories[0].clone();
-        sibling.origin = SIBLING_REPO.into();
-        first_project.repositories.push(sibling);
-        for repository in [SECOND_REPO, THIRD_REPO] {
-            let mut project = fixture.clone();
-            project.repositories[0].origin = repository.into();
-            projects.insert(repository.into(), project);
-        }
+        configure_project_slots(&mut state, total);
     }
     (home, service)
 }
@@ -635,7 +639,7 @@ async fn a_burst_of_free_slots_gives_each_waiting_project_one_run() {
     for id in ["running-a", "running-b", "running-c"] {
         finish_slot_task(&service, id).await;
     }
-    for id in ["a-first", "b-first", "c-first"] {
+    for id in ["b-first", "c-first", "a-first"] {
         assert_next_slot(&service, id).await;
         occupy_worker_slot(&service, id).await;
     }
@@ -1040,4 +1044,249 @@ async fn a_restart_ranks_a_waiting_heavy_reviewer_before_an_earlier_light_task()
         Role::Reviewer
     );
     forge_server.abort();
+}
+
+#[tokio::test]
+async fn active_in_flight_tasks_without_send_yield_to_idle_projects_without_blocking_caps() {
+    let (_home, service) = project_slots(2).await;
+    // Two tasks on REPOSITORY in working/reviewing without last_send_at_ms.
+    store_slot_task(
+        &service,
+        (REPOSITORY, "alpha-working", "normal"),
+        QueuePriority::Normal,
+    )
+    .await;
+    store_slot_task(
+        &service,
+        (REPOSITORY, "alpha-reviewing", "normal"),
+        QueuePriority::Normal,
+    )
+    .await;
+    for (id, phase) in [
+        ("alpha-working", "working"),
+        ("alpha-reviewing", "reviewing"),
+    ] {
+        let row = service.task(id).await.unwrap();
+        let mut value = serde_json::to_value(&row.task).unwrap();
+        value["phase"] = json!(phase);
+        let updated: Task = serde_json::from_value(value).unwrap();
+        service
+            .save(&row, updated, &crate::event("phase"))
+            .await
+            .unwrap();
+        let mut state = service.state.lock().await;
+        state.set_wait(id, None);
+        state.schedule.park(id);
+    }
+
+    // Admitted earlier on Alpha, later on Beta (which has 0 active tasks).
+    store_slot_task(
+        &service,
+        (REPOSITORY, "alpha-wait", "normal"),
+        QueuePriority::Normal,
+    )
+    .await;
+    store_slot_task(
+        &service,
+        (SECOND_REPO, "beta-wait", "normal"),
+        QueuePriority::Normal,
+    )
+    .await;
+
+    // Beta wins despite Alpha having running=0, because Alpha has active_in_flight=2.
+    service
+        .state
+        .lock()
+        .await
+        .wake_capacity(tokio::time::Instant::now());
+    assert_next_slot(&service, "beta-wait").await;
+    occupy_worker_slot(&service, "beta-wait").await;
+
+    // Hard slot caps still only count occupied running slots: Alpha has running=0 < project_default_slots=2,
+    // so Alpha's waiting task still fits the remaining free slot instead of idling it.
+    service
+        .state
+        .lock()
+        .await
+        .wake_capacity(tokio::time::Instant::now());
+    assert_next_slot(&service, "alpha-wait").await;
+}
+
+#[tokio::test]
+async fn tied_projects_alternate_round_robin_by_last_dispatched_even_with_an_older_batch() {
+    let (_home, service) = project_slots(1).await;
+    for id in ["alpha-1", "alpha-2", "alpha-3"] {
+        store_slot_task(&service, (REPOSITORY, id, "normal"), QueuePriority::Normal).await;
+    }
+    for id in ["beta-1", "beta-2"] {
+        store_slot_task(&service, (SECOND_REPO, id, "normal"), QueuePriority::Normal).await;
+    }
+
+    service
+        .state
+        .lock()
+        .await
+        .wake_capacity(tokio::time::Instant::now());
+    let mut order = Vec::new();
+    for _ in 0..5 {
+        let next = {
+            let mut state = service.state.lock().await;
+            service
+                .take_ready(
+                    &mut state,
+                    tokio::time::Instant::now(),
+                    &BTreeSet::new(),
+                    &mut None,
+                )
+                .expect("next candidate")
+                .id
+        };
+        occupy_worker_slot(&service, &next).await;
+        finish_slot_task(&service, &next).await;
+        order.push(next);
+    }
+    assert_eq!(
+        order,
+        vec!["alpha-1", "beta-1", "alpha-2", "beta-2", "alpha-3"]
+    );
+}
+
+#[tokio::test]
+async fn promoted_tasks_stay_ahead_and_spread_across_projects() {
+    let (_home, service) = project_slots(1).await;
+    store_slot_task(
+        &service,
+        (REPOSITORY, "alpha-p1", "normal"),
+        QueuePriority::Promoted,
+    )
+    .await;
+    store_slot_task(
+        &service,
+        (REPOSITORY, "alpha-p2", "normal"),
+        QueuePriority::Promoted,
+    )
+    .await;
+    store_slot_task(
+        &service,
+        (REPOSITORY, "alpha-n1", "normal"),
+        QueuePriority::Normal,
+    )
+    .await;
+    store_slot_task(
+        &service,
+        (SECOND_REPO, "beta-p1", "normal"),
+        QueuePriority::Promoted,
+    )
+    .await;
+    store_slot_task(
+        &service,
+        (SECOND_REPO, "beta-n1", "normal"),
+        QueuePriority::Normal,
+    )
+    .await;
+
+    service
+        .state
+        .lock()
+        .await
+        .wake_capacity(tokio::time::Instant::now());
+    let mut order = Vec::new();
+    for _ in 0..5 {
+        let next = {
+            let mut state = service.state.lock().await;
+            service
+                .take_ready(
+                    &mut state,
+                    tokio::time::Instant::now(),
+                    &BTreeSet::new(),
+                    &mut None,
+                )
+                .expect("next candidate")
+                .id
+        };
+        occupy_worker_slot(&service, &next).await;
+        finish_slot_task(&service, &next).await;
+        order.push(next);
+    }
+    assert_eq!(
+        order,
+        vec!["alpha-p1", "beta-p1", "alpha-p2", "beta-n1", "alpha-n1"]
+    );
+}
+
+#[tokio::test]
+async fn restarted_service_preserves_dispatch_recency_across_settled_runs() {
+    let (_home, mut service) = project_slots(1).await;
+    // Alpha's waiter is admitted earlier than Beta's.
+    store_slot_task(
+        &service,
+        (REPOSITORY, "alpha-wait", "normal"),
+        QueuePriority::Normal,
+    )
+    .await;
+    store_slot_task(
+        &service,
+        (SECOND_REPO, "beta-wait", "normal"),
+        QueuePriority::Normal,
+    )
+    .await;
+
+    // Beta runs and settles first, then Alpha runs and settles more recently.
+    for (repo, id) in [(SECOND_REPO, "beta-ran"), (REPOSITORY, "alpha-ran")] {
+        store_slot_task(&service, (repo, id, "normal"), QueuePriority::Normal).await;
+        occupy_worker_slot(&service, id).await;
+        finish_slot_task(&service, id).await;
+        assert!(service.task(id).await.unwrap().task.run().is_none());
+    }
+    let db = rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
+        .expect("fixture database");
+    db.execute(
+        "UPDATE tasks SET archive_settled = 1 WHERE id IN ('beta-ran', 'alpha-ran')",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE completion_notices SET retry = NULL WHERE task_id IN ('beta-ran', 'alpha-ran')",
+        [],
+    )
+    .unwrap();
+    drop(db);
+
+    // Reopen a fresh Service over the same settings & database, as a process restart does.
+    let settings = service.settings.clone();
+    let host = nucleus_hosts::T3::new(service.host.endpoint(), "fixture").expect("fixture host");
+    let unused = nucleus_forge::GitHub::new("unused-fixture").expect("unused forge");
+    let forge = std::mem::replace(&mut service.forge, unused);
+    let (callback, command) = (service.callback, service.report_command.clone());
+    drop(service);
+
+    let restarted = Service::open_projects(
+        settings.lock_profile().unwrap(),
+        "fixture-acp".into(),
+        host,
+        forge,
+        callback,
+        command,
+    )
+    .expect("restarted service");
+    {
+        let mut state = restarted.state.lock().await;
+        configure_project_slots(&mut state, 1);
+        let crate::State {
+            store,
+            schedule,
+            capacity_waiters,
+            ..
+        } = &mut *state;
+        let now = schedule.next();
+        schedule.seed(store, now, capacity_waiters);
+        state.wake_capacity(now);
+    }
+
+    // Beta was less recently dispatched than Alpha even though both prior runs settled,
+    // so Beta wins ahead of Alpha's older waiter after restart.
+    assert_next_slot(&restarted, "beta-wait").await;
+    occupy_worker_slot(&restarted, "beta-wait").await;
+    finish_slot_task(&restarted, "beta-wait").await;
+    assert_next_slot(&restarted, "alpha-wait").await;
 }

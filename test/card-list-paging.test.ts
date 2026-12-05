@@ -116,11 +116,15 @@ test("Inbox rows keep the grouped column's order and age", async (t) => {
 
   const queue = groupRustTasks([
     { ...rustTaskCard("queue-held", "queued"), title: "queue-held", attention: "attention", hold: { reason: "Held" }, wait: "hold", queuePriority: "promoted", stateSinceMs: now - 60_000, lifecycle: { ...rustTaskCard("queue-held", "queued").lifecycle, admittedAtMs: now - 4 * 60 * 60_000 } },
-    { ...rustTaskCard("queue-normal", "queued"), title: "queue-normal", queuePriority: "normal", lifecycle: { ...rustTaskCard("queue-normal", "queued").lifecycle, admittedAtMs: now - 5 * 60 * 60_000 } },
+    { ...rustTaskCard("alpha-1", "queued", "alpha-1", "https://github.com/example/alpha"), title: "alpha-1", queuePriority: "normal", lifecycle: { ...rustTaskCard("alpha-1", "queued").lifecycle, admittedAtMs: now - 6 * 60 * 60_000 } },
+    { ...rustTaskCard("alpha-2", "queued", "alpha-2", "https://github.com/example/alpha"), title: "alpha-2", queuePriority: "normal", lifecycle: { ...rustTaskCard("alpha-2", "queued").lifecycle, admittedAtMs: now - 5 * 60 * 60_000 } },
+    { ...rustTaskCard("beta-1", "queued", "beta-1", "https://github.com/example/beta"), title: "beta-1", queuePriority: "normal", lifecycle: { ...rustTaskCard("beta-1", "queued").lifecycle, admittedAtMs: now - 3 * 60 * 60_000 } },
   ]).queue;
   const queueTree = mountList(t, list("queue", queue, "queue"));
   const queueText = queueTree.text();
-  assert.ok(queueText.indexOf("queue-normal") < queueText.indexOf("queue-held"));
+  assert.ok(queueText.indexOf("alpha-1") < queueText.indexOf("beta-1"));
+  assert.ok(queueText.indexOf("beta-1") < queueText.indexOf("alpha-2"));
+  assert.ok(queueText.indexOf("alpha-2") < queueText.indexOf("queue-held"));
   assert.match(queueText, /Orbit4h agoqueue-held/);
 });
 

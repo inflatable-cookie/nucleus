@@ -1,0 +1,1 @@
+Cross-project fair-share scheduling now counts active in-flight tasks and rotates tied projects by last dispatch timestamp, and the Board Queue column interleaves queued tasks round-robin across projects.

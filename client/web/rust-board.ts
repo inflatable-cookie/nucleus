@@ -17,6 +17,7 @@ import {
   compareRustTasksForColumn,
   rustCardAgeAt,
   rustColumns,
+  sortRustQueueTasks,
   type RustBoardView,
 } from "./rust-task-order";
 export {
@@ -25,6 +26,7 @@ export {
   rustCardAgeAt,
   rustColumns,
   rustTaskColumn,
+  sortRustQueueTasks,
 } from "./rust-task-order";
 export type { RustBoardView } from "./rust-task-order";
 
@@ -787,6 +789,7 @@ export type RustExtraView = Extract<RustBoardView, "merging" | "history">;
 
 export function groupRustTasks(
   tasks: readonly RustTask[],
+  projects?: readonly Project[],
 ): Record<RustBoardView, RustTask[]> {
   const columns: Record<RustBoardView, RustTask[]> = {
     needs: [],
@@ -805,7 +808,6 @@ export function groupRustTasks(
   }
   for (const column of [
     "needs",
-    "queue",
     "working",
     "review",
     "merging",
@@ -813,6 +815,7 @@ export function groupRustTasks(
     "history",
   ] as const)
     columns[column].sort((a, b) => compareRustTasksForColumn(a, b, column));
+  columns.queue = sortRustQueueTasks(columns.queue, tasks, projects);
   return columns;
 }
 

@@ -136,7 +136,7 @@ export function projectOverviewColumns({
         .sort(compareRustTasks),
       leads: triage?.leads,
       papercuts: triage?.papercuts,
-      queue: own && groupRustTasks(own).queue,
+      queue: own && groupRustTasks(own, [project]).queue,
     };
     const empty =
       column.active?.length === 0 &&

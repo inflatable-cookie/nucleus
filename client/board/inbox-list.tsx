@@ -670,11 +670,14 @@ export function RustListRows({
   hideProject?: boolean;
 }) {
   const [limit, setLimit] = useState(rustPageSize);
-  const tasks = [...(rust.tasks ?? [])].sort(
-    column
-      ? (a, b) => compareRustTasksForColumn(a, b, column)
-      : compareRustTasks,
-  );
+  const tasks =
+    column === "queue"
+      ? [...(rust.tasks ?? [])]
+      : [...(rust.tasks ?? [])].sort(
+          column
+            ? (a, b) => compareRustTasksForColumn(a, b, column)
+            : compareRustTasks,
+        );
   const remaining = tasks.length - limit;
   const ageAt = (task: RustTask) =>
     rustCardAgeAt(task, column ?? rustTaskColumn(task));
