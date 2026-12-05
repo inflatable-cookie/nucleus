@@ -1970,3 +1970,54 @@ mod held_checkouts;
 mod scheduling_cases;
 
 mod prune;
+
+#[tokio::test]
+async fn trash_watcher_retries_batches_and_yields_to_checkout_allocation() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let fixture = service.fixture();
+    let worktrees = service.worktrees();
+    for task in ["trash-one", "trash-two"] {
+        let checkout = worktrees
+            .checkout(&fixture.checkout, REPOSITORY, task)
+            .unwrap();
+        checkout.allocate(&fixture.start).unwrap();
+        assert_eq!(
+            checkout
+                .finish_retirement_guarded(
+                    checkout.observe_for_retirement().unwrap(),
+                    Some(&fixture.start),
+                    |step| step.claim().map(Some),
+                )
+                .unwrap(),
+            nucleus_work::Retirement::Removed
+        );
+    }
+    drop(worktrees);
+    let trash = service.storage.work().path().join(".trash");
+    service.trash_now.store(u64::MAX, Ordering::Release);
+    let permit = service.checkout_io.allocation(REPOSITORY.into()).unwrap();
+    let service = Arc::new(service);
+    let watcher = {
+        let service = Arc::clone(&service);
+        tokio::spawn(async move { service.watch_trash().await })
+    };
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while service.trash_skips.load(Ordering::Acquire) == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("watcher observes the allocation");
+    assert_eq!(std::fs::read_dir(&trash).unwrap().count(), 2);
+    drop(permit);
+    tokio::time::timeout(Duration::from_mins(1), async {
+        while std::fs::read_dir(&trash).unwrap().count() != 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("watcher reschedules until both batches are pruned");
+    assert!(service.trash_sweeps.load(Ordering::Acquire) >= 3);
+    watcher.abort();
+    assert!(watcher.await.unwrap_err().is_cancelled());
+}

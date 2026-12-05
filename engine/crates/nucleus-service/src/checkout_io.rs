@@ -33,6 +33,11 @@ impl CheckoutIo {
         })
     }
 
+    pub(crate) fn pruning_available(&self) -> bool {
+        let state = self.0.lock().expect("checkout I/O lock poisoned");
+        !state.pruning && state.repositories.is_empty()
+    }
+
     pub(crate) fn pruning(self: &Arc<Self>) -> Option<Permit> {
         let mut state = self.0.lock().expect("checkout I/O lock poisoned");
         if state.pruning || !state.repositories.is_empty() {

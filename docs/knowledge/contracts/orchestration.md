@@ -485,8 +485,10 @@ recoverable for at least 24 hours after the move into it.
 The background prune keeps an entry while the process census
 lists a process working inside it, and keeps every entry when the census cannot
 be read. A single process with an unreadable working directory keeps nothing.
-Pruning processes at most one eligible entry per sweep, oldest first, and yields
-between deletion batches. It pauses while checkout allocation is active.
+Pruning removes at most one entry per sweep, oldest first, and yields between
+deletion batches. It retries promptly while making progress and backs off while
+checkout allocation is active. Entry failures are reported without blocking later
+eligible trash; failed entries remain for later retries.
 Allocation admits one checkout per repository and two across the work volume;
 other tasks retry shortly. Pruning preserves ownership markers for retry and
 reports failures, including any failure to restore a marker.

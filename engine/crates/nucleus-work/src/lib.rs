@@ -1,7 +1,7 @@
 //! Own the default task worktrees beneath the configured work root.
 
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs,
     io::{ErrorKind, Read, Write},
     os::unix::{fs::MetadataExt, process::CommandExt},
@@ -469,18 +469,62 @@ pub fn prune_quarantines(scratch: &StorageDirectory, now_ms: u64) -> Result<(), 
     Ok(())
 }
 
+/// Position for continuing a sweep past slow or failing entries.
+#[derive(Debug, Default)]
+pub struct TrashPruneCursor {
+    after: Option<(u64, OsString)>,
+}
+
+/// Result of one bounded trash sweep.
+#[derive(Debug, Default)]
+pub struct TrashPrune {
+    /// More entries or an interrupted removal warrant another prompt sweep.
+    pub more: bool,
+    /// Failures encountered while scanning entries, for logging and later retry.
+    pub failures: Vec<String>,
+}
+
 /// Remove owned trash entries at least 24 hours old when the caller clears their custody.
 ///
 /// # Errors
-/// Returns an error if the work root or an entry cannot be read or removed.
+/// Returns an error if the work root cannot be read or verified, or if entries fail.
 pub fn prune_trash(
     work: &StorageDirectory,
     now_ms: u64,
-    mut can_remove: impl FnMut(&Path) -> bool,
+    can_remove: impl FnMut(&Path) -> bool,
 ) -> Result<(), WorkError> {
+    let result = prune_trash_batch(work, now_ms, &mut TrashPruneCursor::default(), can_remove)?;
+    if result.failures.is_empty() {
+        Ok(())
+    } else {
+        Err(WorkError::TrashPrune(result.failures.join(", ")))
+    }
+}
+
+/// Prune one bounded batch, retaining failures and whether progress merits another sweep.
+///
+/// # Errors
+/// Returns an error if the work root cannot be read or verified.
+pub fn prune_trash_batch(
+    work: &StorageDirectory,
+    now_ms: u64,
+    cursor: &mut TrashPruneCursor,
+    mut can_remove: impl FnMut(&Path) -> bool,
+) -> Result<TrashPrune, WorkError> {
+    prune_trash_batch_with_budget(work, now_ms, cursor, &mut can_remove, TRASH_BATCH_TIME)
+}
+
+fn prune_trash_batch_with_budget(
+    work: &StorageDirectory,
+    now_ms: u64,
+    cursor: &mut TrashPruneCursor,
+    can_remove: &mut impl FnMut(&Path) -> bool,
+    budget: Duration,
+) -> Result<TrashPrune, WorkError> {
     let root = work.path().join(TRASH);
     if missing(&root)? {
-        return Ok(());
+        cursor.after = None;
+        return Ok(TrashPrune::default());
     }
     work.verify()?;
     let device = work.path().metadata()?.dev();
@@ -489,24 +533,51 @@ pub fn prune_trash(
         return Err(WorkError::WrongCheckout);
     }
     let mut entries = fs::read_dir(&root)?.collect::<Result<Vec<_>, _>>()?;
-    entries.sort_by_key(|entry| {
+    let key = |entry: &fs::DirEntry| {
         let name = entry.file_name();
         let timestamp = name.to_str().and_then(trash_name).map(|(_, at)| at);
         (timestamp.unwrap_or(u64::MAX), name)
-    });
+    };
+    entries.sort_by_key(&key);
+    let after = cursor.after.clone();
+    let mut result = TrashPrune::default();
+    let mut deadline = None;
     for entry in entries {
-        match prune_trash_entry(&entry, device, now_ms, &mut can_remove) {
-            Ok(true) => break,
-            Ok(false) => {}
+        let entry_key = key(&entry);
+        if after.as_ref().is_some_and(|after| entry_key <= *after) {
+            continue;
+        }
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            result.more = true;
+            return Ok(result);
+        }
+        match prune_trash_entry(&entry, device, now_ms, can_remove, &mut deadline, budget) {
+            Ok(TrashEntry::Completed) => {
+                cursor.after = Some(entry_key);
+                result.more = true;
+                return Ok(result);
+            }
+            Ok(TrashEntry::Yielded) => {
+                result.more = true;
+                return Ok(result);
+            }
+            Ok(TrashEntry::Skipped) => {}
             Err(error) => {
-                return Err(WorkError::TrashPrune(format!(
-                    "{}: {error}",
-                    entry.path().display()
-                )));
+                cursor.after = Some(entry_key);
+                result
+                    .failures
+                    .push(format!("{}: {error}", entry.path().display()));
             }
         }
     }
-    Ok(())
+    cursor.after = None;
+    Ok(result)
+}
+
+enum TrashEntry {
+    Skipped,
+    Completed,
+    Yielded,
 }
 
 fn prune_trash_entry(
@@ -514,32 +585,34 @@ fn prune_trash_entry(
     device: u64,
     now_ms: u64,
     can_remove: &mut impl FnMut(&Path) -> bool,
-) -> std::io::Result<bool> {
+    deadline: &mut Option<Instant>,
+    budget: Duration,
+) -> std::io::Result<TrashEntry> {
     let name = entry.file_name();
     let Some(name) = name.to_str() else {
-        return Ok(false);
+        return Ok(TrashEntry::Skipped);
     };
     let Some((_, at)) = trash_name(name) else {
-        return Ok(false);
+        return Ok(TrashEntry::Skipped);
     };
     if now_ms.saturating_sub(at) < TRASH_RETENTION_MS {
-        return Ok(false);
+        return Ok(TrashEntry::Skipped);
     }
     let entry_path = entry.path();
     if path_stamp(&entry_path.with_extension("pending"))?.is_some() {
-        return Ok(false);
+        return Ok(TrashEntry::Skipped);
     }
     let entry_info = match entry_path.symlink_metadata() {
         Ok(info) if info.is_dir() && info.dev() == device => info,
-        Ok(_) => return Ok(false),
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Ok(_) => return Ok(TrashEntry::Skipped),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(TrashEntry::Skipped),
         Err(error) => return Err(error),
     };
     let checkout = entry_path.join(TRASH_CHECKOUT);
     let checkout_info = match checkout.symlink_metadata() {
         Ok(info) if info.is_dir() && info.dev() == device => Some(info),
         Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Ok(_) => return Ok(false),
+        Ok(_) => return Ok(TrashEntry::Skipped),
         Err(error) => return Err(error),
     };
     // The reservation may be much older than the rename into this directory.
@@ -550,16 +623,17 @@ fn prune_trash_entry(
     if Duration::from_millis(now_ms).saturating_sub(settled)
         < Duration::from_millis(TRASH_RETENTION_MS)
     {
-        return Ok(false);
+        return Ok(TrashEntry::Skipped);
     }
     let marker = entry_path.join(TRASH_MARKER);
     let Some(proof) = verified_trash_stamp(&marker, name, &entry_info, checkout_info.as_ref())
     else {
-        return Ok(false);
+        return Ok(TrashEntry::Skipped);
     };
     if !can_remove(&entry_path) || path_stamp(&entry_path)? != Some(stamp(&entry_info)) {
-        return Ok(false);
+        return Ok(TrashEntry::Skipped);
     }
+    let deadline = *deadline.get_or_insert_with(|| Instant::now() + budget);
     if let Some(expected) = checkout_info.as_ref() {
         let directory = fs::File::from(open(
             &checkout,
@@ -568,10 +642,10 @@ fn prune_trash_entry(
         )?);
         let opened = directory.metadata()?;
         if opened.dev() != expected.dev() || opened.ino() != expected.ino() {
-            return Ok(false);
+            return Ok(TrashEntry::Skipped);
         }
-        if !remove_trash_tree(&directory, device, Instant::now() + TRASH_BATCH_TIME)? {
-            return Ok(true);
+        if !remove_trash_tree(&directory, device, deadline)? {
+            return Ok(TrashEntry::Yielded);
         }
         fs::remove_dir(&checkout)?;
     }
@@ -596,7 +670,7 @@ fn prune_trash_entry(
         }
         return Err(error);
     }
-    Ok(true)
+    Ok(TrashEntry::Completed)
 }
 
 // Stop only between filesystem operations; a stalled kernel call cannot be interrupted.
@@ -2327,5 +2401,74 @@ mod trash_batch_tests {
                 .unwrap()
         );
         assert!(!nested.exists());
+    }
+    fn owned_entry(root: &Path, name: &str) -> PathBuf {
+        let entry = root.join(name);
+        let checkout = entry.join(TRASH_CHECKOUT);
+        fs::create_dir_all(&checkout).unwrap();
+        fs::write(checkout.join("file"), b"data").unwrap();
+        let proof = trash_stamp(
+            name,
+            &fs::metadata(&entry).unwrap(),
+            &fs::metadata(&checkout).unwrap(),
+        );
+        fs::write(entry.join(TRASH_MARKER), proof).unwrap();
+        entry
+    }
+
+    #[test]
+    fn cursor_revisits_partial_deletions_and_advances_past_slow_failures() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = nucleus_store::SettingsFile::open(home.path()).unwrap();
+        settings
+            .configure(&settings.read().unwrap(), |current| current.enabled = true)
+            .unwrap();
+        let storage = settings.storage().unwrap();
+        storage.work().ensure().unwrap();
+        let trash = storage.work().path().join(TRASH);
+        fs::create_dir(&trash).unwrap();
+        let first = owned_entry(&trash, "first-1-a");
+        let second = owned_entry(&trash, "second-2-b");
+        let mut cursor = TrashPruneCursor::default();
+        let batch = prune_trash_batch_with_budget(
+            storage.work(),
+            u64::MAX,
+            &mut cursor,
+            &mut |_| true,
+            Duration::ZERO,
+        )
+        .unwrap();
+        assert!(batch.more && batch.failures.is_empty());
+        assert!(first.join("checkout/file").exists());
+        let batch = prune_trash_batch(storage.work(), u64::MAX, &mut cursor, |_| true).unwrap();
+        assert!(batch.more && !first.exists());
+        assert!(second.exists());
+
+        // Turn the older entry into an unremovable entry whose failure consumes the budget.
+        let first = owned_entry(&trash, "first-1-a");
+        fs::remove_dir_all(first.join(TRASH_CHECKOUT)).unwrap();
+        fs::write(first.join("unexpected"), b"keep").unwrap();
+        cursor = TrashPruneCursor::default();
+        let batch = prune_trash_batch_with_budget(
+            storage.work(),
+            u64::MAX,
+            &mut cursor,
+            &mut |_| true,
+            Duration::ZERO,
+        )
+        .unwrap();
+        assert!(batch.more);
+        assert_eq!(batch.failures.len(), 1);
+        let batch = prune_trash_batch(storage.work(), u64::MAX, &mut cursor, |_| true).unwrap();
+        assert!(batch.more && !second.exists());
+        assert!(first.join(TRASH_MARKER).exists());
+        let wrap = prune_trash_batch(storage.work(), u64::MAX, &mut cursor, |_| true).unwrap();
+        assert!(!wrap.more);
+        let retry = prune_trash_batch(storage.work(), u64::MAX, &mut cursor, |_| true).unwrap();
+        assert_eq!(retry.failures.len(), 1);
+        assert!(
+            !retry.more,
+            "a persistent error must back off after scanning the queue"
+        );
     }
 }

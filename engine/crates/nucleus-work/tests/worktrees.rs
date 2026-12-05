@@ -907,6 +907,51 @@ fn trash_pruning_keeps_proof_when_an_entry_cannot_be_removed() {
 }
 
 #[test]
+fn trash_pruning_skips_failed_old_entries_and_retries_them() {
+    let home = tempfile::tempdir().unwrap();
+    let repo = home.path().join("repository");
+    let head = repository(&repo);
+    let worktrees = worktrees(home.path());
+    let storage = SettingsFile::open(home.path()).unwrap().storage().unwrap();
+    let trash = storage.work().path().join(".trash");
+    for task in ["first", "second", "third"] {
+        let checkout = worktrees.checkout(&repo, "example/fixture", task).unwrap();
+        checkout.allocate(&head).unwrap();
+        assert_eq!(checkout.retire(&head).unwrap(), Retirement::Removed);
+    }
+    let mut entries: Vec<_> = fs::read_dir(&trash)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    entries.sort_by_key(|entry| {
+        let name = entry.file_name().unwrap().to_str().unwrap();
+        let (prefix, _) = name.rsplit_once('-').unwrap();
+        let (_, timestamp) = prefix.rsplit_once('-').unwrap();
+        (timestamp.parse::<u64>().unwrap(), name.to_owned())
+    });
+    for entry in &entries[..2] {
+        fs::write(entry.join("unexpected"), "keep").unwrap();
+    }
+    let mut cursor = nucleus_work::TrashPruneCursor::default();
+    let batch =
+        nucleus_work::prune_trash_batch(storage.work(), u64::MAX, &mut cursor, |_| true).unwrap();
+    assert_eq!(batch.failures.len(), 2);
+    assert!(batch.more);
+    assert!(
+        !entries[2].exists(),
+        "a failed older entry must not block healthy trash"
+    );
+    for entry in &entries[..2] {
+        assert!(entry.join(".nucleus-trash").is_file());
+        fs::remove_file(entry.join("unexpected")).unwrap();
+    }
+    for entry in &entries[..2] {
+        nucleus_work::prune_trash(storage.work(), u64::MAX, |_| true).unwrap();
+        assert!(!entry.exists());
+    }
+}
+
+#[test]
 fn retire_recovers_interrupted_cleanup_without_dot_git_file_and_preserves_unpublished_work() {
     for delete_gitignore in [false, true] {
         let root = tempfile::tempdir().unwrap();
