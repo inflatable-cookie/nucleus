@@ -4,11 +4,14 @@
 //! test builds can elide full drive flushes (`F_FULLFSYNC` on macOS) while
 //! still exercising the exact write, rename, and claim paths.
 //!
-//! Elision requires both a debug build (`debug_assertions`) with the
-//! `test-elide-fsync` feature AND an invocation of
-//! [`crate::enable_test_fsync_elision!`] from a `#[cfg(test)]` compilation
-//! unit. Non-test binaries cannot invoke the macro (compile error) and release
-//! builds cannot enable the feature (compile error).
+//! Elision is gated by a `dev-dependencies`-only Cargo feature
+//! (`test-elide-fsync`, matching `loopback-fixture` on sibling crates):
+//! - Release builds (`not(debug_assertions)`) fail to compile if
+//!   `test-elide-fsync` is enabled (`compile_error!`).
+//! - Default builds do not enable `test-elide-fsync`, so `is_fsync_elided()`
+//!   is unconditionally `false`.
+//! - Activation goes through [`crate::enable_test_fsync_elision!`], which
+//!   enforces `#[cfg(test)]` at the call site and works from any thread.
 
 use std::{fs::File, io};
 
@@ -29,43 +32,18 @@ thread_local! {
     static FORCE_FSYNC: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Returns `true` only when invoked inside Rust's `libtest` harness
-/// (`test::run_test_in_process` in `library/test/src/lib.rs`), which is only
-/// linked into `rustc --test` binaries. Non-test executables cannot satisfy
-/// this check regardless of executable name or directory.
-#[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
-fn called_from_rust_test_harness() -> bool {
-    let trace = std::backtrace::Backtrace::force_capture().to_string();
-    let mut lines = trace.lines();
-    while let Some(line) = lines.next() {
-        let is_run_test = line
-            .split_once(": ")
-            .is_some_and(|(_, sym)| sym.trim() == "test::run_test_in_process");
-        if is_run_test
-            && let Some(location) = lines.next()
-            && location.contains("library/test/src/lib.rs")
-        {
-            return true;
-        }
-    }
-    false
-}
-
-/// Internal entry point expanded only by [`crate::enable_test_fsync_elision!`]
-/// inside `#[cfg(test)]` code. Ignores calls outside Rust's `libtest` harness.
+/// Internal entry point expanded by [`crate::enable_test_fsync_elision!`]
+/// inside `#[cfg(test)]` code.
 #[doc(hidden)]
 #[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
 pub fn __set_test_fsync_elision_from_cfg_test() {
-    if !TEST_FSYNC_ELIDED.load(Ordering::Relaxed) && called_from_rust_test_harness() {
-        TEST_FSYNC_ELIDED.store(true, Ordering::Relaxed);
-    }
+    TEST_FSYNC_ELIDED.store(true, Ordering::Relaxed);
 }
 
 /// Opts the current test process into eliding filesystem flushes.
 ///
-/// Expands to a `compile_error!` in any non-test compilation unit (`not(test)`),
-/// so a non-test executable cannot activate elision even when built in debug
-/// mode with `test-elide-fsync` unified by Cargo.
+/// Expands to a `compile_error!` in any non-test compilation unit (`not(test)`).
+/// Safe to invoke from the main test thread or a spawned worker thread.
 #[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
 #[macro_export]
 macro_rules! enable_test_fsync_elision {
@@ -81,7 +59,8 @@ macro_rules! enable_test_fsync_elision {
 
 /// Returns `true` when filesystem flushes are currently elided for tests.
 ///
-/// Always `false` in release builds and in any non-test binary.
+/// Always `false` in release builds and in default builds without
+/// `test-elide-fsync`.
 #[must_use]
 pub fn is_fsync_elided() -> bool {
     #[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
@@ -160,7 +139,14 @@ mod tests {
 
         #[cfg(all(debug_assertions, feature = "test-elide-fsync"))]
         {
-            crate::enable_test_fsync_elision!();
+            // Activation works from a spawned worker thread as well as the test thread.
+            std::thread::spawn(|| {
+                crate::enable_test_fsync_elision!();
+                assert!(is_fsync_elided());
+            })
+            .join()
+            .expect("worker thread activation");
+
             assert!(is_fsync_elided());
             assert!(sync_all(&pipe_file).is_ok());
             assert!(sync_data(&pipe_file).is_ok());

@@ -1,6 +1,10 @@
-//! Proves that real non-test binaries (debug with feature unification, and
-//! release with or without the feature) cannot activate durability elision via
-//! either the macro or the hidden setter, and always execute real OS flushes.
+//! Proves the durability switch boundary:
+//! - Release builds cannot compile with `test-elide-fsync`.
+//! - Default debug and release builds (without `test-elide-fsync`) always flush.
+//! - Non-test builds cannot invoke `enable_test_fsync_elision!()`.
+//! - Real `--test` builds with `test-elide-fsync` can activate elision from
+//!   both the test thread and spawned worker threads.
+//! - No workspace crate enables `test-elide-fsync` in non-dev `[dependencies]`.
 
 use std::{
     fs,
@@ -16,25 +20,19 @@ fn durability_source() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/durability.rs")
 }
 
-#[derive(Clone, Copy)]
-enum ActivationAttempt {
-    None,
-    Macro,
-    DirectSetter,
-}
-
-fn harness_source(durability_path: &Path, attempt: ActivationAttempt) -> String {
-    let path = durability_path
-        .to_str()
+fn escaped_path(path: &Path) -> String {
+    path.to_str()
         .expect("utf-8 durability.rs path")
         .replace('\\', "\\\\")
-        .replace('"', "\\\"");
-    let activation = match attempt {
-        ActivationAttempt::None => "",
-        ActivationAttempt::Macro => "    enable_test_fsync_elision!();\n",
-        ActivationAttempt::DirectSetter => {
-            "    durability::__set_test_fsync_elision_from_cfg_test();\n"
-        }
+        .replace('"', "\\\"")
+}
+
+fn bin_harness(durability_path: &Path, invoke_macro: bool) -> String {
+    let path = escaped_path(durability_path);
+    let activation = if invoke_macro {
+        "    enable_test_fsync_elision!();\n"
+    } else {
+        ""
     };
     format!(
         r#"
@@ -48,17 +46,17 @@ use std::os::fd::OwnedFd;
 fn main() {{
 {activation}    assert!(
         !durability::is_fsync_elided(),
-        "non-test binary must not elide fsync"
+        "default or non-test binary must not elide fsync"
     );
     let (reader, _writer) = std::io::pipe().expect("pipe");
     let pipe_file = File::from(OwnedFd::from(reader));
     assert!(
         durability::sync_all(&pipe_file).is_err(),
-        "non-test binary sync_all must call OS fsync"
+        "sync_all must call OS fsync"
     );
     assert!(
         durability::sync_data(&pipe_file).is_err(),
-        "non-test binary sync_data must call OS fsync"
+        "sync_data must call OS fsync"
     );
     let path = std::env::temp_dir().join(format!(
         "nucleus-non-test-durability-{{}}.tmp",
@@ -74,9 +72,31 @@ fn main() {{
     )
 }
 
-fn compile_harness(source: &Path, out: &Path, extra_args: &[&str]) -> Output {
+fn worker_thread_test_harness(durability_path: &Path) -> String {
+    let path = escaped_path(durability_path);
+    format!(
+        r#"
+#[path = "{path}"]
+mod durability;
+
+#[test]
+fn worker_thread_can_activate_elision() {{
+    assert!(!durability::is_fsync_elided());
+    std::thread::spawn(|| {{
+        enable_test_fsync_elision!();
+        assert!(durability::is_fsync_elided());
+    }})
+    .join()
+    .expect("worker thread join");
+    assert!(durability::is_fsync_elided());
+}}
+"#
+    )
+}
+
+fn compile_rustc(source: &Path, out: &Path, extra_args: &[&str]) -> Output {
     Command::new(rustc())
-        .args(["--edition=2024", "--crate-type=bin"])
+        .arg("--edition=2024")
         .args(extra_args)
         .arg("-o")
         .arg(out)
@@ -85,15 +105,15 @@ fn compile_harness(source: &Path, out: &Path, extra_args: &[&str]) -> Output {
         .expect("run rustc")
 }
 
-fn build_and_run_must_flush(source: &Path, out: &Path, extra_args: &[&str]) {
-    let build = compile_harness(source, out, extra_args);
+fn build_and_run(source: &Path, out: &Path, extra_args: &[&str]) {
+    let build = compile_rustc(source, out, extra_args);
     assert!(
         build.status.success(),
         "compile {} failed: {}",
         out.display(),
         String::from_utf8_lossy(&build.stderr)
     );
-    let run = Command::new(out).output().expect("run non-test binary");
+    let run = Command::new(out).output().expect("run harness binary");
     assert!(
         run.status.success(),
         "run {} failed: {}",
@@ -103,37 +123,27 @@ fn build_and_run_must_flush(source: &Path, out: &Path, extra_args: &[&str]) {
 }
 
 #[test]
-fn non_test_binaries_keep_durability_and_reject_test_activation() {
+fn release_and_default_builds_keep_durability_and_tests_activate_on_any_thread() {
     let scratch = std::env::temp_dir().join(format!(
-        "nucleus-durability-non-test-{}",
+        "nucleus-durability-boundary-{}",
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&scratch);
     fs::create_dir_all(&scratch).expect("create scratch dir");
     let main_rs = scratch.join("main.rs");
     let macro_rs = scratch.join("macro.rs");
-    let direct_rs = scratch.join("direct.rs");
-    fs::write(
-        &main_rs,
-        harness_source(&durability_source(), ActivationAttempt::None),
-    )
-    .expect("write harness");
-    fs::write(
-        &macro_rs,
-        harness_source(&durability_source(), ActivationAttempt::Macro),
-    )
-    .expect("write macro harness");
-    fs::write(
-        &direct_rs,
-        harness_source(&durability_source(), ActivationAttempt::DirectSetter),
-    )
-    .expect("write direct-setter harness");
+    let worker_rs = scratch.join("worker_test.rs");
+    fs::write(&main_rs, bin_harness(&durability_source(), false)).expect("write main harness");
+    fs::write(&macro_rs, bin_harness(&durability_source(), true)).expect("write macro harness");
+    fs::write(&worker_rs, worker_thread_test_harness(&durability_source()))
+        .expect("write worker test harness");
 
     // 1. A release build cannot compile with `test-elide-fsync` enabled.
-    let release_rejected = compile_harness(
+    let release_rejected = compile_rustc(
         &main_rs,
         &scratch.join("release-bad"),
         &[
+            "--crate-type=bin",
             "-C",
             "opt-level=2",
             "-C",
@@ -149,59 +159,88 @@ fn non_test_binaries_keep_durability_and_reject_test_activation() {
         "expected release compile_error message, got: {stderr}"
     );
 
-    // 2. A non-test debug binary WITH `test-elide-fsync` unified cannot invoke
-    //    `enable_test_fsync_elision!()`.
-    let debug_macro_rejected = compile_harness(
+    // 2. A non-test debug binary cannot invoke `enable_test_fsync_elision!()`.
+    let macro_rejected = compile_rustc(
         &macro_rs,
         &scratch.join("debug-macro-bad"),
         &[
+            "--crate-type=bin",
             "-C",
             "debug-assertions=on",
             "--cfg",
             "feature=\"test-elide-fsync\"",
         ],
     );
-    assert!(!debug_macro_rejected.status.success());
-    let macro_stderr = String::from_utf8_lossy(&debug_macro_rejected.stderr);
+    assert!(!macro_rejected.status.success());
+    let macro_stderr = String::from_utf8_lossy(&macro_rejected.stderr);
     assert!(
         macro_stderr.contains("can only be invoked in a `#[cfg(test)]` build"),
         "expected non-test compile_error message, got: {macro_stderr}"
     );
 
-    // 3. Calling the hidden setter directly from a non-test debug binary WITH
-    //    `test-elide-fsync` unified — even at a Cargo-shaped `deps/...-<16hex>`
-    //    executable path — still leaves durability enabled and flushes.
-    let deps_dir = scratch.join("deps");
-    fs::create_dir_all(&deps_dir).expect("create deps dir");
-    build_and_run_must_flush(
-        &direct_rs,
-        &deps_dir.join("probe-0123456789abcdef"),
+    // 3. Default debug build (without `test-elide-fsync`) always flushes.
+    build_and_run(
+        &main_rs,
+        &scratch.join("default-debug"),
+        &["--crate-type=bin", "-C", "debug-assertions=on"],
+    );
+
+    // 4. Default release build (without `test-elide-fsync`) always flushes.
+    build_and_run(
+        &main_rs,
+        &scratch.join("default-release"),
         &[
+            "--crate-type=bin",
+            "-C",
+            "opt-level=2",
+            "-C",
+            "debug-assertions=off",
+        ],
+    );
+
+    // 5. A real `--test` build with `test-elide-fsync` activates on worker threads.
+    build_and_run(
+        &worker_rs,
+        &scratch.join("worker-test"),
+        &[
+            "--test",
             "-C",
             "debug-assertions=on",
             "--cfg",
             "feature=\"test-elide-fsync\"",
         ],
-    );
-
-    // 4. A non-test debug binary WITH `test-elide-fsync` unified (no call) flushes.
-    build_and_run_must_flush(
-        &main_rs,
-        &scratch.join("debug-unified"),
-        &[
-            "-C",
-            "debug-assertions=on",
-            "--cfg",
-            "feature=\"test-elide-fsync\"",
-        ],
-    );
-
-    // 5. A non-test release binary (without the feature) flushes normally.
-    build_and_run_must_flush(
-        &main_rs,
-        &scratch.join("release-prod"),
-        &["-C", "opt-level=2", "-C", "debug-assertions=off"],
     );
 
     let _ = fs::remove_dir_all(&scratch);
+}
+
+#[test]
+fn workspace_manifests_only_enable_test_elide_fsync_in_dev_dependencies() {
+    let crates_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates directory")
+        .to_path_buf();
+    for entry in fs::read_dir(&crates_dir).expect("read crates dir") {
+        let manifest = entry.expect("dir entry").path().join("Cargo.toml");
+        if !manifest.is_file() {
+            continue;
+        }
+        let text = fs::read_to_string(&manifest).expect("read Cargo.toml");
+        let mut in_dependencies = false;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') {
+                in_dependencies =
+                    trimmed == "[dependencies]" || trimmed.ends_with(".dependencies]");
+                continue;
+            }
+            if in_dependencies {
+                assert!(
+                    !trimmed.contains("test-elide-fsync"),
+                    "{} enables test-elide-fsync in non-dev dependencies: {trimmed}",
+                    manifest.display()
+                );
+            }
+        }
+    }
 }
