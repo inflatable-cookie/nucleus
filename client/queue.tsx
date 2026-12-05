@@ -16,7 +16,7 @@ import {
   useProjectScope,
 } from "./project-scope-controls";
 import { useProjectSelectorActions } from "./project-selector-actions";
-import { rustPlanningProjects } from "./rust-contracts";
+import { rustLaneCheckinAnswer, rustLaneSequenceAuthorization, rustPlanningProjects } from "./rust-contracts";
 import { ProjectManagementView } from "./project-management-view";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as api from "../shared/contracts";
@@ -174,6 +174,8 @@ export function MainSurface({
   // wait for their own poll.
   const { stateQuery, state } = useBoardState(!(rustBoard && view === "planning"));
   const fetchProjects = useRpc(rustPlanningProjects);
+  const setSequenceAuthorization = useRpc(rustLaneSequenceAuthorization);
+  const answerCheckin = useRpc(rustLaneCheckinAnswer);
   const planningProjectQuery = useQuery({
     queryKey: ["nucleus", "planning-projects"],
     queryFn: () => fetchProjects({}),
@@ -540,6 +542,14 @@ export function MainSurface({
       onSaved={(saved) =>
         setLaneDraft((current) => draftAfterSave(current, saved))
       }
+      onOpenTask={selectRustTask}
+      onSequenceAuthorization={async (action) => {
+        try {
+          await setSequenceAuthorization({ ...planningLaneRef, action });
+        } finally {
+          void queryClient.invalidateQueries({ queryKey: ["nucleus", "plans"] });
+        }
+      }}
       onRetryDocument={() => void documentQuery.refetch()}
       readVersion={(version) =>
         fetchLaneDocument({
@@ -988,6 +998,14 @@ export function MainSurface({
                     leadsLoading={leadsQuery.isLoading}
                     decisions={decisionsQuery.data}
                     decisionsError={decisionsQuery.error}
+                    onAnswerCheckin={async (input) => {
+                      try {
+                        await answerCheckin(input);
+                      } finally {
+                        void queryClient.invalidateQueries({ queryKey: ["nucleus", "decisions"] });
+                        void queryClient.invalidateQueries({ queryKey: ["nucleus", "plans"] });
+                      }
+                    }}
                     projectForRepository={projectForRepository}
                     recordProject={recordProject}
                     selectedLeadId={selectedLeadId}

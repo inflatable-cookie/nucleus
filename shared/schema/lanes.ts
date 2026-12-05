@@ -2,6 +2,7 @@ import { z } from "zod";
 import { laneKeySchema } from "../schema/task-primitives";
 import { normalizeRepositoryOrigin } from "../lanes";
 import { briefDigestSchema } from "./briefs";
+import { laneSequenceSchema } from "./lane-sequences";
 
 /** The denormalised title and aim of one attached lane, in membership order, for prompts and detail. */
 export const laneContextSchema = z.object({ key: laneKeySchema, title: z.string(), aim: z.string() }).strict();
@@ -60,6 +61,7 @@ export const laneOutcomeSummarySchema = z.object({
 
 export const laneViewSchema = laneSchema.extend({
   project: z.string().min(1).optional(),
+  sequence: laneSequenceSchema.optional(),
   liveByPhase: z.record(z.string(), z.number()),
   attentionCount: z.number().int().nonnegative().optional(),
   liveByRepository: z.record(z.string(), z.number()),

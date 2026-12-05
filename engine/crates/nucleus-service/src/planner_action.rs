@@ -331,24 +331,66 @@ impl Service {
         InboxAnswerRequest {
             project,
             reason,
-            mut answer,
+            answer,
         }: InboxAnswerRequest,
     ) -> Result<Decision, ServiceError> {
-        let mut delegation = self.delegation(scope, &reason).await?;
+        let delegation = self.delegation(scope, &reason).await?;
         let project = delegation
             .state
             .planning_project(scope, Some(&project))?
             .to_owned();
+        self.record_instructed_inbox_answer(delegation, &project, id, answer)
+    }
+
+    pub(crate) async fn answer_checkin_for_planner(
+        &self,
+        scope: &ControllerScope,
+        project: Option<&str>,
+        id: &str,
+        option_id: String,
+        reason: &str,
+    ) -> Result<Decision, ServiceError> {
+        let delegation = self.delegation(scope, reason).await?;
+        let project = delegation
+            .state
+            .planning_project(scope, project)?
+            .to_owned();
+        let decision = delegation.state.store.checkin_decision_id(&project, id)?;
+        let answer = DecisionAnswerInput {
+            option_id,
+            answer: None,
+            based_on_option_id: None,
+            note: None,
+        };
+        self.record_instructed_inbox_answer(delegation, &project, &decision, answer)
+    }
+
+    fn record_instructed_inbox_answer(
+        &self,
+        mut delegation: Delegation<'_>,
+        project: &str,
+        id: &str,
+        mut answer: DecisionAnswerInput,
+    ) -> Result<Decision, ServiceError> {
         let prior = delegation
             .state
             .store
-            .decision(&project, id)?
+            .decision(project, id)?
             .ok_or(StoreError::PlanningMissing)?;
         if answer.note.is_some() {
             return Err(StoreError::PlanningInput.into());
         }
-        prior.validate_answer(&answer, &DecisionAnswerOrigin::Instructed)?;
         answer.note = Some(delegation.reason.to_owned());
+        if prior.checkin.is_some()
+            && let Some(recorded) = &prior.answer
+        {
+            return if recorded.input == answer {
+                Ok(prior)
+            } else {
+                Err(StoreError::PlanningConflict.into())
+            };
+        }
+        prior.validate_answer(&answer, &DecisionAnswerOrigin::Instructed)?;
         let record = delegation.begin(
             "decision.answer",
             &format!("{project}/{id}"),
@@ -356,7 +398,7 @@ impl Service {
         )?;
         let answered = self.record_decision_answer(
             &mut delegation.state,
-            &project,
+            project,
             id,
             answer,
             DecisionAnswerSource::Instructed {

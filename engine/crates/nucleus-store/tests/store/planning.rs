@@ -628,6 +628,7 @@ fn legacy_duplicate_decision_labels_remain_answerable_by_id() {
         created_at_ms: 10,
         answer: None,
         task: None,
+        checkin: None,
         withdrawn: false,
     };
     let db = Connection::open(storage.database().path().join("engine.sqlite"))

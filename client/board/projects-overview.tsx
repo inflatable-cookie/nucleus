@@ -8,7 +8,7 @@ import type {
   LaneView,
   TaskSummary,
 } from "../../shared/contracts";
-import { roadmapView } from "../../shared/planning-tab";
+import { roadmapView, type RoadmapStep } from "../../shared/planning-tab";
 import {
   PLAN_HORIZONS,
   horizonTitle,
@@ -53,6 +53,7 @@ import {
   type RustTask,
 } from "../web/rust-board";
 import { CardProject } from "./cards";
+import { LaneSequenceProgress } from "../lane-sequence";
 import { RustListRows, type InboxListProps } from "./inbox-list";
 import { TriageLeadCard } from "./triage-lead-card";
 
@@ -362,7 +363,7 @@ function ProjectColumn({
         contentContainerStyle={{ gap: space.xs, paddingBottom: space.sm }}
       >
         {tab === "plan" ? (
-          <ProjectPlanRows c={c} column={column} selection={lanes} />
+          <ProjectPlanRows c={c} column={column} selection={lanes} onOpenTask={rust.onSelect} />
         ) : empty ? (
           <Text style={{ ...muted(c), textAlign: "center", padding: space.md }}>
             {emptyText[tab]}
@@ -652,9 +653,11 @@ function ProjectPlanRows({
   c,
   column,
   selection,
+  onOpenTask,
 }: {
   c: Colors;
   column: ProjectOverviewColumn;
+  onOpenTask: (id: string) => void;
   selection: {
     selected: { key: string; project: string } | null;
     onSelect: (key: string, project: string) => void;
@@ -666,77 +669,75 @@ function ProjectPlanRows({
         Loading…
       </Text>
     );
-  if (!column.plan)
-    return (
-      <Text style={{ ...muted(c), textAlign: "center", padding: space.md }}>
-        No planned lanes
-      </Text>
-    );
+  const entries = column.plan?.entries ?? [];
   const roadmap = roadmapView({
-    entries: column.plan.entries,
-    unplanned: [],
+    entries,
+    unplanned: column.lanes
+      .filter((lane) => lane.sequence && !entries.some((entry) => entry.lane === lane.key))
+      .map((lane) => ({ lane: lane.key, note: "", horizon: "later" })),
     lanes: column.lanes,
     leads: [],
   });
-  if (!column.plan.entries.length)
+  if (!entries.length && !roadmap.unplanned.length)
     return (
       <Text style={{ ...muted(c), textAlign: "center", padding: space.md }}>
         No planned lanes
       </Text>
     );
+  const row = (step: RoadmapStep) => {
+    const lane = column.lanes.find((item) => item.key === step.lane);
+    const selected =
+      selection.selected?.key === step.lane &&
+      selection.selected.project === column.project.key;
+    const attention = lane ? laneAttention(lane) : 0;
+    const surface = {
+      borderRadius: radius.card,
+      backgroundColor: roles(c).section,
+      borderWidth: 1,
+      borderColor: selected ? c.accent : roles(c).hairline,
+    };
+    const header = (
+      <SurfacePress
+        key={step.lane}
+        c={c}
+        label={`${step.title} lane`}
+        selected={selected}
+        onPress={() => selection.onSelect(step.lane, column.project.key)}
+        style={{ padding: space.sm, gap: space.xxs, ...(lane?.sequence ? {} : surface) }}
+      >
+        <Text style={{ color: c.foreground, fontWeight: "600" }}>{step.title}</Text>
+        {!lane?.sequence && (
+          <Text style={muted(c)}>
+            {attention ? `${attention} need you` : lane
+              ? lane.status[0].toUpperCase() + lane.status.slice(1) : "Planned"}
+          </Text>
+        )}
+        {step.note || step.doneWhen ? (
+          <Text numberOfLines={2} style={muted(c)}>{step.note || step.doneWhen}</Text>
+        ) : null}
+      </SurfacePress>
+    );
+    return lane?.sequence ? (
+      <View key={step.lane} style={surface}>
+        {header}
+        <View style={{ paddingHorizontal: space.sm, paddingBottom: space.sm }}>
+          <LaneSequenceProgress sequence={lane.sequence} onOpenTask={onOpenTask} c={c} />
+        </View>
+      </View>
+    ) : header;
+  };
+  const groups = [
+    ...PLAN_HORIZONS.map((horizon) => ({ title: horizonTitle(horizon), steps: roadmap[horizon] })),
+    { title: "Other sequenced lanes", steps: roadmap.unplanned },
+  ];
   return (
     <>
-      {PLAN_HORIZONS.map((horizon) =>
-        roadmap[horizon].length ? (
-          <View key={horizon} style={{ gap: space.xxs }}>
-            <Text style={{ ...muted(c), paddingHorizontal: space.xs }}>
-              {horizonTitle(horizon)}
-            </Text>
-            {roadmap[horizon].map((step) => {
-              const lane = column.lanes.find((item) => item.key === step.lane);
-              const selected =
-                selection.selected?.key === step.lane &&
-                selection.selected.project === column.project.key;
-              const attention = lane ? laneAttention(lane) : 0;
-              return (
-                <SurfacePress
-                  key={step.lane}
-                  c={c}
-                  label={`${step.title} lane`}
-                  selected={selected}
-                  onPress={() =>
-                    selection.onSelect(step.lane, column.project.key)
-                  }
-                  style={{
-                    padding: space.sm,
-                    gap: space.xxs,
-                    borderRadius: radius.card,
-                    backgroundColor: roles(c).section,
-                    borderWidth: 1,
-                    borderColor: selected ? c.accent : roles(c).hairline,
-                  }}
-                >
-                  <Text style={{ color: c.foreground, fontWeight: "600" }}>
-                    {step.title}
-                  </Text>
-                  <Text style={muted(c)}>
-                    {attention
-                      ? `${attention} need you`
-                      : lane
-                        ? lane.status[0].toUpperCase() + lane.status.slice(1)
-                        : "Planned"}
-                  </Text>
-                  {step.note || step.doneWhen ? (
-                    <Text numberOfLines={2} style={muted(c)}>
-                      {step.note || step.doneWhen}
-                    </Text>
-                  ) : null}
-                </SurfacePress>
-              );
-            })}
-          </View>
-        ) : null,
-      )}
+      {groups.filter((group) => group.steps.length > 0).map(({ title, steps }) => (
+        <View key={title} style={{ gap: space.xxs }}>
+          <Text style={{ ...muted(c), paddingHorizontal: space.xs }}>{title}</Text>
+          {steps.map(row)}
+        </View>
+      ))}
     </>
   );
 }

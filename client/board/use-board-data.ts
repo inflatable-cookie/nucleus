@@ -165,7 +165,18 @@ export function usePlanningData({
           }
         }
         recentOutcomes.sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""));
-        const view = { ...lane, liveByPhase, attentionCount: live.filter(needsAttention).length, terminalCount: recentOutcomes.length, recentOutcomes };
+        const sequence = lane.sequence && { ...lane.sequence, tasks: { ...lane.sequence.tasks } };
+        if (sequence) {
+          for (const task of rows) {
+            if (sequence.tasks[task.identity.id] && task.phase) {
+              sequence.tasks[task.identity.id] = {
+                reference: task.reference ?? task.identity.reference,
+                phase: task.phase,
+              };
+            }
+          }
+        }
+        const view = { ...lane, sequence, liveByPhase, attentionCount: live.filter(needsAttention).length, terminalCount: recentOutcomes.length, recentOutcomes };
         if (rustTasks) members.set(view, live);
         return view;
       });

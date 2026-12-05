@@ -36,6 +36,7 @@ import {
   type Colors,
 } from "./controls";
 import { ReopenHelp } from "./lane-mark-done";
+import { LaneSequenceProgress } from "./lane-sequence";
 import {
   cardRow,
   planningRead,
@@ -239,17 +240,19 @@ export function LaneCard({
   step,
   lane,
   onOpen,
+  onOpenTask,
   c,
 }: {
   step: RoadmapStep;
   lane?: LaneView;
   onOpen: () => void;
+  onOpenTask?: (id: string) => void;
   c: Colors;
 }) {
   const r = roles(c);
   const fill = useCardFill(c);
   const attention = lane ? laneAttention(lane) : 0;
-  return (
+  const content = (
     <SurfacePress
       label={`Open lane ${step.title}`}
       onPress={onOpen}
@@ -258,7 +261,7 @@ export function LaneCard({
       style={{
         gap: space.xs,
         padding: space.sm,
-        backgroundColor: fill,
+        backgroundColor: lane?.sequence ? undefined : fill,
       }}
     >
       <View
@@ -306,7 +309,7 @@ export function LaneCard({
           {step.aim}
         </Text>
       )}
-      {lane && <LaneProgress lane={lane} c={c} />}
+      {lane && !lane.sequence && <LaneProgress lane={lane} c={c} />}
       {(step.doneWhen || step.doneWhenMissing) && (
         <View
           style={{ paddingTop: space.xxs }}
@@ -330,6 +333,14 @@ export function LaneCard({
       )}
     </SurfacePress>
   );
+  return lane?.sequence ? (
+    <View style={{ backgroundColor: fill, borderRadius: radius.panel }}>
+      {content}
+      <View style={{ paddingHorizontal: space.sm, paddingBottom: space.sm }}>
+        <LaneSequenceProgress sequence={lane.sequence} onOpenTask={onOpenTask} c={c} />
+      </View>
+    </View>
+  ) : content;
 }
 
 /** The trail back from a lane page: Planning › Project › Lane. */
@@ -815,13 +826,6 @@ export function ProjectRoadmapView({
   const stale = Boolean(latest && error);
   const name = project.name;
   const scopedLanes = lanes.filter((lane) => !lane.project || lane.project === project.key);
-  const roadmap = roadmapView({
-    entries: latest?.entries ?? [],
-    unplanned: [],
-    done: latest?.done,
-    lanes: scopedLanes,
-    leads,
-  });
   const laneFor = (key: string) => scopedLanes.find((lane) => lane.key === key);
   // "Not in the plan yet" is against the latest save as stored: a lane that joined the
   // live projection after it is not planned until a save names it.
@@ -836,6 +840,15 @@ export function ProjectRoadmapView({
       !planned.has(lane.key) &&
       (lane.status === "active" || lane.status === "paused"),
   );
+  const roadmap = roadmapView({
+    entries: latest?.entries ?? [],
+    unplanned: scopedLanes
+      .filter((lane) => lane.sequence && !planned.has(lane.key))
+      .map(({ key }) => ({ lane: key, note: "", horizon: "later" })),
+    done: latest?.done,
+    lanes: scopedLanes,
+    leads,
+  });
   const sideBySide = roadmapSideBySide(width, forceStacked);
   const stacked = !sideBySide;
   const column = (horizon: PlanHorizon) => {
@@ -848,6 +861,7 @@ export function ProjectRoadmapView({
             step={step}
             lane={laneFor(step.lane)}
             onOpen={() => onOpenLane(step.lane)}
+            onOpenTask={onOpenTask}
             c={c}
           />
         ))}
@@ -1101,6 +1115,17 @@ export function ProjectRoadmapView({
           </Text>
         )}
       <CappedScroll active={sideBySide}>
+        {roadmap.unplanned.length > 0 && (
+          <View style={{ gap: space.xs, paddingBottom: space.sm }}>
+            <GroupHeader title="Other sequenced lanes" c={c} />
+            {roadmap.unplanned.map((step) => (
+              <LaneCard
+                key={step.lane} step={step} lane={laneFor(step.lane)}
+                onOpen={() => onOpenLane(step.lane)} onOpenTask={onOpenTask} c={c}
+              />
+            ))}
+          </View>
+        )}
         {roadmap.done.length > 0 && (
           <View
             accessibilityLabel="Finished lanes"
@@ -1128,37 +1153,41 @@ export function ProjectRoadmapView({
                   rowGap: space.xxs,
                 }}
               >
-                {roadmap.done.map((item) => (
-                  <View
-                    key={item.lane}
-                    style={{ minWidth: planningRead.finishedMin, gap: space.xxs }}
-                  >
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Open lane ${item.title}, ${item.status === "done" ? "finished" : "abandoned"}`}
-                      onPress={() => onOpenLane(item.lane)}
+                {roadmap.done.map((item) => {
+                  const sequence = laneFor(item.lane)?.sequence;
+                  return (
+                    <View
+                      key={item.lane}
+                      style={{ minWidth: planningRead.finishedMin, gap: space.xxs }}
                     >
-                      <Text style={{ ...body(c), color: r.muted }}>
-                        {item.status === "done" ? "✓" : "✕"} {item.title}
-                        {item.closedAt ? ` · ${item.closedAt.slice(0, 10)}` : ""}
-                      </Text>
-                    </Pressable>
-                    {item.note ? <Text style={{ ...body(c), color: r.muted }}>{item.note}</Text> : null}
-                    {onReopenLane && (
-                      <View style={row}>
-                        <Button
-                          small
-                          c={c}
-                          text="Reopen"
-                          label={`Reopen lane ${item.title}`}
-                          disabled={busy || stale}
-                          onPress={() => onReopenLane(item.lane)}
-                        />
-                        <ReopenHelp c={c} laneTitle={item.title} />
-                      </View>
-                    )}
-                  </View>
-                ))}
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Open lane ${item.title}, ${item.status === "done" ? "finished" : "abandoned"}`}
+                        onPress={() => onOpenLane(item.lane)}
+                      >
+                        <Text style={{ ...body(c), color: r.muted }}>
+                          {item.status === "done" ? "✓" : "✕"} {item.title}
+                          {item.closedAt ? ` · ${item.closedAt.slice(0, 10)}` : ""}
+                        </Text>
+                      </Pressable>
+                      {item.note ? <Text style={{ ...body(c), color: r.muted }}>{item.note}</Text> : null}
+                      {sequence && <LaneSequenceProgress sequence={sequence} onOpenTask={onOpenTask} c={c} />}
+                      {onReopenLane && (
+                        <View style={row}>
+                          <Button
+                            small
+                            c={c}
+                            text="Reopen"
+                            label={`Reopen lane ${item.title}`}
+                            disabled={busy || stale}
+                            onPress={() => onReopenLane(item.lane)}
+                          />
+                          <ReopenHelp c={c} laneTitle={item.title} />
+                        </View>
+                      )}
+                    </View>
+                  );
+                })}
               </View>
             )}
           </View>

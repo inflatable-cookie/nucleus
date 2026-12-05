@@ -22,9 +22,12 @@ pub(super) use self::{
     wakeups::settle_wakeups,
 };
 
-use super::sequence::read_sequence;
 use super::{
     ItemSource, ItemState, LaneSequence, SequenceAuthorization, SequenceStep, item_row, source_task,
+};
+use super::{
+    sequence::read_sequence,
+    sequence_handoff::{CheckinKind, ensure_checkin},
 };
 use crate::{Store, StoreError, TaskRow, read_task_row};
 
@@ -110,7 +113,7 @@ impl Store {
                  AND (EXISTS (SELECT 1 FROM lane_authorizations a WHERE a.project_id=r.project_id
                       AND a.lane_key=r.lane_key AND a.revision=r.revision AND a.state='active')
                       OR EXISTS (SELECT 1 FROM lane_steps s WHERE s.project_id=r.project_id
-                          AND s.lane_key=r.lane_key AND s.revision=r.revision AND s.status IN ('active','halted')))",
+                          AND s.lane_key=r.lane_key AND s.revision=r.revision AND s.status IN ('active','halted','reached')))",
             )?;
             query
                 .query_map([], |row| {
@@ -182,6 +185,18 @@ fn reconcile(
             .unwrap_or_default();
         return open_barrier(tx, barrier, predecessor, evidence, now);
     }
+    let checkin_created = if let Some(id) = &barrier.sequence.material_drift_wakeup_id {
+        let wake = wakeup_payload(tx, id)?;
+        ensure_checkin(
+            tx,
+            &wake,
+            barrier.sequence.revision,
+            CheckinKind::MaterialDrift,
+            now,
+        )?
+    } else {
+        false
+    };
     if barrier.authorization().is_none() && barrier.step.status == "pending" {
         return Ok(false);
     }
@@ -192,13 +207,13 @@ fn reconcile(
     };
     let evidence = stage_evidence(tx, barrier, previous.as_ref(), wait)?;
     if has_block(&evidence) {
-        return halt(tx, barrier, evidence, now);
+        return Ok(halt(tx, barrier, evidence, now)? || checkin_created);
     }
     if !evidence.is_empty() && evidence.iter().all(|lead| lead.state == "done") {
         return finish_stage(tx, barrier, evidence, now);
     }
     if barrier.step.status == "halted" && barrier.authorization().is_none() {
-        return Ok(false);
+        return Ok(checkin_created);
     }
     let recovered = barrier.step.status == "halted";
     if recovered {
@@ -551,8 +566,26 @@ fn open_barrier(
             now,
         },
     )?;
+    let payload: String = tx.query_row(
+        "SELECT payload FROM lane_step_wakeups WHERE project_id=?1 AND lane_key=?2 AND revision=?3
+         AND step_id=?4 AND transition='reached'",
+        params![
+            barrier.project,
+            barrier.lane,
+            barrier.sequence.revision,
+            barrier.step.id
+        ],
+        |row| row.get(0),
+    )?;
+    let checkin = ensure_checkin(
+        tx,
+        &serde_json::from_str(&payload)?,
+        barrier.sequence.revision,
+        CheckinKind::Checkpoint,
+        now,
+    )?;
     end_authorization(tx, barrier, "Checkpoint reached", now)?;
-    Ok(changed || recorded)
+    Ok(changed || recorded || checkin)
 }
 
 fn end_authorization(
@@ -594,4 +627,52 @@ fn ready(
             now,
         },
     )
+}
+
+fn wakeup_payload(db: &Connection, id: &str) -> Result<LaneWakeup, StoreError> {
+    let payload: String = db.query_row(
+        "SELECT payload FROM lane_step_wakeups WHERE id=?1",
+        [id],
+        |row| row.get(0),
+    )?;
+    Ok(serde_json::from_str(&payload)?)
+}
+
+pub(super) fn record_checkin_wakeup(
+    tx: &Transaction<'_>,
+    sequence: &LaneSequence,
+    project: &str,
+    lane: &str,
+    step_id: &str,
+    direction: Option<&str>,
+    now: i64,
+) -> Result<(), StoreError> {
+    let step = sequence
+        .steps
+        .iter()
+        .find(|step| step.id == step_id)
+        .ok_or(StoreError::PlanningConflict)?;
+    let transition = if direction.is_some() {
+        Transition::Redirected
+    } else {
+        Transition::Drained
+    };
+    record_wakeup(
+        tx,
+        &Barrier {
+            project,
+            lane,
+            sequence,
+            step,
+        },
+        Wakeup {
+            transition,
+            cause: direction.unwrap_or_default(),
+            predecessor: Some(step_id),
+            successor: None,
+            evidence: Vec::new(),
+            now,
+        },
+    )?;
+    Ok(())
 }
