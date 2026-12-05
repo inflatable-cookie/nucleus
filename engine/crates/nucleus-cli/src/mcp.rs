@@ -11,6 +11,8 @@ const DEFAULT_TOKEN_ENV: &str = "NUCLEUS_MCP_TOKEN";
 const PARSE_ERROR: i64 = -32700;
 const INTERNAL_ERROR: i64 = -32603;
 const AUTHENTICATION_FAILED: i64 = -32001;
+const OUTCOME_UNKNOWN: i64 = -32002;
+const REQUEST_TIMEOUT: Duration = Duration::from_mins(5);
 
 #[derive(ClapArgs)]
 pub(super) struct Args {
@@ -36,7 +38,7 @@ pub(super) async fn run(endpoint: SocketAddr, args: Args) -> Result<()> {
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
-        .timeout(Duration::from_mins(1))
+        .timeout(REQUEST_TIMEOUT)
         .build()?;
     let url = format!("http://{endpoint}/mcp");
 
@@ -49,8 +51,12 @@ pub(super) async fn run(endpoint: SocketAddr, args: Args) -> Result<()> {
         let message: Value = match serde_json::from_str(&line) {
             Ok(value) => value,
             Err(error) => {
-                let response =
-                    jsonrpc_error(&Value::Null, PARSE_ERROR, format!("parse error: {error}"));
+                let response = jsonrpc_error(
+                    &Value::Null,
+                    PARSE_ERROR,
+                    format!("parse error: {error}"),
+                    None,
+                );
                 write_json_line(&mut stdout, &response).await?;
                 continue;
             }
@@ -84,16 +90,36 @@ async fn forward_message(
             let detail = redact_token(&error.to_string(), token);
             eprintln!("nucleus mcp: request to {url} failed: {detail}");
             if let Some(id) = error_id {
-                write_json_line(
-                    stdout,
-                    &jsonrpc_error(&id, INTERNAL_ERROR, "Nucleus MCP service request failed"),
-                )
-                .await?;
+                let rpc_error = if error.is_connect() {
+                    jsonrpc_error(
+                        &id,
+                        INTERNAL_ERROR,
+                        "Could not connect to Nucleus MCP service; the request was not sent",
+                        Some(json!({ "outcome": "not_sent", "retryable": true })),
+                    )
+                } else {
+                    unknown_outcome_error(
+                        &id,
+                        None,
+                        "Outcome unknown: the Nucleus MCP request may have completed before the connection timed out or closed. Read current state (such as plan_get, items_list, tasks_list, or task_next) before retrying any write.",
+                    )
+                };
+                write_json_line(stdout, &rpc_error).await?;
             }
             return Ok(());
         }
     };
 
+    forward_http_response(url, token, response, error_id.as_ref(), stdout).await
+}
+
+async fn forward_http_response(
+    url: &str,
+    token: &str,
+    response: reqwest::Response,
+    error_id: Option<&Value>,
+    stdout: &mut BufWriter<Stdout>,
+) -> Result<()> {
     let status = response.status();
     if status == StatusCode::ACCEPTED {
         return Ok(());
@@ -103,9 +129,10 @@ async fn forward_message(
             write_json_line(
                 stdout,
                 &jsonrpc_error(
-                    &id,
+                    id,
                     AUTHENTICATION_FAILED,
                     "MCP authentication failed: invalid or revoked token",
+                    None,
                 ),
             )
             .await?;
@@ -113,20 +140,45 @@ async fn forward_message(
         return Err("MCP authentication failed: invalid or revoked token".into());
     }
 
-    let body = response.bytes().await?;
+    let body = match response.bytes().await {
+        Ok(body) => body,
+        Err(error) => {
+            let detail = redact_token(&error.to_string(), token);
+            eprintln!("nucleus mcp: response body from {url} (HTTP {status}) failed: {detail}");
+            if let Some(id) = error_id {
+                let rpc_error = unknown_outcome_error(
+                    id,
+                    Some(status),
+                    format!(
+                        "Outcome unknown: the Nucleus MCP response body was lost (HTTP {status}). The operation may have committed; read current state (such as plan_get, items_list, tasks_list, or task_next) before retrying any write."
+                    ),
+                );
+                write_json_line(stdout, &rpc_error).await?;
+            }
+            return Ok(());
+        }
+    };
     if body.is_empty() {
         if !status.is_success() {
             eprintln!("nucleus mcp: endpoint returned HTTP {status} with empty body");
             if let Some(id) = error_id {
-                write_json_line(
-                    stdout,
-                    &jsonrpc_error(
-                        &id,
+                let rpc_error = if is_uncertain_http_status(status) {
+                    unknown_outcome_error(
+                        id,
+                        Some(status),
+                        format!(
+                            "Outcome unknown: the Nucleus MCP endpoint returned HTTP {status} without a response body. Read current state before retrying any write."
+                        ),
+                    )
+                } else {
+                    jsonrpc_error(
+                        id,
                         INTERNAL_ERROR,
                         format!("Nucleus MCP endpoint returned HTTP {status}"),
-                    ),
-                )
-                .await?;
+                        None,
+                    )
+                };
+                write_json_line(stdout, &rpc_error).await?;
             }
         }
         return Ok(());
@@ -137,19 +189,50 @@ async fn forward_message(
         Err(error) => {
             eprintln!("nucleus mcp: invalid JSON response from endpoint (HTTP {status}): {error}");
             if let Some(id) = error_id {
-                write_json_line(
-                    stdout,
-                    &jsonrpc_error(
-                        &id,
+                let rpc_error = if status.is_success() || is_uncertain_http_status(status) {
+                    unknown_outcome_error(
+                        id,
+                        Some(status),
+                        format!(
+                            "Outcome unknown: the Nucleus MCP server returned an unreadable response (HTTP {status}). Read current state before retrying any write."
+                        ),
+                    )
+                } else {
+                    jsonrpc_error(
+                        id,
                         INTERNAL_ERROR,
                         format!("invalid MCP server response (HTTP {status})"),
-                    ),
-                )
-                .await?;
+                        None,
+                    )
+                };
+                write_json_line(stdout, &rpc_error).await?;
             }
         }
     }
     Ok(())
+}
+
+fn is_uncertain_http_status(status: StatusCode) -> bool {
+    status.is_server_error() || status == StatusCode::REQUEST_TIMEOUT
+}
+
+fn unknown_outcome_error(
+    id: &Value,
+    status: Option<StatusCode>,
+    message: impl Into<String>,
+) -> Value {
+    let data = match status {
+        Some(status) => json!({
+            "outcome": "unknown",
+            "httpStatus": status.as_u16(),
+            "retryable": false,
+        }),
+        None => json!({
+            "outcome": "unknown",
+            "retryable": false,
+        }),
+    };
+    jsonrpc_error(id, OUTCOME_UNKNOWN, message, Some(data))
 }
 
 fn resolve_token(args: &Args) -> Result<String> {
@@ -175,14 +258,18 @@ fn request_id_for_error(message: &Value) -> Option<Value> {
     }
 }
 
-fn jsonrpc_error(id: &Value, code: i64, message: impl Into<String>) -> Value {
+fn jsonrpc_error(id: &Value, code: i64, message: impl Into<String>, data: Option<Value>) -> Value {
+    let mut error = serde_json::Map::from_iter([
+        ("code".into(), json!(code)),
+        ("message".into(), json!(message.into())),
+    ]);
+    if let Some(data) = data {
+        error.insert("data".into(), data);
+    }
     json!({
         "jsonrpc": "2.0",
         "id": id,
-        "error": {
-            "code": code,
-            "message": message.into(),
-        }
+        "error": Value::Object(error),
     })
 }
 

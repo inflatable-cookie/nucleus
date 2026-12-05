@@ -8,8 +8,8 @@ use nucleus_store::{EngineSettings, ProjectSettings, Projects, RepositorySetting
 use reqwest::{Client, header};
 use serde_json::{Value, json};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
-    net::TcpListener,
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines},
+    net::{TcpListener, TcpStream},
     process::{ChildStdin, ChildStdout, Command},
     task::JoinHandle,
     time::timeout,
@@ -418,4 +418,242 @@ async fn nucleus_mcp_reports_clean_errors_for_missing_invalid_and_revoked_tokens
     let (token_id, token) = server.create_token("revoked-client").await;
     server.revoke_token(&token_id).await;
     assert_rejected_token(server.address, &token).await;
+}
+
+#[derive(Clone, Copy)]
+enum FaultyResponse {
+    DropBeforeHeaders,
+    TruncateBody,
+}
+
+async fn read_http_request(stream: &mut TcpStream) -> (String, Vec<u8>) {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 1024];
+    let header_end = loop {
+        let n = stream.read(&mut chunk).await.expect("read socket");
+        assert!(n > 0, "unexpected EOF reading HTTP request");
+        buffer.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+    };
+    let head = String::from_utf8_lossy(&buffer[..header_end]).into_owned();
+    let content_length = head
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().ok())
+                .flatten()
+        })
+        .unwrap_or(0);
+    while buffer.len() < header_end + content_length {
+        let n = stream.read(&mut chunk).await.expect("read body");
+        assert!(n > 0, "unexpected EOF reading HTTP body");
+        buffer.extend_from_slice(&chunk[..n]);
+    }
+    (
+        head,
+        buffer[header_end..header_end + content_length].to_vec(),
+    )
+}
+
+async fn spawn_faulty_proxy(
+    upstream: SocketAddr,
+    fault: FaultyResponse,
+) -> (SocketAddr, JoinHandle<()>) {
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("proxy bind");
+    let proxy_addr = listener.local_addr().expect("proxy addr");
+    let task = tokio::spawn(async move {
+        let mut request_index = 0usize;
+        while let Ok((mut client_stream, _)) = listener.accept().await {
+            request_index += 1;
+            let current = request_index;
+            tokio::spawn(async move {
+                let (head, body) = read_http_request(&mut client_stream).await;
+                let auth = head
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("authorization")
+                            .then(|| value.trim().to_owned())
+                    })
+                    .expect("authorization header");
+                let upstream_resp = Client::builder()
+                    .no_proxy()
+                    .build()
+                    .unwrap()
+                    .post(format!("http://{upstream}/mcp"))
+                    .header(header::AUTHORIZATION, auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(body)
+                    .send()
+                    .await
+                    .expect("forward to upstream");
+                let status = upstream_resp.status();
+                let resp_bytes = upstream_resp.bytes().await.expect("upstream bytes");
+
+                // Commit the first request (`item_add`) upstream, then drop the response.
+                if current == 1 {
+                    match fault {
+                        FaultyResponse::DropBeforeHeaders => {
+                            let _ = client_stream.shutdown().await;
+                            return;
+                        }
+                        FaultyResponse::TruncateBody => {
+                            let partial = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{{\"jsonrpc\":\"2.0\",",
+                                resp_bytes.len().max(200)
+                            );
+                            let _ = client_stream.write_all(partial.as_bytes()).await;
+                            let _ = client_stream.shutdown().await;
+                            return;
+                        }
+                    }
+                }
+
+                let response_head = format!(
+                    "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+                    status.as_u16(),
+                    status.canonical_reason().unwrap_or("OK"),
+                    resp_bytes.len()
+                );
+                let _ = client_stream.write_all(response_head.as_bytes()).await;
+                let _ = client_stream.write_all(&resp_bytes).await;
+            });
+        }
+    });
+    (proxy_addr, task)
+}
+
+async fn verify_committed_write_fault(fault: FaultyResponse, title: &str) {
+    let server = TestMcpServer::start().await;
+    let (_id, token) = server.create_token("fault-proxy").await;
+    let (proxy_addr, proxy_task) = spawn_faulty_proxy(server.address, fault).await;
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nucleus"))
+        .args([
+            "mcp",
+            "--endpoint",
+            &proxy_addr.to_string(),
+            "--token",
+            &token,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spawn nucleus mcp");
+
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut lines = BufReader::new(child.stdout.take().expect("stdout")).lines();
+
+    let write_err = rpc_round_trip(
+        &mut stdin,
+        &mut lines,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "item_add",
+                "arguments": {
+                    "project": PROJECT_KEY,
+                    "kind": "lead",
+                    "title": title,
+                    "body": "Committed upstream before response loss."
+                }
+            }
+        }),
+    )
+    .await;
+    assert_eq!(write_err["id"], 10);
+    assert_eq!(write_err["error"]["code"], -32002);
+    assert_eq!(write_err["error"]["data"]["outcome"], "unknown");
+    assert_eq!(write_err["error"]["data"]["retryable"], false);
+    let message = write_err["error"]["message"].as_str().expect("message");
+    assert!(message.contains("Outcome unknown"), "{message}");
+    assert!(message.contains("before retrying"), "{message}");
+
+    // Stdio loop remains healthy and lets the client reconcile current state.
+    let items = rpc_round_trip(
+        &mut stdin,
+        &mut lines,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": { "name": "items_list", "arguments": { "project": PROJECT_KEY } }
+        }),
+    )
+    .await;
+    assert_eq!(items["id"], 11);
+    assert_eq!(items["result"]["isError"], false);
+    assert_eq!(
+        items["result"]["structuredContent"]["items"][0]["title"],
+        title
+    );
+
+    drop(stdin);
+    let status = timeout(Duration::from_secs(5), child.wait())
+        .await
+        .expect("exit timeout")
+        .expect("wait");
+    assert!(status.success());
+    proxy_task.abort();
+}
+
+#[tokio::test]
+async fn nucleus_mcp_preserves_unknown_outcome_when_committed_write_loses_headers_or_body() {
+    verify_committed_write_fault(
+        FaultyResponse::DropBeforeHeaders,
+        "Committed before header drop",
+    )
+    .await;
+    verify_committed_write_fault(FaultyResponse::TruncateBody, "Committed before body drop").await;
+}
+
+#[tokio::test]
+async fn nucleus_mcp_distinguishes_connect_failure_from_unknown_outcome() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
+    let closed_addr = listener.local_addr().expect("addr");
+    drop(listener);
+    let token = format!("nmcp_{}", "a".repeat(64));
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nucleus"))
+        .args([
+            "mcp",
+            "--endpoint",
+            &closed_addr.to_string(),
+            "--token",
+            &token,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spawn nucleus mcp");
+
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut lines = BufReader::new(child.stdout.take().expect("stdout")).lines();
+    let err = rpc_round_trip(
+        &mut stdin,
+        &mut lines,
+        &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+    )
+    .await;
+    assert_eq!(err["id"], 1);
+    assert_eq!(err["error"]["code"], -32603);
+    assert_eq!(err["error"]["data"]["outcome"], "not_sent");
+    assert_eq!(err["error"]["data"]["retryable"], true);
+    drop(stdin);
+    let status = timeout(Duration::from_secs(5), child.wait())
+        .await
+        .expect("exit timeout")
+        .expect("wait");
+    assert!(status.success());
 }

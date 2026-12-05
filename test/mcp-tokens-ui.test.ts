@@ -162,3 +162,141 @@ test("McpTokensSettings lists active and revoked tokens, copies endpoint, create
     true,
   );
 });
+
+test("McpTokensSettings reconciles committed creates and revokes when responses are lost", async (t) => {
+  const { McpTokensSettings } = await import("../client/web/mcp-tokens");
+  const createdMs = 1_800_000_000_000;
+  const revokedMs = 1_800_005_000_000;
+  let tokens: McpToken[] = [];
+  let createCalls = 0;
+  let revokeCalls = 0;
+  let failGet = false;
+  let dropCreateResponse = false;
+  let dropRevokeResponse = false;
+
+  const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    const body = typeof init?.body === "string" ? init.body : undefined;
+
+    if (method === "GET" && url === "/api/engine/settings/mcp-tokens") {
+      if (failGet) {
+        throw new Error("socket hang up");
+      }
+      return Response.json(tokens);
+    }
+    if (method === "POST" && url === "/api/engine/settings/mcp-tokens") {
+      createCalls += 1;
+      const parsed = JSON.parse(body ?? "{}") as { name: string };
+      const created = {
+        id: `tok-${createCalls}`,
+        name: parsed.name,
+        createdAtMs: createdMs + createCalls * 1000,
+        lastUsedAtMs: null,
+        revokedAtMs: null,
+        token: "nmcp_" + String(createCalls).repeat(64),
+      };
+      const { token: _secret, ...meta } = created;
+      tokens = [...tokens, meta];
+      if (dropCreateResponse) {
+        throw new Error("network response lost");
+      }
+      return Response.json(created);
+    }
+    const revokeMatch = /^\/api\/engine\/settings\/mcp-tokens\/([^/]+)\/revoke$/.exec(url);
+    if (method === "POST" && revokeMatch) {
+      revokeCalls += 1;
+      let updated: McpToken | undefined;
+      tokens = tokens.map((entry) => {
+        if (entry.id === revokeMatch[1]) {
+          updated = { ...entry, revokedAtMs: revokedMs + revokeCalls * 1000 };
+          return updated;
+        }
+        return entry;
+      });
+      if (dropRevokeResponse) {
+        throw new Error("network response lost");
+      }
+      return Response.json(updated);
+    }
+    return new Response(JSON.stringify({ error: "unexpected route" }), {
+      status: 404,
+    });
+  }) as typeof fetch;
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const ui = mount(
+    h(QueryClientProvider, {
+      client,
+      children: h(McpTokensSettings, {
+        c: colors,
+        inset: 16,
+        fetcher,
+        endpoint: "http://127.0.0.1:4319/mcp",
+        copy: () => true,
+      }),
+    }),
+  );
+  t.after(() => ui.update(h("View")));
+
+  await settle(() => ui.text().includes("No MCP tokens yet."));
+
+  // 1. Committed create with lost response immediately reconciles metadata without retrying POST.
+  dropCreateResponse = true;
+  ui.type("Token name", "orphan-candidate");
+  ui.press("Create token");
+  await settle(() => Boolean(ui.query("Revoke orphan-candidate")));
+  assert.equal(createCalls, 1, "must not retry unconfirmed POST create");
+  assert.equal(ui.query("Plaintext MCP token"), undefined);
+  assert.match(ui.text(), /one-time secret cannot be shown/i);
+  assert.match(ui.text(), /Revoke "orphan-candidate" before creating a replacement/);
+
+  // 2. Committed create where both POST and initial GET fail offers Retry refresh and blocks duplicate create.
+  failGet = true;
+  ui.type("Token name", "second-orphan");
+  ui.press("Create token");
+  await settle(() => Boolean(ui.query("Retry refresh MCP tokens")));
+  assert.equal(createCalls, 2);
+  assert.equal(ui.get("Create token").props.accessibilityState.disabled, true);
+  failGet = false;
+  ui.press("Retry refresh MCP tokens");
+  await settle(() => Boolean(ui.query("Revoke second-orphan")));
+  assert.equal(createCalls, 2, "Retry refresh must not send another POST create");
+
+  // 3. Committed revoke of a newly displayed token with lost response clears the secret and updates to Revoked.
+  dropCreateResponse = false;
+  ui.type("Token name", "displayed-token");
+  ui.press("Create token");
+  await settle(() => Boolean(ui.query("Plaintext MCP token")));
+  dropRevokeResponse = true;
+  ui.press("Revoke displayed-token");
+  await settle(
+    () =>
+      !ui.query("Revoke displayed-token") &&
+      !ui.query("Plaintext MCP token") &&
+      ui.text().includes("confirms it is now revoked"),
+  );
+  assert.equal(revokeCalls, 1, "must not retry unconfirmed POST revoke");
+
+  // 4. Committed revoke where both POST and GET fail hides stale secret and reconciles on Retry refresh.
+  dropCreateResponse = false;
+  dropRevokeResponse = false;
+  ui.type("Token name", "fourth-token");
+  ui.press("Create token");
+  await settle(() => Boolean(ui.query("Plaintext MCP token")));
+  dropRevokeResponse = true;
+  failGet = true;
+  ui.press("Revoke fourth-token");
+  await settle(() => Boolean(ui.query("Retry refresh MCP tokens")));
+  assert.equal(ui.query("Plaintext MCP token"), undefined);
+  failGet = false;
+  ui.press("Retry refresh MCP tokens");
+  await settle(
+    () =>
+      !ui.query("Revoke fourth-token") &&
+      ui.text().includes("confirms it is now revoked"),
+  );
+  assert.equal(revokeCalls, 2);
+});
