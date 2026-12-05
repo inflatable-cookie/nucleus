@@ -314,9 +314,9 @@ check the revision and attempt state inside their own transaction. After a lost
 response, read the milestone before retrying. A repeated write returns its
 recorded result. Writes return the new revision and a durable receipt.
 
-Project removal: a confirmed removal deletes the milestone tables with the
-project's other planning records, as Spec 074 does for sequences. Archive keeps
-them ([ruling 75](070-small-engine.md#rulings)).
+Confirmed project removal deletes that project's milestone rows along with its
+other planning records, as Spec 074 does for sequences. Archive keeps them
+([ruling 75](070-small-engine.md#rulings)).
 
 ## Board
 

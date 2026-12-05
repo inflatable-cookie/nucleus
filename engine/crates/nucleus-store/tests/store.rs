@@ -1488,6 +1488,14 @@ fn stored_version(db: &Connection) -> i32 {
         .unwrap()
 }
 
+fn current_schema_version() -> i32 {
+    let home = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(home.path());
+    let _store = Store::open(&storage).expect("initialize current schema");
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    stored_version(&db)
+}
+
 fn prompt(delivery: &nucleus_store::ParentDelivery) -> String {
     let wire: serde_json::Value = serde_json::from_str(&delivery.wire).unwrap();
     wire["payload"]["text"].as_str().unwrap().into()
@@ -1554,7 +1562,7 @@ fn a_schema_fourteen_database_upgrades_with_its_rows() {
     let mut store = Store::open(&storage).expect("upgrade");
 
     let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
-    assert_eq!(stored_version(&db), 23);
+    assert_eq!(stored_version(&db), current_schema_version());
     let live = row(&store, "live");
     assert_eq!((live.version, live.number), (1, Some(1)));
     assert_eq!(
@@ -1656,7 +1664,7 @@ fn a_schema_fifteen_database_keeps_its_notices_per_recipient() {
 
     let store = Store::open(&storage).expect("upgrade");
 
-    assert_eq!(stored_version(&db), 23);
+    assert_eq!(stored_version(&db), current_schema_version());
     assert_eq!(
         store.completion_notices("done").unwrap(),
         [
