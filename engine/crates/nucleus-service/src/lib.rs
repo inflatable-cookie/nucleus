@@ -10,6 +10,7 @@ mod acp;
 mod allowance;
 mod attention;
 mod checkout_cleanup;
+mod checkout_io;
 mod checkout_update;
 mod dependencies;
 mod diagnostics;
@@ -321,6 +322,7 @@ pub struct Service {
     /// Tasks whose checkout is being allocated. Each counts toward its
     /// project's workspace budget before its directory exists.
     allocations: schedule::Claims,
+    checkout_io: Arc<checkout_io::CheckoutIo>,
     merges: checkout_update::Merges,
     watch_lock: Mutex<()>,
     changes: broadcast::Sender<TaskChange>,
@@ -347,6 +349,12 @@ pub struct Service {
     #[cfg(test)]
     prune_busy: Notify,
     trash_wake: Notify,
+    #[cfg(test)]
+    trash_now: AtomicU64,
+    #[cfg(test)]
+    trash_sweeps: AtomicU64,
+    #[cfg(test)]
+    trash_skips: AtomicU64,
     backup_failed: std::sync::atomic::AtomicBool,
     tell_wake: Notify,
     #[cfg(test)]
@@ -570,6 +578,7 @@ impl Service {
             })),
             project_writes: RwLock::new(()),
             allocations: schedule::Claims::default(),
+            checkout_io: Arc::default(),
             merges: checkout_update::Merges::default(),
             watch_lock: Mutex::new(()),
             changes: broadcast::Sender::new(64),
@@ -594,6 +603,12 @@ impl Service {
             #[cfg(test)]
             prune_busy: Notify::new(),
             trash_wake: Notify::new(),
+            #[cfg(test)]
+            trash_now: AtomicU64::new(0),
+            #[cfg(test)]
+            trash_sweeps: AtomicU64::new(0),
+            #[cfg(test)]
+            trash_skips: AtomicU64::new(0),
             backup_failed: std::sync::atomic::AtomicBool::default(),
             tell_wake: Notify::new(),
             #[cfg(test)]
@@ -1248,17 +1263,70 @@ impl Service {
             Duration::from_mins(1),
         );
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut quarantine_due = Instant::now();
+        let cursor = Arc::new(std::sync::Mutex::new(
+            nucleus_work::TrashPruneCursor::default(),
+        ));
         loop {
-            let runtime = tokio::runtime::Handle::current();
-            let census_root = self.storage.scratch().clone();
-            let cleanup_released = self.checkout_trash_prune_guard();
-            self.prune("checkout trash", self.storage.work(), move |work, now| {
+            let retry = self.trash_sweep(Arc::clone(&cursor)).await;
+            if Instant::now() >= quarantine_due {
+                let _ = self
+                    .prune(
+                        "checkout quarantine",
+                        self.storage.scratch(),
+                        nucleus_work::prune_quarantines,
+                    )
+                    .await;
+                quarantine_due = Instant::now() + Duration::from_mins(1);
+            }
+            tokio::select! {
+                _ = ticks.tick() => {}
+                () = self.trash_wake.notified() => {}
+                () = async {
+                    if let Some(delay) = retry {
+                        tokio::time::sleep(delay).await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                } => {}
+            }
+        }
+    }
+
+    /// Yield to allocation, and retry promptly only while trash is making progress.
+    async fn trash_sweep(
+        &self,
+        cursor: Arc<std::sync::Mutex<nucleus_work::TrashPruneCursor>>,
+    ) -> Option<Duration> {
+        #[cfg(test)]
+        self.trash_sweeps.fetch_add(1, Ordering::Release);
+        if !self.checkout_io.pruning_available() {
+            #[cfg(test)]
+            self.trash_skips.fetch_add(1, Ordering::Release);
+            return Some(schedule::RETRY);
+        }
+        let runtime = tokio::runtime::Handle::current();
+        let census_root = self.storage.scratch().clone();
+        let cleanup_released = self.checkout_trash_prune_guard();
+        let checkout_io = Arc::clone(&self.checkout_io);
+        #[cfg(test)]
+        let test_now = self.trash_now.load(Ordering::Acquire);
+        let result = self
+            .prune("checkout trash", self.storage.work(), move |work, now| {
+                #[cfg(test)]
+                let now = if test_now == 0 { now } else { test_now };
+                let mut permit = None;
+                let mut busy = false;
                 let mut census = None;
-                nucleus_work::prune_trash(work, now, |entry| {
+                let mut cursor = cursor.lock().expect("trash cursor lock poisoned");
+                let result = nucleus_work::prune_trash_batch(work, now, &mut cursor, |entry| {
+                    if permit.is_none() && !checkout_io.pruning_available() {
+                        busy = true;
+                        return false;
+                    }
                     if !cleanup_released(entry) {
                         return false;
                     }
-                    // Capture once, only when a verified entry has reached its expiry.
                     if census.is_none() {
                         census = Some(runtime.block_on(async {
                             if census_root.verify().is_err() {
@@ -1269,47 +1337,57 @@ impl Service {
                                 .ok()
                         }));
                     }
-                    census
+                    let clear = census
                         .as_ref()
                         .and_then(Option::as_ref)
-                        .is_some_and(|census| runtime.block_on(census.can_remove(entry)))
-                })
+                        .is_some_and(|census| runtime.block_on(census.can_remove(entry)));
+                    if clear && permit.is_none() {
+                        permit = checkout_io.pruning();
+                        busy |= permit.is_none();
+                    }
+                    clear && permit.is_some()
+                })?;
+                Ok((result, busy))
             })
-            .await;
-            let scratch = self.storage.scratch();
-            self.prune(
-                "checkout quarantine",
-                scratch,
-                nucleus_work::prune_quarantines,
-            )
-            .await;
-            tokio::select! {
-                _ = ticks.tick() => {}
-                () = self.trash_wake.notified() => {}
-            }
+            .await?;
+        let (result, busy) = result;
+        if !result.failures.is_empty() {
+            service_log!(
+                "checkout trash housekeeping: {}",
+                result.failures.join(", ")
+            );
+        }
+        if busy {
+            Some(schedule::RETRY)
+        } else if result.more {
+            Some(Duration::from_secs(1))
+        } else {
+            None
         }
     }
 
-    async fn prune(
+    async fn prune<T: Send + 'static>(
         &self,
         kind: &'static str,
         root: &StorageDirectory,
-        job: impl FnOnce(&StorageDirectory, u64) -> Result<(), WorkError> + Send + 'static,
-    ) {
+        job: impl FnOnce(&StorageDirectory, u64) -> Result<T, WorkError> + Send + 'static,
+    ) -> Option<T> {
         let root = root.clone();
         let result = self
             .volume
             .run(kind, "pruning", volume::Limit::Change, move |custody| {
-                // Read first: a read which hangs must not count as a running removal.
                 root.verify()?;
                 let _step = custody.mutate()?;
                 job(&root, now_ms())
             })
             .await;
         match result.map_err(WorkError::from).and_then(|done| done) {
-            // The call logged its own deadline once and is still running.
-            Ok(()) | Err(WorkError::Storage(StorageError::CallHeld { .. })) => {}
-            Err(error) => service_log!("{kind} housekeeping: {error}"),
+            Ok(value) => Some(value),
+            Err(WorkError::Storage(StorageError::CallHeld { .. })) => None,
+            Err(error) => {
+                service_log!("{kind} housekeeping: {error}");
+                None
+            }
         }
     }
 

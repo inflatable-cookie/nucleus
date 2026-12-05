@@ -314,7 +314,7 @@ fn sent(row: &TaskRow) -> bool {
 }
 
 #[tokio::test]
-async fn a_held_allocation_leaves_the_planner_and_other_tasks_moving() {
+async fn a_held_allocation_leaves_the_planner_moving_and_queues_other_checkouts() {
     let mut fixture = fixture_service("add", 0).await;
     fixture.admit(SLOW, false).await;
     fixture.start();
@@ -323,10 +323,18 @@ async fn a_held_allocation_leaves_the_planner_and_other_tasks_moving() {
     // A first-contact planner is verified, which writes Projects, and admits.
     fixture.admit(BY_PLANNER, true).await;
     fixture.admit(SECOND, false).await;
-    fixture.launched(SECOND).await;
-    fixture.launched(BY_PLANNER).await;
+    fixture
+        .drive(SECOND, "allocation retry", |_, wait| {
+            wait == Some(WaitReason::Starting)
+        })
+        .await;
+    fixture
+        .drive(BY_PLANNER, "allocation retry", |_, wait| {
+            wait == Some(WaitReason::Starting)
+        })
+        .await;
     fixture.wake_repeatedly(SLOW).await;
-    assert_eq!(fixture.entered(), 3, "one worktree add for each task");
+    assert_eq!(fixture.entered(), 1, "same-repository checkouts wait");
     assert!(fixture.row(SLOW).await.task.run().is_none());
 
     // A project change completes while the allocation is held.
@@ -366,6 +374,8 @@ async fn a_held_allocation_leaves_the_planner_and_other_tasks_moving() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     fixture.launched(SLOW).await;
+    fixture.launched(SECOND).await;
+    fixture.launched(BY_PLANNER).await;
     fixture.assert_one_checkout(SLOW);
     assert_eq!(fixture.entered(), 3, "the retained checkout is adopted");
 }
@@ -377,7 +387,6 @@ async fn a_failed_held_allocation_is_shown_and_recovers() {
     fixture.start();
     fixture.held(1).await;
     fixture.admit(SECOND, false).await;
-    fixture.launched(SECOND).await;
 
     // The branch appears behind the held add, so Git refuses it.
     let registered = fixture.service.fixture().checkout.clone();
@@ -562,6 +571,43 @@ async fn a_slot_freed_during_an_advance_is_retried_at_once() {
     let state = fixture.service.state.lock().await;
     let due = state.schedule.due(SLOW).expect("a retry");
     assert!(due <= Instant::now() + crate::schedule::RETRY);
+}
+
+#[tokio::test]
+async fn a_start_finding_its_repository_allocating_retries_shortly() {
+    let fixture = fixture_service("add", 0).await;
+    fixture.admit(SLOW, false).await;
+    fixture.admit(SECOND, false).await;
+    let allocate = |id: &'static str| allocate(Arc::clone(&fixture.service), id);
+    let slow = tokio::spawn(allocate(SLOW));
+    fixture.held(1).await;
+    fixture.service.state.lock().await.schedule.park(SECOND);
+    let second = tokio::time::timeout(DEADLINE, allocate(SECOND))
+        .await
+        .expect("allocation queues promptly");
+    assert!(matches!(
+        second,
+        Ok(ControlFlow::Break(WaitReason::Starting))
+    ));
+    assert_eq!(fixture.entered(), 1);
+    assert!(!fixture.checkout(SECOND).exists());
+    assert!(
+        fixture
+            .service
+            .state
+            .lock()
+            .await
+            .schedule
+            .due(SECOND)
+            .is_some()
+    );
+    fixture.gate.release();
+    assert!(matches!(slow.await.unwrap(), Ok(ControlFlow::Continue(_))));
+    assert!(matches!(
+        allocate(SECOND).await,
+        Ok(ControlFlow::Continue(_))
+    ));
+    fixture.assert_one_checkout(SECOND);
 }
 
 #[tokio::test]
