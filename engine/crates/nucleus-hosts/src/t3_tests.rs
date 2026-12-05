@@ -78,6 +78,11 @@ enum Response {
     ConfigStream(Vec<Value>),
     Success,
     Value(Value),
+    GatedValue(
+        Value,
+        tokio::sync::oneshot::Sender<()>,
+        tokio::sync::oneshot::Receiver<()>,
+    ),
     Failure(Value),
 }
 
@@ -166,6 +171,11 @@ async fn server(steps: Vec<(&'static str, Response)>) -> (T3, JoinHandle<Vec<Req
                 }),
                 Response::Success => {
                     json!({"_tag":"Exit","requestId":id,"exit":{"_tag":"Success","value":{"sequence":1}}})
+                }
+                Response::GatedValue(value, ready, proceed) => {
+                    let _ = ready.send(());
+                    proceed.await.expect("release archive response");
+                    json!({"_tag":"Exit","requestId":id,"exit":{"_tag":"Success","value":value}})
                 }
                 Response::Value(value) => {
                     json!({"_tag":"Exit","requestId":id,"exit":{"_tag":"Success","value":value}})
@@ -604,6 +614,118 @@ fn reserve_with_parent(
         .reserve_grouped_launch(&observation, inputs, &[4; 32], None, "fixture-group".into())
         .expect("reserve");
     (task, observation, instance)
+}
+
+#[tokio::test]
+async fn quiet_checkout_tracks_only_task_custody_across_archive_and_retirement() {
+    let checkout = checkout_fixture();
+    let binding = binding(checkout.path());
+    let parent = crate::parent_thread(checkout.path());
+    let (mut task, _, instance) = reserve(binding.clone());
+    task.record_send(&instance, 1).unwrap();
+    let row = |id: &str, status: &str| {
+        json!({
+            "id":id, "projectId":binding.project_id, "worktreePath":binding.worktree_path,
+            "branch":binding.branch, "status":status, "activeRunId":null,
+            "pendingRuntimeRequest":null, "pendingBackgroundTasks":[]
+        })
+    };
+    let mut child = row("child", "idle");
+    child["parentThreadId"] = json!(parent);
+    let initial = json!({"kind":"snapshot","snapshot":{"snapshotSequence":16,"projects":[],
+        "threads":[row(&parent,"idle"),row(THREAD,"idle"),child]}});
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    let (proceed_tx, proceed_rx) = tokio::sync::oneshot::channel();
+    let (host, server) = server(vec![(
+        "orchestration.getArchivedShellSnapshot",
+        Response::GatedValue(
+            json!({"snapshotSequence":16,"projects":[],"threads":[]}),
+            ready_tx,
+            proceed_rx,
+        ),
+    )])
+    .await;
+    host.rpc.fixture_shell(&initial);
+    let (guard, ()) = tokio::join!(host.prepare_quiet_checkout(&binding, &task, &[]), async {
+        ready_rx.await.unwrap();
+        host.rpc.fixture_shell(
+            &json!({"kind":"thread.updated","sequence":17,"thread":row("unrelated","running")}),
+        );
+        proceed_tx.send(()).unwrap();
+    });
+    let guard = guard.expect("unrelated event during archive read");
+    host.rpc.fixture_shell(
+        &json!({"kind":"thread.updated","sequence":18,"thread":row("unrelated","idle")}),
+    );
+    assert_eq!(guard.with_quiet_shell(|| 42).unwrap(), 42);
+    for (sequence, id) in [(19, THREAD), (21, "child")] {
+        let mut busy = row(id, "running");
+        if id == "child" {
+            busy["parentThreadId"] = json!(parent);
+        }
+        host.rpc
+            .fixture_shell(&json!({"kind":"thread.updated","sequence":sequence,"thread":busy}));
+        assert!(matches!(
+            guard.with_quiet_shell(|| ()),
+            Err(HostError::RowChildBusy)
+        ));
+        let mut quiet = row(id, "idle");
+        if id == "child" {
+            quiet["parentThreadId"] = json!(parent);
+        }
+        host.rpc
+            .fixture_shell(&json!({"kind":"thread.updated","sequence":sequence+1,"thread":quiet}));
+    }
+    host.rpc
+        .fixture_shell(&json!({"kind":"thread.removed","sequence":23,"threadId":"child"}));
+    host.rpc
+        .fixture_shell(&json!({"kind":"thread.updated","sequence":24,"thread":child}));
+    assert!(matches!(
+        guard.with_quiet_shell(|| ()),
+        Err(HostError::Uncertain)
+    ));
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn quiet_checkout_rejects_bound_removal_and_shell_reconnect() {
+    for removed in [true, false] {
+        let checkout = checkout_fixture();
+        let binding = binding(checkout.path());
+        let parent = crate::parent_thread(checkout.path());
+        let (task, _, _) = reserve(binding.clone());
+        let row = |id: &str| {
+            json!({"id":id,"projectId":binding.project_id,
+            "worktreePath":binding.worktree_path,"branch":binding.branch,"status":"idle",
+            "activeRunId":null,"pendingRuntimeRequest":null,"pendingBackgroundTasks":[]})
+        };
+        let initial = json!({"kind":"snapshot","snapshot":{"snapshotSequence":16,"projects":[],"threads":[row(&parent)]}});
+        let (host, server) = server(vec![(
+            "orchestration.getArchivedShellSnapshot",
+            Response::Value(json!({"snapshotSequence":16,"projects":[],"threads":[]})),
+        )])
+        .await;
+        host.rpc.fixture_shell(&initial);
+        let guard = host
+            .prepare_quiet_checkout(&binding, &task, &[])
+            .await
+            .unwrap();
+        if removed {
+            host.rpc
+                .fixture_shell(&json!({"kind":"thread.removed","sequence":17,"threadId":parent}));
+            host.rpc.fixture_shell(
+                &json!({"kind":"thread.updated","sequence":18,"thread":row(&parent)}),
+            );
+        } else {
+            host.rpc.clear_shell();
+            host.rpc.fixture_shell(&initial);
+        }
+        assert!(matches!(
+            guard.with_quiet_shell(|| ()),
+            Err(HostError::Uncertain)
+        ));
+        server.await.unwrap();
+    }
 }
 
 #[tokio::test]

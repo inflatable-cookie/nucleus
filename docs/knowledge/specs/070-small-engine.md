@@ -169,7 +169,10 @@ Later decisions carry their own attribution.
    The row must show no active turn, outstanding request or pending background
    work. The live subscription omits archived rows. An
    exact bound archive that needs a quiet decision uses the archived shell on
-   demand and discards its evidence if the live shell changes. Delivery follows
+   demand. Checkout retirement keeps that evidence only while the shell epoch stays
+   synchronized, task threads remain quiet and bound, and no task thread or child
+   was removed after the archive snapshot. Unrelated shell events do not invalidate
+   it. Delivery follows
    the matching native run or the command receipt. Parent holds can also use
    the exact frozen message or prove its absence with coverage under ruling 57.
    T3's `message.dispatch` deduplicates
