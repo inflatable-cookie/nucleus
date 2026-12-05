@@ -1601,24 +1601,16 @@ async fn mcp_lane_sequence_promotion_uses_operator_grant_and_current_integration
     let b = &second["structuredContent"]["task"]["identity"]["id"];
     assert_eq!(a, b);
     assert!(a.is_string(), "{first}");
-    let pending = service
-        .state
-        .lock()
-        .await
-        .store
-        .next_tell()
-        .unwrap()
-        .unwrap();
-    assert_eq!(pending.id, wake["id"].as_str().unwrap());
-    service.advance_tell(&pending).await.unwrap();
-    let batch = service
-        .state
-        .lock()
-        .await
-        .store
-        .tell_batch(&pending.id)
-        .unwrap();
-    assert!(matches!(batch[0].state, nucleus_store::TellState::Refused));
+    let wake_id = wake["id"].as_str().unwrap();
+    {
+        let engine = service.state.lock().await;
+        assert!(engine.store.next_tell().unwrap().is_none());
+        let batch = engine.store.tell_batch(wake_id).unwrap();
+        assert!(matches!(
+            batch[0].state,
+            nucleus_store::TellState::Superseded
+        ));
+    }
     let cancelled = call_tool(&api, &token, "task_cancel", json!({"task":a})).await;
     assert_eq!(cancelled["isError"], false, "{cancelled}");
     service.reconcile_lane_sequences().await.unwrap();
@@ -1712,6 +1704,7 @@ async fn mcp_checkpoint_waits_in_the_planner_thread_until_relayed_authority_adva
     assert_eq!(reached["status"], "reached");
     assert!(reached["handoff"]["decisionId"].is_null());
     assert_eq!(reached["handoff"]["wakeupId"], wake["id"]);
+    assert_eq!(reached["wakeup"], *wake);
 
     // Publishing a handoff is retired and fails closed; no Inbox decision appears.
     let retired = call_tool(&api,&token,"lane_checkpoint_prepare",json!({

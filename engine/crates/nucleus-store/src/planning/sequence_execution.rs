@@ -43,6 +43,7 @@ struct Barrier<'a> {
     lane: &'a str,
     sequence: &'a LaneSequence,
     step: &'a SequenceStep,
+    actor: Option<&'a str>,
 }
 
 impl Barrier<'_> {
@@ -87,6 +88,7 @@ fn current_barrier<'a>(
         lane,
         sequence,
         step,
+        actor: None,
     })
 }
 
@@ -158,11 +160,38 @@ pub(super) fn reconcile_barrier(
     tx: &Transaction<'_>,
     project: &str,
     lane: &str,
-    at_ms: i64,
+    stamp: super::WriteAt<'_>,
 ) -> Result<(), StoreError> {
     let sequence = read_sequence(tx, project, lane)?;
-    if let Some(barrier) = current_barrier(project, lane, &sequence) {
-        reconcile(tx, &barrier, at_ms, &|_| SequenceTaskWait::Unobserved)?;
+    if let Some(mut barrier) = current_barrier(project, lane, &sequence) {
+        barrier.actor = Some(stamp.actor);
+        reconcile(tx, &barrier, timestamp(stamp.at_ms)?, &|_| {
+            SequenceTaskWait::Unobserved
+        })?;
+    }
+    Ok(())
+}
+
+pub(super) fn reconcile_item_edit(
+    tx: &Transaction<'_>,
+    source: &ItemSource,
+    stamp: super::WriteAt<'_>,
+) -> Result<(), StoreError> {
+    for lane in current_memberships(tx, source)? {
+        let sequence = read_sequence(tx, &source.project_id, &lane)?;
+        if let Some(mut barrier) = current_barrier(&source.project_id, &lane, &sequence)
+            && barrier.step.status == "halted"
+            && barrier
+                .step
+                .leads
+                .iter()
+                .any(|lead| lead.lead_id == source.item_id && lead.task_id.is_none())
+        {
+            barrier.actor = Some(stamp.actor);
+            reconcile(tx, &barrier, timestamp(stamp.at_ms)?, &|_| {
+                SequenceTaskWait::Unobserved
+            })?;
+        }
     }
     Ok(())
 }
@@ -210,7 +239,16 @@ fn reconcile(
         return Ok(halt(tx, barrier, evidence, now)? || checkin_created);
     }
     if !evidence.is_empty() && evidence.iter().all(|lead| lead.state == "done") {
-        return finish_stage(tx, barrier, evidence, now);
+        // Completing a stage comes from linked task outcomes.
+        return finish_stage(
+            tx,
+            &Barrier {
+                actor: None,
+                ..*barrier
+            },
+            evidence,
+            now,
+        );
     }
     if barrier.step.status == "halted" && barrier.authorization().is_none() {
         return Ok(checkin_created);
@@ -463,6 +501,20 @@ fn halt(
         )
         .optional()?;
     let cause = serde_json::to_string(&(authorization, preceding_ready, causes))?;
+    let previous: Option<(String, String)> = tx
+        .query_row(
+            "SELECT id,cause FROM lane_step_wakeups WHERE project_id=?1 AND lane_key=?2 AND revision=?3
+             AND step_id=?4 AND transition='halted' ORDER BY rowid DESC LIMIT 1",
+            params![barrier.project, barrier.lane, barrier.sequence.revision, barrier.step.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let cause = match previous {
+        Some((_, prior)) if prior.lines().next() == Some(cause.as_str()) => return Ok(changed),
+        // The same set of blockers can recur after a different halt at this step.
+        Some((id, _)) => format!("{cause}\n{id}"),
+        None => cause,
+    };
     Ok(record_wakeup(
         tx,
         barrier,
@@ -554,9 +606,17 @@ fn open_barrier(
         return Ok(false);
     }
     let changed = barrier.set_status(tx, "reached", now)?;
+    // A grant that starts at this checkpoint caused the reach. A stage's
+    // completion reaches its next checkpoint under the engine's own actor.
+    let actor = barrier.actor.or_else(|| {
+        barrier
+            .authorization()
+            .filter(|grant| grant.start_step_id == barrier.step.id)
+            .map(|grant| grant.actor.as_str())
+    });
     let recorded = record_wakeup(
         tx,
-        barrier,
+        &Barrier { actor, ..*barrier },
         Wakeup {
             transition: Transition::Reached,
             cause: "",
@@ -645,7 +705,7 @@ pub(super) fn record_checkin_wakeup(
     lane: &str,
     step_id: &str,
     direction: Option<&str>,
-    now: i64,
+    stamp: super::WriteAt<'_>,
 ) -> Result<(), StoreError> {
     let step = sequence
         .steps
@@ -664,6 +724,7 @@ pub(super) fn record_checkin_wakeup(
             lane,
             sequence,
             step,
+            actor: Some(stamp.actor),
         },
         Wakeup {
             transition,
@@ -671,7 +732,7 @@ pub(super) fn record_checkin_wakeup(
             predecessor: Some(step_id),
             successor: None,
             evidence: Vec::new(),
-            now,
+            now: timestamp(stamp.at_ms)?,
         },
     )?;
     Ok(())

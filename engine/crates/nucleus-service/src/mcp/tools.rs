@@ -1123,7 +1123,7 @@ async fn item_edit(service: &Service, actor: &McpActor, arguments: Value) -> Too
         &project,
         &saved.item,
     );
-    service.planning_changes.send_replace(());
+    service.sequence_changed();
     to_json(&LabeledItem {
         item: saved,
         author_label,

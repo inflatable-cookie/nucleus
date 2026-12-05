@@ -463,7 +463,7 @@ fn apply_answer(
             lane,
             &handoff.step_id,
             Some(reason),
-            now,
+            stamp,
         ),
         CheckinChoice::Continue => {
             let next = read_sequence(tx, project, lane)?;
@@ -471,7 +471,7 @@ fn apply_answer(
                 grant_segment(
                     tx, project, lane, &next, start, grant_id, source, reason, stamp, now,
                 )?;
-                reconcile_barrier(tx, project, lane, now)
+                reconcile_barrier(tx, project, lane, stamp)
             } else {
                 // No segment follows, so nothing else would record the operator's
                 // go-ahead. Keep it on an ended grant so its words and relay survive.
@@ -480,7 +480,7 @@ fn apply_answer(
                      VALUES (?1,?2,?3,?4,?5,NULL,?6,?7,?8,'superseded',?9,?8,'engine','Lane sequence drained')",
                     params![grant_id, project, lane, sequence.revision, handoff.step_id, stamp.actor, source, now, reason],
                 )?;
-                record_checkin_wakeup(tx, sequence, project, lane, &handoff.step_id, None, now)
+                record_checkin_wakeup(tx, sequence, project, lane, &handoff.step_id, None, stamp)
             }
         }
     }

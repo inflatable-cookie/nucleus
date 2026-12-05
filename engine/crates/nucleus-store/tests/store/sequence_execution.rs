@@ -235,11 +235,21 @@ fn ready_wakeup_tracks_remaining_promotions_and_next_stage() {
         .unwrap(),
     );
     promote(&mut store, "a", "task-a", Some(&a), head()).unwrap();
-    assert!(store.lane_wakeup_owed(&wake, 150).unwrap());
+    assert!(
+        store
+            .prepare_lane_tell(&wake, None, 100_000, |_| SequenceTaskWait::Unobserved)
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(attention(&store).len(), 1);
     promote(&mut store, "b", "task-b", Some(&b), head()).unwrap();
     assert!(attention(&store).is_empty());
-    assert!(!store.lane_wakeup_owed(&wake, 150).unwrap());
+    assert!(
+        store
+            .prepare_lane_tell(&wake, None, 100_000, |_| SequenceTaskWait::Unobserved)
+            .unwrap()
+            .is_none()
+    );
 
     // A legacy pending wakeup is rechecked and retired at delivery time too.
     let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
@@ -248,7 +258,17 @@ fn ready_wakeup_tracks_remaining_promotions_and_next_stage() {
         [&wake],
     )
     .unwrap();
-    assert!(!store.lane_wakeup_owed(&wake, 150).unwrap());
+    db.execute(
+        "UPDATE project_tell_deliveries SET state=json_quote('Pending'),retry_at=100 WHERE id=?1",
+        [&wake],
+    )
+    .unwrap();
+    assert!(
+        store
+            .prepare_lane_tell(&wake, None, 100_000, |_| SequenceTaskWait::Unobserved)
+            .unwrap()
+            .is_none()
+    );
     assert!(attention(&store).is_empty());
     phase(&db, "task-a", "done");
     phase(&db, "task-b", "done");
@@ -258,9 +278,41 @@ fn ready_wakeup_tracks_remaining_promotions_and_next_stage() {
     assert_eq!(next[0]["stepId"], "next");
     assert!(
         store
-            .lane_wakeup_owed(next[0]["id"].as_str().unwrap(), 200)
+            .prepare_lane_tell(next[0]["id"].as_str().unwrap(), None, 60_200, |_| {
+                SequenceTaskWait::Unobserved
+            })
             .unwrap()
+            .is_some()
     );
+}
+
+#[test]
+fn pending_lane_tell_without_attention_leaves_the_queue() {
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    fixture(&mut store, vec![stage("first", &["a"])]);
+    grant(&mut store, "grant", 1);
+    let pending = store.next_tell().unwrap().unwrap();
+
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    assert_eq!(
+        db.execute("DELETE FROM lane_step_wakeups WHERE id=?1", [&pending.id])
+            .unwrap(),
+        1
+    );
+    assert!(
+        store
+            .prepare_lane_tell(&pending.id, None, pending.retry_at.unwrap(), |_| {
+                SequenceTaskWait::Unobserved
+            })
+            .unwrap()
+            .is_none()
+    );
+    assert!(store.next_tell().unwrap().is_none());
+    let delivery = store.tell_batch(&pending.id).unwrap().pop().unwrap();
+    assert!(matches!(delivery.state, TellState::Superseded));
+    assert_eq!(delivery.retry_at, None);
 }
 
 #[test]
@@ -411,7 +463,7 @@ fn competing_writers_restart_and_settle_only_after_all_linked_tasks_finish() {
         thread: "planner".into(),
         command: "seeded-intent".into(),
         payload: "{}".into(),
-        last_send_at_ms: Some(200),
+        last_send_at_ms: Some(60_200),
     };
     store
         .settle_tells(
@@ -420,7 +472,7 @@ fn competing_writers_restart_and_settle_only_after_all_linked_tasks_finish() {
                 notice: notice.clone(),
                 handle: "r12345678".into(),
             },
-            200,
+            60_200,
         )
         .unwrap();
     drop(store);

@@ -136,6 +136,17 @@ impl Service {
 }
 
 impl State {
+    pub(super) fn prepare_lane_tell(
+        &mut self,
+        id: &str,
+        recipient: Option<&str>,
+        now: i64,
+    ) -> Result<Option<String>, ServiceError> {
+        Ok(self.store.prepare_lane_tell(id, recipient, now, |row| {
+            sequence_wait(row, self.waits.get(&row.task.identity().id), &self.schedule)
+        })?)
+    }
+
     pub(super) fn reconcile_lane_for_promotion(
         &mut self,
         project: &str,

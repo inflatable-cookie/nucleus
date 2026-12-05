@@ -46,10 +46,13 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   sequenced lead with `item.promote ID --sequence` and `lane`, its current
   fence and `assessmentId` on stdin. MCP uses `lane_sequence_assess` and
   `item_promote` with `sequence`.
-- Handle `lane_step_ready` wakeups after the stage barrier: read with
-  `lane.sequence.get` or MCP `attention_list` (`laneWakeups`), then acknowledge
-  handling with `lane.wakeup.acknowledge [PROJECT] ID` or
-  `lane_wakeup_acknowledge`.
+- Lane wakeups are combined per lane and delivered to the project's planner
+  thread after the state settles for about 60 seconds. Nucleus rechecks whether
+  action is still needed before sending and skips notices caused by that planner
+  thread's own commands. Read the evidence and ID with `lane.sequence.get`
+  (`wakeup`) or MCP `attention_list` (`laneWakeups`), then acknowledge handling with
+  `lane.wakeup.acknowledge [PROJECT] ID` or `lane_wakeup_acknowledge`.
+  Superseded wakeups need no acknowledgement.
 - A reached checkpoint or material-drift wakeup is a conversation for this
   planner thread (Tom, 2026-12-05). Discuss it directly with the operator here,
   with the evidence, consequences and your recommendation. Do not publish Inbox

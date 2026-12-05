@@ -69,6 +69,8 @@ pub struct LaneSequence {
     pub assessments: Vec<SequenceAssessment>,
     pub lead_versions: BTreeMap<String, i64>,
     pub handoff: Option<CheckpointHandoff>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wakeup: Option<super::LaneWakeup>,
     pub material_drift_wakeup_id: Option<String>,
     pub redirect_pending: bool,
     pub drift_paused: bool,
@@ -206,6 +208,7 @@ pub(super) fn read_sequence(
         assessments,
         lead_versions,
         handoff,
+        wakeup: None,
         material_drift_wakeup_id,
         redirect_pending: redirected(db, project, lane, revision)?,
         drift_paused,
@@ -219,7 +222,16 @@ impl Store {
     /// Returns an error if the lane or database cannot be read.
     pub fn lane_sequence(&self, project: &str, lane: &str) -> Result<LaneSequence, StoreError> {
         let tx = self.connection.unchecked_transaction()?;
-        let sequence = read_sequence(&tx, project, lane)?;
+        let mut sequence = read_sequence(&tx, project, lane)?;
+        let wakeup: Option<String> = tx
+            .query_row(
+                "SELECT payload FROM lane_step_wakeups WHERE project_id=?1 AND lane_key=?2
+                 AND revision=?3 AND settled_at IS NULL ORDER BY rowid DESC LIMIT 1",
+                params![project, lane, sequence.revision],
+                |row| row.get(0),
+            )
+            .optional()?;
+        sequence.wakeup = wakeup.as_deref().map(serde_json::from_str).transpose()?;
         tx.commit()?;
         Ok(sequence)
     }
@@ -392,7 +404,7 @@ impl Store {
             .iter()
             .any(|step| matches!(step.status.as_str(), "reached" | "halted"))
         {
-            sequence_execution::reconcile_barrier(&tx, project, lane, at_ms)?;
+            sequence_execution::reconcile_barrier(&tx, project, lane, stamp)?;
         }
         let result = read_sequence(&tx, project, lane)?;
         tx.commit()?;
@@ -554,7 +566,7 @@ impl Store {
         // The assessment wakeup belongs to the grant itself. A reached
         // checkpoint is reconciled by the same barrier loop as later checkpoints.
         if current.steps[start].step_type == "stage" {
-            sequence_execution::reconcile_barrier(&tx, project, lane, at_ms)?;
+            sequence_execution::reconcile_barrier(&tx, project, lane, stamp)?;
         }
         let result = read_sequence(&tx, project, lane)?;
         tx.commit()?;

@@ -96,7 +96,7 @@ impl From<TellDelivery> for TellReceipt {
             to: row.to_project,
             recorded_at_ms: row.recorded_at,
             outcome: match row.state {
-                TellState::Refused => TellOutcome::Refused,
+                TellState::Refused | TellState::Superseded => TellOutcome::Refused,
                 TellState::Pending | TellState::Accepted(_) => TellOutcome::Queued,
                 TellState::InFlight(_) => TellOutcome::Uncertain {
                     detail: "Delivery is unconfirmed. Nucleus will check the recorded attempt without resending it.",
@@ -536,13 +536,23 @@ impl Service {
     }
 
     pub(super) async fn advance_tell(&self, row: &TellDelivery) -> Result<(), ServiceError> {
+        self.advance_tell_with_clock(row, tell_clock).await
+    }
+
+    pub(super) async fn advance_tell_with_clock(
+        &self,
+        row: &TellDelivery,
+        clock: impl Fn() -> i64 + Send,
+    ) -> Result<(), ServiceError> {
         match &row.state {
-            TellState::Pending => self.send_tell(row).await,
+            TellState::Pending => self.send_tell(row, clock).await,
             TellState::InFlight(attempt) | TellState::Accepted(attempt) => {
                 let transition = self.reconcile_tell(row, attempt).await?;
                 self.save_tell(tell_rows(row), transition).await
             }
-            TellState::Refused | TellState::Delivered { .. } => Err(ServiceError::Input),
+            TellState::Refused | TellState::Superseded | TellState::Delivered { .. } => {
+                Err(ServiceError::Input)
+            }
         }
     }
 
@@ -572,25 +582,33 @@ impl Service {
             .transpose()
     }
 
-    async fn send_tell(&self, row: &TellDelivery) -> Result<(), ServiceError> {
-        if (row
+    async fn send_tell(
+        &self,
+        row: &TellDelivery,
+        clock: impl Fn() -> i64,
+    ) -> Result<(), ServiceError> {
+        let lane_notice = if row
             .request_key
             .starts_with(nucleus_store::planning::LANE_WAKEUP_PREFIX)
+        {
+            self.storage.database().verify()?;
+            let mut state = self.state.lock().await;
+            let Some(notice) = state.prepare_lane_tell(&row.id, None, clock())? else {
+                return Ok(());
+            };
+            Some(notice)
+        } else {
+            None
+        };
+        if row
+            .request_key
+            .starts_with(nucleus_store::planning::MILESTONE_WAKEUP_PREFIX)
             && !self
                 .state
                 .lock()
                 .await
                 .store
-                .lane_wakeup_owed(&row.id, tell_clock())?)
-            || (row
-                .request_key
-                .starts_with(nucleus_store::planning::MILESTONE_WAKEUP_PREFIX)
-                && !self
-                    .state
-                    .lock()
-                    .await
-                    .store
-                    .milestone_wakeup_owed(&row.id, tell_clock())?)
+                .milestone_wakeup_owed(&row.id, tell_clock())?
         {
             return self
                 .save_tell(tell_rows(row), TellDispatch::Advance(TellState::Refused))
@@ -612,7 +630,8 @@ impl Service {
             return self.save_tell(rows, TellDispatch::Advance(prior)).await;
         }
 
-        let mut attempt = T3::prepare_notice(thread, new_id("tell-notice")?, &text)?;
+        let text = lane_notice.as_deref().unwrap_or(&text);
+        let mut attempt = T3::prepare_notice(thread, new_id("tell-notice")?, text)?;
         let observed = self.host.observe_notice(&attempt).await?;
         if observed.state == NoticeState::Gone {
             return self.unavailable_tell(row).await;
@@ -625,15 +644,30 @@ impl Service {
             return self.save_tell(rows, TellDispatch::Defer).await;
         }
         let dispatch = authorization.record(&mut attempt)?;
-        let saved = self
-            .save_tell(
-                rows,
-                TellDispatch::Send {
-                    notice: attempt.clone(),
-                    handle,
-                },
-            )
-            .await;
+        self.storage.database().verify()?;
+        let saved = {
+            let mut state = self.state.lock().await;
+            let now = clock();
+            if lane_notice.is_some()
+                && state
+                    .prepare_lane_tell(&row.id, Some(&attempt.thread), now)?
+                    .as_deref()
+                    != Some(text)
+            {
+                return Ok(());
+            }
+            state
+                .store
+                .settle_tells(
+                    rows,
+                    TellDispatch::Send {
+                        notice: attempt.clone(),
+                        handle,
+                    },
+                    now,
+                )
+                .map_err(ServiceError::from)
+        };
         if matches!(
             saved,
             Err(ServiceError::Store(
@@ -881,7 +915,13 @@ fn target_planner<'a>(state: &'a State, row: &TellDelivery) -> Option<&'a Enroll
 }
 
 fn tell_sender_excluded(row: &TellDelivery) -> &str {
-    if row.request_key.starts_with(WORKER_NOTICE_PREFIX) {
+    // A lane notice's sender is the latest actor. Compare it with the normal
+    // recipient at delivery instead of routing the notice to a fallback planner.
+    if row.request_key.starts_with(WORKER_NOTICE_PREFIX)
+        || row
+            .request_key
+            .starts_with(nucleus_store::planning::LANE_WAKEUP_PREFIX)
+    {
         ""
     } else {
         &row.sender
