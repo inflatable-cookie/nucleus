@@ -2311,3 +2311,113 @@ async fn milestone_http_routes_enforce_auth_fences_and_membership_rules() {
         StatusCode::BAD_REQUEST
     );
 }
+
+#[tokio::test]
+async fn milestone_http_unkeyed_retries_replay_and_reject_competing_writes() {
+    let (_home, service, _planner_host) =
+        enrolled_fixture(GitHub::new("fixture").expect("client")).await;
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [
+            planner_controller(PLANNER_KEY, "planner"),
+            Controller {
+                credential: BOARD_KEY,
+                authority: Authority::Operator {
+                    actor: "operator".into(),
+                },
+            },
+        ],
+    );
+    for key in ["qa", "delivery"] {
+        assert_eq!(
+            put_as(
+                &api,
+                &format!("{PROJECT}/lanes/{key}"),
+                &PLANNER_KEY,
+                &json!({"version":0,"title":key,"aim":"Ship","document":""}),
+            )
+            .await
+            .status(),
+            StatusCode::OK
+        );
+    }
+
+    let milestones = "/v1/projects/fixture-product/milestones";
+    let create_payload = json!({
+        "title": "Unkeyed HTTP",
+        "scope": "Lost create replay",
+        "targetKind": "milestone_qa",
+        "reportLaneKey": "qa",
+        "lanes": ["delivery"]
+    });
+    let first = post_as(&api, milestones, &PLANNER_KEY, &create_payload).await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let first_body = json_body(first).await;
+    let id = first_body["id"].as_str().unwrap().to_owned();
+    assert_eq!(first_body["receipt"]["replayed"], false);
+    assert!(first_body["receipt"].get("requestId").is_none());
+
+    let retry = post_as(&api, milestones, &PLANNER_KEY, &create_payload).await;
+    assert_eq!(retry.status(), StatusCode::OK);
+    let retry_body = json_body(retry).await;
+    assert_eq!(retry_body["id"], id);
+    assert_eq!(retry_body["receipt"]["replayed"], true);
+    assert_eq!(
+        retry_body["receipt"]["receiptId"],
+        first_body["receipt"]["receiptId"]
+    );
+    assert_eq!(
+        json_body(get_as(&api, milestones, &BOARD_KEY).await)
+            .await
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let item_path = format!("{milestones}/{id}");
+    let edit_v2 = json!({
+        "revision": 1,
+        "title": "Unkeyed HTTP V2",
+        "scope": "Lost edit replay",
+        "targetKind": "release",
+        "reportLaneKey": "qa"
+    });
+    let edited = put_as(&api, &item_path, &PLANNER_KEY, &edit_v2).await;
+    assert_eq!(edited.status(), StatusCode::OK);
+    let edited_body = json_body(edited).await;
+    assert_eq!(edited_body["revision"], 2);
+    assert_eq!(edited_body["receipt"]["replayed"], false);
+
+    // Operator bumps to revision 3.
+    let competing = put_as(
+        &api,
+        &item_path,
+        &BOARD_KEY,
+        &json!({
+            "revision": 2,
+            "title": "Operator V3",
+            "scope": "Competing",
+            "targetKind": "release",
+            "reportLaneKey": "qa"
+        }),
+    )
+    .await;
+    assert_eq!(competing.status(), StatusCode::OK);
+
+    // Unkeyed planner retry recovers rev 2; operator stale write at rev 1 gets 409.
+    let replayed = put_as(&api, &item_path, &PLANNER_KEY, &edit_v2).await;
+    assert_eq!(replayed.status(), StatusCode::OK);
+    let replayed_body = json_body(replayed).await;
+    assert_eq!(replayed_body["revision"], 2);
+    assert_eq!(replayed_body["receipt"]["replayed"], true);
+    assert_eq!(
+        replayed_body["receipt"]["receiptId"],
+        edited_body["receipt"]["receiptId"]
+    );
+
+    let stale = put_as(&api, &item_path, &BOARD_KEY, &edit_v2).await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert_eq!(json_body(stale).await["currentRevision"], 3);
+}

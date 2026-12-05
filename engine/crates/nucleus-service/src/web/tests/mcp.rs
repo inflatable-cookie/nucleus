@@ -1930,6 +1930,80 @@ async fn http_and_mcp_milestone_parity_and_token_standing() {
         "mcp-create-ms-mcp"
     );
 
+    // Unkeyed create without id or requestId replays the first milestone on retry.
+    let unkeyed_args = json!({
+        "project": PROJECT,
+        "title": "MCP Unkeyed",
+        "scope": "Lost unkeyed replay",
+        "targetKind": "checkpoint"
+    });
+    let unkeyed_created = call_tool(&api, &token, "milestone_add", unkeyed_args.clone()).await;
+    assert_eq!(unkeyed_created["isError"], false, "{unkeyed_created}");
+    let unkeyed_id = unkeyed_created["structuredContent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        unkeyed_created["structuredContent"]["receipt"]["replayed"],
+        false
+    );
+
+    let unkeyed_replayed = call_tool(&api, &token, "milestone_add", unkeyed_args).await;
+    assert_eq!(unkeyed_replayed["isError"], false, "{unkeyed_replayed}");
+    assert_eq!(unkeyed_replayed["structuredContent"]["id"], unkeyed_id);
+    assert_eq!(
+        unkeyed_replayed["structuredContent"]["receipt"]["replayed"],
+        true
+    );
+    assert_eq!(
+        unkeyed_replayed["structuredContent"]["receipt"]["receiptId"],
+        unkeyed_created["structuredContent"]["receipt"]["receiptId"]
+    );
+
+    // Unkeyed edit replays original rev-2 result after rev moves to 3.
+    let unkeyed_edit_args = json!({
+        "project": PROJECT,
+        "id": unkeyed_id,
+        "revision": 1,
+        "title": "MCP Unkeyed V2",
+        "targetKind": "checkpoint"
+    });
+    let unkeyed_edited = call_tool(&api, &token, "milestone_edit", unkeyed_edit_args.clone()).await;
+    assert_eq!(unkeyed_edited["isError"], false, "{unkeyed_edited}");
+    assert_eq!(unkeyed_edited["structuredContent"]["revision"], 2);
+    let bump = call_tool(
+        &api,
+        &token,
+        "milestone_edit",
+        json!({
+            "project": PROJECT,
+            "id": unkeyed_id,
+            "revision": 2,
+            "title": "MCP Unkeyed V3",
+            "targetKind": "checkpoint"
+        }),
+    )
+    .await;
+    assert_eq!(bump["isError"], false, "{bump}");
+    let unkeyed_edit_replay = call_tool(&api, &token, "milestone_edit", unkeyed_edit_args).await;
+    assert_eq!(
+        unkeyed_edit_replay["isError"], false,
+        "{unkeyed_edit_replay}"
+    );
+    assert_eq!(unkeyed_edit_replay["structuredContent"]["revision"], 2);
+    assert_eq!(
+        unkeyed_edit_replay["structuredContent"]["receipt"]["replayed"],
+        true
+    );
+    let cancel_unkeyed = call_tool(
+        &api,
+        &token,
+        "milestone_cancel",
+        json!({"project": PROJECT, "id": unkeyed_id, "revision": 3, "reason": "Cleanup unkeyed"}),
+    )
+    .await;
+    assert_eq!(cancel_unkeyed["isError"], false, "{cancel_unkeyed}");
+
     // Auto-generated ID create with requestId replays original milestone & receipt without
     // creating a duplicate or conflicting on lanes.
     let auto_args = json!({

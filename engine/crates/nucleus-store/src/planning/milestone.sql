@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS milestone_write_receipts (
   project_id TEXT NOT NULL,
   receipt_id TEXT NOT NULL CHECK(length(trim(receipt_id)) > 0),
   request_id TEXT CHECK(request_id IS NULL OR length(trim(request_id)) > 0),
+  recovery_key TEXT CHECK(recovery_key IS NULL OR length(trim(recovery_key)) > 0),
   operation TEXT NOT NULL CHECK(operation IN ('create', 'edit', 'lane_add', 'lane_remove', 'activate', 'reopen', 'cancel')),
   milestone_id TEXT NOT NULL,
   expected_revision INTEGER CHECK(expected_revision IS NULL OR expected_revision > 0),
@@ -63,3 +64,7 @@ CREATE TABLE IF NOT EXISTS milestone_write_receipts (
 CREATE UNIQUE INDEX IF NOT EXISTS milestone_write_receipts_request
   ON milestone_write_receipts (project_id, request_id)
   WHERE request_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS milestone_write_receipts_recovery
+  ON milestone_write_receipts (project_id, recovery_key)
+  WHERE recovery_key IS NOT NULL;

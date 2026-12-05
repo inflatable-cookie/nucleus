@@ -1729,3 +1729,314 @@ async fn milestone_cli_reports_stale_revision_conflicts_and_replays_write_receip
     server.abort();
     let _ = server.await;
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise unkeyed and keyed CLI milestone retries plus stale conflict against real Service"
+)]
+async fn milestone_cli_unkeyed_and_keyed_retries_replay_against_real_service() {
+    use nucleus_core::Authority;
+    use nucleus_forge::GitHub;
+    use nucleus_hosts::T3;
+    use nucleus_service::{Controller, Service, router};
+    use nucleus_store::{
+        EngineSettings, ProjectSettings, Projects, RepositorySettings, SettingsFile,
+    };
+    use std::collections::BTreeMap;
+
+    let home = tempfile::tempdir().expect("temp home");
+    let root = home.path().canonicalize().expect("canonical home");
+    let repo_path = root.join("repo");
+    fs::create_dir_all(&repo_path).expect("repo dir");
+
+    let settings = SettingsFile::open(&root).expect("settings");
+    let engine = settings.read::<EngineSettings>().expect("engine settings");
+    settings
+        .configure(&engine, |current| {
+            current.enabled = true;
+        })
+        .expect("enable engine");
+    let revision = settings.read::<Projects>().expect("projects").revision;
+    settings
+        .edit(&revision, |projects: &mut Projects| {
+            projects.projects = BTreeMap::from([(
+                "fixture".into(),
+                ProjectSettings {
+                    planner_claim: None,
+                    claimed_planner_threads: Vec::new(),
+                    name: "Fixture".into(),
+                    archived: false,
+                    archive_event: None,
+                    repositories: vec![RepositorySettings {
+                        origin: "example/milestone-cli".into(),
+                        path: repo_path.clone(),
+                        base: "main".into(),
+                        host_project: None,
+                        host_project_title: None,
+                        planner_threads: Vec::new(),
+                    }],
+                    require_up_to_date_base: false,
+                    pre_merge_check: None,
+                },
+            )]);
+            Ok(())
+        })
+        .expect("register project");
+
+    let key = [0x43; 32];
+    let host = T3::new("http://127.0.0.1:9", "unused-fixture-key").expect("host");
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("bind");
+    let address = listener.local_addr().expect("local addr");
+    let service = Arc::new(
+        Service::open_projects(
+            settings.lock_profile().expect("lock profile"),
+            "fixture-acp".into(),
+            host,
+            GitHub::new("fixture").expect("forge"),
+            address,
+            std::env::current_exe().expect("current exe"),
+        )
+        .expect("service"),
+    );
+    let api = router(
+        service,
+        [Controller {
+            credential: key,
+            authority: Authority::Operator {
+                actor: "fixture-operator".into(),
+            },
+        }],
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, api).await });
+
+    let endpoint = address.to_string();
+    let run_cli = |args: Vec<String>, stdin: Option<String>| {
+        let endpoint = endpoint.clone();
+        let hex_key = hex::encode(key);
+        async move {
+            let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_nucleus"))
+                .args(["--endpoint", &endpoint])
+                .args(&args)
+                .env("NUCLEUS_ENGINE_CONTROL_KEY", hex_key)
+                .env_remove("NUCLEUS_ENGINE_T3_CALLER_KEY")
+                .stdin(if stdin.is_some() {
+                    Stdio::piped()
+                } else {
+                    Stdio::null()
+                })
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            if let Some(input) = stdin {
+                child
+                    .stdin
+                    .take()
+                    .unwrap()
+                    .write_all(input.as_bytes())
+                    .await
+                    .unwrap();
+            }
+            timeout(Duration::from_secs(10), child.wait_with_output())
+                .await
+                .unwrap()
+                .unwrap()
+        }
+    };
+
+    for lane in ["qa", "delivery"] {
+        let out = run_cli(
+            vec![
+                "lane.put".into(),
+                "fixture".into(),
+                lane.into(),
+                "0".into(),
+                lane.into(),
+                "Ship".into(),
+            ],
+            Some(String::new()),
+        )
+        .await;
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // 1. Unkeyed milestone.add without id or --request-id replays the first milestone.
+    let add_payload = r#"{"title":"CLI Unkeyed","scope":"Lost create","targetKind":"milestone_qa","reportLaneKey":"qa","lanes":["delivery"]}"#;
+    let first_add = run_cli(
+        vec!["milestone.add".into(), "fixture".into()],
+        Some(add_payload.into()),
+    )
+    .await;
+    assert!(
+        first_add.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first_add.stderr)
+    );
+    let first_json: serde_json::Value = serde_json::from_slice(&first_add.stdout).unwrap();
+    let id = first_json["id"].as_str().unwrap().to_owned();
+    assert_eq!(first_json["receipt"]["replayed"], false);
+
+    let retry_add = run_cli(
+        vec!["milestone.add".into(), "fixture".into()],
+        Some(add_payload.into()),
+    )
+    .await;
+    assert!(
+        retry_add.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retry_add.stderr)
+    );
+    let retry_json: serde_json::Value = serde_json::from_slice(&retry_add.stdout).unwrap();
+    assert_eq!(retry_json["id"], id);
+    assert_eq!(retry_json["receipt"]["replayed"], true);
+    assert_eq!(
+        retry_json["receipt"]["receiptId"],
+        first_json["receipt"]["receiptId"]
+    );
+
+    let listed = run_cli(vec!["milestone.list".into(), "fixture".into()], None).await;
+    assert!(listed.status.success());
+    let listed_json: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(listed_json.as_array().unwrap().len(), 1);
+
+    // 2. Unkeyed edit at rev 1 -> subsequent lane attach bumps to rev 3 -> unkeyed edit retry
+    // recovers rev-2 result, while competing stale edit at rev 1 fails reporting rev 3.
+    let edit_v2 = r#"{"title":"CLI V2","scope":"Unkeyed edit","targetKind":"milestone_qa","reportLaneKey":"qa"}"#;
+    let first_edit = run_cli(
+        vec![
+            "milestone.edit".into(),
+            "fixture".into(),
+            id.clone(),
+            "1".into(),
+        ],
+        Some(edit_v2.into()),
+    )
+    .await;
+    assert!(
+        first_edit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first_edit.stderr)
+    );
+    let first_edit_json: serde_json::Value = serde_json::from_slice(&first_edit.stdout).unwrap();
+    assert_eq!(first_edit_json["revision"], 2);
+
+    let attached = run_cli(
+        vec![
+            "milestone.lane.add".into(),
+            "fixture".into(),
+            id.clone(),
+            "2".into(),
+            "qa".into(),
+        ],
+        None,
+    )
+    .await;
+    assert!(
+        attached.status.success(),
+        "{}",
+        String::from_utf8_lossy(&attached.stderr)
+    );
+
+    let retry_edit = run_cli(
+        vec![
+            "milestone.edit".into(),
+            "fixture".into(),
+            id.clone(),
+            "1".into(),
+        ],
+        Some(edit_v2.into()),
+    )
+    .await;
+    assert!(
+        retry_edit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&retry_edit.stderr)
+    );
+    let retry_edit_json: serde_json::Value = serde_json::from_slice(&retry_edit.stdout).unwrap();
+    assert_eq!(retry_edit_json["revision"], 2);
+    assert_eq!(retry_edit_json["receipt"]["replayed"], true);
+    assert_eq!(
+        retry_edit_json["receipt"]["receiptId"],
+        first_edit_json["receipt"]["receiptId"]
+    );
+
+    let stale_competing = run_cli(
+        vec![
+            "milestone.edit".into(),
+            "fixture".into(),
+            id.clone(),
+            "1".into(),
+        ],
+        Some(r#"{"title":"CLI Competing Stale","scope":"Fail","targetKind":"checkpoint"}"#.into()),
+    )
+    .await;
+    assert!(!stale_competing.status.success());
+    let stale_err = String::from_utf8_lossy(&stale_competing.stderr);
+    assert!(
+        stale_err.contains("current revision is 3"),
+        "expected current revision in CLI stderr, got: {stale_err}"
+    );
+
+    // 3. Keyed --request-id edit replays cleanly as well.
+    let keyed = run_cli(
+        vec![
+            "milestone.edit".into(),
+            "fixture".into(),
+            id.clone(),
+            "3".into(),
+            "--request-id".into(),
+            "cli-keyed-4".into(),
+        ],
+        Some(
+            r#"{"title":"CLI Keyed V4","scope":"Done","targetKind":"milestone_qa","reportLaneKey":"qa"}"#
+                .into(),
+        ),
+    )
+    .await;
+    assert!(
+        keyed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&keyed.stderr)
+    );
+    let keyed_json: serde_json::Value = serde_json::from_slice(&keyed.stdout).unwrap();
+    assert_eq!(keyed_json["revision"], 4);
+    assert_eq!(keyed_json["receipt"]["replayed"], false);
+
+    let keyed_replay = run_cli(
+        vec![
+            "milestone.edit".into(),
+            "fixture".into(),
+            id,
+            "3".into(),
+            "--request-id".into(),
+            "cli-keyed-4".into(),
+        ],
+        Some(
+            r#"{"title":"CLI Keyed V4","scope":"Done","targetKind":"milestone_qa","reportLaneKey":"qa"}"#
+                .into(),
+        ),
+    )
+    .await;
+    assert!(
+        keyed_replay.status.success(),
+        "{}",
+        String::from_utf8_lossy(&keyed_replay.stderr)
+    );
+    let keyed_replay_json: serde_json::Value =
+        serde_json::from_slice(&keyed_replay.stdout).unwrap();
+    assert_eq!(keyed_replay_json["revision"], 4);
+    assert_eq!(keyed_replay_json["receipt"]["replayed"], true);
+    assert_eq!(
+        keyed_replay_json["receipt"]["receiptId"],
+        keyed_json["receipt"]["receiptId"]
+    );
+
+    server.abort();
+    let _ = server.await;
+}
