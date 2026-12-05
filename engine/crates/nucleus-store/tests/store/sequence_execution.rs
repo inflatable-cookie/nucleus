@@ -237,7 +237,7 @@ fn ready_wakeup_tracks_remaining_promotions_and_next_stage() {
     promote(&mut store, "a", "task-a", Some(&a), head()).unwrap();
     assert!(
         store
-            .prepare_lane_tell(&wake, 100_000, |_| SequenceTaskWait::Unobserved)
+            .prepare_lane_tell(&wake, None, 100_000, |_| SequenceTaskWait::Unobserved)
             .unwrap()
             .is_some()
     );
@@ -246,7 +246,7 @@ fn ready_wakeup_tracks_remaining_promotions_and_next_stage() {
     assert!(attention(&store).is_empty());
     assert!(
         store
-            .prepare_lane_tell(&wake, 100_000, |_| SequenceTaskWait::Unobserved)
+            .prepare_lane_tell(&wake, None, 100_000, |_| SequenceTaskWait::Unobserved)
             .unwrap()
             .is_none()
     );
@@ -265,7 +265,7 @@ fn ready_wakeup_tracks_remaining_promotions_and_next_stage() {
     .unwrap();
     assert!(
         store
-            .prepare_lane_tell(&wake, 100_000, |_| SequenceTaskWait::Unobserved)
+            .prepare_lane_tell(&wake, None, 100_000, |_| SequenceTaskWait::Unobserved)
             .unwrap()
             .is_none()
     );
@@ -278,12 +278,41 @@ fn ready_wakeup_tracks_remaining_promotions_and_next_stage() {
     assert_eq!(next[0]["stepId"], "next");
     assert!(
         store
-            .prepare_lane_tell(next[0]["id"].as_str().unwrap(), 60_200, |_| {
+            .prepare_lane_tell(next[0]["id"].as_str().unwrap(), None, 60_200, |_| {
                 SequenceTaskWait::Unobserved
             })
             .unwrap()
             .is_some()
     );
+}
+
+#[test]
+fn pending_lane_tell_without_attention_leaves_the_queue() {
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    fixture(&mut store, vec![stage("first", &["a"])]);
+    grant(&mut store, "grant", 1);
+    let pending = store.next_tell().unwrap().unwrap();
+
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    assert_eq!(
+        db.execute("DELETE FROM lane_step_wakeups WHERE id=?1", [&pending.id])
+            .unwrap(),
+        1
+    );
+    assert!(
+        store
+            .prepare_lane_tell(&pending.id, None, pending.retry_at.unwrap(), |_| {
+                SequenceTaskWait::Unobserved
+            })
+            .unwrap()
+            .is_none()
+    );
+    assert!(store.next_tell().unwrap().is_none());
+    let delivery = store.tell_batch(&pending.id).unwrap().pop().unwrap();
+    assert!(matches!(delivery.state, TellState::Superseded));
+    assert_eq!(delivery.retry_at, None);
 }
 
 #[test]

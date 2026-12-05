@@ -593,7 +593,7 @@ impl Service {
         {
             self.storage.database().verify()?;
             let mut state = self.state.lock().await;
-            let Some(notice) = state.prepare_lane_tell(&row.id, clock())? else {
+            let Some(notice) = state.prepare_lane_tell(&row.id, None, clock())? else {
                 return Ok(());
             };
             Some(notice)
@@ -630,9 +630,7 @@ impl Service {
             return self.save_tell(rows, TellDispatch::Advance(prior)).await;
         }
 
-        let text = lane_notice
-            .as_ref()
-            .map_or(text.as_str(), |notice| &notice.text);
+        let text = lane_notice.as_deref().unwrap_or(&text);
         let mut attempt = T3::prepare_notice(thread, new_id("tell-notice")?, text)?;
         let observed = self.host.observe_notice(&attempt).await?;
         if observed.state == NoticeState::Gone {
@@ -651,7 +649,10 @@ impl Service {
             let mut state = self.state.lock().await;
             let now = clock();
             if lane_notice.is_some()
-                && !state.lane_tell_can_send(&row.id, &attempt.thread, text, now)?
+                && state
+                    .prepare_lane_tell(&row.id, Some(&attempt.thread), now)?
+                    .as_deref()
+                    != Some(text)
             {
                 return Ok(());
             }
@@ -896,29 +897,6 @@ impl Service {
     }
 }
 
-impl State {
-    fn lane_tell_can_send(
-        &mut self,
-        id: &str,
-        thread: &str,
-        text: &str,
-        now: i64,
-    ) -> Result<bool, ServiceError> {
-        let Some(notice) = self.prepare_lane_tell(id, now)? else {
-            return Ok(false);
-        };
-        if notice.actor == thread {
-            self.store.settle_tells(
-                TellRows::Receipt(id),
-                TellDispatch::Advance(TellState::Superseded),
-                now,
-            )?;
-            return Ok(false);
-        }
-        Ok(notice.text == text)
-    }
-}
-
 pub(super) fn tell_rows(row: &TellDelivery) -> TellRows<'_> {
     row.state
         .attempt()
@@ -937,6 +915,8 @@ fn target_planner<'a>(state: &'a State, row: &TellDelivery) -> Option<&'a Enroll
 }
 
 fn tell_sender_excluded(row: &TellDelivery) -> &str {
+    // A lane notice's sender is the latest actor. Compare it with the normal
+    // recipient at delivery instead of routing the notice to a fallback planner.
     if row.request_key.starts_with(WORKER_NOTICE_PREFIX)
         || row
             .request_key

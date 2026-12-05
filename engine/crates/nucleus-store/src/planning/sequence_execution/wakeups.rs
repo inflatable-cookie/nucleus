@@ -94,11 +94,6 @@ pub struct SequenceEvidence {
     pub(super) task_version: Option<i64>,
 }
 
-pub struct LaneTell {
-    pub text: String,
-    pub actor: String,
-}
-
 impl Store {
     /// List unresolved sequence attention independently of T3 delivery.
     ///
@@ -133,36 +128,43 @@ impl Store {
         {
             return Err(StoreError::PlanningMissing);
         }
-        tx.execute(
-            "UPDATE project_tell_deliveries SET state=json_quote('Superseded'), retry_at=NULL
-             WHERE id=?1 AND state=json_quote('Pending')",
-            [id],
-        )?;
+        retire_pending_lane_tell(&tx, id)?;
         tx.commit()?;
         Ok(())
     }
 
-    /// Read the current notice at its delivery deadline, retiring obsolete attention.
+    /// Read the current notice at its delivery deadline. Retire obsolete
+    /// attention and, once the recipient is known, the planner's own wakeups.
     ///
     /// # Errors
     /// Returns an error if the delivery or its lane evidence cannot be read or saved.
     pub fn prepare_lane_tell(
         &mut self,
         id: &str,
+        recipient: Option<&str>,
         now: i64,
         wait: impl Fn(&TaskRow) -> SequenceTaskWait,
-    ) -> Result<Option<LaneTell>, StoreError> {
+    ) -> Result<Option<String>, StoreError> {
+        if !id.starts_with(LANE_WAKEUP_PREFIX) {
+            return Ok(None);
+        }
         let tx = self.write_transaction()?;
-        let row: Option<(String, i64, String)> = tx
+        let row: Option<(Option<String>, i64, String)> = tx
             .query_row(
-                "SELECT w.payload,d.retry_at,d.sender FROM lane_step_wakeups w
-                 JOIN project_tell_deliveries d ON d.id=w.id
-                 WHERE w.id=?1 AND d.state=json_quote('Pending') AND d.retry_at IS NOT NULL",
+                "SELECT w.payload,d.retry_at,d.sender FROM project_tell_deliveries d
+                 LEFT JOIN lane_step_wakeups w ON d.id=w.id
+                 WHERE d.id=?1 AND d.state=json_quote('Pending') AND d.retry_at IS NOT NULL",
                 [id],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?;
         let Some((payload, due, actor)) = row else {
+            return Ok(None);
+        };
+        let Some(payload) = payload else {
+            // Project removal can delete attention while its notice is still queued.
+            retire_pending_lane_tell(&tx, id)?;
+            tx.commit()?;
             return Ok(None);
         };
         let wake: LaneWakeup = serde_json::from_str(&payload)?;
@@ -171,14 +173,18 @@ impl Store {
             // Older pending deliveries were recorded with an immediate due time.
             delay_lane_tell(&tx, id, deadline)?;
             None
-        } else if let Some(text) = current_notice(&tx, &wake, now, &wait)? {
-            Some(LaneTell { text, actor })
+        } else if let Some(text) = current_notice(&tx, &wake, now, &wait)?
+            && recipient != Some(actor.as_str())
+        {
+            Some(text)
         } else {
-            tx.execute(
-                "UPDATE lane_step_wakeups SET settled_at=?1 WHERE id=?2 AND settled_at IS NULL",
-                params![now, id],
-            )?;
-            retire_lane_tells(&tx, &wake.project, &wake.lane)?;
+            if retire_pending_lane_tell(&tx, id)? {
+                tx.execute(
+                    "UPDATE lane_step_wakeups SET settled_at=?1, acknowledged_by='engine'
+                     WHERE id=?2 AND settled_at IS NULL",
+                    params![now, id],
+                )?;
+            }
             None
         };
         tx.commit()?;
@@ -361,6 +367,14 @@ pub(in crate::planning) fn settle_wakeups(
         params![now,project,lane,revision,transition],
     )?;
     retire_lane_tells(db, project, lane)
+}
+
+fn retire_pending_lane_tell(db: &Connection, id: &str) -> Result<bool, StoreError> {
+    Ok(db.execute(
+        "UPDATE project_tell_deliveries SET state=json_quote('Superseded'), retry_at=NULL
+         WHERE id=?1 AND state=json_quote('Pending')",
+        [id],
+    )? != 0)
 }
 
 fn retire_lane_tells(db: &Connection, project: &str, lane: &str) -> Result<(), StoreError> {

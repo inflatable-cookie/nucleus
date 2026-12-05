@@ -388,6 +388,24 @@ async fn planner_gets_one_current_notice_after_settling_and_skips_its_own_change
     let ready = pending(&registry).await;
     assert_superseded(&registry, &ready).await;
     assert!(registry.notices.lock().unwrap().sends.is_empty());
+    {
+        let state = registry.service.state.lock().await;
+        assert!(
+            state
+                .store
+                .pending_lane_wakeups(&project)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            state
+                .store
+                .lane_sequence(&project, self_changed)
+                .unwrap()
+                .wakeup
+                .is_none()
+        );
+    }
 
     let review = "new-checkpoint";
     plan(&registry, &project, review, json!([checkpoint(review)]), "").await;
@@ -493,4 +511,48 @@ async fn halting_then_recovering_delivers_only_the_new_ready_notice() {
             .unwrap()
             .starts_with("Lane recovering (ready).")
     );
+}
+
+#[tokio::test]
+async fn material_drift_reaches_the_responsible_planner_once_after_settling() {
+    let registry = registry().await;
+    let project = project(&registry).await;
+    let recipient = "alpha-successor";
+    registry.enroll(recipient).await;
+    claim(&registry, recipient).await;
+    let lane = "drift";
+    plan(&registry, &project, lane, json!([stage(lane)]), BRIEF).await;
+    authorize(&registry, &project, lane, json!({"revision":1}), OPERATOR).await;
+    assess(&registry, &project, lane, AssessmentOutcome::MaterialDrift).await;
+
+    let halted = pending(&registry).await;
+    let due = halted.retry_at.unwrap();
+    registry
+        .service
+        .advance_tell_with_clock(&halted, || due - 1)
+        .await
+        .unwrap();
+    assert!(registry.notices.lock().unwrap().sends.is_empty());
+    for _ in 0..2 {
+        registry
+            .service
+            .advance_tell_with_clock(&halted, || due)
+            .await
+            .unwrap();
+    }
+    {
+        let notices = registry.notices.lock().unwrap();
+        assert_eq!(notices.sends.len(), 1);
+        assert_eq!(notices.sends[0]["threadId"], recipient);
+        assert_eq!(
+            notices.sends[0]["text"],
+            format!(
+                "Lane {lane} (halted). Discuss the material drift with the operator. Read with `nucleus lane.sequence.get {project} {lane}`."
+            )
+        );
+    }
+    let state = registry.service.state.lock().await;
+    let sequence = state.store.lane_sequence(&project, lane).unwrap();
+    assert_eq!(sequence.handoff.unwrap().wakeup_id, halted.id);
+    assert_eq!(sequence.wakeup.unwrap().id, halted.id);
 }

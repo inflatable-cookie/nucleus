@@ -15,7 +15,7 @@ pub use self::{
         AssessmentOutcome, SequenceAssessment, SequenceAssessmentInput, SequenceFence,
         SequencePromotion, SequencePromotionProof,
     },
-    wakeups::{LANE_WAKEUP_PREFIX, LaneTell, LaneWakeup, SequenceEvidence},
+    wakeups::{LANE_WAKEUP_PREFIX, LaneWakeup, SequenceEvidence},
 };
 pub(super) use self::{
     assessment::{assessments, check_promotion, link_promotion, material_drift_wakeup},

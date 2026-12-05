@@ -97,9 +97,10 @@ authorization or actionable condition has changed. A passed checkpoint, cleared
 halt or fully promoted stage therefore stops asking for action.
 
 Planner commands record their actor on the transitions they cause. The engine
-skips delivery when the normal planner route would send the notice back to that
-thread. Engine-driven transitions, including stage completion and task failure,
-remain eligible for delivery. Existing rules still apply to native send attempts
+supersedes both the notice and its open attention when the normal planner route
+would send it back to that thread. The sequence still shows any open check-in.
+Engine-driven transitions, including stage completion and task failure, remain
+eligible for delivery. Existing rules still apply to native send attempts
 whose outcome is uncertain.
 
 Planner acknowledgement records handling independently of delivery and does not

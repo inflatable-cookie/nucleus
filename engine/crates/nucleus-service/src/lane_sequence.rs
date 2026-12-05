@@ -4,7 +4,7 @@ use nucleus_core::{Authority, WaitReason};
 use nucleus_store::{
     TaskRow,
     planning::{
-        AssessmentOutcome, CheckpointHandoff, CheckpointHandoffInput, ItemSource, LaneTell,
+        AssessmentOutcome, CheckpointHandoff, CheckpointHandoffInput, ItemSource,
         SequenceAssessment, SequenceAssessmentInput, SequenceTaskWait,
     },
 };
@@ -139,9 +139,10 @@ impl State {
     pub(super) fn prepare_lane_tell(
         &mut self,
         id: &str,
+        recipient: Option<&str>,
         now: i64,
-    ) -> Result<Option<LaneTell>, ServiceError> {
-        Ok(self.store.prepare_lane_tell(id, now, |row| {
+    ) -> Result<Option<String>, ServiceError> {
+        Ok(self.store.prepare_lane_tell(id, recipient, now, |row| {
             sequence_wait(row, self.waits.get(&row.task.identity().id), &self.schedule)
         })?)
     }
