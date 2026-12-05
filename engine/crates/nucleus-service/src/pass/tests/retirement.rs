@@ -213,12 +213,17 @@ async fn retirement_claim_refuses_stop_route_change_and_shell_wake_for_both_oper
         RetirementOperation::Move,
         RetirementOperation::RemoveRegistration,
     ] {
+        let fixture = RemovalFixture::at(operation).await;
+        let projects = fixture
+            .service
+            .settings
+            .read::<nucleus_store::Projects>()
+            .unwrap();
         for interruption in [
             Interruption::DispatchStop,
             Interruption::RouteChange,
             Interruption::RoleStart,
         ] {
-            let fixture = RemovalFixture::at(operation).await;
             let before = fixture.checkpoint("before-claim", 0);
             fixture.wake().await;
             let interrupt = async {
@@ -248,6 +253,36 @@ async fn retirement_claim_refuses_stop_route_change_and_shell_wake_for_both_oper
             );
             fixture.assert_untouched(operation);
             assert!(fixture.pending().await);
+            match interruption {
+                Interruption::DispatchStop => {
+                    change_retirement_dispatch(&fixture.service, DispatchMode::Running).await;
+                }
+                Interruption::RouteChange => {
+                    let revision = fixture
+                        .service
+                        .settings
+                        .read::<nucleus_store::Projects>()
+                        .unwrap()
+                        .revision;
+                    let _projects = fixture.service.project_writes.write().await;
+                    let mut state = fixture.service.state.lock().await;
+                    fixture
+                        .service
+                        .publish_projects(
+                            &mut state,
+                            &revision,
+                            "fixture",
+                            "Restore route",
+                            |current| {
+                                *current = projects.value.clone();
+                                Ok(())
+                            },
+                        )
+                        .unwrap();
+                }
+                Interruption::RoleStart => {}
+                Interruption::ArchiveChange => unreachable!(),
+            }
         }
     }
 }
@@ -843,13 +878,10 @@ async fn late_removal_completion_cannot_settle_a_recreated_checkout() {
 }
 
 #[tokio::test]
-async fn unreadable_gitdir_keeps_absent_checkout_retirement_pending() {
-    assert_unreadable_gitdir_keeps_retirement_pending(false).await;
-}
-
-#[tokio::test]
-async fn unreadable_gitdir_keeps_retirement_pending_after_git_exits() {
-    assert_unreadable_gitdir_keeps_retirement_pending(true).await;
+async fn unreadable_gitdir_keeps_retirement_pending() {
+    for after_remove in [false, true] {
+        assert_unreadable_gitdir_keeps_retirement_pending(after_remove).await;
+    }
 }
 
 async fn assert_unreadable_gitdir_keeps_retirement_pending(after_remove: bool) {
@@ -1079,13 +1111,10 @@ async fn detached_git_discovery_allows_unrelated_task_and_shell_commands() {
 }
 
 #[tokio::test]
-async fn registered_retirement_rechecks_dispatch_after_the_trash_move() {
-    interrupted_registration_cleanup(false).await;
-}
-
-#[tokio::test]
-async fn detached_retirement_rechecks_the_host_project_route_after_the_trash_move() {
-    interrupted_registration_cleanup(true).await;
+async fn retirement_rechecks_dispatch_and_route_after_the_trash_move() {
+    for detached in [false, true] {
+        interrupted_registration_cleanup(detached).await;
+    }
 }
 
 #[expect(
@@ -1239,23 +1268,15 @@ async fn interrupted_registration_cleanup(detached: bool) {
 }
 
 #[tokio::test]
-async fn retirement_refuses_a_dispatch_stop_after_quiet_preparation() {
-    interrupted_retirement(Interruption::DispatchStop).await;
-}
-
-#[tokio::test]
-async fn retirement_refuses_a_role_start_after_quiet_preparation() {
-    interrupted_retirement(Interruption::RoleStart).await;
-}
-
-#[tokio::test]
-async fn retirement_refuses_an_archive_change_after_quiet_preparation() {
-    interrupted_retirement(Interruption::ArchiveChange).await;
-}
-
-#[tokio::test]
-async fn retirement_refuses_a_project_route_change_after_quiet_preparation() {
-    interrupted_retirement(Interruption::RouteChange).await;
+async fn retirement_refuses_interruptions_after_quiet_preparation() {
+    for interruption in [
+        Interruption::DispatchStop,
+        Interruption::RoleStart,
+        Interruption::ArchiveChange,
+        Interruption::RouteChange,
+    ] {
+        interrupted_retirement(interruption).await;
+    }
 }
 
 #[derive(Clone, Copy)]

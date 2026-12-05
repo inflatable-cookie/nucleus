@@ -309,13 +309,10 @@ async fn check_dirty_removal(settlement: Settlement) {
 }
 
 #[tokio::test]
-async fn dirty_closeout_blocks_removal_until_verified_cleanup() {
-    Box::pin(check_dirty_removal(Settlement::Automatic)).await;
-}
-
-#[tokio::test]
-async fn dirty_closeout_blocks_removal_until_planner_disposition() {
-    Box::pin(check_dirty_removal(Settlement::Planner)).await;
+async fn dirty_closeout_blocks_removal_until_settlement() {
+    for settlement in [Settlement::Automatic, Settlement::Planner] {
+        Box::pin(check_dirty_removal(settlement)).await;
+    }
 }
 
 #[tokio::test]

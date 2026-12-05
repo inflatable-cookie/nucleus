@@ -274,41 +274,19 @@ async fn protected_host_tree(dir: &Path) -> ProtectedTree {
 }
 
 #[tokio::test]
-async fn terminal_cleanup_stops_only_the_checkout_orphan_tree() {
-    Box::pin(exercise_terminal_orphan_cleanup(
-        false,
-        false,
-        true,
-        Some(nucleus_store::DispatchSettings::default()),
-    ))
-    .await;
-}
-
-#[tokio::test]
-async fn terminal_cleanup_stops_only_the_settled_scratch_orphan_tree() {
-    Box::pin(exercise_terminal_orphan_cleanup(
-        true,
-        false,
-        false,
-        Some(nucleus_store::DispatchSettings::default()),
-    ))
-    .await;
-}
-
-#[tokio::test]
-async fn terminal_cleanup_handles_pre_upgrade_scratch() {
-    Box::pin(exercise_terminal_orphan_cleanup(
-        true,
-        true,
-        false,
-        Some(nucleus_store::DispatchSettings::default()),
-    ))
-    .await;
-}
-
-#[tokio::test]
-async fn terminal_cleanup_runs_when_dispatch_was_never_configured() {
-    Box::pin(exercise_terminal_orphan_cleanup(false, false, false, None)).await;
+async fn terminal_cleanup_stops_only_the_orphan_tree() {
+    for (in_scratch, legacy, host_tree, configured) in [
+        (false, false, true, true),
+        (true, false, false, true),
+        (true, true, false, true),
+        (false, false, false, false),
+    ] {
+        let dispatch = configured.then(nucleus_store::DispatchSettings::default);
+        Box::pin(exercise_terminal_orphan_cleanup(
+            in_scratch, legacy, host_tree, dispatch,
+        ))
+        .await;
+    }
 }
 
 async fn exercise_terminal_orphan_cleanup(
