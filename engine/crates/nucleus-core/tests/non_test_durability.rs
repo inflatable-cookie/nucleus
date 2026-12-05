@@ -105,21 +105,26 @@ fn compile_rustc(source: &Path, out: &Path, extra_args: &[&str]) -> Output {
         .expect("run rustc")
 }
 
-fn build_and_run(source: &Path, out: &Path, extra_args: &[&str]) {
-    let build = compile_rustc(source, out, extra_args);
+fn build_and_run(source: &Path, out: &Path, rustc_args: &[&str], run_args: &[&str]) -> Output {
+    let build = compile_rustc(source, out, rustc_args);
     assert!(
         build.status.success(),
         "compile {} failed: {}",
         out.display(),
         String::from_utf8_lossy(&build.stderr)
     );
-    let run = Command::new(out).output().expect("run harness binary");
+    let run = Command::new(out)
+        .args(run_args)
+        .output()
+        .expect("run harness binary");
     assert!(
         run.status.success(),
-        "run {} failed: {}",
+        "run {} failed:\nstdout: {}\nstderr: {}",
         out.display(),
+        String::from_utf8_lossy(&run.stdout),
         String::from_utf8_lossy(&run.stderr)
     );
+    run
 }
 
 #[test]
@@ -183,6 +188,7 @@ fn release_and_default_builds_keep_durability_and_tests_activate_on_any_thread()
         &main_rs,
         &scratch.join("default-debug"),
         &["--crate-type=bin", "-C", "debug-assertions=on"],
+        &[],
     );
 
     // 4. Default release build (without `test-elide-fsync`) always flushes.
@@ -196,10 +202,13 @@ fn release_and_default_builds_keep_durability_and_tests_activate_on_any_thread()
             "-C",
             "debug-assertions=off",
         ],
+        &[],
     );
 
     // 5. A real `--test` build with `test-elide-fsync` activates on worker threads.
-    build_and_run(
+    // Run only the worker test so it does not share process-wide state with
+    // `durability::tests::production_sync_calls_the_os_flush` included via `#[path]`.
+    let worker_run = build_and_run(
         &worker_rs,
         &scratch.join("worker-test"),
         &[
@@ -209,6 +218,12 @@ fn release_and_default_builds_keep_durability_and_tests_activate_on_any_thread()
             "--cfg",
             "feature=\"test-elide-fsync\"",
         ],
+        &["--exact", "worker_thread_can_activate_elision"],
+    );
+    let worker_stdout = String::from_utf8_lossy(&worker_run.stdout);
+    assert!(
+        worker_stdout.contains("1 passed; 0 failed"),
+        "expected exactly one worker test to run, got: {worker_stdout}"
     );
 
     let _ = fs::remove_dir_all(&scratch);
