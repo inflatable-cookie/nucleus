@@ -4,6 +4,7 @@ pub mod batch;
 pub mod acp;
 mod command;
 mod decision;
+pub mod durability;
 pub mod milestone_qa;
 mod model;
 pub mod profiles;

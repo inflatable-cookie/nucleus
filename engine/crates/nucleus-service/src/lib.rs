@@ -2379,11 +2379,14 @@ impl Service {
     }
 
     fn worktrees(&self) -> Worktrees<'_> {
-        Worktrees::new(
+        let worktrees = Worktrees::new(
             &self.storage,
             &self.git,
             Redactor::new([], RedactionRules::common()),
-        )
+        );
+        #[cfg(test)]
+        let worktrees = worktrees.with_git_timeout(Duration::from_mins(2));
+        worktrees
     }
 
     #[expect(

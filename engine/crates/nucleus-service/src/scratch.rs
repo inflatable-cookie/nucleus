@@ -114,7 +114,7 @@ pub(super) fn write_owned(
     file.write_all(bytes)?;
     file.as_file()
         .set_permissions(fs::Permissions::from_mode(mode))?;
-    file.as_file().sync_all()?;
+    nucleus_core::durability::sync_all(file.as_file())?;
     file.persist(path).map_err(|error| error.error)?;
     Ok(())
 }
@@ -125,10 +125,10 @@ fn claim(directory: &Path, instance: &str) -> Result<(), ServiceError> {
     let marker = directory.join(".nucleus-run");
     let mut file = tempfile::NamedTempFile::new_in(directory)?;
     file.write_all(instance.as_bytes())?;
-    file.as_file().sync_all()?;
+    nucleus_core::durability::sync_all(file.as_file())?;
     match file.persist_noclobber(&marker) {
         Ok(_) => {
-            fs::File::open(directory)?.sync_all()?;
+            nucleus_core::durability::sync_all(&fs::File::open(directory)?)?;
             Ok(())
         }
         Err(error) if error.error.kind() == ErrorKind::AlreadyExists => {

@@ -31,8 +31,16 @@ use crate::{DispatchSettings, GitHubAccountSettings, Hosts, Profiles, Projects, 
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const APP_ID: &str = "com.inflatablecookie.nucleus-engine";
-const MUTATION: MutationOptions =
-    MutationOptions::new(Duration::from_secs(5), DurabilityRequirement::Durable);
+const MUTATION_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn mutation_options() -> MutationOptions {
+    let durability = if nucleus_core::durability::is_fsync_elided() {
+        DurabilityRequirement::Atomic
+    } else {
+        DurabilityRequirement::Durable
+    };
+    MutationOptions::new(MUTATION_LOCK_TIMEOUT, durability)
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
@@ -233,7 +241,7 @@ impl SettingsFile {
         let github = register::<GitHubAccountSettings>(&mut store)?;
         if store.restore_operation_state() != RestoreOperationState::Inactive {
             store
-                .recover_restore(RestoreRecoveryOptions::new(MUTATION.lock_timeout))
+                .recover_restore(RestoreRecoveryOptions::new(MUTATION_LOCK_TIMEOUT))
                 .map_err(|error| StorageError::InvalidSettings(error.to_string()))?;
         }
         let backup = layout.storage_roots().backup();
@@ -285,23 +293,27 @@ impl SettingsFile {
     ) -> Result<(SettingsSnapshot<S>, bool), StorageError> {
         let outcome = self
             .store
-            .mutate_checked(&SettingsDomain::<S>::new()?, MUTATION, |current| {
-                let configured = current.origin() != LoadedOrigin::Default;
-                if revision_for(current.value(), configured)? != revision {
-                    return Err(StorageError::SettingsConflict);
-                }
-                let previous = revision_for(current.value(), true)?;
-                edit(current.value_mut())?;
-                current
-                    .value()
-                    .validate()
-                    .map_err(|issue| StorageError::InvalidSettings(issue.message))?;
-                if revision_for(current.value(), true)? != previous {
-                    current.value().verify_for_save(self)?;
-                    directory.ensure()?;
-                }
-                Ok(configured)
-            })
+            .mutate_checked(
+                &SettingsDomain::<S>::new()?,
+                mutation_options(),
+                |current| {
+                    let configured = current.origin() != LoadedOrigin::Default;
+                    if revision_for(current.value(), configured)? != revision {
+                        return Err(StorageError::SettingsConflict);
+                    }
+                    let previous = revision_for(current.value(), true)?;
+                    edit(current.value_mut())?;
+                    current
+                        .value()
+                        .validate()
+                        .map_err(|issue| StorageError::InvalidSettings(issue.message))?;
+                    if revision_for(current.value(), true)? != previous {
+                        current.value().verify_for_save(self)?;
+                        directory.ensure()?;
+                    }
+                    Ok(configured)
+                },
+            )
             .map_err(|error| match error {
                 CheckedMutationError::Check(error) => error,
                 CheckedMutationError::Mutation(MutationError::Validation(issue)) => {
@@ -845,7 +857,7 @@ impl<S: SettingsValue> SettingsDomain<S> {
         let producer = BackupProducer::new("nucleus", APP_VERSION)?;
         let metadata =
             BackupMetadata::new(&id, BackupKind::PreMigration, now, application, producer)?;
-        let timeout = MUTATION.lock_timeout;
+        let timeout = MUTATION_LOCK_TIMEOUT;
         let safety = RestoreSafetyBackupOptions::new(
             metadata,
             BackupOperationalRoot::new(backup)?,

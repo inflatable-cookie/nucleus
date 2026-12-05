@@ -187,7 +187,7 @@ pub(crate) async fn run(endpoint: SocketAddr, args: Args) -> Result<()> {
             let favicon = storage.home().join("nucleus-icon.svg");
             let mut staged = tempfile::NamedTempFile::new_in(storage.home())?;
             staged.write_all(INBOX_ICON)?;
-            staged.as_file().sync_all()?;
+            nucleus_core::durability::sync_all(staged.as_file())?;
             staged.persist(&favicon)?;
             reconcile_inbox(&host, &inbox, Some(path_string(&favicon)?)).await?;
             wait_for_inbox(endpoint, &key).await?;
@@ -336,14 +336,14 @@ fn publish_launcher(directory: &File, launcher: &Path, script: &str, replace: bo
     staged
         .as_file()
         .set_permissions(fs::Permissions::from_mode(0o700))?;
-    staged.as_file().sync_all()?;
+    nucleus_core::durability::sync_all(staged.as_file())?;
     let published = if replace {
         staged.persist(launcher)
     } else {
         staged.persist_noclobber(launcher)
     };
     match published {
-        Ok(_) => directory.sync_all()?,
+        Ok(_) => nucleus_core::durability::sync_all(directory)?,
         Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(error.error.into()),
     }

@@ -1,10 +1,11 @@
 use std::{
     collections::BTreeMap,
+    io::Write,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command as Process,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -61,64 +62,126 @@ pub(super) fn save_row(
     store.save_accounted(expected, task, event, None, idle, false)
 }
 
+pub(super) fn ensure_shared_template(name: &str, build: impl FnOnce(&Path)) -> PathBuf {
+    let base = std::env::temp_dir().join("nucleus-fixture-templates-v1");
+    let target = base.join(name);
+    if target.join(".ready").is_file() {
+        return target;
+    }
+    std::fs::create_dir_all(&base).expect("create template cache root");
+    let staging = tempfile::Builder::new()
+        .prefix(&format!(".{name}-staging-"))
+        .tempdir_in(&base)
+        .expect("create template staging dir");
+    build(staging.path());
+    std::fs::write(staging.path().join(".ready"), b"ok").expect("mark template ready");
+    let staging_path = staging.keep();
+    if std::fs::rename(&staging_path, &target).is_err() {
+        let _ = std::fs::remove_dir_all(&staging_path);
+        assert!(
+            target.join(".ready").is_file(),
+            "shared template {} missing after concurrent publish",
+            target.display()
+        );
+    }
+    target
+}
+
+struct RegistryConfigTemplate {
+    config_dir: PathBuf,
+    state_dir: PathBuf,
+    placeholder_checkout: String,
+}
+
+fn registry_config_template() -> &'static RegistryConfigTemplate {
+    static TEMPLATE: OnceLock<RegistryConfigTemplate> = OnceLock::new();
+    TEMPLATE.get_or_init(|| {
+        let dir = ensure_shared_template("service-registry-config", |staging| {
+            let root = staging.canonicalize().expect("canonical template root");
+            let placeholder_checkout = root.join("repo");
+            std::fs::create_dir(&placeholder_checkout).expect("placeholder checkout");
+            let settings = SettingsFile::open(&root).expect("template settings");
+            settings
+                .configure(&settings.read().expect("fixture settings"), |current| {
+                    current.enabled = true;
+                })
+                .expect("enable template fixture");
+            let revision = settings
+                .read::<Projects>()
+                .expect("project settings")
+                .revision;
+            settings
+                .edit(&revision, |projects: &mut Projects| {
+                    projects.projects = BTreeMap::from([(
+                        REGISTERED_PROJECT.into(),
+                        ProjectSettings {
+                            planner_claim: None,
+                            claimed_planner_threads: Vec::new(),
+                            name: "Fixture".into(),
+                            archived: false,
+                            archive_event: None,
+                            repositories: vec![RepositorySettings {
+                                origin: REPOSITORY.into(),
+                                path: placeholder_checkout.clone(),
+                                base: "main".into(),
+                                host_project: Some(HOST_PROJECT.into()),
+                                host_project_title: Some("Fixture".into()),
+                                planner_threads: Vec::new(),
+                            }],
+                            require_up_to_date_base: false,
+                            pre_merge_check: None,
+                        },
+                    )]);
+                    Ok(())
+                })
+                .expect("register template project");
+            let revision = settings
+                .read::<Profiles>()
+                .expect("profile settings")
+                .revision;
+            settings
+                .edit(&revision, |value: &mut Profiles| {
+                    *value = serde_json::from_value(json!({"profiles": [{
+                        "name": "Fixture",
+                        "providerInstanceId": "provider",
+                        "selection": {"id": "fixture", "provider": "codex", "model": "fixture"}
+                    }]}))
+                    .expect("fixture profile");
+                    Ok(())
+                })
+                .expect("register template profile");
+            std::fs::write(
+                staging.join("placeholder.txt"),
+                placeholder_checkout.to_str().unwrap(),
+            )
+            .expect("write placeholder path");
+        });
+        let placeholder_checkout =
+            std::fs::read_to_string(dir.join("placeholder.txt")).expect("read placeholder path");
+        RegistryConfigTemplate {
+            config_dir: dir.join("config"),
+            state_dir: dir.join("state"),
+            placeholder_checkout,
+        }
+    })
+}
+
 /// The production registry over one checkout: Projects settings register it, and
 /// the T3 shell reports its project, so the scheduler runs the registry branches.
 pub(super) fn registry_fixture(forge: GitHub) -> (tempfile::TempDir, Service) {
     let home = tempfile::tempdir().expect("fixture volume directory");
     let root = home.path().canonicalize().expect("portable root");
     let checkout = fixture_checkout(&root);
+    let template = registry_config_template();
+    copy_dir_tree(&template.config_dir, &root.join("config"));
+    let state_dir = root.join("state");
+    copy_dir_tree(&template.state_dir, &state_dir);
+    let projects_file = state_dir.join("projects.json");
+    let projects_text = std::fs::read_to_string(&projects_file)
+        .expect("read template projects")
+        .replace(&template.placeholder_checkout, checkout.to_str().unwrap());
+    std::fs::write(&projects_file, projects_text).expect("rewrite fixture projects");
     let settings = SettingsFile::open(&root).expect("portable settings");
-    settings
-        .configure(&settings.read().expect("fixture settings"), |current| {
-            current.enabled = true;
-        })
-        .expect("enable fixture");
-    let revision = settings
-        .read::<Projects>()
-        .expect("project settings")
-        .revision;
-    settings
-        .edit(&revision, |projects: &mut Projects| {
-            projects.projects = BTreeMap::from([(
-                REGISTERED_PROJECT.into(),
-                ProjectSettings {
-                    planner_claim: None,
-                    claimed_planner_threads: Vec::new(),
-                    name: "Fixture".into(),
-                    archived: false,
-                    archive_event: None,
-                    repositories: vec![RepositorySettings {
-                        origin: REPOSITORY.into(),
-                        path: checkout.clone(),
-                        base: "main".into(),
-                        host_project: Some(HOST_PROJECT.into()),
-                        host_project_title: Some("Fixture".into()),
-                        planner_threads: Vec::new(),
-                    }],
-                    require_up_to_date_base: false,
-                    pre_merge_check: None,
-                },
-            )]);
-            Ok(())
-        })
-        .expect("register fixture project");
-    // The registry launches from named profiles; this one is the fixture's
-    // single role profile.
-    let revision = settings
-        .read::<Profiles>()
-        .expect("profile settings")
-        .revision;
-    settings
-        .edit(&revision, |value: &mut Profiles| {
-            *value = serde_json::from_value(json!({"profiles": [{
-                "name": "Fixture",
-                "providerInstanceId": "provider",
-                "selection": {"id": "fixture", "provider": "codex", "model": "fixture"}
-            }]}))
-            .expect("fixture profile");
-            Ok(())
-        })
-        .expect("register fixture profile");
     let host = T3::new("http://127.0.0.1:9", "unused-fixture-key")
         .expect("no native host for the service fixture");
     host.fixture_project_shell(
@@ -150,31 +213,118 @@ pub(super) fn clear_fixture_projects(settings: &SettingsFile) {
         .unwrap();
 }
 
+pub(super) fn copy_dir_tree(src: &Path, dst: &Path) {
+    std::fs::create_dir_all(dst).expect("create copied directory");
+    for entry in std::fs::read_dir(src).expect("read template directory") {
+        let entry = entry.expect("template directory entry");
+        let file_type = entry.file_type().expect("template entry type");
+        let target = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_tree(&entry.path(), &target);
+        } else if file_type.is_file() {
+            std::fs::copy(entry.path(), &target).expect("copy template file");
+            let permissions = entry
+                .metadata()
+                .expect("template file metadata")
+                .permissions();
+            std::fs::set_permissions(&target, permissions).expect("preserve template permissions");
+        } else if file_type.is_symlink() {
+            let link = std::fs::read_link(entry.path()).expect("read template symlink");
+            std::os::unix::fs::symlink(link, &target).expect("copy template symlink");
+        }
+    }
+}
+
+pub(super) fn append_git_config(git_dir: &Path, snippet: &str) {
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(git_dir.join("config"))
+        .expect("open fixture git config");
+    file.write_all(snippet.as_bytes())
+        .expect("append fixture git config");
+}
+
+struct FixtureRepoTemplate {
+    repo: PathBuf,
+    remote: PathBuf,
+}
+
+fn fixture_repo_template() -> &'static FixtureRepoTemplate {
+    static TEMPLATE: OnceLock<FixtureRepoTemplate> = OnceLock::new();
+    TEMPLATE.get_or_init(|| {
+        let dir = ensure_shared_template("service-fixture-repo", |staging| {
+            let root = staging.canonicalize().expect("canonical template dir");
+            let checkout = root.join("repo");
+            std::fs::create_dir(&checkout).expect("template repo");
+            git(&checkout, &["init", "-b", "main"]);
+            create_fixture_commit(&checkout, "fixture");
+            git(
+                &checkout,
+                &[
+                    "remote",
+                    "add",
+                    "origin",
+                    &format!("git@github.com:{REPOSITORY}.git"),
+                ],
+            );
+            let remote = root.join("remote.git");
+            git(
+                &root,
+                &[
+                    "clone",
+                    "--bare",
+                    checkout.to_str().unwrap(),
+                    remote.to_str().unwrap(),
+                ],
+            );
+            git(
+                &checkout,
+                &[
+                    "symbolic-ref",
+                    "refs/remotes/origin/HEAD",
+                    "refs/remotes/origin/main",
+                ],
+            );
+            append_git_config(
+                &checkout.join(".git"),
+                "\n[core]\n\tfsync = none\n[ssh]\n\tvariant = simple\n",
+            );
+            append_git_config(&remote, "\n[core]\n\tfsync = none\n");
+        });
+        FixtureRepoTemplate {
+            repo: dir.join("repo"),
+            remote: dir.join("remote.git"),
+        }
+    })
+}
+
+fn read_head_fast(repo: &Path) -> Head {
+    let git_dir = repo.join(".git");
+    if let Ok(head) = std::fs::read_to_string(git_dir.join("HEAD")) {
+        let trimmed = head.trim();
+        let resolved = if let Some(reference) = trimmed.strip_prefix("ref: ") {
+            std::fs::read_to_string(git_dir.join(reference)).ok()
+        } else {
+            Some(trimmed.to_owned())
+        };
+        if let Some(hex) = resolved
+            && let Ok(parsed) = hex.trim().parse::<Head>()
+        {
+            return parsed;
+        }
+    }
+    git(repo, &["rev-parse", "HEAD"])
+        .parse()
+        .expect("registered base head")
+}
+
 /// A repository whose origin is the fixture repository, with one base commit.
 fn fixture_checkout(root: &Path) -> PathBuf {
+    let template = fixture_repo_template();
     let checkout = root.join("repo");
-    std::fs::create_dir(&checkout).expect("project");
-    git(&checkout, &["init", "-b", "main"]);
-    create_fixture_commit(&checkout, "fixture");
-    git(
-        &checkout,
-        &[
-            "remote",
-            "add",
-            "origin",
-            &format!("git@github.com:{REPOSITORY}.git"),
-        ],
-    );
     let remote = root.join("remote.git");
-    git(
-        root,
-        &[
-            "clone",
-            "--bare",
-            checkout.to_str().unwrap(),
-            remote.to_str().unwrap(),
-        ],
-    );
+    copy_dir_tree(&template.repo, &checkout);
+    copy_dir_tree(&template.remote, &remote);
     let ssh = root.join("fixture-ssh");
     std::fs::write(
         &ssh,
@@ -184,17 +334,16 @@ fn fixture_checkout(root: &Path) -> PathBuf {
     )
     .unwrap();
     std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let ssh_command = format!("'{}'", ssh.to_str().unwrap().replace('\'', "'\\''"));
-    git(&checkout, &["config", "core.sshCommand", &ssh_command]);
-    git(&checkout, &["config", "ssh.variant", "simple"]);
-    git(
-        &checkout,
-        &[
-            "symbolic-ref",
-            "refs/remotes/origin/HEAD",
-            "refs/remotes/origin/main",
-        ],
-    );
+    let ssh_path = ssh.to_str().unwrap();
+    if ssh_path.contains(['\'', '"', '\\', '\n']) {
+        let ssh_command = format!("'{}'", ssh_path.replace('\'', "'\\''"));
+        git(&checkout, &["config", "core.sshCommand", &ssh_command]);
+    } else {
+        append_git_config(
+            &checkout.join(".git"),
+            &format!("\n[core]\n\tsshCommand = '{ssh_path}'\n"),
+        );
+    }
     checkout
 }
 
@@ -229,9 +378,7 @@ impl Service {
             repository: repository.origin.clone(),
             checkout: repository.path.clone(),
             base: repository.base.clone(),
-            start: git(&repository.path, &["rev-parse", "HEAD"])
-                .parse()
-                .expect("registered base head"),
+            start: read_head_fast(&repository.path),
             host_project: repository
                 .host_project
                 .clone()
@@ -308,6 +455,11 @@ pub(super) fn create_fixture_commit(repository: &Path, message: &str) {
 pub(super) fn git(root: &Path, args: &[&str]) -> String {
     let output = Process::new("git")
         .current_dir(root)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "core.fsync")
+        .env("GIT_CONFIG_VALUE_0", "none")
         .args(args)
         .output()
         .expect("run fixture git");

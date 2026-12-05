@@ -2,14 +2,21 @@
 //! registered checkout.
 use crate::tests::registry_fixture;
 
-use std::{collections::BTreeMap, os::unix::fs::PermissionsExt, sync::atomic::Ordering};
+use std::{
+    collections::BTreeMap,
+    os::unix::fs::PermissionsExt,
+    sync::{OnceLock, atomic::Ordering},
+};
 
 use nucleus_core::{Entry, Identity};
 use nucleus_forge::GitHub;
 use nucleus_store::{ProjectSettings, Projects, RepositorySettings};
 
 use super::*;
-use crate::tests::{REPOSITORY, create_fixture_commit, git};
+use crate::tests::{
+    REPOSITORY, append_git_config, copy_dir_tree, create_fixture_commit, ensure_shared_template,
+    git,
+};
 
 mod merges;
 
@@ -28,24 +35,102 @@ fn head(repository: &Path, revision: &str) -> Head {
         .expect("fixture head")
 }
 
+struct StartRepoTemplate {
+    checkout: PathBuf,
+    origin: PathBuf,
+    publisher: PathBuf,
+    placeholder_origin: String,
+    local: Head,
+}
+
+fn start_repo_template() -> &'static StartRepoTemplate {
+    static TEMPLATE: OnceLock<StartRepoTemplate> = OnceLock::new();
+    TEMPLATE.get_or_init(|| {
+        let dir = ensure_shared_template("service-start-repo", |staging| {
+            let root = staging.canonicalize().expect("canonical start template");
+            let checkout = root.join("repo");
+            std::fs::create_dir(&checkout).expect("template checkout");
+            git(&checkout, &["init", "-b", "main"]);
+            create_fixture_commit(&checkout, "fixture");
+            std::fs::write(checkout.join("tracked"), "committed\n").expect("tracked file");
+            git(&checkout, &["add", "tracked"]);
+            create_fixture_commit(&checkout, "local base");
+            let local = head(&checkout, "HEAD");
+
+            let origin = root.join("origin.git");
+            let publisher = root.join("publisher");
+            for (source, target, bare) in [(&checkout, &origin, true), (&origin, &publisher, false)]
+            {
+                let mut args = vec!["clone", "--quiet"];
+                args.extend(bare.then_some("--bare"));
+                args.extend([source.to_str().unwrap(), target.to_str().unwrap()]);
+                git(&checkout, &args);
+            }
+            git(
+                &checkout,
+                &[
+                    "remote",
+                    "add",
+                    "origin",
+                    &format!("git@github.com:{REPOSITORY}.git"),
+                ],
+            );
+            git(
+                &checkout,
+                &[
+                    "symbolic-ref",
+                    "refs/remotes/origin/HEAD",
+                    "refs/remotes/origin/main",
+                ],
+            );
+            append_git_config(
+                &checkout.join(".git"),
+                "\n[core]\n\tfsync = none\n[ssh]\n\tvariant = simple\n",
+            );
+            append_git_config(&origin, "\n[core]\n\tfsync = none\n");
+            append_git_config(&publisher.join(".git"), "\n[core]\n\tfsync = none\n");
+            std::fs::write(staging.join("origin-path.txt"), origin.to_str().unwrap())
+                .expect("write origin placeholder");
+            std::fs::write(staging.join("local-head.txt"), local.as_str())
+                .expect("write local head");
+        });
+        let placeholder_origin =
+            std::fs::read_to_string(dir.join("origin-path.txt")).expect("read origin placeholder");
+        let local = std::fs::read_to_string(dir.join("local-head.txt"))
+            .expect("read local head")
+            .trim()
+            .parse()
+            .expect("parse local head");
+        StartRepoTemplate {
+            checkout: dir.join("repo"),
+            origin: dir.join("origin.git"),
+            publisher: dir.join("publisher"),
+            placeholder_origin,
+            local,
+        }
+    })
+}
+
 /// A registry service whose GitHub origin is served over SSH by a local bare
 /// repository, so the engine runs a real fetch.
 async fn registered() -> Registered {
     let (home, service) = registry_fixture(GitHub::new("unused-fixture").expect("client"));
     let checkout = service.fixture().checkout.clone();
-    std::fs::write(checkout.join("tracked"), "committed\n").expect("tracked file");
-    git(&checkout, &["add", "tracked"]);
-    create_fixture_commit(&checkout, "local base");
-    let local = head(&checkout, "HEAD");
+    let template = start_repo_template();
+    std::fs::remove_dir_all(&checkout).expect("replace base checkout");
+    copy_dir_tree(&template.checkout, &checkout);
+    let local = template.local.clone();
 
     let origin = checkout.with_file_name("origin.git");
     let publisher = checkout.with_file_name("publisher");
-    for (source, target, bare) in [(&checkout, &origin, true), (&origin, &publisher, false)] {
-        let mut args = vec!["clone", "--quiet"];
-        args.extend(bare.then_some("--bare"));
-        args.extend([source.to_str().unwrap(), target.to_str().unwrap()]);
-        git(&checkout, &args);
-    }
+    copy_dir_tree(&template.origin, &origin);
+    copy_dir_tree(&template.publisher, &publisher);
+    let publisher_config_path = publisher.join(".git/config");
+    let publisher_config = std::fs::read_to_string(&publisher_config_path)
+        .expect("read publisher config")
+        .replace(&template.placeholder_origin, origin.to_str().unwrap());
+    std::fs::write(&publisher_config_path, publisher_config).expect("rewrite publisher remote");
+
     let ssh = checkout.with_file_name("fixture-ssh");
     std::fs::write(
         &ssh,
@@ -53,20 +138,15 @@ async fn registered() -> Registered {
     )
     .expect("fixture transport");
     std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).expect("executable");
-    git(
-        &checkout,
-        &["config", "core.sshCommand", ssh.to_str().unwrap()],
-    );
-    git(&checkout, &["config", "ssh.variant", "simple"]);
-    git(
-        &checkout,
-        &[
-            "remote",
-            "set-url",
-            "origin",
-            &format!("git@github.com:{REPOSITORY}.git"),
-        ],
-    );
+    let ssh_path = ssh.to_str().unwrap();
+    if ssh_path.contains(['\'', '"', '\\', '\n']) {
+        git(&checkout, &["config", "core.sshCommand", ssh_path]);
+    } else {
+        append_git_config(
+            &checkout.join(".git"),
+            &format!("\n[core]\n\tsshCommand = {ssh_path}\n"),
+        );
+    }
     // Work in progress which a start from the published base must not disturb.
     std::fs::write(checkout.join("tracked"), "edited\n").expect("local edit");
     std::fs::write(checkout.join("untracked"), "kept\n").expect("untracked file");

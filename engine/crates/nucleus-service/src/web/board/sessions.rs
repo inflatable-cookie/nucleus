@@ -164,7 +164,7 @@ impl SessionStore {
         let mut stage = tempfile::NamedTempFile::new_in(root)?;
         serde_json::to_writer(&mut stage, &entries)?;
         if sync {
-            stage.as_file().sync_all()?;
+            nucleus_core::durability::sync_all(stage.as_file())?;
         }
         stage
             .persist(root.join(FILE))
@@ -174,7 +174,11 @@ impl SessionStore {
         if sync && self.fail_directory_sync {
             return Ok(Err(io::Error::other("synthetic directory sync failure")));
         }
-        Ok(if sync { directory.sync_all() } else { Ok(()) })
+        Ok(if sync {
+            nucleus_core::durability::sync_all(&directory)
+        } else {
+            Ok(())
+        })
     }
 }
 

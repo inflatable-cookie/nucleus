@@ -56,9 +56,9 @@ pub(crate) fn prepare(
     )
     .map_err(|_| ServiceError::Ticket)?;
     file.write_all(b"\n")?;
-    file.as_file().sync_all()?;
+    nucleus_core::durability::sync_all(file.as_file())?;
     file.persist(&path).map_err(|_| ServiceError::Ticket)?;
-    File::open(parent)?.sync_all()?;
+    nucleus_core::durability::sync_all(&File::open(parent)?)?;
     Ok(())
 }
 

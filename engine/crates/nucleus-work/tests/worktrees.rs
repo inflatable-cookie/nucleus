@@ -1,15 +1,18 @@
 use std::{
     fs,
+    io::Write,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
+    time::Duration,
 };
 
 use longhorn_git_workspace::{GitCredential, GitFailure, GitPolicy};
 use longhorn_redact::{RedactionRules, Redactor};
 use nucleus_core::{Head, Workspace};
 use nucleus_store::SettingsFile;
-use nucleus_work::{Checkout, Custody, Landing, Retirement, WorkError, Worktrees};
+use nucleus_work::{Checkout, Custody, GitOperation, Landing, Retirement, WorkError, Worktrees};
 
 trait RetirementFixture {
     fn retire(&self, published: &Head) -> Result<Retirement, WorkError>;
@@ -40,7 +43,10 @@ impl GitPolicy for LocalGit {
     fn isolate(&self, command: &mut Command) {
         command
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null");
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "core.fsync")
+            .env("GIT_CONFIG_VALUE_0", "none");
     }
 
     fn credential(&self, _: &str) -> Result<Option<GitCredential>, GitFailure> {
@@ -73,7 +79,7 @@ fn worktrees_with_policy<'a>(
         .expect("save fixture settings");
     let storage = settings.storage().expect("resolve storage");
     storage.work().ensure().expect("work root");
-    Worktrees::new(&storage, policy, redactor)
+    Worktrees::new(&storage, policy, redactor).with_git_timeout(Duration::from_mins(2))
 }
 
 fn git(root: &Path, args: &[&str]) -> String {
@@ -81,6 +87,9 @@ fn git(root: &Path, args: &[&str]) -> String {
         .current_dir(root)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "core.fsync")
+        .env("GIT_CONFIG_VALUE_0", "none")
         .args([
             "-c",
             "user.name=Fixture",
@@ -98,17 +107,68 @@ fn git(root: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).expect("Git fixture output")
 }
 
+fn copy_dir_tree(src: &Path, dst: &Path) {
+    fs::create_dir_all(dst).expect("create copied fixture dir");
+    for entry in fs::read_dir(src).expect("read template fixture dir") {
+        let entry = entry.expect("template dir entry");
+        let file_type = entry.file_type().expect("template entry type");
+        let target = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_tree(&entry.path(), &target);
+        } else if file_type.is_file() {
+            fs::copy(entry.path(), &target).expect("copy template file");
+            let permissions = entry.metadata().expect("template metadata").permissions();
+            fs::set_permissions(&target, permissions).expect("preserve template permissions");
+        } else if file_type.is_symlink() {
+            let link = fs::read_link(entry.path()).expect("read template symlink");
+            std::os::unix::fs::symlink(link, &target).expect("copy template symlink");
+        }
+    }
+}
+
 fn repository(path: &Path) -> Head {
-    fs::create_dir(path).expect("make fixture repository");
-    git(path, &["init", "-b", "main"]);
-    fs::write(path.join(".gitignore"), "local.settings\n").expect("write ignore fixture");
-    fs::write(path.join("README.md"), "fixture").expect("write tracked file");
-    git(path, &["add", "."]);
-    git(path, &["commit", "-m", "Start the fixture"]);
-    git(path, &["rev-parse", "HEAD"])
-        .trim()
-        .parse()
-        .expect("fixture head")
+    static TEMPLATE: OnceLock<(PathBuf, Head)> = OnceLock::new();
+    let (template_repo, head) = TEMPLATE.get_or_init(|| {
+        let base = std::env::temp_dir().join("nucleus-fixture-templates-v1");
+        let target = base.join("worktrees-repo");
+        if !target.join(".ready").is_file() {
+            fs::create_dir_all(&base).expect("create worktrees template root");
+            let staging = tempfile::Builder::new()
+                .prefix(".worktrees-repo-staging-")
+                .tempdir_in(&base)
+                .expect("template repo dir");
+            let repo = staging.path().join("repo");
+            fs::create_dir(&repo).expect("make fixture repository");
+            git(&repo, &["init", "-b", "main"]);
+            fs::write(repo.join(".gitignore"), "local.settings\n").expect("write ignore fixture");
+            fs::write(repo.join("README.md"), "fixture").expect("write tracked file");
+            git(&repo, &["add", "."]);
+            git(&repo, &["commit", "-m", "Start the fixture"]);
+            let mut config = fs::OpenOptions::new()
+                .append(true)
+                .open(repo.join(".git/config"))
+                .expect("open template git config");
+            config
+                .write_all(b"\n[core]\n\tfsync = none\n")
+                .expect("disable fsync in template");
+            let head = git(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
+            fs::write(staging.path().join("head.txt"), &head).expect("write template head");
+            fs::write(staging.path().join(".ready"), b"ok").expect("mark template ready");
+            let staging_path = staging.keep();
+            if fs::rename(&staging_path, &target).is_err() {
+                let _ = fs::remove_dir_all(&staging_path);
+                assert!(target.join(".ready").is_file());
+            }
+        }
+        let head = fs::read_to_string(target.join("head.txt"))
+            .expect("read template head")
+            .trim()
+            .parse()
+            .expect("fixture head");
+        (target.join("repo"), head)
+    });
+    copy_dir_tree(template_repo, path);
+    head.clone()
 }
 
 #[test]
@@ -1775,4 +1835,49 @@ fn detached_retirement_retains_when_metadata_registration_or_folder_changes_befo
             }
         }
     }
+}
+
+#[test]
+fn git_timeout_aborts_slow_command_and_reports_elapsed_budget() {
+    let home = tempfile::tempdir().expect("scratch");
+    let root = home.path().canonicalize().expect("canonical scratch");
+    let repo = root.join("registered");
+    repository(&repo);
+    git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "git@example.invalid:fixture/repo.git",
+        ],
+    );
+    let slow_ssh = root.join("slow-ssh");
+    fs::write(&slow_ssh, "#!/bin/sh\nexec sleep 5\n").expect("write slow ssh");
+    fs::set_permissions(&slow_ssh, fs::Permissions::from_mode(0o700)).expect("chmod slow ssh");
+    git(
+        &repo,
+        &["config", "core.sshCommand", slow_ssh.to_str().unwrap()],
+    );
+    git(&repo, &["config", "ssh.variant", "simple"]);
+
+    let budget = Duration::from_millis(150);
+    let worktrees = worktrees(&root).with_git_timeout(budget);
+    let checkout = worktrees
+        .checkout(&repo, "fixture/repo", "timeout-case")
+        .unwrap();
+    let error = checkout
+        .published_start("main", &[])
+        .expect_err("slow fetch must time out");
+    assert!(
+        matches!(
+            error,
+            WorkError::Git {
+                operation: GitOperation::Fetch,
+                source: GitFailure::TimedOut { after, .. },
+                ..
+            } if after == budget
+        ),
+        "expected fetch timeout at {budget:?}, got {error:?}"
+    );
 }

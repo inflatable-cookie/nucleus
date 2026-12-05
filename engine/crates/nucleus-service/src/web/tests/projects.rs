@@ -537,6 +537,35 @@ fn seed_imported_container(settings: &nucleus_store::SettingsFile) {
 }
 
 fn create_repository(path: &Path, base: &str, origin: &str) {
+    if base == "main" {
+        let template_dir = crate::tests::ensure_shared_template("service-projects-main", |dir| {
+            let repo = dir.join("repo");
+            std::fs::create_dir(&repo).expect("synthetic repository template");
+            git(&repo, &["init", "-b", "main"]);
+            git(
+                &repo,
+                &[
+                    "-c",
+                    "user.name=Fixture",
+                    "-c",
+                    "user.email=fixture@example.invalid",
+                    "commit",
+                    "--allow-empty",
+                    "-m",
+                    "fixture",
+                ],
+            );
+            crate::tests::append_git_config(&repo.join(".git"), "\n[core]\n\tfsync = none\n");
+        });
+        crate::tests::copy_dir_tree(&template_dir.join("repo"), path);
+        crate::tests::append_git_config(
+            &path.join(".git"),
+            &format!(
+                "\n[remote \"origin\"]\n\turl = https://github.com/{origin}.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+            ),
+        );
+        return;
+    }
     std::fs::create_dir(path).expect("synthetic repository root");
     git(path, &["init", "-b", base]);
     git(

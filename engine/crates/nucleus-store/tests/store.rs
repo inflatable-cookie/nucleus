@@ -66,15 +66,38 @@ fn pause(store: &Store, group: &str, until_ms: u64, now_ms: u64) -> Result<(), S
 }
 
 fn fixture_storage(home: &Path) -> EngineStorage {
+    static ENGINE_JSON: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    let engine_json = ENGINE_JSON.get_or_init(|| {
+        let base = std::env::temp_dir().join("nucleus-fixture-templates-v1");
+        let cached = base.join("store-engine.json");
+        if let Ok(bytes) = std::fs::read(&cached) {
+            return bytes;
+        }
+        std::fs::create_dir_all(&base).expect("create template cache root");
+        let template = tempfile::tempdir().expect("template settings dir");
+        let settings = SettingsFile::open(template.path()).expect("open template settings");
+        publish(
+            &settings,
+            &EngineSettings {
+                enabled: true,
+                ..EngineSettings::default()
+            },
+        )
+        .expect("save template settings");
+        let bytes =
+            std::fs::read(template.path().join("state/engine.json")).expect("read template engine");
+        if let Ok(mut staging) = tempfile::NamedTempFile::new_in(&base) {
+            use std::io::Write;
+            if staging.write_all(&bytes).is_ok() {
+                let _ = staging.persist_noclobber(&cached);
+            }
+        }
+        bytes
+    });
+    let state_dir = home.join("state");
+    std::fs::create_dir_all(&state_dir).expect("prepare fixture state directory");
+    std::fs::write(state_dir.join("engine.json"), engine_json).expect("write fixture engine");
     let settings = SettingsFile::open(home).expect("open fixture settings");
-    publish(
-        &settings,
-        &EngineSettings {
-            enabled: true,
-            ..EngineSettings::default()
-        },
-    )
-    .expect("save fixture settings");
     let storage = settings.storage().expect("resolve fixture storage");
     storage
         .database()

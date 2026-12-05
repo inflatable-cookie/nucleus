@@ -541,6 +541,11 @@ impl GitPolicy for LocalGit {
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .envs(["TMPDIR", "TMP", "TEMP"].map(|name| (name, &self.0)));
         #[cfg(test)]
+        command
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "core.fsync")
+            .env("GIT_CONFIG_VALUE_0", "none");
+        #[cfg(test)]
         if command.get_args().any(|arg| arg == "remove") && self.0.join("bin/git").is_file() {
             command.env(
                 "PATH",
