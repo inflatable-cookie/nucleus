@@ -36,6 +36,14 @@ const TASK: &str = "reviewer";
 const OPERATOR: &str = "Bearer fixture-token";
 const REVIEWER: &str = "Bearer selected-reviewer";
 const REPLACEMENT: &str = "Bearer replacement-reviewer";
+/// Writes stay ordered without production's one-second gap between them.
+const WRITE_PACING: std::time::Duration = std::time::Duration::from_millis(1);
+
+fn fixture_forge(address: std::net::SocketAddr) -> GitHub {
+    GitHub::loopback_fixture(address)
+        .unwrap()
+        .with_write_pacing(WRITE_PACING)
+}
 
 #[derive(Clone, Copy)]
 enum Delivery {
@@ -331,7 +339,7 @@ async fn create_service(
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
     remote.address.set(address).unwrap();
-    service.forge = GitHub::loopback_fixture(address).unwrap();
+    service.forge = fixture_forge(address);
     service.github_accounts = Arc::new(GitHubAccounts::with_fixture(
         service.settings.clone(),
         &format!("http://{address}"),
@@ -393,7 +401,7 @@ async fn record_report(service: &Service, decision: Review) -> String {
 
 fn restart_service(service: Service, remote: &ForgeFixture) -> Service {
     let settings = service.settings.clone();
-    let forge = GitHub::loopback_fixture(*remote.address.get().unwrap()).unwrap();
+    let forge = fixture_forge(*remote.address.get().unwrap());
     let callback = service.callback;
     let report_command = service.report_command.clone();
     drop(service);

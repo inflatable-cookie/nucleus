@@ -312,7 +312,11 @@ pub struct GitHub {
     ancestors: Mutex<VecDeque<Url>>,
     client: Client,
     origin: String,
+    write_pacing: Duration,
 }
+
+/// The gap this client keeps between writes on one account.
+const WRITE_PACING: Duration = Duration::from_secs(1);
 
 #[derive(Deserialize)]
 struct PublishedBranch {
@@ -371,7 +375,16 @@ impl GitHub {
             accounts: Arc::default(),
             origin,
             ancestors: Mutex::default(),
+            write_pacing: WRITE_PACING,
         })
+    }
+
+    /// Pace writes closer together than production for a loopback fixture.
+    #[cfg(feature = "loopback-fixture")]
+    #[must_use]
+    pub fn with_write_pacing(mut self, pacing: Duration) -> Self {
+        self.write_pacing = pacing;
+        self
     }
 
     fn authorization(bearer: &str) -> Result<HeaderValue, ForgeError> {
@@ -1204,12 +1217,12 @@ impl GitHub {
             if !admit.await {
                 return Err(ForgeError::Withheld);
             }
-            state.next_write = Some(tokio::time::Instant::now() + Duration::from_secs(1));
+            state.next_write = Some(tokio::time::Instant::now() + self.write_pacing);
         }
         let response = self.client.execute(request).await?;
         let reply = state.receive(response).await;
         if written {
-            state.next_write = Some(tokio::time::Instant::now() + Duration::from_secs(1));
+            state.next_write = Some(tokio::time::Instant::now() + self.write_pacing);
         }
         let Reply {
             status,
