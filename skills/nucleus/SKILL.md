@@ -46,6 +46,27 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   sequenced lead with `item.promote ID --sequence` and `lane`, its current
   fence and `assessmentId` on stdin. MCP uses `lane_sequence_assess` and
   `item_promote` with `sequence`.
+- Sequencing patterns:
+  - Promote every lead in a sequence through the sequenced path
+    (`item.promote ID --sequence`). A plain promotion, or a task admitted with
+    `task.add`, is not linked to the stage, so the stage never completes and
+    the sequence goes stale. Read a stage's linked tasks with `lane.sequence.get`.
+  - Steps take leads only, because stage promotion goes through the
+    lead-to-task path. Turn a papercut into a lead before sequencing it.
+  - `lane.sequence.set` replaces every upcoming step, and each new revision
+    ends the current go-ahead, so make related edits in one write.
+  - Not every run needs a sequence. When the next brief depends on what the
+    current task finds, dispatch it alone and write the next brief when its
+    completion notice arrives.
+  - For order across repositories, give the later task
+    `dependsOn: ['other-project#N']`. It waits and starts on its own when that
+    task is done. Use `watch REF` for a notice about a task you did not
+    dispatch. Don't sequence repositories by trading `tell` and `reply`.
+    Checkpoints cannot wait on another project's work yet.
+  - No command moves a lane or sequence to another project. When a repository
+    is replaced, `lane.put` the lane text on the successor project and set its
+    sequence again there. If `project.update` refuses the move, file a papercut
+    with the exact refusal.
 - Lane wakeups are combined per lane and delivered to the project's planner
   thread after the state settles for about 60 seconds. Nucleus rechecks whether
   action is still needed before sending and skips notices caused by that planner
