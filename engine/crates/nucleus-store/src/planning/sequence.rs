@@ -33,12 +33,33 @@ fn pending() -> String {
     "pending".into()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SequenceLead {
     pub lead_id: String,
     #[serde(default)]
     pub task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<SequenceTask>,
+}
+
+// Task details are a read-time projection, not part of a sequence revision.
+impl PartialEq for SequenceLead {
+    fn eq(&self, other: &Self) -> bool {
+        self.lead_id == other.lead_id && self.task_id == other.task_id
+    }
+}
+impl Eq for SequenceLead {}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SequenceTask {
+    pub reference: String,
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pr_number: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pr_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -115,15 +136,42 @@ fn read_steps(
         })?
         .collect::<Result<Vec<_>, _>>()?;
     for step in &mut steps {
-        let mut query = db.prepare("SELECT lead_id,task_id FROM lane_step_leads WHERE step_id=?1 AND revision=?2 ORDER BY position")?;
-        step.leads = query
-            .query_map(params![step.id, revision], |r| {
-                Ok(SequenceLead {
-                    lead_id: r.get(0)?,
-                    task_id: r.get(1)?,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut query = db.prepare("SELECT l.lead_id,l.task_id,t.reference,t.repository,t.phase,n.number,json_extract(t.pr,'$.url')
+            FROM lane_step_leads l LEFT JOIN tasks t ON t.id=l.task_id
+            LEFT JOIN task_numbers n ON n.task_id=t.id
+            WHERE l.step_id=?1 AND l.revision=?2 ORDER BY l.position")?;
+        step.leads =
+            query
+                .query_map(params![step.id, revision], |r| {
+                    let reference: Option<String> = r.get(2)?;
+                    let repository: Option<String> = r.get(3)?;
+                    let state: Option<String> = r.get(4)?;
+                    let number: Option<i64> = r.get(5)?;
+                    let pr_url: Option<String> = r.get(6)?;
+                    let task = reference.zip(repository).zip(state).map(
+                        |((reference, repository), state)| {
+                            let reference = number.map_or(reference, |number| {
+                                crate::numbers::reference(&repository, number)
+                            });
+                            let pr_number = pr_url
+                                .as_deref()
+                                .and_then(|url| url.rsplit('/').next())
+                                .and_then(|number| number.parse().ok());
+                            SequenceTask {
+                                reference,
+                                state,
+                                pr_number,
+                                pr_url,
+                            }
+                        },
+                    );
+                    Ok(SequenceLead {
+                        lead_id: r.get(0)?,
+                        task_id: r.get(1)?,
+                        task,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
     }
     Ok(steps)
 }

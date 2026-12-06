@@ -1603,6 +1603,29 @@ async fn mcp_lane_sequence_promotion_uses_operator_grant_and_current_integration
     let b = &second["structuredContent"]["task"]["identity"]["id"];
     assert_eq!(a, b);
     assert!(a.is_string(), "{first}");
+    let sequence = call_tool(
+        &api,
+        &token,
+        "lane_sequence_get",
+        json!({"project":PROJECT,"lane":"mcp-server"}),
+    )
+    .await;
+    let task = &sequence["structuredContent"]["steps"][0]["leads"][0]["task"];
+    assert!(task["reference"].as_str().unwrap().contains('#'));
+    assert_eq!(task["state"], "queued");
+    let http = api
+        .clone()
+        .oneshot(
+            Request::get(format!("/v1/planning/{PROJECT}/lanes/mcp-server/sequence"))
+                .header(HOST, LOCAL_HOST)
+                .header(AUTHORIZATION, format!("Bearer {}", hex::encode(BOARD_KEY)))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let http = json_body(http).await;
+    assert_eq!(sequence["structuredContent"]["steps"], http["steps"]);
     let wake_id = wake["id"].as_str().unwrap();
     {
         let engine = service.state.lock().await;

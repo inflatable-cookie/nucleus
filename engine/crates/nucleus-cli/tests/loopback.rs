@@ -1305,7 +1305,12 @@ async fn lane_sequence_commands_round_trip_against_http() {
     )
     .await;
     assert_eq!(set["revision"], 1);
+    state.lock().await["steps"][0]["leads"] = json!([{"leadId":"lead", "taskId":"task", "task":{"reference":"fixture#1", "state":"reviewing", "prNumber":42, "prUrl":"https://github.com/example/fixture/pull/42"}}]);
     let read = run(vec!["lane.sequence.get", "fixture", "work"], None).await;
+    assert_eq!(
+        read["steps"][0]["leads"][0]["task"],
+        json!({"reference":"fixture#1", "state":"reviewing", "prNumber":42, "prUrl":"https://github.com/example/fixture/pull/42"})
+    );
     assert_eq!(read["steps"][0]["title"], "Review");
     run(
         vec!["lane.sequence.authorize", "fixture", "work", "1"],

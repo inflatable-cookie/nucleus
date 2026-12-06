@@ -186,7 +186,8 @@ Cut 1 accepts `revision`, `steps` and a `reason` for sequence writes. A step
 has a stable `id` (generated when omitted), `type`, `title`, `instructions`,
 checkpoint `kind`, and stage `leads` with `leadId`. Reads return the current
 revision, ordered steps, first unfinished barrier and active or most recent
-authorization. The CLI's optional `--relayed` records the operator's exact
+authorization. Each linked lead includes its current task reference, state, and
+PR number and URL when recorded; unlinked leads have no task details. The CLI's optional `--relayed` records the operator's exact
 instruction when a verified planner grants or revokes authorization; a planner
 cannot grant authority by saving a sequence.
 
