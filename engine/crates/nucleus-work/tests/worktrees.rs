@@ -419,6 +419,80 @@ fn allocation_is_idempotent_and_closeout_only_removes_the_published_clean_checko
 }
 
 #[test]
+fn allocation_copies_registered_local_agent_env_as_removable_untracked_state() {
+    let root = tempfile::tempdir().expect("scratch");
+    let repo = root.path().join("repository");
+    let head = repository(&repo);
+    let local_env = repo.join(".agents.local.env");
+    fs::write(&local_env, "local input path").expect("write registered local env");
+    let exclude = repo.join(".git/info/exclude");
+    fs::OpenOptions::new()
+        .append(true)
+        .open(exclude)
+        .expect("open shared Git excludes")
+        .write_all(b"\n.agents.local.env\n")
+        .expect("ignore local env in fixture");
+
+    let worktrees = worktrees(root.path());
+    let checkout = worktrees
+        .checkout(&repo, "example/fixture", "local-env")
+        .expect("checkout");
+    assert_eq!(
+        checkout.allocate(&head).expect("allocate with local env"),
+        Workspace::Clean(head.clone())
+    );
+
+    let copy = checkout.path().join(".agents.local.env");
+    assert_eq!(
+        fs::read_to_string(&copy).expect("read copied local env"),
+        "local input path"
+    );
+    assert!(
+        !fs::symlink_metadata(&copy)
+            .expect("copied local env metadata")
+            .file_type()
+            .is_symlink()
+    );
+
+    fs::write(&copy, "role-local edit").expect("edit copied local env");
+    fs::write(&local_env, "updated registered env").expect("update registered local env");
+    checkout.allocate(&head).expect("adopt existing checkout");
+    assert_eq!(
+        fs::read_to_string(&copy).expect("role edit remains"),
+        "role-local edit"
+    );
+    assert_eq!(
+        fs::read_to_string(&local_env).expect("registered file remains"),
+        "updated registered env"
+    );
+
+    assert_eq!(
+        checkout.retire(&head).expect("retire checkout"),
+        Retirement::Removed
+    );
+    assert!(!copy.exists());
+}
+
+#[test]
+fn allocation_succeeds_when_registered_local_agent_env_is_absent() {
+    let root = tempfile::tempdir().expect("scratch");
+    let repo = root.path().join("repository");
+    let head = repository(&repo);
+    let worktrees = worktrees(root.path());
+    let checkout = worktrees
+        .checkout(&repo, "example/fixture", "no-local-env")
+        .expect("checkout");
+
+    assert_eq!(
+        checkout
+            .allocate(&head)
+            .expect("allocate without local env"),
+        Workspace::Clean(head)
+    );
+    assert!(!checkout.path().join(".agents.local.env").exists());
+}
+
+#[test]
 fn a_large_index_is_observed_without_truncating_hidden_flags() {
     let root = tempfile::tempdir().expect("scratch");
     let repo = root.path().join("repository");
