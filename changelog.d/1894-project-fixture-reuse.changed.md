@@ -1,1 +1,1 @@
-Reuse a prepared repository in project routing tests.
+Measure project routing fixture reuse and retain the existing fixtures.

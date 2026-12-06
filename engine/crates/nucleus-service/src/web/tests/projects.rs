@@ -326,8 +326,9 @@ async fn registry_with_forge(beta_repo: &str, imported: bool, forge: GitHub) -> 
     let (home, legacy) = fixture(GitHub::new("fixture").expect("client"));
     let alpha_path = legacy.fixture().checkout.clone();
     let beta_path = alpha_path.with_file_name("second");
-    create_repository(&beta_path, beta_repo);
+    create_repository(&beta_path, "trunk", beta_repo);
     set_default(&alpha_path, "main");
+    set_default(&beta_path, "trunk");
     let settings = legacy.settings.clone();
     drop(legacy);
     crate::tests::clear_fixture_projects(&settings);
@@ -537,33 +538,59 @@ fn seed_imported_container(settings: &nucleus_store::SettingsFile) {
         .expect("one shared project slot");
 }
 
-fn create_repository(path: &Path, origin: &str) {
-    let template_dir = crate::tests::ensure_shared_template("service-projects-trunk", |dir| {
-        let repo = dir.join("repo");
-        std::fs::create_dir(&repo).expect("synthetic repository template");
-        git(&repo, &["init", "-b", "trunk"]);
-        git(
-            &repo,
-            &[
-                "-c",
-                "user.name=Fixture",
-                "-c",
-                "user.email=fixture@example.invalid",
-                "commit",
-                "--allow-empty",
-                "-m",
-                "fixture",
-            ],
+fn create_repository(path: &Path, base: &str, origin: &str) {
+    if base == "main" {
+        let template_dir = crate::tests::ensure_shared_template("service-projects-main", |dir| {
+            let repo = dir.join("repo");
+            std::fs::create_dir(&repo).expect("synthetic repository template");
+            git(&repo, &["init", "-b", "main"]);
+            git(
+                &repo,
+                &[
+                    "-c",
+                    "user.name=Fixture",
+                    "-c",
+                    "user.email=fixture@example.invalid",
+                    "commit",
+                    "--allow-empty",
+                    "-m",
+                    "fixture",
+                ],
+            );
+            crate::tests::append_git_config(&repo.join(".git"), "\n[core]\n\tfsync = none\n");
+        });
+        crate::tests::copy_dir_tree(&template_dir.join("repo"), path);
+        crate::tests::append_git_config(
+            &path.join(".git"),
+            &format!(
+                "\n[remote \"origin\"]\n\turl = https://github.com/{origin}.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+            ),
         );
-        crate::tests::append_git_config(&repo.join(".git"), "\n[core]\n\tfsync = none\n");
-        set_default(&repo, "trunk");
-    });
-    crate::tests::copy_dir_tree(&template_dir.join("repo"), path);
-    crate::tests::append_git_config(
-        &path.join(".git"),
-        &format!(
-            "\n[remote \"origin\"]\n\turl = https://github.com/{origin}.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
-        ),
+        return;
+    }
+    std::fs::create_dir(path).expect("synthetic repository root");
+    git(path, &["init", "-b", base]);
+    git(
+        path,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "fixture",
+        ],
+    );
+    git(
+        path,
+        &[
+            "remote",
+            "add",
+            "origin",
+            &format!("https://github.com/{origin}.git"),
+        ],
     );
 }
 
