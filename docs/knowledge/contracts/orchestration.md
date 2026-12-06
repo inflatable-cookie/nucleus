@@ -211,7 +211,8 @@ The assignment gives workers and reviewers a separate test temp directory.
 Nucleus asks Barge for preferred scratch on the registered `RAM` volume,
 with the volume holding the configured scratch root as the fallback when
 registered. If Barge cannot place test temp in RAM, Nucleus uses a child of
-run scratch. Run evidence, logs and prompt files stay on configured scratch.
+run scratch and logs the reason once for the run. Barge allocation, pinning and
+release use the library directly. Run evidence, logs and prompt files stay on configured scratch.
 A receipt beside the run's scratch claim freezes the selection across retries.
 Nucleus journals Barge allocations and pins the RAM root it assigns.
 Unpinned allocations can expire. Housekeeping retries lease release after

@@ -10,22 +10,12 @@ use std::{
 };
 
 use rustix::process::{Pid, Signal, kill_process_group};
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
 
+#[cfg(not(test))]
 pub(super) struct BargeCli<'a>(pub(super) &'a Path);
 
+#[cfg(not(test))]
 impl BargeCli<'_> {
-    pub(super) fn data<T: DeserializeOwned>(&self, schema: &str, args: &[&str]) -> Option<T> {
-        decode_reply(schema, &self.call(args)?)
-    }
-
-    pub(super) fn call(&self, args: &[&str]) -> Option<Vec<u8>> {
-        let mut command = Command::new("barge");
-        command.arg("--json").args(args);
-        output(&mut command, self.0, BARGE_DEADLINE).ok()
-    }
-
     #[cfg(not(test))]
     pub(super) fn sweep_trash(&self, area: &str, volume: &str, original: &Path) -> bool {
         let Ok(exe) = std::env::current_exe() else {
@@ -39,17 +29,8 @@ impl BargeCli<'_> {
     }
 }
 
+#[cfg(not(test))]
 const BARGE_DEADLINE: Duration = Duration::from_secs(10);
-
-pub(super) fn decode_reply<T: DeserializeOwned>(schema: &str, bytes: &[u8]) -> Option<T> {
-    #[derive(Deserialize)]
-    struct Reply<T> {
-        schema: String,
-        data: T,
-    }
-    let reply: Reply<T> = serde_json::from_slice(bytes).ok()?;
-    (reply.schema == schema).then_some(reply.data)
-}
 
 pub(super) fn output(
     command: &mut Command,

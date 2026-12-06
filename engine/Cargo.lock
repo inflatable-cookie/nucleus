@@ -1678,6 +1678,7 @@ dependencies = [
 name = "nucleus-service"
 version = "0.2.0"
 dependencies = [
+ "barge",
  "axum",
  "futures-util",
  "getrandom 0.4.3",
