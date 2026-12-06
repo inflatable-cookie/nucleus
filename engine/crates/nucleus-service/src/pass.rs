@@ -299,8 +299,13 @@ impl Service {
         }
         let task = task.clone();
         let id = task.identity().id.clone();
-        self.scratch_job(&id, "finding run scratch", move |root, _| {
+        self.scratch_job(&id, "finding run scratch", move |root, custody| {
             let found = find_run_scratch(root.path(), &task);
+            if let Some(run) = task.run()
+                && let Some(directory) = found.as_deref()
+            {
+                scratch::recover_test_temp(root, &run.launch().instance, directory, custody)?;
+            }
             let test_temp = found
                 .as_deref()
                 .map(external_test_temp)
@@ -314,14 +319,6 @@ impl Service {
     }
 
     pub(super) async fn clear_ticket(&self, task: &str, run: &Run) {
-        self.clear_run_files(task, run, false).await;
-    }
-
-    pub(super) async fn release_run(&self, task: &str, run: &Run) {
-        self.clear_run_files(task, run, true).await;
-    }
-
-    async fn clear_run_files(&self, task: &str, run: &Run, release: bool) {
         let run = run.clone();
         // A ticket left behind names no current run, so it cannot report.
         let _ = self
@@ -330,12 +327,6 @@ impl Service {
                 root.verify().map_err(WorkError::from)?;
                 let _step = custody.mutate().map_err(WorkError::from)?;
                 ticket::clear(root, &run);
-                if release
-                    && let Some(directory) = run.launch().scratch.as_deref()
-                    && let Some(temp) = scratch::TestTemp::read(directory)?
-                {
-                    temp.release();
-                }
                 Ok(())
             })
             .await;
@@ -1743,7 +1734,7 @@ impl Service {
             self.clear_ticket(id, run).await;
             return Err(error);
         }
-        self.release_run(id, prior).await;
+        self.clear_ticket(id, prior).await;
         Ok(Action::RemindReport)
     }
 

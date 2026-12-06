@@ -323,7 +323,9 @@ The engine owns its durable database, settings, backups and credentials.
 Storage defaults to the internal drive. Worktrees, scratch and builds may use
 operator-configured roots or Barge resource classes. A missing required volume
 blocks use of that placement. It does not move an active profile or route work
-to internal storage. Keep the registered project checkout and its Git common
+to internal storage. Engine and ACP startup read Barge's layout and verify the
+selected registered disk. Additive volume metadata and unrelated RAM records
+do not affect that lookup. Keep the registered project checkout and its Git common
 directory in project custody. The [release contract](release.md) owns roll and
 rollback. [Spec 070 ruling 19](../specs/070-small-engine.md#rulings) and
 [storage configuration](../../../engine/crates/nucleus-store/src/settings.rs)

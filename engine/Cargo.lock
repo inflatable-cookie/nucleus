@@ -311,6 +311,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "barge"
+version = "0.1.0"
+source = "git+https://github.com/inflatable-cookie/barge?rev=431651d64f4cd1968fe9eac2c930000ef087a965#431651d64f4cd1968fe9eac2c930000ef087a965"
+dependencies = [
+ "libc",
+ "plist",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1702,6 +1713,7 @@ dependencies = [
 name = "nucleus-store"
 version = "0.2.0"
 dependencies = [
+ "barge",
  "flate2",
  "getrandom 0.4.3",
  "hex",

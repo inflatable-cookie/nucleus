@@ -9,6 +9,7 @@ publish.workspace = true
 test-util = []
 
 [dependencies]
+barge.workspace = true
 hex = "0.4"
 getrandom = "0.4"
 subtle = "2.6"

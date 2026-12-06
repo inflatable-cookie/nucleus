@@ -98,7 +98,8 @@ fn fixture_storage(home: &Path) -> EngineStorage {
         }
         std::fs::create_dir_all(&base).expect("create template cache root");
         let template = tempfile::tempdir().expect("template settings dir");
-        let settings = SettingsFile::open(template.path()).expect("open template settings");
+        let settings = SettingsFile::open(&template.path().canonicalize().unwrap())
+            .expect("open template settings");
         publish(
             &settings,
             &EngineSettings {
@@ -117,10 +118,11 @@ fn fixture_storage(home: &Path) -> EngineStorage {
         }
         bytes
     });
+    let home = home.canonicalize().expect("canonical fixture home");
     let state_dir = home.join("state");
     std::fs::create_dir_all(&state_dir).expect("prepare fixture state directory");
     std::fs::write(state_dir.join("engine.json"), engine_json).expect("write fixture engine");
-    let settings = SettingsFile::open(home).expect("open fixture settings");
+    let settings = SettingsFile::open(&home).expect("open fixture settings");
     let storage = settings.storage().expect("resolve fixture storage");
     storage
         .database()
@@ -1350,9 +1352,9 @@ fn restoring_a_review_entry_with_planner_acceptance_is_refused() {
 #[test]
 fn configure_refuses_a_stale_revision_and_preserves_retention_on_retry() {
     let home = tempfile::tempdir().unwrap();
-    let cli = SettingsFile::open(home.path()).unwrap();
+    let cli = SettingsFile::open(&home.path().canonicalize().unwrap()).unwrap();
     let stale = cli.read::<EngineSettings>().unwrap();
-    let board = SettingsFile::open(home.path()).unwrap();
+    let board = SettingsFile::open(&home.path().canonicalize().unwrap()).unwrap();
     board
         .edit::<EngineSettings>(&stale.revision, |settings| {
             settings.retention.keep_newest = 17;

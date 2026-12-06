@@ -60,7 +60,11 @@ fn quiet_pass(client: &T3) -> T3Pass<'_> {
 fn checkout_fixture() -> tempfile::TempDir {
     tempfile::Builder::new()
         .permissions(Permissions::from_mode(0o700))
-        .tempdir()
+        .tempdir_in(
+            std::env::temp_dir()
+                .canonicalize()
+                .expect("canonical fixture root"),
+        )
         .expect("checkout")
 }
 

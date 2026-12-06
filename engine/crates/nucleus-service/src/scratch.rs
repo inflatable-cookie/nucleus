@@ -16,8 +16,11 @@ use crate::{
 };
 use nucleus_store::planning::Lane;
 
+mod barge_cli;
 mod test_temp;
-pub(super) use test_temp::{TestTemp, prepare_test_temp};
+pub(super) use test_temp::{TestTemp, prepare_test_temp, recover_test_temp};
+#[cfg(not(test))]
+pub(super) use test_temp::{collect_released_test_temp, release_test_temp};
 
 pub(super) fn relative_path(instance: &str) -> PathBuf {
     let digest = Sha256::digest(instance.as_bytes());

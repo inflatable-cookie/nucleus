@@ -230,10 +230,11 @@ async fn a_planner_stages_every_storage_setting_while_active_placement_and_roots
     registry.enroll(PLANNER).await;
     let before = read(&registry, STORAGE_SETTINGS).await;
     let roots = tempfile::tempdir().unwrap();
-    let work = roots.path().join("work");
-    let scratch = roots.path().join("scratch");
-    let builds = roots.path().join("builds");
-    let logs = roots.path().join("logs");
+    let root = roots.path().canonicalize().unwrap();
+    let work = root.join("work");
+    let scratch = root.join("scratch");
+    let builds = root.join("builds");
+    let logs = root.join("logs");
     for dir in [&work, &scratch, &builds, &logs] {
         std::fs::create_dir_all(dir).unwrap();
     }
