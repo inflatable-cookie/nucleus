@@ -206,7 +206,8 @@ pub(super) fn registry_fixture(forge: GitHub) -> (tempfile::TempDir, Service) {
     std::fs::write(&projects_file, projects_text).expect("rewrite fixture projects");
     let settings = SettingsFile::open(&root).expect("portable settings");
     let host = T3::new("http://127.0.0.1:9", "unused-fixture-key")
-        .expect("no native host for the service fixture");
+        .expect("no native host for the service fixture")
+        .with_quiet_fixture_processes();
     host.fixture_project_shell(
         &json!({
             "projects": [{"id": HOST_PROJECT, "workspaceRoot": checkout, "title": "Fixture"}],
@@ -1298,6 +1299,7 @@ pub(super) fn described_native_fixture(host: T3, root: &std::path::Path, pid: u3
         .unwrap();
     }
     host.with_runtime_descriptor(descriptor)
+        .with_native_fixture_processes()
 }
 
 pub(super) async fn native_fixture(
@@ -2074,7 +2076,8 @@ async fn native_fixture_inner(
         &format!("http://{}", tcp.local_addr().expect("address")),
         "fixture",
     )
-    .expect("native client");
+    .expect("native client")
+    .with_quiet_fixture_processes();
     (
         host,
         tokio::spawn(async {
@@ -2172,10 +2175,11 @@ async fn trash_watcher_retries_batches_and_yields_to_checkout_allocation() {
     drop(worktrees);
     let trash = service.storage.work().path().join(".trash");
     service.trash_now.store(u64::MAX, Ordering::Release);
-    // The host census (lsof and ps) can time out under load, and a timeout leaves
-    // the sweep with no retry. This test covers the retry schedule, so it replaces
-    // the census with a clear one and leaves host process timing out of the test.
-    service.trash_census_stub.store(true, Ordering::Release);
+    let retry = service
+        .trash_sweep_with_census(Arc::default(), |_| Err(HostError::Timeout))
+        .await;
+    assert_eq!(retry, Some(crate::schedule::RETRY));
+    assert_eq!(std::fs::read_dir(&trash).unwrap().count(), 2);
     let permit = service.checkout_io.allocation(REPOSITORY.into()).unwrap();
     let service = Arc::new(service);
     let watcher = {

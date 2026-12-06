@@ -530,31 +530,6 @@ async fn publish_checkout_forge(head: nucleus_core::Head) -> (GitHub, tokio::tas
     .await
 }
 
-#[cfg(target_os = "macos")]
-async fn trash_cwd_clear(pid: u32, trash: &Path) -> bool {
-    let command = |path, args: &[&str]| {
-        let mut command = tokio::process::Command::new(path);
-        command.env("LC_ALL", "C").env("TZ", "UTC").args(args);
-        command
-    };
-    let pid_arg = pid.to_string();
-    let cwd = command(
-        "/usr/sbin/lsof",
-        &["-a", "-p", &pid_arg, "-d", "cwd", "-n", "-P", "-F0pfn"],
-    )
-    .output()
-    .await
-    .unwrap();
-    let ps = command("/bin/ps", &["-p", &pid_arg, "-o", "pid=,ppid=,uid=,stat="])
-        .output()
-        .await
-        .unwrap();
-    assert!(cwd.status.success() && ps.status.success());
-    assert!(String::from_utf8_lossy(&cwd.stdout).contains(trash.to_str().unwrap()));
-    let census = nucleus_hosts::TrashCensus::from_fixture_rows(&cwd.stdout, &ps.stdout).unwrap();
-    census.can_remove(trash).await
-}
-
 #[tokio::test]
 async fn terminal_cleanup_leaves_a_shared_service_running_in_trash() {
     let (home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
@@ -608,7 +583,11 @@ async fn terminal_cleanup_leaves_a_shared_service_running_in_trash() {
         .and_then(Result::ok)
         .map(|entry| entry.path());
     #[cfg(target_os = "macos")]
-    let can_remove = trash_cwd_clear(pid, trash.as_deref().expect("retired checkout")).await;
+    let can_remove = nucleus_hosts::TrashCensus::capture(service.storage.scratch().path())
+        .await
+        .unwrap()
+        .can_remove(trash.as_deref().expect("retired checkout"))
+        .await;
     tokio::process::Command::new("/bin/kill")
         .arg(pid.to_string())
         .status()

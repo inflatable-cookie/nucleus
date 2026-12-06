@@ -485,7 +485,10 @@ Nucleus rechecks eligibility before recording retirement. The trash is
 recoverable for at least 24 hours after the move into it.
 The background prune keeps an entry while the process census
 lists a process working inside it, and keeps every entry when the census cannot
-be read. A single process with an unreadable working directory keeps nothing.
+be read. A census deadline schedules a short retry. A single process with an
+unreadable working directory keeps nothing. On macOS the census reads working
+directories through the kernel for the live processes in the service's user
+account. A targeted follow-up checks paths the first read could not supply.
 Pruning removes at most one entry per sweep, oldest first, and yields between
 deletion batches. It retries promptly while making progress and backs off while
 checkout allocation is active. Entry failures are reported without blocking later
