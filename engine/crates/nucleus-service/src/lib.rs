@@ -358,6 +358,12 @@ pub struct Service {
     trash_sweeps: AtomicU64,
     #[cfg(test)]
     trash_skips: AtomicU64,
+    #[cfg(test)]
+    trash_swept: Notify,
+    #[cfg(test)]
+    trash_census_stub: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    trash_retry_wakes: AtomicU64,
     backup_failed: std::sync::atomic::AtomicBool,
     tell_wake: Notify,
     #[cfg(test)]
@@ -614,6 +620,12 @@ impl Service {
             trash_sweeps: AtomicU64::new(0),
             #[cfg(test)]
             trash_skips: AtomicU64::new(0),
+            #[cfg(test)]
+            trash_swept: Notify::new(),
+            #[cfg(test)]
+            trash_census_stub: std::sync::atomic::AtomicBool::default(),
+            #[cfg(test)]
+            trash_retry_wakes: AtomicU64::new(0),
             backup_failed: std::sync::atomic::AtomicBool::default(),
             tell_wake: Notify::new(),
             #[cfg(test)]
@@ -1307,6 +1319,8 @@ impl Service {
         ));
         loop {
             let retry = self.trash_sweep(Arc::clone(&cursor)).await;
+            #[cfg(test)]
+            self.trash_swept.notify_one();
             if Instant::now() >= quarantine_due {
                 let _ = self
                     .prune(
@@ -1326,7 +1340,12 @@ impl Service {
                     } else {
                         std::future::pending::<()>().await;
                     }
-                } => {}
+                } => {
+                    // Only a sweep's own retry wakes here; the tick and the trash
+                    // signal are counted separately by the tests that need them.
+                    #[cfg(test)]
+                    self.trash_retry_wakes.fetch_add(1, Ordering::Release);
+                }
             }
         }
     }
@@ -1349,6 +1368,11 @@ impl Service {
         let checkout_io = Arc::clone(&self.checkout_io);
         #[cfg(test)]
         let test_now = self.trash_now.load(Ordering::Acquire);
+        // A test may replace the host census with a clear one (see the test).
+        #[cfg(test)]
+        let stubbed = self.trash_census_stub.load(Ordering::Acquire);
+        #[cfg(not(test))]
+        let stubbed = false;
         let result = self
             .prune("checkout trash", self.storage.work(), move |work, now| {
                 #[cfg(test)]
@@ -1365,7 +1389,7 @@ impl Service {
                     if !cleanup_released(entry) {
                         return false;
                     }
-                    if census.is_none() {
+                    if census.is_none() && !stubbed {
                         census = Some(runtime.block_on(async {
                             if census_root.verify().is_err() {
                                 return None;
@@ -1375,10 +1399,11 @@ impl Service {
                                 .ok()
                         }));
                     }
-                    let clear = census
-                        .as_ref()
-                        .and_then(Option::as_ref)
-                        .is_some_and(|census| runtime.block_on(census.can_remove(entry)));
+                    let clear = stubbed
+                        || census
+                            .as_ref()
+                            .and_then(Option::as_ref)
+                            .is_some_and(|census| runtime.block_on(census.can_remove(entry)));
                     if clear && permit.is_none() {
                         permit = checkout_io.pruning();
                         busy |= permit.is_none();
