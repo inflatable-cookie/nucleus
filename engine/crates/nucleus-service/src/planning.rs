@@ -381,19 +381,53 @@ impl Service {
         caller: &Authority,
         scope: &ControllerScope,
     ) -> Result<(bool, TaskRow), ServiceError> {
+        self.storage.database().verify()?;
+        let (source, inferred) = {
+            let mut state = self.state.lock().await;
+            if let Some(actor) = scope.actor() {
+                self.require_controller(&mut state, actor)?;
+            }
+            let project_id =
+                Self::admission_project(&state, scope, project, request.repository)?.to_owned();
+            let source = ItemSource {
+                project_id,
+                item_id: id.into(),
+            };
+            let inferred = state
+                .store
+                .resolve_sequence_promotion(&source, request.sequence)?;
+            (source, inferred)
+        };
+        let (project, request) = if let Some((sequence, repository)) = &inferred {
+            if request
+                .repository
+                .is_some_and(|explicit| !explicit.eq_ignore_ascii_case(repository))
+            {
+                return Err(StoreError::SequenceFence(
+                    "Promote into the repository named in the assessment.",
+                )
+                .into());
+            }
+            (
+                Some(source.project_id.as_str()),
+                ItemPromotion {
+                    sequence: Some(sequence),
+                    repository: Some(repository),
+                    ..request
+                },
+            )
+        } else {
+            (project, request)
+        };
         let outcome = self
             .try_promote_planning_item(project, id, request, caller, scope)
             .await;
         if let (Some(sequence), Err(error)) = (request.sequence, &outcome)
             && sequence_admission_failure(error)
         {
-            let (mut state, project) = self
-                .planning_state_in_scope(project.or(request.repository), scope)
+            let (mut state, _) = self
+                .planning_state_in_scope(Some(&source.project_id), scope)
                 .await?;
-            let source = ItemSource {
-                project_id: project,
-                item_id: id.into(),
-            };
             match state.store.halt_sequence_promotion(
                 &source,
                 sequence,
@@ -426,7 +460,6 @@ impl Service {
             version,
             sequence,
         } = request;
-        self.storage.database().verify()?;
         let (state, route, binding_revision) = self
             .admission_route(scope, project, repository, caller)
             .await?;

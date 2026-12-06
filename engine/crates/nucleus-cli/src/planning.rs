@@ -334,6 +334,12 @@ pub(super) enum Action {
         #[arg(required = true, num_args = 2..=3)]
         args: Vec<String>,
     },
+    /// Assess and promote one authorized stage from JSON on stdin.
+    #[command(name = "lane.sequence.promote-stage")]
+    LaneSequencePromoteStage {
+        #[arg(required = true, num_args = 1..=2)]
+        args: Vec<String>,
+    },
     /// Retired: always refuses. Discuss the checkpoint in the planner thread, then run lane.sequence.authorize.
     #[command(name = "lane.sequence.handoff")]
     LaneSequenceHandoff {
@@ -596,7 +602,7 @@ pub(super) enum Action {
         /// Registered owner/repo to use for the task.
         #[arg(long, value_name = "OWNER/REPO")]
         repository: Option<String>,
-        /// Read the sequence promotion fence from JSON on stdin.
+        /// Explicitly check a sequence promotion fence supplied as JSON on stdin.
         #[arg(long)]
         sequence: bool,
     },
@@ -1019,6 +1025,15 @@ impl Action {
                         segment(&lane)?,
                         segment(&lead)?
                     ),
+                    Some(serde_json::from_str(&stdin_text()?)?),
+                )
+            }
+            A::LaneSequencePromoteStage { args } => {
+                let (project, [lane]) = project_and_args(args)?;
+                (
+                    Method::POST,
+                    project,
+                    format!("lanes/{}/sequence/promote-stage", segment(&lane)?),
                     Some(serde_json::from_str(&stdin_text()?)?),
                 )
             }

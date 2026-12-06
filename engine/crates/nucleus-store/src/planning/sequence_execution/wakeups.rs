@@ -48,7 +48,7 @@ impl Transition {
     /// The planner's next step, with the fence a relayed go-ahead must pass.
     fn action(self, step: &str) -> String {
         match self {
-            Self::Ready => "Use lane.sequence.assess for every remaining lead at the published integration head, then item.promote --sequence with the saved assessment.".into(),
+            Self::Ready => "Use lane.sequence.promote-stage with assessments at the published integration head, or assess the remaining leads with lane.sequence.assess before using item.promote.".into(),
             Self::Halted => format!(
                 "Resolve the reported cause using the existing task and planning commands. For material drift, discuss it with the operator in this planner thread. After their go-ahead, call lane.sequence.authorize with --relayed, --start-step-id {step} and --drift-wakeup-id from the sequence's materialDriftWakeupId, or revise the plan with lane.sequence.set first."
             ),

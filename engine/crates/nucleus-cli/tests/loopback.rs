@@ -1002,6 +1002,70 @@ fn invalid_project_ids(overlong: &str) -> [&str; 9] {
 }
 
 #[tokio::test]
+async fn promote_stage_cli_posts_the_assessment_payload_and_prints_the_receipt() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let endpoint = listener.local_addr().unwrap().to_string();
+    let input = json!({
+        "fence": {"revision":1,"stepId":"ship","authorizationId":"grant"},
+        "head": "a".repeat(40),
+        "assessments":[{"leadId":"lead","itemVersion":1,"outcome":"ready","reason":"Checked"}]
+    });
+    let receipt = json!({
+        "fence":input["fence"],
+        "leads":[{"leadId":"lead","outcome":"promoted","taskReference":"example#1"}]
+    });
+    let (expected, reply) = (input.clone(), receipt.clone());
+    let app = Router::new().route(
+        "/v1/planning/example/lanes/ship/sequence/promote-stage",
+        post(move |Json(body): Json<serde_json::Value>| async move {
+            assert_eq!(body, expected);
+            Json(reply)
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let output = tokio::task::spawn_blocking(move || {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_nucleus"))
+            .args([
+                "--endpoint",
+                &endpoint,
+                "lane.sequence.promote-stage",
+                "example",
+                "ship",
+            ])
+            .env("NUCLEUS_ENGINE_T3_CALLER_KEY", hex::encode([8; 32]))
+            .env("T3CODE_THREAD_ID", "planner-thread")
+            .env("T3CODE_DESKTOP_HOST_SCOPE", "desktop")
+            .env_remove("NUCLEUS_TICKET")
+            .env_remove("NUCLEUS_CONTINUATION_TICKET")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.to_string().as_bytes())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    })
+    .await
+    .unwrap();
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
+        receipt
+    );
+}
+
+#[tokio::test]
 async fn project_removal_cli_loopback_enforces_registry_project_id_contract() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("loopback");
     let endpoint = listener.local_addr().expect("local address").to_string();

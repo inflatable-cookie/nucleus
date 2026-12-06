@@ -36,17 +36,24 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   steps with `lane.sequence.set [PROJECT] LANE REVISION [--reason TEXT]` and a
   JSON array on stdin. A revision change revokes the current authorization.
   MCP uses `lane_sequence_get` and `lane_sequence_set` for reading and editing.
-  Assess each lead against live `main` and the queue with
-  `lane.sequence.assess [PROJECT] LANE LEAD`, passing the current revision,
-  step and authorization fence, item version, observed full head, outcome and
-  reason as JSON. Use `ready` when unchanged, `repaired` with a complete
+  Assess the leads against live `main` and the queue. Run
+  `lane.sequence.promote-stage [PROJECT] LANE` with JSON on stdin containing
+  `fence: {revision, stepId, authorizationId}`, the full `head`, and an
+  `assessments` entry for each `leadId` with its `outcome` and `reason`.
+  Use `itemVersion` from `leadVersions` for every unlinked lead. Set
+  `repository` in the payload to select the repository for that head.
+  Use `ready` when unchanged, `repaired` with a complete
   `repairedBrief` for mundane staleness such as paths, small refactors or queue
   dependencies, and `material_drift` for scope, behavior, risk or uncertainty;
   material drift stops further promotion for operator input. Use
-  `unpromotable` when a lead cannot be promoted. After assessments, promote a
-  sequenced lead with `item.promote ID --sequence` and `lane`, its current
-  fence and `assessmentId` on stdin. MCP uses `lane_sequence_assess` and
-  `item_promote` with `sequence`.
+  `unpromotable` when a lead cannot be promoted. If every remaining lead is
+  eligible, the command promotes them and reports their task references.
+  A retry reports existing links. MCP uses `lane_sequence_promote_stage`
+  with the payload in `stage`. For individual promotion, record any missing
+  assessments with `lane.sequence.assess [PROJECT] LANE LEAD` using the same
+  fence and head plus the lead's item version and assessment. Then run
+  `item.promote [PROJECT] ID`, which uses the saved sequence and assessment.
+  MCP uses `lane_sequence_assess` and `item_promote`.
 - Sequencing patterns:
   - Promote every lead in a sequence through the sequenced path
     (`item.promote ID --sequence`). A plain promotion, or a task admitted with

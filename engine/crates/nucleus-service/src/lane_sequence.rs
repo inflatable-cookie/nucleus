@@ -4,17 +4,169 @@ use nucleus_core::{Authority, WaitReason};
 use nucleus_store::{
     TaskRow,
     planning::{
-        AssessmentOutcome, CheckpointHandoff, CheckpointHandoffInput, ItemSource,
-        SequenceAssessment, SequenceAssessmentInput, SequenceTaskWait,
+        AssessedStageLead, AssessmentOutcome, CheckpointHandoff, CheckpointHandoffInput,
+        ItemSource, SequenceAssessment, SequenceAssessmentInput, SequenceFence, SequencePromotion,
+        SequenceTaskWait, StagePromotionInput,
     },
 };
+use serde::Serialize;
 
 use crate::{
-    ControllerScope, Service, ServiceError, State, TaskWait, WaitDetail, now_ms, planning::stamp,
+    ControllerScope, Service, ServiceError, State, TaskWait, WaitDetail, now_ms,
+    planning::{ItemPromotion, check_brief, stamp},
     schedule::Schedule,
 };
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StagePromotion {
+    fence: SequenceFence,
+    leads: Vec<StageLeadResult>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StageLeadResult {
+    lead_id: String,
+    #[serde(flatten)]
+    outcome: StageLeadOutcome,
+}
+
+#[derive(Serialize)]
+#[serde(
+    tag = "outcome",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+enum StageLeadOutcome {
+    Promoted { task_reference: String },
+    AlreadyPromoted { task_reference: String },
+    MaterialDrift { reason: String },
+    Unpromotable { reason: String },
+    Held { reason: String },
+}
+
 impl Service {
+    pub(crate) async fn promote_sequence_stage(
+        &self,
+        project: Option<&str>,
+        lane: &str,
+        input: StagePromotionInput,
+        caller: &Authority,
+        scope: &ControllerScope,
+    ) -> Result<StagePromotion, ServiceError> {
+        let fence = input.fence.clone();
+        let (mut state, project) = self.planning_state_in_scope(project, scope).await?;
+        let route = self.planning_repository(
+            &mut state,
+            scope,
+            Some(&project),
+            input.repository.as_deref(),
+            true,
+        )?;
+        for assessment in &input.assessments {
+            if let Some(brief) = &assessment.repaired_brief {
+                check_brief(brief)?;
+            }
+        }
+        let assessed = state.store.assess_sequence_stage(
+            &project,
+            lane,
+            &route.repository,
+            input,
+            stamp(caller),
+        )?;
+        drop(state);
+        self.checkin_changed();
+
+        let mut held = assessed
+            .iter()
+            .any(|lead| {
+                matches!(lead,
+                    AssessedStageLead::Assessed(assessment) if !assessment.outcome.eligible()
+                )
+            })
+            .then(|| "Resolve the stage halt before promoting its remaining leads.".to_owned());
+        let mut leads = Vec::with_capacity(assessed.len());
+        for lead in assessed {
+            let assessment = match lead {
+                AssessedStageLead::Linked { lead_id, task_id } => {
+                    let state = self.state.lock().await;
+                    let task_reference = self.lookup(&state, &task_id)?.reference().into_owned();
+                    leads.push(StageLeadResult {
+                        lead_id,
+                        outcome: StageLeadOutcome::AlreadyPromoted { task_reference },
+                    });
+                    continue;
+                }
+                AssessedStageLead::Assessed(assessment) => assessment,
+            };
+            let outcome = match assessment.outcome {
+                AssessmentOutcome::MaterialDrift => StageLeadOutcome::MaterialDrift {
+                    reason: assessment.reason,
+                },
+                AssessmentOutcome::Unpromotable => StageLeadOutcome::Unpromotable {
+                    reason: assessment.reason,
+                },
+                AssessmentOutcome::Ready | AssessmentOutcome::Repaired => {
+                    if let Some(reason) = &held {
+                        StageLeadOutcome::Held {
+                            reason: reason.clone(),
+                        }
+                    } else {
+                        match self
+                            .promote_assessed_lead(&project, lane, &assessment, caller, scope)
+                            .await
+                        {
+                            Ok(outcome) => outcome,
+                            Err(error) => {
+                                let reason = error.to_string();
+                                held = Some(reason.clone());
+                                StageLeadOutcome::Held { reason }
+                            }
+                        }
+                    }
+                }
+            };
+            leads.push(StageLeadResult {
+                lead_id: assessment.lead_id,
+                outcome,
+            });
+        }
+        Ok(StagePromotion { fence, leads })
+    }
+
+    async fn promote_assessed_lead(
+        &self,
+        project: &str,
+        lane: &str,
+        assessment: &SequenceAssessment,
+        caller: &Authority,
+        scope: &ControllerScope,
+    ) -> Result<StageLeadOutcome, ServiceError> {
+        let sequence = SequencePromotion {
+            lane: lane.into(),
+            fence: assessment.fence.clone(),
+            assessment_id: assessment.id.clone(),
+        };
+        let request = ItemPromotion {
+            repository: Some(&assessment.repository),
+            version: Some(assessment.item_version),
+            sequence: Some(&sequence),
+            ..ItemPromotion::default()
+        };
+        let (created, row) = self
+            .promote_planning_item(Some(project), &assessment.lead_id, request, caller, scope)
+            .await?;
+        let task_reference = row.reference().into_owned();
+        Ok(if created {
+            self.sequence_changed();
+            StageLeadOutcome::Promoted { task_reference }
+        } else {
+            StageLeadOutcome::AlreadyPromoted { task_reference }
+        })
+    }
+
     pub(crate) async fn assess_sequence_lead(
         &self,
         project: Option<&str>,
@@ -25,7 +177,7 @@ impl Service {
         scope: &ControllerScope,
     ) -> Result<SequenceAssessment, ServiceError> {
         if let Some(brief) = &input.repaired_brief {
-            crate::planning::check_brief(brief)?;
+            check_brief(brief)?;
         }
         let (mut state, project) = self.planning_state_in_scope(project, scope).await?;
         let route = self.planning_repository(

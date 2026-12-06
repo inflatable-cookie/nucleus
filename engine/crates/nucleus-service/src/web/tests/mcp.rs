@@ -261,6 +261,7 @@ async fn mcp_protocol_handshake_catalog_auth_and_http_boundary() {
         "lane_sequence_get",
         "lane_sequence_set",
         "lane_sequence_assess",
+        "lane_sequence_promote_stage",
         "lane_checkpoint_prepare",
         "lane_wakeup_acknowledge",
         "milestone_list",
@@ -1535,9 +1536,13 @@ async fn mcp_lane_sequence_promotion_uses_operator_grant_and_current_integration
         true
     );
     let ordinary = json!({"project":PROJECT,"id":lead});
-    assert_eq!(
-        call_tool(&api, &token, "item_promote", ordinary.clone()).await["isError"],
-        true
+    let unauthorized = call_tool(&api, &token, "item_promote", ordinary.clone()).await;
+    assert_eq!(unauthorized["isError"], true);
+    assert!(
+        unauthorized.to_string().contains(&format!(
+            "nucleus lane.sequence.authorize {PROJECT} mcp-server 1"
+        )),
+        "{unauthorized}"
     );
 
     let grant_path = format!("/v1/planning/{PROJECT}/lanes/mcp-server/sequence/authorizations");
@@ -1561,6 +1566,14 @@ async fn mcp_lane_sequence_promotion_uses_operator_grant_and_current_integration
         json_body(post_as(&api, &grant_path, &BOARD_KEY, &json!({"revision":1})).await).await;
     let fence =
         json!({"revision":1,"stepId":"stage","authorizationId":grant["authorization"]["id"]});
+    let missing = call_tool(&api, &token, "item_promote", ordinary.clone()).await;
+    assert_eq!(missing["isError"], true);
+    assert!(
+        missing.to_string().contains(&format!(
+            "nucleus lane.sequence.assess {PROJECT} mcp-server {lead}"
+        )),
+        "{missing}"
+    );
     let attention = call_tool(&api, &token, "attention_list", json!({"project":PROJECT})).await;
     let wake = &attention["structuredContent"]["laneWakeups"][0];
     assert_eq!(wake["kind"], "lane_step_ready");
@@ -1588,10 +1601,15 @@ async fn mcp_lane_sequence_promotion_uses_operator_grant_and_current_integration
         "{stale}"
     );
     let current = call_tool(&api, &token, "lane_sequence_assess", assessment("b")).await;
-    let promotion = promote(&current);
+    let stale_id = call_tool(&api, &token, "item_promote", promote(&checked)).await;
+    assert_eq!(stale_id["isError"], true, "{stale_id}");
+    assert!(
+        stale_id.to_string().contains("differs from current state"),
+        "{stale_id}"
+    );
     let (first, second) = tokio::join!(
-        call_tool(&api, &token, "item_promote", promotion.clone()),
-        call_tool(&api, &other_token, "item_promote", promotion),
+        call_tool(&api, &token, "item_promote", ordinary.clone()),
+        call_tool(&api, &other_token, "item_promote", ordinary),
     );
     assert_eq!(first["isError"], false, "{first}");
     assert_eq!(second["isError"], false, "{second}");
@@ -1603,6 +1621,13 @@ async fn mcp_lane_sequence_promotion_uses_operator_grant_and_current_integration
     let b = &second["structuredContent"]["task"]["identity"]["id"];
     assert_eq!(a, b);
     assert!(a.is_string(), "{first}");
+    let explicit_retry = call_tool(&api, &token, "item_promote", promote(&current)).await;
+    assert_eq!(
+        explicit_retry["structuredContent"]["created"], false,
+        "{explicit_retry}"
+    );
+    let mismatched_retry = call_tool(&api, &token, "item_promote", promote(&checked)).await;
+    assert_eq!(mismatched_retry["isError"], true, "{mismatched_retry}");
     let sequence = call_tool(
         &api,
         &token,
@@ -1657,6 +1682,190 @@ async fn mcp_lane_sequence_promotion_uses_operator_grant_and_current_integration
     assert_eq!(acknowledged["isError"], false);
     let attention = call_tool(&api, &token, "attention_list", json!({"project":PROJECT})).await;
     assert_eq!(attention["structuredContent"]["laneWakeups"], json!([]));
+    forge_server.abort();
+    assert!(forge_server.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verify stage admission and replay across both transports"
+)]
+async fn stage_promotion_records_all_assessments_before_admitting_any_lead() {
+    const PROJECT: &str = crate::tests::REGISTERED_PROJECT;
+    let head = "a".repeat(40);
+    let published = head.clone();
+    let (forge, forge_server) = serve_forge(Router::new().route(
+        &format!("/repos/{REPOSITORY}/branches/main"),
+        axum::routing::get(move || async move {
+            Json(json!({"name":"main","commit":{"sha":published}}))
+        }),
+    ))
+    .await;
+    let (_home, service) = registry_fixture(forge);
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+    );
+    let (_, token) = create_mcp_token(&api, "stage-planner").await;
+
+    for (lane, last_outcome, partially_promoted) in [
+        ("ship", "ready", false),
+        ("drift", "material_drift", false),
+        ("partial", "material_drift", true),
+        ("blocked", "unpromotable", false),
+    ] {
+        let path = format!("/v1/planning/{PROJECT}/lanes/{lane}/sequence");
+        let saved = call_tool(
+            &api,
+            &token,
+            "lane_put",
+            json!({
+                "project":PROJECT, "key":lane, "version":0, "title":"Sequence",
+                "aim":"Ship staged work", "document":"",
+            }),
+        )
+        .await;
+        assert_eq!(saved["isError"], false, "{saved}");
+        let mut ids = Vec::new();
+        for title in ["First", "Second", "Third"] {
+            let saved = call_tool(&api, &token, "item_add", json!({
+                "project":PROJECT, "kind":"lead", "title":title, "body":SAMPLE_BRIEF, "lanes":[lane],
+            })).await;
+            assert_eq!(saved["isError"], false, "{saved}");
+            ids.push(
+                saved["structuredContent"]["id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            );
+        }
+        let saved = call_tool(
+            &api,
+            &token,
+            "lane_sequence_set",
+            json!({
+                "project":PROJECT, "lane":lane, "revision":0, "reason":"Plan one stage",
+                "steps":[{"id":lane, "type":"stage", "title":"Stage",
+                    "leads":ids.iter().map(|id| json!({"leadId":id})).collect::<Vec<_>>()
+                }],
+            }),
+        )
+        .await;
+        assert_eq!(saved["isError"], false, "{saved}");
+        let grant = post_as(
+            &api,
+            &format!("{path}/authorizations"),
+            &BOARD_KEY,
+            &json!({"revision":1}),
+        )
+        .await;
+        assert_eq!(grant.status(), StatusCode::OK);
+        let grant = json_body(grant).await;
+        let fence =
+            json!({"revision":1,"stepId":lane,"authorizationId":grant["authorization"]["id"]});
+        let prior_reference = if partially_promoted {
+            for id in &ids {
+                let evidence = call_tool(&api, &token, "lane_sequence_assess", json!({
+                    "project":PROJECT, "lane":lane, "lead":id,
+                    "assessment":{"fence":fence,"head":head,"itemVersion":grant["leadVersions"][id],
+                        "outcome":"ready","reason":"Checked before partial promotion"}
+                })).await;
+                assert_eq!(evidence["isError"], false, "{evidence}");
+            }
+            let path = format!("/v1/planning/{PROJECT}/items/{}/promote", ids[0]);
+            let first = post_as(&api, &path, &BOARD_KEY, &json!({})).await;
+            assert_eq!(first.status(), StatusCode::CREATED);
+            json_body(first).await["reference"].clone()
+        } else {
+            Value::Null
+        };
+        let repair = format!("{SAMPLE_BRIEF}\nUpdate the affected paths.\n");
+        let assessments = json!([
+            {"leadId":ids[0],"itemVersion":grant["leadVersions"][&ids[0]],"outcome":"ready","reason":"Checked"},
+            {"leadId":ids[1],"itemVersion":grant["leadVersions"][&ids[1]],"outcome":"repaired","reason":"Paths changed","repairedBrief":repair},
+            {"leadId":ids[2],"itemVersion":grant["leadVersions"][&ids[2]],"outcome":last_outcome,"reason":"Checked the final lead"},
+        ]);
+        let input = json!({"fence":fence,"head":head,"assessments":assessments});
+        let promotion = format!("{path}/promote-stage");
+        if last_outcome == "ready" {
+            let mut outdated = input.clone();
+            outdated["assessments"][2]["itemVersion"] = json!(1);
+            let refused = post_as(&api, &promotion, &BOARD_KEY, &outdated).await;
+            assert_eq!(refused.status(), StatusCode::CONFLICT);
+            let state = service.state.lock().await;
+            let sequence = state.store.lane_sequence(PROJECT, lane).unwrap();
+            assert!(sequence.assessments.is_empty());
+            assert_eq!(
+                sequence.lead_versions[&ids[1]],
+                grant["leadVersions"][&ids[1]].as_i64().unwrap()
+            );
+        }
+        let result = post_as(&api, &promotion, &BOARD_KEY, &input).await;
+        assert_eq!(result.status(), StatusCode::OK);
+        let result = json_body(result).await;
+        let retry = call_tool(
+            &api,
+            &token,
+            "lane_sequence_promote_stage",
+            json!({
+                "project":PROJECT, "lane":lane, "stage":input,
+            }),
+        )
+        .await;
+        assert_eq!(retry["isError"], false, "{retry}");
+        let retry = &retry["structuredContent"];
+        let expected = if last_outcome == "ready" {
+            ["promoted"; 3]
+        } else if partially_promoted {
+            ["already_promoted", "held", last_outcome]
+        } else {
+            ["held", "held", last_outcome]
+        };
+        let checked = call_tool(
+            &api,
+            &token,
+            "lane_sequence_get",
+            json!({"project":PROJECT,"lane":lane}),
+        )
+        .await;
+        let checked = &checked["structuredContent"];
+        assert_eq!(checked["assessments"].as_array().unwrap().len(), 3);
+        assert_eq!(result["fence"], fence);
+        for (index, outcome) in expected.into_iter().enumerate() {
+            let lead = &result["leads"][index];
+            let replay = &retry["leads"][index];
+            let linked = &checked["steps"][0]["leads"][index];
+            assert_eq!(lead["leadId"], ids[index]);
+            assert_eq!(lead["outcome"], outcome, "{result}");
+            if outcome == "promoted" {
+                assert_eq!(replay["outcome"], "already_promoted", "{retry}");
+                assert!(lead["taskReference"].as_str().unwrap().contains('#'));
+                assert_eq!(replay["taskReference"], lead["taskReference"]);
+                assert_eq!(linked["task"]["reference"], lead["taskReference"]);
+            } else if outcome == "already_promoted" {
+                assert_eq!(replay, lead, "{retry}");
+                assert_eq!(lead["taskReference"], prior_reference);
+                assert_eq!(linked["task"]["reference"], prior_reference);
+            } else {
+                assert_eq!(replay, lead, "{retry}");
+                assert!(linked["taskId"].is_null(), "{checked}");
+            }
+        }
+        if last_outcome != "ready" {
+            assert_eq!(checked["status"], "halted");
+            assert_eq!(
+                checked["materialDriftWakeupId"].is_string(),
+                last_outcome == "material_drift"
+            );
+        }
+    }
     forge_server.abort();
     assert!(forge_server.await.unwrap_err().is_cancelled());
 }

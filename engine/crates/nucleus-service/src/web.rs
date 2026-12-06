@@ -2066,6 +2066,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
             | nucleus_store::StoreError::NumbersNeedSeed
             | nucleus_store::StoreError::SequenceConflict { .. }
             | nucleus_store::StoreError::SequenceFence(_)
+            | nucleus_store::StoreError::SequenceNext(_)
             | nucleus_store::StoreError::MilestoneConflict { .. }
             | nucleus_store::StoreError::MilestoneStateConflict { .. }
             | nucleus_store::StoreError::MilestoneStaleAttempt { .. }

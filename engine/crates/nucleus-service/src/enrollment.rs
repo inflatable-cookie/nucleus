@@ -298,21 +298,41 @@ impl Service {
             self.require_controller(state, actor)?;
         }
         self.resolve_admission_route(state, scope, selector, origin, mcp)
-            .map_err(|error| match error {
-                ServiceError::TellUnknownProject(selector) => {
-                    match origin.and_then(|origin| state.settings.project_for_origin(origin)) {
-                        Some((_, project, repo)) if !project.archived => {
-                            ServiceError::RepositoryOwner {
-                                selector,
-                                repository: repo.origin.clone(),
-                                project: project.name.clone(),
+    }
+
+    pub(super) fn admission_project<'a>(
+        state: &'a State,
+        scope: &ControllerScope,
+        selector: Option<&str>,
+        origin: Option<&str>,
+    ) -> Result<&'a str, ServiceError> {
+        if scope.actor().is_some() || selector.is_some() {
+            state
+                .planning_project(scope, selector)
+                .map_err(|error| match error {
+                    ServiceError::TellUnknownProject(selector) => {
+                        match origin.and_then(|origin| state.settings.project_for_origin(origin)) {
+                            Some((_, project, repo)) if !project.archived => {
+                                ServiceError::RepositoryOwner {
+                                    selector,
+                                    repository: repo.origin.clone(),
+                                    project: project.name.clone(),
+                                }
                             }
+                            _ => ServiceError::TellUnknownProject(selector),
                         }
-                        _ => ServiceError::TellUnknownProject(selector),
                     }
-                }
-                other => other,
-            })
+                    other => other,
+                })
+        } else if let Some(origin) = origin {
+            state
+                .settings
+                .project_for_origin(origin)
+                .map(|(id, _, _)| id)
+                .ok_or_else(|| ServiceError::TellUnknownProject(origin.into()))
+        } else {
+            Err(ServiceError::ProjectRequired)
+        }
     }
 
     fn resolve_admission_route(
@@ -326,17 +346,7 @@ impl Service {
         let native = scope
             .actor()
             .and_then(|actor| state.live_planner_route(actor));
-        let id = if scope.actor().is_some() || selector.is_some() {
-            state.planning_project(scope, selector)?
-        } else if let Some(origin) = origin {
-            state
-                .settings
-                .project_for_origin(origin)
-                .ok_or_else(|| ServiceError::TellUnknownProject(origin.into()))?
-                .0
-        } else {
-            return Err(ServiceError::ProjectRequired);
-        };
+        let id = Self::admission_project(state, scope, selector, origin)?;
         let own_repo = native
             .filter(|(project, _)| *project == id)
             .map(|(_, repo)| repo);

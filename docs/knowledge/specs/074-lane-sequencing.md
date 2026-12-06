@@ -179,6 +179,9 @@ checks; all writes return revision and durable receipt.
 | Read progress | `lane.sequence.get PROJECT LANE` | `GET /v1/planning/{project}/lanes/{lane}/sequence` | `lane_sequence_get` |
 | Replace upcoming sequence | `lane.sequence.set PROJECT LANE REVISION` (JSON on stdin) | `PUT .../sequence` with expected revision and steps | `lane_sequence_set` |
 | Operator go-ahead or revoke | `lane.sequence.authorize PROJECT LANE REVISION [--relayed TEXT --start-step-id STEP]` / `lane.sequence.revoke PROJECT LANE REVISION --reason TEXT` | `POST .../sequence/authorizations` / `POST .../sequence/authorizations/{id}/revoke` | no autonomous operator grant; an explicitly instructed planner route records the operator and reason under Spec 070 |
+| Assess a lead | `lane.sequence.assess [PROJECT] LANE LEAD` (JSON on stdin) | `POST .../sequence/leads/{id}/assessment` | `lane_sequence_assess` |
+| Promote an assessed lead | `item.promote [PROJECT] LEAD` | `POST /v1/planning/{project}/items/{id}/promote` | `item_promote` |
+| Assess and promote a stage | `lane.sequence.promote-stage [PROJECT] LANE` (JSON on stdin) | `POST .../sequence/promote-stage` | `lane_sequence_promote_stage` |
 | Retired handoff | `lane.sequence.handoff` refuses; discuss in the planner thread | `PUT .../sequence/handoff` refuses | `lane_checkpoint_prepare` refuses |
 | Answer legacy check-in | `lane.checkin.answer PROJECT ID OPTION --reason TEXT` (older Inbox decisions only) | `POST /v1/planning/{project}/checkins/{id}/answer` (older decisions only) | None. |
 
@@ -197,11 +200,24 @@ lead version and observed integration head. A planner uses
 `fence: {revision, stepId, authorizationId}`, `itemVersion` from `leadVersions`,
 the full `head`, `outcome` and `reason`. For a mundane repair, use `repaired`
 and supply the complete `repairedBrief` with any added dependencies. An uncertain case uses
-`material_drift`. Record all remaining assessments before using
-`item.promote --sequence` (JSON on stdin) or MCP `item_promote` with
-`sequence: {lane, fence, assessmentId}`. Promotion rechecks the published
-integration heads for the remaining assessed leads. A changed item or head
-requires reassessment.
+`material_drift`. Record all remaining assessments before using `item.promote`
+or MCP `item_promote`. Promotion resolves the lead's lane, active authorization,
+assessment and repository. The optional CLI `--sequence` input or MCP `sequence`
+object still accepts `{lane, fence, assessmentId}` as an explicit check. Promotion
+rechecks the published integration heads for the remaining assessed leads.
+A changed item or head requires reassessment.
+
+To assess and promote in one call, send `{fence, head, assessments, repository?}`
+to `lane.sequence.promote-stage` or pass it as `stage` to
+`lane_sequence_promote_stage` alongside `project` and `lane`. Use the full
+published integration SHA of the selected repository. Supply one assessment
+per stage lead with `leadId`, `outcome`, `reason`, the current `itemVersion` for
+each unlinked lead, and `repairedBrief` for repairs. The engine records the
+unlinked assessments together, then uses ordinary atomic promotion for each
+eligible lead. An adverse assessment holds the remaining leads before any new
+admission. The response gives each lead's outcome and its task reference if
+linked. Within the same revision, retries report existing links as
+`already_promoted` and can resume interrupted promotion using the same evidence.
 
 A material drift report halts the stage, revokes its authorization and opens
 a planner-thread check-in. The go-ahead passes the recorded

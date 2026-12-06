@@ -23,6 +23,7 @@ const KNOWN_TOOLS: &[&str] = &[
     "lane_sequence_get",
     "lane_sequence_set",
     "lane_sequence_assess",
+    "lane_sequence_promote_stage",
     "lane_checkpoint_prepare",
     "lane_wakeup_acknowledge",
     "milestone_list",
@@ -182,6 +183,42 @@ fn sequence_tools() -> Vec<Value> {
                     }
                 },
                 "required": ["project", "lane", "lead", "assessment"],
+                "additionalProperties": false
+            }),
+            false,
+        ),
+        tool(
+            "lane_sequence_promote_stage",
+            "Assess a whole authorized stage at one published integration head and promote its eligible leads. A material drift or unpromotable assessment halts admission. Linked leads return their existing task references.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "project": project_prop(),
+                    "lane": { "type": "string" },
+                    "stage": {
+                        "type": "object",
+                        "properties": {
+                            "fence": sequence_fence(),
+                            "repository": { "type": "string" },
+                            "head": { "type": "string", "description": "Full published integration SHA." },
+                            "assessments": { "type": "array", "items": {
+                                "type": "object",
+                                "properties": {
+                                    "leadId": { "type": "string" },
+                                    "itemVersion": { "type": "integer", "minimum": 1, "description": "Required for unlinked leads. Read it from leadVersions." },
+                                    "outcome": { "enum": ["ready", "repaired", "material_drift", "unpromotable"] },
+                                    "reason": { "type": "string" },
+                                    "repairedBrief": { "type": "string" }
+                                },
+                                "required": ["leadId", "outcome", "reason"],
+                                "additionalProperties": false
+                            }}
+                        },
+                        "required": ["fence", "head", "assessments"],
+                        "additionalProperties": false
+                    }
+                },
+                "required": ["project", "lane", "stage"],
                 "additionalProperties": false
             }),
             false,
@@ -774,7 +811,7 @@ fn planning_write_tools() -> Vec<Value> {
         ),
         tool(
             "item_promote",
-            "Promote a lead or papercut into a queued Nucleus task. For multi-repo projects, pass `repository` (`owner/repo` from `projects_list`). Pass `complexity` for papercuts or to override an ordinary lead's complexity. For a sequenced lead pass the current assessed promotion fence using `sequence`.",
+            "Promote a lead or papercut into a queued Nucleus task. For ordinary items in multi-repo projects, pass `repository` (`owner/repo` from `projects_list`). Pass `complexity` for papercuts or to override an ordinary lead's complexity. Sequenced leads use their current assessed promotion fence and repository automatically.",
             json!({
                 "type": "object",
                 "properties": {
