@@ -272,3 +272,12 @@ The Rust line cap was retired in nucleus#1838; it is not a delivery constraint.
   publish one-click Board or T3 Inbox decisions. The planner resumes the lane
   with `lane.sequence.authorize --relayed` after the go-ahead, or revises with
   `lane.sequence.set` first.
+- Tom, 2026-12-06, after field feedback from consumer planners:
+  - `item.promote` detects that a lead belongs to a sequence; it does not need
+    `--sequence`.
+  - A planner can promote a whole stage with one command.
+  - Sequences take atomic step edits (append, insert, remove) alongside the
+    full replace.
+  - A checkpoint can wait on another repository's work instead of an operator.
+    Scheduled operator check-ins have mostly felt redundant; waiting on peer work
+    is the more useful gate.
