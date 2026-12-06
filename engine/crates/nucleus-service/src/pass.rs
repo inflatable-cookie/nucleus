@@ -61,18 +61,25 @@ fn write_prompt_artifacts(
     artifact: Option<(&str, &[u8])>,
 ) -> Result<(), ServiceError> {
     let launch = run.launch();
-    scratch::allocate(root, launch)?;
-    scratch::materialize_lane_documents(root, launch, &lanes.pins)?;
+    let directory = launch.scratch.as_deref().ok_or(ServiceError::Ticket)?;
+    scratch::allocate(root, &launch.instance, directory)?;
+    scratch::materialize_lane_documents(root, &launch.instance, &lanes.pins)?;
     let role = match launch.role {
         Role::Reviewer => "reviewer",
         Role::Worker if task.threads().get(Role::Worker).is_some() => "revision",
         Role::Worker => "worker",
     };
-    let directory = launch.scratch.as_deref().ok_or(ServiceError::Ticket)?;
     if let Some((name, bytes)) = artifact {
         scratch::write_owned(directory, &directory.join(name), bytes, 0o444)?;
     }
     scratch::write_prompt_size(directory, &launch.instance, role, size)
+}
+
+fn external_test_temp(run_scratch: &Path) -> Result<Option<PathBuf>, ServiceError> {
+    let path = scratch::TestTemp::read(run_scratch)?.and_then(scratch::TestTemp::external_path);
+    // RAM contents can disappear on reboot. There is then no directory to
+    // include in the process census, and the recorded assignment stays frozen.
+    Ok(path.filter(|path| !matches!(path.try_exists(), Ok(false))))
 }
 
 /// The scratch directory of the current or settled run. This can read the volume.
@@ -278,32 +285,36 @@ pub(super) struct DispatchPermit<'a> {
 }
 
 impl Service {
-    pub(super) async fn existing_run_scratch(
+    pub(super) async fn existing_run_roots(
         &self,
         task: &Task,
-    ) -> Result<Option<PathBuf>, ServiceError> {
-        if let Some(path) = task.run().and_then(|run| run.launch().scratch.clone()) {
-            return Ok(Some(path));
-        }
+    ) -> Result<[Option<PathBuf>; 2], ServiceError> {
         if task.run().is_none()
             && !matches!(
                 task.phase(),
                 Phase::Closing | Phase::Done | Phase::Cancelled
             )
         {
-            return Ok(None);
+            return Ok([None, None]);
         }
         let task = task.clone();
-        self.scratch_job(
-            "terminal process sweep",
-            "finding run scratch",
-            move |root, _| {
-                let found = find_run_scratch(root.path(), &task);
-                // Absence counts only while the root it was read under is still there.
-                root.verify().map_err(WorkError::from)?;
-                Ok(found)
-            },
-        )
+        let id = task.identity().id.clone();
+        self.scratch_job(&id, "finding run scratch", move |root, custody| {
+            let found = find_run_scratch(root.path(), &task);
+            if let Some(run) = task.run()
+                && let Some(directory) = found.as_deref()
+            {
+                scratch::recover_test_temp(root, &run.launch().instance, directory, custody)?;
+            }
+            let test_temp = found
+                .as_deref()
+                .map(external_test_temp)
+                .transpose()?
+                .flatten();
+            // Absence counts only while the root it was read under is still there.
+            root.verify().map_err(WorkError::from)?;
+            Ok([found, test_temp])
+        })
         .await
     }
 
@@ -324,7 +335,7 @@ impl Service {
     #[cfg(test)]
     pub(super) async fn archive_done(&self, row: &TaskRow) -> Result<Action, ServiceError> {
         let pass = self.host.pass(self.storage.scratch().path());
-        let scratch = self.existing_run_scratch(&row.task).await?;
+        let scratch = self.existing_run_roots(&row.task).await?;
         let _fence = self.effect(row).await?;
         self.archive_done_in_pass(row, &pass.for_task(&row.task, scratch))
             .await
@@ -1466,6 +1477,7 @@ impl Service {
             _ => None,
         };
         let (ticket_path, scratch) = self.launch_paths(checkout, &instance)?;
+        let test_temp = self.reserve_test_temp(&identity.id, &instance).await?;
         let profile = &selected.native;
         let discovered_skill = host
             .profile_catalog()
@@ -1498,7 +1510,11 @@ impl Service {
         };
         let (lanes, dependencies) = self.prompt_context(row, &route).await?;
         let (assignment, page, artifact) = if let Some(batch) = batch {
-            (batch.assignment, batch.page, Some(batch.artifact))
+            (
+                batch.assignment.with_scratch(&scratch, &test_temp),
+                batch.page,
+                Some(batch.artifact),
+            )
         } else {
             let assignment = {
                 let description = self.revision_description(task, checkout, role, pr).await;
@@ -1510,6 +1526,7 @@ impl Service {
                     instance: &instance,
                     checkout: checkout.path(),
                     scratch: &scratch,
+                    test_temp: &test_temp,
                     branch: checkout.branch(),
                     checkout_head,
                     pr,
@@ -1669,6 +1686,9 @@ impl Service {
         let prior = task.run().ok_or(ServiceError::Input)?;
         let instance = task.next_launch_instance()?;
         let (ticket_path, scratch) = self.launch_paths(checkout, &instance)?;
+        let test_temp = self
+            .reserve_test_temp(&task.identity().id, &instance)
+            .await?;
         let assignment = if let Some(shard) = self.batch_execution(&task.identity().id).await?
             && shard.phase.wave_worker()
         {
@@ -1687,7 +1707,8 @@ impl Service {
             ))
         } else {
             report_reminder(task, prior, &self.report_command, &ticket_path)
-        };
+        }
+        .with_scratch(&scratch, &test_temp);
         let route = self.project_for(task.identity()).await?;
         let binding = self.checkout_binding(task.identity(), &route, checkout)?;
         let mut inputs =
@@ -1729,6 +1750,16 @@ impl Service {
             return Err(ServiceError::Ticket);
         }
         Ok((ticket, scratch))
+    }
+
+    async fn reserve_test_temp(&self, task: &str, instance: &str) -> Result<PathBuf, ServiceError> {
+        let instance = instance.to_owned();
+        self.scratch_job(task, "preparing test temp", move |root, custody| {
+            root.verify().map_err(WorkError::from)?;
+            let _step = custody.mutate().map_err(WorkError::from)?;
+            scratch::prepare_test_temp(root, &instance)
+        })
+        .await
     }
 
     async fn assignment_blocked(
@@ -2975,10 +3006,15 @@ impl Service {
                     .filter_map(|(instance, recorded)| {
                         retained_scratch_path(root.path(), &task.identity().id, &instance, recorded)
                     });
-                let roots = std::iter::once(checkout)
+                let mut roots: Vec<_> = std::iter::once(checkout)
                     .chain(find_run_scratch(root.path(), &task))
                     .chain(earlier)
                     .collect();
+                let multiple = roots[1..]
+                    .iter()
+                    .map(|directory| external_test_temp(directory))
+                    .collect::<Result<Vec<_>, _>>()?;
+                roots.extend(multiple.into_iter().flatten());
                 root.verify().map_err(WorkError::from)?;
                 Ok(roots)
             },

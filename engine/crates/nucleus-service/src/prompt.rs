@@ -36,6 +36,28 @@ pub(super) struct Assignment {
     pub(super) size: PromptSize,
 }
 
+impl Assignment {
+    /// Add scratch bindings to assignments rendered outside the ordinary prompt.
+    pub(super) fn with_scratch(mut self, scratch: &Path, test_temp: &Path) -> Self {
+        let mut text = format!("Run scratch: {}\n", scratch.display());
+        write_test_temp(&mut text, test_temp);
+        text.push('\n');
+        let size = text.encode_utf16().count();
+        self.text.insert_str(0, &text);
+        self.size.total += size;
+        self.size.sections.insert("scratch", size);
+        self
+    }
+}
+
+fn write_test_temp(text: &mut String, path: &Path) {
+    let _ = writeln!(
+        text,
+        "Test temp: {}\nExport TMPDIR, TMP, TEMP and NUCLEUS_TEST_TMPDIR with this path before running tests.",
+        path.display()
+    );
+}
+
 pub(super) fn batch_assignment(text: String) -> Assignment {
     let total = text.encode_utf16().count();
     Assignment {
@@ -152,6 +174,7 @@ pub(super) struct Prompt<'a> {
     pub(super) instance: &'a str,
     pub(super) checkout: &'a Path,
     pub(super) scratch: &'a Path,
+    pub(super) test_temp: &'a Path,
     pub(super) branch: &'a str,
     pub(super) checkout_head: Option<&'a Head>,
     pub(super) pr: Option<&'a PullRequest>,
@@ -238,6 +261,7 @@ impl Prompt<'_> {
             identity.base,
             self.scratch.display(),
         );
+        write_test_temp(&mut text, self.test_temp);
         if let Some(head) = self.checkout_head {
             let _ = writeln!(text, "Checkout head: {head}");
         }
@@ -597,6 +621,7 @@ mod tests {
             instance: "task-test-run-1",
             checkout: Path::new("/work/task-test"),
             scratch: Path::new("/scratch/task-test-run-1"),
+            test_temp: Path::new("/fixture/test-temp"),
             branch: "ns-test",
             checkout_head: None,
             pr: None,
@@ -632,6 +657,7 @@ mod tests {
             "Branch: ns-test",
             "Base: trunk",
             "Run scratch: /scratch/task-test-run-1",
+            "Test temp: /fixture/test-temp",
             "PR title: 042: Repair delivery worker",
             "Deliver the exact result.",
             "'/bin/nucleus engine' report --ticket '/scratch/a quote'\\''s ticket'",

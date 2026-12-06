@@ -60,7 +60,11 @@ fn quiet_pass(client: &T3) -> T3Pass<'_> {
 fn checkout_fixture() -> tempfile::TempDir {
     tempfile::Builder::new()
         .permissions(Permissions::from_mode(0o700))
-        .tempdir()
+        .tempdir_in(
+            std::env::temp_dir()
+                .canonicalize()
+                .expect("canonical fixture root"),
+        )
         .expect("checkout")
 }
 
@@ -749,7 +753,7 @@ async fn a_sibling_helper_needs_a_quiet_bound_shell_row_and_never_hides_other_wo
             .fixture_shell(&json!({"kind":"snapshot","snapshot":{
                 "snapshotSequence":16, "projects":[], "threads":[shell_row(&observed)]
             }}));
-        let mut pass = client.fixture_pass().for_task(&task, None);
+        let mut pass = client.fixture_pass().for_task(&task, [None, None]);
         pass.evidence = std::sync::Arc::new(crate::PassEvidence {
             processes: tokio::sync::OnceCell::new_with(Some(Ok(
                 crate::Inventory::bound_helper_fixture(&root, THREAD, unrelated),
@@ -897,20 +901,23 @@ async fn another_passes_send_renews_a_census_and_a_pass_own_send_bars_it() {
     let (task, _, _) = reserve_with_parent(binding(checkout.path()), Entry::Brief, None);
     let waiting = client.pass(checkout.path());
     let sender = client.pass(checkout.path());
-    let census = |pass: &T3Pass<'_>| Arc::clone(&pass.for_task(&task, None).evidence);
+    let census = |pass: &T3Pass<'_>| Arc::clone(&pass.for_task(&task, [None, None]).evidence);
     assert!(Arc::ptr_eq(&census(&waiting), &waiting.evidence));
 
     sender.mark_sent();
     assert!(!Arc::ptr_eq(&census(&waiting), &waiting.evidence));
     assert!(
         waiting
-            .for_task(&task, None)
+            .for_task(&task, [None, None])
             .process_inventory()
             .await
             .is_ok()
     );
     assert!(matches!(
-        sender.for_task(&task, None).process_inventory().await,
+        sender
+            .for_task(&task, [None, None])
+            .process_inventory()
+            .await,
         Err(HostError::Uncertain)
     ));
 }
@@ -1367,7 +1374,9 @@ async fn unrelated_shared_scratch_process_does_not_block_a_worker_send() {
         ("orchestration.launchThread", Response::Success),
     ])
     .await;
-    let mut pass = client.pass(&root).for_task(&task, Some(run_scratch));
+    let mut pass = client
+        .pass(&root)
+        .for_task(&task, [Some(run_scratch), None]);
     pass.evidence = std::sync::Arc::new(crate::PassEvidence {
         processes: tokio::sync::OnceCell::new_with(Some(Ok(crate::Inventory::cwd_fixture(
             &unrelated,

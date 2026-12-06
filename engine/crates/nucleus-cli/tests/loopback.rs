@@ -2,7 +2,6 @@ use std::{
     fs,
     io::Write,
     net::SocketAddr,
-    os::unix::fs::PermissionsExt,
     path::Path as FilePath,
     process::{Command, Stdio},
     sync::{
@@ -509,16 +508,40 @@ fn t3_status_reports_an_unconfigured_portable_profile() {
     assert_eq!(home.read_dir().expect("unchanged profile").count(), 0);
 }
 
+fn write_barge_fixture(
+    barge_state: &FilePath,
+    classes: &FilePath,
+    fallback: &FilePath,
+    uuid: &str,
+) {
+    fs::create_dir(barge_state).unwrap();
+    fs::write(barge_state.join("volumes.json"), json!({
+        "schema":"barge.volumes/1",
+        "volumes":[{"name":"Scratch", "mount":classes,"uuid":uuid,"root_dir":"",
+            "availability":"permanent","durability":"expendable","reserve_bytes":0,"floor_bytes":0}]
+    }).to_string()).unwrap();
+    fs::write(barge_state.join("layout.json"), json!({
+        "schema":"barge.layout/1",
+        "classes":{
+            "worktrees":{"volume":"Scratch","path":"worktrees"},
+            "scratch":{"volume":"Scratch","path":"scratch","absent":{"kind":"fallback","path":fallback}},
+            "builds":{"volume":"Scratch","path":"builds"},
+        }
+    }).to_string()).unwrap();
+}
+
 #[test]
 fn barge_is_optional_and_serve_refuses_an_absent_class_volume() {
+    const VOLUME_UUID: &str = "A74E237F-A070-417C-B83E-AB5F4CFAF15D";
     let fixture = tempfile::tempdir().expect("storage fixture");
     let root = fixture.path().canonicalize().expect("fixture root");
     let account = root.join("account");
     let tools = root.join("bin");
     let classes = root.join("classes");
+    let barge_state = root.join("barge");
     fs::create_dir(&account).expect("account home");
     fs::create_dir(&tools).expect("fixture tools directory");
-    for class in ["worktrees", "scratch", "builds", "fallback"] {
+    for class in ["worktrees", "scratch", "builds"] {
         fs::create_dir_all(classes.join(class)).expect("class directory");
     }
     let cli = || {
@@ -528,8 +551,8 @@ fn barge_is_optional_and_serve_refuses_an_absent_class_volume() {
             .env("XDG_STATE_HOME", account.join("state"))
             .env("XDG_CACHE_HOME", account.join("cache"))
             .env("PATH", &tools)
-            .env("BARGE_FIXTURE", &classes)
-            .env_remove("BARGE_FIXTURE_ABSENT")
+            .env("BARGE_STATE_DIR", &barge_state)
+            .env("BARGE_TEST_VOLUME_UUID", VOLUME_UUID)
             .env_remove("NUCLEUS_ENGINE_CONTROL_KEY")
             .env_remove("NUCLEUS_ENGINE_T3_INSTALL_BEARER")
             .env_remove("NUCLEUS_ENGINE_T3_BEARER");
@@ -547,17 +570,7 @@ fn barge_is_optional_and_serve_refuses_an_absent_class_volume() {
     let home = account.join(".nucleus/engine");
     assert!(home.join("state/engine.json").is_file());
 
-    let program = tools.join("barge");
-    fs::write(&program, r#"#!/bin/sh
-[ "$#" = 5 ] && [ "$1" = --json ] && [ "$2" = path ] && [ "$4" = --project ] && [ "$5" = nucleus ] || exit 2
-if [ "${BARGE_FIXTURE_ABSENT-}" = "$3" ]; then
-    printf '{"schema":"barge.path/1","data":{"path":"%s/fallback/nucleus","fallback":true}}\n' "$BARGE_FIXTURE"
-else
-    printf '{"schema":"barge.path/1","data":{"path":"%s/%s/nucleus","fallback":false}}\n' "$BARGE_FIXTURE" "$3"
-fi
-"#).expect("fixture Barge executable");
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o700))
-        .expect("executable permissions");
+    write_barge_fixture(&barge_state, &classes, &root.join("fallback"), VOLUME_UUID);
     let configured = cli()
         .args(["configure", "--enable", "--placement", "barge"])
         .output()
@@ -583,6 +596,8 @@ fi
         );
     }
 
+    let offline = root.join("offline");
+    fs::rename(&classes, &offline).unwrap();
     let occupied = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("occupied endpoint");
     let endpoint = occupied.local_addr().expect("bound address").to_string();
     let refused = cli()
@@ -597,7 +612,6 @@ fi
             "--t3",
             "http://127.0.0.1:9",
         ])
-        .env("BARGE_FIXTURE_ABSENT", "builds")
         .env("NUCLEUS_ENGINE_GITHUB_TOKEN", "fixture")
         .env("NUCLEUS_ENGINE_T3_BEARER", "fixture")
         .env("NUCLEUS_ENGINE_CONTROL_KEY", hex::encode([1; 32]))
@@ -607,12 +621,12 @@ fi
     assert!(!refused.status.success());
     let error = String::from_utf8_lossy(&refused.stderr);
     assert!(
-        error.contains("builds") && error.contains("configured volume is absent"),
+        error.contains("worktrees") && error.contains("configured volume is absent"),
         "{error}"
     );
     assert!(!home.join("data/databases/engine.sqlite").exists());
-    assert!(!classes.join("scratch/nucleus").exists());
-    assert!(!classes.join("fallback/nucleus").exists());
+    assert!(!offline.join("scratch/nucleus").exists());
+    assert!(!root.join("fallback").exists());
 }
 
 #[test]

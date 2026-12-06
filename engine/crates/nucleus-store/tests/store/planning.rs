@@ -264,7 +264,7 @@ fn assert_removal_evicts_finished_steps(path: RemovalPath) {
     use nucleus_store::{ProjectSettings, Projects, RemovedProject};
     let scratch = tempfile::tempdir().expect("scratch");
     let storage = fixture_storage(scratch.path());
-    let settings = SettingsFile::open(scratch.path()).unwrap();
+    let settings = SettingsFile::open(&scratch.path().canonicalize().unwrap()).unwrap();
     let project: ProjectSettings =
         serde_json::from_value(serde_json::json!({"name":"Fixture", "repositories":[]})).unwrap();
     let revision = settings.read::<Projects>().unwrap().revision;

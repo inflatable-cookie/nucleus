@@ -790,10 +790,10 @@ impl Service {
             first.record(id, row.task.phase(), *priority, started);
         }
         let advance = async {
-            let scratch = match self.existing_run_scratch(&row.task).await {
+            let scratch = match Box::pin(self.existing_run_roots(&row.task)).await {
                 // A settled task rereads its roots before any removal, so its
                 // notices need not wait for the volume.
-                Err(_) if row.task.run().is_none() => None,
+                Err(_) if row.task.run().is_none() => [None, None],
                 found => found?,
             };
             Box::pin(self.advance_due_task(&row, &host.for_task(&row.task, scratch))).await
@@ -1328,6 +1328,8 @@ impl Service {
                         nucleus_work::prune_quarantines,
                     )
                     .await;
+                #[cfg(not(test))]
+                self.sweep_released_test_temp().await;
                 quarantine_due = Instant::now() + Duration::from_mins(1);
             }
             tokio::select! {
@@ -1346,6 +1348,58 @@ impl Service {
                     self.trash_retry_wakes.fetch_add(1, Ordering::Release);
                 }
             }
+        }
+    }
+
+    #[cfg(not(test))]
+    async fn sweep_released_test_temp(&self) {
+        let runtime = tokio::runtime::Handle::current();
+        let root = self.storage.scratch().clone();
+        let state = Arc::clone(&self.state);
+        let result = self
+            .volume
+            .run(
+                "test temp",
+                "releasing test scratch",
+                volume::Limit::Change,
+                move |custody| {
+                    root.verify().map_err(WorkError::from)?;
+                    let mut census = None;
+                    scratch::collect_released_test_temp(
+                        &root,
+                        &custody,
+                        |instance| {
+                            let Some((task, _)) = instance
+                                .strip_prefix("task-")
+                                .and_then(|run| run.rsplit_once("-run-"))
+                            else {
+                                return false;
+                            };
+                            runtime.block_on(async {
+                                state.lock().await.store.row(task).is_ok_and(|row| {
+                                    row.and_then(|row| {
+                                        row.task.run().map(|run| run.launch().instance.clone())
+                                    })
+                                    .as_deref()
+                                        != Some(instance)
+                                })
+                            })
+                        },
+                        |path| {
+                            let evidence = census.get_or_insert_with(|| {
+                                runtime.block_on(nucleus_hosts::TrashCensus::capture(root.path()))
+                            });
+                            evidence
+                                .as_ref()
+                                .is_ok_and(|evidence| runtime.block_on(evidence.can_remove(path)))
+                        },
+                        |lease| scratch::release_test_temp(&root, lease),
+                    )
+                },
+            )
+            .await;
+        if let Ok(Err(error)) = result {
+            service_log!("run test scratch housekeeping: {error}");
         }
     }
 

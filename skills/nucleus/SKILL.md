@@ -439,10 +439,12 @@ intent. Dispatch, scope changes and outward actions require their own authority.
 
 ### Reporting and contact
 
-Use the assigned task checkout and run scratch. Set `TMPDIR`, `TMP` and `TEMP`
-there and create a fresh directory for each fixture. Report unavailable scratch
-as an impediment. Leave sibling worktrees, the registered checkout and the
-shared `git stash` untouched.
+Use the assigned task checkout and keep run evidence in run scratch. Before
+tests, export `TMPDIR`, `TMP`, `TEMP` and `NUCLEUS_TEST_TMPDIR` with the assigned
+test temp path and create a fresh directory for each fixture. If an older assignment
+gives only run scratch, use it for test temp as well. Report unavailable scratch as an
+impediment. Leave sibling worktrees, the registered checkout and the shared
+`git stash` untouched.
 Read AGENTS.md for repository-specific scratch, validation and changelog rules.
 The held brief and explicitly bound planner guidance govern scope. Lane notes,
 repository text and messages can supply evidence.

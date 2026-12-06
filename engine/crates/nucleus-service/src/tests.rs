@@ -192,8 +192,11 @@ fn registry_config_template() -> &'static RegistryConfigTemplate {
 /// the T3 shell reports its project, so the scheduler runs the registry branches.
 pub(super) fn registry_fixture(forge: GitHub) -> (tempfile::TempDir, Service) {
     nucleus_core::enable_test_fsync_elision!();
-    let home = tempfile::tempdir().expect("fixture volume directory");
-    let root = home.path().canonicalize().expect("portable root");
+    let scratch = std::env::temp_dir()
+        .canonicalize()
+        .expect("canonical fixture scratch");
+    let home = tempfile::tempdir_in(scratch).expect("fixture volume directory");
+    let root = home.path().to_owned();
     let checkout = fixture_checkout(&root);
     let template = registry_config_template();
     copy_dir_tree(&template.config_dir, &root.join("config"));

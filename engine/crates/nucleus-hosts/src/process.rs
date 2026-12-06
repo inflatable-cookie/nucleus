@@ -275,11 +275,10 @@ impl Inventory {
             && !self.processes.values().any(|process| process.under(root))
     }
 
-    /// The first listed writer in the checkout or run scratch, outside `runtime`.
+    /// The first listed writer under any of the given roots, outside `runtime`.
     pub(crate) fn writer(
         &self,
-        checkout: &Path,
-        scratch: Option<&Path>,
+        roots: &[Option<&Path>],
         runtime: &HashSet<u32>,
     ) -> Result<Option<u32>, HostError> {
         let mut missing: Option<u32> = None;
@@ -287,7 +286,7 @@ impl Inventory {
             if runtime.contains(&pid) {
                 continue;
             }
-            if process.under(checkout) || scratch.is_some_and(|root| process.under(root)) {
+            if roots.iter().flatten().any(|root| process.under(root)) {
                 return Ok(Some(pid));
             }
             if process.unverified() {
@@ -588,6 +587,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_writer_in_external_test_temp_is_in_the_run_census() {
+        let checkout = Path::new("/fixture/checkout");
+        let scratch = Path::new("/fixture/scratch");
+        let test_temp = Path::new("/fixture/test-temp");
+        let inventory = Inventory::cwd_fixture(&test_temp.join("fixture"));
+        assert!(matches!(
+            inventory.writer(
+                &[Some(checkout), Some(scratch), Some(test_temp)],
+                &HashSet::new(),
+            ),
+            Ok(Some(2))
+        ));
+    }
+
+    #[test]
     fn missing_cwd_is_unknown_even_when_other_processes_have_paths() {
         let path = tempfile::Builder::new()
             .permissions(Permissions::from_mode(0o700))
@@ -602,7 +616,7 @@ mod tests {
         )
         .expect("parse inventory");
         assert!(matches!(
-            inventory.writer(&path, None, &HashSet::new()),
+            inventory.writer(&[Some(&path)], &HashSet::new()),
             Err(HostError::ProcessCoverage(ProcessEvidenceFailure::Cwd {
                 pid: 2
             }))
@@ -621,12 +635,12 @@ mod tests {
         let mut inventory = Inventory::quiet_fixture();
         inventory.processes.insert(exited, ProcessPaths::default());
         assert!(matches!(
-            inventory.writer(&checkout, None, &HashSet::new()),
+            inventory.writer(&[Some(&checkout)], &HashSet::new()),
             Err(HostError::ProcessCoverage(ProcessEvidenceFailure::Cwd { pid })) if pid == exited
         ));
         inventory.complete_missing(&checkout).await;
         assert!(matches!(
-            inventory.writer(&checkout, None, &HashSet::new()),
+            inventory.writer(&[Some(&checkout)], &HashSet::new()),
             Ok(None)
         ));
     }
@@ -649,7 +663,7 @@ mod tests {
         inventory.processes.insert(pid, ProcessPaths::default());
         inventory.complete_missing(&checkout).await;
         assert!(matches!(
-            inventory.writer(&checkout, None, &HashSet::new()),
+            inventory.writer(&[Some(&checkout)], &HashSet::new()),
             Ok(Some(writer)) if writer == pid
         ));
         assert!(!inventory.trash_clear(&checkout).await);
@@ -738,7 +752,7 @@ mod tests {
             Some(checkout.as_path())
         );
         assert!(matches!(
-            inventory.writer(&checkout, None, &HashSet::new()),
+            inventory.writer(&[Some(&checkout)], &HashSet::new()),
             Ok(Some(writer)) if writer == pid
         ));
         child.kill().await.expect("stop fixture child");
@@ -806,7 +820,7 @@ mod tests {
             Some(expected.as_path())
         );
         assert!(matches!(
-            inventory.writer(&checkout, None, &HashSet::new()),
+            inventory.writer(&[Some(&checkout)], &HashSet::new()),
             Ok(Some(1))
         ));
 
@@ -821,7 +835,7 @@ mod tests {
             let inventory =
                 Inventory::from_listings(&listing, b"1 0 501 S\n", 501, 0).expect("inventory");
             assert!(matches!(
-                inventory.writer(&checkout, None, &HashSet::new()),
+                inventory.writer(&[Some(&checkout)], &HashSet::new()),
                 Err(HostError::ProcessCoverage(ProcessEvidenceFailure::Cwd {
                     pid: 1
                 }))

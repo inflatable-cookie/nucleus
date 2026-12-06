@@ -1,7 +1,27 @@
+experimental = ["setup-scripts"]
+
 # A hung test must fail on its own. Nextest reports a test as slow after 60s and
 # terminates it after ten periods, naming it in the output.
 [profile.default]
 slow-timeout = { period = "60s", terminate-after = 10 }
+
+# Oxide selects its own temp for the build. Give test binaries the managed
+# run directory explicitly so the build can still use the selected pool.
+[scripts.setup.managed-test-temp]
+command = ["sh", "-eu", "-c", '''
+test_temp=${NUCLEUS_TEST_TMPDIR:-}
+if [ -n "$test_temp" ]; then
+    test -d "$test_temp"
+    test -w "$test_temp"
+    printf 'TMPDIR=%s\nTMP=%s\nTEMP=%s\n' "$test_temp" "$test_temp" "$test_temp" > "$NEXTEST_ENV"
+else
+    : > "$NEXTEST_ENV"
+fi
+''']
+
+[[profile.default.scripts]]
+platform = { host = "cfg(unix)" }
+setup = "managed-test-temp"
 
 # A cwd census covers the whole user, so these tests must not overlap with
 # subprocess-heavy tests in the same nextest run.

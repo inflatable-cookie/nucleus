@@ -1267,15 +1267,15 @@ impl ReportFixture {
             version: prior.version,
             number: prior.number,
         };
-        let instance = task.next_launch_instance().expect("run identity");
         let prompt = crate::prompt::Prompt {
             row: &row,
             role: Role::Worker,
             via: &nucleus_core::Launch::Create,
             replaced_thread: None,
-            instance: &instance,
+            instance: &task.next_launch_instance().expect("run identity"),
             checkout: checkout.path(),
             scratch: std::path::Path::new("/scratch/run"),
+            test_temp: std::path::Path::new("/scratch/run/tmp"),
             branch: checkout.branch(),
             checkout_head: Some(&self.head),
             pr: None,
@@ -1551,15 +1551,15 @@ async fn setup_240_byte_report_turn(fixture: &ReportFixture, project_240: &str) 
 
     let row = service.task(TASK).await.unwrap();
     assert_eq!(row.task.report_task().unwrap().project, project_240);
-    let instance = row.task.next_launch_instance().unwrap();
     let prompt = crate::prompt::Prompt {
         row: &row,
         role: Role::Worker,
         via: &nucleus_core::Launch::Create,
         replaced_thread: None,
-        instance: &instance,
+        instance: &row.task.next_launch_instance().unwrap(),
         checkout: &fixture.checkout,
         scratch: std::path::Path::new("/scratch/run"),
+        test_temp: std::path::Path::new("/scratch/run/tmp"),
         branch: "ns-report-cutover",
         checkout_head: Some(&fixture.head),
         pr: None,

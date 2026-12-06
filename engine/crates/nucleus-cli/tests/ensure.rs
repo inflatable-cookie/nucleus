@@ -28,6 +28,8 @@ use tokio::{
 
 const KEY: &str = "abababababababababababababababababababababababababababababababab";
 const CLI: &str = env!("CARGO_BIN_EXE_nucleus");
+// Fixture startup and exit share the scratch volume with concurrent builds.
+const FIXTURE_PROCESS_TIMEOUT: Duration = Duration::from_secs(30);
 
 struct Profile {
     _directory: tempfile::TempDir,
@@ -169,7 +171,7 @@ exec "$NUCLEUS_FIXTURE_BINARY" --endpoint "$NUCLEUS_FIXTURE_ENDPOINT" ensure \
             .timeout(Duration::from_secs(1))
             .build()
             .expect("build fixture client");
-        timeout(Duration::from_secs(8), async {
+        timeout(FIXTURE_PROCESS_TIMEOUT, async {
             while !http
                 .get(format!("http://{endpoint}/v1/health"))
                 .bearer_auth(KEY)
@@ -294,7 +296,7 @@ async fn free_endpoint() -> SocketAddr {
 }
 
 async fn exit(child: &mut Child) -> std::process::ExitStatus {
-    timeout(Duration::from_secs(5), child.wait())
+    timeout(FIXTURE_PROCESS_TIMEOUT, child.wait())
         .await
         .expect("fixture process should exit")
         .expect("fixture exit status")
@@ -518,8 +520,23 @@ async fn ensure_and_serve_refresh_a_stale_marked_launcher() {
     );
     let rewritten = format!("Rewrote {} for this Nucleus release", launcher.display());
 
-    // An engine started directly, so ensure finds it and only checks the launcher.
+    install(&stale);
     let mut engine = fixture.serve(endpoint).await;
+    // Startup refresh runs off the readiness path. Wait for its actual rewrite
+    // before installing the stale launcher for the ensure calls.
+    timeout(FIXTURE_PROCESS_TIMEOUT, async {
+        while !fixture.log("serve.log").contains(&rewritten) {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("serve left the launcher: {}", fixture.log("serve.log")));
+    assert!(
+        fs::read_to_string(&launcher)
+            .expect("launcher")
+            .ends_with(&current)
+    );
+
     install(&stale);
     let mut inode = 0;
     for expected_logs in [1, 0] {
@@ -540,24 +557,6 @@ async fn ensure_and_serve_refresh_a_stale_marked_launcher() {
     let output = fixture.ensure(endpoint).output().await.expect("ensure");
     assert!(output.status.success());
     assert_eq!(fs::read_to_string(&launcher).expect("kept"), unmarked);
-    kill_process(pid(&engine), Signal::TERM).expect("stop the engine");
-    assert!(exit(&mut engine).await.success());
-
-    install(&stale);
-    let before = fixture.log("serve.log").len();
-    let mut engine = fixture.serve(endpoint).await;
-    timeout(Duration::from_secs(5), async {
-        while !fixture.log("serve.log")[before..].contains(&rewritten) {
-            sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("serve left the launcher: {}", fixture.log("serve.log")));
-    assert!(
-        fs::read_to_string(&launcher)
-            .expect("launcher")
-            .ends_with(&current)
-    );
     kill_process(pid(&engine), Signal::TERM).expect("stop the engine");
     assert!(exit(&mut engine).await.success());
 }

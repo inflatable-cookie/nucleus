@@ -399,7 +399,7 @@ pub struct T3Pass<'a> {
     host: &'a T3,
     evidence: Arc<PassEvidence>,
     scratch: Option<&'a Path>,
-    run_scratch: Option<PathBuf>,
+    run_roots: [Option<PathBuf>; 2],
     role_threads: [Option<String>; 2],
 }
 
@@ -556,7 +556,7 @@ impl T3 {
                 ..PassEvidence::default()
             }),
             scratch: Some(scratch),
-            run_scratch: None,
+            run_roots: [None, None],
             role_threads: [None, None],
         }
     }
@@ -603,7 +603,7 @@ impl T3 {
                 ..PassEvidence::default()
             }),
             scratch: None,
-            run_scratch: None,
+            run_roots: [None, None],
             role_threads: [None, None],
         }
     }
@@ -952,14 +952,14 @@ impl T3Pass<'_> {
         Some(limit)
     }
 
-    /// Scope custody to the task's recorded roles and current run scratch.
+    /// Scope custody to the task's recorded roles, run scratch and external test temp.
     #[must_use]
-    pub fn for_task(&self, task: &Task, run_scratch: Option<PathBuf>) -> Self {
+    pub fn for_task(&self, task: &Task, run_roots: [Option<PathBuf>; 2]) -> Self {
         Self {
             host: self.host,
             evidence: self.current_evidence(),
             scratch: self.scratch,
-            run_scratch,
+            run_roots,
             role_threads: [Role::Worker, Role::Reviewer]
                 .map(|role| task.threads().get(role).map(str::to_owned)),
         }
@@ -1017,11 +1017,12 @@ impl T3Pass<'_> {
                 runtime.extend(helpers);
             }
         }
-        let scratch = self.run_scratch.as_deref();
-        process::verify_roots(&[Some(checkout), scratch])
+        let [scratch, test_temp] = self.run_roots.each_ref().map(Option::as_deref);
+        let roots = [Some(checkout), scratch, test_temp];
+        process::verify_roots(&roots)
             .await
             .map_err(process::coverage_error)?;
-        Ok(inventory.writer(checkout, scratch, &runtime)?.is_none())
+        Ok(inventory.writer(&roots, &runtime)?.is_none())
     }
 
     fn mark_sent(&self) {

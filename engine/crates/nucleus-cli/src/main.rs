@@ -3,6 +3,7 @@ mod mcp;
 mod planning;
 mod serve_log;
 mod supervise;
+mod sweep_test_trash;
 mod t3_setup;
 
 use std::{
@@ -92,6 +93,8 @@ enum EngineAction {
     Configure(Box<Configure>),
     /// Serve the engine for the configured projects.
     Serve(Box<ServeArgs>),
+    #[command(hide = true)]
+    SweepTestTrash(sweep_test_trash::Args),
     /// Set up the Nucleus Rust provider in a local T3 environment.
     T3(t3_setup::Args),
 }
@@ -407,6 +410,7 @@ async fn main() -> Result<()> {
                 }
                 Ok(())
             }
+            EngineAction::SweepTestTrash(args) => sweep_test_trash::run(&args),
             EngineAction::T3(args) => Box::pin(t3_setup::run(endpoint, args)).await,
         },
         Action::Run(RunAction::Report { ticket }) => report(&ticket).await,

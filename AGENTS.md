@@ -68,8 +68,10 @@ all fragments into the changelog and removes the folded files.
   agent's Nucleus CLI. Work in a separate worktree.
 - Load `NUCLEUS_SCRATCH_ROOT` from the ignored `.agents.local.env` for new
   scratch, including test temporary directories and command output. Managed runs
-  use their recorded root. Set `TMPDIR`, `TMP` and `TEMP` there before tests;
-  if the configured volume is absent, stop without an internal-drive fallback.
+  use their recorded scratch root for evidence and their assigned test temp for
+  `TMPDIR`, `TMP`, `TEMP` and `NUCLEUS_TEST_TMPDIR` before tests. Older runs use
+  their recorded scratch root for both. If the configured volume is absent,
+  stop without an internal-drive fallback.
   Service scratch follows the configured storage placement. Developer scripts may require it.
 - Examples and fixtures are synthetic. Keep evidence in scratch and link it
   from PRs; never commit it. PR bodies must contain no local paths or private
