@@ -239,6 +239,45 @@ impl Drop for ProtectedTree {
     }
 }
 
+/// Wait until each process has the whole-second age the orphan scan requires.
+///
+/// The scan settles a process once `floor(now) - floor(start) >= 2`. `ps` reports
+/// `etime` as that same whole-second difference, so polling it waits for exactly
+/// that condition instead of a fixed sleep.
+async fn settle_processes(pids: &[u32]) {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            if pids
+                .iter()
+                .all(|pid| process_age_seconds(*pid).is_some_and(|age| age >= 2))
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("orphan processes passed the settle margin");
+}
+
+fn process_age_seconds(pid: u32) -> Option<u64> {
+    let output = std::process::Command::new("/bin/ps")
+        .args(["-o", "etime=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    let text = String::from_utf8(output.stdout).ok()?;
+    let text = text.trim();
+    let (days, clock) = match text.split_once('-') {
+        Some((days, clock)) => (days.parse::<u64>().ok()?, clock),
+        None => (0, text),
+    };
+    let mut seconds = 0;
+    for part in clock.split(':') {
+        seconds = seconds * 60 + part.parse::<u64>().ok()?;
+    }
+    Some(days * 86_400 + seconds)
+}
+
 async fn protected_host_tree(dir: &Path) -> ProtectedTree {
     // The orphan root contains the described host and its child.
     let script = r#"/bin/sh -c '/bin/sh -c '\''/bin/sleep 60 >/dev/null 2>&1 & echo "$PPID $$ $!"; exec >/dev/null 2>&1; wait'\'' & exec >/dev/null 2>&1; wait' </dev/null &"#;
@@ -372,7 +411,7 @@ async fn exercise_terminal_orphan_cleanup(
         .collect();
     assert_eq!(pids.len(), 3);
     // Orphans must pass the scan's settle margin before closeout reads them.
-    tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+    settle_processes(&pids).await;
     for _ in 0..2 {
         let outcome = service.archive_done(&terminal).await;
         assert!(
