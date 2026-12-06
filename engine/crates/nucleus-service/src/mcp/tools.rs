@@ -12,7 +12,7 @@ use nucleus_store::{
         CheckpointHandoffInput, CloseMilestoneInput, CreateMilestoneInput, DecisionInput,
         ItemContent, ItemDisposition, ItemKind, ItemState, LaneDisposition, LaneDocument,
         MilestoneCloseOutcome, MilestoneTargetKind, Plan, SequenceAssessmentInput,
-        SequencePromotion, SequenceStep, UpdateMilestoneInput,
+        SequencePromotion, SequenceStep, StagePromotionInput, UpdateMilestoneInput,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -70,6 +70,9 @@ pub(super) async fn dispatch(
         "lane_sequence_set" => lane_sequence_set(service, actor, arguments).await,
         "lane_checkpoint_prepare" => lane_checkpoint_prepare(service, actor, arguments).await,
         "lane_sequence_assess" => lane_sequence_assess(service, actor, arguments).await,
+        "lane_sequence_promote_stage" => {
+            Box::pin(lane_sequence_promote_stage(service, actor, arguments)).await
+        }
         "lane_wakeup_acknowledge" => lane_wakeup_acknowledge(service, actor, arguments).await,
         "plan_set" => plan_set(service, actor, arguments).await,
         "lane_put" => lane_put(service, actor, arguments).await,
@@ -588,6 +591,32 @@ async fn lane_sequence_assess(service: &Service, actor: &McpActor, arguments: Va
         )
         .await?;
     to_json(&assessment)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaneSequencePromoteStageArgs {
+    project: String,
+    lane: String,
+    stage: StagePromotionInput,
+}
+
+async fn lane_sequence_promote_stage(
+    service: &Service,
+    actor: &McpActor,
+    arguments: Value,
+) -> ToolResult {
+    let args: LaneSequencePromoteStageArgs = parse_args(arguments)?;
+    let result = service
+        .promote_sequence_stage(
+            Some(&args.project),
+            &args.lane,
+            args.stage,
+            &actor.authority(),
+            &ControllerScope::default(),
+        )
+        .await?;
+    to_json(&result)
 }
 
 #[derive(Deserialize)]

@@ -146,6 +146,8 @@ pub enum StoreError {
     SequenceConflict { current: i64 },
     #[error("{0}")]
     SequenceFence(&'static str),
+    #[error("{0}")]
+    SequenceNext(String),
     #[error("milestone changed; current revision is {current}")]
     MilestoneConflict { current: i64 },
     #[error("milestone is {status}; current revision is {current}")]

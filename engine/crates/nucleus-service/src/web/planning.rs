@@ -21,7 +21,7 @@ use nucleus_store::{
         LaneSequence, MAX_TEXT_BYTES, Milestone, MilestoneCloseOutcome, MilestoneTargetKind,
         MilestoneWakeup, MilestoneWriteResult, Plan, PlanLane, RecordKind, SequenceAssessment,
         SequenceAssessmentInput, SequenceGrantFence, SequencePromotion, SequenceStep,
-        UpdateMilestoneInput,
+        StagePromotionInput, UpdateMilestoneInput,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -30,6 +30,7 @@ use super::{Api, ApiError, ControllerScope, Summary, body, credential, run_api_e
 use crate::{
     Service, ServiceError,
     diagnostics::StateGuard,
+    lane_sequence::StagePromotion,
     planning::{DecisionAnswerSource, ItemPromotion, TaskAdmission, new_id, stamp},
     project_archive::ProjectArchived,
 };
@@ -180,6 +181,10 @@ fn lane_routes() -> Router<Api> {
         .route(
             "/lanes/{key}/sequence/leads/{id}/assessment",
             post(assess_sequence_lead),
+        )
+        .route(
+            "/lanes/{key}/sequence/promote-stage",
+            post(promote_sequence_stage),
         )
         .route(
             "/lane-wakeups/{id}/acknowledge",
@@ -562,6 +567,21 @@ async fn assess_sequence_lead(
     Ok(Json(
         api.service
             .assess_sequence_lead(project.as_deref(), &key, &id, body(input)?, &caller, &scope)
+            .await?,
+    ))
+}
+
+async fn promote_sequence_stage(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(LanePath { key }): Path<LanePath>,
+    Extension(caller): Extension<Authority>,
+    input: Result<Json<StagePromotionInput>, JsonRejection>,
+) -> Result<Json<StagePromotion>, ApiError> {
+    Ok(Json(
+        api.service
+            .promote_sequence_stage(project.as_deref(), &key, body(input)?, &caller, &scope)
             .await?,
     ))
 }

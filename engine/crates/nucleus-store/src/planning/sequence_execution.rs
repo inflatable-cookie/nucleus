@@ -12,8 +12,8 @@ use self::{
 };
 pub use self::{
     assessment::{
-        AssessmentOutcome, SequenceAssessment, SequenceAssessmentInput, SequenceFence,
-        SequencePromotion, SequencePromotionProof,
+        AssessedStageLead, AssessmentOutcome, SequenceAssessment, SequenceAssessmentInput,
+        SequenceFence, SequencePromotion, SequencePromotionProof, StagePromotionInput,
     },
     wakeups::{LANE_WAKEUP_PREFIX, LaneWakeup, SequenceEvidence},
 };
