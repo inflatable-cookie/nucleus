@@ -179,6 +179,7 @@ fn add_removal_sequence(store: &mut Store, project: &str, lane: &str) {
         leads: vec![SequenceLead {
             lead_id: "lead".into(),
             task_id: None,
+            task: None,
         }],
     };
     let checkpoint = SequenceStep {
@@ -1567,6 +1568,7 @@ fn sequence_revisions_validate_membership_and_bound_authority() {
         leads: vec![SequenceLead {
             lead_id: lead.into(),
             task_id: None,
+            task: None,
         }],
     };
     let checkpoint = |id: &str| SequenceStep {
@@ -1760,6 +1762,7 @@ fn sequence_upgrade_preserves_existing_lanes_and_completed_steps_are_immutable()
         leads: vec![SequenceLead {
             lead_id: "lead".into(),
             task_id: None,
+            task: None,
         }],
     };
     store

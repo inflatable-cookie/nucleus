@@ -31,7 +31,8 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   engine advances a stage only after every mapped lead has a linked task and
   every linked task is `done`; a failed, cancelled or unrecoverably blocked
   task, or an unpromotable lead, halts it.
-- Read a sequence with `lane.sequence.get [PROJECT] LANE`; replace upcoming
+- Read a sequence with `lane.sequence.get [PROJECT] LANE`, including each linked
+  task’s current reference, state and recorded PR; replace upcoming
   steps with `lane.sequence.set [PROJECT] LANE REVISION [--reason TEXT]` and a
   JSON array on stdin. A revision change revokes the current authorization.
   MCP uses `lane_sequence_get` and `lane_sequence_set` for reading and editing.

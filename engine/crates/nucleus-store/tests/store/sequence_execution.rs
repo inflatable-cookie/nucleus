@@ -35,6 +35,7 @@ fn stage(id: &str, leads: &[&str]) -> SequenceStep {
             .map(|lead| SequenceLead {
                 lead_id: (*lead).into(),
                 task_id: None,
+                task: None,
             })
             .collect(),
     }
@@ -201,6 +202,63 @@ fn attention(store: &Store) -> Vec<Value> {
         .iter()
         .map(|wake| json!(wake))
         .collect()
+}
+
+#[test]
+fn sequence_reads_live_linked_task_state_and_pr() {
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    fixture(&mut store, vec![stage("first", &["a", "b"])]);
+    assert!(
+        store.lane_sequence(PROJECT, LANE).unwrap().steps[0].leads[0]
+            .task
+            .is_none()
+    );
+    grant(&mut store, "grant", 1);
+    let assessment = request(
+        &assess(
+            &mut store,
+            "a",
+            fence("first", "grant", 1),
+            AssessmentOutcome::Ready,
+            None,
+        )
+        .unwrap(),
+    );
+    assess(
+        &mut store,
+        "b",
+        fence("first", "grant", 1),
+        AssessmentOutcome::Ready,
+        None,
+    )
+    .unwrap();
+    promote(&mut store, "a", "task-a", Some(&assessment), head()).unwrap();
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    phase(&db, "task-a", "reviewing");
+    db.execute(
+        "UPDATE tasks SET pr=?1 WHERE id='task-a'",
+        [
+            json!({"url":"https://github.com/example/fixture/pull/42", "head": "a".repeat(40)})
+                .to_string(),
+        ],
+    )
+    .unwrap();
+    let read = serde_json::to_value(store.lane_sequence(PROJECT, LANE).unwrap()).unwrap();
+    assert_eq!(
+        read["steps"][0]["leads"][0]["task"],
+        json!({"reference":"fixture#1", "state":"reviewing", "prNumber":42, "prUrl":"https://github.com/example/fixture/pull/42"})
+    );
+    assert!(read["steps"][0]["leads"][1].get("task").is_none());
+    // A client can round-trip protected steps without fencing on live details.
+    let steps: Vec<SequenceStep> = serde_json::from_value(read["steps"].clone()).unwrap();
+    store
+        .set_lane_sequence(PROJECT, LANE, 1, steps, "Keep the sequence", STAMP)
+        .unwrap();
+    phase(&db, "task-a", "done");
+    let read = store.lane_sequence(PROJECT, LANE).unwrap();
+    assert_eq!(read.steps[0].leads[0].task.as_ref().unwrap().state, "done");
 }
 
 #[test]
