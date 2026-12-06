@@ -48,17 +48,18 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   material drift stops further promotion for operator input. Use
   `unpromotable` when a lead cannot be promoted. If every remaining lead is
   eligible, the command promotes them and reports their task references.
-  A retry reports existing links. MCP uses `lane_sequence_promote_stage`
-  with the payload in `stage`. For individual promotion, record any missing
-  assessments with `lane.sequence.assess [PROJECT] LANE LEAD` using the same
-  fence and head plus the lead's item version and assessment. Then run
+  Assessments apply to unlinked leads. The command reports an existing task
+  reference for each linked lead, including on retry. MCP uses
+  `lane_sequence_promote_stage` with the payload in `stage`. For individual
+  promotion, record any missing assessments with
+  `lane.sequence.assess [PROJECT] LANE LEAD` using the same fence and head plus
+  the lead's item version and assessment. Then run
   `item.promote [PROJECT] ID`, which uses the saved sequence and assessment.
   MCP uses `lane_sequence_assess` and `item_promote`.
 - Sequencing patterns:
-  - Promote every lead in a sequence through the sequenced path
-    (`item.promote ID --sequence`). A plain promotion, or a task admitted with
-    `task.add`, is not linked to the stage, so the stage never completes and
-    the sequence goes stale. Read a stage's linked tasks with `lane.sequence.get`.
+  - `item.promote [PROJECT] ID` links a sequenced lead's task to its stage.
+    A direct `task.add` admits a standalone task and leaves the stage waiting
+    for its lead. Read the stage's linked tasks with `lane.sequence.get`.
   - Steps take leads only, because stage promotion goes through the
     lead-to-task path. Turn a papercut into a lead before sequencing it.
   - `lane.sequence.set` replaces every upcoming step, and each new revision
