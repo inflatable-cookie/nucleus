@@ -313,7 +313,7 @@ dependencies = [
 [[package]]
 name = "barge"
 version = "0.1.0"
-source = "git+https://github.com/inflatable-cookie/barge?rev=431651d64f4cd1968fe9eac2c930000ef087a965#431651d64f4cd1968fe9eac2c930000ef087a965"
+source = "git+https://github.com/inflatable-cookie/barge?rev=ad6f6fba81374e5f736982263e7965c0a3f63830#ad6f6fba81374e5f736982263e7965c0a3f63830"
 dependencies = [
  "libc",
  "plist",
