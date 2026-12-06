@@ -57,10 +57,6 @@ impl Anchor {
         })
     }
 
-    fn hold(path: &Path, directory: OwnedFd) -> Result<Arc<Mutex<Self>>, StorageError> {
-        Self::hold_with_identity(path, directory, &volume_id)
-    }
-
     fn hold_with_identity(
         path: &Path,
         directory: OwnedFd,
@@ -141,10 +137,21 @@ impl StorageDirectory {
     ///
     /// # Errors
     /// Returns an error if the directory cannot be created or opened.
-    pub fn pinned(mut self) -> Result<Self, StorageError> {
+    pub fn pinned(self) -> Result<Self, StorageError> {
+        self.pinned_with_identity(&volume_id)
+    }
+
+    pub(crate) fn pinned_with_identity(
+        mut self,
+        volume_identity: &VolumeIdentityLookup<'_>,
+    ) -> Result<Self, StorageError> {
         self.ensure()?;
         let directory = self.walk_from(self.open_root()?, &self.path, false)?;
-        self.pin = Some(Anchor::hold(&self.path, directory)?);
+        self.pin = Some(Anchor::hold_with_identity(
+            &self.path,
+            directory,
+            volume_identity,
+        )?);
         Ok(self)
     }
 

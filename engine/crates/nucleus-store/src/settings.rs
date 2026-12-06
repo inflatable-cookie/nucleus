@@ -575,8 +575,26 @@ impl EngineStorage {
     /// # Errors
     /// Returns an error if either root cannot be created or opened.
     pub fn pin_roots(&mut self) -> Result<(), StorageError> {
-        self.work = self.work.clone().pinned()?;
-        self.scratch = self.scratch.clone().pinned()?;
+        self.pin_roots_with(StorageDirectory::pinned)
+    }
+
+    /// Pin disposable work and scratch roots that will never be remounted.
+    ///
+    /// # Errors
+    /// Returns an error if either fixture root cannot be created or opened.
+    #[cfg(feature = "test-util")]
+    pub fn pin_fixture_roots(&mut self) -> Result<(), StorageError> {
+        self.pin_roots_with(|root| {
+            root.pinned_with_identity(&|_| Err(StorageError::VolumeUnavailable))
+        })
+    }
+
+    fn pin_roots_with(
+        &mut self,
+        pin: impl Fn(StorageDirectory) -> Result<StorageDirectory, StorageError>,
+    ) -> Result<(), StorageError> {
+        self.work = pin(self.work.clone())?;
+        self.scratch = pin(self.scratch.clone())?;
         Ok(())
     }
 

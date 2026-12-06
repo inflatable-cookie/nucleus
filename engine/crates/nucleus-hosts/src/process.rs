@@ -1,5 +1,8 @@
 pub(crate) mod orphans;
 
+#[cfg(target_os = "macos")]
+mod macos;
+
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsStr,
@@ -139,35 +142,10 @@ impl Inventory {
         server: Option<ServerRuntime>,
         scratch: &Path,
     ) -> Result<Self, HostError> {
-        let user = geteuid().as_raw();
-        let (listing, _) = read_listing(
-            "/usr/sbin/lsof",
-            &[
-                "-a",
-                "-u",
-                &user.to_string(),
-                "-d",
-                "cwd",
-                "-n",
-                "-P",
-                "-F0pfn",
-            ],
-            Some(scratch),
-            u64::MAX,
-        )
-        .await?
-        .successful()?;
-        // The later inventory includes any new PID lsof did not see. A zombie
-        // has already released its cwd and cannot access the checkout.
-        let (processes, probe_pid) = read_listing(
-            "/bin/ps",
-            &["-axo", "pid=,ppid=,uid=,stat="],
-            Some(scratch),
-            u64::MAX,
-        )
-        .await?
-        .successful()?;
-        let mut inventory = Self::from_listings(&listing, &processes, user, probe_pid)?;
+        #[cfg(target_os = "macos")]
+        let mut inventory = macos::inventory(scratch).await?;
+        #[cfg(not(target_os = "macos"))]
+        let mut inventory = Self::lsof_inventory(scratch).await?;
         inventory.complete_missing(scratch).await;
         if let Some(server) = server
             && inventory.processes.contains_key(&server.pid)
@@ -191,13 +169,39 @@ impl Inventory {
         Ok(inventory)
     }
 
+    #[cfg(not(target_os = "macos"))]
+    async fn lsof_inventory(scratch: &Path) -> Result<Self, HostError> {
+        let user = geteuid().as_raw();
+        let (listing, _) = read_listing(
+            "/usr/sbin/lsof",
+            &[
+                "-a",
+                "-u",
+                &user.to_string(),
+                "-d",
+                "cwd",
+                "-n",
+                "-P",
+                "-F0pfn",
+            ],
+            Some(scratch),
+            u64::MAX,
+        )
+        .await?
+        .successful()?;
+        // The later inventory includes any new PID lsof did not see. A zombie
+        // has already released its cwd and cannot access the checkout.
+        let (processes, probe_pid) = live_processes(scratch).await?;
+        Self::from_listings(&listing, &processes, user, probe_pid)
+    }
+
     async fn complete_missing(&mut self, scratch: &Path) {
-        // Processes begun during lsof's walk need their own read. This is one
-        // bounded follow-up for the captured census, independent of task count.
+        // Read PIDs that started during the listing or whose cwd the first probe
+        // could not decode. One bounded follow-up covers the entire pass.
         let missing = self
             .processes
             .iter()
-            .filter(|(_, paths)| paths.cwd.is_none())
+            .filter(|&(&pid, paths)| paths.cwd.is_none() && !gone(pid))
             .map(|(pid, _)| pid.to_string())
             .collect::<Vec<_>>()
             .join(",");
@@ -221,13 +225,22 @@ impl Inventory {
         self.processes.retain(|&pid, _| !gone(pid));
     }
 
+    #[cfg(any(not(target_os = "macos"), test))]
     pub(crate) fn from_listings(
         listing: &[u8],
         processes: &[u8],
         user: u32,
         probe_pid: u32,
     ) -> Result<Self, HostError> {
-        let mut by_pid = process_paths(listing)?;
+        Self::from_processes(process_paths(listing)?, processes, user, probe_pid)
+    }
+
+    fn from_processes(
+        mut by_pid: HashMap<u32, ProcessPaths>,
+        processes: &[u8],
+        user: u32,
+        probe_pid: u32,
+    ) -> Result<Self, HostError> {
         let processes = std::str::from_utf8(processes).map_err(|_| HostError::Protocol)?;
         let mut live = HashMap::new();
         for line in processes.lines() {
@@ -321,6 +334,17 @@ impl Inventory {
             })
             .collect()
     }
+}
+
+async fn live_processes(scratch: &Path) -> Result<(Vec<u8>, u32), HostError> {
+    read_listing(
+        "/bin/ps",
+        &["-axo", "pid=,ppid=,uid=,stat="],
+        Some(scratch),
+        u64::MAX,
+    )
+    .await?
+    .successful()
 }
 
 impl ProcessPaths {
@@ -706,17 +730,9 @@ mod tests {
             .spawn()
             .expect("fixture child");
         let pid = child.id().expect("fixture PID");
-        let (listing, _) = capture(
-            "/usr/sbin/lsof",
-            &["-p", &pid.to_string(), "-n", "-P", "-F0pfn"],
-            Some(&checkout),
-        )
-        .await
-        .expect("fixture lsof listing");
-        let user = geteuid().as_raw();
-        let census = format!("{pid} 0 {user} S\n");
-        let inventory =
-            Inventory::from_listings(&listing, census.as_bytes(), user, 0).expect("inventory");
+        let inventory = Inventory::capture(None, &checkout)
+            .await
+            .expect("live inventory");
         assert_eq!(
             inventory.processes[&pid].cwd.as_deref(),
             Some(checkout.as_path())

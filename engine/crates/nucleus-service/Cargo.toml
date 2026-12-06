@@ -41,6 +41,7 @@ nucleus-acp = { path = "../nucleus-acp", features = ["loopback-fixture"] }
 nucleus-core = { path = "../nucleus-core", features = ["test-elide-fsync"] }
 nucleus-forge = { path = "../nucleus-forge", features = ["loopback-fixture"] }
 nucleus-hosts = { path = "../nucleus-hosts", features = ["loopback-fixture"] }
+nucleus-store = { path = "../nucleus-store", features = ["test-util"] }
 rusqlite = "0.43"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tower = { version = "0.5", features = ["util"] }

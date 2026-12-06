@@ -569,6 +569,22 @@ impl T3 {
         self
     }
 
+    /// Read actual processes when a loopback fixture is testing process custody.
+    #[cfg(feature = "loopback-fixture")]
+    #[must_use]
+    pub fn with_native_fixture_processes(mut self) -> Self {
+        self.fixture_quiet_processes = false;
+        self
+    }
+
+    /// Use the same quiet fixture census for trash housekeeping as for task passes.
+    #[cfg(feature = "loopback-fixture")]
+    #[must_use]
+    pub fn fixture_trash_census(&self) -> Option<TrashCensus> {
+        self.fixture_quiet_processes
+            .then(|| TrashCensus(Inventory::quiet_fixture()))
+    }
+
     /// Drop the cached RPC socket so the next request opens a new connection.
     #[cfg(any(test, feature = "loopback-fixture"))]
     #[doc(hidden)]
@@ -1045,13 +1061,6 @@ impl TrashCensus {
     /// Returns an error when the local census cannot be read.
     pub async fn capture(scratch: &Path) -> Result<Self, HostError> {
         Inventory::capture(None, scratch).await.map(Self)
-    }
-
-    /// Build a scoped census from real wire rows in a fixture.
-    #[cfg(feature = "loopback-fixture")]
-    #[doc(hidden)]
-    pub fn from_fixture_rows(lsof: &[u8], ps: &[u8]) -> Result<Self, HostError> {
-        Inventory::from_listings(lsof, ps, rustix::process::geteuid().as_raw(), 0).map(Self)
     }
 
     /// A listed process working inside the entry leaves it in trash for a later

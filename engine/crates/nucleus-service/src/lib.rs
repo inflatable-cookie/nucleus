@@ -361,8 +361,6 @@ pub struct Service {
     #[cfg(test)]
     trash_swept: Notify,
     #[cfg(test)]
-    trash_census_stub: std::sync::atomic::AtomicBool,
-    #[cfg(test)]
     trash_retry_wakes: AtomicU64,
     backup_failed: std::sync::atomic::AtomicBool,
     tell_wake: Notify,
@@ -515,7 +513,10 @@ impl Service {
             return Err(ServiceError::Project);
         }
         let (settings, mut storage, lock) = profile.into_storage()?;
+        #[cfg(not(test))]
         storage.pin_roots()?;
+        #[cfg(test)]
+        storage.pin_fixture_roots()?;
         storage.builds().ensure()?;
         storage.log().ensure()?;
         let git = project::LocalGit(storage.scratch().path().into());
@@ -622,8 +623,6 @@ impl Service {
             trash_skips: AtomicU64::new(0),
             #[cfg(test)]
             trash_swept: Notify::new(),
-            #[cfg(test)]
-            trash_census_stub: std::sync::atomic::AtomicBool::default(),
             #[cfg(test)]
             trash_retry_wakes: AtomicU64::new(0),
             backup_failed: std::sync::atomic::AtomicBool::default(),
@@ -1355,6 +1354,27 @@ impl Service {
         &self,
         cursor: Arc<std::sync::Mutex<nucleus_work::TrashPruneCursor>>,
     ) -> Option<Duration> {
+        let runtime = tokio::runtime::Handle::current();
+        #[cfg(test)]
+        let fixture_census = self.host.fixture_trash_census();
+        self.trash_sweep_with_census(cursor, move |root| {
+            root.verify().map_err(|_| HostError::Unavailable)?;
+            #[cfg(test)]
+            if let Some(census) = fixture_census {
+                return Ok(census);
+            }
+            runtime.block_on(nucleus_hosts::TrashCensus::capture(root.path()))
+        })
+        .await
+    }
+
+    async fn trash_sweep_with_census(
+        &self,
+        cursor: Arc<std::sync::Mutex<nucleus_work::TrashPruneCursor>>,
+        capture: impl FnOnce(&StorageDirectory) -> Result<nucleus_hosts::TrashCensus, HostError>
+        + Send
+        + 'static,
+    ) -> Option<Duration> {
         #[cfg(test)]
         self.trash_sweeps.fetch_add(1, Ordering::Release);
         if !self.checkout_io.pruning_available() {
@@ -1368,11 +1388,6 @@ impl Service {
         let checkout_io = Arc::clone(&self.checkout_io);
         #[cfg(test)]
         let test_now = self.trash_now.load(Ordering::Acquire);
-        // A test may replace the host census with a clear one (see the test).
-        #[cfg(test)]
-        let stubbed = self.trash_census_stub.load(Ordering::Acquire);
-        #[cfg(not(test))]
-        let stubbed = false;
         let result = self
             .prune("checkout trash", self.storage.work(), move |work, now| {
                 #[cfg(test)]
@@ -1380,6 +1395,7 @@ impl Service {
                 let mut permit = None;
                 let mut busy = false;
                 let mut census = None;
+                let mut capture = Some(capture);
                 let mut cursor = cursor.lock().expect("trash cursor lock poisoned");
                 let result = nucleus_work::prune_trash_batch(work, now, &mut cursor, |entry| {
                     if permit.is_none() && !checkout_io.pruning_available() {
@@ -1389,38 +1405,29 @@ impl Service {
                     if !cleanup_released(entry) {
                         return false;
                     }
-                    if census.is_none() && !stubbed {
-                        census = Some(runtime.block_on(async {
-                            if census_root.verify().is_err() {
-                                return None;
-                            }
-                            nucleus_hosts::TrashCensus::capture(census_root.path())
-                                .await
-                                .ok()
-                        }));
+                    if let Some(capture) = capture.take() {
+                        census = Some(capture(&census_root));
                     }
-                    let clear = stubbed
-                        || census
-                            .as_ref()
-                            .and_then(Option::as_ref)
-                            .is_some_and(|census| runtime.block_on(census.can_remove(entry)));
+                    let clear = matches!(&census, Some(Ok(census))
+                        if runtime.block_on(census.can_remove(entry)));
                     if clear && permit.is_none() {
                         permit = checkout_io.pruning();
                         busy |= permit.is_none();
                     }
                     clear && permit.is_some()
                 })?;
-                Ok((result, busy))
+                let retry = busy || matches!(census, Some(Err(HostError::Timeout)));
+                Ok((result, retry))
             })
             .await?;
-        let (result, busy) = result;
+        let (result, retry) = result;
         if !result.failures.is_empty() {
             service_log!(
                 "checkout trash housekeeping: {}",
                 result.failures.join(", ")
             );
         }
-        if busy {
+        if retry {
             Some(schedule::RETRY)
         } else if result.more {
             Some(Duration::from_secs(1))
