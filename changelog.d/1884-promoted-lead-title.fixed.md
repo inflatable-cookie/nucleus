@@ -1,0 +1,1 @@
+Promoted leads now keep their Nucleus title when the brief declares no `title:`; promotion injects the lead title into the brief's frontmatter instead of naming the task after its first `# Goal` heading.

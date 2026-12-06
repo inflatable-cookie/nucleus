@@ -59,7 +59,8 @@ enum AdmissionSource<'a> {
         item: &'a Item,
         /// The item version the caller saw, checked inside the admission transaction.
         version: Option<i64>,
-        /// Save the task brief as the item's body with the promotion (a lead's new level).
+        /// Save the task brief as the item's body with the promotion (a lead's
+        /// new level or injected title).
         rewrite: bool,
         sequence: Option<&'a SequencePromotion>,
     },
@@ -469,12 +470,10 @@ impl Service {
                 StoreError::SequenceFence("Assess the updated brief before promoting it.").into(),
             );
         }
-        let brief = match complexity {
-            Some(complexity) if item.kind == ItemKind::Papercut || rewrite => {
-                BriefPolicy::with_complexity(&item.content.body, complexity)?
-            }
-            _ => item.content.body.clone(),
-        };
+        let (brief, title_injected) = promotion_brief(&item, complexity, rewrite)?;
+        // Sequenced title injection rides the task brief only: a saved source
+        // body would trip the assessment fence for an otherwise assessed lead.
+        let save_source = rewrite || (title_injected && sequence.is_none());
         let policy = check_brief(&brief)?;
         if policy.batch.is_some() {
             return Err(ServiceError::ReportInput(
@@ -506,7 +505,7 @@ impl Service {
                 source: &source,
                 item: &item,
                 version,
-                rewrite,
+                rewrite: save_source,
                 sequence,
             },
             caller,
@@ -1259,6 +1258,29 @@ fn sequence_admission_failure(error: &ServiceError) -> bool {
             | ServiceError::ReportInput(_)
             | ServiceError::Store(StoreError::DependencyCycle { .. } | StoreError::NumberExhausted)
     )
+}
+
+/// The brief a promotion admits: the chosen complexity plus, for a lead, the
+/// stored title when the brief declares none. The flag reports title injection
+/// so the caller can save the admitted brief as the item's body. Sequenced
+/// title injection rides the task brief only, leaving the assessed body alone.
+fn promotion_brief(
+    item: &Item,
+    complexity: Option<Complexity>,
+    rewrite: bool,
+) -> Result<(String, bool), ServiceError> {
+    let without_title = match complexity {
+        Some(complexity) if item.kind == ItemKind::Papercut || rewrite => {
+            BriefPolicy::with_complexity(&item.content.body, complexity)?
+        }
+        _ => item.content.body.clone(),
+    };
+    if item.kind != ItemKind::Lead {
+        return Ok((without_title, false));
+    }
+    let brief = BriefPolicy::with_title_if_missing(&without_title, &item.content.title)?;
+    let injected = brief != without_title;
+    Ok((brief, injected))
 }
 
 pub(super) fn check_brief(brief: &str) -> Result<BriefPolicy, ServiceError> {

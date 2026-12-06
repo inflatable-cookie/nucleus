@@ -169,8 +169,8 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   `item.park`, `item.drop` or `item.reopen` to maintain them. Reopen a parked or dropped item with `item.reopen [PROJECT] ID [--note NOTE]`; a due revisit stays parked until reopened. Promote approved work with
   `item.promote [PROJECT] ID`. Use `--repository OWNER/REPO` to select a
   repository explicitly. A lead carries its complexity in the brief.
-  Promoted task and thread titles come from the brief body’s YAML `title:` or
-  first `# ` heading, not the `item.add` title; start with `# <Task title>`, not `# Goal`.
+  Promoted task and thread titles come from the brief’s YAML `title:` or
+  first `#` heading; promotion fills a missing `title:` from the lead title.
   Supply `--complexity` when promoting a papercut. When you receive an item
   assessment message from the board, assess the lead or papercut and record the
   outcome on the item: drop it with the right disposition and reason

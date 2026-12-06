@@ -217,6 +217,165 @@ async fn a_lead_promotes_at_the_version_seen_and_keeps_a_chosen_level_only_with_
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers the no-frontmatter, queued-frontmatter and declared-title promotion paths together"
+)]
+async fn promoted_leads_keep_their_nucleus_title_when_the_brief_declares_none() {
+    let (_home, service, _planner_host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
+    let api = router(
+        Arc::new(service),
+        [planner_controller(PLANNER_KEY, "planner")],
+    );
+    let items = format!("{PROJECT}/items");
+    let item_body = |listed: &Value, id: &str| {
+        listed
+            .as_array()
+            .expect("items")
+            .iter()
+            .find(|item| item["id"] == id)
+            .expect("item")["body"]
+            .as_str()
+            .expect("body")
+            .to_owned()
+    };
+
+    // No frontmatter at all: the stored lead title is injected with the chosen level.
+    let lead = json_body(
+        post_as(
+            &api,
+            &items,
+            &PLANNER_KEY,
+            &json!({"kind":"lead","title":"Ship the export","body":"# Goal\n\nDo the thing.\n"}),
+        )
+        .await,
+    )
+    .await;
+    let id = lead["id"].as_str().expect("lead ID").to_owned();
+    let admitted = post_as(
+        &api,
+        &format!("{items}/{id}/promote"),
+        &PLANNER_KEY,
+        &json!({"complexity":"low"}),
+    )
+    .await;
+    assert_eq!(admitted.status(), StatusCode::CREATED);
+    let promoted = json_body(admitted).await;
+    assert!(
+        promoted["title"]
+            .as_str()
+            .unwrap()
+            .contains("Ship the export"),
+        "{}",
+        promoted["title"]
+    );
+    let task_id = promoted["identity"]["id"]
+        .as_str()
+        .expect("task ID")
+        .to_owned();
+    let task = json_body(get_as(&api, &format!("/v1/tasks/{task_id}"), &PLANNER_KEY).await).await;
+    let brief = task["brief"]["text"].as_str().expect("brief").to_owned();
+    assert!(brief.contains("title: Ship the export"), "{brief}");
+    assert!(brief.contains("complexity: low"), "{brief}");
+    assert!(brief.contains("# Goal"), "{brief}");
+    let listed = json_body(get_as(&api, &items, &PLANNER_KEY).await).await;
+    assert_eq!(item_body(&listed, &id), brief);
+    // A retried promotion returns the same task and brief.
+    let retry = post_as(
+        &api,
+        &format!("{items}/{id}/promote"),
+        &PLANNER_KEY,
+        &json!({"complexity":"low"}),
+    )
+    .await;
+    assert_eq!(retry.status(), StatusCode::OK);
+    let repeated = json_body(retry).await;
+    assert_eq!(repeated["identity"]["id"], task_id);
+    let reread = json_body(get_as(&api, &format!("/v1/tasks/{task_id}"), &PLANNER_KEY).await).await;
+    assert_eq!(reread["brief"]["text"].as_str().expect("brief"), brief);
+
+    // Frontmatter without a title gets one added.
+    let queued = "---\nqueue:\n  complexity: low\n---\n\n# Goal\n\nDo the thing.\n";
+    let lead = json_body(
+        post_as(
+            &api,
+            &items,
+            &PLANNER_KEY,
+            &json!({"kind":"lead","title":"Ship the export","body":queued}),
+        )
+        .await,
+    )
+    .await;
+    let queued_id = lead["id"].as_str().expect("lead ID").to_owned();
+    let admitted = post_as(
+        &api,
+        &format!("{items}/{queued_id}/promote"),
+        &PLANNER_KEY,
+        &json!({}),
+    )
+    .await;
+    assert_eq!(admitted.status(), StatusCode::CREATED);
+    let promoted = json_body(admitted).await;
+    assert!(
+        promoted["title"]
+            .as_str()
+            .unwrap()
+            .contains("Ship the export"),
+        "{}",
+        promoted["title"]
+    );
+    let queued_task = promoted["identity"]["id"]
+        .as_str()
+        .expect("task ID")
+        .to_owned();
+    let task =
+        json_body(get_as(&api, &format!("/v1/tasks/{queued_task}"), &PLANNER_KEY).await).await;
+    let brief = task["brief"]["text"].as_str().expect("brief").to_owned();
+    assert!(brief.contains("title: Ship the export"), "{brief}");
+    assert!(brief.contains("complexity: low"), "{brief}");
+    let listed = json_body(get_as(&api, &items, &PLANNER_KEY).await).await;
+    assert_eq!(item_body(&listed, &queued_id), brief);
+
+    // A declared title wins and the brief stays byte for byte.
+    let declared =
+        "---\ntitle: Keep me\nqueue:\n  complexity: low\n---\n\n# Goal\n\nDo the thing.\n";
+    let lead = json_body(
+        post_as(
+            &api,
+            &items,
+            &PLANNER_KEY,
+            &json!({"kind":"lead","title":"Ship the export","body":declared}),
+        )
+        .await,
+    )
+    .await;
+    let declared_id = lead["id"].as_str().expect("lead ID").to_owned();
+    let admitted = post_as(
+        &api,
+        &format!("{items}/{declared_id}/promote"),
+        &PLANNER_KEY,
+        &json!({}),
+    )
+    .await;
+    assert_eq!(admitted.status(), StatusCode::CREATED);
+    let promoted = json_body(admitted).await;
+    assert!(
+        promoted["title"].as_str().unwrap().contains("Keep me"),
+        "{}",
+        promoted["title"]
+    );
+    let declared_task = promoted["identity"]["id"]
+        .as_str()
+        .expect("task ID")
+        .to_owned();
+    let task =
+        json_body(get_as(&api, &format!("/v1/tasks/{declared_task}"), &PLANNER_KEY).await).await;
+    assert_eq!(task["brief"]["text"].as_str().expect("brief"), declared);
+    let listed = json_body(get_as(&api, &items, &PLANNER_KEY).await).await;
+    assert_eq!(item_body(&listed, &declared_id), declared);
+}
+
+#[tokio::test]
 async fn board_lane_dispositions_survive_native_validation_and_readback() {
     let (_home, service, _planner_host) =
         enrolled_fixture(GitHub::new("fixture").expect("client")).await;
