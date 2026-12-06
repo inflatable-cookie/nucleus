@@ -1475,9 +1475,16 @@ impl Service {
             })
             .await?;
         let (result, retry) = result;
+        if result.removed_entries > 0 || result.reclaimed_bytes > 0 {
+            service_log!(
+                "checkout trash housekeeping: removed {} entries, reclaimed {} bytes of checkout files",
+                result.removed_entries,
+                result.reclaimed_bytes
+            );
+        }
         if result.verification_skips > 0 {
             service_log!(
-                "checkout trash housekeeping: skipped {} expired entries that failed ownership verification",
+                "checkout trash housekeeping: left {} expired entries in place (ownership unverified)",
                 result.verification_skips
             );
         }

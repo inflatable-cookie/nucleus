@@ -18,8 +18,8 @@ use longhorn_redact::Redactor;
 use nucleus_core::{Head, InvalidHead, Workspace};
 use nucleus_store::{CheckoutObject, EngineStorage, StorageDirectory, StorageError};
 use rustix::fs::{
-    AtFlags, CWD, Dir, Mode, OFlags, RenameFlags, fcntl_setfl, open, openat, renameat_with,
-    unlinkat,
+    AtFlags, CWD, Dir, FileType, Mode, OFlags, RenameFlags, fcntl_setfl, open, openat,
+    renameat_with, statat, unlinkat,
 };
 use rustix::process::{Pid, Signal, kill_process_group};
 use sha2::{Digest, Sha256};
@@ -488,6 +488,10 @@ pub struct TrashPrune {
     pub failures: Vec<String>,
     /// Expired entries skipped because their ownership could not be verified.
     pub verification_skips: usize,
+    /// Trash entries removed completely in this sweep.
+    pub removed_entries: usize,
+    /// Logical bytes of regular checkout files unlinked in this sweep.
+    pub reclaimed_bytes: u64,
 }
 
 /// Remove owned trash entries at least one hour old when the caller clears their custody.
@@ -557,8 +561,17 @@ fn prune_trash_batch_with_budget(
             result.more = true;
             return Ok(result);
         }
-        match prune_trash_entry(&entry, device, now_ms, can_remove, &mut deadline, budget) {
+        match prune_trash_entry(
+            &entry,
+            device,
+            now_ms,
+            can_remove,
+            &mut deadline,
+            budget,
+            &mut result.reclaimed_bytes,
+        ) {
             Ok(TrashEntry::Completed) => {
+                result.removed_entries += 1;
                 cursor.after = Some(entry_key);
                 result.more = true;
                 return Ok(result);
@@ -595,6 +608,7 @@ fn prune_trash_entry(
     can_remove: &mut impl FnMut(&Path) -> bool,
     deadline: &mut Option<Instant>,
     budget: Duration,
+    reclaimed_bytes: &mut u64,
 ) -> std::io::Result<TrashEntry> {
     let name = entry.file_name();
     let Some(name) = name.to_str() else {
@@ -657,7 +671,7 @@ fn prune_trash_entry(
         if opened.dev() != expected.dev() || opened.ino() != expected.ino() {
             return Ok(TrashEntry::Unverified);
         }
-        if !remove_trash_tree(&directory, device, deadline)? {
+        if !remove_trash_tree(&directory, device, deadline, reclaimed_bytes)? {
             return Ok(TrashEntry::Yielded);
         }
         fs::remove_dir(&checkout)?;
@@ -691,6 +705,7 @@ fn remove_trash_tree(
     directory: &fs::File,
     device: u64,
     deadline: Instant,
+    reclaimed_bytes: &mut u64,
 ) -> std::io::Result<bool> {
     for child in Dir::read_from(directory)? {
         if Instant::now() >= deadline {
@@ -708,13 +723,18 @@ fn remove_trash_tree(
                 if child_dir.metadata()?.dev() != device {
                     return Err(std::io::Error::other("trash contains a mounted directory"));
                 }
-                if !remove_trash_tree(&child_dir, device, deadline)? {
+                if !remove_trash_tree(&child_dir, device, deadline, reclaimed_bytes)? {
                     return Ok(false);
                 }
                 unlinkat(directory, name, AtFlags::REMOVEDIR)?;
             }
             Err(rustix::io::Errno::NOTDIR | rustix::io::Errno::LOOP) => {
+                let info = statat(directory, name, AtFlags::SYMLINK_NOFOLLOW)?;
                 unlinkat(directory, name, AtFlags::empty())?;
+                if FileType::from_raw_mode(info.st_mode) == FileType::RegularFile {
+                    *reclaimed_bytes = reclaimed_bytes
+                        .saturating_add(u64::try_from(info.st_size).unwrap_or_default());
+                }
             }
             Err(error) => return Err(error.into()),
         }
@@ -2561,13 +2581,23 @@ mod trash_batch_tests {
         fs::write(nested.join("file"), b"data").unwrap();
         let directory = fs::File::open(root.path()).unwrap();
         let device = directory.metadata().unwrap().dev();
-        assert!(!remove_trash_tree(&directory, device, Instant::now()).unwrap());
-        assert!(nested.join("file").exists());
+        let mut reclaimed_bytes = 0;
         assert!(
-            remove_trash_tree(&directory, device, Instant::now() + Duration::from_secs(10))
-                .unwrap()
+            !remove_trash_tree(&directory, device, Instant::now(), &mut reclaimed_bytes).unwrap()
+        );
+        assert!(nested.join("file").exists());
+        assert_eq!(reclaimed_bytes, 0);
+        assert!(
+            remove_trash_tree(
+                &directory,
+                device,
+                Instant::now() + Duration::from_secs(10),
+                &mut reclaimed_bytes,
+            )
+            .unwrap()
         );
         assert!(!nested.exists());
+        assert_eq!(reclaimed_bytes, 4);
     }
     fn owned_entry(root: &Path, name: &str) -> PathBuf {
         let entry = root.join(name);
@@ -2596,6 +2626,10 @@ mod trash_batch_tests {
         fs::create_dir(&trash).unwrap();
         let first = owned_entry(&trash, "first-1-a");
         let second = owned_entry(&trash, "second-2-b");
+        fs::create_dir(first.join("checkout/nested")).unwrap();
+        fs::write(first.join("checkout/nested/file"), b"more data").unwrap();
+        std::os::unix::fs::symlink(second.join("checkout/file"), first.join("checkout/link"))
+            .unwrap();
         let mut cursor = TrashPruneCursor::default();
         let batch = prune_trash_batch_with_budget(
             storage.work(),
@@ -2606,10 +2640,12 @@ mod trash_batch_tests {
         )
         .unwrap();
         assert!(batch.more && batch.failures.is_empty());
+        assert_eq!((batch.removed_entries, batch.reclaimed_bytes), (0, 0));
         assert!(first.join("checkout/file").exists());
         let batch = prune_trash_batch(storage.work(), u64::MAX, &mut cursor, |_| true).unwrap();
         assert!(batch.more && !first.exists());
-        assert!(second.exists());
+        assert_eq!((batch.removed_entries, batch.reclaimed_bytes), (1, 13));
+        assert!(second.join("checkout/file").is_file());
 
         // Turn the older entry into an unremovable entry whose failure consumes the budget.
         let first = owned_entry(&trash, "first-1-a");

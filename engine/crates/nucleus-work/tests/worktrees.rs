@@ -1023,10 +1023,24 @@ fn trash_pruning_keeps_proof_when_an_entry_cannot_be_removed() {
         .unwrap()
         .path();
     fs::write(entry.join("unexpected"), "keep").unwrap();
-    assert!(nucleus_work::prune_trash(storage.work(), u64::MAX, |_| true).is_err());
+    let sweep = || {
+        nucleus_work::prune_trash_batch(
+            storage.work(),
+            u64::MAX,
+            &mut nucleus_work::TrashPruneCursor::default(),
+            |_| true,
+        )
+        .unwrap()
+    };
+    let batch = sweep();
+    assert_eq!(batch.failures.len(), 1);
+    assert_eq!(batch.removed_entries, 0);
+    assert!(batch.reclaimed_bytes > 0);
     assert!(entry.join(".nucleus-trash").is_file());
     fs::remove_file(entry.join("unexpected")).unwrap();
-    nucleus_work::prune_trash(storage.work(), u64::MAX, |_| true).unwrap();
+    let batch = sweep();
+    assert!(batch.failures.is_empty());
+    assert_eq!((batch.removed_entries, batch.reclaimed_bytes), (1, 0));
     assert!(!entry.exists());
 }
 

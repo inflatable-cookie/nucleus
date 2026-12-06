@@ -512,7 +512,9 @@ Pruning removes at most one entry per sweep, oldest first, and yields between
 deletion batches. It retries promptly while making progress and backs off while
 checkout allocation is active. Entry failures are reported without blocking later
 eligible trash; failed entries remain for later retries. Each sweep logs a
-count when it skips expired entries that fail ownership verification.
+count when it skips expired entries that fail ownership verification. When it
+reclaims trash, it logs the number of entries removed and the logical bytes of
+checkout files unlinked during that sweep, including progress on partial entries.
 Allocation admits one checkout per repository and two across the work volume;
 other tasks retry shortly. Pruning preserves ownership markers for retry and
 reports failures, including any failure to restore a marker.
