@@ -98,6 +98,9 @@ impl State {
         {
             return Ok(TaskAttention::Attention);
         }
+        if self.role_is_quiet(task) {
+            return Ok(TaskAttention::Attention);
+        }
         let role_state = self.role_observation(task);
         match role_state {
             Some(RunState::Input | RunState::Permission) => return Ok(TaskAttention::Attention),
@@ -128,6 +131,14 @@ impl State {
         Ok(match task.phase() {
             Phase::Blocked | Phase::Error => TaskAttention::Attention,
             _ => TaskAttention::Waiting,
+        })
+    }
+
+    pub(super) fn role_is_quiet(&self, task: &Task) -> bool {
+        task.run().is_some_and(|run| {
+            !run.revoked()
+                && run.report().is_none()
+                && self.quiet_roles.get(&task.identity().id) == Some(&run.launch().instance)
         })
     }
 
@@ -188,5 +199,92 @@ impl Service {
             self.publish_batch_progress(&mut state, id)?;
         }
         Ok(())
+    }
+}
+
+impl Service {
+    pub(super) async fn observe_role_progress(
+        &self,
+        row: &TaskRow,
+        run: &nucleus_core::Run,
+        observation: &Observed<Host>,
+        progress: Option<u64>,
+    ) -> Result<(), ServiceError> {
+        if matches!(observation, Observed::Unknown) {
+            return Ok(());
+        }
+        let quiet = role_quiet(run, observation, progress, crate::now_ms());
+        let id = &row.task.identity().id;
+        let mut state = self.state.lock().await;
+        if self.lookup(&state, id)?.version != row.version {
+            return Err(nucleus_store::StoreError::StaleTask.into());
+        }
+        let changed = if quiet {
+            state
+                .quiet_roles
+                .insert(id.clone(), run.launch().instance.clone())
+                .as_ref()
+                != Some(&run.launch().instance)
+        } else {
+            state.quiet_roles.remove(id).is_some()
+        };
+        if changed {
+            self.title_wake.notify_one();
+            self.publish(id, row.version);
+            self.publish_batch_progress(&mut state, id)?;
+        }
+        Ok(())
+    }
+}
+
+fn role_quiet(
+    run: &nucleus_core::Run,
+    observation: &Observed<Host>,
+    progress: Option<u64>,
+    now: u64,
+) -> bool {
+    const QUIET_MS: u64 = 60 * 60 * 1_000;
+    matches!(observation, Observed::Known(Host::Current { instance, state: RunState::Running }) if instance == &run.launch().instance)
+        && !run.revoked()
+        && run.report().is_none()
+        && run
+            .last_send_at_ms()
+            .zip(progress)
+            .is_some_and(|(sent, updated)| now.saturating_sub(sent.max(updated)) >= QUIET_MS)
+}
+
+#[cfg(test)]
+mod quiet_tests {
+    use super::*;
+    use nucleus_core::{Entry, Head};
+
+    #[test]
+    fn quiet_requires_exact_running_observation_and_resets_on_progress() {
+        let (mut task, _, _) = crate::tests::reservation(
+            "quiet",
+            Entry::Brief,
+            &"a".repeat(40).parse::<Head>().unwrap(),
+        );
+        let instance = task.run().unwrap().launch().instance.clone();
+        task.record_send(&instance, 1).unwrap();
+        let run = task.run().unwrap();
+        let running = Observed::Known(Host::Current {
+            instance: instance.clone(),
+            state: RunState::Running,
+        });
+        assert!(!role_quiet(run, &running, Some(1), 3_600_000));
+        assert!(role_quiet(run, &running, Some(1), 3_600_001));
+        assert!(!role_quiet(run, &running, Some(3_600_000), 3_600_001));
+        assert!(!role_quiet(run, &running, None, 9_000_000));
+        assert!(!role_quiet(run, &Observed::Unknown, Some(1), 9_000_000));
+        assert!(!role_quiet(
+            run,
+            &Observed::Known(Host::Current {
+                instance,
+                state: RunState::Input
+            }),
+            Some(1),
+            9_000_000
+        ));
     }
 }

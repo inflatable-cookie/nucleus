@@ -649,3 +649,9 @@ reopened, changed archive occurrence or was removed since the listing.
 The sweep makes no per-thread host reads. An uncertain write keeps its
 command ID and requires fresh archive evidence before another attempt, up to
 three retries.
+
+### Role report tickets and inactivity
+
+Each new run receives a read-only (0400) report ticket in its own private scratch directory. The ticket is a credential; roles send JSON to the report CLI on stdin and never write the report to the ticket. Existing runs retain their original bindings across upgrades.
+
+When an exact running role has no thread update for one hour after its send, Nucleus marks it Needs attention and names the inactivity. A fresh update clears the signal. This is advisory: it does not stop, retry or replace the run, and an unavailable or incomplete host observation is not proof of inactivity.

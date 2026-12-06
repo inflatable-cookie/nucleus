@@ -1704,7 +1704,11 @@ impl Card {
             } else {
                 None
             };
+        let quiet_detail = state
+            .role_is_quiet(task)
+            .then_some("No role progress for 1 hour. Inspect the role before taking action.");
         let wait_detail = archive_detail
+            .or(quiet_detail)
             .or(task.hold().map(|hold| hold.reason.as_str()))
             .or(merge_hold.map(|hold| hold.reason.as_str()))
             .or(prerequisite_detail.as_deref())

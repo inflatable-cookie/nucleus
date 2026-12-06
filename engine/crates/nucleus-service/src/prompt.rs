@@ -101,7 +101,7 @@ pub(super) fn report_reminder(
     }
     let _ = writeln!(
         text,
-        "Use the report JSON format from the earlier assignment. Submit it on stdin to `{callback}`. Exit status zero means accepted."
+        "Use the report JSON format from the earlier assignment. Submit it on stdin to `{callback}`; never write the report to the ticket file. Exit status zero means accepted."
     );
     if !continue_work {
         text.push_str(if task.report_task().is_some() {
@@ -451,7 +451,7 @@ impl Prompt<'_> {
         let command = self.bound_command("report");
         let _ = writeln!(
             text,
-            "\nSend actual JSON on stdin to `{command}`. Exit status zero means accepted."
+            "\nSend actual JSON on stdin to `{command}`. The ticket is a credential, not an output file; never write the report to it. Exit status zero means accepted."
         );
         if self.role == Role::Worker {
             text.push_str("Stop any server or watcher you started before reporting.\n");
