@@ -109,6 +109,24 @@ fn sequence_fence() -> Value {
     })
 }
 
+fn peer_targets_schema() -> Value {
+    json!({
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "type": {"enum": ["task_ref", "task", "lead"]},
+                "reference": {"type": "string", "description": "A task reference such as project#42 for task_ref"},
+                "projectId": {"type": "string", "description": "The project registry ID for a lead or a saved task target"},
+                "leadId": {"type": "string"},
+                "taskId": {"type": "string"},
+                "progress": {"type": "object", "description": "Current state from a sequence read"}
+            },
+            "required": ["type"]
+        }
+    })
+}
+
 fn sequence_step_tool(name: &str, description: &str, insert: bool, remove: bool) -> Value {
     let mut properties = json!({
         "project": project_prop(), "lane": {"type": "string"},
@@ -122,7 +140,8 @@ fn sequence_step_tool(name: &str, description: &str, insert: bool, remove: bool)
         properties["step"] = json!({"type": "object", "properties": {
             "id": {"type": "string"}, "type": {"enum": ["stage", "checkpoint"]},
             "title": {"type": "string"}, "instructions": {"type": "string"},
-            "kind": {"enum": ["operator_review", "ui_check", "decision", "replan", null]},
+            "kind": {"enum": ["operator_review", "ui_check", "decision", "replan", "peer_work", null]},
+            "targets": peer_targets_schema(),
             "status": {"enum": ["pending"]}, "leads": {"type": "array", "items": {
                 "type": "object", "properties": {"leadId": {"type": "string"}},
                 "required": ["leadId"], "additionalProperties": false
@@ -150,7 +169,7 @@ fn sequence_tools() -> Vec<Value> {
     vec![
         tool(
             "lane_sequence_get",
-            "Read the lane sequence, current barrier, lead assessments and recorded authorization.",
+            "Read the lane sequence, current barrier, peer targets, lead assessments and recorded authorization.",
             json!({
                 "type": "object",
                 "properties": { "project": project_prop(), "lane": { "type": "string" } },
@@ -176,8 +195,9 @@ fn sequence_tools() -> Vec<Value> {
                             "type": { "enum": ["stage", "checkpoint"] },
                             "title": { "type": "string" },
                             "instructions": { "type": "string" },
-                            "kind": { "enum": ["operator_review", "ui_check", "decision", "replan", null] },
+                            "kind": { "enum": ["operator_review", "ui_check", "decision", "replan", "peer_work", null] },
                             "status": { "enum": ["pending", "active", "halted", "done", "reached"] },
+                            "targets": peer_targets_schema(),
                             "leads": { "type": "array", "items": {
                                 "type": "object", "properties": {
                                     "leadId": { "type": "string" },

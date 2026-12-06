@@ -556,3 +556,101 @@ async fn material_drift_reaches_the_responsible_planner_once_after_settling() {
     assert_eq!(sequence.handoff.unwrap().wakeup_id, halted.id);
     assert_eq!(sequence.wakeup.unwrap().id, halted.id);
 }
+
+#[tokio::test]
+async fn peer_task_reference_keeps_its_registry_id_through_rename_and_restart() {
+    let registry = registry().await;
+    let alpha = project(&registry).await;
+    registry.enroll("beta-planner").await;
+    let (_, beta) = planner_projects(&registry).await;
+    clear_project_planners(&registry, &beta, "Peer Project").await;
+    {
+        let mut state = registry.service.state.lock().await;
+        let peer = Task::new(
+            nucleus_core::Identity {
+                id: "peer-task".into(),
+                reference: "peer-task".into(),
+                repository: BETA_REPO.into(),
+                base: "main".into(),
+                entry: nucleus_core::Entry::Brief,
+                origin_thread: None,
+            },
+            "Publish peer contract".into(),
+            None,
+        );
+        assert_eq!(
+            state
+                .store
+                .create_with_facts(
+                    &peer,
+                    &event("admitted"),
+                    nucleus_store::TaskAdmissionFacts::default()
+                )
+                .unwrap(),
+            1
+        );
+    }
+    let lane = "peer-delivery";
+    plan(&registry, &alpha, lane, json!([stage(lane)]), BRIEF).await;
+    let path = format!("/v1/planning/{alpha}/lanes/{lane}/sequence/steps");
+    let saved = post_as(
+        &registry.api,
+        &path,
+        &BOARD_KEY,
+        &json!({
+            "revision": 1, "reason": "Wait for the peer contract", "operation": "insert",
+            "beforeStepId": lane,
+            "step": {
+                "id": "peer-check", "type": "checkpoint", "kind": "peer_work",
+                "title": "Wait for peer contract",
+                "targets": [{"type": "task_ref", "reference": "Peer Project#1"}]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    let saved = json_body(saved).await;
+    assert_eq!(saved["steps"][0]["targets"][0]["projectId"], beta);
+    assert_eq!(
+        saved["steps"][0]["targets"][0]["progress"]["state"],
+        "queued"
+    );
+    authorize(&registry, &alpha, lane, json!({"revision":2}), OPERATOR).await;
+    clear_project_planners(&registry, &beta, "Renamed Peer").await;
+    let db = rusqlite::Connection::open(
+        registry
+            .service
+            .storage
+            .database()
+            .path()
+            .join("engine.sqlite"),
+    )
+    .unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE tasks SET phase='done', version=version+1 WHERE id='peer-task'",
+            []
+        )
+        .unwrap(),
+        1
+    );
+    drop(db);
+    let registry = registry.reopen();
+    registry.service.reconcile_lane_sequences().await.unwrap();
+    let state = registry.service.state.lock().await;
+    assert_eq!(
+        state
+            .settings
+            .resolve_planning_project("Renamed Peer")
+            .unwrap(),
+        beta
+    );
+    let saved = state.store.lane_sequence(&alpha, lane).unwrap();
+    assert_eq!(saved.steps[0].status, "done");
+    assert_eq!(saved.barrier.as_deref(), Some(lane));
+    assert_eq!(json!(saved)["steps"][0]["targets"][0]["projectId"], beta);
+    assert_eq!(
+        json!(saved)["steps"][0]["targets"][0]["progress"]["state"],
+        "done"
+    );
+}

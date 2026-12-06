@@ -1,3 +1,4 @@
+import { PeerTargets } from "../lane-sequence";
 import React, { useEffect, useRef, useState } from "react";
 import { MilestoneGroup } from "../milestone-group";
 import { Pressable, ScrollView, Text, View } from "react-native";
@@ -838,6 +839,9 @@ function ProjectPlanRows({
               )}
             </View>
             <StatusLine c={c} status={{ tone, state: summary }} />
+            {sequence?.steps.map((item) =>
+              item.targets && <PeerTargets key={item.id} targets={item.targets} c={c} />,
+            )}
             {waitingInstructions !== "" && (
               <Text
                 numberOfLines={2}

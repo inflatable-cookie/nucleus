@@ -3,6 +3,7 @@ import { Text, View } from "react-native";
 import { sequenceProgress } from "../shared/lane-sequence";
 import type {
   LaneSequence,
+  PeerTarget,
   SequenceAuthorizationAction,
 } from "../shared/schema/lane-sequences";
 import { Button, TextLink, muted, type Colors } from "./controls";
@@ -17,6 +18,22 @@ const stepLabels: Record<LaneSequence["steps"][number]["status"], string> = {
   reached: "Reached",
   done: "Done",
 };
+
+export function PeerTargets({ targets, c }: { targets: PeerTarget[]; c: Colors }) {
+  return targets.map((target) => {
+    const { taskReference, state, reason } = target.progress;
+    const id = target.type === "lead" ? target.leadId : target.taskId;
+    const label =
+      target.type === "lead"
+        ? `${target.projectId} lead ${target.leadId}${taskReference ? ` → ${taskReference}` : ""}`
+        : taskReference ?? `${target.projectId} task ${target.taskId}`;
+    return (
+      <Text key={`${target.type}/${target.projectId}/${id}`} style={muted(c)}>
+        {label} · {state.replaceAll("_", " ")}{reason ? ` · ${reason}` : ""}
+      </Text>
+    );
+  });
+}
 
 export function LaneSequenceProgress({
   sequence,
@@ -51,7 +68,8 @@ export function LaneSequenceProgress({
       {sequence.steps.map((step) => {
         const waiting = step.leads.filter((lead) => !lead.taskId).length;
         const status =
-          step.id === sequence.barrier && wait === "Paused"
+          step.id === sequence.barrier &&
+          (wait === "Paused" || wait === "Waiting for peer work")
             ? wait
             : stepLabels[step.status];
         return (
@@ -76,6 +94,7 @@ export function LaneSequenceProgress({
                   {step.instructions}
                 </Text>
               )}
+            {step.targets && <PeerTargets targets={step.targets} c={c} />}
             {step.leads.map(({ taskId }) => {
               if (!taskId) return null;
               const task = sequence.tasks[taskId];

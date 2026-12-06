@@ -127,6 +127,7 @@ export function usePlanningData({
   const { lanes, members, taskCounts } = useMemo(() => {
     const members = new Map<api.LaneView, RustTask[]>();
     const taskCounts = new Map<string, { live: number; attention: number }>();
+    const tasksById = new Map(rustTasks?.map((task) => [task.identity.id, task]));
     const lanes = (planQuery.data ?? []).flatMap(plan => {
       const project = projects?.find(candidate => candidate.key === plan.project);
       const byLane = new Map<string, RustTask[]>();
@@ -165,7 +166,25 @@ export function usePlanningData({
           }
         }
         recentOutcomes.sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""));
-        const sequence = lane.sequence && { ...lane.sequence, tasks: { ...lane.sequence.tasks } };
+        const sequence = lane.sequence && {
+          ...lane.sequence,
+          tasks: { ...lane.sequence.tasks },
+          steps: lane.sequence.steps.map((step) => {
+            if (!step.targets) return step;
+            const targets = step.targets.map((target) => {
+              const { progress } = target;
+              if (!progress.taskId || progress.state === "done" || progress.state === "cancelled") return target;
+              const task = tasksById.get(progress.taskId);
+              if (!task) return target;
+              const state = task.phase === "error" ? "failed" : task.phase;
+              return state === progress.state ? target : {
+                ...target,
+                progress: { ...progress, state, reason: null },
+              };
+            });
+            return { ...step, targets };
+          }),
+        };
         if (sequence) {
           for (const task of rows) {
             if (sequence.tasks[task.identity.id] && task.phase) {

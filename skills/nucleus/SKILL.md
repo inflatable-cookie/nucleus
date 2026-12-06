@@ -20,19 +20,18 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   on stdin. `lane.status` records the disposition.
 - A lane sequence orders **Stages** (groups of leads eligible for joint
   promotion) and **Checkpoints** (`operator_review`, `ui_check`, `decision`,
-  `replan`). A Stage is a coherent group of tasks that can run autonomously
+  `replan`, `peer_work`). A Stage is a coherent group of tasks that can run autonomously
   together, not a single task. Avoid one-task Stages and Checkpoints between
   individual tasks; let consecutive Stages chain under one authorization.
-  Place a Checkpoint only when operator input, visual sign-off (`ui_check`),
-  or an external milestone gate is needed before proceeding. A saved sequence
-  is a plan, not permission: an operator
-  authorization covers only the segment up to the next checkpoint, exclusive,
-  or lane end. Planners never authorize themselves across a checkpoint. The
-  engine advances a stage only after every mapped lead has a linked task and
+  Use operator checkpoints for real operator gates, including visual sign-off
+  (`ui_check`). A go-ahead covers the segment up to the next operator
+  checkpoint, exclusive, or lane end. It covers any `peer_work` checkpoints
+  in that segment. The engine advances a stage after every mapped lead has a linked task and
   every linked task is `done`; a failed, cancelled or unrecoverably blocked
   task, or an unpromotable lead, halts it.
 - Read a sequence with `lane.sequence.get [PROJECT] LANE`, including each linked
-  task’s current reference, state and recorded PR; replace upcoming
+  task's current reference, state and recorded PR, and each peer target's state.
+  Replace upcoming
   steps with `lane.sequence.set [PROJECT] LANE REVISION [--reason TEXT]` and a
   JSON array on stdin. For one step, use `lane.sequence.step.append [PROJECT]
   LANE REVISION` or `lane.sequence.step.insert [PROJECT] LANE REVISION BEFORE`
@@ -65,18 +64,20 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   - `item.promote [PROJECT] ID` links a sequenced lead's task to its stage.
     A direct `task.add` admits a standalone task and leaves the stage waiting
     for its lead. Read the stage's linked tasks with `lane.sequence.get`.
-  - Steps take leads only, because stage promotion goes through the
-    lead-to-task path. Turn a papercut into a lead before sequencing it.
+  - Stages take leads. Turn a papercut into a lead before sequencing it.
   - `lane.sequence.set` replaces every upcoming step and ends the current
     go-ahead. Atomic edits outside the authorized segment retain it.
   - Not every run needs a sequence. When the next brief depends on what the
     current task finds, dispatch it alone and write the next brief when its
     completion notice arrives.
-  - For order across repositories, give the later task
-    `dependsOn: ['other-project#N']`. It waits and starts on its own when that
-    task is done. Use `watch REF` for a notice about a task you did not
-    dispatch. Don't sequence repositories by trading `tell` and `reply`.
-    Checkpoints cannot wait on another project's work yet.
+  - For lane order across repositories, use a `peer_work` checkpoint. Its
+    `targets` can include `{"type":"task_ref","reference":"project#42"}` and
+    `{"type":"lead","projectId":"registry-id","leadId":"lead-id"}` for a lead
+    in another project. The checkpoint passes when all target tasks are
+    `done`, including tasks linked when their leads are promoted. A failed or
+    cancelled task or a parked or dropped lead halts the checkpoint with
+    evidence. Resolve the blocker or revise the sequence. For a standalone
+    task dependency, use `dependsOn: ['other-project#N']`.
   - No command moves a lane or sequence to another project. When a repository
     is replaced, `lane.put` the lane text on the successor project and set its
     sequence again there. If `project.update` refuses the move, file a papercut
@@ -88,7 +89,7 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   (`wakeup`) or MCP `attention_list` (`laneWakeups`), then acknowledge handling with
   `lane.wakeup.acknowledge [PROJECT] ID` or `lane_wakeup_acknowledge`.
   Superseded wakeups need no acknowledgement.
-- A reached checkpoint or material-drift wakeup is a conversation for this
+- A reached operator checkpoint or material-drift wakeup is a conversation for this
   planner thread (Tom, 2026-12-05). Discuss it directly with the operator here,
   with the evidence, consequences and your recommendation. Do not publish Inbox
   decision cards for check-ins. If the plan needs to change, revise it first with
@@ -102,7 +103,7 @@ intent. Dispatch, scope changes and outward actions require their own authority.
 - Only on the operator's instruction, grant or revoke a go-ahead with
   `lane.sequence.authorize` or `lane.sequence.revoke [PROJECT] LANE REVISION
   --reason TEXT [--relayed QUOTE]`. A planner relay must quote the operator's
-  exact instruction. Never pass a checkpoint on your own judgement.
+  exact instruction to pass an operator checkpoint.
 - `lane.sequence.handoff` and MCP `lane_checkpoint_prepare` are retired and
   refuse. `lane.checkin.answer [PROJECT] ID OPTION --reason TEXT` answers only
   older Inbox check-in decisions, whose `checkin.id` appears on a pending

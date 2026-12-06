@@ -6,12 +6,14 @@ import type {
 export function sequenceProgress(sequence: LaneSequence) {
   const { authorization, barrier, status, steps, revision } = sequence;
   const active =
-    authorization?.state === "active" && authorization.revision === revision
+    authorization?.state === "active"
       ? authorization
       : null;
-  const nextCheckpoint = steps
-    .slice(steps.findIndex((step) => step.id === barrier))
-    .find((step) => step.type === "checkpoint")?.id;
+  const currentIndex = steps.findIndex((step) => step.id === barrier);
+  const current = steps[currentIndex];
+  const nextCheckpoint = current && steps
+    .slice(currentIndex)
+    .find((step) => step.type === "checkpoint" && step.kind !== "peer_work")?.id;
   const boundaryId = active ? active.endStepId : nextCheckpoint;
   const boundary =
     steps.find((step) => step.id === boundaryId)?.title ?? "lane end";
@@ -23,6 +25,7 @@ export function sequenceProgress(sequence: LaneSequence) {
   else if (status === "empty") wait = "No sequence steps";
   else if (status === "halted" && !sequence.driftPaused) wait = "Halted";
   else if (!active) wait = "Paused";
+  else if (current?.kind === "peer_work") wait = "Waiting for peer work";
   else if (status === "active") wait = "In progress";
   else wait = "Awaiting assessment";
 

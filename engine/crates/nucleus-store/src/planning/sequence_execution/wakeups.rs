@@ -4,7 +4,8 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Barrier, SequenceTaskWait, current_barrier, has_block, reconcile, stage_evidence, timestamp,
+    Barrier, SequenceTaskWait, current_barrier, has_block, peer_evidence, reconcile,
+    stage_evidence, timestamp,
 };
 use crate::planning::{Lane, LaneDisposition, LaneRecord, read, sequence::read_sequence};
 use crate::{
@@ -93,7 +94,12 @@ pub struct LaneWakeup {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SequenceEvidence {
-    pub lead_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_target: Option<crate::planning::PeerTargetKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_reference: Option<String>,
     pub task_id: Option<String>,
     pub state: String,
     pub reason: Option<String>,
@@ -245,6 +251,9 @@ fn current_notice(
                 && barrier.step.leads.iter().any(|lead| lead.task_id.is_none())
         }),
         Transition::Halted => match barrier.filter(|barrier| barrier.step.status == "halted") {
+            Some(barrier) if barrier.step.waits_on_peers() => {
+                has_block(&peer_evidence(barrier.step))
+            }
             Some(barrier) => has_block(&stage_evidence(tx, &barrier, Some(wake), wait)?),
             None => false,
         },
@@ -263,6 +272,13 @@ fn current_notice(
         && sequence.handoff.is_some()
     {
         "Discuss the material drift with the operator."
+    } else if wake
+        .evidence
+        .iter()
+        .any(|entry| entry.peer_target.is_some())
+        && wake.transition == Transition::Halted
+    {
+        "Resolve the peer work blocker."
     } else {
         wake.transition.notice_action()
     };

@@ -23,7 +23,8 @@ pub(super) use self::{
 };
 
 use super::{
-    ItemSource, ItemState, LaneSequence, SequenceAuthorization, SequenceStep, item_row, source_task,
+    ItemSource, ItemState, LaneSequence, PeerTargetKey, PeerTargetProgress, SequenceAuthorization,
+    SequenceStep, item_row, source_task,
 };
 use super::{
     sequence::read_sequence,
@@ -54,10 +55,14 @@ impl Barrier<'_> {
             .filter(|auth| auth.state == "active")
     }
 
+    fn segment_authorization(&self) -> Option<&SequenceAuthorization> {
+        self.authorization()
+            .filter(|_| self.sequence.authorized_steps.contains(&self.step.id))
+    }
+
     fn stage_authorization(&self) -> Option<&SequenceAuthorization> {
-        let auth = self.authorization()?;
-        (self.step.step_type == "stage" && self.sequence.authorized_steps.contains(&self.step.id))
-            .then_some(auth)
+        self.segment_authorization()
+            .filter(|_| self.step.step_type == "stage")
     }
 
     fn set_status(&self, db: &Connection, status: &str, now: i64) -> Result<bool, StoreError> {
@@ -104,7 +109,7 @@ impl Store {
                  WHERE r.revision=(SELECT max(revision) FROM lane_sequence_revisions latest
                                    WHERE latest.project_id=r.project_id AND latest.lane_key=r.lane_key)
                  AND (EXISTS (SELECT 1 FROM lane_authorizations a WHERE a.project_id=r.project_id
-                      AND a.lane_key=r.lane_key AND a.revision=r.revision AND a.state='active')
+                      AND a.lane_key=r.lane_key AND a.state='active')
                       OR EXISTS (SELECT 1 FROM lane_steps s WHERE s.project_id=r.project_id
                           AND s.lane_key=r.lane_key AND s.revision=r.revision AND s.status IN ('active','halted','reached')))",
             )?;
@@ -193,6 +198,16 @@ fn reconcile(
     now: i64,
     wait: &impl Fn(&TaskRow) -> SequenceTaskWait,
 ) -> Result<bool, StoreError> {
+    if barrier.step.waits_on_peers() {
+        return reconcile_peers(
+            tx,
+            &Barrier {
+                actor: None,
+                ..*barrier
+            },
+            now,
+        );
+    }
     if barrier.step.step_type == "checkpoint" {
         let predecessor = predecessor(barrier);
         let evidence = barrier
@@ -231,7 +246,7 @@ fn reconcile(
     }
     if !evidence.is_empty() && evidence.iter().all(|lead| lead.state == "done") {
         // Completing a stage comes from linked task outcomes.
-        return finish_stage(
+        return finish_step(
             tx,
             &Barrier {
                 actor: None,
@@ -283,6 +298,141 @@ fn reconcile(
     Ok(false)
 }
 
+fn reconcile_peers(
+    tx: &Transaction<'_>,
+    barrier: &Barrier<'_>,
+    now: i64,
+) -> Result<bool, StoreError> {
+    let authorized = barrier.segment_authorization().is_some();
+    if !authorized && barrier.step.status != "halted" {
+        return Ok(false);
+    }
+    let evidence = peer_evidence(barrier.step);
+    if has_block(&evidence) {
+        return halt(tx, barrier, evidence, now);
+    }
+    if authorized && evidence.iter().all(|target| target.state == "done") {
+        return finish_step(tx, barrier, evidence, now);
+    }
+    if barrier.step.status == "halted" {
+        barrier.set_status(tx, "pending", now)?;
+        settle_wakeups(
+            tx,
+            barrier.project,
+            barrier.lane,
+            barrier.sequence.revision,
+            Some("halted"),
+            now,
+        )?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn peer_evidence(step: &SequenceStep) -> Vec<SequenceEvidence> {
+    step.targets
+        .iter()
+        .filter_map(|target| {
+            let progress = target.progress.as_ref()?;
+            Some(SequenceEvidence {
+                lead_id: match &target.key {
+                    PeerTargetKey::Lead { lead_id, .. } => Some(lead_id.clone()),
+                    _ => None,
+                },
+                task_id: progress.task_id.clone(),
+                state: progress.state.clone(),
+                reason: progress.reason.clone(),
+                task_version: None,
+                peer_target: Some(target.key.clone()),
+                task_reference: progress.task_reference.clone(),
+            })
+        })
+        .collect()
+}
+
+pub(super) fn peer_progress(
+    db: &Connection,
+    target: &PeerTargetKey,
+) -> Result<PeerTargetProgress, StoreError> {
+    let lead_wait = |state: &str, reason| {
+        Ok(PeerTargetProgress {
+            state: state.into(),
+            reason,
+            task_id: None,
+            task_reference: None,
+        })
+    };
+    let task_id = match target {
+        PeerTargetKey::Lead {
+            project_id,
+            lead_id,
+        } => {
+            let saved = match item_row(db, project_id, lead_id) {
+                Ok(saved) => saved,
+                Err(StoreError::PlanningMissing) => {
+                    return lead_wait("missing", Some("The target lead is missing.".into()));
+                }
+                Err(error) => return Err(error),
+            };
+            match saved.item.state {
+                ItemState::Parked { reason, .. } => return lead_wait("parked", Some(reason)),
+                ItemState::Dropped { reason, .. } => {
+                    return lead_wait(
+                        "dropped",
+                        Some(reason.unwrap_or_else(|| "The target lead was dropped.".into())),
+                    );
+                }
+                ItemState::Open => {
+                    let source = ItemSource {
+                        project_id: project_id.clone(),
+                        item_id: lead_id.clone(),
+                    };
+                    let Some(task_id) = source_task(db, &source)? else {
+                        return lead_wait("awaiting_promotion", None);
+                    };
+                    task_id
+                }
+                ItemState::Promoted { task_id } => task_id,
+            }
+        }
+        PeerTargetKey::Task { task_id, .. } => task_id.clone(),
+        PeerTargetKey::TaskRef { .. } => return Err(StoreError::PlanningInput),
+    };
+    match read_task_row(db, &task_id) {
+        Ok(Some(row)) => {
+            let (state, reason) = match row.task.phase() {
+                Phase::Cancelled | Phase::Error => {
+                    let (state, reason, _) =
+                        task_evidence(db, &row, None, &|_| SequenceTaskWait::Unobserved)?;
+                    (state, reason)
+                }
+                phase => (
+                    serde_json::to_value(phase)?
+                        .as_str()
+                        .unwrap_or("waiting")
+                        .into(),
+                    None,
+                ),
+            };
+            Ok(PeerTargetProgress {
+                state,
+                reason,
+                task_id: Some(task_id),
+                task_reference: Some(row.reference().into_owned()),
+            })
+        }
+        Ok(None) | Err(StoreError::UnreadableTask(_)) => Ok(PeerTargetProgress {
+            state: "missing".into(),
+            reason: Some(
+                "The target task is missing or unreadable. Inspect the task record.".into(),
+            ),
+            task_id: Some(task_id),
+            task_reference: None,
+        }),
+        Err(error) => Err(error),
+    }
+}
+
 fn latest_halt(db: &Connection, barrier: &Barrier<'_>) -> Result<Option<LaneWakeup>, StoreError> {
     let payload: Option<String> = db.query_row(
         "SELECT payload FROM lane_step_wakeups WHERE project_id=?1 AND lane_key=?2 AND revision<=?3
@@ -322,11 +472,13 @@ fn stage_evidence(
                 (state.to_owned(), reason, None)
             };
             Ok(SequenceEvidence {
-                lead_id: lead.lead_id.clone(),
+                lead_id: Some(lead.lead_id.clone()),
                 task_id: lead.task_id.clone(),
                 state,
                 reason,
                 task_version,
+                peer_target: None,
+                task_reference: None,
             })
         })
         .collect()
@@ -475,7 +627,14 @@ fn halt(
     let causes: Vec<_> = evidence
         .iter()
         .filter(|entry| is_block(entry))
-        .map(|entry| (&entry.lead_id, &entry.task_id, &entry.state))
+        .map(|entry| {
+            (
+                &entry.lead_id,
+                &entry.task_id,
+                &entry.state,
+                &entry.peer_target,
+            )
+        })
         .collect();
     let authorization = barrier.sequence.authorization.as_ref().map(|auth| &auth.id);
     let preceding_ready: Option<String> = tx
@@ -491,7 +650,15 @@ fn halt(
             |row| row.get(0),
         )
         .optional()?;
-    let cause = serde_json::to_string(&(authorization, preceding_ready, causes))?;
+    let cause = if barrier.step.waits_on_peers() {
+        serde_json::to_string(&(authorization, preceding_ready, causes))?
+    } else {
+        let causes: Vec<_> = causes
+            .into_iter()
+            .map(|(lead, task, state, _)| (lead, task, state))
+            .collect();
+        serde_json::to_string(&(authorization, preceding_ready, causes))?
+    };
     let previous: Option<(String, String)> = tx
         .query_row(
             "SELECT id,cause FROM lane_step_wakeups WHERE project_id=?1 AND lane_key=?2 AND revision=?3
@@ -501,7 +668,12 @@ fn halt(
         )
         .optional()?;
     let cause = match previous {
-        Some((_, prior)) if prior.lines().next() == Some(cause.as_str()) => return Ok(changed),
+        Some((_, prior))
+            if prior.lines().next() == Some(cause.as_str())
+                && !(barrier.step.waits_on_peers() && changed) =>
+        {
+            return Ok(changed);
+        }
         // The same set of blockers can recur after a different halt at this step.
         Some((id, _)) => format!("{cause}\n{id}"),
         None => cause,
@@ -530,7 +702,7 @@ fn predecessor<'a>(barrier: &Barrier<'a>) -> Option<&'a str> {
         .map(|step| step.id.as_str())
 }
 
-fn finish_stage(
+fn finish_step(
     tx: &Transaction<'_>,
     barrier: &Barrier<'_>,
     evidence: Vec<SequenceEvidence>,
@@ -613,6 +785,10 @@ fn open_barrier(
             return halt(tx, barrier, leads, now);
         }
         return ready(tx, barrier, predecessor, evidence, None, now);
+    }
+    if barrier.step.waits_on_peers() {
+        // The watcher reconciles this barrier from its own targets.
+        return Ok(false);
     }
     if barrier.step.status != "reached"
         && barrier

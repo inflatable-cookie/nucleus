@@ -73,7 +73,7 @@ pub use usage::{ProfileUsage, SubscriptionPause, UsageWindow};
 pub use volume::StorageDirectory;
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
-const SCHEMA_VERSION: i32 = 24;
+const SCHEMA_VERSION: i32 = 25;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
@@ -423,6 +423,8 @@ impl Store {
         directory.ensure()?;
         let path = directory.path().join(DATABASE_FILE);
         let mut connection = Self::connect_database(&path, OpenFlags::SQLITE_OPEN_CREATE)?;
+        // Schema upgrades may rebuild a table referenced by existing rows.
+        connection.pragma_update(None, "foreign_keys", false)?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         Self::prepare_schema(&tx, &path, storage.backup())?;
         tx.execute_batch(checkout_cleanup::SCHEMA)?;
@@ -483,6 +485,7 @@ impl Store {
                 tx.execute(titles::SCHEMA, [])?;
                 tx.execute_batch(planning::SCHEMA)?;
                 tx.execute_batch(planning::SEQUENCE_SCHEMA)?;
+                tx.execute_batch(planning::SEQUENCE_STEPS_SCHEMA)?;
                 tx.execute_batch(planning::SEQUENCE_EXECUTION_SCHEMA)?;
                 tx.execute_batch(planning::MILESTONE_SCHEMA)?;
                 tx.execute_batch(numbers::SCHEMA)?;
@@ -604,6 +607,9 @@ impl Store {
         }
         if version < 21 {
             tx.execute_batch(planning::SEQUENCE_SCHEMA)?;
+            tx.execute_batch(planning::SEQUENCE_STEPS_SCHEMA)?;
+        } else if version < 25 {
+            planning::upgrade_sequence_steps_v25(tx)?;
         }
         if version < 22 {
             tx.execute_batch(planning::SEQUENCE_EXECUTION_SCHEMA)?;

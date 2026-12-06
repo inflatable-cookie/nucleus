@@ -770,8 +770,10 @@ fn apply_assessment_halt<'a>(
                 "unpromotable"
             };
             SequenceEvidence {
-                lead_id: assessment.lead_id.clone(),
+                lead_id: Some(assessment.lead_id.clone()),
                 task_id: None,
+                peer_target: None,
+                task_reference: None,
                 task_version: None,
                 state: cause.into(),
                 reason: Some(assessment.reason.clone()),

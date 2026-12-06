@@ -536,8 +536,9 @@ async fn set_sequence(
     Extension(caller): Extension<Authority>,
     input: Result<Json<SequenceEdit>, JsonRejection>,
 ) -> Result<Json<LaneSequence>, ApiError> {
-    let input = body(input)?;
+    let mut input = body(input)?;
     let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    api.service.resolve_peer_targets(&state, &mut input.steps)?;
     let saved = state.store.set_lane_sequence(
         &project,
         &key,
@@ -568,8 +569,10 @@ async fn edit_sequence_step(
     Extension(caller): Extension<Authority>,
     input: Result<Json<SequenceStepEditRequest>, JsonRejection>,
 ) -> Result<Json<LaneSequence>, ApiError> {
-    let input = body(input)?;
+    let mut input = body(input)?;
     let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    api.service
+        .resolve_peer_step_edit(&state, &mut input.edit)?;
     let saved = state.store.edit_lane_sequence_step(
         &project,
         &key,

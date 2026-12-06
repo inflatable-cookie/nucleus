@@ -15,6 +15,7 @@ pub use sequence_handoff::*;
 pub(super) const MILESTONE_SCHEMA: &str = include_str!("milestone.sql");
 pub(super) const SEQUENCE_EXECUTION_SCHEMA: &str = include_str!("sequence_execution.sql");
 pub(super) const SEQUENCE_SCHEMA: &str = include_str!("sequence.sql");
+pub(super) const SEQUENCE_STEPS_SCHEMA: &str = include_str!("sequence_steps.sql");
 mod removal;
 mod retention;
 
