@@ -260,6 +260,9 @@ async fn mcp_protocol_handshake_catalog_auth_and_http_boundary() {
         "attention_list",
         "lane_sequence_get",
         "lane_sequence_set",
+        "lane_sequence_step_append",
+        "lane_sequence_step_insert",
+        "lane_sequence_step_remove",
         "lane_sequence_assess",
         "lane_sequence_promote_stage",
         "lane_checkpoint_prepare",
@@ -1535,6 +1538,37 @@ async fn mcp_lane_sequence_promotion_uses_operator_grant_and_current_integration
         call_tool(&api, &token, "lane_sequence_set", plan).await["isError"],
         true
     );
+    let lane = call_tool(&api, &token, "lane_put", json!({"project":PROJECT,"key":"edits","version":0,"title":"Edits","aim":"Test edits","document":""})).await;
+    assert_eq!(lane["isError"], false);
+    let initial = call_tool(&api, &token, "lane_sequence_set", json!({"project":PROJECT,"lane":"edits","revision":0,"reason":"Initial","steps":[{"id":"initial-edit","type":"checkpoint","title":"Initial","kind":"replan"}]})).await;
+    assert_eq!(initial["structuredContent"]["revision"], 1);
+    for (tool, revision, extra) in [
+        (
+            "lane_sequence_step_append",
+            1,
+            json!({"step":{"id":"extra","type":"checkpoint","title":"Extra","kind":"replan"}}),
+        ),
+        (
+            "lane_sequence_step_insert",
+            2,
+            json!({"beforeStepId":"extra","step":{"id":"inserted","type":"checkpoint","title":"Inserted","kind":"replan"}}),
+        ),
+        ("lane_sequence_step_remove", 3, json!({"stepId":"inserted"})),
+        ("lane_sequence_step_remove", 4, json!({"stepId":"extra"})),
+    ] {
+        let mut input =
+            json!({"project":PROJECT,"lane":"edits","revision":revision,"reason":"Edit"});
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let result = call_tool(&api, &token, tool, input).await;
+        assert_eq!(
+            result["structuredContent"]["revision"],
+            revision + 1,
+            "{result}"
+        );
+    }
     let ordinary = json!({"project":PROJECT,"id":lead});
     let unauthorized = call_tool(&api, &token, "item_promote", ordinary.clone()).await;
     assert_eq!(unauthorized["isError"], true);

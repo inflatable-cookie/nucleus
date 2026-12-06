@@ -21,7 +21,7 @@ use nucleus_store::{
         LaneSequence, MAX_TEXT_BYTES, Milestone, MilestoneCloseOutcome, MilestoneTargetKind,
         MilestoneWakeup, MilestoneWriteResult, Plan, PlanLane, RecordKind, SequenceAssessment,
         SequenceAssessmentInput, SequenceGrantFence, SequencePromotion, SequenceStep,
-        StagePromotionInput, UpdateMilestoneInput,
+        SequenceStepEdit, StagePromotionInput, UpdateMilestoneInput,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -195,6 +195,7 @@ fn lane_routes() -> Router<Api> {
             put(prepare_checkpoint_handoff),
         )
         .route("/lanes/{key}/sequence", get(get_sequence).put(set_sequence))
+        .route("/lanes/{key}/sequence/steps", post(edit_sequence_step))
         .route(
             "/lanes/{key}/sequence/authorizations",
             post(authorize_sequence),
@@ -546,6 +547,37 @@ async fn set_sequence(
         stamp(&caller),
     )?;
     // A revision can withdraw check-ins independently of the saved handoff.
+    api.service.checkin_changed();
+    Ok(Json(saved))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SequenceStepEditRequest {
+    revision: i64,
+    reason: String,
+    #[serde(flatten)]
+    edit: SequenceStepEdit,
+}
+
+async fn edit_sequence_step(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(LanePath { key }): Path<LanePath>,
+    Extension(caller): Extension<Authority>,
+    input: Result<Json<SequenceStepEditRequest>, JsonRejection>,
+) -> Result<Json<LaneSequence>, ApiError> {
+    let input = body(input)?;
+    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
+    let saved = state.store.edit_lane_sequence_step(
+        &project,
+        &key,
+        input.revision,
+        input.edit,
+        &input.reason,
+        stamp(&caller),
+    )?;
     api.service.checkin_changed();
     Ok(Json(saved))
 }

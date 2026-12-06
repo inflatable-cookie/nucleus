@@ -22,6 +22,9 @@ const KNOWN_TOOLS: &[&str] = &[
     "attention_list",
     "lane_sequence_get",
     "lane_sequence_set",
+    "lane_sequence_step_append",
+    "lane_sequence_step_insert",
+    "lane_sequence_step_remove",
     "lane_sequence_assess",
     "lane_sequence_promote_stage",
     "lane_checkpoint_prepare",
@@ -106,6 +109,39 @@ fn sequence_fence() -> Value {
     })
 }
 
+fn sequence_step_tool(name: &str, description: &str, insert: bool, remove: bool) -> Value {
+    let mut properties = json!({
+        "project": project_prop(), "lane": {"type": "string"},
+        "revision": {"type": "integer", "minimum": 0}, "reason": {"type": "string"}
+    });
+    let mut required = vec!["project", "lane", "revision", "reason"];
+    if remove {
+        properties["stepId"] = json!({"type": "string"});
+        required.push("stepId");
+    } else {
+        properties["step"] = json!({"type": "object", "properties": {
+            "id": {"type": "string"}, "type": {"enum": ["stage", "checkpoint"]},
+            "title": {"type": "string"}, "instructions": {"type": "string"},
+            "kind": {"enum": ["operator_review", "ui_check", "decision", "replan", null]},
+            "status": {"enum": ["pending"]}, "leads": {"type": "array", "items": {
+                "type": "object", "properties": {"leadId": {"type": "string"}},
+                "required": ["leadId"], "additionalProperties": false
+            }}
+        }, "required": ["type", "title"], "additionalProperties": false});
+        required.push("step");
+        if insert {
+            properties["beforeStepId"] = json!({"type": "string"});
+            required.push("beforeStepId");
+        }
+    }
+    tool(
+        name,
+        description,
+        json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false}),
+        false,
+    )
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "declarative JSON Schema catalog for lane sequences"
@@ -157,6 +193,24 @@ fn sequence_tools() -> Vec<Value> {
                 "additionalProperties": false
             }),
             false,
+        ),
+        sequence_step_tool(
+            "lane_sequence_step_append",
+            "Append a pending step",
+            false,
+            false,
+        ),
+        sequence_step_tool(
+            "lane_sequence_step_insert",
+            "Insert a pending step before another",
+            true,
+            false,
+        ),
+        sequence_step_tool(
+            "lane_sequence_step_remove",
+            "Remove a pending step",
+            false,
+            true,
         ),
         tool(
             "lane_sequence_assess",
