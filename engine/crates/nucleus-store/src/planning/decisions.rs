@@ -14,7 +14,6 @@ pub(crate) const USAGE_PERMISSION_INDEX: &str =
     ON planning_decisions(id) WHERE json_extract(snapshot, '$.task.kind') = 'usage_permission'";
 
 pub const USAGE_APPROVE: &str = "approve";
-const PROCESS_DECISION: &str = "closeout-process-";
 
 impl Decision {
     /// Check the answer's shape and whether this source can answer the decision.
@@ -66,10 +65,7 @@ impl Decision {
         {
             Some("author models no longer needed")
         } else {
-            (self.author == "Nucleus"
-                && self.task.is_none()
-                && self.id.starts_with(PROCESS_DECISION))
-            .then_some("Checkout retirement now follows Dispatch, T3, and Git.")
+            None
         }
     }
 }
