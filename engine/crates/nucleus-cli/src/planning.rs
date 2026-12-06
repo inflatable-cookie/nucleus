@@ -1,6 +1,6 @@
 use std::{io, path::PathBuf};
 
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use nucleus_core::{AuthorDeclaration, Head, profiles::Complexity};
 use nucleus_store::Projects;
 use nucleus_store::planning::{DecisionInput, DecisionOption, MAX_TEXT_BYTES, PlanLane, valid_key};
@@ -10,35 +10,7 @@ use serde_json::{Map, Value, json};
 use super::{Result, read_with_limit, stdin_brief};
 
 #[derive(Subcommand)]
-pub(super) enum SequenceStepAction {
-    /// Append a step from JSON on stdin.
-    #[command(name = "lane.sequence.step.append")]
-    Append {
-        #[arg(required = true, num_args = 2..=3)]
-        args: Vec<String>,
-        #[arg(long, default_value = "Sequence step appended")]
-        reason: String,
-    },
-    /// Insert a step before an existing step, reading JSON from stdin.
-    #[command(name = "lane.sequence.step.insert")]
-    Insert {
-        #[arg(required = true, num_args = 3..=4)]
-        args: Vec<String>,
-        #[arg(long, default_value = "Sequence step inserted")]
-        reason: String,
-    },
-    /// Remove a pending step.
-    #[command(name = "lane.sequence.step.remove")]
-    Remove {
-        #[arg(required = true, num_args = 3..=4)]
-        args: Vec<String>,
-        #[arg(long, default_value = "Sequence step removed")]
-        reason: String,
-    },
-}
-
-#[derive(Subcommand)]
-pub(super) enum Action {
+pub(super) enum PlannerMessageAction {
     /// Create a named MCP client token (shown once).
     #[command(name = "mcp.token.create")]
     McpTokenCreate { name: String },
@@ -68,6 +40,10 @@ pub(super) enum Action {
     /// Receive new project messages in this verified planner thread.
     #[command(name = "planner.claim")]
     PlannerClaim,
+}
+
+#[derive(Subcommand)]
+pub(super) enum ProjectAction {
     /// Archive a project. Use only when the user has asked for it.
     #[command(name = "project.archive")]
     ProjectArchive {
@@ -145,6 +121,10 @@ pub(super) enum Action {
         #[arg(long)]
         reason: String,
     },
+}
+
+#[derive(Subcommand)]
+pub(super) enum SettingsAction {
     /// Read the Dispatch settings and the revision that dispatch.set needs.
     #[command(name = "dispatch.get")]
     DispatchGet,
@@ -210,6 +190,10 @@ pub(super) enum Action {
         #[arg(long)]
         reason: String,
     },
+}
+
+#[derive(Subcommand)]
+pub(super) enum ProfileAction {
     /// Read Profiles settings and the revision that profiles.set needs.
     #[command(name = "profiles.get")]
     ProfilesGet,
@@ -253,6 +237,10 @@ pub(super) enum Action {
     /// List recent planner actions with their reasons and outcomes.
     #[command(name = "planner.actions")]
     PlannerActions,
+}
+
+#[derive(Subcommand)]
+pub(super) enum CheckoutHoldAction {
     /// List your open checkout cleanup obligations, or read one task's record.
     #[command(name = "checkout.cleanup")]
     CheckoutCleanup {
@@ -311,6 +299,10 @@ pub(super) enum Action {
         #[arg(long)]
         brief_version: Option<u64>,
     },
+}
+
+#[derive(Subcommand)]
+pub(super) enum PlanLaneAction {
     /// Read the project's plan and lane documents.
     #[command(name = "plan.get")]
     PlanGet { project: Option<String> },
@@ -342,6 +334,38 @@ pub(super) enum Action {
         #[arg(long)]
         ticket: Option<PathBuf>,
     },
+}
+
+#[derive(Subcommand)]
+pub(super) enum SequenceStepAction {
+    /// Append a step from JSON on stdin.
+    #[command(name = "lane.sequence.step.append")]
+    Append {
+        #[arg(required = true, num_args = 2..=3)]
+        args: Vec<String>,
+        #[arg(long, default_value = "Sequence step appended")]
+        reason: String,
+    },
+    /// Insert a step before an existing step, reading JSON from stdin.
+    #[command(name = "lane.sequence.step.insert")]
+    Insert {
+        #[arg(required = true, num_args = 3..=4)]
+        args: Vec<String>,
+        #[arg(long, default_value = "Sequence step inserted")]
+        reason: String,
+    },
+    /// Remove a pending step.
+    #[command(name = "lane.sequence.step.remove")]
+    Remove {
+        #[arg(required = true, num_args = 3..=4)]
+        args: Vec<String>,
+        #[arg(long, default_value = "Sequence step removed")]
+        reason: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub(super) enum SequenceEditAction {
     /// Read a lane's ordered sequence.
     #[command(name = "lane.sequence.get")]
     LaneSequenceGet {
@@ -370,9 +394,13 @@ pub(super) enum Action {
         #[arg(required = true, num_args = 1..=2)]
         args: Vec<String>,
     },
+}
+
+#[derive(Subcommand)]
+pub(super) enum SequenceControlAction {
     /// Retired: always refuses. Discuss the checkpoint in the planner thread, then run lane.sequence.authorize.
     #[command(name = "lane.sequence.handoff")]
-    LaneSequenceHandoff {
+    SequenceHandoff {
         #[arg(required = true, num_args = 1..=2)]
         args: Vec<String>,
     },
@@ -381,7 +409,7 @@ pub(super) enum Action {
         name = "lane.checkin.answer",
         override_usage = "nucleus lane.checkin.answer [PROJECT] <ID> <OPTION> --reason TEXT [--relayed TEXT]"
     )]
-    LaneCheckinAnswer {
+    CheckinAnswer {
         #[arg(required = true, num_args = 2..=3, hide = true)]
         args: Vec<String>,
         #[arg(long)]
@@ -392,13 +420,13 @@ pub(super) enum Action {
     },
     /// Acknowledge a sequence wakeup after handling it.
     #[command(name = "lane.wakeup.acknowledge")]
-    LaneWakeupAcknowledge {
+    WakeupAcknowledge {
         #[arg(required = true, num_args = 1..=2)]
         args: Vec<String>,
     },
     /// Record operator authorization through the next checkpoint. With --relayed, this also passes an open planner-thread check-in.
     #[command(name = "lane.sequence.authorize")]
-    LaneSequenceAuthorize {
+    SequenceAuthorize {
         #[arg(required = true, num_args = 2..=3)]
         args: Vec<String>,
         #[arg(long)]
@@ -414,7 +442,7 @@ pub(super) enum Action {
     },
     /// Revoke the active authorization.
     #[command(name = "lane.sequence.revoke")]
-    LaneSequenceRevoke {
+    SequenceRevoke {
         #[arg(required = true, num_args = 2..=3)]
         args: Vec<String>,
         #[arg(long)]
@@ -429,27 +457,31 @@ pub(super) enum Action {
         name = "lane.status",
         override_usage = "nucleus lane.status [OPTIONS] [PROJECT] <KEY> <STATUS>"
     )]
-    LaneStatus {
+    Status {
         #[arg(required = true, num_args = 1..=3, hide = true)]
         args: Vec<String>,
         #[arg(long)]
         note: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+pub(super) enum MilestoneEditAction {
     /// List milestones for a project.
     #[command(name = "milestone.list")]
-    MilestoneList { project: Option<String> },
+    List { project: Option<String> },
     /// Read one milestone by ID.
     #[command(
         name = "milestone.get",
         override_usage = "nucleus milestone.get [PROJECT] <ID>"
     )]
-    MilestoneGet {
+    Get {
         #[arg(required = true, num_args = 1..=2, hide = true)]
         args: Vec<String>,
     },
     /// Create a draft milestone from JSON on stdin.
     #[command(name = "milestone.add")]
-    MilestoneAdd {
+    Add {
         project: Option<String>,
         #[arg(long)]
         request_id: Option<String>,
@@ -459,7 +491,7 @@ pub(super) enum Action {
         name = "milestone.edit",
         override_usage = "nucleus milestone.edit [OPTIONS] [PROJECT] <ID> <REVISION>"
     )]
-    MilestoneEdit {
+    Edit {
         #[arg(required = true, num_args = 2..=3, hide = true)]
         args: Vec<String>,
         #[arg(long)]
@@ -470,7 +502,7 @@ pub(super) enum Action {
         name = "milestone.lane.add",
         override_usage = "nucleus milestone.lane.add [OPTIONS] [PROJECT] <ID> <REVISION> <LANE>"
     )]
-    MilestoneLaneAdd {
+    LaneAdd {
         #[arg(required = true, num_args = 3..=4, hide = true)]
         args: Vec<String>,
         #[arg(long)]
@@ -481,7 +513,7 @@ pub(super) enum Action {
         name = "milestone.lane.remove",
         override_usage = "nucleus milestone.lane.remove [OPTIONS] [PROJECT] <ID> <REVISION> <LANE> --reason TEXT"
     )]
-    MilestoneLaneRemove {
+    LaneRemove {
         #[arg(required = true, num_args = 3..=4, hide = true)]
         args: Vec<String>,
         #[arg(long)]
@@ -489,12 +521,16 @@ pub(super) enum Action {
         #[arg(long)]
         request_id: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+pub(super) enum MilestoneLifecycleAction {
     /// Reopen an open or `qa_failed` milestone to draft, keeping its members.
     #[command(
         name = "milestone.reopen",
         override_usage = "nucleus milestone.reopen [OPTIONS] [PROJECT] <ID> <REVISION> --reason TEXT"
     )]
-    MilestoneReopen {
+    Reopen {
         #[arg(required = true, num_args = 2..=3, hide = true)]
         args: Vec<String>,
         #[arg(long)]
@@ -507,7 +543,7 @@ pub(super) enum Action {
         name = "milestone.activate",
         override_usage = "nucleus milestone.activate [OPTIONS] [PROJECT] <ID> <REVISION>"
     )]
-    MilestoneActivate {
+    Activate {
         #[arg(required = true, num_args = 2..=3, hide = true)]
         args: Vec<String>,
         #[arg(long)]
@@ -518,7 +554,7 @@ pub(super) enum Action {
         name = "milestone.cancel",
         override_usage = "nucleus milestone.cancel [OPTIONS] [PROJECT] <ID> <REVISION> --reason TEXT"
     )]
-    MilestoneCancel {
+    Cancel {
         #[arg(required = true, num_args = 2..=3, hide = true)]
         args: Vec<String>,
         #[arg(long)]
@@ -531,7 +567,7 @@ pub(super) enum Action {
         name = "milestone.close",
         override_usage = "nucleus milestone.close [OPTIONS] [PROJECT] <ID> <REVISION> --reason TEXT"
     )]
-    MilestoneClose {
+    Close {
         #[arg(required = true, num_args = 2..=3, hide = true)]
         args: Vec<String>,
         /// Required for `release` (`release_approved`, `held`, `redirected`); defaults to `checked` for `checkpoint`.
@@ -546,16 +582,20 @@ pub(super) enum Action {
     },
     /// List unresolved milestone wakeups for a project.
     #[command(name = "milestone.wakeups")]
-    MilestoneWakeups { project: Option<String> },
+    Wakeups { project: Option<String> },
     /// Acknowledge a milestone wakeup after handling it.
     #[command(
         name = "milestone.wakeup.acknowledge",
         override_usage = "nucleus milestone.wakeup.acknowledge [PROJECT] <ID>"
     )]
-    MilestoneWakeupAcknowledge {
+    WakeupAcknowledge {
         #[arg(required = true, num_args = 1..=2, hide = true)]
         args: Vec<String>,
     },
+}
+
+#[derive(Subcommand)]
+pub(super) enum ItemAction {
     /// List leads and papercuts with their current states.
     #[command(name = "item.list")]
     ItemList { project: Option<String> },
@@ -638,31 +678,38 @@ pub(super) enum Action {
     },
     /// Admit a task directly. Read the brief from stdin.
     #[command(name = "task.add")]
-    TaskAdd {
-        /// Project key or display name. Defaults to the caller's T3 project.
-        project: Option<String>,
-        #[arg(long)]
-        repository: Option<String>,
-        #[arg(long)]
-        id: Option<String>,
-        #[arg(long)]
-        reference: Option<String>,
-        /// Review an existing GitHub PR at its expected head.
-        #[arg(long, num_args = 2, value_names = ["PR_URL", "HEAD"])]
-        review: Vec<String>,
-        /// Read the external author declaration as JSON.
-        #[arg(long, requires = "review", value_name = "FILE")]
-        author_declaration: Option<PathBuf>,
-        /// Read a batch manifest as JSON.
-        #[arg(long, conflicts_with_all = ["review", "planning_commit"], value_name = "PATH")]
-        manifest: Option<PathBuf>,
-        /// Match this exact published integration tip at report-only admission.
-        #[arg(long)]
-        planning_commit: Option<Head>,
-    },
+    TaskAdd(Box<TaskAddArgs>),
+}
+
+#[derive(Args)]
+pub(super) struct TaskAddArgs {
+    /// Project key or display name. Defaults to the caller's T3 project.
+    project: Option<String>,
+    #[arg(long)]
+    repository: Option<String>,
+    #[arg(long)]
+    id: Option<String>,
+    #[arg(long)]
+    reference: Option<String>,
+    /// Review an existing GitHub PR at its expected head.
+    #[arg(long, num_args = 2, value_names = ["PR_URL", "HEAD"])]
+    review: Vec<String>,
+    /// Read the external author declaration as JSON.
+    #[arg(long, requires = "review", value_name = "FILE")]
+    author_declaration: Option<PathBuf>,
+    /// Read a batch manifest as JSON.
+    #[arg(long, conflicts_with_all = ["review", "planning_commit"], value_name = "PATH")]
+    manifest: Option<PathBuf>,
+    /// Match this exact published integration tip at report-only admission.
+    #[arg(long)]
+    planning_commit: Option<Head>,
+}
+
+#[derive(Subcommand)]
+pub(super) enum DecisionAction {
     /// List operator decisions.
     #[command(name = "decision.list")]
-    DecisionList {
+    List {
         project: Option<String>,
         #[arg(long)]
         pending: bool,
@@ -672,7 +719,7 @@ pub(super) enum Action {
         name = "decision.add",
         override_usage = "nucleus decision.add [OPTIONS] [PROJECT] <QUESTION>"
     )]
-    DecisionAdd {
+    Add {
         #[arg(required = true, num_args = 1..=2, hide = true)]
         args: Vec<String>,
         #[arg(long = "option", required = true, value_parser = decision_option)]
@@ -680,7 +727,7 @@ pub(super) enum Action {
     },
     /// Answer an Inbox decision on the operator's instruction, or relay their exact words.
     #[command(name = "decision.answer")]
-    DecisionAnswer {
+    Answer {
         project: String,
         id: String,
         #[arg(required_unless_present = "answer")]
@@ -699,29 +746,59 @@ pub(super) enum Action {
     },
 }
 
+#[derive(Subcommand)]
+pub(super) enum Action {
+    #[command(flatten)]
+    PlannerMessage(PlannerMessageAction),
+    #[command(flatten)]
+    Project(ProjectAction),
+    #[command(flatten)]
+    Settings(SettingsAction),
+    #[command(flatten)]
+    Profile(ProfileAction),
+    #[command(flatten)]
+    CheckoutHold(CheckoutHoldAction),
+    #[command(flatten)]
+    PlanLane(PlanLaneAction),
+    #[command(flatten)]
+    SequenceEdit(SequenceEditAction),
+    #[command(flatten)]
+    SequenceControl(SequenceControlAction),
+    #[command(flatten)]
+    MilestoneEdit(MilestoneEditAction),
+    #[command(flatten)]
+    MilestoneLifecycle(MilestoneLifecycleAction),
+    #[command(flatten)]
+    Item(ItemAction),
+    #[command(flatten)]
+    Decision(DecisionAction),
+}
+
 impl Action {
     pub(super) fn uses_ticket(&self) -> bool {
         matches!(
             self,
-            Self::LaneGet { .. }
-                | Self::LanePut {
-                    ticket: Some(_),
-                    ..
-                }
+            Self::PlanLane(
+                PlanLaneAction::LaneGet { .. }
+                    | PlanLaneAction::LanePut {
+                        ticket: Some(_),
+                        ..
+                    }
+            )
         )
     }
 
     pub(super) async fn run_ticket(self) -> Result<()> {
         let (method, project, key, ticket, body) = match self {
-            Self::LaneGet {
+            Self::PlanLane(PlanLaneAction::LaneGet {
                 project,
                 key,
                 ticket,
-            } => (Method::GET, project, key, ticket, None),
-            Self::LanePut {
+            }) => (Method::GET, project, key, ticket, None),
+            Self::PlanLane(PlanLaneAction::LanePut {
                 args,
                 ticket: Some(ticket),
-            } => {
+            }) => {
                 let [project, key, version]: [String; 3] = args.try_into().map_err(|_| {
                     "run-ticket lane.put requires PROJECT KEY VERSION and reads the Markdown from stdin"
                 })?;
@@ -753,31 +830,43 @@ impl Action {
         Ok(())
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "keep each CLI verb next to its complete wire request"
-    )]
     pub(super) fn request(self) -> Result<(Method, String, Option<Value>)> {
-        use Action as A;
-        let (method, project, path, body) = match self {
-            A::McpTokenCreate { name } => {
-                return Ok((
-                    Method::POST,
-                    "/v1/settings/mcp-tokens".into(),
-                    Some(json!({"name": name})),
-                ));
-            }
-            A::McpTokenList => return Ok((Method::GET, "/v1/settings/mcp-tokens".into(), None)),
-            A::McpTokenRevoke { id_or_name } => {
+        match self {
+            Self::PlannerMessage(action) => action.request(),
+            Self::Project(action) => action.request(),
+            Self::Settings(action) => action.request(),
+            Self::Profile(action) => action.request(),
+            Self::CheckoutHold(action) => action.request(),
+            Self::PlanLane(action) => action.request(),
+            Self::SequenceEdit(action) => action.request(),
+            Self::SequenceControl(action) => action.request(),
+            Self::MilestoneEdit(action) => action.request(),
+            Self::MilestoneLifecycle(action) => action.request(),
+            Self::Item(action) => action.request(),
+            Self::Decision(action) => action.request(),
+        }
+    }
+}
+
+impl PlannerMessageAction {
+    fn request(self) -> Result<(Method, String, Option<Value>)> {
+        match self {
+            Self::McpTokenCreate { name } => Ok((
+                Method::POST,
+                "/v1/settings/mcp-tokens".into(),
+                Some(json!({"name": name})),
+            )),
+            Self::McpTokenList => Ok((Method::GET, "/v1/settings/mcp-tokens".into(), None)),
+            Self::McpTokenRevoke { id_or_name } => {
                 let mut url = Url::parse("http://localhost/v1/settings/mcp-tokens/")?;
                 url.path_segments_mut()
                     .map_err(|()| "invalid URL")?
                     .pop_if_empty()
                     .push(&id_or_name)
                     .push("revoke");
-                return Ok((Method::POST, url.path().to_owned(), None));
+                Ok((Method::POST, url.path().to_owned(), None))
             }
-            A::Tell {
+            Self::Tell {
                 project,
                 text,
                 additional_projects,
@@ -810,66 +899,136 @@ impl Action {
                             .collect::<Vec<_>>()
                     )
                 };
-                return Ok((
+                Ok((
                     Method::POST,
                     "/v1/planning/tell".into(),
                     Some(json!({"to": to, "text": text})),
-                ));
+                ))
             }
-            A::Reply { handle, text } => {
+            Self::Reply { handle, text } => {
                 let text = reply_text(text, io::stdin().lock())?;
-                return Ok(reply_request(&handle, &text));
+                Ok(reply_request(&handle, &text))
             }
-            A::PlannerClaim => return Ok((Method::POST, "/v1/planning/claim".into(), None)),
-            A::LaneGet { .. } => return Err("use an authenticated report ticket".into()),
-            A::DispatchGet => return Ok((Method::GET, "/v1/settings/dispatch".into(), None)),
-            A::DispatchSet { revision, reason } => {
-                return settings_request("dispatch", &revision, &reason, io::stdin().lock());
+            Self::PlannerClaim => Ok((Method::POST, "/v1/planning/claim".into(), None)),
+        }
+    }
+}
+
+impl ProjectAction {
+    fn request(self) -> Result<(Method, String, Option<Value>)> {
+        match self {
+            Self::ProjectArchive { project, reason } => Ok((
+                Method::POST,
+                planning_path(Some(&project), "archive")?,
+                Some(json!({ "reason": reason })),
+            )),
+            Self::ProjectRestore { project, reason } => Ok((
+                Method::POST,
+                planning_path(Some(&project), "restore")?,
+                Some(json!({ "reason": reason })),
+            )),
+            Self::ProjectsGet => Ok((Method::GET, "/v1/settings/projects".into(), None)),
+            Self::ProjectUpdate {
+                project,
+                revision,
+                reason,
+            } => project_update_request(&project, &revision, &reason, io::stdin().lock()),
+            Self::ProjectReassign {
+                origin,
+                to_project,
+                revision,
+                reason,
+            } => Ok(project_edit_request(
+                &revision,
+                &reason,
+                &json!({
+                    "action": "reassign", "origin": origin, "toProject": to_project,
+                }),
+            )),
+            Self::ProjectClearPlanner {
+                project,
+                revision,
+                reason,
+            } => Ok(project_edit_request(
+                &revision,
+                &reason,
+                &json!({
+                    "action": "clear-planner", "project": project,
+                }),
+            )),
+            Self::ProjectRemovePreview { project } => {
+                Ok((Method::GET, removal_path(&project)?, None))
             }
-            A::HostsGet => return Ok((Method::GET, "/v1/settings/hosts".into(), None)),
-            A::HostsSet { revision, reason } => {
-                return settings_request("hosts", &revision, &reason, io::stdin().lock());
+            Self::ProjectRemove {
+                project,
+                digest,
+                reason,
+            } => Ok((
+                Method::POST,
+                removal_path(&project)?,
+                Some(json!({"digest": digest, "reason": reason})),
+            )),
+        }
+    }
+}
+
+impl SettingsAction {
+    fn request(self) -> Result<(Method, String, Option<Value>)> {
+        match self {
+            Self::DispatchGet => Ok((Method::GET, "/v1/settings/dispatch".into(), None)),
+            Self::DispatchSet { revision, reason } => {
+                settings_request("dispatch", &revision, &reason, io::stdin().lock())
             }
-            A::StorageGet => return Ok((Method::GET, "/v1/settings/storage".into(), None)),
-            A::StorageSet { revision, reason } => {
-                return settings_request("storage", &revision, &reason, io::stdin().lock());
+            Self::HostsGet => Ok((Method::GET, "/v1/settings/hosts".into(), None)),
+            Self::HostsSet { revision, reason } => {
+                settings_request("hosts", &revision, &reason, io::stdin().lock())
             }
-            A::ProfilesGet => return Ok((Method::GET, "/v1/settings/profiles".into(), None)),
-            A::ProfilesSet { revision, reason } => {
-                return settings_request("profiles", &revision, &reason, io::stdin().lock());
+            Self::StorageGet => Ok((Method::GET, "/v1/settings/storage".into(), None)),
+            Self::StorageSet { revision, reason } => {
+                settings_request("storage", &revision, &reason, io::stdin().lock())
             }
-            A::ProfilesPauses => {
-                return Ok((Method::GET, "/v1/settings/profiles/pauses".into(), None));
+            Self::BoardRevokePreview => Ok((Method::GET, "/v1/planner/board/revoke".into(), None)),
+            Self::BoardRevoke { revision, reason } => Ok((
+                Method::POST,
+                "/v1/planner/board/revoke".into(),
+                Some(json!({"revision": revision, "reason": reason})),
+            )),
+        }
+    }
+}
+
+impl ProfileAction {
+    fn request(self) -> Result<(Method, String, Option<Value>)> {
+        match self {
+            Self::ProfilesGet => Ok((Method::GET, "/v1/settings/profiles".into(), None)),
+            Self::ProfilesSet { revision, reason } => {
+                settings_request("profiles", &revision, &reason, io::stdin().lock())
             }
-            A::ProfilesPause {
+            Self::ProfilesPauses => Ok((Method::GET, "/v1/settings/profiles/pauses".into(), None)),
+            Self::ProfilesPause {
                 group,
                 until_ms,
                 reason,
-            } => return Ok(pause_request("record", &group, until_ms, &reason)),
-            A::ProfilesClearPause {
+            } => Ok(pause_request("record", &group, until_ms, &reason)),
+            Self::ProfilesClearPause {
                 group,
                 expected_until_ms,
                 reason,
-            } => {
-                return Ok(pause_request(
-                    "clear_fallback",
-                    &group,
-                    expected_until_ms,
-                    &reason,
-                ));
-            }
-            A::BoardRevokePreview => {
-                return Ok((Method::GET, "/v1/planner/board/revoke".into(), None));
-            }
-            A::BoardRevoke { revision, reason } => {
-                return Ok((
-                    Method::POST,
-                    "/v1/planner/board/revoke".into(),
-                    Some(json!({"revision": revision, "reason": reason})),
-                ));
-            }
-            A::PlannerActions => return Ok((Method::GET, "/v1/planner/actions".into(), None)),
-            A::CheckoutCleanup { id } => {
+            } => Ok(pause_request(
+                "clear_fallback",
+                &group,
+                expected_until_ms,
+                &reason,
+            )),
+            Self::PlannerActions => Ok((Method::GET, "/v1/planner/actions".into(), None)),
+        }
+    }
+}
+
+impl CheckoutHoldAction {
+    fn request(self) -> Result<(Method, String, Option<Value>)> {
+        match self {
+            Self::CheckoutCleanup { id } => {
                 let path = if let Some(id) = id {
                     format!(
                         "/v1/planner/tasks/{}/checkout-cleanup",
@@ -878,9 +1037,9 @@ impl Action {
                 } else {
                     "/v1/planner/checkout-cleanup".into()
                 };
-                return Ok((Method::GET, path, None));
+                Ok((Method::GET, path, None))
             }
-            A::CheckoutDispose {
+            Self::CheckoutDispose {
                 id,
                 obligation_id,
                 reason,
@@ -891,7 +1050,7 @@ impl Action {
                     || json!({"outcome": "removed"}),
                     |location| json!({"outcome": "retained", "location": location}),
                 );
-                return Ok((
+                Ok((
                     Method::POST,
                     format!(
                         "/v1/planner/tasks/{}/checkout-cleanup",
@@ -900,106 +1059,48 @@ impl Action {
                     Some(
                         json!({"obligationId": obligation_id, "reason": reason, "disposition": disposition}),
                     ),
-                ));
+                ))
             }
-            A::ProjectsGet => return Ok((Method::GET, "/v1/settings/projects".into(), None)),
-            A::ProjectUpdate {
-                project,
-                revision,
-                reason,
-            } => {
-                return project_update_request(&project, &revision, &reason, io::stdin().lock());
-            }
-            A::ProjectReassign {
-                origin,
-                to_project,
-                revision,
-                reason,
-            } => {
-                return Ok(project_edit_request(
-                    &revision,
-                    &reason,
-                    &json!({
-                        "action": "reassign", "origin": origin, "toProject": to_project,
-                    }),
-                ));
-            }
-            A::ProjectClearPlanner {
-                project,
-                revision,
-                reason,
-            } => {
-                return Ok(project_edit_request(
-                    &revision,
-                    &reason,
-                    &json!({
-                        "action": "clear-planner", "project": project,
-                    }),
-                ));
-            }
-            A::ProjectRemovePreview { project } => {
-                return Ok((Method::GET, removal_path(&project)?, None));
-            }
-            A::ProjectRemove {
-                project,
-                digest,
-                reason,
-            } => {
-                return Ok((
-                    Method::POST,
-                    removal_path(&project)?,
-                    Some(json!({"digest": digest, "reason": reason})),
-                ));
-            }
-            A::MergeHoldRelease {
+            Self::MergeHoldRelease {
                 id,
                 version,
                 hold_id,
                 reason,
-            } => {
-                return Ok((
-                    Method::POST,
-                    format!(
-                        "/v1/planner/tasks/{}/merge-hold/release",
-                        super::task_segment(&id)?
-                    ),
-                    Some(json!({
-                        "version": version,
-                        "holdId": hold_id,
-                        "reason": reason,
-                    })),
-                ));
-            }
-            A::MergeHoldAmend {
+            } => Ok((
+                Method::POST,
+                format!(
+                    "/v1/planner/tasks/{}/merge-hold/release",
+                    super::task_segment(&id)?
+                ),
+                Some(json!({
+                    "version": version,
+                    "holdId": hold_id,
+                    "reason": reason,
+                })),
+            )),
+            Self::MergeHoldAmend {
                 id,
                 version,
                 hold_id,
                 reason,
                 brief_version,
-            } => {
-                return merge_hold_amend_request(
-                    &id,
-                    version,
-                    &hold_id,
-                    &reason,
-                    stdin_brief()?,
-                    brief_version,
-                );
-            }
-            A::ProjectArchive { project, reason } => (
-                Method::POST,
-                Some(project),
-                "archive".into(),
-                Some(json!({ "reason": reason })),
+            } => merge_hold_amend_request(
+                &id,
+                version,
+                &hold_id,
+                &reason,
+                stdin_brief()?,
+                brief_version,
             ),
-            A::ProjectRestore { project, reason } => (
-                Method::POST,
-                Some(project),
-                "restore".into(),
-                Some(json!({ "reason": reason })),
-            ),
-            A::PlanGet { project } => (Method::GET, project, "plan".into(), None),
-            A::PlanSet { args } => {
+        }
+    }
+}
+
+impl PlanLaneAction {
+    fn request(self) -> Result<(Method, String, Option<Value>)> {
+        let (method, project, path, body) = match self {
+            Self::PlanGet { project } => (Method::GET, project, "plan".into(), None),
+            Self::PlanSet { args } => {
                 let (project, [version]) = project_and_args(args)?;
                 let version = version.parse::<u64>()?;
                 let lanes: Vec<PlanLane> = serde_json::from_str(&stdin_text()?)?;
@@ -1010,7 +1111,8 @@ impl Action {
                     Some(json!({ "version": version, "lanes": lanes })),
                 )
             }
-            A::LanePut { args, .. } => {
+            Self::LaneGet { .. } => return Err("use an authenticated report ticket".into()),
+            Self::LanePut { args, .. } => {
                 let (project, [key, version, title, aim]) = project_and_args(args)?;
                 let version = version.parse::<u64>()?;
                 (
@@ -1022,7 +1124,15 @@ impl Action {
                     })),
                 )
             }
-            A::LaneSequenceGet { args } => {
+        };
+        Ok((method, planning_path(project.as_deref(), &path)?, body))
+    }
+}
+
+impl SequenceEditAction {
+    fn request(self) -> Result<(Method, String, Option<Value>)> {
+        let (method, project, path, body) = match self {
+            Self::LaneSequenceGet { args } => {
                 let (project, [key]) = project_and_args(args)?;
                 (
                     Method::GET,
@@ -1031,7 +1141,7 @@ impl Action {
                     None,
                 )
             }
-            A::LaneSequenceSet { args, reason } => {
+            Self::LaneSequenceSet { args, reason } => {
                 let (project, [key, revision]) = project_and_args(args)?;
                 let revision = revision.parse::<u64>()?;
                 let steps: Value = serde_json::from_str(&stdin_text()?)?;
@@ -1045,7 +1155,7 @@ impl Action {
                     Some(json!({"revision": revision, "steps": steps, "reason": reason})),
                 )
             }
-            A::SequenceStep(edit) => match edit {
+            Self::SequenceStep(edit) => match edit {
                 SequenceStepAction::Append { args, reason } => {
                     sequence_step_request(args, &reason, "append")?
                 }
@@ -1056,7 +1166,7 @@ impl Action {
                     sequence_step_request(args, &reason, "remove")?
                 }
             },
-            A::LaneSequenceAssess { args } => {
+            Self::LaneSequenceAssess { args } => {
                 let (project, [lane, lead]) = project_and_args(args)?;
                 (
                     Method::POST,
@@ -1069,7 +1179,7 @@ impl Action {
                     Some(serde_json::from_str(&stdin_text()?)?),
                 )
             }
-            A::LaneSequencePromoteStage { args } => {
+            Self::LaneSequencePromoteStage { args } => {
                 let (project, [lane]) = project_and_args(args)?;
                 (
                     Method::POST,
@@ -1078,7 +1188,15 @@ impl Action {
                     Some(serde_json::from_str(&stdin_text()?)?),
                 )
             }
-            A::LaneSequenceHandoff { args } => {
+        };
+        Ok((method, planning_path(project.as_deref(), &path)?, body))
+    }
+}
+
+impl SequenceControlAction {
+    fn request(self) -> Result<(Method, String, Option<Value>)> {
+        let (method, project, path, body) = match self {
+            Self::SequenceHandoff { args } => {
                 let (project, [lane]) = project_and_args(args)?;
                 (
                     Method::PUT,
@@ -1087,7 +1205,7 @@ impl Action {
                     Some(serde_json::from_str(&stdin_text()?)?),
                 )
             }
-            A::LaneCheckinAnswer {
+            Self::CheckinAnswer {
                 args,
                 reason,
                 relayed,
@@ -1105,7 +1223,7 @@ impl Action {
                     Some(json!({"optionId": option, "reason": reason, "relayed": relayed})),
                 )
             }
-            A::LaneWakeupAcknowledge { args } => {
+            Self::WakeupAcknowledge { args } => {
                 let (project, [id]) = project_and_args(args)?;
                 (
                     Method::POST,
@@ -1114,7 +1232,7 @@ impl Action {
                     None,
                 )
             }
-            A::LaneSequenceAuthorize {
+            Self::SequenceAuthorize {
                 args,
                 reason,
                 relayed,
@@ -1136,7 +1254,7 @@ impl Action {
                     Some(body),
                 )
             }
-            A::LaneSequenceRevoke {
+            Self::SequenceRevoke {
                 args,
                 reason,
                 relayed,
@@ -1157,7 +1275,7 @@ impl Action {
                     ),
                 )
             }
-            A::LaneStatus { args, note } => {
+            Self::Status { args, note } => {
                 let (project, [key, status]) = project_and_args(args)?;
                 if !matches!(status.as_str(), "open" | "done" | "dropped") {
                     return Err("lane status must be open, done or dropped".into());
@@ -1169,28 +1287,32 @@ impl Action {
                     Some(json!({ "status": status, "note": note })),
                 )
             }
-            A::MilestoneList { project } => {
-                return Ok((
-                    Method::GET,
-                    milestone_path(project.as_deref(), "milestones")?,
-                    None,
-                ));
-            }
-            A::MilestoneGet { args } => {
+        };
+        Ok((method, planning_path(project.as_deref(), &path)?, body))
+    }
+}
+
+impl MilestoneEditAction {
+    fn request(self) -> Result<(Method, String, Option<Value>)> {
+        match self {
+            Self::List { project } => Ok((
+                Method::GET,
+                milestone_path(project.as_deref(), "milestones")?,
+                None,
+            )),
+            Self::Get { args } => {
                 let (project, [id]) = project_and_args(args)?;
-                return Ok((
+                Ok((
                     Method::GET,
                     milestone_path(project.as_deref(), &format!("milestones/{}", segment(&id)?))?,
                     None,
-                ));
+                ))
             }
-            A::MilestoneAdd {
+            Self::Add {
                 project,
                 request_id,
-            } => {
-                return milestone_add_request(project.as_deref(), request_id, io::stdin().lock());
-            }
-            A::MilestoneEdit { args, request_id } => {
+            } => milestone_add_request(project.as_deref(), request_id, io::stdin().lock()),
+            Self::Edit { args, request_id } => {
                 let (project, [id, revision]) = project_and_args(args)?;
                 let revision = revision.parse::<i64>()?;
                 let mut payload: Map<String, Value> = serde_json::from_str(&stdin_text()?)
@@ -1203,29 +1325,29 @@ impl Action {
                     payload.insert("revision".into(), json!(revision));
                 }
                 merge_milestone_request_id(&mut payload, request_id)?;
-                return Ok((
+                Ok((
                     Method::PUT,
                     milestone_path(project.as_deref(), &format!("milestones/{}", segment(&id)?))?,
                     Some(Value::Object(payload)),
-                ));
+                ))
             }
-            A::MilestoneLaneAdd { args, request_id } => {
+            Self::LaneAdd { args, request_id } => {
                 let (project, [id, revision, lane]) = project_and_args(args)?;
                 let revision = revision.parse::<i64>()?;
                 let body = with_optional_request_id(
                     json!({ "revision": revision, "lane": lane }),
                     request_id,
                 );
-                return Ok((
+                Ok((
                     Method::POST,
                     milestone_path(
                         project.as_deref(),
                         &format!("milestones/{}/lanes", segment(&id)?),
                     )?,
                     Some(body),
-                ));
+                ))
             }
-            A::MilestoneLaneRemove {
+            Self::LaneRemove {
                 args,
                 reason,
                 request_id,
@@ -1236,69 +1358,58 @@ impl Action {
                     json!({ "revision": revision, "reason": reason }),
                     request_id,
                 );
-                return Ok((
+                Ok((
                     Method::DELETE,
                     milestone_path(
                         project.as_deref(),
                         &format!("milestones/{}/lanes/{}", segment(&id)?, segment(&lane)?),
                     )?,
                     Some(body),
-                ));
+                ))
             }
-            A::MilestoneReopen {
+        }
+    }
+}
+
+fn milestone_post(
+    args: Vec<String>,
+    action: &str,
+    reason: Option<String>,
+    request_id: Option<String>,
+) -> Result<(Method, String, Option<Value>)> {
+    let (project, [id, revision]) = project_and_args(args)?;
+    let revision = revision.parse::<i64>()?;
+    let mut payload = json!({ "revision": revision });
+    if let Some(reason) = reason {
+        payload["reason"] = Value::String(reason);
+    }
+    Ok((
+        Method::POST,
+        milestone_path(
+            project.as_deref(),
+            &format!("milestones/{}/{action}", segment(&id)?),
+        )?,
+        Some(with_optional_request_id(payload, request_id)),
+    ))
+}
+
+impl MilestoneLifecycleAction {
+    fn request(self) -> Result<(Method, String, Option<Value>)> {
+        match self {
+            Self::Reopen {
                 args,
                 reason,
                 request_id,
-            } => {
-                let (project, [id, revision]) = project_and_args(args)?;
-                let revision = revision.parse::<i64>()?;
-                let body = with_optional_request_id(
-                    json!({ "revision": revision, "reason": reason }),
-                    request_id,
-                );
-                return Ok((
-                    Method::POST,
-                    milestone_path(
-                        project.as_deref(),
-                        &format!("milestones/{}/reopen", segment(&id)?),
-                    )?,
-                    Some(body),
-                ));
+            } => milestone_post(args, "reopen", Some(reason), request_id),
+            Self::Activate { args, request_id } => {
+                milestone_post(args, "activate", None, request_id)
             }
-            A::MilestoneActivate { args, request_id } => {
-                let (project, [id, revision]) = project_and_args(args)?;
-                let revision = revision.parse::<i64>()?;
-                let body = with_optional_request_id(json!({ "revision": revision }), request_id);
-                return Ok((
-                    Method::POST,
-                    milestone_path(
-                        project.as_deref(),
-                        &format!("milestones/{}/activate", segment(&id)?),
-                    )?,
-                    Some(body),
-                ));
-            }
-            A::MilestoneCancel {
+            Self::Cancel {
                 args,
                 reason,
                 request_id,
-            } => {
-                let (project, [id, revision]) = project_and_args(args)?;
-                let revision = revision.parse::<i64>()?;
-                let body = with_optional_request_id(
-                    json!({ "revision": revision, "reason": reason }),
-                    request_id,
-                );
-                return Ok((
-                    Method::POST,
-                    milestone_path(
-                        project.as_deref(),
-                        &format!("milestones/{}/cancel", segment(&id)?),
-                    )?,
-                    Some(body),
-                ));
-            }
-            A::MilestoneClose {
+            } => milestone_post(args, "cancel", Some(reason), request_id),
+            Self::Close {
                 args,
                 outcome,
                 reason,
@@ -1332,36 +1443,72 @@ impl Action {
                 if let Some(relayed) = relayed {
                     payload["relayed"] = Value::String(relayed);
                 }
-                let body = with_optional_request_id(payload, request_id);
-                return Ok((
+                Ok((
                     Method::POST,
                     milestone_path(
                         project.as_deref(),
                         &format!("milestones/{}/close", segment(&id)?),
                     )?,
-                    Some(body),
-                ));
+                    Some(with_optional_request_id(payload, request_id)),
+                ))
             }
-            A::MilestoneWakeups { project } => {
-                return Ok((
-                    Method::GET,
-                    milestone_path(project.as_deref(), "milestones/wakeups")?,
-                    None,
-                ));
-            }
-            A::MilestoneWakeupAcknowledge { args } => {
+            Self::Wakeups { project } => Ok((
+                Method::GET,
+                milestone_path(project.as_deref(), "milestones/wakeups")?,
+                None,
+            )),
+            Self::WakeupAcknowledge { args } => {
                 let (project, [id]) = project_and_args(args)?;
-                return Ok((
+                Ok((
                     Method::POST,
                     milestone_path(
                         project.as_deref(),
                         &format!("milestones/wakeups/{}/acknowledge", segment(&id)?),
                     )?,
                     None,
-                ));
+                ))
             }
-            A::ItemList { project } => (Method::GET, project, "items".into(), None),
-            A::ItemAdd { args, lanes } => {
+        }
+    }
+}
+
+impl TaskAddArgs {
+    fn into_request(self) -> Result<(Method, Option<String>, String, Option<Value>)> {
+        let manifest = self
+            .manifest
+            .map(|path| -> Result<Value> { Ok(serde_json::from_slice(&std::fs::read(path)?)?) })
+            .transpose()?;
+        let author_declaration = self
+            .author_declaration
+            .map(read_author_declaration)
+            .transpose()?;
+        let review = match self.review.as_slice() {
+            [url, head] => Some(json!({"url": url, "head": head})),
+            _ => None,
+        };
+        Ok((
+            Method::POST,
+            self.project,
+            "tasks".into(),
+            Some(json!({
+                "id": self.id,
+                "reference": self.reference,
+                "repository": self.repository,
+                "brief": stdin_brief()?,
+                "planningCommit": self.planning_commit,
+                "manifest": manifest,
+                "authorDeclaration": author_declaration,
+                "review": review,
+            })),
+        ))
+    }
+}
+
+impl ItemAction {
+    fn request(self) -> Result<(Method, String, Option<Value>)> {
+        let (method, project, path, body) = match self {
+            Self::ItemList { project } => (Method::GET, project, "items".into(), None),
+            Self::ItemAdd { args, lanes } => {
                 let (project, [kind, title]) = project_and_args(args)?;
                 if !matches!(kind.as_str(), "lead" | "papercut") {
                     return Err("item kind must be lead or papercut".into());
@@ -1375,7 +1522,7 @@ impl Action {
                     ),
                 )
             }
-            A::ItemEdit { args, lanes } => {
+            Self::ItemEdit { args, lanes } => {
                 let (project, [id, title]) = project_and_args(args)?;
                 (
                     Method::PUT,
@@ -1384,7 +1531,7 @@ impl Action {
                     Some(json!({ "title": title, "body": stdin_text()?, "lanes": lanes })),
                 )
             }
-            A::ItemPark { args, revisit_at } => {
+            Self::ItemPark { args, revisit_at } => {
                 let (project, [id, reason]) = project_and_args(args)?;
                 (
                     Method::POST,
@@ -1393,7 +1540,7 @@ impl Action {
                     Some(json!({ "reason": reason, "revisitAt": revisit_at })),
                 )
             }
-            A::ItemDrop {
+            Self::ItemDrop {
                 args,
                 reason,
                 disposition,
@@ -1406,7 +1553,7 @@ impl Action {
                     Some(json!({ "reason": reason, "disposition": disposition })),
                 )
             }
-            A::ItemReopen {
+            Self::ItemReopen {
                 args,
                 note,
                 version,
@@ -1419,7 +1566,7 @@ impl Action {
                     Some(json!({ "note": note, "version": version })),
                 )
             }
-            A::ItemPromote {
+            Self::ItemPromote {
                 args,
                 complexity,
                 repository,
@@ -1437,37 +1584,22 @@ impl Action {
                     Some(body),
                 )
             }
-            A::TaskAdd {
-                project,
-                repository,
-                id,
-                reference,
-                review,
-                author_declaration,
-                planning_commit,
-                manifest,
-            } => (
-                Method::POST,
-                project,
-                "tasks".into(),
-                Some(json!({
-                    "id": id, "reference": reference, "repository": repository, "brief": stdin_brief()?,
-                    "planningCommit": planning_commit,
-                    "manifest": manifest.map(|path| -> Result<Value> { Ok(serde_json::from_slice(&std::fs::read(path)?)?) }).transpose()?,
-                    "authorDeclaration": author_declaration.map(read_author_declaration).transpose()?,
-                    "review": match review.as_slice() {
-                        [url, head] => Some(json!({"url": url, "head": head})),
-                        _ => None,
-                    },
-                })),
-            ),
-            A::DecisionList { project, pending } => (
+            Self::TaskAdd(args) => args.into_request()?,
+        };
+        Ok((method, planning_path(project.as_deref(), &path)?, body))
+    }
+}
+
+impl DecisionAction {
+    fn request(self) -> Result<(Method, String, Option<Value>)> {
+        let (method, project, path, body) = match self {
+            Self::List { project, pending } => (
                 Method::GET,
                 project,
                 format!("decisions?pending={pending}"),
                 None,
             ),
-            A::DecisionAdd { args, options } => {
+            Self::Add { args, options } => {
                 let (project, [question]) = project_and_args(args)?;
                 let input = DecisionInput { question, options };
                 input.validate()?;
@@ -1478,7 +1610,7 @@ impl Action {
                     Some(serde_json::to_value(input)?),
                 )
             }
-            A::DecisionAnswer {
+            Self::Answer {
                 project,
                 id,
                 option_id,
@@ -1786,7 +1918,10 @@ mod tests {
     use reqwest::Method;
     use serde_json::json;
 
-    use super::Action as Planning;
+    use super::{
+        Action as Planning, ItemAction, MilestoneEditAction, PlannerMessageAction, ProfileAction,
+        ProjectAction, SettingsAction,
+    };
     use crate::{Action, Cli};
 
     #[test]
@@ -1973,7 +2108,7 @@ mod tests {
             assert_eq!(body, None);
         }
         let parsed = request(&["dispatch.set", "revision-1", "--reason", "Asked in chat"]);
-        let Planning::DispatchSet { revision, reason } = parsed else {
+        let Planning::Settings(SettingsAction::DispatchSet { revision, reason }) = parsed else {
             panic!("expected dispatch.set");
         };
         let send =
@@ -1996,7 +2131,7 @@ mod tests {
             assert!(Cli::try_parse_from(["nucleus", verb, "--reason", "No revision"]).is_err());
         }
         let parsed = request(&["hosts.set", "rev-h", "--reason", "Move T3 port"]);
-        let Planning::HostsSet { revision, reason } = parsed else {
+        let Planning::Settings(SettingsAction::HostsSet { revision, reason }) = parsed else {
             panic!("expected hosts.set");
         };
         let (method, path, body) = super::settings_request(
@@ -2018,7 +2153,7 @@ mod tests {
             })
         );
         let parsed = request(&["storage.set", "rev-s", "--reason", "Tune retention"]);
-        let Planning::StorageSet { revision, reason } = parsed else {
+        let Planning::Settings(SettingsAction::StorageSet { revision, reason }) = parsed else {
             panic!("expected storage.set");
         };
         let (method, path, body) = super::settings_request(
@@ -2085,7 +2220,7 @@ mod tests {
                 (Method::GET, path.into(), None)
             );
         }
-        let Planning::ProfilesSet { revision, reason } =
+        let Planning::Profile(ProfileAction::ProfilesSet { revision, reason }) =
             action(&["profiles.set", "revision-1", "--reason", "Asked in chat"])
         else {
             panic!("expected profiles.set");
@@ -2278,11 +2413,11 @@ mod tests {
         assert!(
             Cli::try_parse_from(["nucleus", "project.update", "project-a", "revision-1"]).is_err()
         );
-        let Planning::ProjectUpdate {
+        let Planning::Project(ProjectAction::ProjectUpdate {
             project,
             revision,
             reason,
-        } = parse(&[
+        }) = parse(&[
             "project.update",
             "project-a",
             "revision-1",
@@ -2405,7 +2540,11 @@ mod tests {
         let case = &shared_reply_fixtures()["stdinReply"];
         let parsed = Cli::try_parse_from(std::iter::once("nucleus").chain(fixture_argv(case)))
             .expect("stdin reply");
-        let Action::Planning(Planning::Reply { handle, text }) = parsed.action else {
+        let Action::Planning(Planning::PlannerMessage(PlannerMessageAction::Reply {
+            handle,
+            text,
+        })) = parsed.action
+        else {
             panic!("expected a reply");
         };
         assert_eq!(text, "-");
@@ -2514,7 +2653,9 @@ mod tests {
                     .chain(["--lane", "interface"]),
             )
             .expect("item.add");
-            let Action::Planning(Planning::ItemAdd { args, lanes }) = parsed.action else {
+            let Action::Planning(Planning::Item(ItemAction::ItemAdd { args, lanes })) =
+                parsed.action
+            else {
                 panic!("expected item.add");
             };
             let (project, [kind, title]) = super::project_and_args(args).expect("item arguments");
@@ -2544,28 +2685,16 @@ mod tests {
             Option<serde_json::Value>,
         )>,
     ) {
-        #[inline(never)]
-        fn parse_request(argv: &[&str]) -> (Method, String, Option<serde_json::Value>) {
+        for (argv, expected_method, expected_path, expected_body) in cases {
             let parsed = Cli::try_parse_from(argv).expect("milestone command");
             let Action::Planning(action) = parsed.action else {
                 panic!("expected planning action");
             };
-            action.request().expect("milestone request")
+            let (method, path, body) = action.request().expect("milestone request");
+            assert_eq!(method, expected_method);
+            assert_eq!(path, expected_path);
+            assert_eq!(body, expected_body);
         }
-
-        std::thread::Builder::new()
-            .stack_size(8 * 1024 * 1024)
-            .spawn(move || {
-                for (argv, expected_method, expected_path, expected_body) in cases {
-                    let (method, path, body) = parse_request(argv);
-                    assert_eq!(method, expected_method);
-                    assert_eq!(path, expected_path);
-                    assert_eq!(body, expected_body);
-                }
-            })
-            .expect("spawn CLI parser test thread")
-            .join()
-            .expect("CLI parser test thread");
     }
 
     #[test]
@@ -2714,57 +2843,50 @@ mod tests {
 
     #[test]
     fn milestone_add_requires_request_id_unless_supplied_on_stdin() {
-        std::thread::Builder::new()
-            .stack_size(8 * 1024 * 1024)
-            .spawn(|| {
-                let missing = Cli::try_parse_from(["nucleus", "milestone.add", "product"]).unwrap();
-                let Action::Planning(super::Action::MilestoneAdd {
-                    project,
-                    request_id,
-                }) = missing.action
-                else {
-                    panic!("expected milestone.add action");
-                };
-                let err = super::milestone_add_request(
-                    project.as_deref(),
-                    request_id,
-                    r#"{"title":"No Key","targetKind":"checkpoint"}"#.as_bytes(),
-                )
-                .unwrap_err()
-                .to_string();
-                assert!(err.contains("requestId"));
+        let missing = Cli::try_parse_from(["nucleus", "milestone.add", "product"]).unwrap();
+        let Action::Planning(super::Action::MilestoneEdit(MilestoneEditAction::Add {
+            project,
+            request_id,
+        })) = missing.action
+        else {
+            panic!("expected milestone.add action");
+        };
+        let err = super::milestone_add_request(
+            project.as_deref(),
+            request_id,
+            r#"{"title":"No Key","targetKind":"checkpoint"}"#.as_bytes(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("requestId"));
 
-                let with_flag = Cli::try_parse_from([
-                    "nucleus",
-                    "milestone.add",
-                    "product",
-                    "--request-id",
-                    "cli-req-1",
-                ])
-                .unwrap();
-                let Action::Planning(super::Action::MilestoneAdd {
-                    project,
-                    request_id,
-                }) = with_flag.action
-                else {
-                    panic!("expected milestone.add action");
-                };
-                let (method, path, body) = super::milestone_add_request(
-                    project.as_deref(),
-                    request_id,
-                    r#"{"title":"Keyed","targetKind":"checkpoint"}"#.as_bytes(),
-                )
-                .unwrap();
-                assert_eq!(method, Method::POST);
-                assert_eq!(path, "/v1/projects/product/milestones");
-                assert_eq!(
-                    body.unwrap(),
-                    json!({"title":"Keyed","targetKind":"checkpoint","requestId":"cli-req-1"})
-                );
-            })
-            .expect("spawn CLI parser test thread")
-            .join()
-            .expect("CLI parser test thread");
+        let with_flag = Cli::try_parse_from([
+            "nucleus",
+            "milestone.add",
+            "product",
+            "--request-id",
+            "cli-req-1",
+        ])
+        .unwrap();
+        let Action::Planning(super::Action::MilestoneEdit(MilestoneEditAction::Add {
+            project,
+            request_id,
+        })) = with_flag.action
+        else {
+            panic!("expected milestone.add action");
+        };
+        let (method, path, body) = super::milestone_add_request(
+            project.as_deref(),
+            request_id,
+            r#"{"title":"Keyed","targetKind":"checkpoint"}"#.as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(method, Method::POST);
+        assert_eq!(path, "/v1/projects/product/milestones");
+        assert_eq!(
+            body.unwrap(),
+            json!({"title":"Keyed","targetKind":"checkpoint","requestId":"cli-req-1"})
+        );
     }
 
     #[test]
@@ -2891,6 +3013,445 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    const PLANNING_PARSER_GUARD_CASES: &[(&str, &[&str], bool)] = &[
+        ("mcp.token.create", &["mcp.token.create", "tok"], true),
+        ("mcp.token.list", &["mcp.token.list"], true),
+        ("mcp.token.revoke", &["mcp.token.revoke", "tok"], true),
+        ("tell", &["tell", "project", "hello"], true),
+        ("reply", &["reply", "r1234567", "ok"], true),
+        ("planner.claim", &["planner.claim"], true),
+        (
+            "project.archive",
+            &["project.archive", "project", "--reason", "done"],
+            true,
+        ),
+        (
+            "project.restore",
+            &["project.restore", "project", "--reason", "needed"],
+            true,
+        ),
+        ("projects.get", &["projects.get"], true),
+        (
+            "project.update",
+            &["project.update", "project", "rev-1", "--reason", "sync"],
+            false,
+        ),
+        (
+            "project.reassign",
+            &[
+                "project.reassign",
+                "owner/repo",
+                "project",
+                "rev-1",
+                "--reason",
+                "move",
+            ],
+            true,
+        ),
+        (
+            "project.clear-planner",
+            &[
+                "project.clear-planner",
+                "project",
+                "rev-1",
+                "--reason",
+                "clear",
+            ],
+            true,
+        ),
+        (
+            "project.remove-preview",
+            &["project.remove-preview", "project"],
+            true,
+        ),
+        (
+            "project.remove",
+            &[
+                "project.remove",
+                "project",
+                "digest-1",
+                "--reason",
+                "remove",
+            ],
+            true,
+        ),
+        ("dispatch.get", &["dispatch.get"], true),
+        (
+            "dispatch.set",
+            &["dispatch.set", "rev-1", "--reason", "tune"],
+            false,
+        ),
+        ("hosts.get", &["hosts.get"], true),
+        (
+            "hosts.set",
+            &["hosts.set", "rev-1", "--reason", "host"],
+            false,
+        ),
+        ("storage.get", &["storage.get"], true),
+        (
+            "storage.set",
+            &["storage.set", "rev-1", "--reason", "storage"],
+            false,
+        ),
+        ("board.revoke-preview", &["board.revoke-preview"], true),
+        (
+            "board.revoke",
+            &["board.revoke", "rev-1", "--reason", "revoke"],
+            true,
+        ),
+        ("profiles.get", &["profiles.get"], true),
+        (
+            "profiles.set",
+            &["profiles.set", "rev-1", "--reason", "profiles"],
+            false,
+        ),
+        ("profiles.pauses", &["profiles.pauses"], true),
+        (
+            "profiles.pause",
+            &["profiles.pause", "grp", "60000", "--reason", "limit"],
+            true,
+        ),
+        (
+            "profiles.clear-pause",
+            &[
+                "profiles.clear-pause",
+                "grp",
+                "60000",
+                "--reason",
+                "topped up",
+            ],
+            true,
+        ),
+        ("planner.actions", &["planner.actions"], true),
+        ("checkout.cleanup", &["checkout.cleanup"], true),
+        (
+            "checkout.dispose",
+            &[
+                "checkout.dispose",
+                "repo#1",
+                "--obligation-id",
+                "1",
+                "--reason",
+                "cleaned",
+                "--removed",
+            ],
+            true,
+        ),
+        (
+            "merge-hold.release",
+            &[
+                "merge-hold.release",
+                "repo#1",
+                "--version",
+                "1",
+                "--hold-id",
+                "mh_1",
+                "--reason",
+                "ok",
+            ],
+            true,
+        ),
+        (
+            "merge-hold.amend",
+            &[
+                "merge-hold.amend",
+                "repo#1",
+                "--version",
+                "1",
+                "--hold-id",
+                "mh_1",
+                "--reason",
+                "amend",
+            ],
+            false,
+        ),
+        ("plan.get", &["plan.get"], true),
+        ("plan.set", &["plan.set", "1"], false),
+        (
+            "lane.get",
+            &["lane.get", "project", "delivery", "--ticket", "/tmp/t.json"],
+            false,
+        ),
+        (
+            "lane.put",
+            &["lane.put", "project", "delivery", "1", "Title", "Aim"],
+            false,
+        ),
+        (
+            "lane.sequence.get",
+            &["lane.sequence.get", "project", "delivery"],
+            true,
+        ),
+        (
+            "lane.sequence.set",
+            &["lane.sequence.set", "project", "delivery", "1"],
+            false,
+        ),
+        (
+            "lane.sequence.step.append",
+            &["lane.sequence.step.append", "project", "delivery", "1"],
+            false,
+        ),
+        (
+            "lane.sequence.step.insert",
+            &[
+                "lane.sequence.step.insert",
+                "project",
+                "delivery",
+                "1",
+                "step-1",
+            ],
+            false,
+        ),
+        (
+            "lane.sequence.step.remove",
+            &[
+                "lane.sequence.step.remove",
+                "project",
+                "delivery",
+                "1",
+                "step-1",
+            ],
+            true,
+        ),
+        (
+            "lane.sequence.assess",
+            &["lane.sequence.assess", "project", "delivery", "lead-1"],
+            false,
+        ),
+        (
+            "lane.sequence.promote-stage",
+            &["lane.sequence.promote-stage", "project", "delivery"],
+            false,
+        ),
+        (
+            "lane.sequence.handoff",
+            &["lane.sequence.handoff", "project", "delivery"],
+            false,
+        ),
+        (
+            "lane.checkin.answer",
+            &[
+                "lane.checkin.answer",
+                "project",
+                "chk-1",
+                "continue",
+                "--reason",
+                "go",
+            ],
+            true,
+        ),
+        (
+            "lane.wakeup.acknowledge",
+            &["lane.wakeup.acknowledge", "project", "wu-1"],
+            true,
+        ),
+        (
+            "lane.sequence.authorize",
+            &[
+                "lane.sequence.authorize",
+                "project",
+                "delivery",
+                "1",
+                "--reason",
+                "go",
+            ],
+            true,
+        ),
+        (
+            "lane.sequence.revoke",
+            &[
+                "lane.sequence.revoke",
+                "project",
+                "delivery",
+                "1",
+                "--reason",
+                "stop",
+            ],
+            false,
+        ),
+        (
+            "lane.status",
+            &["lane.status", "project", "delivery", "open"],
+            true,
+        ),
+        ("milestone.list", &["milestone.list", "project"], true),
+        ("milestone.get", &["milestone.get", "project", "ms-1"], true),
+        (
+            "milestone.add",
+            &["milestone.add", "project", "--request-id", "req-1"],
+            false,
+        ),
+        (
+            "milestone.edit",
+            &["milestone.edit", "project", "ms-1", "1"],
+            false,
+        ),
+        (
+            "milestone.lane.add",
+            &["milestone.lane.add", "project", "ms-1", "1", "delivery"],
+            true,
+        ),
+        (
+            "milestone.lane.remove",
+            &[
+                "milestone.lane.remove",
+                "project",
+                "ms-1",
+                "1",
+                "delivery",
+                "--reason",
+                "drop",
+            ],
+            true,
+        ),
+        (
+            "milestone.reopen",
+            &[
+                "milestone.reopen",
+                "project",
+                "ms-1",
+                "1",
+                "--reason",
+                "reopen",
+            ],
+            true,
+        ),
+        (
+            "milestone.activate",
+            &["milestone.activate", "project", "ms-1", "1"],
+            true,
+        ),
+        (
+            "milestone.cancel",
+            &[
+                "milestone.cancel",
+                "project",
+                "ms-1",
+                "1",
+                "--reason",
+                "cancel",
+            ],
+            true,
+        ),
+        (
+            "milestone.close",
+            &[
+                "milestone.close",
+                "project",
+                "ms-1",
+                "1",
+                "--outcome",
+                "checked",
+                "--reason",
+                "ok",
+            ],
+            true,
+        ),
+        ("milestone.wakeups", &["milestone.wakeups", "project"], true),
+        (
+            "milestone.wakeup.acknowledge",
+            &["milestone.wakeup.acknowledge", "project", "mw-1"],
+            true,
+        ),
+        ("item.list", &["item.list", "project"], true),
+        (
+            "item.add",
+            &["item.add", "project", "papercut", "Title"],
+            false,
+        ),
+        (
+            "item.edit",
+            &["item.edit", "project", "item-1", "Title"],
+            false,
+        ),
+        (
+            "item.park",
+            &["item.park", "project", "item-1", "later"],
+            true,
+        ),
+        (
+            "item.drop",
+            &["item.drop", "project", "item-1", "--reason", "obsolete"],
+            true,
+        ),
+        ("item.reopen", &["item.reopen", "project", "item-1"], true),
+        ("item.promote", &["item.promote", "project", "item-1"], true),
+        ("task.add", &["task.add", "project"], false),
+        ("decision.list", &["decision.list", "project"], true),
+        (
+            "decision.add",
+            &[
+                "decision.add",
+                "project",
+                "Question?",
+                "--option",
+                "a=Alpha",
+                "--option",
+                "b=Beta",
+            ],
+            true,
+        ),
+        (
+            "decision.answer",
+            &[
+                "decision.answer",
+                "project",
+                "d-1",
+                "a",
+                "--relayed",
+                "Alpha",
+            ],
+            true,
+        ),
+    ];
+
+    #[test]
+    fn every_planning_subcommand_parses_within_a_small_debug_thread_stack() {
+        use std::collections::BTreeSet;
+
+        use clap::{Command, Subcommand};
+
+        // Keep well below the 2 MiB default test thread stack so new verbs fail
+        // this guard before causing SIGABRT across unrelated CLI tests.
+        const GUARD_STACK_BYTES: usize = 512 * 1024;
+
+        let defined: BTreeSet<String> = Planning::augment_subcommands(Command::new("nucleus"))
+            .get_subcommands()
+            .map(|sub| sub.get_name().to_owned())
+            .collect();
+        let covered: BTreeSet<String> = PLANNING_PARSER_GUARD_CASES
+            .iter()
+            .map(|(name, _, _)| (*name).into())
+            .collect();
+        assert_eq!(
+            defined, covered,
+            "every planning subcommand must be covered by the small-stack parser guard"
+        );
+
+        std::thread::Builder::new()
+            .stack_size(GUARD_STACK_BYTES)
+            .spawn(|| {
+                for &(name, args, build_request) in PLANNING_PARSER_GUARD_CASES {
+                    let parsed =
+                        Cli::try_parse_from(std::iter::once("nucleus").chain(args.iter().copied()))
+                            .unwrap_or_else(|error| panic!("{name}: {error}"));
+                    let Action::Planning(action) = parsed.action else {
+                        panic!("{name}: expected planning action");
+                    };
+                    let _ = action.uses_ticket();
+                    if build_request {
+                        action
+                            .request()
+                            .unwrap_or_else(|error| panic!("{name}: {error}"));
+                    }
+                }
+            })
+            .expect("spawn small-stack CLI parser thread")
+            .join()
+            .expect("small-stack CLI parser thread panicked or overflowed");
     }
 }
 

@@ -62,6 +62,22 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    #[command(flatten)]
+    Engine(EngineAction),
+    #[command(flatten)]
+    Planning(planning::Action),
+    #[command(flatten)]
+    TaskQuery(TaskQueryAction),
+    #[command(flatten)]
+    TaskControl(TaskControlAction),
+    #[command(flatten)]
+    TaskUpdate(TaskUpdateAction),
+    #[command(flatten)]
+    Run(RunAction),
+}
+
+#[derive(Subcommand)]
+enum EngineAction {
     /// Serve the Nucleus ACP agent on stdio.
     Acp {
         /// The installed provider launcher for this engine endpoint.
@@ -73,30 +89,35 @@ enum Action {
     /// Start the local engine if a verified instance is not running.
     Ensure(ensure::Args),
     /// Enable the engine and optionally set its storage placement and overrides.
-    Configure(Configure),
+    Configure(Box<Configure>),
     /// Serve the engine for the configured projects.
-    Serve {
-        #[arg(long)]
-        home: Option<PathBuf>,
-        /// Use this T3 ACP provider for tasks in the Projects registry.
-        #[arg(long)]
-        acp_provider: Option<String>,
-        /// Override the saved T3 connection for this serve process.
-        #[arg(long)]
-        t3: Option<String>,
-        #[arg(long)]
-        actor: String,
-        /// Directory containing the built standalone board.
-        #[arg(long)]
-        board_assets: Option<PathBuf>,
-        /// Run the engine in this process, under the parent that records its exit.
-        #[arg(long, hide = true)]
-        supervised: bool,
-    },
-    #[command(flatten)]
-    Planning(planning::Action),
+    Serve(Box<ServeArgs>),
     /// Set up the Nucleus Rust provider in a local T3 environment.
     T3(t3_setup::Args),
+}
+
+#[derive(Args)]
+struct ServeArgs {
+    #[arg(long)]
+    home: Option<PathBuf>,
+    /// Use this T3 ACP provider for tasks in the Projects registry.
+    #[arg(long)]
+    acp_provider: Option<String>,
+    /// Override the saved T3 connection for this serve process.
+    #[arg(long)]
+    t3: Option<String>,
+    #[arg(long)]
+    actor: String,
+    /// Directory containing the built standalone board.
+    #[arg(long)]
+    board_assets: Option<PathBuf>,
+    /// Run the engine in this process, under the parent that records its exit.
+    #[arg(long, hide = true)]
+    supervised: bool,
+}
+
+#[derive(Subcommand)]
+enum TaskQueryAction {
     /// List task summaries.
     Tasks,
     /// Read the task detail.
@@ -136,6 +157,10 @@ enum Action {
         #[arg(long)]
         revoke: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum TaskControlAction {
     /// Move to a phase subject to the engine's hard gates.
     Move {
         id: String,
@@ -176,6 +201,12 @@ enum Action {
     },
     /// Cancel the task and revoke its current run.
     Cancel { id: String },
+    /// Release the task hold.
+    Release { id: String },
+}
+
+#[derive(Subcommand)]
+enum TaskUpdateAction {
     /// Record the author models for an unlaunched review entry.
     DeclareAuthorModels {
         id: String,
@@ -208,12 +239,14 @@ enum Action {
         #[arg(long)]
         version: i64,
     },
-    /// Release the task hold.
-    Release { id: String },
     /// Replace the prerequisites of a task before dispatch.
     SetDependencies(DependencyArgs),
     /// Wait for prerequisites after dispatch. Omit references to clear the wait.
     SetPrerequisiteWait(PrerequisiteWaitArgs),
+}
+
+#[derive(Subcommand)]
+enum RunAction {
     /// Queue an informational notice for a project allowed by this worker's brief.
     WorkerNotice {
         project: String,
@@ -326,96 +359,97 @@ async fn main() -> Result<()> {
     } = Cli::parse();
     let endpoint = named.unwrap_or(DEFAULT_ENDPOINT);
     match action {
-        Action::Acp { ensure_launcher } => {
-            if let Err(error) = nucleus_acp::run(named, ensure_launcher).await {
-                // Runtime shutdown can wait indefinitely for Tokio's blocking stdin read.
-                eprintln!("Error: {error:?}");
-                std::process::exit(1);
+        Action::Engine(engine) => match engine {
+            EngineAction::Acp { ensure_launcher } => {
+                if let Err(error) = nucleus_acp::run(named, ensure_launcher).await {
+                    // Runtime shutdown can wait indefinitely for Tokio's blocking stdin read.
+                    eprintln!("Error: {error:?}");
+                    std::process::exit(1);
+                }
+                Ok(())
             }
-            Ok(())
-        }
-        Action::Mcp(args) => {
-            if let Err(error) = mcp::run(endpoint, args).await {
-                eprintln!("Error: {error}");
-                std::process::exit(1);
+            EngineAction::Mcp(args) => {
+                if let Err(error) = mcp::run(endpoint, args).await {
+                    eprintln!("Error: {error}");
+                    std::process::exit(1);
+                }
+                Ok(())
             }
-            Ok(())
-        }
-        Action::Ensure(args) => ensure::run(endpoint, args).await,
-        Action::Configure(args) => configure(&args),
-        Action::Serve {
-            home,
-            supervised: false,
-            ..
-        } => supervise::run(home.as_deref()).await,
-        Action::Serve {
-            home,
-            acp_provider,
-            t3,
-            actor,
-            board_assets,
-            supervised: true,
-        } => {
-            std::panic::set_hook(Box::new(|info| {
-                serve_log::line(format_args!(
-                    "{}",
-                    info.to_string().replace(['\r', '\n'], " ")
-                ));
-            }));
-            if let Err(error) = Box::pin(serve(
-                endpoint,
-                home.as_deref(),
-                acp_provider,
-                t3.as_deref(),
-                actor,
-                board_assets.as_deref(),
-                #[cfg(test)]
-                None,
-            ))
-            .await
-            {
-                serve_log::line(format_args!(
-                    "{}",
-                    error.to_string().replace(['\r', '\n'], " ")
-                ));
-                std::process::exit(1);
+            EngineAction::Ensure(args) => ensure::run(endpoint, args).await,
+            EngineAction::Configure(args) => configure(&args),
+            EngineAction::Serve(args) if !args.supervised => {
+                supervise::run(args.home.as_deref()).await
             }
-            Ok(())
-        }
-        Action::Report { ticket } => report(&ticket).await,
-        Action::WorkerNotice {
+            EngineAction::Serve(args) => {
+                std::panic::set_hook(Box::new(|info| {
+                    serve_log::line(format_args!(
+                        "{}",
+                        info.to_string().replace(['\r', '\n'], " ")
+                    ));
+                }));
+                if let Err(error) = Box::pin(serve(
+                    endpoint,
+                    args.home.as_deref(),
+                    args.acp_provider,
+                    args.t3.as_deref(),
+                    args.actor,
+                    args.board_assets.as_deref(),
+                    #[cfg(test)]
+                    None,
+                ))
+                .await
+                {
+                    serve_log::line(format_args!(
+                        "{}",
+                        error.to_string().replace(['\r', '\n'], " ")
+                    ));
+                    std::process::exit(1);
+                }
+                Ok(())
+            }
+            EngineAction::T3(args) => Box::pin(t3_setup::run(endpoint, args)).await,
+        },
+        Action::Run(RunAction::Report { ticket }) => report(&ticket).await,
+        Action::Run(RunAction::WorkerNotice {
             project,
             text,
             ticket,
-        } => {
+        }) => {
             let path =
                 ticket_path(ticket.as_deref()).ok_or("worker-notice requires a run ticket")?;
             let text = planning::reply_text(text, io::stdin().lock())?;
             ticket_post(&path, "notice", json!({"to": project, "text": text})).await
         }
-        Action::Next { id, ticket } => {
+        Action::TaskQuery(TaskQueryAction::Next { id, ticket }) => {
             if let Some(path) = ticket_path(ticket.as_deref()) {
                 ticket_post(&path, "watchers", json!({"task": id})).await
             } else {
                 next_control(endpoint, &id).await
             }
         }
-        Action::Watch { id, ticket } => {
+        Action::TaskQuery(TaskQueryAction::Watch { id, ticket }) => {
             if let Some(path) = ticket_path(ticket.as_deref()) {
                 ticket_post(&path, "watch", json!({"task": id})).await
             } else {
-                control(endpoint, Action::Watch { id, ticket }).await
+                control(
+                    endpoint,
+                    Action::TaskQuery(TaskQueryAction::Watch { id, ticket }),
+                )
+                .await
             }
         }
-        Action::Unwatch { id, ticket } => {
+        Action::TaskQuery(TaskQueryAction::Unwatch { id, ticket }) => {
             if let Some(path) = ticket_path(ticket.as_deref()) {
                 ticket_post(&path, "unwatch", json!({"task": id})).await
             } else {
-                control(endpoint, Action::Unwatch { id, ticket }).await
+                control(
+                    endpoint,
+                    Action::TaskQuery(TaskQueryAction::Unwatch { id, ticket }),
+                )
+                .await
             }
         }
         Action::Planning(action) if action.uses_ticket() => action.run_ticket().await,
-        Action::T3(args) => Box::pin(t3_setup::run(endpoint, args)).await,
         other => control(endpoint, other).await,
     }
 }
@@ -797,7 +831,10 @@ async fn resolve_mcp_token_action(
     actor: Option<&str>,
 ) -> Result<Action> {
     // Resolve names to IDs before forming the URL, including names such as ".".
-    let action = if let Action::Planning(planning::Action::McpTokenRevoke { id_or_name }) = action {
+    let action = if let Action::Planning(planning::Action::PlannerMessage(
+        planning::PlannerMessageAction::McpTokenRevoke { id_or_name },
+    )) = action
+    {
         let response = request(
             endpoint,
             Method::GET,
@@ -827,12 +864,14 @@ async fn resolve_mcp_token_action(
                     .find(|token| token["revokedAtMs"].is_null() && token["name"] == id_or_name)
             })
             .ok_or("active MCP token not found")?;
-        Action::Planning(planning::Action::McpTokenRevoke {
-            id_or_name: token["id"]
-                .as_str()
-                .ok_or("invalid MCP token ID")?
-                .to_owned(),
-        })
+        Action::Planning(planning::Action::PlannerMessage(
+            planning::PlannerMessageAction::McpTokenRevoke {
+                id_or_name: token["id"]
+                    .as_str()
+                    .ok_or("invalid MCP token ID")?
+                    .to_owned(),
+            },
+        ))
     } else {
         action
     };
@@ -845,12 +884,14 @@ async fn resolve_sequence_revoke(
     key: &[u8; 32],
     actor: Option<&str>,
 ) -> Result<Action> {
-    let action = if let Action::Planning(planning::Action::LaneSequenceRevoke {
-        args,
-        reason,
-        relayed,
-        ..
-    }) = action
+    let action = if let Action::Planning(planning::Action::SequenceControl(
+        planning::SequenceControlAction::SequenceRevoke {
+            args,
+            reason,
+            relayed,
+            ..
+        },
+    )) = action
     {
         let (project, [lane, revision]) = planning::project_and_args::<2>(args.clone())?;
         let path = planning::planning_path(
@@ -886,16 +927,120 @@ async fn resolve_sequence_revoke(
                 .ok_or("invalid authorization")?
                 .to_owned(),
         );
-        Action::Planning(planning::Action::LaneSequenceRevoke {
-            args,
-            reason,
-            relayed,
-            authorization_id,
-        })
+        Action::Planning(planning::Action::SequenceControl(
+            planning::SequenceControlAction::SequenceRevoke {
+                args,
+                reason,
+                relayed,
+                authorization_id,
+            },
+        ))
     } else {
         action
     };
     Ok(action)
+}
+
+impl TaskQueryAction {
+    fn request(self) -> Result<(Method, String, Option<Value>)> {
+        match self {
+            Self::Tasks => Ok((Method::GET, "/v1/tasks".into(), None)),
+            Self::Task { id } => Ok((
+                Method::GET,
+                format!("/v1/tasks/{}", task_segment(&id)?),
+                None,
+            )),
+            Self::Watch { id, .. } => Ok((
+                Method::POST,
+                format!("/v1/tasks/{}/watch", task_segment(&id)?),
+                None,
+            )),
+            Self::Unwatch { id, .. } => Ok((
+                Method::POST,
+                format!("/v1/tasks/{}/unwatch", task_segment(&id)?),
+                None,
+            )),
+            Self::History { id } => Ok((
+                Method::GET,
+                format!("/v1/tasks/{}/history", task_segment(&id)?),
+                None,
+            )),
+            Self::BindAcp { id, .. } => Ok((
+                Method::POST,
+                // Older services still grant a writer unless the client asks for a reader.
+                format!("/v1/tasks/{}/acp?readOnly=true", task_segment(&id)?),
+                None,
+            )),
+            Self::Ui { revoke: false } => Ok((Method::POST, "/v1/board/link".into(), None)),
+            Self::Ui { revoke: true } => Ok((Method::POST, "/v1/board/revoke".into(), None)),
+            Self::Next { .. } => Err("this command does not use the control API".into()),
+        }
+    }
+}
+
+impl TaskControlAction {
+    fn request(self) -> Result<(Method, String, Option<Value>)> {
+        match self {
+            Self::Move {
+                id,
+                phase: Phase::Working,
+                instruction: Some(instruction),
+                shard,
+            } => shard_command_path(&id, shard, Command::MoveWork { instruction }),
+            Self::Move {
+                id,
+                phase,
+                instruction: None,
+                shard,
+            } => shard_command_path(&id, shard, Command::Move(phase)),
+            Self::Move { .. } => Err("--instruction requires move to work".into()),
+            Self::Complete {
+                id,
+                version,
+                lane,
+                artifact_version,
+                digest,
+                reason,
+            } => command_path(
+                &id,
+                Command::Complete {
+                    version,
+                    artifact: nucleus_core::ReportArtifact {
+                        key: lane,
+                        version: artifact_version,
+                        digest,
+                    },
+                    reason,
+                },
+            ),
+            Self::Done { id, reason } => command_path(&id, Command::Done { reason }),
+            Self::Answer { id, shard, answer } => {
+                shard_command_path(&id, shard, Command::Answer(answer.into()))
+            }
+            Self::Cancel { id } => command_path(&id, Command::Cancel),
+            Self::Release { id } => command_path(&id, Command::Release),
+        }
+    }
+}
+
+impl TaskUpdateAction {
+    fn request(self) -> Result<(Method, String, Option<Value>)> {
+        match self {
+            Self::DeclareAuthorModels { id, file, relayed } => command_path(
+                &id,
+                json!({ "declareAuthorModels": planning::read_author_declaration(file)?, "relayed": relayed }),
+            ),
+            Self::Amend { id } => command_path(&id, Command::Amend(stdin_brief()?)),
+            Self::Hold { id, reason } => command_path(&id, Command::Hold(reason)),
+            Self::Recheck { id, shard, version } => {
+                shard_command_path(&id, shard, json!({ "recheck": version }))
+            }
+            Self::Promote { id, version } => command_path(&id, json!({ "promote": version })),
+            Self::Demote { id, version } => command_path(&id, json!({ "demote": version })),
+            Self::SetDependencies(args) => args.request(),
+            Self::SetPrerequisiteWait(args) => args.request(),
+        }
+    }
 }
 
 async fn control(endpoint: SocketAddr, action: Action) -> Result<()> {
@@ -904,89 +1049,12 @@ async fn control(endpoint: SocketAddr, action: Action) -> Result<()> {
     let (key, actor) = control_caller()?;
     let action = resolve_mcp_token_action(endpoint, action, &key, actor.as_deref()).await?;
     let action = resolve_sequence_revoke(endpoint, action, &key, actor.as_deref()).await?;
-    let board_link = matches!(action, A::Ui { revoke: false });
+    let board_link = matches!(action, A::TaskQuery(TaskQueryAction::Ui { revoke: false }));
     let (method, path, body) = match action {
         A::Planning(action) => action.request()?,
-        A::Tasks => (Method::GET, "/v1/tasks".into(), None),
-        A::Task { id } => (
-            Method::GET,
-            format!("/v1/tasks/{}", task_segment(&id)?),
-            None,
-        ),
-        A::Watch { id, .. } => (
-            Method::POST,
-            format!("/v1/tasks/{}/watch", task_segment(&id)?),
-            None,
-        ),
-        A::Unwatch { id, .. } => (
-            Method::POST,
-            format!("/v1/tasks/{}/unwatch", task_segment(&id)?),
-            None,
-        ),
-        A::History { id } => (
-            Method::GET,
-            format!("/v1/tasks/{}/history", task_segment(&id)?),
-            None,
-        ),
-        A::BindAcp { id, .. } => (
-            Method::POST,
-            // Older services still grant a writer unless the client asks for a reader.
-            format!("/v1/tasks/{}/acp?readOnly=true", task_segment(&id)?),
-            None,
-        ),
-        A::Ui { revoke: false } => (Method::POST, "/v1/board/link".into(), None),
-        A::Ui { revoke: true } => (Method::POST, "/v1/board/revoke".into(), None),
-        A::Move {
-            id,
-            phase: Phase::Working,
-            instruction: Some(instruction),
-            shard,
-        } => shard_command_path(&id, shard, Command::MoveWork { instruction })?,
-        A::Move {
-            id,
-            phase,
-            instruction: None,
-            shard,
-        } => shard_command_path(&id, shard, Command::Move(phase))?,
-        A::Move { .. } => return Err("--instruction requires move to work".into()),
-        A::Complete {
-            id,
-            version,
-            lane,
-            artifact_version,
-            digest,
-            reason,
-        } => command_path(
-            &id,
-            Command::Complete {
-                version,
-                artifact: nucleus_core::ReportArtifact {
-                    key: lane,
-                    version: artifact_version,
-                    digest,
-                },
-                reason,
-            },
-        )?,
-        A::Done { id, reason } => command_path(&id, Command::Done { reason })?,
-        A::Answer { id, shard, answer } => {
-            shard_command_path(&id, shard, Command::Answer(answer.into()))?
-        }
-        A::Cancel { id } => command_path(&id, Command::Cancel)?,
-        A::DeclareAuthorModels { id, file, relayed } => command_path(
-            &id,
-            json!({ "declareAuthorModels": planning::read_author_declaration(file)?, "relayed": relayed }),
-        )?,
-        A::Amend { id } => command_path(&id, Command::Amend(stdin_brief()?))?,
-        A::Hold { id, reason } => command_path(&id, Command::Hold(reason))?,
-        A::Recheck { id, shard, version } => {
-            shard_command_path(&id, shard, json!({ "recheck": version }))?
-        }
-        A::Promote { id, version } => command_path(&id, json!({ "promote": version }))?,
-        A::Demote { id, version } => command_path(&id, json!({ "demote": version }))?,
-        A::Release { id } => command_path(&id, Command::Release)?,
-        A::SetDependencies(args) => args.request()?,
-        A::SetPrerequisiteWait(args) => args.request()?,
+        A::TaskQuery(query) => query.request()?,
+        A::TaskControl(task) => task.request()?,
+        A::TaskUpdate(update) => update.request()?,
         _ => return Err("this command does not use the control API".into()),
     };
     let response = request(endpoint, method, &path, &key, body, actor.as_deref())?
@@ -1412,7 +1480,7 @@ mod tests {
     }
     #[test]
     fn shard_flags_parse_and_are_transmitted_for_all_three_commands() {
-        use super::{Action, Cli, shard_command_path};
+        use super::{Action, Cli, TaskControlAction, TaskUpdateAction, shard_command_path};
         use clap::Parser;
         let cases = [
             vec!["nucleus", "answer", "repo#1", "--shard", "2", "retry"],
@@ -1430,15 +1498,15 @@ mod tests {
         for args in cases {
             let cli = Cli::try_parse_from(args).unwrap();
             let (shard, command) = match cli.action {
-                Action::Answer { shard, answer, .. } => (
+                Action::TaskControl(TaskControlAction::Answer { shard, answer, .. }) => (
                     shard,
                     serde_json::to_value(nucleus_core::Command::Answer(answer.into())).unwrap(),
                 ),
-                Action::Move { shard, phase, .. } => (
+                Action::TaskControl(TaskControlAction::Move { shard, phase, .. }) => (
                     shard,
                     serde_json::to_value(nucleus_core::Command::Move(phase)).unwrap(),
                 ),
-                Action::Recheck { shard, version, .. } => {
+                Action::TaskUpdate(TaskUpdateAction::Recheck { shard, version, .. }) => {
                     (shard, serde_json::json!({"recheck":version}))
                 }
                 _ => panic!("expected a shard command"),
