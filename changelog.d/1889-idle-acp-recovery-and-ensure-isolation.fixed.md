@@ -1,0 +1,1 @@
+Running ACP clients now monitor the local engine listener even while idle between turns and restart the engine after an unannounced exit, and `nucleus ensure` detaches the launched engine from the caller's working directory and agent/host session environment variables.

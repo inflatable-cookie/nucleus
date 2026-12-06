@@ -178,9 +178,13 @@ impl ServiceClient {
             SessionBinding::Task(task) => (Some(task.task_id.clone()), &task.credential),
             SessionBinding::Inbox(inbox) => (None, &inbox.inbox_credential),
         };
+        let endpoint = binding.endpoint();
+        if let Some(recovery) = &recovery {
+            recovery.watch(endpoint);
+        }
         Ok(Self {
             http,
-            endpoint: binding.endpoint(),
+            endpoint,
             task,
             auth: authorization(key)?,
             attempt: Arc::default(),

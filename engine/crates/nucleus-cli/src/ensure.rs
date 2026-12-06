@@ -54,7 +54,14 @@ pub(super) async fn run(endpoint: SocketAddr, args: Args) -> Result<()> {
     }
     if args.detached {
         setsid()?;
-        return Err(Command::new(launcher).exec().into());
+        let mut command = Command::new(launcher);
+        command.current_dir("/");
+        for (key, _) in env::vars_os() {
+            if is_caller_session_env(&key) {
+                command.env_remove(key);
+            }
+        }
+        return Err(command.exec().into());
     }
     let storage = open_settings(args.home.as_deref())?.storage()?;
     let key = read_key_file(&args.control_key_file)?;
@@ -118,6 +125,30 @@ fn start(endpoint: SocketAddr, args: &Args, lock: &File) -> Result<Child> {
     let child = command.spawn()?;
     drop(inherited);
     Ok(child)
+}
+
+fn is_caller_session_env(key: &std::ffi::OsStr) -> bool {
+    const PREFIXES: [&str; 8] = [
+        "T3CODE_",
+        "T3_",
+        "CLAUDE",
+        "ANTHROPIC_",
+        "CODEX_",
+        "AGY_",
+        "ANTIGRAVITY_",
+        "GEMINI_",
+    ];
+    const EXACT: [&str; 5] = [
+        "ELECTRON_RUN_AS_NODE",
+        "NUCLEUS_TICKET",
+        "NUCLEUS_CONTINUATION_TICKET",
+        "NUCLEUS_ACP_SESSION",
+        "NUCLEUS_ACP_BINDINGS",
+    ];
+    let Some(name) = key.to_str() else {
+        return false;
+    };
+    PREFIXES.iter().any(|prefix| name.starts_with(prefix)) || EXACT.contains(&name)
 }
 
 async fn probe(
