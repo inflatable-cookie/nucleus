@@ -77,7 +77,9 @@ commands fail closed. Reassess if `main` has moved since the assessment.
 
 When the last linked task reaches `done`, one transaction marks the stage done
 and records a `lane_step_ready` wakeup for its successor, or records lane-end
-readiness if there is none. A cancelled or failed task, or a task blocked beyond
+readiness if there is none. If the original lane-end grant ends before an
+appended step, the engine ends the grant and wakes the planner to seek a new
+go-ahead for that step. A cancelled or failed task, or a task blocked beyond
 automated recovery, instead halts the active stage and records a wakeup with
 lane, revision, step, affected task IDs, states and concrete wait or failure
 evidence. The planner resolves the cause under existing task and planning rules;

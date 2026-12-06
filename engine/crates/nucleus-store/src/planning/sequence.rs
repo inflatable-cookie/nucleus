@@ -513,7 +513,17 @@ impl Store {
         let history_reason = if edit_position.is_some() {
             format!(
                 "{reason} [authorization: {}]",
-                if keep_auth { "kept" } else { "ended or absent" }
+                if keep_auth {
+                    "kept"
+                } else if old
+                    .authorization
+                    .as_ref()
+                    .is_some_and(|auth| auth.state == "active")
+                {
+                    "ended"
+                } else {
+                    "absent"
+                }
             )
         } else {
             reason.to_owned()
@@ -741,7 +751,7 @@ impl Store {
         Ok(result)
     }
 
-    /// Revoke the active authorization under its revision and identity fences.
+    /// Revoke the active authorization under the current sequence revision and grant identity fences.
     ///
     /// # Errors
     /// Returns an error for a stale revision, absent authorization, invalid reason, or database failure.

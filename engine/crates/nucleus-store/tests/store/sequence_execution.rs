@@ -1372,8 +1372,8 @@ fn atomic_step_edits_fence_revisions_and_authorization() {
         vec![
             "Initial sequence",
             "append [authorization: kept]",
-            "insert [authorization: ended or absent]",
-            "remove [authorization: ended or absent]"
+            "insert [authorization: ended]",
+            "remove [authorization: absent]"
         ]
     );
     for status in ["active", "done", "reached"] {
@@ -1382,6 +1382,20 @@ fn atomic_step_edits_fence_revisions_and_authorization() {
             [status],
         )
         .unwrap();
+        assert!(matches!(
+            store.edit_lane_sequence_step(
+                PROJECT,
+                LANE,
+                4,
+                SequenceStepEdit::Insert {
+                    before_step_id: "first".into(),
+                    step: checkpoint("new")
+                },
+                "insert",
+                STAMP
+            ),
+            Err(StoreError::PlanningInput)
+        ));
         assert!(matches!(
             store.edit_lane_sequence_step(
                 PROJECT,
@@ -1472,7 +1486,22 @@ fn lane_end_grant_stops_before_appended_stage() {
     let saved = store.lane_sequence(PROJECT, LANE).unwrap();
     assert_eq!(saved.steps[0].status, "done");
     assert_eq!(saved.steps[1].status, "pending");
-    assert_ne!(saved.authorization.unwrap().state, "active");
+    let authorization = saved.authorization.unwrap();
+    assert_eq!(authorization.state, "superseded");
+    assert_eq!(
+        authorization.end_reason.as_deref(),
+        Some("Authorized segment complete; next step needs a go-ahead")
+    );
+    let wake = attention(&store);
+    assert_eq!(wake.len(), 1);
+    assert_eq!(wake[0]["transition"], "authorization_needed");
+    assert_eq!(wake[0]["stepId"], "second");
+    let id = wake[0]["id"].as_str().unwrap();
+    let notice = store
+        .prepare_lane_tell(id, None, 60_200, |_| SequenceTaskWait::Unobserved)
+        .unwrap()
+        .unwrap();
+    assert!(notice.contains("go-ahead"), "{notice}");
     assert!(
         assess(
             &mut store,

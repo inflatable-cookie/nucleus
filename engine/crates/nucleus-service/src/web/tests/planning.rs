@@ -1844,6 +1844,63 @@ fn expected_after_native_edits(seeded: &[Value]) -> Vec<Value> {
 }
 
 #[tokio::test]
+async fn lane_sequence_http_step_edits_use_revision_fences() {
+    let (_home, service, _host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
+    let api = router(
+        Arc::new(service),
+        [planner_controller(PLANNER_KEY, "planner")],
+    );
+    let lane = format!("{PROJECT}/lanes/step-edits");
+    assert_eq!(
+        put_as(
+            &api,
+            &lane,
+            &PLANNER_KEY,
+            &json!({"version":0,"title":"Lane","aim":"Ship","document":""})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let sequence = format!("{lane}/sequence");
+    assert_eq!(put_as(&api, &sequence, &PLANNER_KEY, &json!({"revision":0,"reason":"initial","steps":[{"id":"first","type":"checkpoint","kind":"replan","title":"First"}]})).await.status(), StatusCode::OK);
+    let steps = format!("{sequence}/steps");
+    let edits = [
+        json!({"revision":1,"reason":"append","operation":"append","step":{"id":"last","type":"checkpoint","kind":"replan","title":"Last"}}),
+        json!({"revision":2,"reason":"insert","operation":"insert","beforeStepId":"last","step":{"id":"middle","type":"checkpoint","kind":"ui_check","title":"Middle"}}),
+        json!({"revision":3,"reason":"remove","operation":"remove","stepId":"middle"}),
+    ];
+    for (index, edit) in edits.iter().enumerate() {
+        let response = post_as(&api, &steps, &PLANNER_KEY, edit).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let saved = json_body(response).await;
+        assert_eq!(saved["revision"], index + 2);
+        let ids: Vec<_> = saved["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|step| step["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            if index == 1 {
+                vec!["first", "middle", "last"]
+            } else {
+                vec!["first", "last"]
+            }
+        );
+    }
+    let stale = post_as(&api, &steps, &PLANNER_KEY, &edits[0]).await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert!(
+        json_body(stale).await["error"]
+            .as_str()
+            .unwrap()
+            .contains('4')
+    );
+}
+
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "exercise direct and relayed authorization in one lifecycle"

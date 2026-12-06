@@ -21,6 +21,7 @@ pub(super) enum Transition {
     Halted,
     Reached,
     Drained,
+    AuthorizationNeeded,
     Redirected,
 }
 
@@ -31,6 +32,7 @@ impl Transition {
             Self::Halted => "halted",
             Self::Reached => "reached",
             Self::Drained => "drained",
+            Self::AuthorizationNeeded => "authorization_needed",
             Self::Redirected => "redirected",
         }
     }
@@ -41,6 +43,9 @@ impl Transition {
             Self::Halted => "Resolve the stage blocker.",
             Self::Reached => "Discuss the checkpoint with the operator.",
             Self::Drained => "Assess lane closeout.",
+            Self::AuthorizationNeeded => {
+                "Discuss a go-ahead for the next segment with the operator."
+            }
             Self::Redirected => "Revise the upcoming sequence.",
         }
     }
@@ -56,6 +61,7 @@ impl Transition {
                 "Discuss this checkpoint with the operator in this planner thread. After their go-ahead, call lane.sequence.authorize with --relayed and --start-step-id {step} to advance past it, or revise the plan with lane.sequence.set first. Promotion stops here until then."
             ),
             Self::Drained => "Assess whether the lane can close under its normal closeout rules.".into(),
+            Self::AuthorizationNeeded => format!("Discuss the next segment with the operator. After their go-ahead, call lane.sequence.authorize with --relayed and --start-step-id {step}."),
             Self::Redirected => "Revise upcoming work with lane.sequence.set. Then call lane.sequence.authorize with --relayed once the operator gives go-ahead.".into(),
         }
     }
@@ -244,6 +250,9 @@ fn current_notice(
         },
         Transition::Reached => barrier.is_some() && sequence.handoff.is_some(),
         Transition::Drained => sequence.status == "complete",
+        Transition::AuthorizationNeeded => barrier.is_some_and(|barrier| {
+            barrier.step.status == "pending" && barrier.authorization().is_none()
+        }),
         Transition::Redirected => sequence.redirect_pending,
     };
     if !owed {

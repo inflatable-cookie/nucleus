@@ -555,9 +555,30 @@ fn finish_stage(
         auth.end_step_id.is_none()
             && successor.is_some_and(|step| !barrier.sequence.authorized_steps.contains(&step.id))
     });
-    if let Some(step) = successor.filter(|_| !grant_drained) {
+    if let Some(step) = successor {
         let next = Barrier { step, ..*barrier };
-        open_barrier(tx, &next, Some(&barrier.step.id), evidence, now)?;
+        if grant_drained {
+            record_wakeup(
+                tx,
+                &next,
+                Wakeup {
+                    transition: Transition::AuthorizationNeeded,
+                    cause: "",
+                    predecessor: Some(&barrier.step.id),
+                    successor: Some(&step.id),
+                    evidence,
+                    now,
+                },
+            )?;
+            end_authorization(
+                tx,
+                barrier,
+                "Authorized segment complete; next step needs a go-ahead",
+                now,
+            )?;
+        } else {
+            open_barrier(tx, &next, Some(&barrier.step.id), evidence, now)?;
+        }
     } else {
         record_wakeup(
             tx,
