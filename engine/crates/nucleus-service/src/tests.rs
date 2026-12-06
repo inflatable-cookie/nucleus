@@ -2145,9 +2145,11 @@ mod prune;
 
 #[tokio::test]
 async fn trash_watcher_retries_batches_and_yields_to_checkout_allocation() {
-    // A hang guard only, not a budget. A sweep that returns no retry waits for the
-    // watcher's one-minute tick, so the guard sits well past that.
-    const HANG_GUARD: Duration = Duration::from_mins(5);
+    // Each wait is a hang guard for one sweep, and the drain gets a fixed number of
+    // sweeps. A sweep that returns no retry falls back to the one-minute tick, so a
+    // retry that never comes fails within the sweep guard rather than the tick.
+    const SWEEP_GUARD: Duration = Duration::from_secs(30);
+    const DRAIN_SWEEPS: usize = 6;
     let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
     let fixture = service.fixture();
     let worktrees = service.worktrees();
@@ -2170,6 +2172,10 @@ async fn trash_watcher_retries_batches_and_yields_to_checkout_allocation() {
     drop(worktrees);
     let trash = service.storage.work().path().join(".trash");
     service.trash_now.store(u64::MAX, Ordering::Release);
+    // The host census (lsof and ps) can time out under load, and a timeout leaves
+    // the sweep with no retry. This test covers the retry schedule, so it replaces
+    // the census with a clear one and leaves host process timing out of the test.
+    service.trash_census_stub.store(true, Ordering::Release);
     let permit = service.checkout_io.allocation(REPOSITORY.into()).unwrap();
     let service = Arc::new(service);
     let watcher = {
@@ -2177,21 +2183,33 @@ async fn trash_watcher_retries_batches_and_yields_to_checkout_allocation() {
         tokio::spawn(async move { service.watch_trash().await })
     };
     // The first sweep runs while the allocation holds the I/O, so it must skip.
-    // Waiting on each sweep's completion signal keeps the test off the wall clock:
-    // a sweep whose process census times out under load returns no retry, and the
-    // watcher then waits for its one-minute tick.
-    tokio::time::timeout(HANG_GUARD, service.trash_swept.notified())
+    tokio::time::timeout(SWEEP_GUARD, service.trash_swept.notified())
         .await
         .expect("watcher completes its first sweep");
     assert!(service.trash_skips.load(Ordering::Acquire) >= 1);
     assert_eq!(std::fs::read_dir(&trash).unwrap().count(), 2);
+    let retries_before = service.trash_retry_wakes.load(Ordering::Acquire);
     drop(permit);
-    while std::fs::read_dir(&trash).unwrap().count() != 0 {
-        tokio::time::timeout(HANG_GUARD, service.trash_swept.notified())
+    for _ in 0..DRAIN_SWEEPS {
+        if std::fs::read_dir(&trash).unwrap().count() == 0 {
+            break;
+        }
+        tokio::time::timeout(SWEEP_GUARD, service.trash_swept.notified())
             .await
-            .expect("watcher sweeps until both batches are pruned");
+            .expect("watcher completes a sweep while batches remain");
     }
-    // Each sweep prunes at most one batch, so the skip plus two pruning sweeps.
+    assert_eq!(
+        std::fs::read_dir(&trash).unwrap().count(),
+        0,
+        "watcher prunes both batches within {DRAIN_SWEEPS} sweeps"
+    );
+    // Each batch needs its own wake from the watcher's retry, not from the tick.
+    let retried = service.trash_retry_wakes.load(Ordering::Acquire) - retries_before;
+    assert!(
+        retried >= 2,
+        "both batches are pruned on the retry schedule (retry wakes: {retried})"
+    );
+    // The skip plus two pruning sweeps, one batch each.
     assert!(service.trash_sweeps.load(Ordering::Acquire) >= 3);
     watcher.abort();
     assert!(watcher.await.unwrap_err().is_cancelled());
