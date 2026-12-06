@@ -298,11 +298,19 @@ and [GitHub's device-flow and access rules](https://docs.github.com/en/apps/crea
 
 One process owns each Rust profile and opens its store before publishing the
 listener. `ensure` verifies an existing process or starts the configured
-release. T3's ACP presence keeps the service alive. When the last connection
-remains absent through the grace period, the service reaches a durable safe
-point and releases its profile lock. A reconnect during that period cancels
-shutdown. Startup resumes from recorded state and current observations. See
-[engine startup](../../../engine/crates/nucleus-cli/src/ensure.rs) and
+release in its own session (`setsid`) from `/` while stripping caller agent and
+host session environment variables (preserving the profile's configured host
+credential) so those session markers and working directory do not leak into the
+detached engine. T3's ACP presence keeps the service alive. Running ACP clients
+with an `--ensure-launcher` monitor the engine listener even while idle between
+turns and invoke the launcher's `ensure` path after the refusal grace period so
+an unannounced exit does not leave the engine down until a new client starts.
+When the last connection remains absent through the grace period, the service
+reaches a durable safe point and releases its profile lock. A reconnect during
+that period cancels shutdown. Startup resumes from recorded state and current
+observations. See
+[engine startup](../../../engine/crates/nucleus-cli/src/ensure.rs),
+[ACP recovery](../../../engine/crates/nucleus-acp/src/recovery.rs) and
 [ACP lifecycle](../../../engine/crates/nucleus-service/src/acp.rs).
 
 The daemon supervises the scheduler and host watcher alongside HTTP serving.

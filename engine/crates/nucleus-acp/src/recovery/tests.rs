@@ -149,3 +149,67 @@ async fn a_reachable_slow_endpoint_starts_no_recovery() {
         assert!(line.contains(r#""refused":false"#), "{line}");
     }
 }
+
+async fn advance_until_observed(recovery: &Recovery, duration: Duration) {
+    let before = recovery.outage.lock().unwrap().last_observed;
+    time::advance(duration).await;
+    time::resume();
+    time::timeout(Duration::from_secs(2), async {
+        while recovery.outage.lock().unwrap().last_observed == before {
+            time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("watchdog did not record a probe observation");
+    time::pause();
+}
+
+#[tokio::test]
+async fn an_idle_watchdog_recovers_a_closed_port_after_the_grace_period() {
+    let endpoint = closed_port().await;
+    let launcher = Launcher::new();
+    let recovery = Arc::new(Recovery::new(Some(endpoint), launcher.path()));
+    time::pause();
+    let _watchdog = recovery.spawn_watchdog();
+    tokio::task::yield_now().await;
+    assert_eq!(launcher.runs(&recovery).await, 0);
+
+    advance_until_observed(&recovery, WATCH_INTERVAL).await;
+    assert_eq!(
+        launcher.runs(&recovery).await,
+        0,
+        "first refusal only arms the grace period"
+    );
+
+    advance_until_observed(&recovery, REFUSAL_GRACE).await;
+    time::resume();
+    assert_eq!(launcher.runs(&recovery).await, 1);
+}
+
+#[tokio::test]
+async fn an_idle_watchdog_learns_the_endpoint_from_a_binding_and_ignores_a_slow_listener() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
+    let endpoint = listener.local_addr().expect("endpoint");
+    let launcher = Launcher::new();
+    let recovery = Arc::new(Recovery::new(None, launcher.path()));
+    time::pause();
+    let _watchdog = recovery.spawn_watchdog();
+    tokio::task::yield_now().await;
+
+    recovery.watch(endpoint);
+    tokio::task::yield_now().await;
+    advance_until_observed(&recovery, WATCH_INTERVAL).await;
+    assert_eq!(
+        launcher.runs(&recovery).await,
+        0,
+        "a reachable listener starts no recovery"
+    );
+
+    drop(listener);
+    advance_until_observed(&recovery, WATCH_INTERVAL).await;
+    assert_eq!(launcher.runs(&recovery).await, 0, "the grace comes first");
+
+    advance_until_observed(&recovery, REFUSAL_GRACE).await;
+    time::resume();
+    assert_eq!(launcher.runs(&recovery).await, 1);
+}

@@ -109,6 +109,8 @@ pub async fn run(endpoint: Option<SocketAddr>, ensure_launcher: Option<PathBuf>)
         Ok::<_, io::Error>(())
     };
     tokio::pin!(writer);
+    let recovery = ensure_launcher.map(|path| Arc::new(Recovery::new(endpoint, path)));
+    let _watchdog = recovery.as_ref().map(Recovery::spawn_watchdog);
     let mut agent = Agent {
         output,
         launch_cwd,
@@ -117,7 +119,7 @@ pub async fn run(endpoint: Option<SocketAddr>, ensure_launcher: Option<PathBuf>)
         attachments: JoinSet::new(),
         model: MODELS[0],
         structured: env::var("NUCLEUS_ACP_TEXT_FALLBACK").as_deref() != Ok("1"),
-        recovery: ensure_launcher.map(|path| Arc::new(Recovery::new(endpoint, path))),
+        recovery,
     };
     let input = async {
         let mut lines = BufReader::new(tokio::io::stdin()).lines();

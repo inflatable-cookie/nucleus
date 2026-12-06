@@ -720,3 +720,148 @@ async fn restart_a_killed_engine(named_endpoint: bool) {
             .expect("stop the fixture ACP client");
     }
 }
+
+#[tokio::test]
+async fn idle_acp_clients_restart_an_engine_whose_supervisor_and_child_both_died() {
+    let fixture = Profile::new().await;
+    let endpoint = free_endpoint().await;
+    let initial = fixture
+        .ensure(endpoint)
+        .env("NUCLEUS_RUST_NATIVE_INBOX", "1")
+        .output()
+        .await
+        .expect("start the initial engine");
+    assert!(initial.status.success(), "{}", fixture.log("serve.log"));
+    let original = fixture.launches()[0];
+    let storage = nucleus_store::SettingsFile::open(&fixture.home)
+        .expect("profile settings")
+        .storage()
+        .expect("profile storage");
+    let inbox = nucleus_service::native_inbox_directory(&storage);
+    let session = session_id(&inbox);
+    let binding = storage
+        .database()
+        .path()
+        .join("acp-bindings")
+        .join(format!("{session}.json"));
+    let mut clients = [
+        Acp::spawn(fixture.command(endpoint), &fixture, &binding),
+        Acp::spawn(fixture.environment(endpoint), &fixture, &binding),
+    ];
+    for client in &mut clients {
+        client.send(1, "session/new", json!({"cwd": inbox})).await;
+        assert_eq!(client.response(1).await["result"]["sessionId"], session);
+    }
+
+    let killed = Instant::now();
+    // Kill both the supervisor and its serve child, leaving no exit cause.
+    kill_process_group(original, Signal::KILL).expect("kill the supervisor and engine");
+    timeout(Duration::from_secs(15), async {
+        loop {
+            let log = fixture.log("acp.log");
+            if log.matches(r#""outcome":"healthy""#).count() == clients.len() {
+                break;
+            }
+            sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "idle ACP clients failed to recover the engine: {}\n{}",
+            fixture.log("acp.log"),
+            fixture.log("serve.log")
+        )
+    });
+    assert!(
+        killed.elapsed() >= Duration::from_secs(2),
+        "idle clients allowed the listener grace period"
+    );
+    let launches = fixture.launches();
+    assert_eq!(launches.len(), 2, "both idle recoveries share one engine");
+    assert_ne!(launches[1], original);
+    for mut client in clients {
+        client
+            .child
+            .kill()
+            .await
+            .expect("stop the fixture ACP client");
+    }
+}
+
+#[tokio::test]
+async fn ensure_detaches_from_caller_cwd_and_session_environment() {
+    let fixture = Profile::new().await;
+    let endpoint = free_endpoint().await;
+    let settings = nucleus_store::SettingsFile::open(&fixture.home).expect("profile settings");
+    let snapshot = settings.read::<nucleus_store::Hosts>().expect("hosts");
+    settings
+        .edit::<nucleus_store::Hosts>(&snapshot.revision, |hosts| {
+            hosts.t3 = Some(nucleus_store::T3Settings {
+                endpoint: reqwest::Url::parse("http://127.0.0.1:9").expect("fixture t3 url"),
+                credential_ref: "T3CODE_HOST_CREDENTIAL".into(),
+            });
+            Ok(())
+        })
+        .expect("configure saved t3 host credential");
+    let launcher = fixture.home.join("serve");
+    // Omit `--t3` so serve must resolve `Hosts.t3` and its inherited credentialRef.
+    fs::write(
+        &launcher,
+        r#"#!/bin/sh
+set -eu
+pwd >"$NUCLEUS_FIXTURE_HOME/detached.cwd"
+env >"$NUCLEUS_FIXTURE_HOME/detached.env"
+printf '%s\n' "$$" >>"$NUCLEUS_FIXTURE_LAUNCHES"
+exec >>"$NUCLEUS_FIXTURE_HOME/serve.log" 2>&1
+exec "$NUCLEUS_FIXTURE_BINARY" --endpoint "$NUCLEUS_FIXTURE_ENDPOINT" serve \
+    --home "$NUCLEUS_FIXTURE_HOME" --acp-provider fixture --actor fixture
+"#,
+    )
+    .expect("write inspecting launcher");
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o700)).expect("private launcher");
+
+    let output = timeout(
+        Duration::from_secs(15),
+        fixture
+            .ensure(endpoint)
+            .current_dir(&fixture.home)
+            .env_remove("NUCLEUS_ENGINE_T3_BEARER")
+            .env("T3CODE_HOST_CREDENTIAL", "synthetic-configured-secret")
+            .env("T3_SYNTHETIC_KEY", "synthetic-t3-key")
+            .env("T3CODE_THREAD_ID", "thread-fixture")
+            .env("T3_ACP_MCP_AUTHORIZATION", "secret-fixture")
+            .env("CLAUDECODE", "1")
+            .env("CLAUDE_CODE_SESSION", "session-fixture")
+            .env("ANTHROPIC_API_KEY", "key-fixture")
+            .env("NUCLEUS_TICKET", "/synthetic/ticket.json")
+            .output(),
+    )
+    .await
+    .expect("ensure before deadline")
+    .expect("ensure invocation");
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stderr),
+        fixture.log("serve.log")
+    );
+    assert_eq!(fixture.log("detached.cwd").trim(), "/");
+    let env_text = fixture.log("detached.env");
+    for leaked in [
+        "T3CODE_THREAD_ID=",
+        "T3_ACP_MCP_AUTHORIZATION=",
+        "CLAUDECODE=",
+        "CLAUDE_CODE_SESSION=",
+        "ANTHROPIC_API_KEY=",
+        "NUCLEUS_TICKET=",
+    ] {
+        assert!(
+            !env_text.contains(leaked),
+            "detached engine inherited {leaked}: {env_text}"
+        );
+    }
+    assert!(env_text.contains("T3CODE_HOST_CREDENTIAL=synthetic-configured-secret"));
+    assert!(env_text.contains("T3_SYNTHETIC_KEY=synthetic-t3-key"));
+    assert!(env_text.contains("NUCLEUS_ENGINE_CONTROL_KEY="));
+}
