@@ -51,22 +51,13 @@ impl Barrier<'_> {
         self.sequence
             .authorization
             .as_ref()
-            .filter(|auth| auth.state == "active" && auth.revision == self.sequence.revision)
+            .filter(|auth| auth.state == "active")
     }
 
     fn stage_authorization(&self) -> Option<&SequenceAuthorization> {
         let auth = self.authorization()?;
-        let mut segment = self
-            .sequence
-            .steps
-            .iter()
-            .skip_while(|step| step.id != auth.start_step_id);
-        (self.step.step_type == "stage"
-            && segment
-                .by_ref()
-                .take_while(|step| Some(step.id.as_str()) != auth.end_step_id.as_deref())
-                .any(|step| step.id == self.step.id))
-        .then_some(auth)
+        (self.step.step_type == "stage" && self.sequence.authorized_steps.contains(&self.step.id))
+            .then_some(auth)
     }
 
     fn set_status(&self, db: &Connection, status: &str, now: i64) -> Result<bool, StoreError> {
@@ -560,9 +551,34 @@ fn finish_stage(
         .iter()
         .skip_while(|step| step.id != barrier.step.id)
         .nth(1);
+    let grant_drained = barrier.authorization().is_some_and(|auth| {
+        auth.end_step_id.is_none()
+            && successor.is_some_and(|step| !barrier.sequence.authorized_steps.contains(&step.id))
+    });
     if let Some(step) = successor {
         let next = Barrier { step, ..*barrier };
-        open_barrier(tx, &next, Some(&barrier.step.id), evidence, now)?;
+        if grant_drained {
+            record_wakeup(
+                tx,
+                &next,
+                Wakeup {
+                    transition: Transition::AuthorizationNeeded,
+                    cause: "",
+                    predecessor: Some(&barrier.step.id),
+                    successor: Some(&step.id),
+                    evidence,
+                    now,
+                },
+            )?;
+            end_authorization(
+                tx,
+                barrier,
+                "Authorized segment complete; next step needs a go-ahead",
+                now,
+            )?;
+        } else {
+            open_barrier(tx, &next, Some(&barrier.step.id), evidence, now)?;
+        }
     } else {
         record_wakeup(
             tx,

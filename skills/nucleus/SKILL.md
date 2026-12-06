@@ -34,8 +34,13 @@ intent. Dispatch, scope changes and outward actions require their own authority.
 - Read a sequence with `lane.sequence.get [PROJECT] LANE`, including each linked
   task’s current reference, state and recorded PR; replace upcoming
   steps with `lane.sequence.set [PROJECT] LANE REVISION [--reason TEXT]` and a
-  JSON array on stdin. A revision change revokes the current authorization.
-  MCP uses `lane_sequence_get` and `lane_sequence_set` for reading and editing.
+  JSON array on stdin. For one step, use `lane.sequence.step.append [PROJECT]
+  LANE REVISION` or `lane.sequence.step.insert [PROJECT] LANE REVISION BEFORE`
+  with a step as JSON on stdin, or `lane.sequence.step.remove [PROJECT] LANE
+  REVISION STEP`. MCP exposes `lane_sequence_step_append`,
+  `lane_sequence_step_insert` and `lane_sequence_step_remove`.
+  Replacement or an edit touching the authorized segment ends the go-ahead.
+  An edit after its end keeps the original grant, which never covers new steps.
   Assess the leads against live `main` and the queue. Run
   `lane.sequence.promote-stage [PROJECT] LANE` with JSON on stdin containing
   `fence: {revision, stepId, authorizationId}`, the full `head`, and an
@@ -62,8 +67,8 @@ intent. Dispatch, scope changes and outward actions require their own authority.
     for its lead. Read the stage's linked tasks with `lane.sequence.get`.
   - Steps take leads only, because stage promotion goes through the
     lead-to-task path. Turn a papercut into a lead before sequencing it.
-  - `lane.sequence.set` replaces every upcoming step, and each new revision
-    ends the current go-ahead, so make related edits in one write.
+  - `lane.sequence.set` replaces every upcoming step and ends the current
+    go-ahead. Atomic edits outside the authorized segment retain it.
   - Not every run needs a sequence. When the next brief depends on what the
     current task finds, dispatch it alone and write the next brief when its
     completion notice arrives.

@@ -12,7 +12,8 @@ use nucleus_store::{
         CheckpointHandoffInput, CloseMilestoneInput, CreateMilestoneInput, DecisionInput,
         ItemContent, ItemDisposition, ItemKind, ItemState, LaneDisposition, LaneDocument,
         MilestoneCloseOutcome, MilestoneTargetKind, Plan, SequenceAssessmentInput,
-        SequencePromotion, SequenceStep, StagePromotionInput, UpdateMilestoneInput,
+        SequencePromotion, SequenceStep, SequenceStepEdit, StagePromotionInput,
+        UpdateMilestoneInput,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -68,6 +69,9 @@ pub(super) async fn dispatch(
             milestone_wakeup_acknowledge(service, actor, arguments).await
         }
         "lane_sequence_set" => lane_sequence_set(service, actor, arguments).await,
+        "lane_sequence_step_append" | "lane_sequence_step_insert" | "lane_sequence_step_remove" => {
+            lane_sequence_step_edit(service, actor, name, arguments).await
+        }
         "lane_checkpoint_prepare" => lane_checkpoint_prepare(service, actor, arguments).await,
         "lane_sequence_assess" => lane_sequence_assess(service, actor, arguments).await,
         "lane_sequence_promote_stage" => {
@@ -562,6 +566,53 @@ async fn lane_sequence_set(service: &Service, actor: &McpActor, arguments: Value
         &args.lane,
         args.revision,
         args.steps,
+        &args.reason,
+        stamp(&actor.authority()),
+    )?;
+    service.checkin_changed();
+    to_json(&saved)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LaneSequenceStepEditArgs {
+    project: String,
+    lane: String,
+    revision: i64,
+    reason: String,
+    step: Option<SequenceStep>,
+    before_step_id: Option<String>,
+    step_id: Option<String>,
+}
+
+async fn lane_sequence_step_edit(
+    service: &Service,
+    actor: &McpActor,
+    name: &str,
+    arguments: Value,
+) -> ToolResult {
+    let args: LaneSequenceStepEditArgs = parse_args(arguments)?;
+    let edit = match (name, args.step, args.before_step_id, args.step_id) {
+        ("lane_sequence_step_append", Some(step), None, None) => SequenceStepEdit::Append { step },
+        ("lane_sequence_step_insert", Some(step), Some(before_step_id), None) => {
+            SequenceStepEdit::Insert {
+                before_step_id,
+                step,
+            }
+        }
+        ("lane_sequence_step_remove", None, None, Some(step_id)) => {
+            SequenceStepEdit::Remove { step_id }
+        }
+        _ => return Err(StoreError::PlanningInput.into()),
+    };
+    let (mut state, project) = service
+        .planning_state_in_scope(Some(&args.project), &ControllerScope::default())
+        .await?;
+    let saved = state.store.edit_lane_sequence_step(
+        &project,
+        &args.lane,
+        args.revision,
+        edit,
         &args.reason,
         stamp(&actor.authority()),
     )?;

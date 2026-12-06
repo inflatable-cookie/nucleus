@@ -51,9 +51,12 @@ Existing lanes without a sequence retain their current behavior.
 
 Sequence edits use an expected revision. Preserve completed and active steps,
 their membership and task links; edits to upcoming work create a new revision.
-A revision change revokes any active authorization before it can be used;
-obtain a fresh go-ahead for the revised segment. This includes edits made during
-redirect. Reads return the revision, status, current barrier, authorization and
+A full replacement revokes any active authorization. An atomic step edit also
+revokes it if the edit touches the authorized segment or its end step. An edit
+after that end, or after the old lane end for a lane-end grant, retains the
+grant against the original revision and its original steps. A new step is never
+covered by an existing grant. Revision history records whether the grant was
+kept or ended. This also applies during redirect. Reads return the revision, status, current barrier, authorization and
 linked task IDs. Conflicting writes fail with the current revision; a lost
 response is resolved by reading it before retrying. Audit actor, time and reason
 for authorization, revocation and revision changes.
@@ -74,7 +77,9 @@ commands fail closed. Reassess if `main` has moved since the assessment.
 
 When the last linked task reaches `done`, one transaction marks the stage done
 and records a `lane_step_ready` wakeup for its successor, or records lane-end
-readiness if there is none. A cancelled or failed task, or a task blocked beyond
+readiness if there is none. If the original lane-end grant ends before an
+appended step, the engine ends the grant and wakes the planner to seek a new
+go-ahead for that step. A cancelled or failed task, or a task blocked beyond
 automated recovery, instead halts the active stage and records a wakeup with
 lane, revision, step, affected task IDs, states and concrete wait or failure
 evidence. The planner resolves the cause under existing task and planning rules;
@@ -178,6 +183,7 @@ checks; all writes return revision and durable receipt.
 | --- | --- | --- | --- |
 | Read progress | `lane.sequence.get PROJECT LANE` | `GET /v1/planning/{project}/lanes/{lane}/sequence` | `lane_sequence_get` |
 | Replace upcoming sequence | `lane.sequence.set PROJECT LANE REVISION` (JSON on stdin) | `PUT .../sequence` with expected revision and steps | `lane_sequence_set` |
+| Edit one step | `lane.sequence.step.append [PROJECT] LANE REVISION`, `lane.sequence.step.insert [PROJECT] LANE REVISION BEFORE`, or `lane.sequence.step.remove [PROJECT] LANE REVISION STEP` | `POST .../sequence/steps` | `lane_sequence_step_append`, `lane_sequence_step_insert`, `lane_sequence_step_remove` |
 | Operator go-ahead or revoke | `lane.sequence.authorize PROJECT LANE REVISION [--relayed TEXT --start-step-id STEP]` / `lane.sequence.revoke PROJECT LANE REVISION --reason TEXT` | `POST .../sequence/authorizations` / `POST .../sequence/authorizations/{id}/revoke` | no autonomous operator grant; an explicitly instructed planner route records the operator and reason under Spec 070 |
 | Assess a lead | `lane.sequence.assess [PROJECT] LANE LEAD` (JSON on stdin) | `POST .../sequence/leads/{id}/assessment` | `lane_sequence_assess` |
 | Promote an assessed lead | `item.promote [PROJECT] LEAD` | `POST /v1/planning/{project}/items/{id}/promote` | `item_promote` |
@@ -185,7 +191,7 @@ checks; all writes return revision and durable receipt.
 | Retired handoff | `lane.sequence.handoff` refuses; discuss in the planner thread | `PUT .../sequence/handoff` refuses | `lane_checkpoint_prepare` refuses |
 | Answer legacy check-in | `lane.checkin.answer PROJECT ID OPTION --reason TEXT` (older Inbox decisions only) | `POST /v1/planning/{project}/checkins/{id}/answer` (older decisions only) | None. |
 
-Cut 1 accepts `revision`, `steps` and a `reason` for sequence writes. A step
+Replacement accepts `revision`, `steps` and a `reason`. Append and insert read one step as JSON on stdin; remove names its pending step. Each uses the same revision fence and validation as replacement. A step
 has a stable `id` (generated when omitted), `type`, `title`, `instructions`,
 checkpoint `kind`, and stage `leads` with `leadId`. Reads return the current
 revision, ordered steps, first unfinished barrier and active or most recent

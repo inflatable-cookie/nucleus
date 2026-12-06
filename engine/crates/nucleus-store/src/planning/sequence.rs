@@ -29,6 +29,26 @@ pub struct SequenceStep {
     pub leads: Vec<SequenceLead>,
 }
 
+/// An atomic change to one pending sequence step.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(
+    tag = "operation",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum SequenceStepEdit {
+    Append {
+        step: SequenceStep,
+    },
+    Insert {
+        before_step_id: String,
+        step: SequenceStep,
+    },
+    Remove {
+        step_id: String,
+    },
+}
+
 fn pending() -> String {
     "pending".into()
 }
@@ -87,6 +107,8 @@ pub struct LaneSequence {
     pub status: String,
     pub barrier: Option<String>,
     pub authorization: Option<SequenceAuthorization>,
+    #[serde(skip)]
+    pub(super) authorized_steps: Vec<String>,
     pub assessments: Vec<SequenceAssessment>,
     pub lead_versions: BTreeMap<String, i64>,
     pub handoff: Option<CheckpointHandoff>,
@@ -187,6 +209,17 @@ pub(super) fn read_sequence(
     let revision = revision(db, project, lane)?;
     let steps = read_steps(db, project, lane, revision)?;
     let authorization = db.query_row("SELECT id,revision,start_step_id,end_step_id,actor,source,authorized_at,state,ended_at,reason,ended_by,end_reason FROM lane_authorizations WHERE project_id=?1 AND lane_key=?2 ORDER BY rowid DESC LIMIT 1", params![project,lane], |r| Ok(SequenceAuthorization { id:r.get(0)?,revision:r.get(1)?,start_step_id:r.get(2)?,end_step_id:r.get(3)?,actor:r.get(4)?,source:r.get(5)?,authorized_at:r.get(6)?,state:r.get(7)?,ended_at:r.get(8)?,reason:r.get(9)?,ended_by:r.get(10)?,end_reason:r.get(11)? })).optional()?;
+    let authorized_steps =
+        if let Some(auth) = authorization.as_ref().filter(|a| a.state == "active") {
+            read_steps(db, project, lane, auth.revision)?
+                .into_iter()
+                .skip_while(|step| step.id != auth.start_step_id)
+                .take_while(|step| Some(step.id.as_str()) != auth.end_step_id.as_deref())
+                .map(|step| step.id)
+                .collect()
+        } else {
+            Vec::new()
+        };
     let status = if revision == 0 {
         "unconfigured"
     } else if steps.is_empty() {
@@ -253,6 +286,7 @@ pub(super) fn read_sequence(
         status,
         barrier,
         authorization,
+        authorized_steps,
         assessments,
         lead_versions,
         handoff,
@@ -314,16 +348,46 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error for stale or invalid input or a database failure.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "validate and persist the complete revision under one transaction"
-    )]
     pub fn set_lane_sequence(
         &mut self,
         project: &str,
         lane: &str,
         expected: i64,
-        mut steps: Vec<SequenceStep>,
+        steps: Vec<SequenceStep>,
+        reason: &str,
+        stamp: WriteAt<'_>,
+    ) -> Result<LaneSequence, StoreError> {
+        self.write_lane_sequence(project, lane, expected, Some(steps), None, reason, stamp)
+    }
+
+    /// Apply one step edit under an exact revision fence.
+    ///
+    /// # Errors
+    /// Returns an error for stale or invalid input or a database failure.
+    pub fn edit_lane_sequence_step(
+        &mut self,
+        project: &str,
+        lane: &str,
+        expected: i64,
+        edit: SequenceStepEdit,
+        reason: &str,
+        stamp: WriteAt<'_>,
+    ) -> Result<LaneSequence, StoreError> {
+        self.write_lane_sequence(project, lane, expected, None, Some(edit), reason, stamp)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "one transactional revision path"
+    )]
+    fn write_lane_sequence(
+        &mut self,
+        project: &str,
+        lane: &str,
+        expected: i64,
+        replacement: Option<Vec<SequenceStep>>,
+        edit: Option<SequenceStepEdit>,
         reason: &str,
         stamp: WriteAt<'_>,
     ) -> Result<LaneSequence, StoreError> {
@@ -331,6 +395,35 @@ impl Store {
         let tx = self.write_transaction()?;
         let old = read_sequence(&tx, project, lane)?;
         check_revision(old.revision, expected)?;
+        let mut steps = replacement.unwrap_or_else(|| old.steps.clone());
+        let mut edit_position = None;
+        if let Some(edit) = edit {
+            match edit {
+                SequenceStepEdit::Append { step } => {
+                    edit_position = Some(steps.len());
+                    steps.push(step);
+                }
+                SequenceStepEdit::Insert {
+                    before_step_id,
+                    step,
+                } => {
+                    let index = steps
+                        .iter()
+                        .position(|s| s.id == before_step_id)
+                        .ok_or(StoreError::PlanningInput)?;
+                    edit_position = Some(index);
+                    steps.insert(index, step);
+                }
+                SequenceStepEdit::Remove { step_id } => {
+                    let index = steps
+                        .iter()
+                        .position(|s| s.id == step_id && s.status == "pending")
+                        .ok_or(StoreError::PlanningInput)?;
+                    edit_position = Some(index);
+                    steps.remove(index);
+                }
+            }
+        }
         // A drift-halted stage with no task yet is revisable, like a redirected one.
         let revisable_halt = old.redirect_pending || old.material_drift_wakeup_id.is_some();
         if reason.trim().is_empty() {
@@ -397,10 +490,47 @@ impl Store {
             .ok_or(StoreError::PlanningConflict)?;
         withdraw_checkins(&tx, project, lane, expected, stamp)?;
         sequence_execution::settle_wakeups(&tx, project, lane, expected, None, at_ms)?;
-        tx.execute("UPDATE lane_authorizations SET state='revoked',ended_at=?1,ended_by=?2,end_reason=?3 WHERE project_id=?4 AND lane_key=?5 AND state='active'", params![at_ms,stamp.actor,reason,project,lane])?;
+        let keep_auth = if let (Some(position), Some(auth)) = (
+            edit_position,
+            old.authorization
+                .as_ref()
+                .filter(|auth| auth.state == "active"),
+        ) {
+            let original = read_steps(&tx, project, lane, auth.revision)?;
+            let boundary = auth
+                .end_step_id
+                .as_ref()
+                .or_else(|| original.last().map(|step| &step.id));
+            boundary
+                .and_then(|id| old.steps.iter().position(|step| &step.id == id))
+                .is_some_and(|end| position > end)
+        } else {
+            false
+        };
+        if !keep_auth {
+            tx.execute("UPDATE lane_authorizations SET state='revoked',ended_at=?1,ended_by=?2,end_reason=?3 WHERE project_id=?4 AND lane_key=?5 AND state='active'", params![at_ms,stamp.actor,reason,project,lane])?;
+        }
+        let history_reason = if edit_position.is_some() {
+            format!(
+                "{reason} [authorization: {}]",
+                if keep_auth {
+                    "kept"
+                } else if old
+                    .authorization
+                    .as_ref()
+                    .is_some_and(|auth| auth.state == "active")
+                {
+                    "ended"
+                } else {
+                    "absent"
+                }
+            )
+        } else {
+            reason.to_owned()
+        };
         tx.execute(
             "INSERT INTO lane_sequence_revisions VALUES (?1,?2,?3,?4,?5,?6)",
-            params![project, lane, next, stamp.actor, reason, at_ms],
+            params![project, lane, next, stamp.actor, history_reason, at_ms],
         )?;
         for (position, step) in steps.iter().enumerate() {
             let position = i64::try_from(position).map_err(|_| StoreError::PlanningInput)?;
@@ -621,7 +751,7 @@ impl Store {
         Ok(result)
     }
 
-    /// Revoke the active authorization under its revision and identity fences.
+    /// Revoke the active authorization under the current sequence revision and grant identity fences.
     ///
     /// # Errors
     /// Returns an error for a stale revision, absent authorization, invalid reason, or database failure.
@@ -641,7 +771,7 @@ impl Store {
         if reason.trim().is_empty() {
             return Err(StoreError::PlanningInput);
         }
-        if tx.execute("UPDATE lane_authorizations SET state='revoked',ended_at=?1,ended_by=?2,end_reason=?3 WHERE id=?4 AND project_id=?5 AND lane_key=?6 AND revision=?7 AND state='active'", params![at_ms,stamp.actor,reason,id,project,lane,expected])? != 1 { return Err(StoreError::PlanningConflict); }
+        if tx.execute("UPDATE lane_authorizations SET state='revoked',ended_at=?1,ended_by=?2,end_reason=?3 WHERE id=?4 AND project_id=?5 AND lane_key=?6 AND state='active'", params![at_ms,stamp.actor,reason,id,project,lane])? != 1 { return Err(StoreError::PlanningConflict); }
         sequence_execution::settle_wakeups(&tx, project, lane, expected, Some("ready"), at_ms)?;
         let result = read_sequence(&tx, project, lane)?;
         tx.commit()?;

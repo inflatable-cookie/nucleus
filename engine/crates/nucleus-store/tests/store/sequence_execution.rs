@@ -7,7 +7,7 @@ use nucleus_store::{
         AssessmentOutcome, CheckpointHandoffInput, ItemContent, ItemKind, ItemSource, ItemState,
         LaneDocument, LaneSequence, PromotionCheck, SequenceAssessment, SequenceAssessmentInput,
         SequenceFence, SequenceGrantFence, SequenceLead, SequencePromotion, SequencePromotionProof,
-        SequenceStep, SequenceTaskWait, WriteAt,
+        SequenceStep, SequenceStepEdit, SequenceTaskWait, WriteAt,
     },
 };
 use serde_json::{Value, json};
@@ -1274,4 +1274,242 @@ fn terminal_go_ahead_keeps_its_relayed_provenance_across_restart() {
     );
     assert_eq!(authorization.reason, "Operator authorized the sequence");
     assert_eq!(authorization.state, "superseded");
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise the complete revision history"
+)]
+fn atomic_step_edits_fence_revisions_and_authorization() {
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    fixture(
+        &mut store,
+        vec![
+            stage("first", &["a"]),
+            checkpoint("gate"),
+            checkpoint("later"),
+        ],
+    );
+    grant(&mut store, "grant", 1);
+    let saved = store
+        .edit_lane_sequence_step(
+            PROJECT,
+            LANE,
+            1,
+            SequenceStepEdit::Append {
+                step: checkpoint("appended"),
+            },
+            "append",
+            STAMP,
+        )
+        .unwrap();
+    assert_eq!(saved.revision, 2);
+    let auth = saved.authorization.unwrap();
+    assert_eq!(auth.state, "active");
+    assert_eq!(auth.end_step_id.as_deref(), Some("gate"));
+    assert!(matches!(
+        store.edit_lane_sequence_step(
+            PROJECT,
+            LANE,
+            1,
+            SequenceStepEdit::Remove {
+                step_id: "later".into()
+            },
+            "stale",
+            STAMP
+        ),
+        Err(StoreError::SequenceConflict { current: 2 })
+    ));
+    let saved = store
+        .edit_lane_sequence_step(
+            PROJECT,
+            LANE,
+            2,
+            SequenceStepEdit::Insert {
+                before_step_id: "gate".into(),
+                step: checkpoint("inserted"),
+            },
+            "insert",
+            STAMP,
+        )
+        .unwrap();
+    assert_eq!(saved.revision, 3);
+    assert_eq!(saved.authorization.unwrap().state, "revoked");
+    let saved = store
+        .edit_lane_sequence_step(
+            PROJECT,
+            LANE,
+            3,
+            SequenceStepEdit::Remove {
+                step_id: "inserted".into(),
+            },
+            "remove",
+            STAMP,
+        )
+        .unwrap();
+    assert_eq!(saved.revision, 4);
+    assert_eq!(
+        saved
+            .steps
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["first", "gate", "later", "appended"]
+    );
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    let reasons: Vec<String> = db
+        .prepare("SELECT reason FROM lane_sequence_revisions ORDER BY revision")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        reasons,
+        vec![
+            "Initial sequence",
+            "append [authorization: kept]",
+            "insert [authorization: ended]",
+            "remove [authorization: absent]"
+        ]
+    );
+    for status in ["active", "done", "reached"] {
+        db.execute(
+            "UPDATE lane_steps SET status=?1 WHERE id='first' AND revision=4",
+            [status],
+        )
+        .unwrap();
+        assert!(matches!(
+            store.edit_lane_sequence_step(
+                PROJECT,
+                LANE,
+                4,
+                SequenceStepEdit::Insert {
+                    before_step_id: "first".into(),
+                    step: checkpoint("new")
+                },
+                "insert",
+                STAMP
+            ),
+            Err(StoreError::PlanningInput)
+        ));
+        assert!(matches!(
+            store.edit_lane_sequence_step(
+                PROJECT,
+                LANE,
+                4,
+                SequenceStepEdit::Remove {
+                    step_id: "first".into()
+                },
+                "remove",
+                STAMP
+            ),
+            Err(StoreError::PlanningInput)
+        ));
+    }
+}
+
+#[test]
+fn append_after_lane_end_does_not_authorize_the_new_step() {
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    fixture(&mut store, vec![stage("first", &["a"])]);
+    grant(&mut store, "grant", 1);
+    let saved = store
+        .edit_lane_sequence_step(
+            PROJECT,
+            LANE,
+            1,
+            SequenceStepEdit::Append {
+                step: checkpoint("new"),
+            },
+            "append",
+            STAMP,
+        )
+        .unwrap();
+    let auth = saved.authorization.unwrap();
+    assert_eq!(auth.state, "active");
+    assert_eq!(auth.end_step_id, None);
+    assert_eq!(auth.revision, 1);
+}
+
+#[test]
+fn lane_end_grant_stops_before_appended_stage() {
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    fixture(
+        &mut store,
+        vec![stage("first", &["a"]), stage("second", &["b"])],
+    );
+    store
+        .set_lane_sequence(
+            PROJECT,
+            LANE,
+            1,
+            vec![stage("first", &["a"])],
+            "trim",
+            STAMP,
+        )
+        .unwrap();
+    grant(&mut store, "grant", 2);
+    store
+        .edit_lane_sequence_step(
+            PROJECT,
+            LANE,
+            2,
+            SequenceStepEdit::Append {
+                step: stage("second", &["b"]),
+            },
+            "append",
+            STAMP,
+        )
+        .unwrap();
+    let assessment = request(
+        &assess(
+            &mut store,
+            "a",
+            fence("first", "grant", 3),
+            AssessmentOutcome::Ready,
+            None,
+        )
+        .unwrap(),
+    );
+    promote(&mut store, "a", "task-a", Some(&assessment), head()).unwrap();
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    phase(&db, "task-a", "done");
+    assert!(reconcile(&mut store));
+    let saved = store.lane_sequence(PROJECT, LANE).unwrap();
+    assert_eq!(saved.steps[0].status, "done");
+    assert_eq!(saved.steps[1].status, "pending");
+    let authorization = saved.authorization.unwrap();
+    assert_eq!(authorization.state, "superseded");
+    assert_eq!(
+        authorization.end_reason.as_deref(),
+        Some("Authorized segment complete; next step needs a go-ahead")
+    );
+    let wake = attention(&store);
+    assert_eq!(wake.len(), 1);
+    assert_eq!(wake[0]["transition"], "authorization_needed");
+    assert_eq!(wake[0]["stepId"], "second");
+    let id = wake[0]["id"].as_str().unwrap();
+    let notice = store
+        .prepare_lane_tell(id, None, 60_200, |_| SequenceTaskWait::Unobserved)
+        .unwrap()
+        .unwrap();
+    assert!(notice.contains("go-ahead"), "{notice}");
+    assert!(
+        assess(
+            &mut store,
+            "b",
+            fence("second", "grant", 3),
+            AssessmentOutcome::Ready,
+            None
+        )
+        .is_err()
+    );
 }

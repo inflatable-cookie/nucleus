@@ -1294,6 +1294,10 @@ async fn lane_sequence_commands_round_trip_against_http() {
             }),
         )
         .route(
+            "/v1/planning/fixture/lanes/work/sequence/steps",
+            post(|Json(body): Json<serde_json::Value>| async move { Json(body) }),
+        )
+        .route(
             "/v1/planning/fixture/lanes/work/sequence/authorizations",
             post({
                 let state = Arc::clone(&state);
@@ -1376,6 +1380,26 @@ async fn lane_sequence_commands_round_trip_against_http() {
         json!({"reference":"fixture#1", "state":"reviewing", "prNumber":42, "prUrl":"https://github.com/example/fixture/pull/42"})
     );
     assert_eq!(read["steps"][0]["title"], "Review");
+    let step = r#"{"id":"next","type":"checkpoint","title":"Next","kind":"replan"}"#;
+    let appended = run(
+        vec!["lane.sequence.step.append", "fixture", "work", "1"],
+        Some(step),
+    )
+    .await;
+    assert_eq!(appended["operation"], "append");
+    assert_eq!(appended["step"]["id"], "next");
+    let inserted = run(
+        vec!["lane.sequence.step.insert", "fixture", "work", "1", "next"],
+        Some(step),
+    )
+    .await;
+    assert_eq!(inserted["beforeStepId"], "next");
+    let removed = run(
+        vec!["lane.sequence.step.remove", "fixture", "work", "1", "next"],
+        None,
+    )
+    .await;
+    assert_eq!(removed["stepId"], "next");
     run(
         vec!["lane.sequence.authorize", "fixture", "work", "1"],
         None,

@@ -10,6 +10,34 @@ use serde_json::{Map, Value, json};
 use super::{Result, read_with_limit, stdin_brief};
 
 #[derive(Subcommand)]
+pub(super) enum SequenceStepAction {
+    /// Append a step from JSON on stdin.
+    #[command(name = "lane.sequence.step.append")]
+    Append {
+        #[arg(required = true, num_args = 2..=3)]
+        args: Vec<String>,
+        #[arg(long, default_value = "Sequence step appended")]
+        reason: String,
+    },
+    /// Insert a step before an existing step, reading JSON from stdin.
+    #[command(name = "lane.sequence.step.insert")]
+    Insert {
+        #[arg(required = true, num_args = 3..=4)]
+        args: Vec<String>,
+        #[arg(long, default_value = "Sequence step inserted")]
+        reason: String,
+    },
+    /// Remove a pending step.
+    #[command(name = "lane.sequence.step.remove")]
+    Remove {
+        #[arg(required = true, num_args = 3..=4)]
+        args: Vec<String>,
+        #[arg(long, default_value = "Sequence step removed")]
+        reason: String,
+    },
+}
+
+#[derive(Subcommand)]
 pub(super) enum Action {
     /// Create a named MCP client token (shown once).
     #[command(name = "mcp.token.create")]
@@ -328,6 +356,8 @@ pub(super) enum Action {
         #[arg(long, default_value = "Sequence revised")]
         reason: String,
     },
+    #[command(flatten)]
+    SequenceStep(SequenceStepAction),
     /// Record a lead assessment from JSON on stdin.
     #[command(name = "lane.sequence.assess")]
     LaneSequenceAssess {
@@ -1015,6 +1045,17 @@ impl Action {
                     Some(json!({"revision": revision, "steps": steps, "reason": reason})),
                 )
             }
+            A::SequenceStep(edit) => match edit {
+                SequenceStepAction::Append { args, reason } => {
+                    sequence_step_request(args, &reason, "append")?
+                }
+                SequenceStepAction::Insert { args, reason } => {
+                    sequence_step_request(args, &reason, "insert")?
+                }
+                SequenceStepAction::Remove { args, reason } => {
+                    sequence_step_request(args, &reason, "remove")?
+                }
+            },
             A::LaneSequenceAssess { args } => {
                 let (project, [lane, lead]) = project_and_args(args)?;
                 (
@@ -1511,6 +1552,38 @@ pub(super) fn milestone_path(project: Option<&str>, path: &str) -> Result<String
     url.query_pairs_mut().append_pair("project", project);
     let query = url.query().ok_or("missing project selector")?;
     Ok(format!("{}?{query}", url.path()))
+}
+
+fn sequence_step_request(
+    args: Vec<String>,
+    reason: &str,
+    operation: &str,
+) -> Result<(Method, Option<String>, String, Option<Value>)> {
+    let (project, key, revision, target) = if operation == "append" {
+        let (project, [key, revision]) = project_and_args(args)?;
+        (project, key, revision, None)
+    } else {
+        let (project, [key, revision, target]) = project_and_args(args)?;
+        (project, key, revision, Some(target))
+    };
+    let mut body =
+        json!({"revision": revision.parse::<u64>()?, "operation": operation, "reason": reason});
+    if operation != "remove" {
+        body["step"] = serde_json::from_str(&stdin_text()?)?;
+    }
+    if let Some(target) = target {
+        body[if operation == "insert" {
+            "beforeStepId"
+        } else {
+            "stepId"
+        }] = json!(target);
+    }
+    Ok((
+        Method::POST,
+        project,
+        format!("lanes/{}/sequence/steps", segment(&key)?),
+        Some(body),
+    ))
 }
 
 fn milestone_add_request(
