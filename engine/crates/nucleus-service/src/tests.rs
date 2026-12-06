@@ -2158,8 +2158,8 @@ async fn trash_watcher_retries_batches_and_yields_to_checkout_allocation() {
     const DRAIN_SWEEPS: usize = 6;
     let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
     let fixture = service.fixture();
-    let worktrees = service.worktrees();
-    for task in ["trash-one", "trash-two"] {
+    let retire = |task| {
+        let worktrees = service.worktrees();
         let checkout = worktrees
             .checkout(&fixture.checkout, REPOSITORY, task)
             .unwrap();
@@ -2174,10 +2174,33 @@ async fn trash_watcher_retries_batches_and_yields_to_checkout_allocation() {
                 .unwrap(),
             nucleus_work::Retirement::Removed
         );
-    }
-    drop(worktrees);
+    };
+    retire("trash-one");
     let trash = service.storage.work().path().join(".trash");
     service.trash_now.store(u64::MAX, Ordering::Release);
+    let entry = std::fs::read_dir(&trash)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut writer = tokio::process::Command::new("/bin/sleep")
+        .arg("60")
+        .current_dir(entry.join("checkout"))
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let census = nucleus_hosts::TrashCensus::capture(service.storage.scratch().path())
+        .await
+        .unwrap();
+    let retry = service
+        .trash_sweep_with_census(Arc::default(), |_| Ok(census))
+        .await;
+    assert_eq!(retry, None);
+    assert!(entry.join("checkout").is_dir());
+    writer.kill().await.unwrap();
+
+    retire("trash-two");
     let retry = service
         .trash_sweep_with_census(Arc::default(), |_| Err(HostError::Timeout))
         .await;

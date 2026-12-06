@@ -232,7 +232,7 @@ impl CleanupFixture {
         let work = self.service.storage.work().clone();
         let guard = self.service.checkout_trash_prune_guard();
         tokio::task::spawn_blocking(move || {
-            nucleus_work::prune_trash(&work, now_ms() + 25 * 60 * 60 * 1000, guard)
+            nucleus_work::prune_trash(&work, now_ms() + 61 * 60 * 1000, guard)
         })
         .await
         .unwrap()
@@ -607,7 +607,7 @@ async fn restored_git_proof_settles_checkout_cleanup_to_recoverable_trash() {
     assert!(!git(&registered, &["worktree", "list", "--porcelain"]).contains("ns-settled-custody"));
     let storage = fixture.service.storage.work();
     let now = now_ms();
-    nucleus_work::prune_trash(storage, now + 23 * 60 * 60 * 1000, |_| true).unwrap();
+    nucleus_work::prune_trash(storage, now + 59 * 60 * 1000, |_| true).unwrap();
     let trash: Vec<_> = fs::read_dir(storage.path().join(".trash"))
         .unwrap()
         .collect::<Result<_, _>>()

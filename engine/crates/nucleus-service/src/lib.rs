@@ -1475,6 +1475,12 @@ impl Service {
             })
             .await?;
         let (result, retry) = result;
+        if result.verification_skips > 0 {
+            service_log!(
+                "checkout trash housekeeping: skipped {} expired entries that failed ownership verification",
+                result.verification_skips
+            );
+        }
         if !result.failures.is_empty() {
             service_log!(
                 "checkout trash housekeeping: {}",

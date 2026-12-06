@@ -54,7 +54,6 @@ impl CrossProjectCleanup {
         std::fs::write(checkout.join("draft.txt"), "Synthetic draft").unwrap();
         let metadata = checkout.metadata().unwrap();
         let object = CheckoutObject {
-            device: metadata.dev(),
             inode: metadata.ino(),
             created: metadata.created().unwrap(),
         };
