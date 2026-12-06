@@ -358,6 +358,8 @@ pub struct Service {
     trash_sweeps: AtomicU64,
     #[cfg(test)]
     trash_skips: AtomicU64,
+    #[cfg(test)]
+    trash_swept: Notify,
     backup_failed: std::sync::atomic::AtomicBool,
     tell_wake: Notify,
     #[cfg(test)]
@@ -614,6 +616,8 @@ impl Service {
             trash_sweeps: AtomicU64::new(0),
             #[cfg(test)]
             trash_skips: AtomicU64::new(0),
+            #[cfg(test)]
+            trash_swept: Notify::new(),
             backup_failed: std::sync::atomic::AtomicBool::default(),
             tell_wake: Notify::new(),
             #[cfg(test)]
@@ -1307,6 +1311,8 @@ impl Service {
         ));
         loop {
             let retry = self.trash_sweep(Arc::clone(&cursor)).await;
+            #[cfg(test)]
+            self.trash_swept.notify_one();
             if Instant::now() >= quarantine_due {
                 let _ = self
                     .prune(

@@ -2145,6 +2145,9 @@ mod prune;
 
 #[tokio::test]
 async fn trash_watcher_retries_batches_and_yields_to_checkout_allocation() {
+    // A hang guard only, not a budget. A sweep that returns no retry waits for the
+    // watcher's one-minute tick, so the guard sits well past that.
+    const HANG_GUARD: Duration = Duration::from_mins(5);
     let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
     let fixture = service.fixture();
     let worktrees = service.worktrees();
@@ -2173,22 +2176,22 @@ async fn trash_watcher_retries_batches_and_yields_to_checkout_allocation() {
         let service = Arc::clone(&service);
         tokio::spawn(async move { service.watch_trash().await })
     };
-    tokio::time::timeout(Duration::from_secs(30), async {
-        while service.trash_skips.load(Ordering::Acquire) == 0 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("watcher observes the allocation");
+    // The first sweep runs while the allocation holds the I/O, so it must skip.
+    // Waiting on each sweep's completion signal keeps the test off the wall clock:
+    // a sweep whose process census times out under load returns no retry, and the
+    // watcher then waits for its one-minute tick.
+    tokio::time::timeout(HANG_GUARD, service.trash_swept.notified())
+        .await
+        .expect("watcher completes its first sweep");
+    assert!(service.trash_skips.load(Ordering::Acquire) >= 1);
     assert_eq!(std::fs::read_dir(&trash).unwrap().count(), 2);
     drop(permit);
-    tokio::time::timeout(Duration::from_mins(1), async {
-        while std::fs::read_dir(&trash).unwrap().count() != 0 {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("watcher reschedules until both batches are pruned");
+    while std::fs::read_dir(&trash).unwrap().count() != 0 {
+        tokio::time::timeout(HANG_GUARD, service.trash_swept.notified())
+            .await
+            .expect("watcher sweeps until both batches are pruned");
+    }
+    // Each sweep prunes at most one batch, so the skip plus two pruning sweeps.
     assert!(service.trash_sweeps.load(Ordering::Acquire) >= 3);
     watcher.abort();
     assert!(watcher.await.unwrap_err().is_cancelled());
