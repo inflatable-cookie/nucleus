@@ -17,12 +17,29 @@ pub(super) struct BargeCli<'a>(pub(super) &'a Path);
 
 impl BargeCli<'_> {
     pub(super) fn data<T: DeserializeOwned>(&self, schema: &str, args: &[&str]) -> Option<T> {
+        decode_reply(schema, &self.call(args)?)
+    }
+
+    pub(super) fn call(&self, args: &[&str]) -> Option<Vec<u8>> {
         let mut command = Command::new("barge");
         command.arg("--json").args(args);
-        let bytes = output(&mut command, self.0, Duration::from_secs(10)).ok()?;
-        decode_reply(schema, &bytes)
+        output(&mut command, self.0, BARGE_DEADLINE).ok()
+    }
+
+    #[cfg(not(test))]
+    pub(super) fn sweep_trash(&self, area: &str, volume: &str, original: &Path) -> bool {
+        let Ok(exe) = std::env::current_exe() else {
+            return false;
+        };
+        let mut command = Command::new(exe);
+        command
+            .args(["sweep-test-trash", area, volume])
+            .arg(original);
+        output(&mut command, self.0, BARGE_DEADLINE).is_ok()
     }
 }
+
+const BARGE_DEADLINE: Duration = Duration::from_secs(10);
 
 pub(super) fn decode_reply<T: DeserializeOwned>(schema: &str, bytes: &[u8]) -> Option<T> {
     #[derive(Deserialize)]

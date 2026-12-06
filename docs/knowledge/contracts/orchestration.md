@@ -213,9 +213,11 @@ with the volume holding the configured scratch root as the fallback when
 registered. If Barge cannot place test temp in RAM, Nucleus uses a child of
 run scratch. Run evidence, logs and prompt files stay on configured scratch.
 A receipt beside the run's scratch claim freezes the selection across retries.
-Nucleus records a RAM lease before pinning it through Barge. Unrecorded
-allocations can expire. Housekeeping retries lease release after run scratch
-is removed, the run is inactive and the RAM root has no writers. If the RAM
+Nucleus journals Barge allocations and pins the RAM root it assigns.
+Unpinned allocations can expire. Housekeeping retries lease release after
+run scratch is removed, the run is inactive and the Barge root has no writers.
+When eviction leaves trash or its outcome is unknown, the lease stays until
+Barge confirms its area trash is clear on the registered volume. If the RAM
 root disappears during a run, Nucleus restores the assigned path as a disk
 directory. Nextest keeps the short path in `NUCLEUS_TEST_TMPDIR` for sockets
 in test processes, while Oxide manages build temp. See
