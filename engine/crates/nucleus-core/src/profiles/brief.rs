@@ -388,6 +388,47 @@ impl BriefPolicy {
         Ok(format!("---\n{yaml}---\n{body}"))
     }
 
+    /// Insert `title` into the brief's frontmatter when it declares none.
+    /// A declared non-blank `title` wins and the brief is returned unchanged.
+    /// Missing frontmatter is created. An empty `title` never changes the brief.
+    ///
+    /// # Errors
+    /// Returns an error if the brief's existing YAML cannot be read.
+    pub fn with_title_if_missing(brief: &str, title: &str) -> Result<String, BriefPolicyError> {
+        use yaml_serde::{Mapping, Value};
+
+        let title = title.trim();
+        if title.is_empty() {
+            return Ok(brief.to_owned());
+        }
+        let error = BriefPolicyError::InvalidFrontmatter;
+        let front =
+            Brief::frontmatter(brief).map_err(|()| BriefPolicyError::UnclosedFrontmatter)?;
+        let (mut document, body) = if let Some(front) = front {
+            let document: Option<Mapping> = yaml_serde::from_str(front).map_err(error)?;
+            let (_, lines) = brief
+                .split_once('\n')
+                .ok_or(BriefPolicyError::UnclosedFrontmatter)?;
+            let body = lines[front.len()..]
+                .split_once('\n')
+                .map_or("", |(_, body)| body);
+            (document.unwrap_or_default(), body)
+        } else {
+            (Mapping::new(), brief)
+        };
+        let key = Value::String("title".into());
+        if document
+            .get(&key)
+            .and_then(Value::as_str)
+            .is_some_and(|declared| !declared.trim().is_empty())
+        {
+            return Ok(brief.to_owned());
+        }
+        document.insert(key, Value::String(title.to_owned()));
+        let yaml = yaml_serde::to_string(&document).map_err(error)?;
+        Ok(format!("---\n{yaml}---\n{body}"))
+    }
+
     /// Read the YAML block at the start of the brief. Plain milestone 1 briefs
     /// and briefs without a routing section keep the normal defaults.
     ///
@@ -665,6 +706,48 @@ mod batch_tests {
         assert!(
             BriefPolicy::submitted("---\nqueue:\n  batch: {}\n  reportOnly: true\n---\nWork")
                 .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::BriefPolicy;
+
+    #[test]
+    fn missing_titles_are_injected_and_declared_titles_win() {
+        let injected =
+            BriefPolicy::with_title_if_missing("# Goal\n\nDo the thing.\n", "Ship the export")
+                .unwrap();
+        assert!(injected.starts_with("---\n"));
+        assert!(injected.contains("title: Ship the export"));
+        assert!(injected.ends_with("# Goal\n\nDo the thing.\n"));
+        // Injecting again is a no-op.
+        assert_eq!(
+            BriefPolicy::with_title_if_missing(&injected, "Ship the export").unwrap(),
+            injected
+        );
+
+        let queued = "---\nqueue:\n  complexity: low\n---\n\n# Goal\n";
+        let with_title = BriefPolicy::with_title_if_missing(queued, "Ship the export").unwrap();
+        assert!(with_title.contains("title: Ship the export"));
+        assert!(with_title.contains("complexity: low"));
+
+        let declared = "---\ntitle: Keep me\nqueue:\n  complexity: low\n---\n\n# Goal\n";
+        assert_eq!(
+            BriefPolicy::with_title_if_missing(declared, "Ship the export").unwrap(),
+            declared
+        );
+
+        let blank = "---\ntitle: '   '\nqueue:\n  complexity: low\n---\n\n# Goal\n";
+        let replaced = BriefPolicy::with_title_if_missing(blank, "Ship the export").unwrap();
+        assert!(replaced.contains("title: Ship the export"));
+        assert!(!replaced.contains("title: '   '"));
+
+        // An empty lead title never changes the brief.
+        assert_eq!(
+            BriefPolicy::with_title_if_missing(queued, "   ").unwrap(),
+            queued
         );
     }
 }
