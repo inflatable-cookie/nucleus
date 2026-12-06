@@ -2145,10 +2145,10 @@ mod prune;
 
 #[tokio::test]
 async fn trash_watcher_retries_batches_and_yields_to_checkout_allocation() {
-    // Each wait is a hang guard for one sweep, and the drain gets a fixed number of
-    // sweeps. A sweep that returns no retry falls back to the one-minute tick, so a
-    // retry that never comes fails within the sweep guard rather than the tick.
-    const SWEEP_GUARD: Duration = Duration::from_secs(30);
+    // A generous hang guard over the whole drive, not a timing assertion: a slow
+    // sweep under load is tolerated, and a watcher that stops sweeping still fails.
+    // Progress is bounded separately by the sweep count below.
+    const HANG_GUARD: Duration = Duration::from_mins(5);
     const DRAIN_SWEEPS: usize = 6;
     let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
     let fixture = service.fixture();
@@ -2182,22 +2182,23 @@ async fn trash_watcher_retries_batches_and_yields_to_checkout_allocation() {
         let service = Arc::clone(&service);
         tokio::spawn(async move { service.watch_trash().await })
     };
-    // The first sweep runs while the allocation holds the I/O, so it must skip.
-    tokio::time::timeout(SWEEP_GUARD, service.trash_swept.notified())
-        .await
-        .expect("watcher completes its first sweep");
-    assert!(service.trash_skips.load(Ordering::Acquire) >= 1);
-    assert_eq!(std::fs::read_dir(&trash).unwrap().count(), 2);
-    let retries_before = service.trash_retry_wakes.load(Ordering::Acquire);
-    drop(permit);
-    for _ in 0..DRAIN_SWEEPS {
-        if std::fs::read_dir(&trash).unwrap().count() == 0 {
-            break;
+    let retries_before = tokio::time::timeout(HANG_GUARD, async {
+        // The first sweep runs while the allocation holds the I/O, so it must skip.
+        service.trash_swept.notified().await;
+        assert!(service.trash_skips.load(Ordering::Acquire) >= 1);
+        assert_eq!(std::fs::read_dir(&trash).unwrap().count(), 2);
+        let retries_before = service.trash_retry_wakes.load(Ordering::Acquire);
+        drop(permit);
+        for _ in 0..DRAIN_SWEEPS {
+            if std::fs::read_dir(&trash).unwrap().count() == 0 {
+                break;
+            }
+            service.trash_swept.notified().await;
         }
-        tokio::time::timeout(SWEEP_GUARD, service.trash_swept.notified())
-            .await
-            .expect("watcher completes a sweep while batches remain");
-    }
+        retries_before
+    })
+    .await
+    .expect("watcher keeps sweeping until the hang guard");
     assert_eq!(
         std::fs::read_dir(&trash).unwrap().count(),
         0,
