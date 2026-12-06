@@ -206,6 +206,53 @@ fn add_removal_sequence(store: &mut Store, project: &str, lane: &str) {
         .unwrap();
 }
 
+fn add_removal_milestone(store: &mut Store, project: &str) {
+    use nucleus_store::planning::{CreateMilestoneInput, MilestoneTargetKind};
+
+    store
+        .put_lane(
+            project,
+            "milestone-member",
+            0,
+            LaneDocument {
+                title: "Milestone member".into(),
+                aim: "Ship".into(),
+                document: String::new(),
+            },
+            STAMP,
+        )
+        .unwrap();
+    let milestone = store
+        .create_milestone(
+            project,
+            &CreateMilestoneInput {
+                id: Some("ms-delivery".into()),
+                title: "Delivery milestone".into(),
+                scope: "Scope".into(),
+                target_kind: MilestoneTargetKind::Checkpoint,
+                report_lane_key: None,
+                lanes: vec!["milestone-member".into()],
+            },
+            Some("create-milestone"),
+            STAMP,
+        )
+        .unwrap()
+        .milestone;
+    store
+        .activate_milestone(project, &milestone.id, milestone.revision, None, STAMP)
+        .unwrap();
+    store
+        .set_lane_status(
+            project,
+            "milestone-member",
+            LaneDisposition::Done {
+                note: "Shipped".into(),
+            },
+            STAMP,
+        )
+        .unwrap();
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "exercise each project-removal path and verify isolation"
@@ -239,39 +286,11 @@ fn assert_removal_evicts_finished_steps(path: RemovalPath) {
         )
         .unwrap();
     add_removal_sequence(&mut store, "other", "delivery");
-    let other_ms = store
-        .create_milestone(
-            "other",
-            &nucleus_store::planning::CreateMilestoneInput {
-                id: Some("ms-other".into()),
-                title: "Other milestone".into(),
-                scope: "Scope".into(),
-                target_kind: nucleus_store::planning::MilestoneTargetKind::Checkpoint,
-                report_lane_key: None,
-                lanes: vec!["delivery".into()],
-            },
-            Some("other-create-1"),
-            STAMP,
-        )
-        .unwrap();
-    assert_eq!(other_ms.milestone.revision, 1);
+    add_removal_milestone(&mut store, "other");
+    // Writes for the surviving project must precede the cached plan's clock.
     let old_clock = save_finished_step(&mut store, "Old");
     add_removal_sequence(&mut store, "project", "delivery");
-    store
-        .create_milestone(
-            "project",
-            &nucleus_store::planning::CreateMilestoneInput {
-                id: Some("ms-project".into()),
-                title: "Project milestone".into(),
-                scope: "Scope".into(),
-                target_kind: nucleus_store::planning::MilestoneTargetKind::Checkpoint,
-                report_lane_key: None,
-                lanes: vec!["delivery".into()],
-            },
-            Some("project-create-1"),
-            STAMP,
-        )
-        .unwrap();
+    add_removal_milestone(&mut store, "project");
     let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
     db.pragma_update(None, "foreign_keys", true).unwrap();
     for project in ["project", "other"] {
@@ -282,6 +301,33 @@ fn assert_removal_evicts_finished_steps(path: RemovalPath) {
         .unwrap();
         db.execute("INSERT INTO checkpoint_checkins (id, project_id, lane_key, revision, step_id, cause_key, decision_id, created_at, updated_at) VALUES (?1, ?2, 'delivery', 1, ?3, 'reached', 'decision', 10, 10)", rusqlite::params![format!("{project}-checkin"), project, format!("{project}-check")]).unwrap();
     }
+    let tables = [
+        "milestone_wakeups",
+        "milestone_barriers",
+        "milestone_write_receipts",
+        "milestone_lanes",
+        "milestones",
+        "lane_step_wakeups",
+        "checkpoint_checkins",
+        "lane_authorizations",
+        "lane_step_leads",
+        "lane_steps",
+        "lane_sequence_revisions",
+    ];
+    let count = |table: &str, project: &str| -> i64 {
+        db.query_row(
+            &format!("SELECT count(*) FROM {table} WHERE project_id = ?1"),
+            [project],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    let other_rows = tables.map(|table| {
+        assert!(count(table, "project") > 0, "seeded {table} for project");
+        let rows = count(table, "other");
+        assert!(rows > 0, "seeded {table} for other project");
+        rows
+    });
     assert_eq!(
         store
             .finished_plan_lanes("project", &store.lanes("project").unwrap())
@@ -332,29 +378,13 @@ fn assert_removal_evicts_finished_steps(path: RemovalPath) {
             )
             .unwrap();
     }
-    for table in [
-        "milestone_wakeups",
-        "milestone_barriers",
-        "milestone_write_receipts",
-        "milestone_lanes",
-        "milestones",
-        "lane_step_wakeups",
-        "checkpoint_checkins",
-        "lane_authorizations",
-        "lane_step_leads",
-        "lane_steps",
-        "lane_sequence_revisions",
-    ] {
-        let count = |project: &str| -> i64 {
-            db.query_row(
-                &format!("SELECT count(*) FROM {table} WHERE project_id=?1"),
-                [project],
-                |row| row.get(0),
-            )
-            .unwrap()
-        };
-        assert_eq!(count("project"), 0, "{table} removed");
-        assert!(count("other") > 0, "{table} for another project survives");
+    for (table, rows) in tables.into_iter().zip(other_rows) {
+        assert_eq!(count(table, "project"), 0, "{table} removed");
+        assert_eq!(
+            count(table, "other"),
+            rows,
+            "{table} for other project survives"
+        );
     }
     let revision = settings.read::<Projects>().unwrap().revision;
     settings
