@@ -153,12 +153,9 @@ async fn dependencies_admit_resolve_and_edit_without_host_reads() {
     assert_eq!(cards[0]["dependencyStatus"], detail["dependencyStatus"]);
 
     let host = service.host.pass(service.storage.scratch().path());
-    assert_eq!(
-        Box::pin(service.advance_due_task(&dependent, &host.for_task(&dependent.task, None)))
-            .await
-            .unwrap(),
-        Action::Wait(WaitReason::Prerequisite),
-    );
+    let host = host.for_task(&dependent.task, [None, None]);
+    let result = Box::pin(service.advance_due_task(&dependent, &host)).await;
+    assert_eq!(result.unwrap(), Action::Wait(WaitReason::Prerequisite));
     let first_path = "/v1/tasks/first/commands";
     let cycle = json!({"set_dependencies":{"version":first.version,"depends_on":["#2"]}});
     let response = post_as(&api, first_path, &BOARD_KEY, &cycle).await;

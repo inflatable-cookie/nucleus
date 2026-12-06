@@ -790,10 +790,10 @@ impl Service {
             first.record(id, row.task.phase(), *priority, started);
         }
         let advance = async {
-            let scratch = match self.existing_run_scratch(&row.task).await {
+            let scratch = match Box::pin(self.existing_run_roots(&row.task)).await {
                 // A settled task rereads its roots before any removal, so its
                 // notices need not wait for the volume.
-                Err(_) if row.task.run().is_none() => None,
+                Err(_) if row.task.run().is_none() => [None, None],
                 found => found?,
             };
             Box::pin(self.advance_due_task(&row, &host.for_task(&row.task, scratch))).await
@@ -2513,7 +2513,7 @@ impl Service {
         if task.run().is_none()
             && let Some(run) = prior.task.run()
         {
-            self.clear_ticket(&task.identity().id, run).await;
+            self.release_run(&task.identity().id, run).await;
         }
         Ok(TaskRow {
             task,

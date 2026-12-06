@@ -207,6 +207,21 @@ lacks the matching installed role sections, the engine includes them. See
 [prompt rendering](../../../engine/crates/nucleus-service/src/prompt.rs) and
 [Spec 070 rulings 29 and 32](../specs/070-small-engine.md#rulings).
 
+The assignment gives workers and reviewers a separate test temp directory.
+Nucleus asks Barge for preferred scratch on the registered `RAM` volume,
+with the volume holding the configured scratch root as the fallback when
+registered. If Barge cannot place test temp in RAM, Nucleus uses a child of
+run scratch. Run evidence, logs and prompt files stay on configured scratch.
+A receipt beside the run's scratch claim freezes the selection across retries.
+Barge RAM roots are released when the run settles, with expiry for orphaned
+allocations, and disk test temp is part of the run scratch directory. RAM
+contents are volatile. Assignments already in flight retain their recorded
+paths. The assigned path is short enough for Unix sockets and links to the
+Barge root when using RAM. Nextest resolves `NUCLEUS_TEST_TMPDIR` to its
+canonical path for test binaries, while Oxide manages build temp. See
+[run test temp](../../../engine/crates/nucleus-service/src/scratch/test_temp.rs)
+and [Nextest setup scripts](https://nexte.st/docs/configuration/setup-scripts/).
+
 ### PR identity from reports
 
 A worker reports the real open non-draft PR and exact pushed head from its assigned

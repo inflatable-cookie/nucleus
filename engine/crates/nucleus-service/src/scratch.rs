@@ -7,7 +7,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use nucleus_core::PreparedLaunch;
 use nucleus_store::StorageDirectory;
 use sha2::{Digest, Sha256};
 
@@ -16,6 +15,9 @@ use crate::{
     prompt::{PromptSize, lane_document_path},
 };
 use nucleus_store::planning::Lane;
+
+mod test_temp;
+pub(super) use test_temp::{TestTemp, prepare_test_temp};
 
 pub(super) fn relative_path(instance: &str) -> PathBuf {
     let digest = Sha256::digest(instance.as_bytes());
@@ -42,15 +44,15 @@ pub(super) fn bound_path(
 
 pub(super) fn allocate(
     root: &StorageDirectory,
-    launch: &PreparedLaunch,
+    instance: &str,
+    directory: &Path,
 ) -> Result<(), ServiceError> {
-    let relative = relative_path(&launch.instance);
-    let directory = root.path().join(&relative);
-    if launch.scratch.as_ref() != Some(&directory) {
+    let relative = relative_path(instance);
+    if root.path().join(&relative) != directory {
         return Err(ServiceError::Ticket);
     }
     root.ensure_child(&relative)?;
-    claim(&directory, &launch.instance)
+    claim(directory, instance)
 }
 
 pub(super) fn write_prompt_size(
@@ -83,13 +85,13 @@ pub(super) fn write_prompt_size(
 
 pub(super) fn materialize_lane_documents(
     root: &StorageDirectory,
-    launch: &PreparedLaunch,
+    instance: &str,
     pins: &[Lane],
 ) -> Result<(), ServiceError> {
     if pins.is_empty() {
         return Ok(());
     }
-    let relative = relative_path(&launch.instance);
+    let relative = relative_path(instance);
     root.ensure_child(&relative.join("lane-documents"))?;
     let directory = root.path().join(relative);
     for pin in pins {
@@ -157,7 +159,7 @@ mod tests {
             relative,
             relative_path("task-t-0123456789abcdef0123456789abcdef-run-2")
         );
-        let socket = root.join(relative).join("oxide-broker-012345.sock");
+        let socket = root.join(relative).join("tmp/oxide-broker-012345.sock");
         assert!(socket.as_os_str().as_encoded_bytes().len() <= 103);
     }
 

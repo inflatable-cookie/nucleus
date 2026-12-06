@@ -264,7 +264,7 @@ impl Service {
         .to_string();
         self.save_batch_change(row, &updated, &audit, None, WaveChange::Review(*decision))
             .await?;
-        self.clear_ticket(&shard.id, run).await;
+        self.release_run(&shard.id, run).await;
         Ok(Action::Advance(Phase::Working))
     }
 
@@ -608,7 +608,7 @@ impl Service {
             },
         )
         .await?;
-        self.clear_ticket(&shard.id, run).await;
+        self.release_run(&shard.id, run).await;
         Ok(action)
     }
 
