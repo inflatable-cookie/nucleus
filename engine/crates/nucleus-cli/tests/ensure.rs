@@ -793,7 +793,19 @@ async fn idle_acp_clients_restart_an_engine_whose_supervisor_and_child_both_died
 async fn ensure_detaches_from_caller_cwd_and_session_environment() {
     let fixture = Profile::new().await;
     let endpoint = free_endpoint().await;
+    let settings = nucleus_store::SettingsFile::open(&fixture.home).expect("profile settings");
+    let snapshot = settings.read::<nucleus_store::Hosts>().expect("hosts");
+    settings
+        .edit::<nucleus_store::Hosts>(&snapshot.revision, |hosts| {
+            hosts.t3 = Some(nucleus_store::T3Settings {
+                endpoint: reqwest::Url::parse("http://127.0.0.1:9").expect("fixture t3 url"),
+                credential_ref: "T3CODE_HOST_CREDENTIAL".into(),
+            });
+            Ok(())
+        })
+        .expect("configure saved t3 host credential");
     let launcher = fixture.home.join("serve");
+    // Omit `--t3` so serve must resolve `Hosts.t3` and its inherited credentialRef.
     fs::write(
         &launcher,
         r#"#!/bin/sh
@@ -803,8 +815,7 @@ env >"$NUCLEUS_FIXTURE_HOME/detached.env"
 printf '%s\n' "$$" >>"$NUCLEUS_FIXTURE_LAUNCHES"
 exec >>"$NUCLEUS_FIXTURE_HOME/serve.log" 2>&1
 exec "$NUCLEUS_FIXTURE_BINARY" --endpoint "$NUCLEUS_FIXTURE_ENDPOINT" serve \
-    --home "$NUCLEUS_FIXTURE_HOME" --acp-provider fixture --actor fixture \
-    --t3 http://127.0.0.1:9
+    --home "$NUCLEUS_FIXTURE_HOME" --acp-provider fixture --actor fixture
 "#,
     )
     .expect("write inspecting launcher");
@@ -815,6 +826,9 @@ exec "$NUCLEUS_FIXTURE_BINARY" --endpoint "$NUCLEUS_FIXTURE_ENDPOINT" serve \
         fixture
             .ensure(endpoint)
             .current_dir(&fixture.home)
+            .env_remove("NUCLEUS_ENGINE_T3_BEARER")
+            .env("T3CODE_HOST_CREDENTIAL", "synthetic-configured-secret")
+            .env("T3_SYNTHETIC_KEY", "synthetic-t3-key")
             .env("T3CODE_THREAD_ID", "thread-fixture")
             .env("T3_ACP_MCP_AUTHORIZATION", "secret-fixture")
             .env("CLAUDECODE", "1")
@@ -847,5 +861,7 @@ exec "$NUCLEUS_FIXTURE_BINARY" --endpoint "$NUCLEUS_FIXTURE_ENDPOINT" serve \
             "detached engine inherited {leaked}: {env_text}"
         );
     }
+    assert!(env_text.contains("T3CODE_HOST_CREDENTIAL=synthetic-configured-secret"));
+    assert!(env_text.contains("T3_SYNTHETIC_KEY=synthetic-t3-key"));
     assert!(env_text.contains("NUCLEUS_ENGINE_CONTROL_KEY="));
 }

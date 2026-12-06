@@ -298,11 +298,11 @@ and [GitHub's device-flow and access rules](https://docs.github.com/en/apps/crea
 
 One process owns each Rust profile and opens its store before publishing the
 listener. `ensure` verifies an existing process or starts the configured
-release in its own session (`setsid`) from `/` with caller agent and host
-session environment variables stripped, so closing the launching session cannot
-sweep the detached engine through inherited session markers or working
-directory. T3's ACP presence keeps the service alive. Running ACP clients with
-an `--ensure-launcher` monitor the engine listener even while idle between
+release in its own session (`setsid`) from `/` while stripping caller agent and
+host session environment variables (preserving the profile's configured host
+credential) so those session markers and working directory do not leak into the
+detached engine. T3's ACP presence keeps the service alive. Running ACP clients
+with an `--ensure-launcher` monitor the engine listener even while idle between
 turns and invoke the launcher's `ensure` path after the refusal grace period so
 an unannounced exit does not leave the engine down until a new client starts.
 When the last connection remains absent through the grace period, the service
