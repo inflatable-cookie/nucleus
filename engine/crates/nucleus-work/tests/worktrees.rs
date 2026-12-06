@@ -1,7 +1,7 @@
 use std::{
     fs,
     io::Write,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, Mutex, OnceLock},
@@ -593,7 +593,9 @@ fn quarantine_retention_expires_only_old_owned_directories() {
         }
     }
     // Recent payload timestamps cannot extend quarantine retention.
-    fs::write(root.join("expired-1/recent"), "new filesystem timestamp").unwrap();
+    let expired = root.join("expired-1");
+    fs::write(expired.join("recent"), "new filesystem timestamp").unwrap();
+    use_legacy_marker(&expired.join(".nucleus-quarantine"), &[&expired]);
     fs::create_dir(root.join("foreign-1")).unwrap();
     fs::write(root.join("foreign-1/.nucleus-quarantine"), "unknown").unwrap();
     let replaced = root.join("replaced-1");
@@ -607,7 +609,7 @@ fn quarantine_retention_expires_only_old_owned_directories() {
 
     nucleus_work::prune_quarantines(storage.scratch(), 8 * DAY).unwrap();
 
-    assert!(!root.join("expired-1").exists());
+    assert!(!expired.exists());
     assert!(root.join(format!("young-{}/draft", 2 * DAY)).is_file());
     assert!(!root.join("pending-1").exists());
     assert!(root.join("foreign-1").is_dir());
@@ -896,37 +898,76 @@ fn retire_stages_same_volume_trash_removes_git_registration_and_prunes_only_owne
     let linked = trash_root.join("linked-1-1");
     std::os::unix::fs::symlink(&symlink_target, &linked).unwrap();
 
-    let name = entries[0].file_name().unwrap().to_str().unwrap();
+    let entry = &entries[0];
+    let name = entry.file_name().unwrap().to_str().unwrap();
     let (_, suffix) = name.split_once("task-trash-").unwrap();
     let (timestamp, _) = suffix.rsplit_once('-').unwrap();
     let reserved_ms: u64 = timestamp.parse().unwrap();
-    let retirement_ms = u64::try_from(
-        fs::metadata(&entries[0])
+    let expiry = || {
+        let settled_ms = fs::metadata(entry)
             .unwrap()
             .modified()
             .unwrap()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos()
-            .div_ceil(1_000_000),
-    )
-    .unwrap()
-    .max(reserved_ms);
-    let expiry = retirement_ms + 24 * 60 * 60 * 1000;
-    nucleus_work::prune_trash(storage.work(), expiry - 1, |_| panic!("entry is too young"))
-        .unwrap();
+            .div_ceil(1_000_000);
+        u64::try_from(settled_ms).unwrap().max(reserved_ms) + 60 * 60 * 1000
+    };
+    let expires = expiry();
+    nucleus_work::prune_trash(storage.work(), expires - 1, |_| {
+        panic!("entry is too young")
+    })
+    .unwrap();
     assert!(entries[0].exists());
-    nucleus_work::prune_trash(storage.work(), expiry, |entry| {
+    nucleus_work::prune_trash(storage.work(), expires, |entry| {
         assert_eq!(entry, entries[0]);
         false
     })
     .unwrap();
     assert!(entries[0].exists());
-    nucleus_work::prune_trash(storage.work(), expiry, |_| true).unwrap();
+
+    let moved = entry.join("checkout");
+    use_legacy_marker(&entry.join(".nucleus-trash"), &[entry, &moved]);
+    let original = root.path().join("original");
+    fs::rename(&moved, &original).unwrap();
+    fs::create_dir(&moved).unwrap();
+    let batch = nucleus_work::prune_trash_batch(
+        storage.work(),
+        u64::MAX,
+        &mut nucleus_work::TrashPruneCursor::default(),
+        |_| panic!("unverified trash cannot reach the custody check"),
+    )
+    .unwrap();
+    assert_eq!(batch.verification_skips, 3);
+    assert!(moved.is_dir(), "a replacement checkout must survive");
+    fs::remove_dir(&moved).unwrap();
+    fs::rename(original, &moved).unwrap();
+
+    nucleus_work::prune_trash(storage.work(), expiry(), |_| true).unwrap();
     assert!(!entries[0].exists());
     assert!(foreign.join("keep").is_file());
     assert!(linked.is_symlink());
     assert!(symlink_target.join("keep").is_file());
+}
+
+// Convert a marker written by the real retirement path to the previous format,
+// with a mount-local device number different from the one on disk now.
+fn use_legacy_marker(marker: &Path, directories: &[&Path]) {
+    use std::fmt::Write as _;
+
+    let stamp = fs::read_to_string(marker).unwrap();
+    let mut legacy = stamp
+        .rsplitn(directories.len() + 1, ' ')
+        .last()
+        .unwrap()
+        .to_owned();
+    for directory in directories {
+        let info = fs::metadata(directory).unwrap();
+        write!(legacy, " {}:{}", info.dev() + 1, info.ino()).unwrap();
+    }
+    legacy.push('\n');
+    fs::write(marker, legacy).unwrap();
 }
 
 #[test]
@@ -982,10 +1023,24 @@ fn trash_pruning_keeps_proof_when_an_entry_cannot_be_removed() {
         .unwrap()
         .path();
     fs::write(entry.join("unexpected"), "keep").unwrap();
-    assert!(nucleus_work::prune_trash(storage.work(), u64::MAX, |_| true).is_err());
+    let sweep = || {
+        nucleus_work::prune_trash_batch(
+            storage.work(),
+            u64::MAX,
+            &mut nucleus_work::TrashPruneCursor::default(),
+            |_| true,
+        )
+        .unwrap()
+    };
+    let batch = sweep();
+    assert_eq!(batch.failures.len(), 1);
+    assert_eq!(batch.removed_entries, 0);
+    assert!(batch.reclaimed_bytes > 0);
     assert!(entry.join(".nucleus-trash").is_file());
     fs::remove_file(entry.join("unexpected")).unwrap();
-    nucleus_work::prune_trash(storage.work(), u64::MAX, |_| true).unwrap();
+    let batch = sweep();
+    assert!(batch.failures.is_empty());
+    assert_eq!((batch.removed_entries, batch.reclaimed_bytes), (1, 0));
     assert!(!entry.exists());
 }
 
@@ -1730,6 +1785,7 @@ fn refused_staging_cleanup_preserves_substitutes_and_provisional_checkout() {
                 assert!(checkout.has_retirement_cleanup().unwrap());
                 nucleus_work::prune_trash(storage.work(), u64::MAX, |_| true).unwrap();
                 assert!(pending.join(".git").is_file());
+                use_legacy_marker(&marker, &[&entry, &pending]);
                 assert_eq!(
                     checkout
                         .finish_retirement(Workspace::Absent, &head)

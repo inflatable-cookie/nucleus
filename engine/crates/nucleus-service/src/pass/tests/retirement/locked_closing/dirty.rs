@@ -244,7 +244,6 @@ async fn check_dirty_removal(settlement: Settlement) {
     assert_eq!(
         opening.object,
         Some(CheckoutObject {
-            device: metadata.dev(),
             inode,
             created: metadata.created().unwrap(),
         })

@@ -479,7 +479,7 @@ locks are released before volume I/O or child spawn. Stop prevents new claims.
 A step claimed before Stop can enter and finish. A registered worktree first
 moves to provisional same-volume trash. Git checks the moved files and resolves
 HEAD before and after the claim to finalize that move. A clean tree, or one with
-only unstaged tracked deletions, can enter the 24-hour trash at the exact
+only unstaged tracked deletions, can enter recoverable trash at the exact
 published head. A stale or unavailable proof returns the tree to its original
 path when the retirement guards permit it. An interrupted provisional move
 stays outside trash pruning and keeps its registration. A later pass restores it
@@ -499,7 +499,9 @@ after Git exits. An unreadable backlink or an unresolved parent alias for a
 registration with the task checkout's basename leaves retirement pending for
 retry. A parent that resolves elsewhere rules out that candidate.
 Nucleus rechecks eligibility before recording retirement. The trash is
-recoverable for at least 24 hours after the move into it.
+recoverable for at least one hour after the move into it. Ownership markers
+bind the entry name and directory inodes across remounts. Pruning checks the
+current device of the trash root, entry and checkout.
 The background prune keeps an entry while the process census
 lists a process working inside it, and keeps every entry when the census cannot
 be read. A census deadline schedules a short retry. A single process with an
@@ -509,7 +511,10 @@ account. A targeted follow-up checks paths the first read could not supply.
 Pruning removes at most one entry per sweep, oldest first, and yields between
 deletion batches. It retries promptly while making progress and backs off while
 checkout allocation is active. Entry failures are reported without blocking later
-eligible trash; failed entries remain for later retries.
+eligible trash; failed entries remain for later retries. Each sweep logs a
+count when it skips expired entries that fail ownership verification. When it
+reclaims trash, it logs the number of entries removed and the logical bytes of
+checkout files unlinked during that sweep, including progress on partial entries.
 Allocation admits one checkout per repository and two across the work volume;
 other tasks retry shortly. Pruning preserves ownership markers for retry and
 reports failures, including any failure to restore a marker.
@@ -541,7 +546,8 @@ Nucleus rechecks the task, route, Dispatch and checkout evidence before closing.
 The retained files and Git registration stay in place.
 After unlock, terminal housekeeping can retry retirement. Temporary
 failures, including unavailable Git registration reads, stay on automatic
-retry. Nucleus records the original directory's filesystem identity at opening.
+retry. Nucleus records the original directory's inode and birth time at opening
+and verifies that the directory is on the current work volume.
 An older obligation
 without that identity, or a different directory at the same path, requires
 inspection by the planner. Nucleus leaves the files in place.
@@ -551,7 +557,7 @@ Run `nucleus checkout.cleanup` to list your open obligations and
 action or recorded resolution. Automatic settlement requires finalized trash
 for that exact obligation and directory, plus confirmed Git registration
 cleanup. Pruning keeps that proof while the obligation is open, even after
-the 24-hour minimum. After the resolution is recorded in task history, the
+the grace period. After the resolution is recorded in task history, the
 ordinary trash rules apply.
 The responsible planner can also record the disposition with
 `nucleus checkout.dispose REF --obligation-id ID --reason TEXT --retained-at LOCATION`.

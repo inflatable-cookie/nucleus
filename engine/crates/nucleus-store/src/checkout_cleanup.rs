@@ -34,12 +34,11 @@ pub struct CleanupRecord {
     pub object: Option<CheckoutObject>,
 }
 
-/// The directory identity survives edits and renames, and includes birth time
-/// to distinguish a later allocation which reused its inode.
+/// The directory identity survives edits, renames and remounts. Birth time
+/// distinguishes a later allocation which reused its inode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckoutObject {
-    pub device: u64,
     pub inode: u64,
     pub created: SystemTime,
 }
@@ -263,4 +262,29 @@ fn open(
         )?;
     }
     Ok(opened)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_openings_read_legacy_directory_identity_after_a_remount() {
+        let object = CheckoutObject {
+            inode: 1234,
+            created: SystemTime::UNIX_EPOCH,
+        };
+        let mut opening = serde_json::to_value(CleanupOpening {
+            finding: CheckoutCleanup {
+                checkout: "/fixture/checkout".into(),
+                reason: "Retained changes".into(),
+            },
+            object: Some(object),
+        })
+        .unwrap();
+        assert!(opening["object"].get("device").is_none());
+        opening["object"]["device"] = 41_u64.into();
+        let legacy: CleanupOpening = serde_json::from_value(opening).unwrap();
+        assert_eq!(legacy.object, Some(object));
+    }
 }

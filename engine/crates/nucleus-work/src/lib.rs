@@ -18,8 +18,8 @@ use longhorn_redact::Redactor;
 use nucleus_core::{Head, InvalidHead, Workspace};
 use nucleus_store::{CheckoutObject, EngineStorage, StorageDirectory, StorageError};
 use rustix::fs::{
-    AtFlags, CWD, Dir, Mode, OFlags, RenameFlags, fcntl_setfl, open, openat, renameat_with,
-    unlinkat,
+    AtFlags, CWD, Dir, FileType, Mode, OFlags, RenameFlags, fcntl_setfl, open, openat,
+    renameat_with, statat, unlinkat,
 };
 use rustix::process::{Pid, Signal, kill_process_group};
 use sha2::{Digest, Sha256};
@@ -34,7 +34,7 @@ const QUARANTINE_REF: &str = "--format=%(refname)%00%(objectname)%00%(symref)%00
 const TRASH: &str = ".trash";
 const TRASH_CHECKOUT: &str = "checkout";
 const TRASH_MARKER: &str = ".nucleus-trash";
-const TRASH_RETENTION_MS: u64 = 24 * 60 * 60 * 1000;
+const TRASH_RETENTION_MS: u64 = 60 * 60 * 1000;
 // Yield between deletion batches so checkout launches can take priority.
 const TRASH_BATCH_TIME: Duration = Duration::from_secs(10);
 // Git's bounded runner closes stdin. Batch lookup reports absence on stdout
@@ -330,19 +330,13 @@ fn require_registered(repository: &Path) -> Result<(), WorkError> {
 }
 
 fn quarantine_stamp(name: &str, directory: &fs::Metadata) -> String {
-    format!(
-        "nucleus checkout quarantine {name} {}:{}\n",
-        directory.dev(),
-        directory.ino()
-    )
+    format!("nucleus checkout quarantine {name} {}\n", directory.ino())
 }
 
 fn trash_stamp(name: &str, entry: &fs::Metadata, checkout: &fs::Metadata) -> String {
     format!(
-        "nucleus checkout trash {name} {}:{} {}:{}\n",
-        entry.dev(),
+        "nucleus checkout trash {name} {} {}\n",
         entry.ino(),
-        checkout.dev(),
         checkout.ino()
     )
 }
@@ -370,27 +364,35 @@ fn verified_trash_stamp(
     entry: &fs::Metadata,
     checkout: Option<&fs::Metadata>,
 ) -> Option<Vec<u8>> {
-    if let Some(checkout) = checkout {
-        let expected = trash_stamp(name, entry, checkout);
-        return read_regular_file(marker, expected.len() as u64)
-            .ok()?
-            .filter(|stamp| stamp == expected.as_bytes());
-    }
-    let prefix = format!(
-        "nucleus checkout trash {name} {}:{} ",
-        entry.dev(),
-        entry.ino()
-    );
-    // Two decimal u64 values, a colon, and a newline.
-    let bytes = read_regular_file(marker, prefix.len() as u64 + 42).ok()??;
+    read_directory_stamp(
+        marker,
+        &format!("nucleus checkout trash {name} "),
+        &[Some(entry.ino()), checkout.map(MetadataExt::ino)],
+    )
+}
+
+// The caller checks the live device. Legacy markers carry a mount-local dev
+// before each inode, which can change when the same volume comes back.
+fn read_directory_stamp(marker: &Path, prefix: &str, inodes: &[Option<u64>]) -> Option<Vec<u8>> {
+    // Each legacy field can hold two decimal u64s, a colon and a separator.
+    let bytes = read_regular_file(marker, (prefix.len() + 42 * inodes.len()) as u64).ok()??;
     let text = std::str::from_utf8(&bytes).ok()?;
-    let rest = text
-        .strip_prefix(&prefix)
-        .and_then(|s| s.strip_suffix('\n'))?;
-    let (dev, ino) = rest.split_once(':')?;
-    dev.parse::<u64>().ok()?;
-    ino.parse::<u64>().ok()?;
-    Some(bytes)
+    let mut fields = text.strip_prefix(prefix)?.strip_suffix('\n')?.split(' ');
+    for expected in inodes {
+        let field = fields.next()?;
+        let inode = match field.split_once(':') {
+            Some((device, inode)) => {
+                device.parse::<u64>().ok()?;
+                inode
+            }
+            None => field,
+        };
+        let inode = inode.parse::<u64>().ok()?;
+        if expected.is_some_and(|expected| inode != expected) {
+            return None;
+        }
+    }
+    fields.next().is_none().then_some(bytes)
 }
 
 fn trash_name(name: &str) -> Option<(&str, u64)> {
@@ -409,7 +411,6 @@ pub fn trash_cleanup_obligation(entry: &Path) -> Option<i64> {
 fn checkout_object(info: &fs::Metadata) -> Option<CheckoutObject> {
     let created = info.created().ok()?;
     (info.is_dir() && created >= UNIX_EPOCH).then(|| CheckoutObject {
-        device: info.dev(),
         inode: info.ino(),
         created,
     })
@@ -459,10 +460,12 @@ pub fn prune_quarantines(scratch: &StorageDirectory, now_ms: u64) -> Result<(), 
             && let Ok(info) = entry.metadata()
             && info.is_dir()
             && info.dev() == device
-            && owns_stamp(
+            && read_directory_stamp(
                 &entry.path().join(QUARANTINE_MARKER),
-                &quarantine_stamp(name, &info),
+                &format!("nucleus checkout quarantine {name} "),
+                &[Some(info.ino())],
             )
+            .is_some()
         {
             fs::remove_dir_all(entry.path())?;
         }
@@ -483,9 +486,15 @@ pub struct TrashPrune {
     pub more: bool,
     /// Failures encountered while scanning entries, for logging and later retry.
     pub failures: Vec<String>,
+    /// Expired entries skipped because their ownership could not be verified.
+    pub verification_skips: usize,
+    /// Trash entries removed completely in this sweep.
+    pub removed_entries: usize,
+    /// Logical bytes of regular checkout files unlinked in this sweep.
+    pub reclaimed_bytes: u64,
 }
 
-/// Remove owned trash entries at least 24 hours old when the caller clears their custody.
+/// Remove owned trash entries at least one hour old when the caller clears their custody.
 ///
 /// # Errors
 /// Returns an error if the work root cannot be read or verified, or if entries fail.
@@ -552,8 +561,17 @@ fn prune_trash_batch_with_budget(
             result.more = true;
             return Ok(result);
         }
-        match prune_trash_entry(&entry, device, now_ms, can_remove, &mut deadline, budget) {
+        match prune_trash_entry(
+            &entry,
+            device,
+            now_ms,
+            can_remove,
+            &mut deadline,
+            budget,
+            &mut result.reclaimed_bytes,
+        ) {
             Ok(TrashEntry::Completed) => {
+                result.removed_entries += 1;
                 cursor.after = Some(entry_key);
                 result.more = true;
                 return Ok(result);
@@ -563,6 +581,7 @@ fn prune_trash_batch_with_budget(
                 return Ok(result);
             }
             Ok(TrashEntry::Skipped) => {}
+            Ok(TrashEntry::Unverified) => result.verification_skips += 1,
             Err(error) => {
                 cursor.after = Some(entry_key);
                 result
@@ -577,6 +596,7 @@ fn prune_trash_batch_with_budget(
 
 enum TrashEntry {
     Skipped,
+    Unverified,
     Completed,
     Yielded,
 }
@@ -588,6 +608,7 @@ fn prune_trash_entry(
     can_remove: &mut impl FnMut(&Path) -> bool,
     deadline: &mut Option<Instant>,
     budget: Duration,
+    reclaimed_bytes: &mut u64,
 ) -> std::io::Result<TrashEntry> {
     let name = entry.file_name();
     let Some(name) = name.to_str() else {
@@ -604,16 +625,8 @@ fn prune_trash_entry(
         return Ok(TrashEntry::Skipped);
     }
     let entry_info = match entry_path.symlink_metadata() {
-        Ok(info) if info.is_dir() && info.dev() == device => info,
-        Ok(_) => return Ok(TrashEntry::Skipped),
+        Ok(info) => info,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(TrashEntry::Skipped),
-        Err(error) => return Err(error),
-    };
-    let checkout = entry_path.join(TRASH_CHECKOUT);
-    let checkout_info = match checkout.symlink_metadata() {
-        Ok(info) if info.is_dir() && info.dev() == device => Some(info),
-        Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Ok(_) => return Ok(TrashEntry::Skipped),
         Err(error) => return Err(error),
     };
     // The reservation may be much older than the rename into this directory.
@@ -626,13 +639,26 @@ fn prune_trash_entry(
     {
         return Ok(TrashEntry::Skipped);
     }
+    if !entry_info.is_dir() || entry_info.dev() != device {
+        return Ok(TrashEntry::Unverified);
+    }
+    let checkout = entry_path.join(TRASH_CHECKOUT);
+    let checkout_info = match checkout.symlink_metadata() {
+        Ok(info) if info.is_dir() && info.dev() == device => Some(info),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Ok(_) => return Ok(TrashEntry::Unverified),
+        Err(error) => return Err(error),
+    };
     let marker = entry_path.join(TRASH_MARKER);
     let Some(proof) = verified_trash_stamp(&marker, name, &entry_info, checkout_info.as_ref())
     else {
-        return Ok(TrashEntry::Skipped);
+        return Ok(TrashEntry::Unverified);
     };
-    if !can_remove(&entry_path) || path_stamp(&entry_path)? != Some(stamp(&entry_info)) {
+    if !can_remove(&entry_path) {
         return Ok(TrashEntry::Skipped);
+    }
+    if path_stamp(&entry_path)? != Some(stamp(&entry_info)) {
+        return Ok(TrashEntry::Unverified);
     }
     let deadline = *deadline.get_or_insert_with(|| Instant::now() + budget);
     if let Some(expected) = checkout_info.as_ref() {
@@ -643,9 +669,9 @@ fn prune_trash_entry(
         )?);
         let opened = directory.metadata()?;
         if opened.dev() != expected.dev() || opened.ino() != expected.ino() {
-            return Ok(TrashEntry::Skipped);
+            return Ok(TrashEntry::Unverified);
         }
-        if !remove_trash_tree(&directory, device, deadline)? {
+        if !remove_trash_tree(&directory, device, deadline, reclaimed_bytes)? {
             return Ok(TrashEntry::Yielded);
         }
         fs::remove_dir(&checkout)?;
@@ -679,6 +705,7 @@ fn remove_trash_tree(
     directory: &fs::File,
     device: u64,
     deadline: Instant,
+    reclaimed_bytes: &mut u64,
 ) -> std::io::Result<bool> {
     for child in Dir::read_from(directory)? {
         if Instant::now() >= deadline {
@@ -696,13 +723,18 @@ fn remove_trash_tree(
                 if child_dir.metadata()?.dev() != device {
                     return Err(std::io::Error::other("trash contains a mounted directory"));
                 }
-                if !remove_trash_tree(&child_dir, device, deadline)? {
+                if !remove_trash_tree(&child_dir, device, deadline, reclaimed_bytes)? {
                     return Ok(false);
                 }
                 unlinkat(directory, name, AtFlags::REMOVEDIR)?;
             }
             Err(rustix::io::Errno::NOTDIR | rustix::io::Errno::LOOP) => {
+                let info = statat(directory, name, AtFlags::SYMLINK_NOFOLLOW)?;
                 unlinkat(directory, name, AtFlags::empty())?;
+                if FileType::from_raw_mode(info.st_mode) == FileType::RegularFile {
+                    *reclaimed_bytes = reclaimed_bytes
+                        .saturating_add(u64::try_from(info.st_size).unwrap_or_default());
+                }
             }
             Err(error) => return Err(error.into()),
         }
@@ -1211,9 +1243,10 @@ impl Checkout<'_> {
     /// Returns an error if the work root or path cannot be inspected.
     pub fn retained_entry(&self) -> Result<CheckoutEntry, WorkError> {
         self.worktrees.root.verify()?;
+        let device = self.worktrees.root.path().metadata()?.dev();
         let entry = match self.path.symlink_metadata() {
             Ok(info) => match checkout_object(&info) {
-                Some(object) if self.path.canonicalize()? == self.path => {
+                Some(object) if info.dev() == device && self.path.canonicalize()? == self.path => {
                     CheckoutEntry::Identified(object)
                 }
                 _ => CheckoutEntry::Unidentified,
@@ -1296,6 +1329,7 @@ impl Checkout<'_> {
         let Some(root) = self.trash_root()? else {
             return Ok(None);
         };
+        let device = root.metadata()?.dev();
         let prefix = self.trash_prefix();
         for entry in fs::read_dir(root)? {
             let entry = entry?;
@@ -1306,17 +1340,24 @@ impl Checkout<'_> {
             }
             let path = entry.path();
             let entry_info = path.symlink_metadata()?;
-            if !entry_info.is_dir() || !missing(&path.with_extension("pending"))? {
+            if !entry_info.is_dir()
+                || entry_info.dev() != device
+                || !missing(&path.with_extension("pending"))?
+            {
                 continue;
             }
             let moved = path.join(TRASH_CHECKOUT);
             if !missing(&moved)? {
                 let info = moved.symlink_metadata()?;
-                if checkout_object(&info) == Some(target.object)
-                    && owns_stamp(
+                if info.dev() == device
+                    && checkout_object(&info) == Some(target.object)
+                    && verified_trash_stamp(
                         &path.join(TRASH_MARKER),
-                        &trash_stamp(name, &entry_info, &info),
+                        name,
+                        &entry_info,
+                        Some(&info),
                     )
+                    .is_some()
                 {
                     return Ok(Some(path));
                 }
@@ -2053,7 +2094,9 @@ impl Checkout<'_> {
         if missing(&root)? {
             return Ok(None);
         }
-        if root.canonicalize()? != root {
+        if root.canonicalize()? != root
+            || root.metadata()?.dev() != self.worktrees.root.path().metadata()?.dev()
+        {
             return Err(WorkError::WrongCheckout);
         }
         Ok(Some(root))
@@ -2080,6 +2123,7 @@ impl Checkout<'_> {
     }
 
     fn verify_pending(&self, entry: &Path) -> Result<(), WorkError> {
+        let device = self.worktrees.root.path().metadata()?.dev();
         let pending = entry.with_extension("pending").symlink_metadata()?;
         let info = entry.symlink_metadata()?;
         let name = entry
@@ -2088,14 +2132,14 @@ impl Checkout<'_> {
             .ok_or(WorkError::WrongCheckout)?;
         if !pending.is_dir()
             || !info.is_dir()
+            || pending.dev() != device
+            || info.dev() != device
             || self
                 .cleanup
                 .is_some_and(|target| checkout_object(&pending) != Some(target.object))
             || entry.canonicalize()? != entry
-            || !owns_stamp(
-                &entry.join(TRASH_MARKER),
-                &trash_stamp(name, &info, &pending),
-            )
+            || verified_trash_stamp(&entry.join(TRASH_MARKER), name, &info, Some(&pending))
+                .is_none()
         {
             return Err(WorkError::WrongCheckout);
         }
@@ -2537,13 +2581,23 @@ mod trash_batch_tests {
         fs::write(nested.join("file"), b"data").unwrap();
         let directory = fs::File::open(root.path()).unwrap();
         let device = directory.metadata().unwrap().dev();
-        assert!(!remove_trash_tree(&directory, device, Instant::now()).unwrap());
-        assert!(nested.join("file").exists());
+        let mut reclaimed_bytes = 0;
         assert!(
-            remove_trash_tree(&directory, device, Instant::now() + Duration::from_secs(10))
-                .unwrap()
+            !remove_trash_tree(&directory, device, Instant::now(), &mut reclaimed_bytes).unwrap()
+        );
+        assert!(nested.join("file").exists());
+        assert_eq!(reclaimed_bytes, 0);
+        assert!(
+            remove_trash_tree(
+                &directory,
+                device,
+                Instant::now() + Duration::from_secs(10),
+                &mut reclaimed_bytes,
+            )
+            .unwrap()
         );
         assert!(!nested.exists());
+        assert_eq!(reclaimed_bytes, 4);
     }
     fn owned_entry(root: &Path, name: &str) -> PathBuf {
         let entry = root.join(name);
@@ -2572,6 +2626,10 @@ mod trash_batch_tests {
         fs::create_dir(&trash).unwrap();
         let first = owned_entry(&trash, "first-1-a");
         let second = owned_entry(&trash, "second-2-b");
+        fs::create_dir(first.join("checkout/nested")).unwrap();
+        fs::write(first.join("checkout/nested/file"), b"more data").unwrap();
+        std::os::unix::fs::symlink(second.join("checkout/file"), first.join("checkout/link"))
+            .unwrap();
         let mut cursor = TrashPruneCursor::default();
         let batch = prune_trash_batch_with_budget(
             storage.work(),
@@ -2582,10 +2640,12 @@ mod trash_batch_tests {
         )
         .unwrap();
         assert!(batch.more && batch.failures.is_empty());
+        assert_eq!((batch.removed_entries, batch.reclaimed_bytes), (0, 0));
         assert!(first.join("checkout/file").exists());
         let batch = prune_trash_batch(storage.work(), u64::MAX, &mut cursor, |_| true).unwrap();
         assert!(batch.more && !first.exists());
-        assert!(second.exists());
+        assert_eq!((batch.removed_entries, batch.reclaimed_bytes), (1, 13));
+        assert!(second.join("checkout/file").is_file());
 
         // Turn the older entry into an unremovable entry whose failure consumes the budget.
         let first = owned_entry(&trash, "first-1-a");
