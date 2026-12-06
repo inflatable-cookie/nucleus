@@ -4,17 +4,6 @@ CREATE TABLE lane_sequence_revisions (
   PRIMARY KEY(project_id, lane_key, revision),
   FOREIGN KEY(project_id, lane_key) REFERENCES planning_lanes(project, id)
 ) STRICT;
-CREATE TABLE lane_steps (
-  id TEXT NOT NULL, project_id TEXT NOT NULL, lane_key TEXT NOT NULL, revision INTEGER NOT NULL,
-  position INTEGER NOT NULL CHECK(position >= 0), type TEXT NOT NULL CHECK(type IN ('stage','checkpoint')),
-  kind TEXT, title TEXT NOT NULL CHECK(length(trim(title)) > 0), instructions TEXT NOT NULL,
-  status TEXT NOT NULL CHECK(status IN ('pending','active','halted','done','reached')),
-  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
-  PRIMARY KEY(id, revision), UNIQUE(project_id, lane_key, revision, position),
-  UNIQUE(project_id, lane_key, revision, id),
-  FOREIGN KEY(project_id, lane_key, revision) REFERENCES lane_sequence_revisions(project_id, lane_key, revision),
-  CHECK((type='stage' AND kind IS NULL) OR (type='checkpoint' AND kind IS NOT NULL AND kind IN ('operator_review','ui_check','decision','replan')))
-) STRICT;
 CREATE TABLE lane_step_leads (
   step_id TEXT NOT NULL, revision INTEGER NOT NULL, project_id TEXT NOT NULL, lane_key TEXT NOT NULL,
   position INTEGER NOT NULL CHECK(position >= 0), lead_id TEXT NOT NULL, task_id TEXT REFERENCES tasks(id),

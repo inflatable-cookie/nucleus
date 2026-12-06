@@ -7,13 +7,13 @@ Audience: planners, Board and engine maintainers
 
 A lane currently drains until someone asks its planner what to do next. A
 sequence gives the lane an ordered execution plan: stages contain one or more
-leads that may be promoted together; checkpoints stop execution for operator
-input. The plan is durable Nucleus data, not lane Markdown. The planner assesses
+leads that may be promoted together, and checkpoints wait for operator input
+or peer work. The plan is durable Nucleus data, not lane Markdown. The planner assesses
 work just before promotion against live `main`.
 
 A plan never authorizes itself. An operator go-ahead authorizes only the next
-segment, ending at the next checkpoint or the end of the lane. A checkpoint is
-not permission to cross itself. Existing task admission, dispatch, review and
+segment, ending at the next operator checkpoint or the end of the lane. A
+segment may include one or more peer-work checkpoints. Existing task admission, dispatch, review and
 merge gates remain in force. [Spec 026](026-planning-records.md) owns planning
 records, [Spec 032](032-operator-decisions.md) owns operator decisions and
 [Spec 070](070-small-engine.md) owns engine transitions and authority. This
@@ -37,15 +37,20 @@ tables as long as they preserve these constraints.
 
 | Table | Columns and constraints |
 | --- | --- |
-| `lane_steps` | `id`, `project_id`, `lane_key`, `revision`, `position`, `type` (`stage` or `checkpoint`), `kind` (null for stage; `operator_review`, `ui_check`, `decision`, `replan` for checkpoint), `title`, `instructions`, `status` (`pending`, `active`, `halted`, `done`, `reached`), timestamps. Primary key `(id, revision)`; unique `(project_id, lane_key, revision, position)`. |
+| `lane_steps` | `id`, `project_id`, `lane_key`, `revision`, `position`, `type` (`stage` or `checkpoint`), `kind` (null for stage; `operator_review`, `ui_check`, `decision`, `replan`, `peer_work` for checkpoint), `title`, `instructions`, `targets` (ordered project and task or lead IDs for `peer_work`), `status` (`pending`, `active`, `halted`, `done`, `reached`), timestamps. Primary key `(id, revision)`; unique `(project_id, lane_key, revision, position)`. |
 | `lane_step_leads` | `step_id`, `revision`, `position`, `lead_id`, `task_id` nullable, assessment evidence and timestamps. Primary key `(step_id, revision, lead_id)`; unique `(step_id, revision, position)`; only stages have rows and every stage has at least one. A lead occurs at most once in a lane revision. `task_id` references its single promoted task. |
-| `lane_authorizations` | `id`, `project_id`, `lane_key`, `revision`, `start_step_id`, `end_step_id` nullable for lane end, `actor`, `source` and `authorized_at`, `state` (`active`, `superseded`, `revoked`), `ended_at`, `reason`. The end is the first checkpoint at or after the start, exclusive, or lane end. At most one authorization is active per lane. |
-| `checkpoint_checkins` | `id`, `project_id`, `lane_key`, `revision`, `step_id` nullable for material drift, `cause_key`, `decision_id` (null for check-ins raised after the planner-thread ruling), `handoff_summary`, `options_json`, `response`, `response_actor`, `responded_at`, timestamps. Unique cause per revision; `decision_id` links the existing Inbox decision. A checkpoint has at most one check-in per reach. |
+| `lane_authorizations` | `id`, `project_id`, `lane_key`, `revision`, `start_step_id`, `end_step_id` nullable for lane end, `actor`, `source` and `authorized_at`, `state` (`active`, `superseded`, `revoked`), `ended_at`, `reason`. The end is the first operator checkpoint at or after the start, exclusive, or lane end. At most one authorization is active per lane. |
+| `checkpoint_checkins` | `id`, `project_id`, `lane_key`, `revision`, `step_id` nullable for material drift, `cause_key`, `decision_id` (null for check-ins raised after the planner-thread ruling), `handoff_summary`, `options_json`, `response`, `response_actor`, `responded_at`, timestamps. Unique cause per revision; `decision_id` links the existing Inbox decision. An operator checkpoint has at most one check-in per reach. |
 
 `lane_steps` are ordered within a lane, not a replacement for the roadmap's
 ordered lanes. A stage's lead order guides assessment; it does not serialize
 eligible task dispatch. Validate kinds, references, nonempty titles and stage
-membership on write. A sequence may start or end with a checkpoint and may
+membership on write. A peer-work checkpoint requires at least one distinct
+target. It can target an existing task in any registered project or a lead in
+another project. Resolve public task references at write time and store their
+task IDs with the owning project registry ID. Store lead IDs with their project
+registry IDs. Project display names can change without changing the target.
+A sequence may start or end with a checkpoint and may
 contain consecutive checkpoints. An empty sequence has no executable work.
 Existing lanes without a sequence retain their current behavior.
 
@@ -112,12 +117,21 @@ Planner acknowledgement records handling independently of delivery and does not
 grant execution authority. Superseded notices need no acknowledgement. Each
 mutation remains fenced by revision and current state, and promotion is idempotent.
 
-At a checkpoint, one transaction marks it `reached`, ends the current
+At an operator checkpoint, one transaction marks it `reached`, ends the current
 authorization, creates or reuses the check-in, and records the planner wakeup.
 The check-in is a durable barrier record. It never creates an Inbox decision.
 The checkpoint remains reached until the planner passes it with a relayed
 operator go-ahead. At lane end the planner assesses completion under the
 existing lane close-out rules.
+
+A `peer_work` checkpoint waits within the authorized segment. A lead target
+resolves through its promoted task. When every target's task is `done`, the
+engine marks the step done and advances to its successor in one transaction.
+The existing successor or lane-end wakeup covers the transition. Cancelled or
+failed tasks and parked or dropped leads halt the checkpoint with a wakeup
+identifying the project, target, state and reason. The planner can resolve the
+blocker or revise the halted checkpoint. Task and lead changes across projects
+and startup reconcile these transitions using the same durable wakeup keys.
 
 ## Assessment and drift
 
@@ -138,7 +152,7 @@ a pause or revocation blocks further promotion, not automatic cancellation.
 
 ## Check-in and re-authorization
 
-Checkpoints and material drift are discussed in the project's planner thread,
+Operator checkpoints and material drift are discussed in the project's planner thread,
 not on the Board or in the T3 Inbox (Tom, 2026-12-05). A reached checkpoint or
 a drift halt can wake the planner with the lane, state, next action and
 `lane.sequence.get` command in one line. The sequence and MCP attention retain
@@ -151,7 +165,7 @@ records the operator's exact words when the go-ahead arrives:
   check-in reports; a go-ahead for any other step is refused, so a retried
   request cannot pass a later checkpoint on an earlier approval. It marks a
   reached checkpoint done and authorizes the next segment through the next
-  checkpoint or lane end. For material drift, pass the recorded
+  operator checkpoint or lane end. For material drift, pass the recorded
   `materialDriftWakeupId` as `--drift-wakeup-id`. The grant then acknowledges
   that drift and resumes the unchanged stage. When the last checkpoint passes,
   no segment follows, so the relayed source and reason are kept on an ended
@@ -163,8 +177,8 @@ records the operator's exact words when the go-ahead arrives:
 - **Wait:** no action. The lane has no active authorization until a go-ahead.
 
 A go-ahead needs the current revision and the operator's relayed words, and the
-authorization records that provenance. A planner's own judgement never passes a
-checkpoint. Stale revisions and repeated go-aheads fail without side effects. An
+authorization records that provenance. Passing an operator checkpoint requires
+the operator's go-ahead. Stale revisions and repeated go-aheads fail without side effects. An
 operator may revoke an active go-ahead at any time.
 
 The authorization, check-in response and any wakeup intent commit together under
@@ -191,9 +205,15 @@ checks; all writes return revision and durable receipt.
 | Retired handoff | `lane.sequence.handoff` refuses; discuss in the planner thread | `PUT .../sequence/handoff` refuses | `lane_checkpoint_prepare` refuses |
 | Answer legacy check-in | `lane.checkin.answer PROJECT ID OPTION --reason TEXT` (older Inbox decisions only) | `POST /v1/planning/{project}/checkins/{id}/answer` (older decisions only) | None. |
 
-Replacement accepts `revision`, `steps` and a `reason`. Append and insert read one step as JSON on stdin; remove names its pending step. Each uses the same revision fence and validation as replacement. A step
+Replacement accepts `revision`, `steps` and a `reason`. Append and insert read one step as JSON on stdin; remove names a pending step or halted peer-work checkpoint. Each uses the same revision fence and validation as replacement. A step
 has a stable `id` (generated when omitted), `type`, `title`, `instructions`,
-checkpoint `kind`, and stage `leads` with `leadId`. Reads return the current
+checkpoint `kind`, and stage `leads` with `leadId`. A `peer_work` checkpoint
+accepts `targets` entries of the form
+`{"type":"task_ref","reference":"project#42"}` or
+`{"type":"lead","projectId":"registry-id","leadId":"lead-id"}`. On reads, a
+saved task target has `type: "task"`, `projectId` and `taskId`. Each target
+includes `progress` with its current state, linked task ID and reference when
+available, and a reason when it blocks the checkpoint. Reads return the current
 revision, ordered steps, first unfinished barrier and active or most recent
 authorization. Each linked lead includes its current task reference, state, and
 PR number and URL when recorded; unlinked leads have no task details. The CLI's optional `--relayed` records the operator's exact
@@ -250,9 +270,9 @@ Authoring accepts ordered stage lead IDs and checkpoint kind, title and prompt;
 it grants no authority. The Board sends the exact revision and start step for the
 boundary the operator reviewed. An explicitly instructed verified planner may
 record that instruction with its provenance under Spec 070's operator route;
-it may not substitute its own judgment. The Project view Plan tab shows each
-lane's ordered steps, progress, task links, boundary and current wait. The
-Planning Roadmap shows sequence progress and checkpoint state on the lane; the
+it may not substitute its own judgment. The Project view Plan tab and Planning Roadmap show sequence progress and
+each peer target's current state. Lane detail shows ordered steps, task links,
+boundary and current wait. The
 Board shows check-ins only as lane status, never as Inbox decision cards. All
 read the same records and refresh from committed events. These surfaces must distinguish a
 paused or halted lane from one merely waiting for tasks.
@@ -276,8 +296,8 @@ The Rust line cap was retired in nucleus#1838; it is not a delivery constraint.
 ## Acceptance
 
 - A saved or revised sequence alone never dispatches work. A go-ahead cannot
-  cross its checkpoint or survive a revision, revocation or pause.
-- All tasks in a stage must be done before the next step wakes. Cancellation,
+  cross its operator checkpoint or survive a revision, revocation or pause.
+- All tasks in a stage or peer-work checkpoint must be done before the next step wakes. Cancellation,
   failure, unrecoverable block and unpromotable leads halt with actionable context.
 - Restarts, duplicate events, lost responses and competing planners produce one
   linked task per lead and one durable wakeup or check-in per cause. Uncertain

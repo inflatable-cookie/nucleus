@@ -117,6 +117,40 @@ test("sequence progress distinguishes waits and the authorization actions they a
   }
 });
 
+const peerCheckpoint: LaneSequence["steps"][number] = {
+  id: "peer-check",
+  type: "checkpoint",
+  kind: "peer_work",
+  title: "Wait for contract",
+  instructions: "",
+  status: "pending",
+  leads: [],
+  targets: [{
+    type: "task",
+    projectId: "peer",
+    taskId: "peer-task",
+    progress: {
+      state: "queued",
+      taskId: "peer-task",
+      taskReference: "peer#42",
+      reason: null,
+    },
+  }],
+};
+
+test("peer work waits inside the grant and skips to the operator boundary", () => {
+  const running = fixtureSequence("delivery", "active");
+  const waiting = {
+    ...running,
+    status: "pending",
+    barrier: peerCheckpoint.id,
+    steps: [peerCheckpoint, ...running.steps],
+  } satisfies LaneSequence;
+  assert.equal(sequenceProgress(waiting).wait, "Waiting for peer work");
+  const paused = { ...waiting, authorization: null };
+  assert.equal(sequenceProgress(paused).boundary, "Verify rollout");
+});
+
 test("the built dark Board shows sequence waits and keeps check-ins out of the Inbox", async () => {
   const assets = await mkdtemp(join(tmpdir(), "lane-sequence-board-"));
   const dom = new JSDOM("<!doctype html><div id='root'></div>", {
@@ -136,6 +170,7 @@ test("the built dark Board shows sequence waits and keeps check-ins out of the I
       handoff: { id: "checkpoint-checkin", recommendation: null },
     },
   };
+  sequences.running.steps.splice(1, 0, peerCheckpoint);
   const titles = {
     paused: "Parked rollout",
     halted: "Drift review",
@@ -190,6 +225,20 @@ test("the built dark Board shows sequence waits and keeps check-ins out of the I
   const fetcher: typeof fetch = async (input, options) => {
     const path = String(input).replace(/^\/api\/engine/, "");
     if (path === "/theme") return Response.json({ theme: null });
+    if (path === "/tasks") {
+      return Response.json([{
+        identity: {
+          id: "peer-task", reference: "peer#42", repository: "example/peer", base: "main",
+        },
+        phase: "working", version: 2, wait: null, attention: "active",
+        nextCheckAt: null, question: null, stateLabel: "Working",
+        stateSinceMs: null, hold: null,
+        lifecycle: {
+          steps: [], admittedAtMs: null, finishedAtMs: null,
+          reviewRound: null, worker: null, reviewer: null,
+        },
+      }]);
+    }
     if (path === "/events") {
       return new Response(
         new ReadableStream({
@@ -326,7 +375,14 @@ test("the built dark Board shows sequence waits and keeps check-ins out of the I
       "plan shows the checkpoint instructions",
     );
 
+    await eventually(() => plan().includes("peer#42 · working"), "plan shows live peer progress");
     await click("Planning, 4 open lanes");
+    await click("Open lane Current rollout");
+    await eventually(
+      () => control("Lane sequence")?.textContent?.includes("peer#42 · working"),
+      "roadmap lane shows peer target progress",
+    );
+    await click("Back to Planning");
     await click("Open lane Parked rollout");
     await click("Go ahead up to Verify rollout");
     await click("Revoke sequence authorization");

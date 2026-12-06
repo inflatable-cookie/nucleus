@@ -36,6 +36,29 @@ export const sequenceTaskSchema = z.object({
   ]),
 });
 
+const peerTargetProgressSchema = z.object({
+  state: z.string(),
+  taskId: z.string().nullable(),
+  taskReference: z.string().nullable(),
+  reason: z.string().nullable(),
+});
+
+const peerTargetSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("task"),
+    projectId: z.string(),
+    taskId: z.string(),
+    progress: peerTargetProgressSchema,
+  }),
+  z.object({
+    type: z.literal("lead"),
+    projectId: z.string(),
+    leadId: z.string(),
+    progress: peerTargetProgressSchema,
+  }),
+]);
+export type PeerTarget = z.infer<typeof peerTargetSchema>;
+
 export const laneSequenceSchema = z.object({
   revision: z.number().int().positive(),
   status: z.enum([
@@ -54,6 +77,8 @@ export const laneSequenceSchema = z.object({
       title: z.string(),
       instructions: z.string(),
       status: z.enum(["pending", "active", "halted", "reached", "done"]),
+      kind: z.string().nullish(),
+      targets: z.array(peerTargetSchema).optional(),
       leads: z.array(
         z.object({ leadId: z.string(), taskId: z.string().nullish() }),
       ),

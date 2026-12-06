@@ -176,6 +176,7 @@ fn add_removal_sequence(store: &mut Store, project: &str, lane: &str) {
         title: "Stage".into(),
         instructions: String::new(),
         status: "pending".into(),
+        targets: vec![],
         leads: vec![SequenceLead {
             lead_id: "lead".into(),
             task_id: None,
@@ -189,6 +190,7 @@ fn add_removal_sequence(store: &mut Store, project: &str, lane: &str) {
         title: "Review".into(),
         instructions: String::new(),
         status: "pending".into(),
+        targets: vec![],
         leads: vec![],
     };
     store
@@ -1565,6 +1567,7 @@ fn sequence_revisions_validate_membership_and_bound_authority() {
         title: id.into(),
         instructions: String::new(),
         status: "pending".into(),
+        targets: vec![],
         leads: vec![SequenceLead {
             lead_id: lead.into(),
             task_id: None,
@@ -1578,6 +1581,7 @@ fn sequence_revisions_validate_membership_and_bound_authority() {
         title: id.into(),
         instructions: String::new(),
         status: "pending".into(),
+        targets: vec![],
         leads: vec![],
     };
     let steps = vec![
@@ -1759,6 +1763,7 @@ fn sequence_upgrade_preserves_existing_lanes_and_completed_steps_are_immutable()
         title: "Stage".into(),
         instructions: String::new(),
         status: "pending".into(),
+        targets: vec![],
         leads: vec![SequenceLead {
             lead_id: "lead".into(),
             task_id: None,
@@ -1846,7 +1851,7 @@ fn sequence_upgrade_preserves_existing_lanes_and_completed_steps_are_immutable()
     clippy::too_many_lines,
     reason = "verify schema 22 to 23 upgrade preserves planning, batch, and sequence records"
 )]
-fn schema_22_upgrades_to_23_preserving_records_and_rejecting_stale_revisions() {
+fn schema_22_upgrades_preserving_records_and_rejecting_stale_revisions() {
     use nucleus_store::planning::{
         CreateMilestoneInput, MilestoneStatus, MilestoneTargetKind, SequenceStep,
         UpdateMilestoneInput,
@@ -1890,6 +1895,7 @@ fn schema_22_upgrades_to_23_preserving_records_and_rejecting_stale_revisions() {
                 title: "Check".into(),
                 instructions: String::new(),
                 status: "pending".into(),
+                targets: vec![],
                 leads: vec![],
             }],
             "Initial",
@@ -1922,7 +1928,7 @@ fn schema_22_upgrades_to_23_preserving_records_and_rejecting_stale_revisions() {
     let version: i32 = db
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 24);
+    assert_eq!(version, current_schema_version());
     assert_eq!(
         db.query_row(
             "SELECT count(*) FROM batch_wave_receipts WHERE execution_id = 'ms-upgrade-task'",
@@ -2801,6 +2807,7 @@ fn milestone_barrier_lifecycle_retirement_sequenced_completion_and_wakeups() {
                 title: "UI Check".into(),
                 instructions: String::new(),
                 status: "pending".into(),
+                targets: vec![],
                 leads: vec![],
             }],
             "Seed sequence",

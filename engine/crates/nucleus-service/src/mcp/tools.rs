@@ -557,10 +557,11 @@ struct LaneSequenceSetArgs {
 }
 
 async fn lane_sequence_set(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
-    let args: LaneSequenceSetArgs = parse_args(arguments)?;
+    let mut args: LaneSequenceSetArgs = parse_args(arguments)?;
     let (mut state, project) = service
         .planning_state_in_scope(Some(&args.project), &ControllerScope::default())
         .await?;
+    service.resolve_peer_targets(&state, &mut args.steps)?;
     let saved = state.store.set_lane_sequence(
         &project,
         &args.lane,
@@ -592,7 +593,7 @@ async fn lane_sequence_step_edit(
     arguments: Value,
 ) -> ToolResult {
     let args: LaneSequenceStepEditArgs = parse_args(arguments)?;
-    let edit = match (name, args.step, args.before_step_id, args.step_id) {
+    let mut edit = match (name, args.step, args.before_step_id, args.step_id) {
         ("lane_sequence_step_append", Some(step), None, None) => SequenceStepEdit::Append { step },
         ("lane_sequence_step_insert", Some(step), Some(before_step_id), None) => {
             SequenceStepEdit::Insert {
@@ -608,6 +609,7 @@ async fn lane_sequence_step_edit(
     let (mut state, project) = service
         .planning_state_in_scope(Some(&args.project), &ControllerScope::default())
         .await?;
+    service.resolve_peer_step_edit(&state, &mut edit)?;
     let saved = state.store.edit_lane_sequence_step(
         &project,
         &args.lane,

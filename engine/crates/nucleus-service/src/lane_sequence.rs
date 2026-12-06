@@ -5,8 +5,8 @@ use nucleus_store::{
     TaskRow,
     planning::{
         AssessedStageLead, AssessmentOutcome, CheckpointHandoff, CheckpointHandoffInput,
-        ItemSource, SequenceAssessment, SequenceAssessmentInput, SequenceFence, SequencePromotion,
-        SequenceTaskWait, StagePromotionInput,
+        ItemSource, PeerTargetKey, SequenceAssessment, SequenceAssessmentInput, SequenceFence,
+        SequencePromotion, SequenceStep, SequenceStepEdit, SequenceTaskWait, StagePromotionInput,
     },
 };
 use serde::Serialize;
@@ -47,6 +47,41 @@ enum StageLeadOutcome {
 }
 
 impl Service {
+    pub(crate) fn resolve_peer_targets(
+        &self,
+        state: &State,
+        steps: &mut [SequenceStep],
+    ) -> Result<(), ServiceError> {
+        for target in steps.iter_mut().flat_map(|step| &mut step.targets) {
+            if let PeerTargetKey::TaskRef { reference } = &target.key {
+                let task_id = self.resolve_peer_task_reference(state, reference)?;
+                let row = self.lookup(state, &task_id)?;
+                let (project_id, _, _) = state
+                    .settings
+                    .project_for_origin(&row.task.identity().repository)
+                    .ok_or(ServiceError::Project)?;
+                target.key = PeerTargetKey::Task {
+                    project_id: project_id.into(),
+                    task_id,
+                };
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn resolve_peer_step_edit(
+        &self,
+        state: &State,
+        edit: &mut SequenceStepEdit,
+    ) -> Result<(), ServiceError> {
+        match edit {
+            SequenceStepEdit::Append { step } | SequenceStepEdit::Insert { step, .. } => {
+                self.resolve_peer_targets(state, std::slice::from_mut(step))
+            }
+            SequenceStepEdit::Remove { .. } => Ok(()),
+        }
+    }
+
     pub(crate) async fn promote_sequence_stage(
         &self,
         project: Option<&str>,

@@ -5,9 +5,10 @@ use nucleus_store::{
     TellDispatch, TellRows, TellState,
     planning::{
         AssessmentOutcome, CheckpointHandoffInput, ItemContent, ItemKind, ItemSource, ItemState,
-        LaneDocument, LaneSequence, PromotionCheck, SequenceAssessment, SequenceAssessmentInput,
-        SequenceFence, SequenceGrantFence, SequenceLead, SequencePromotion, SequencePromotionProof,
-        SequenceStep, SequenceStepEdit, SequenceTaskWait, WriteAt,
+        LaneDocument, LaneSequence, PeerTarget, PeerTargetKey, PromotionCheck, SequenceAssessment,
+        SequenceAssessmentInput, SequenceFence, SequenceGrantFence, SequenceLead,
+        SequencePromotion, SequencePromotionProof, SequenceStep, SequenceStepEdit,
+        SequenceTaskWait, WriteAt,
     },
 };
 use serde_json::{Value, json};
@@ -30,6 +31,7 @@ fn stage(id: &str, leads: &[&str]) -> SequenceStep {
         kind: None,
         instructions: String::new(),
         status: "pending".into(),
+        targets: vec![],
         leads: leads
             .iter()
             .map(|lead| SequenceLead {
@@ -1512,4 +1514,290 @@ fn lane_end_grant_stops_before_appended_stage() {
         )
         .is_err()
     );
+}
+
+const PEER_PROJECT: &str = "peer-registry-id";
+const PEER_LEAD: &str = "peer-lead";
+
+fn peer_checkpoint(store: &mut Store) -> SequenceStep {
+    store
+        .add_item_with_author_project(
+            PEER_PROJECT,
+            PEER_LEAD.into(),
+            ItemKind::Lead,
+            ItemContent {
+                title: "Publish peer contract".into(),
+                body: "Peer brief".into(),
+                lanes: vec![],
+            },
+            None,
+            STAMP,
+        )
+        .unwrap();
+    SequenceStep {
+        kind: Some("peer_work".into()),
+        targets: vec![PeerTarget {
+            key: PeerTargetKey::Lead {
+                project_id: PEER_PROJECT.into(),
+                lead_id: PEER_LEAD.into(),
+            },
+            progress: None,
+        }],
+        ..checkpoint("wait")
+    }
+}
+
+fn promote_peer(store: &mut Store) -> String {
+    let id = "peer-task";
+    let peer = Task::new(
+        Identity {
+            id: id.into(),
+            reference: "peer-public".into(),
+            repository: "example/peer".into(),
+            base: "main".into(),
+            entry: Entry::Brief,
+            origin_thread: None,
+        },
+        "Publish peer contract".into(),
+        None,
+    );
+    store
+        .promote_planning_item(
+            &ItemSource {
+                project_id: PEER_PROJECT.into(),
+                item_id: PEER_LEAD.into(),
+            },
+            PromotionCheck {
+                body: "Peer brief",
+                version: None,
+                source_body: None,
+            },
+            &peer,
+            &event("admitted"),
+            STAMP,
+            TaskAdmissionFacts::default(),
+            None,
+        )
+        .unwrap();
+    id.into()
+}
+
+#[test]
+fn peer_checkpoint_passes_under_the_same_grant_and_wakes_the_successor_once() {
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    let mut peer = peer_checkpoint(&mut store);
+    let second = "second-peer-task";
+    store
+        .create_with_facts(
+            &task(second, "second-public"),
+            &event("admitted"),
+            TaskAdmissionFacts::default(),
+        )
+        .unwrap();
+    peer.targets.push(PeerTarget {
+        key: PeerTargetKey::Task {
+            project_id: PROJECT.into(),
+            task_id: second.into(),
+        },
+        progress: None,
+    });
+    fixture(
+        &mut store,
+        vec![peer, stage("next", &["consumer"]), checkpoint("review")],
+    );
+    grant(&mut store, "grant", 1);
+    let waiting = json!(store.lane_sequence(PROJECT, LANE).unwrap());
+    assert_eq!(
+        waiting["steps"][0]["targets"][0]["progress"]["state"],
+        "awaiting_promotion"
+    );
+    let task = promote_peer(&mut store);
+    let pending = json!(store.lane_sequence(PROJECT, LANE).unwrap());
+    assert_eq!(pending["authorization"]["endStepId"], "review");
+    assert_eq!(
+        pending["steps"][0]["targets"][0]["progress"]["taskReference"],
+        "peer#1"
+    );
+    assert_eq!(
+        pending["steps"][0]["targets"][0]["progress"]["state"],
+        "queued"
+    );
+    assert_eq!(pending["handoff"], Value::Null);
+    assert!(attention(&store).is_empty());
+    let extended = store
+        .edit_lane_sequence_step(
+            PROJECT,
+            LANE,
+            1,
+            SequenceStepEdit::Append {
+                step: checkpoint("final-review"),
+            },
+            "Add a later review",
+            STAMP,
+        )
+        .unwrap();
+    assert_eq!(extended.authorization.unwrap().state, "active");
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    phase(&db, &task, "done");
+    assert!(!reconcile(&mut store));
+    assert!(attention(&store).is_empty());
+
+    phase(&db, second, "done");
+    drop(db);
+    drop(store);
+    let mut store = Store::open(&storage).unwrap();
+    assert!(reconcile(&mut store));
+    let passed = store.lane_sequence(PROJECT, LANE).unwrap();
+    assert_eq!(passed.steps[0].status, "done");
+    assert_eq!(passed.barrier.as_deref(), Some("next"));
+    assert_eq!(passed.authorization.unwrap().id, "grant");
+    let wakes = attention(&store);
+    assert_eq!(wakes.len(), 1);
+    assert_eq!(wakes[0]["transition"], "ready");
+    assert_eq!(wakes[0]["stepId"], "next");
+    assert_eq!(wakes[0]["predecessor"], "wait");
+    assert_eq!(
+        wakes[0]["evidence"][0]["peerTarget"]["projectId"],
+        PEER_PROJECT
+    );
+    drop(store);
+    let mut store = Store::open(&storage).unwrap();
+    assert!(!reconcile(&mut store));
+    assert_eq!(attention(&store), wakes);
+    assess(
+        &mut store,
+        "consumer",
+        fence("next", "grant", 2),
+        AssessmentOutcome::Ready,
+        None,
+    )
+    .unwrap();
+}
+
+#[test]
+fn cancelled_peer_reconciles_a_single_halt_after_restart() {
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    let peer = peer_checkpoint(&mut store);
+    fixture(&mut store, vec![peer, stage("next", &["consumer"])]);
+    grant(&mut store, "grant", 1);
+    let task = promote_peer(&mut store);
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    phase(&db, &task, "cancelled");
+    drop(db);
+    drop(store);
+    let mut store = Store::open(&storage).unwrap();
+    assert!(reconcile(&mut store));
+    let sequence = store.lane_sequence(PROJECT, LANE).unwrap();
+    assert_eq!(sequence.status, "halted");
+    assert!(sequence.handoff.is_none());
+    assert_eq!(sequence.steps[1].status, "pending");
+    let wakes = attention(&store);
+    assert_eq!(wakes.len(), 1);
+    let evidence = &wakes[0]["evidence"][0];
+    assert_eq!(wakes[0]["transition"], "halted");
+    assert_eq!(evidence["peerTarget"]["projectId"], PEER_PROJECT);
+    assert_eq!(evidence["peerTarget"]["leadId"], PEER_LEAD);
+    assert_eq!(evidence["taskReference"], "peer#1");
+    assert_eq!(evidence["state"], "cancelled");
+    assert!(evidence["reason"].as_str().unwrap().contains("cancelled"));
+    drop(store);
+    let mut store = Store::open(&storage).unwrap();
+    assert!(!reconcile(&mut store));
+    assert_eq!(attention(&store), wakes);
+}
+
+#[test]
+fn peer_lead_halts_again_after_reopening_and_parking() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&fixture_storage(scratch.path())).unwrap();
+    let peer = peer_checkpoint(&mut store);
+    fixture(&mut store, vec![peer, stage("next", &["consumer"])]);
+    grant(&mut store, "grant", 1);
+    let parked = ItemState::Parked {
+        reason: "Peer design needs revision".into(),
+        revisit_at: None,
+    };
+    store
+        .set_item_state(PEER_PROJECT, PEER_LEAD, parked.clone(), STAMP)
+        .unwrap();
+    assert!(reconcile(&mut store));
+    let first = attention(&store).pop().unwrap();
+    assert_eq!(first["evidence"][0]["reason"], "Peer design needs revision");
+    store
+        .reopen_item(PEER_PROJECT, PEER_LEAD, None, None, STAMP)
+        .unwrap();
+    assert!(reconcile(&mut store));
+    assert!(attention(&store).is_empty());
+    store
+        .set_item_state(PEER_PROJECT, PEER_LEAD, parked, STAMP)
+        .unwrap();
+    assert!(reconcile(&mut store));
+    let second = attention(&store).pop().unwrap();
+    assert_ne!(first["id"], second["id"]);
+    assert_eq!(second["evidence"][0]["state"], "parked");
+    assert!(!reconcile(&mut store));
+    let revised = store
+        .edit_lane_sequence_step(
+            PROJECT,
+            LANE,
+            1,
+            SequenceStepEdit::Remove {
+                step_id: "wait".into(),
+            },
+            "Peer work is no longer required",
+            STAMP,
+        )
+        .unwrap();
+    assert_eq!(revised.authorization.unwrap().state, "revoked");
+    assert_eq!(revised.barrier.as_deref(), Some("next"));
+}
+
+#[test]
+fn sequence_schema_upgrade_preserves_foreign_keys_and_authorization() {
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    fixture(
+        &mut store,
+        vec![stage("first", &["lead"]), checkpoint("review")],
+    );
+    grant(&mut store, "grant", 1);
+    let before = json!(store.lane_sequence(PROJECT, LANE).unwrap());
+    drop(store);
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    db.pragma_update(None, "user_version", 24).unwrap();
+    drop(db);
+    let mut store = Store::open(&storage).unwrap();
+    assert_eq!(json!(store.lane_sequence(PROJECT, LANE).unwrap()), before);
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    assert!(
+        !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
+            [],
+            |row| row.get::<_, bool>(0)
+        )
+        .unwrap()
+    );
+    let assessment = request(
+        &assess(
+            &mut store,
+            "lead",
+            fence("first", "grant", 1),
+            AssessmentOutcome::Ready,
+            None,
+        )
+        .unwrap(),
+    );
+    promote(
+        &mut store,
+        "lead",
+        "implementation",
+        Some(&assessment),
+        head(),
+    )
+    .unwrap();
 }

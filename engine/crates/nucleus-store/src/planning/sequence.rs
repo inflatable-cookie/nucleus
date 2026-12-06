@@ -27,6 +27,66 @@ pub struct SequenceStep {
     pub status: String,
     #[serde(default)]
     pub leads: Vec<SequenceLead>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<PeerTarget>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerTarget {
+    #[serde(flatten)]
+    pub key: PeerTargetKey,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<PeerTargetProgress>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum PeerTargetKey {
+    TaskRef { reference: String },
+    Task { project_id: String, task_id: String },
+    Lead { project_id: String, lead_id: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerTargetProgress {
+    pub state: String,
+    pub task_id: Option<String>,
+    pub task_reference: Option<String>,
+    pub reason: Option<String>,
+}
+
+impl PartialEq for PeerTarget {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+impl Eq for PeerTarget {}
+
+impl SequenceStep {
+    pub(super) fn waits_on_peers(&self) -> bool {
+        self.kind.as_deref() == Some("peer_work")
+    }
+}
+
+pub(crate) fn upgrade_sequence_steps_v25(tx: &rusqlite::Transaction<'_>) -> Result<(), StoreError> {
+    // Keep dependent constraints and the membership trigger pointing at lane_steps.
+    tx.pragma_update(None, "legacy_alter_table", true)?;
+    tx.execute("ALTER TABLE lane_steps RENAME TO lane_steps_v24", [])?;
+    tx.execute_batch(super::SEQUENCE_STEPS_SCHEMA)?;
+    tx.execute_batch(
+        "INSERT INTO lane_steps (id,project_id,lane_key,revision,position,type,kind,title,instructions,status,created_at,updated_at)
+         SELECT id,project_id,lane_key,revision,position,type,kind,title,instructions,status,created_at,updated_at
+         FROM lane_steps_v24;
+         DROP TABLE lane_steps_v24;",
+    )?;
+    tx.pragma_update(None, "legacy_alter_table", false)?;
+    Ok(())
 }
 
 /// An atomic change to one pending sequence step.
@@ -143,9 +203,10 @@ fn read_steps(
     lane: &str,
     revision: i64,
 ) -> Result<Vec<SequenceStep>, StoreError> {
-    let mut query = db.prepare("SELECT id,type,kind,title,instructions,status FROM lane_steps WHERE project_id=?1 AND lane_key=?2 AND revision=?3 ORDER BY position")?;
+    let mut query = db.prepare("SELECT id,type,kind,title,instructions,status,targets FROM lane_steps WHERE project_id=?1 AND lane_key=?2 AND revision=?3 ORDER BY position")?;
     let mut steps = query
         .query_map(params![project, lane, revision], |r| {
+            let keys: Vec<PeerTargetKey> = super::decode(r, 6)?;
             Ok(SequenceStep {
                 id: r.get(0)?,
                 step_type: r.get(1)?,
@@ -154,10 +215,23 @@ fn read_steps(
                 instructions: r.get(4)?,
                 status: r.get(5)?,
                 leads: Vec::new(),
+                targets: keys
+                    .into_iter()
+                    .map(|key| PeerTarget {
+                        key,
+                        progress: None,
+                    })
+                    .collect(),
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
     for step in &mut steps {
+        for target in &mut step.targets {
+            target.progress = Some(sequence_execution::peer_progress(db, &target.key)?);
+        }
+        if step.step_type != "stage" {
+            continue;
+        }
         let mut query = db.prepare("SELECT l.lead_id,l.task_id,t.reference,t.repository,t.phase,n.number,json_extract(t.pr,'$.url')
             FROM lane_step_leads l LEFT JOIN tasks t ON t.id=l.task_id
             LEFT JOIN task_numbers n ON n.task_id=t.id
@@ -209,17 +283,24 @@ pub(super) fn read_sequence(
     let revision = revision(db, project, lane)?;
     let steps = read_steps(db, project, lane, revision)?;
     let authorization = db.query_row("SELECT id,revision,start_step_id,end_step_id,actor,source,authorized_at,state,ended_at,reason,ended_by,end_reason FROM lane_authorizations WHERE project_id=?1 AND lane_key=?2 ORDER BY rowid DESC LIMIT 1", params![project,lane], |r| Ok(SequenceAuthorization { id:r.get(0)?,revision:r.get(1)?,start_step_id:r.get(2)?,end_step_id:r.get(3)?,actor:r.get(4)?,source:r.get(5)?,authorized_at:r.get(6)?,state:r.get(7)?,ended_at:r.get(8)?,reason:r.get(9)?,ended_by:r.get(10)?,end_reason:r.get(11)? })).optional()?;
-    let authorized_steps =
-        if let Some(auth) = authorization.as_ref().filter(|a| a.state == "active") {
-            read_steps(db, project, lane, auth.revision)?
-                .into_iter()
-                .skip_while(|step| step.id != auth.start_step_id)
-                .take_while(|step| Some(step.id.as_str()) != auth.end_step_id.as_deref())
-                .map(|step| step.id)
-                .collect()
-        } else {
-            Vec::new()
-        };
+    let authorized_steps = if let Some(auth) =
+        authorization.as_ref().filter(|a| a.state == "active")
+    {
+        let mut query = db.prepare_cached(
+                "SELECT id FROM lane_steps WHERE project_id=?1 AND lane_key=?2 AND revision=?3 ORDER BY position",
+            )?;
+        let ids = query
+            .query_map(params![project, lane, auth.revision], |row| {
+                row.get::<_, String>(0)
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        ids.into_iter()
+            .skip_while(|id| *id != auth.start_step_id)
+            .take_while(|id| Some(id.as_str()) != auth.end_step_id.as_deref())
+            .collect()
+    } else {
+        Vec::new()
+    };
     let status = if revision == 0 {
         "unconfigured"
     } else if steps.is_empty() {
@@ -295,6 +376,51 @@ pub(super) fn read_sequence(
         redirect_pending: redirected(db, project, lane, revision)?,
         drift_paused,
     })
+}
+
+fn validate_step(
+    tx: &Connection,
+    project: &str,
+    step: &SequenceStep,
+    protected: bool,
+) -> Result<(), StoreError> {
+    match (step.step_type.as_str(), step.kind.as_deref()) {
+        ("stage", None) if !step.leads.is_empty() && step.targets.is_empty() => Ok(()),
+        ("checkpoint", Some("operator_review" | "ui_check" | "decision" | "replan"))
+            if step.leads.is_empty() && step.targets.is_empty() =>
+        {
+            Ok(())
+        }
+        ("checkpoint", Some("peer_work")) if step.leads.is_empty() && !step.targets.is_empty() => {
+            let mut seen = HashSet::new();
+            for target in &step.targets {
+                let valid = protected
+                    || match &target.key {
+                        PeerTargetKey::Task {
+                            project_id,
+                            task_id,
+                        } => {
+                            !project_id.trim().is_empty()
+                                && crate::read_task_row(tx, task_id)?.is_some()
+                        }
+                        PeerTargetKey::Lead {
+                            project_id,
+                            lead_id,
+                        } => {
+                            project_id != project
+                                && read::<super::Item>(tx, super::ItemRecord, project_id, lead_id)?
+                                    .is_some_and(|item| item.kind == super::ItemKind::Lead)
+                        }
+                        PeerTargetKey::TaskRef { .. } => false,
+                    };
+                if !valid || !seen.insert(&target.key) {
+                    return Err(StoreError::PlanningInput);
+                }
+            }
+            Ok(())
+        }
+        _ => Err(StoreError::PlanningInput),
+    }
 }
 
 impl Store {
@@ -395,6 +521,8 @@ impl Store {
         let tx = self.write_transaction()?;
         let old = read_sequence(&tx, project, lane)?;
         check_revision(old.revision, expected)?;
+        let replacing = replacement.is_some();
+        let mut removed = None;
         let mut steps = replacement.unwrap_or_else(|| old.steps.clone());
         let mut edit_position = None;
         if let Some(edit) = edit {
@@ -417,10 +545,14 @@ impl Store {
                 SequenceStepEdit::Remove { step_id } => {
                     let index = steps
                         .iter()
-                        .position(|s| s.id == step_id && s.status == "pending")
+                        .position(|s| {
+                            s.id == step_id
+                                && (s.status == "pending"
+                                    || (s.waits_on_peers() && s.status == "halted"))
+                        })
                         .ok_or(StoreError::PlanningInput)?;
                     edit_position = Some(index);
-                    steps.remove(index);
+                    removed = Some(steps.remove(index).id);
                 }
             }
         }
@@ -429,24 +561,21 @@ impl Store {
         if reason.trim().is_empty() {
             return Err(StoreError::PlanningInput);
         }
+        let revisable = |step: &SequenceStep| {
+            step.status == "halted"
+                && ((step.waits_on_peers() && (replacing || removed.as_ref() == Some(&step.id)))
+                    || (revisable_halt && step.leads.iter().all(|lead| lead.task_id.is_none())))
+        };
         let protected = old
             .steps
             .iter()
-            .take_while(|step| {
-                step.status != "pending"
-                    && !(revisable_halt
-                        && step.status == "halted"
-                        && step.leads.iter().all(|lead| lead.task_id.is_none()))
-            })
+            .take_while(|step| step.status != "pending" && !revisable(step))
             .count();
         if steps.len() < protected
             || steps[..protected] != old.steps[..protected]
-            || old.steps[protected..].iter().any(|step| {
-                step.status != "pending"
-                    && !(revisable_halt
-                        && step.status == "halted"
-                        && step.leads.iter().all(|lead| lead.task_id.is_none()))
-            })
+            || old.steps[protected..]
+                .iter()
+                .any(|step| step.status != "pending" && !revisable(step))
         {
             return Err(StoreError::PlanningInput);
         }
@@ -470,12 +599,7 @@ impl Store {
             if other_lane {
                 return Err(StoreError::PlanningInput);
             }
-            match (step.step_type.as_str(), step.kind.as_deref()) {
-                ("stage", None) if !step.leads.is_empty() => (),
-                ("checkpoint", Some("operator_review" | "ui_check" | "decision" | "replan"))
-                    if step.leads.is_empty() => {}
-                _ => return Err(StoreError::PlanningInput),
-            }
+            validate_step(&tx, project, step, index < protected)?;
             for lead in &step.leads {
                 if !leads.insert(&lead.lead_id)
                     || !read::<super::Item>(&tx, super::ItemRecord, project, &lead.lead_id)?
@@ -535,7 +659,7 @@ impl Store {
         for (position, step) in steps.iter().enumerate() {
             let position = i64::try_from(position).map_err(|_| StoreError::PlanningInput)?;
             tx.execute(
-                "INSERT INTO lane_steps VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11)",
+                "INSERT INTO lane_steps VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11,?12)",
                 params![
                     step.id,
                     project,
@@ -547,7 +671,14 @@ impl Store {
                     step.title,
                     step.instructions,
                     step.status,
-                    at_ms
+                    at_ms,
+                    serde_json::to_string(
+                        &step
+                            .targets
+                            .iter()
+                            .map(|target| &target.key)
+                            .collect::<Vec<_>>()
+                    )?
                 ],
             )?;
             for (position, lead) in step.leads.iter().enumerate() {
@@ -743,7 +874,7 @@ impl Store {
         }
         // The assessment wakeup belongs to the grant itself. A reached
         // checkpoint is reconciled by the same barrier loop as later checkpoints.
-        if current.steps[start].step_type == "stage" {
+        if current.steps[start].step_type == "stage" || current.steps[start].waits_on_peers() {
             sequence_execution::reconcile_barrier(&tx, project, lane, stamp)?;
         }
         let result = read_sequence(&tx, project, lane)?;
@@ -797,7 +928,7 @@ pub(super) fn grant_segment(
 ) -> Result<(), StoreError> {
     let end = sequence.steps[start..]
         .iter()
-        .find(|step| step.step_type == "checkpoint")
+        .find(|step| step.step_type == "checkpoint" && !step.waits_on_peers())
         .map(|step| step.id.as_str());
     db.execute(
         "INSERT INTO lane_authorizations (id,project_id,lane_key,revision,start_step_id,end_step_id,actor,source,authorized_at,state,reason)
