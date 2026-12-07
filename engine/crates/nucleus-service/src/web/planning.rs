@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use axum::{
     Extension, Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, FromRequestParts, Path, Query, State, rejection::JsonRejection},
+    extract::{
+        DefaultBodyLimit, FromRequestParts, Path, Query, Request, State, rejection::JsonRejection,
+    },
     http::{HeaderMap, StatusCode, request::Parts},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
@@ -63,7 +65,7 @@ pub(super) fn routes() -> Router<Api> {
     Router::new()
         .route(
             "/v1/planning/tasks",
-            post(add_task).layer(DefaultBodyLimit::disable()),
+            post(add_task).layer(DefaultBodyLimit::max(PLANNING_BODY_LIMIT)),
         )
         .route("/v1/planning/items/{id}/promote", post(promote))
         .nest("/v1/projects/{project}", milestone_routes())
@@ -161,7 +163,7 @@ pub(super) fn project_routes() -> Router<Api> {
         .route("/items/{id}/reopen", post(reopen_item))
         .route("/items/{id}/assess", post(assess_item))
         .route("/items/{id}/promote", post(promote))
-        .route("/tasks", post(add_task).layer(DefaultBodyLimit::disable()))
+        .route("/tasks", post(add_task))
         .route("/decisions", get(decisions).post(add_decision))
         .route("/decisions/{id}/answer", post(answer_decision))
         .route("/history/{kind}/{id}", get(history))
@@ -1022,11 +1024,12 @@ async fn add_task(
     Extension(scope): Extension<ControllerScope>,
     ProjectSelector { project }: ProjectSelector,
     Extension(caller): Extension<Authority>,
-    input: Result<Json<TaskAdmission>, JsonRejection>,
+    request: Request,
 ) -> Result<(StatusCode, Json<Summary>), ApiError> {
+    let input: TaskAdmission = super::planning_json(request, &api).await?;
     let task = api
         .service
-        .add_planned_task(project.as_deref(), body(input)?, &caller, &scope)
+        .add_planned_task(project.as_deref(), input, &caller, &scope)
         .await?;
     Ok((
         StatusCode::CREATED,
