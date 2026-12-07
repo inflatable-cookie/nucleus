@@ -1201,3 +1201,63 @@ fn promoting_a_lead_into_a_lane_links_its_phase_and_holds_at_a_gate() {
         ItemState::Open
     );
 }
+
+#[test]
+fn admission_into_a_ready_runway_that_starts_at_a_gate_persists_the_wait() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&fixture_storage(scratch.path())).unwrap();
+    let lane = "gate-first";
+    put_lane(&mut store, lane);
+    // Ready, not yet active: the first admission must move it to the gate and keep that move.
+    store
+        .replace_lane_runway(PROJECT, lane, &[gate("Check", RunwayGate::Decision)], STAMP)
+        .unwrap();
+
+    let created = task("3", "runway-fixture#3");
+    assert!(matches!(
+        store.create_with_facts(
+            &created,
+            &event("admitted"),
+            TaskAdmissionFacts {
+                runway_lane: Some((PROJECT, lane)),
+                ..TaskAdmissionFacts::default()
+            },
+        ),
+        Err(StoreError::RunwayGate { .. })
+    ));
+    assert!(matches!(
+        store.lane_runway(PROJECT, lane).unwrap().state,
+        RunwayState::WaitingAtGate
+    ));
+    assert_eq!(store.task_runway_link("3").unwrap(), None);
+
+    let promote_lane = "promote-gate";
+    put_lane(&mut store, promote_lane);
+    store
+        .replace_lane_runway(
+            PROJECT,
+            promote_lane,
+            &[gate("Check", RunwayGate::Decision)],
+            STAMP,
+        )
+        .unwrap();
+    let promoted = task("4", "runway-fixture#4");
+    let promoted_lead = lead(&mut store, "gate-first-lead", &promoted.brief().text);
+    assert!(matches!(
+        promote_into_lane(&mut store, &promoted_lead, &promoted, promote_lane),
+        Err(StoreError::RunwayGate { .. })
+    ));
+    assert_eq!(
+        store
+            .item(PROJECT, "gate-first-lead")
+            .unwrap()
+            .unwrap()
+            .state,
+        ItemState::Open
+    );
+    assert!(matches!(
+        store.lane_runway(PROJECT, "promote-gate").unwrap().state,
+        RunwayState::WaitingAtGate
+    ));
+    assert_eq!(store.task_runway_link("4").unwrap(), None);
+}

@@ -1373,9 +1373,18 @@ impl Store {
         facts: TaskAdmissionFacts<'_>,
     ) -> Result<i64, StoreError> {
         let tx = self.write_transaction()?;
-        let number = admit_in_runway(&tx, task, event, facts)?;
-        tx.commit()?;
-        Ok(number)
+        match admit_in_runway(&tx, task, event, facts) {
+            Ok(number) => {
+                tx.commit()?;
+                Ok(number)
+            }
+            Err(error @ StoreError::RunwayGate { .. }) => {
+                // The gate check happens before any task write; commit only the mode change.
+                tx.commit()?;
+                Err(error)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Amend a queued brief and replace its resolved dependency list together.
