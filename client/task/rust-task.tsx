@@ -256,9 +256,9 @@ export function RustTaskDialog({
       : undefined;
   // While a refetch brings the two reads back to one version, keep the last commands in
   // view (locked) so the footer and Amend do not flicker out from under a click.
-  const lastCommands = useRef<RustNext | undefined>(undefined);
-  if (fresh) lastCommands.current = fresh;
-  const commands = fresh ?? lastCommands.current;
+  const [lastCommands, setLastCommands] = useState<RustNext | undefined>(undefined);
+  if (fresh && fresh !== lastCommands) setLastCommands(fresh);
+  const commands = fresh ?? lastCommands;
   const stale = !fresh;
   const question = (fresh ? fresh.question : detail?.question) ?? null;
   const questionKey = question ? JSON.stringify(question) : "";
