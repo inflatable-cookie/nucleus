@@ -9,6 +9,7 @@
     "test:timing": "node scripts/test-timing.mjs"
   },
   "devDependencies": {
+    "@cloudflare/oxlint-config": "0.2.0",
     "@tanstack/react-query": "^5.108.3",
     "@types/commonmark": "^0.27.10",
     "@types/jsdom": "^30.0.0",
@@ -18,6 +19,8 @@
     "esbuild": "0.28.2",
     "jsdom": "^31.0.0",
     "lucide-react": "^1.77.0",
+    "oxlint": "1.97.0",
+    "oxlint-tsgolint": "7.0.2009",
     "prettier": "3.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
