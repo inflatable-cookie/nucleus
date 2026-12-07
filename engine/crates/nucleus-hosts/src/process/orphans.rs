@@ -297,6 +297,7 @@ fn names_path(text: &str, root: &str) -> bool {
 }
 
 /// The selected PIDs whose working directory is still under one of the roots.
+#[cfg(not(target_os = "linux"))]
 async fn cwd_within(
     pids: &[u32],
     roots: &[PathBuf],
@@ -357,6 +358,9 @@ pub async fn verify_orphans(
         .filter(|p| p.provider.is_some() || p.pid == p.root)
         .map(|p| p.pid)
         .collect();
+    #[cfg(target_os = "linux")]
+    let placed = super::linux::cwd_within(&placed, roots).await?;
+    #[cfg(not(target_os = "linux"))]
     let placed = cwd_within(&placed, roots, scratch).await?;
     let mut allowed = BTreeSet::new();
     let mut result = Vec::new();
