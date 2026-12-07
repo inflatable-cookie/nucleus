@@ -19,6 +19,10 @@ from `--head` but executes the checkout, so it refuses unless `--head` names the
 checkout's HEAD and no tracked file differs from it, staged or unstaged, or
 carries an assume-unchanged or skip-worktree flag that would hide its edits.
 
+The lint gate runs the configured rules and a type-aware debt ratchet. Scoped
+exceptions defer existing findings; `scripts/lint-debt.json` caps each rule in
+each file, so an increase fails the check. Remove counts as debt is fixed.
+
 ## Import and compatibility rules
 
 Shared browser modules depend on other shared modules and browser-safe

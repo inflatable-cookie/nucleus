@@ -89,7 +89,15 @@ run = "npm run typecheck"
 visibility = "internal"
 
 [tasks."check:lint"]
+run = [{ task = "check:lint:current" }, { task = "check:lint:debt" }]
+visibility = "internal"
+
+[tasks."check:lint:current"]
 run = "npx oxlint -c oxlint.config.mts --type-aware --deny-warnings"
+visibility = "internal"
+
+[tasks."check:lint:debt"]
+run = "node scripts/check-lint-debt.mjs"
 visibility = "internal"
 
 [tasks."check:publication"]
