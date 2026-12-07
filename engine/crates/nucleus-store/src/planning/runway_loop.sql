@@ -19,7 +19,6 @@ CREATE INDEX IF NOT EXISTS lane_runway_wakeup_history
   ON lane_runway_wakeups(project_id, lane_key, sent_through);
 
 CREATE VIEW IF NOT EXISTS lane_wakeup_deliveries AS
-  SELECT id, project_id, lane_key, settled_at FROM lane_step_wakeups
-  UNION ALL SELECT id, project_id, lane_key, settled_at FROM lane_runway_wakeups
+  SELECT id, project_id, lane_key, settled_at FROM lane_runway_wakeups
   UNION ALL SELECT reminder_id, project_id, lane_key, settled_at
     FROM lane_runway_wakeups WHERE reminder_id IS NOT NULL;

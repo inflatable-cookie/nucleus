@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, fmt::Write as _};
+use std::fmt::Write as _;
 
 use nucleus_core::{
     AuthorDeclaration, Authority, Entry, Head, Identity, PullRequest, Task, WaitReason,
@@ -9,8 +9,8 @@ use nucleus_store::{
     Projects, StorageError, Store, StoreError, TaskAdmissionFacts, TaskRow, TellSubmission,
     planning::{
         Decision, DecisionAnswerInput, DecisionAnswerOrigin, DecisionInput, DecisionKind, Item,
-        ItemKind, ItemSource, ItemState, ItemWithTimes, PromotionCheck, SequencePromotion,
-        SequencePromotionProof, USAGE_APPROVE, UsagePermission, WriteAt, valid_key,
+        ItemKind, ItemSource, ItemState, ItemWithTimes, PromotionCheck, USAGE_APPROVE,
+        UsagePermission, WriteAt, valid_key,
     },
 };
 use serde::Deserialize;
@@ -68,7 +68,8 @@ enum AdmissionSource<'a> {
         /// Save the task brief as the item's body with the promotion (a lead's
         /// new level or injected title).
         rewrite: bool,
-        sequence: Option<&'a SequencePromotion>,
+        /// The lane the promoted task joins at its current phase.
+        runway: Option<&'a str>,
     },
 }
 
@@ -85,7 +86,6 @@ impl AdmissionSource<'_> {
         task: &Task,
         caller: &Authority,
         facts: TaskAdmissionFacts<'_>,
-        published_heads: &BTreeMap<String, Head>,
     ) -> Result<i64, StoreError> {
         let mut admitted = event("admitted");
         match self {
@@ -98,7 +98,7 @@ impl AdmissionSource<'_> {
                 item,
                 version,
                 rewrite,
-                sequence,
+                ..
             } => {
                 admitted.detail = serde_json::to_string(source)?;
                 let check = PromotionCheck {
@@ -107,18 +107,7 @@ impl AdmissionSource<'_> {
                     source_body: rewrite.then_some(task.brief().text.as_str()),
                 };
                 store
-                    .promote_planning_item(
-                        source,
-                        check,
-                        task,
-                        &admitted,
-                        stamp(caller),
-                        facts,
-                        sequence.map(|request| SequencePromotionProof {
-                            request,
-                            published_heads,
-                        }),
-                    )
+                    .promote_planning_item(source, check, task, &admitted, stamp(caller), facts)
                     .map(|(_, number)| number)
             }
         }
@@ -131,7 +120,8 @@ pub(crate) struct ItemPromotion<'a> {
     pub repository: Option<&'a str>,
     pub complexity: Option<Complexity>,
     pub version: Option<i64>,
-    pub sequence: Option<&'a SequencePromotion>,
+    /// A lane to join at its current runway phase, named by the planner.
+    pub lane: Option<&'a str>,
 }
 
 struct Admission<'a> {
@@ -390,68 +380,14 @@ impl Service {
         scope: &ControllerScope,
     ) -> Result<(bool, TaskRow), ServiceError> {
         self.storage.database().verify()?;
-        let (source, inferred) = {
+        {
             let mut state = self.state.lock().await;
             if let Some(actor) = scope.actor() {
                 self.require_controller(&mut state, actor)?;
             }
-            let project_id =
-                Self::admission_project(&state, scope, project, request.repository)?.to_owned();
-            let source = ItemSource {
-                project_id,
-                item_id: id.into(),
-            };
-            let inferred = state
-                .store
-                .resolve_sequence_promotion(&source, request.sequence)?;
-            (source, inferred)
-        };
-        let (project, request) = if let Some((sequence, repository)) = &inferred {
-            if request
-                .repository
-                .is_some_and(|explicit| !explicit.eq_ignore_ascii_case(repository))
-            {
-                return Err(StoreError::SequenceFence(
-                    "Promote into the repository named in the assessment.",
-                )
-                .into());
-            }
-            (
-                Some(source.project_id.as_str()),
-                ItemPromotion {
-                    sequence: Some(sequence),
-                    repository: Some(repository),
-                    ..request
-                },
-            )
-        } else {
-            (project, request)
-        };
-        let outcome = self
-            .try_promote_planning_item(project, id, request, caller, scope)
-            .await;
-        if let (Some(sequence), Err(error)) = (request.sequence, &outcome)
-            && sequence_admission_failure(error)
-        {
-            let (mut state, _) = self
-                .planning_state_in_scope(Some(&source.project_id), scope)
-                .await?;
-            match state.store.halt_sequence_promotion(
-                &source,
-                sequence,
-                &error.to_string(),
-                stamp(caller),
-            ) {
-                Ok(()) => self.sequence_changed(),
-                Err(
-                    StoreError::PlanningConflict
-                    | StoreError::SequenceFence(_)
-                    | StoreError::SequenceConflict { .. },
-                ) => (),
-                Err(error) => return Err(error.into()),
-            }
         }
-        outcome
+        self.try_promote_planning_item(project, id, request, caller, scope)
+            .await
     }
 
     async fn try_promote_planning_item(
@@ -466,7 +402,7 @@ impl Service {
             repository,
             complexity,
             version,
-            sequence,
+            lane: runway,
         } = request;
         let (state, route, binding_revision) = self
             .admission_route(scope, project, repository, caller)
@@ -482,23 +418,6 @@ impl Service {
         if let Some(row) = self.promotion_state(&state, &source, &item)? {
             return Ok((false, row));
         }
-        let planning_commit = if let Some(sequence) = sequence {
-            let assessed = state
-                .store
-                .sequence_promotion_assessments(&source, sequence)?
-                .into_iter()
-                .find(|assessment| assessment.lead_id == id)
-                .ok_or(StoreError::PlanningConflict)?;
-            if assessed.repository != route.repository {
-                return Err(StoreError::SequenceFence(
-                    "Promote into the repository named in the assessment.",
-                )
-                .into());
-            }
-            Some(assessed.head)
-        } else {
-            None
-        };
         // Only a lead's chosen complexity updates its body upon admission.
         let declared = (item.kind == ItemKind::Lead)
             .then(|| BriefPolicy::parse(&item.content.body))
@@ -506,15 +425,8 @@ impl Service {
             .and_then(|policy| policy.complexity);
         let rewrite = item.kind == ItemKind::Lead
             && complexity.is_some_and(|complexity| declared != Some(complexity));
-        if sequence.is_some() && rewrite {
-            return Err(
-                StoreError::SequenceFence("Assess the updated brief before promoting it.").into(),
-            );
-        }
         let (brief, title_injected) = promotion_brief(&item, complexity, rewrite)?;
-        // Sequenced title injection rides the task brief only: a saved source
-        // body would trip the assessment fence for an otherwise assessed lead.
-        let save_source = rewrite || (title_injected && sequence.is_none());
+        let save_source = rewrite || title_injected;
         let policy = check_brief(&brief)?;
         if policy.batch.is_some() {
             return Err(ServiceError::ReportInput(
@@ -538,7 +450,7 @@ impl Service {
             brief,
             review: None,
             author_declaration: None,
-            planning_commit,
+            planning_commit: None,
             policy,
             batch: None,
             lane,
@@ -547,7 +459,7 @@ impl Service {
                 item: &item,
                 version,
                 rewrite: save_source,
-                sequence,
+                runway,
             },
             caller,
             scope,
@@ -606,15 +518,6 @@ impl Service {
                     other => other,
                 })?;
         }
-        let branches = self.sequence_promotion_branches(&source, &route).await?;
-        let mut published_heads = BTreeMap::new();
-        for (repository, base) in &branches {
-            let branches = Branches::for_review_entry(repository, base)?;
-            self.check_forge_ready()?;
-            let head =
-                crate::pass::capture_forge(self, self.forge.branch_head(&branches, base).await)?;
-            published_heads.insert(repository.clone(), head);
-        }
         // Re-resolve after external proof, including the exact T3 project ID.
         // A concurrent promotion can return its task before attempting to save the binding.
         let _projects = self.project_writes.write().await;
@@ -623,30 +526,23 @@ impl Service {
         if self.planning_repository(&mut state, scope, project, repository, mcp)? != route {
             return Err(StorageError::SettingsConflict.into());
         }
-        for (repository, base) in &branches {
-            if state
-                .settings
-                .repository(&route.project_id, repository)?
-                .base
-                != *base
-            {
-                return Err(StorageError::SettingsConflict.into());
-            }
-        }
-        if let AdmissionSource::Item {
-            source,
-            sequence: Some(sequence),
-            ..
-        } = &source
-            && state.reconcile_lane_for_promotion(&source.project_id, &sequence.lane)?
-        {
-            self.checkin_changed();
-        }
         let (attached, runway_lane) = match &source {
             AdmissionSource::Direct { lane } => {
                 (&[][..], lane.map(|key| (route.project_id.as_str(), key)))
             }
-            AdmissionSource::Item { source, item, .. } => {
+            AdmissionSource::Item {
+                source,
+                item,
+                runway,
+                ..
+            } => {
+                if let Some(key) = runway
+                    && (!valid_key(key) || state.store.lane(&route.project_id, key)?.is_none())
+                {
+                    return Err(ServiceError::ReportInput(format!(
+                        "lane {key} is not in the task's project"
+                    )));
+                }
                 let current = state.store.item(&source.project_id, &source.item_id)?;
                 if current.as_ref() != Some(item) {
                     let current = current.ok_or(StoreError::PlanningConflict)?;
@@ -656,7 +552,10 @@ impl Service {
                             .ok_or(StoreError::PlanningConflict)?,
                     ));
                 }
-                (item.content.lanes.as_slice(), None)
+                (
+                    item.content.lanes.as_slice(),
+                    runway.map(|key| (route.project_id.as_str(), key)),
+                )
             }
         };
         let delivery = lane.as_deref();
@@ -678,7 +577,7 @@ impl Service {
                 return Err(StorageError::SettingsConflict.into());
             }
         }
-        let admitted = source.admit(&mut state.store, &task, caller, facts, &published_heads);
+        let admitted = source.admit(&mut state.store, &task, caller, facts);
         if matches!(&admitted, Err(StoreError::RunwayGate { .. })) {
             self.planning_changes.send_replace(());
         }
@@ -706,38 +605,6 @@ impl Service {
                 number: Some(number),
             },
         ))
-    }
-
-    async fn sequence_promotion_branches(
-        &self,
-        source: &AdmissionSource<'_>,
-        route: &PlanningRepository,
-    ) -> Result<BTreeMap<String, String>, ServiceError> {
-        let AdmissionSource::Item {
-            source,
-            sequence: Some(sequence),
-            ..
-        } = source
-        else {
-            return Ok(BTreeMap::new());
-        };
-        let state = self.state.lock().await;
-        // A competing planner may have saved the task while the required
-        // external admission proofs were in flight.
-        if state.store.source_task(source)?.is_some() {
-            return Ok(BTreeMap::new());
-        }
-        state
-            .store
-            .sequence_promotion_assessments(source, sequence)?
-            .into_iter()
-            .map(|assessment| {
-                let registered = state
-                    .settings
-                    .repository(&route.project_id, &assessment.repository)?;
-                Ok((assessment.repository, registered.base.clone()))
-            })
-            .collect()
     }
 
     fn bind_admission_checkout(
@@ -964,10 +831,6 @@ impl Service {
         )
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "record provenance and route one answer through the appropriate notice path"
-    )]
     pub(super) fn record_decision_answer(
         &self,
         state: &mut State,
@@ -1014,7 +877,6 @@ impl Service {
             self.require_current_usage_permission(state, decision)?;
         }
         let notice = if let Some(decision) = &prior
-            && decision.checkin.is_none()
             && let Some(thread) =
                 asking_thread.filter(|thread| Some(thread.as_str()) != recording_thread)
         {
@@ -1073,11 +935,7 @@ impl Service {
         if queued {
             self.tell_wake.notify_one();
         }
-        if decision.checkin.is_some() {
-            self.checkin_changed();
-        } else {
-            self.decision_changed();
-        }
+        self.decision_changed();
         Ok(decision)
     }
 
@@ -1295,23 +1153,9 @@ pub(crate) fn new_id(prefix: &str) -> Result<String, ServiceError> {
     Ok(format!("{prefix}-{}", hex::encode(bytes)))
 }
 
-fn sequence_admission_failure(error: &ServiceError) -> bool {
-    matches!(
-        error,
-        ServiceError::BriefPolicy(_)
-            | ServiceError::BriefTooLarge { .. }
-            | ServiceError::ComplexityRequired
-            | ServiceError::Input
-            | ServiceError::DependencyInput(_)
-            | ServiceError::ReportInput(_)
-            | ServiceError::Store(StoreError::DependencyCycle { .. } | StoreError::NumberExhausted)
-    )
-}
-
 /// The brief a promotion admits: the chosen complexity plus, for a lead, the
 /// stored title when the brief declares none. The flag reports title injection
-/// so the caller can save the admitted brief as the item's body. Sequenced
-/// title injection rides the task brief only, leaving the assessed body alone.
+/// so the caller can save the admitted brief as the item's body.
 fn promotion_brief(
     item: &Item,
     complexity: Option<Complexity>,

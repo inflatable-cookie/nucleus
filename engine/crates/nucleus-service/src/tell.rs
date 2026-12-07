@@ -9,8 +9,7 @@ use nucleus_core::{CommandError, QuestionDelivery, Role};
 use nucleus_hosts::{NoticeAuthorization, NoticeOutcome, NoticeState, T3};
 use nucleus_store::{
     StoredTell, TellDelivery, TellDispatch, TellProject, TellRows, TellState, TellSubmission,
-    WORKER_NOTICE_PREFIX,
-    planning::{LANE_WAKEUP_PREFIX, RUNWAY_WAKEUP_PREFIX},
+    WORKER_NOTICE_PREFIX, planning::RUNWAY_WAKEUP_PREFIX,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -589,7 +588,7 @@ impl Service {
         row: &TellDelivery,
         clock: impl Fn() -> i64,
     ) -> Result<(), ServiceError> {
-        let lane_notice = if row.request_key.starts_with(LANE_WAKEUP_PREFIX) {
+        let lane_notice = if row.request_key.starts_with(RUNWAY_WAKEUP_PREFIX) {
             self.storage.database().verify()?;
             let mut state = self.state.lock().await;
             let Some(notice) = self.prepare_lane_tell(&mut state, &row.id, None, clock())? else {
@@ -804,7 +803,7 @@ impl Service {
                 .starts_with(crate::batch::BATCH_EXCEPTION_NOTICE_PREFIX)
             || row
                 .request_key
-                .starts_with(nucleus_store::planning::LANE_WAKEUP_PREFIX)
+                .starts_with(nucleus_store::planning::RUNWAY_WAKEUP_PREFIX)
             || row
                 .request_key
                 .starts_with(nucleus_store::planning::MILESTONE_WAKEUP_PREFIX)
@@ -965,7 +964,7 @@ fn tell_sender_excluded(row: &TellDelivery) -> &str {
     if row.request_key.starts_with(WORKER_NOTICE_PREFIX)
         || row
             .request_key
-            .starts_with(nucleus_store::planning::LANE_WAKEUP_PREFIX)
+            .starts_with(nucleus_store::planning::RUNWAY_WAKEUP_PREFIX)
     {
         ""
     } else {

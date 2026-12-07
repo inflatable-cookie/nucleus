@@ -441,23 +441,10 @@ pub(super) fn supersede_obsolete_decisions(
     Ok(())
 }
 
-/// Whether a pending decision is ready to be presented in the T3 Inbox.
-/// Lane check-ins and material drift pauses belong to the planner thread, so
-/// they never wake the Inbox, including check-ins recorded before that route.
-fn is_inbox_ready(decision: &Decision) -> bool {
-    decision.checkin.is_none()
-}
-
 pub(super) fn pending(state: &State) -> Result<Vec<Decision>, StoreError> {
     let mut decisions = Vec::new();
     for project in state.settings.planning_projects() {
-        decisions.extend(
-            state
-                .store
-                .decisions(project, true)?
-                .into_iter()
-                .filter(is_inbox_ready),
-        );
+        decisions.extend(state.store.decisions(project, true)?);
     }
     Ok(decisions)
 }

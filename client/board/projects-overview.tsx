@@ -1,4 +1,4 @@
-import { LaneRunwayProgress } from "../lane-sequence";
+import { LaneRunwayProgress } from "../lane-runway";
 import React, { useEffect, useRef, useState } from "react";
 import { MilestoneGroup } from "../milestone-group";
 import { Pressable, ScrollView, Text, View } from "react-native";

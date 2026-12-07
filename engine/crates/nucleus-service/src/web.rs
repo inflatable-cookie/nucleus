@@ -2095,9 +2095,6 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
             | nucleus_store::StoreError::DependencyCycle { .. }
             | nucleus_store::StoreError::AllowanceNotExhausted
             | nucleus_store::StoreError::NumbersNeedSeed
-            | nucleus_store::StoreError::SequenceConflict { .. }
-            | nucleus_store::StoreError::SequenceFence(_)
-            | nucleus_store::StoreError::SequenceNext(_)
             | nucleus_store::StoreError::RunwayRule(_)
             | nucleus_store::StoreError::RunwayGate { .. }
             | nucleus_store::StoreError::MilestoneConflict { .. }

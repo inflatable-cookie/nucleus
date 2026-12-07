@@ -1,0 +1,1 @@
+Remove lane sequences. Lanes now run on a runway of phases and gates. The sequence commands, check-ins and their wakeup causes are gone; `task.add --lane` and `lane.resume --relayed` replace them. Upgrading drops the retired sequence tables and keeps each lane's runway. Stage reports read earlier phases of the same runway.

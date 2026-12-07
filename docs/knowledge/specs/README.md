@@ -68,7 +68,7 @@ implementation it describes.
 | [071 — Detail views for tasks, leads and papercuts](071-detail-views.md) | approved; briefed |
 | [072 — External MCP server for planning and task control](072-mcp-server.md) | approved; design reference |
 | [073 — Big batch tasks with sharded paged waves and opt-in wave review](073-batch-tasks.md) | approved; design reference |
-| [074 — Autonomous lane sequences and checkpoints](074-lane-sequencing.md) | superseded by Spec 076; describes the live engine until the runway build lands |
+| [074 — Autonomous lane sequences and checkpoints](retired/074-lane-sequencing.md) | retired 2026-12-07 (nucleus#1916); replaced by lane runways (Spec 076) |
 | [075 — Scope-bound milestones and barrier orchestration](075-milestones.md) | approved; design reference |
 | [076 — Lane runways](076-lane-runways.md) | approved 2026-12-07; batches briefed |
 

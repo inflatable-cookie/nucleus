@@ -153,62 +153,6 @@ enum RemovalPath {
     Recovery,
 }
 
-fn add_removal_sequence(store: &mut Store, project: &str, lane: &str) {
-    use nucleus_store::planning::{SequenceLead, SequenceStep};
-    store
-        .add_item_with_author_project(
-            project,
-            "lead".into(),
-            ItemKind::Lead,
-            ItemContent {
-                title: "Lead".into(),
-                body: String::new(),
-                lanes: vec![],
-            },
-            None,
-            STAMP,
-        )
-        .unwrap();
-    let stage = SequenceStep {
-        id: format!("{project}-stage"),
-        step_type: "stage".into(),
-        kind: None,
-        title: "Stage".into(),
-        instructions: String::new(),
-        status: "pending".into(),
-        targets: vec![],
-        leads: vec![SequenceLead {
-            lead_id: "lead".into(),
-            task_id: None,
-            task: None,
-        }],
-    };
-    let checkpoint = SequenceStep {
-        id: format!("{project}-check"),
-        step_type: "checkpoint".into(),
-        kind: Some("decision".into()),
-        title: "Review".into(),
-        instructions: String::new(),
-        status: "pending".into(),
-        targets: vec![],
-        leads: vec![],
-    };
-    store
-        .set_lane_sequence(project, lane, 0, vec![stage, checkpoint], "Initial", STAMP)
-        .unwrap();
-    store
-        .authorize_lane_sequence(
-            project,
-            lane,
-            1,
-            &format!("{project}-auth"),
-            "operator",
-            "Proceed",
-            STAMP,
-        )
-        .unwrap();
-}
-
 fn add_removal_milestone(store: &mut Store, project: &str) {
     use nucleus_store::planning::{CreateMilestoneInput, MilestoneTargetKind};
 
@@ -321,12 +265,10 @@ fn assert_removal_evicts_finished_steps(path: RemovalPath) {
             STAMP,
         )
         .unwrap();
-    add_removal_sequence(&mut store, "other", "delivery");
     add_removal_milestone(&mut store, "other");
     add_removal_runway(&mut store, "other");
     // Writes for the surviving project must precede the cached plan's clock.
     let old_clock = save_finished_step(&mut store, "Old");
-    add_removal_sequence(&mut store, "project", "delivery");
     add_removal_milestone(&mut store, "project");
     add_removal_runway(&mut store, "project");
     let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
@@ -337,7 +279,6 @@ fn assert_removal_evicts_finished_steps(path: RemovalPath) {
             [project],
         )
         .unwrap();
-        db.execute("INSERT INTO checkpoint_checkins (id, project_id, lane_key, revision, step_id, cause_key, decision_id, created_at, updated_at) VALUES (?1, ?2, 'delivery', 1, ?3, 'reached', 'decision', 10, 10)", rusqlite::params![format!("{project}-checkin"), project, format!("{project}-check")]).unwrap();
     }
     let tables = [
         "task_runway_links",
@@ -349,12 +290,6 @@ fn assert_removal_evicts_finished_steps(path: RemovalPath) {
         "milestone_write_receipts",
         "milestone_lanes",
         "milestones",
-        "lane_step_wakeups",
-        "checkpoint_checkins",
-        "lane_authorizations",
-        "lane_step_leads",
-        "lane_steps",
-        "lane_sequence_revisions",
     ];
     let count = |table: &str, project: &str| -> i64 {
         db.query_row(
@@ -736,7 +671,6 @@ fn legacy_duplicate_decision_labels_remain_answerable_by_id() {
         created_at_ms: 10,
         answer: None,
         task: None,
-        checkin: None,
         withdrawn: false,
     };
     let db = Connection::open(storage.database().path().join("engine.sqlite"))
@@ -1559,493 +1493,6 @@ fn a_cancelled_task_that_still_holds_a_run_refuses_the_drop() {
 #[test]
 #[expect(
     clippy::too_many_lines,
-    reason = "exercise the full sequence and authorization lifecycle"
-)]
-fn sequence_revisions_validate_membership_and_bound_authority() {
-    use nucleus_store::planning::{SequenceLead, SequenceStep};
-    let scratch = tempfile::tempdir().unwrap();
-    let storage = fixture_storage(scratch.path());
-    let mut store = Store::open(&storage).unwrap();
-    store
-        .put_lane(
-            "project",
-            "delivery",
-            0,
-            LaneDocument {
-                title: "Delivery".into(),
-                aim: "Ship".into(),
-                document: String::new(),
-            },
-            STAMP,
-        )
-        .unwrap();
-    for id in ["one", "two"] {
-        store
-            .add_item_with_author_project(
-                "project",
-                id.into(),
-                ItemKind::Lead,
-                ItemContent {
-                    title: id.into(),
-                    body: String::new(),
-                    lanes: vec![],
-                },
-                None,
-                STAMP,
-            )
-            .unwrap();
-    }
-    assert_eq!(
-        store.lane_sequence("project", "delivery").unwrap().revision,
-        0
-    );
-    let stage = |id: &str, lead: &str| SequenceStep {
-        id: id.into(),
-        step_type: "stage".into(),
-        kind: None,
-        title: id.into(),
-        instructions: String::new(),
-        status: "pending".into(),
-        targets: vec![],
-        leads: vec![SequenceLead {
-            lead_id: lead.into(),
-            task_id: None,
-            task: None,
-        }],
-    };
-    let checkpoint = |id: &str| SequenceStep {
-        id: id.into(),
-        step_type: "checkpoint".into(),
-        kind: Some("ui_check".into()),
-        title: id.into(),
-        instructions: String::new(),
-        status: "pending".into(),
-        targets: vec![],
-        leads: vec![],
-    };
-    let steps = vec![
-        stage("first", "one"),
-        checkpoint("check"),
-        checkpoint("again"),
-        stage("last", "two"),
-        checkpoint("end"),
-    ];
-    let saved = store
-        .set_lane_sequence("project", "delivery", 0, steps.clone(), "initial", STAMP)
-        .unwrap();
-    assert_eq!(saved.revision, 1);
-    let granted = store
-        .authorize_lane_sequence("project", "delivery", 1, "auth", "operator", "go", STAMP)
-        .unwrap()
-        .authorization
-        .unwrap();
-    assert_eq!(granted.start_step_id, "first");
-    assert_eq!(granted.end_step_id.as_deref(), Some("check"));
-    assert!(matches!(
-        store.set_lane_sequence("project", "delivery", 0, vec![], "stale", STAMP),
-        Err(StoreError::SequenceConflict { current: 1 })
-    ));
-    for invalid in [
-        vec![stage("a", "one"), stage("b", "one")],
-        vec![SequenceStep {
-            title: " ".into(),
-            ..checkpoint("blank")
-        }],
-        vec![SequenceStep {
-            leads: vec![],
-            ..stage("empty", "one")
-        }],
-        vec![SequenceStep {
-            kind: Some("unknown".into()),
-            ..checkpoint("bad")
-        }],
-    ] {
-        assert!(matches!(
-            store.set_lane_sequence("project", "delivery", 1, invalid, "invalid", STAMP),
-            Err(StoreError::PlanningInput)
-        ));
-    }
-    let revised = store
-        .set_lane_sequence(
-            "project",
-            "delivery",
-            1,
-            vec![checkpoint("leading"), stage("last", "two")],
-            "redirect",
-            STAMP,
-        )
-        .unwrap();
-    assert_eq!(revised.authorization.unwrap().state, "revoked");
-    let grant = store
-        .authorize_lane_sequence("project", "delivery", 2, "auth2", "operator", "go", STAMP)
-        .unwrap()
-        .authorization
-        .unwrap();
-    assert_eq!(grant.end_step_id.as_deref(), Some("leading"));
-    let revoked = store
-        .revoke_lane_sequence(
-            "project",
-            "delivery",
-            2,
-            "auth2",
-            "pause",
-            WriteAt {
-                actor: "operator",
-                at_ms: 11,
-            },
-        )
-        .unwrap()
-        .authorization
-        .unwrap();
-    assert_eq!(revoked.ended_by.as_deref(), Some("operator"));
-    assert_eq!(revoked.end_reason.as_deref(), Some("pause"));
-    assert_eq!(revoked.ended_at, Some(11));
-    store
-        .set_lane_sequence(
-            "project",
-            "delivery",
-            2,
-            vec![stage("last", "two")],
-            "No checkpoint",
-            STAMP,
-        )
-        .unwrap();
-    let lane_end = store
-        .authorize_lane_sequence(
-            "project", "delivery", 3, "auth3", "operator", "Proceed", STAMP,
-        )
-        .unwrap()
-        .authorization
-        .unwrap();
-    assert_eq!(lane_end.start_step_id, "last");
-    assert_eq!(lane_end.end_step_id, None);
-    drop(store);
-    let store = Store::open(&storage).unwrap();
-    assert_eq!(
-        store.lane_sequence("project", "delivery").unwrap().revision,
-        3
-    );
-}
-
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "verify migration and retained stage evidence across reopen"
-)]
-fn sequence_upgrade_preserves_existing_lanes_and_completed_steps_are_immutable() {
-    use nucleus_store::planning::{
-        AssessmentOutcome, ItemSource, SequenceAssessmentInput, SequenceFence, SequenceLead,
-        SequenceStep,
-    };
-    let scratch = tempfile::tempdir().unwrap();
-    let storage = fixture_storage(scratch.path());
-    let mut store = Store::open(&storage).unwrap();
-    store
-        .put_lane(
-            "project",
-            "delivery",
-            0,
-            LaneDocument {
-                title: "Delivery".into(),
-                aim: "Ship".into(),
-                document: String::new(),
-            },
-            STAMP,
-        )
-        .unwrap();
-    store
-        .add_item_with_author_project(
-            "project",
-            "lead".into(),
-            ItemKind::Lead,
-            ItemContent {
-                title: "Lead".into(),
-                body: String::new(),
-                lanes: vec![],
-            },
-            None,
-            STAMP,
-        )
-        .unwrap();
-    let linked_task = task("sequence-task", "fixture#3");
-    store
-        .create_with_facts(
-            &linked_task,
-            &event("admitted"),
-            TaskAdmissionFacts::default(),
-        )
-        .unwrap();
-    drop(store);
-    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
-    db.pragma_update(None, "foreign_keys", true).unwrap();
-    db.execute_batch("INSERT INTO batch_shards (task_id, shard_index, phase, branch, threads) VALUES ('sequence-task', 0, 'queued', 'fixture', '{}');
-        INSERT INTO batch_executions (execution_id, task_id, shard_index) VALUES ('sequence-task', 'sequence-task', 0);
-        INSERT INTO batch_wave_receipts (execution_id, instance, run) VALUES ('sequence-task', 'instance', '{}');
-        DROP TABLE lane_step_wakeups; DROP TABLE checkpoint_checkins; DROP TABLE lane_authorizations; DROP TABLE lane_step_leads; DROP TABLE lane_steps; DROP TABLE lane_sequence_revisions; PRAGMA user_version=20;").unwrap();
-    drop(db);
-    let mut store = Store::open(&storage).unwrap();
-    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
-    let preserved: i64 = db.query_row("SELECT count(*) FROM batch_wave_receipts WHERE execution_id='sequence-task' AND instance='instance'", [], |row| row.get(0)).unwrap();
-    assert_eq!(
-        preserved, 1,
-        "schema 20 batch execution evidence survives the sequence upgrade"
-    );
-    drop(db);
-    assert_eq!(
-        store.lane_sequence("project", "delivery").unwrap().revision,
-        0
-    );
-    let stage = SequenceStep {
-        id: "stage".into(),
-        step_type: "stage".into(),
-        kind: None,
-        title: "Stage".into(),
-        instructions: String::new(),
-        status: "pending".into(),
-        targets: vec![],
-        leads: vec![SequenceLead {
-            lead_id: "lead".into(),
-            task_id: None,
-            task: None,
-        }],
-    };
-    store
-        .set_lane_sequence("project", "delivery", 0, vec![stage], "initial", STAMP)
-        .unwrap();
-    store
-        .authorize_lane_sequence(
-            "project",
-            "delivery",
-            1,
-            "first-grant",
-            "operator",
-            "go",
-            STAMP,
-        )
-        .unwrap();
-    let item_version = store.items_with_times("project").unwrap()[0].version;
-    let assessment = store
-        .assess_sequence_lead(
-            &ItemSource {
-                project_id: "project".into(),
-                item_id: "lead".into(),
-            },
-            "delivery",
-            "example/fixture",
-            SequenceAssessmentInput {
-                fence: SequenceFence {
-                    revision: 1,
-                    step_id: "stage".into(),
-                    authorization_id: "first-grant".into(),
-                },
-                item_version,
-                repository: None,
-                head: "a".repeat(40).parse().unwrap(),
-                outcome: AssessmentOutcome::Ready,
-                reason: "Reviewed integration".into(),
-                repaired_brief: None,
-            },
-            STAMP,
-        )
-        .unwrap();
-    drop(store);
-    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
-    db.execute("UPDATE lane_steps SET status='active' WHERE id='stage'", [])
-        .unwrap();
-    db.execute(
-        "UPDATE lane_step_leads SET task_id='sequence-task' WHERE step_id='stage'",
-        [],
-    )
-    .unwrap();
-    drop(db);
-    let mut store = Store::open(&storage).unwrap();
-    let current = store.lane_sequence("project", "delivery").unwrap();
-    let mut changed = current.steps.clone();
-    changed[0].leads[0].task_id = None;
-    assert!(matches!(
-        store.set_lane_sequence("project", "delivery", 1, changed, "invalid", STAMP),
-        Err(StoreError::PlanningInput)
-    ));
-    let saved = store
-        .set_lane_sequence("project", "delivery", 1, current.steps, "retain", STAMP)
-        .unwrap();
-    assert_eq!(
-        saved.steps[0].leads[0].task_id.as_deref(),
-        Some("sequence-task")
-    );
-    drop(store);
-    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
-    let evidence: String = db
-        .query_row(
-            "SELECT assessment FROM lane_step_leads WHERE revision=2",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(evidence, serde_json::to_string(&assessment).unwrap());
-}
-
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "verify schema 22 to 23 upgrade preserves planning, batch, and sequence records"
-)]
-fn schema_22_upgrades_preserving_records_and_rejecting_stale_revisions() {
-    use nucleus_store::planning::{
-        CreateMilestoneInput, MilestoneStatus, MilestoneTargetKind, SequenceStep,
-        UpdateMilestoneInput,
-    };
-
-    let scratch = tempfile::tempdir().unwrap();
-    let storage = fixture_storage(scratch.path());
-    let mut store = Store::open(&storage).unwrap();
-    for (key, title) in [("delivery", "Delivery"), ("qa", "QA")] {
-        store
-            .put_lane(
-                "project",
-                key,
-                0,
-                LaneDocument {
-                    title: title.into(),
-                    aim: "Ship".into(),
-                    document: String::new(),
-                },
-                STAMP,
-            )
-            .unwrap();
-    }
-    let linked_task = task("ms-upgrade-task", "fixture#22");
-    store
-        .create_with_facts(
-            &linked_task,
-            &event("admitted"),
-            TaskAdmissionFacts::default(),
-        )
-        .unwrap();
-    store
-        .set_lane_sequence(
-            "project",
-            "delivery",
-            0,
-            vec![SequenceStep {
-                id: "check".into(),
-                step_type: "checkpoint".into(),
-                kind: Some("ui_check".into()),
-                title: "Check".into(),
-                instructions: String::new(),
-                status: "pending".into(),
-                targets: vec![],
-                leads: vec![],
-            }],
-            "Initial",
-            STAMP,
-        )
-        .unwrap();
-    drop(store);
-
-    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
-    db.pragma_update(None, "foreign_keys", true).unwrap();
-    db.execute_batch(
-        "INSERT INTO batch_shards (task_id, shard_index, phase, branch, threads)
-             VALUES ('ms-upgrade-task', 0, 'queued', 'fixture', '{}');
-         INSERT INTO batch_executions (execution_id, task_id, shard_index)
-             VALUES ('ms-upgrade-task', 'ms-upgrade-task', 0);
-         INSERT INTO batch_wave_receipts (execution_id, instance, run)
-             VALUES ('ms-upgrade-task', 'instance', '{}');
-         DROP TABLE milestone_wakeups;
-         DROP TABLE milestone_barriers;
-         DROP TABLE milestone_write_receipts;
-         DROP TABLE milestone_lanes;
-         DROP TABLE milestones;
-         PRAGMA user_version = 22;",
-    )
-    .unwrap();
-    drop(db);
-
-    let mut store = Store::open(&storage).unwrap();
-    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
-    let version: i32 = db
-        .pragma_query_value(None, "user_version", |r| r.get(0))
-        .unwrap();
-    assert_eq!(version, current_schema_version());
-    assert_eq!(
-        db.query_row(
-            "SELECT count(*) FROM batch_wave_receipts WHERE execution_id = 'ms-upgrade-task'",
-            [],
-            |r| r.get::<_, i64>(0),
-        )
-        .unwrap(),
-        1
-    );
-    assert_eq!(
-        store.lane_sequence("project", "delivery").unwrap().revision,
-        1
-    );
-
-    let created = store
-        .create_milestone(
-            "project",
-            &CreateMilestoneInput {
-                id: Some("ms-1".into()),
-                title: "Round 10 QA".into(),
-                scope: "Cut 1".into(),
-                target_kind: MilestoneTargetKind::MilestoneQa,
-                report_lane_key: Some("qa".into()),
-                lanes: vec!["delivery".into()],
-            },
-            Some("upgrade-create-1"),
-            STAMP,
-        )
-        .unwrap();
-    assert_eq!(created.milestone.revision, 1);
-    assert_eq!(created.milestone.status, MilestoneStatus::Draft);
-    assert_eq!(created.receipt.revision, 1);
-    assert!(!created.receipt.replayed);
-
-    let edited = store
-        .update_milestone(
-            "project",
-            "ms-1",
-            1,
-            &UpdateMilestoneInput {
-                title: "Round 10 QA (Updated)".into(),
-                scope: "Cut 1 + Cut 2".into(),
-                target_kind: MilestoneTargetKind::MilestoneQa,
-                report_lane_key: Some("qa".into()),
-                reason: Some("Clarify scope".into()),
-            },
-            Some("upgrade-edit-1"),
-            STAMP,
-        )
-        .unwrap();
-    assert_eq!(edited.milestone.revision, 2);
-
-    assert!(matches!(
-        store.update_milestone(
-            "project",
-            "ms-1",
-            1,
-            &UpdateMilestoneInput {
-                title: "Stale".into(),
-                scope: String::new(),
-                target_kind: MilestoneTargetKind::Checkpoint,
-                report_lane_key: None,
-                reason: None,
-            },
-            None,
-            STAMP,
-        ),
-        Err(StoreError::MilestoneConflict { current: 2 })
-    ));
-    assert_eq!(
-        store.milestone("project", "ms-1").unwrap().unwrap().title,
-        "Round 10 QA (Updated)"
-    );
-}
-
-#[test]
-#[expect(
-    clippy::too_many_lines,
     reason = "exercise milestone membership invariants, partial unique index, and history"
 )]
 fn milestone_membership_invariants_and_partial_unique_index() {
@@ -2773,7 +2220,8 @@ fn milestone_barrier_lifecycle_retirement_sequenced_completion_and_wakeups() {
             CloseMilestoneInput, CreateMilestoneInput, Horizon, ItemContent, ItemKind,
             MilestoneBarrierPhase, MilestoneBarrierState, MilestoneCloseOutcome, MilestoneOutcome,
             MilestoneRetiredCause, MilestoneStatus, MilestoneTargetKind, MilestoneWaitingState,
-            MilestoneWakeupTransition, Plan, PlanLane, SequenceStep,
+            MilestoneWakeupTransition, Plan, PlanLane, RunwayItemDefinition, RunwayItemInput,
+            RunwayItemKind,
         },
     };
 
@@ -2833,26 +2281,24 @@ fn milestone_barrier_lifecycle_retirement_sequenced_completion_and_wakeups() {
         )
         .unwrap();
 
-    // Sequenced lane starts with a pending step, and lane-a is marked done.
+    // A runway lane starts with a pending phase, and lane-a is marked done.
     store
-        .set_lane_sequence(
+        .replace_lane_runway(
             "project",
             "lane-seq",
-            0,
-            vec![SequenceStep {
-                id: "s1".into(),
-                step_type: "checkpoint".into(),
-                kind: Some("ui_check".into()),
-                title: "UI Check".into(),
-                instructions: String::new(),
-                status: "pending".into(),
-                targets: vec![],
-                leads: vec![],
+            &[RunwayItemInput {
+                id: None,
+                definition: RunwayItemDefinition {
+                    title: "Seed phase".into(),
+                    kind: RunwayItemKind::Phase {
+                        intent: "Finish the seed phase".into(),
+                    },
+                },
             }],
-            "Seed sequence",
             STAMP,
         )
         .unwrap();
+    store.activate_lane_runway("project", "lane-seq").unwrap();
     store
         .set_lane_status(
             "project",
@@ -2863,7 +2309,7 @@ fn milestone_barrier_lifecycle_retirement_sequenced_completion_and_wakeups() {
             STAMP,
         )
         .unwrap();
-    // Setting lane-seq status to done while its sequence has a pending step does NOT count as complete.
+    // Setting lane-seq status to done while its runway has a pending phase does NOT count as complete.
     store
         .set_lane_status(
             "project",
@@ -2920,14 +2366,10 @@ fn milestone_barrier_lifecycle_retirement_sequenced_completion_and_wakeups() {
         MilestoneStatus::Open
     );
 
-    // Mark sequence step done -> reconciliation starts the barrier!
-    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
-    db.execute(
-        "UPDATE lane_steps SET status = 'done' WHERE project_id = 'project' AND lane_key = 'lane-seq'",
-        [],
-    )
-    .unwrap();
-    drop(db);
+    // Finish the runway phase -> reconciliation starts the barrier!
+    store
+        .mark_current_runway_phase_done("project", "lane-seq", STAMP)
+        .unwrap();
     assert!(store.reconcile_milestones_store(100, |_| true).unwrap());
 
     let ms = store.milestone("project", "ms-qa").unwrap().unwrap();
@@ -3455,6 +2897,15 @@ fn schema_23_upgrades_to_24_preserving_milestones_and_enabling_barriers() {
 
     // Downgrade schema shape back to v23: drop v24 barrier/wakeup tables and restore v23 write receipts CHECK.
     let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    // Schema 23 still carried the Spec 074 sequence tables, which the upgrade reshapes before schema 29 drops them.
+    db.execute_batch(include_str!("../../src/planning/legacy/sequence.sql"))
+        .unwrap();
+    db.execute_batch(include_str!("../../src/planning/legacy/sequence_steps.sql"))
+        .unwrap();
+    db.execute_batch(include_str!(
+        "../../src/planning/legacy/sequence_execution.sql"
+    ))
+    .unwrap();
     db.execute_batch(
         "DROP TABLE milestone_wakeups;
          DROP TABLE milestone_barriers;

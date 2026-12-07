@@ -342,29 +342,6 @@ impl Service {
         self.record_instructed_inbox_answer(delegation, &project, id, answer)
     }
 
-    pub(crate) async fn answer_checkin_for_planner(
-        &self,
-        scope: &ControllerScope,
-        project: Option<&str>,
-        id: &str,
-        option_id: String,
-        reason: &str,
-    ) -> Result<Decision, ServiceError> {
-        let delegation = self.delegation(scope, reason).await?;
-        let project = delegation
-            .state
-            .planning_project(scope, project)?
-            .to_owned();
-        let decision = delegation.state.store.checkin_decision_id(&project, id)?;
-        let answer = DecisionAnswerInput {
-            option_id,
-            answer: None,
-            based_on_option_id: None,
-            note: None,
-        };
-        self.record_instructed_inbox_answer(delegation, &project, &decision, answer)
-    }
-
     fn record_instructed_inbox_answer(
         &self,
         mut delegation: Delegation<'_>,
@@ -381,15 +358,6 @@ impl Service {
             return Err(StoreError::PlanningInput.into());
         }
         answer.note = Some(delegation.reason.to_owned());
-        if prior.checkin.is_some()
-            && let Some(recorded) = &prior.answer
-        {
-            return if recorded.input == answer {
-                Ok(prior)
-            } else {
-                Err(StoreError::PlanningConflict.into())
-            };
-        }
         prior.validate_answer(&answer, &DecisionAnswerOrigin::Instructed)?;
         let record = delegation.begin(
             "decision.answer",

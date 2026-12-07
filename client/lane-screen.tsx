@@ -35,7 +35,7 @@ import {
 import { Pill } from "./planning-roadmap";
 import { PageSentinel } from "./board/page-sentinel";
 import { Markdown } from "./markdown";
-import { LaneRunwayProgress } from "./lane-sequence";
+import { LaneRunwayProgress } from "./lane-runway";
 
 /** The latest document as read. `null` is a lane with no document yet; `undefined` is not loaded. */
 export type LaneDocumentRead = {

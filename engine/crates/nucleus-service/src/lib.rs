@@ -19,7 +19,7 @@ mod done;
 mod enrollment;
 pub mod github_accounts;
 mod inbox;
-mod lane_sequence;
+mod lane_wake;
 pub mod mcp;
 mod milestone;
 mod native_inbox;
@@ -199,9 +199,9 @@ pub enum ServiceError {
     TellReply,
     #[error("watching a task requires a verified planner thread or active run ticket")]
     WatchAgentRequired,
-    #[error("the task is not an earlier stage in this run's lane sequence")]
+    #[error("the task is not an earlier phase in this run's lane runway")]
     StageReportScope,
-    #[error("the earlier stage has no delivered report")]
+    #[error("the earlier phase has no delivered report")]
     StageReportUndelivered,
     #[error("no project named {0}. Use a registered project ID, name or repository.")]
     TellUnknownProject(String),
@@ -1014,7 +1014,7 @@ impl Service {
             Box::pin(self.watch_trash()),
             Box::pin(self.watch_merges()),
             Box::pin(self.watch_tells()),
-            Box::pin(self.watch_lane_sequences()),
+            Box::pin(self.watch_lane_runways()),
             Box::pin(self.watch_milestones()),
             Box::pin(self.watch_inbox()),
             Box::pin(self.watch_theme())

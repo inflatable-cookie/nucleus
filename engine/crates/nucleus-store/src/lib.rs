@@ -74,7 +74,7 @@ pub use usage::{ProfileUsage, SubscriptionPause, UsageWindow};
 pub use volume::StorageDirectory;
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
-const SCHEMA_VERSION: i32 = 28;
+const SCHEMA_VERSION: i32 = 29;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
@@ -143,12 +143,6 @@ pub enum StoreError {
     PlanningInput,
     #[error("decision option labels must be distinct")]
     DuplicateDecisionOptionLabel,
-    #[error("sequence changed; current revision is {current}")]
-    SequenceConflict { current: i64 },
-    #[error("{0}")]
-    SequenceFence(&'static str),
-    #[error("{0}")]
-    SequenceNext(String),
     #[error("{0}")]
     RunwayRule(&'static str),
     #[error("The runway is waiting at \"{title}\". {action}")]
@@ -491,9 +485,6 @@ impl Store {
                 tx.execute(inbox::SCHEMA, [])?;
                 tx.execute(titles::SCHEMA, [])?;
                 tx.execute_batch(planning::SCHEMA)?;
-                tx.execute_batch(planning::SEQUENCE_SCHEMA)?;
-                tx.execute_batch(planning::SEQUENCE_STEPS_SCHEMA)?;
-                tx.execute_batch(planning::SEQUENCE_EXECUTION_SCHEMA)?;
                 tx.execute_batch(planning::RUNWAY_SCHEMA)?;
                 tx.execute_batch(planning::RUNWAY_LOOP_SCHEMA)?;
                 tx.execute_batch(planning::MILESTONE_SCHEMA)?;
@@ -648,6 +639,11 @@ impl Store {
             )?;
         }
         tx.execute_batch(planning::RUNWAY_LOOP_SCHEMA)?;
+        if version < 29 {
+            // Rebuild the lane wake view from the runway tables alone.
+            tx.execute_batch(planning::RETIRE_SCHEMA)?;
+            tx.execute_batch(planning::RUNWAY_LOOP_SCHEMA)?;
+        }
         if !tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('acp_sessions') WHERE name='controller_thread')",
             [],
@@ -1378,29 +1374,18 @@ impl Store {
         facts: TaskAdmissionFacts<'_>,
     ) -> Result<i64, StoreError> {
         let tx = self.write_transaction()?;
-        let phase = if let Some((project, lane)) = facts.runway_lane {
-            match planning::admission_phase(&tx, project, lane) {
-                Ok(phase) => phase,
-                Err(error @ StoreError::RunwayGate { .. }) => {
-                    // The first add can reach a gate even though it cannot create a task.
-                    tx.commit()?;
-                    return Err(error);
-                }
-                Err(error) => return Err(error),
+        match admit_in_runway(&tx, task, event, facts) {
+            Ok(number) => {
+                tx.commit()?;
+                Ok(number)
             }
-        } else {
-            None
-        };
-        let runway_lane = facts.runway_lane;
-        let number = admit(&tx, task, event, facts)?;
-        if let Some((project, lane)) = runway_lane {
-            planning::insert_task_link(&tx, &task.identity().id, project, lane, phase.as_deref())?;
-            if let Some(actor) = task.identity().origin_thread.as_deref() {
-                planning::runway_loop::lane_acted(&tx, project, lane, actor, event.at)?;
+            Err(error @ StoreError::RunwayGate { .. }) => {
+                // The gate check happens before any task write; commit only the mode change.
+                tx.commit()?;
+                Err(error)
             }
+            Err(error) => Err(error),
         }
-        tx.commit()?;
-        Ok(number)
     }
 
     /// Amend a queued brief and replace its resolved dependency list together.
@@ -2106,6 +2091,31 @@ fn decode_error(column: usize, error: serde_json::Error) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(column, rusqlite::types::Type::Text, Box::new(error))
 }
 
+/// Admit a task and link it to its runway phase when it names a lane.
+///
+/// A gate that holds the runway is checked before anything is written. The
+/// caller commits on that error so a Ready runway's mode change still persists.
+fn admit_in_runway(
+    tx: &Transaction<'_>,
+    task: &Task,
+    event: &EventDraft,
+    facts: TaskAdmissionFacts<'_>,
+) -> Result<i64, StoreError> {
+    let runway_lane = facts.runway_lane;
+    let phase = match runway_lane {
+        Some((project, lane)) => planning::admission_phase(tx, project, lane)?,
+        None => None,
+    };
+    let number = admit(tx, task, event, facts)?;
+    if let Some((project, lane)) = runway_lane {
+        planning::insert_task_link(tx, &task.identity().id, project, lane, phase.as_deref())?;
+        if let Some(actor) = task.identity().origin_thread.as_deref() {
+            planning::runway_loop::lane_acted(tx, project, lane, actor, event.at)?;
+        }
+    }
+    Ok(number)
+}
+
 fn admit(
     tx: &Transaction<'_>,
     task: &Task,
@@ -2529,7 +2539,7 @@ mod completion_notice_tests {
         )
         .unwrap();
         db.execute_batch(
-            "DROP TABLE lane_step_wakeups; DROP TABLE checkpoint_checkins; DROP TABLE lane_authorizations; DROP TABLE lane_step_leads; DROP TABLE lane_steps; DROP TABLE lane_sequence_revisions; DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs;",
+            "DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs;",
         )
         .unwrap();
         db.pragma_update(None, "user_version", 16).unwrap();
@@ -2549,7 +2559,7 @@ mod completion_notice_tests {
         store
             .create_with_facts(&task, &event("admitted"), TaskAdmissionFacts::default())
             .unwrap();
-        store.connection.execute_batch("DROP TABLE lane_step_wakeups; DROP TABLE checkpoint_checkins; DROP TABLE lane_authorizations; DROP TABLE lane_step_leads; DROP TABLE lane_steps; DROP TABLE lane_sequence_revisions; DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; PRAGMA user_version = 18;").unwrap();
+        store.connection.execute_batch("DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; PRAGMA user_version = 18;").unwrap();
         drop(store);
         let root = home.path().canonicalize().unwrap().join("engine");
         let reopened = test_store(&root);
@@ -2586,7 +2596,7 @@ mod completion_notice_tests {
             .unwrap();
         store
             .connection
-            .execute_batch("DROP TABLE lane_step_wakeups; DROP TABLE checkpoint_checkins; DROP TABLE lane_authorizations; DROP TABLE lane_step_leads; DROP TABLE lane_steps; DROP TABLE lane_sequence_revisions; DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; DROP TABLE mcp_tokens; PRAGMA user_version = 17;")
+            .execute_batch("DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; DROP TABLE mcp_tokens; PRAGMA user_version = 17;")
             .unwrap();
         drop(store);
         let root = home.path().canonicalize().unwrap().join("engine");

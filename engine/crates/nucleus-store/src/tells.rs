@@ -426,7 +426,7 @@ impl Store {
         let next_state = match transition {
             TellDispatch::Send { notice, handle } => {
                 let id = ids.first().ok_or(StoreError::PlanningInput)?;
-                if id.starts_with(crate::planning::LANE_WAKEUP_PREFIX)
+                if id.starts_with(crate::planning::RUNWAY_WAKEUP_PREFIX)
                     && !tx.query_row(
                         "SELECT EXISTS(
                             SELECT 1 FROM lane_wakeup_deliveries w JOIN project_tell_deliveries d ON w.id=d.id

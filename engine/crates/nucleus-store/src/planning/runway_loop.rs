@@ -8,12 +8,11 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Lane, LaneRecord, Plan, PlanRecord, RunwayGate, RunwayItem, RunwayItemKind, RunwayItemStatus,
-    SequenceTaskWait, WaitTarget, decode, read,
+    WaitTarget, WriteAt, decode,
+    lane_tells::{SETTLE_MS, delay_lane_tell, retire_lane_tells, retire_pending_lane_tell},
+    read,
     runway::{current_item, one_line, pass_gate, read_items},
-    sequence_execution::{
-        peer_progress, task_evidence, timestamp,
-        wakeups::{SETTLE_MS, delay_lane_tell, retire_lane_tells, retire_pending_lane_tell},
-    },
+    wait::{WaitObservation, peer_progress, task_evidence, timestamp},
 };
 use crate::{
     Store, StoreError, TaskRow, TellState, TellSubmission, read_task_row, tells::insert_tell_in_tx,
@@ -28,6 +27,17 @@ pub struct RunwayWakeup {
     pub id: String,
     pub created_at: i64,
     pub reminder_id: Option<String>,
+    pub stalled: bool,
+}
+
+/// An unsettled lane wake, as attention listing shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingLaneWake {
+    pub id: String,
+    pub project: String,
+    pub lane: String,
+    pub created_at: i64,
     pub stalled: bool,
 }
 
@@ -69,7 +79,7 @@ impl Store {
         &mut self,
         at_ms: u64,
         active_project: impl Fn(&str) -> bool,
-        wait: impl Fn(&TaskRow) -> SequenceTaskWait,
+        wait: impl Fn(&TaskRow) -> WaitObservation,
         resolve: impl Fn(&str) -> Option<WaitTarget>,
     ) -> Result<bool, StoreError> {
         let now = timestamp(at_ms)?;
@@ -125,6 +135,27 @@ impl Store {
         )?)
     }
 
+    /// List the project's unsettled lane wakes, oldest first.
+    ///
+    /// # Errors
+    /// Returns an error if the wakeup rows cannot be read.
+    pub fn pending_lane_wakeups(&self, project: &str) -> Result<Vec<PendingLaneWake>, StoreError> {
+        let mut query = self.connection.prepare_cached(
+            "SELECT id,project_id,lane_key,created_at,stalled FROM lane_runway_wakeups
+             WHERE project_id=?1 AND settled_at IS NULL ORDER BY created_at,rowid",
+        )?;
+        let rows = query.query_map([project], |row| {
+            Ok(PendingLaneWake {
+                id: row.get(0)?,
+                project: row.get(1)?,
+                lane: row.get(2)?,
+                created_at: row.get(3)?,
+                stalled: row.get::<_, i64>(4)? != 0,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Recheck runway evidence and the recipient before handing a notice to T3.
     ///
     /// # Errors
@@ -134,7 +165,7 @@ impl Store {
         id: &str,
         recipient: Option<&str>,
         now: i64,
-        wait: impl Fn(&TaskRow) -> SequenceTaskWait,
+        wait: impl Fn(&TaskRow) -> WaitObservation,
         resolve: impl Fn(&str) -> Option<WaitTarget>,
     ) -> Result<Option<String>, StoreError> {
         let tx = self.write_transaction()?;
@@ -258,6 +289,27 @@ pub(super) fn settle_lane(
     Ok(changed)
 }
 
+impl Store {
+    /// Acknowledge handling of a lane wake without granting execution authority.
+    ///
+    /// # Errors
+    /// Returns an error if the wake is unknown in the caller's project.
+    pub fn acknowledge_lane_wakeup(
+        &mut self,
+        project: &str,
+        id: &str,
+        stamp: WriteAt<'_>,
+    ) -> Result<(), StoreError> {
+        let tx = self.write_transaction()?;
+        let now = timestamp(stamp.at_ms)?;
+        if !acknowledge(&tx, project, id, stamp.actor, now)? {
+            return Err(StoreError::PlanningMissing);
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
 pub(super) fn acknowledge(
     db: &Connection,
     project: &str,
@@ -318,7 +370,7 @@ fn task_signals(
     db: &Connection,
     tasks: &[LinkedTask],
     prior: &Signals,
-    wait: &impl Fn(&TaskRow) -> SequenceTaskWait,
+    wait: &impl Fn(&TaskRow) -> WaitObservation,
 ) -> Result<Signals, StoreError> {
     let mut signals = Signals::new();
     for linked in tasks {
@@ -328,7 +380,7 @@ fn task_signals(
         }
         let prefix = format!("task/{}/{}/", row.task.identity().id, linked.transition);
         let observed = wait(row);
-        if matches!(observed, SequenceTaskWait::Unobserved)
+        if matches!(observed, WaitObservation::Unobserved)
             && let Some((key, old)) = prior.range(prefix.clone()..).next()
             && key.starts_with(&prefix)
             && old.observed_version == Some(row.version)
@@ -336,7 +388,7 @@ fn task_signals(
             signals.insert(key.clone(), old.clone());
             continue;
         }
-        let (state, reason, _) = task_evidence(db, row, None, &|_| observed.clone())?;
+        let (state, reason, _) = task_evidence(db, row, &|_| observed.clone())?;
         let (state, reason) = if row.task.question().is_some() {
             (
                 "question".into(),
@@ -360,7 +412,7 @@ fn task_signals(
                         outcome_excerpt(&reason).unwrap_or_default()
                     )),
                     actor: linked.actor.clone(),
-                    observed_version: matches!(observed, SequenceTaskWait::Blocked { .. })
+                    observed_version: matches!(observed, WaitObservation::Blocked { .. })
                         .then_some(row.version),
                 },
             );
@@ -428,7 +480,7 @@ fn reconcile(
     project: &str,
     lane: &str,
     now: i64,
-    wait: &impl Fn(&TaskRow) -> SequenceTaskWait,
+    wait: &impl Fn(&TaskRow) -> WaitObservation,
     resolve: &impl Fn(&str) -> Option<WaitTarget>,
 ) -> Result<bool, StoreError> {
     let active: bool = tx.query_row(
@@ -607,7 +659,7 @@ fn record_wake(
         .unwrap_or_default();
     let id = wake_id();
     tx.execute(
-        "UPDATE lane_step_wakeups SET settled_at=?3 WHERE project_id=?1 AND lane_key=?2 AND settled_at IS NULL",
+        "UPDATE lane_runway_wakeups SET settled_at=?3 WHERE project_id=?1 AND lane_key=?2 AND settled_at IS NULL",
         params![project, lane, now],
     )?;
     retire_lane_tells(tx, project, lane)?;

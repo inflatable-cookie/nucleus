@@ -21,8 +21,6 @@ mod numbers;
 mod planning;
 #[path = "store/runway.rs"]
 mod runway;
-#[path = "store/sequence_execution.rs"]
-mod sequence_execution;
 
 /// A save that charges no allowance time.
 const IDLE: AllowanceObservation = AllowanceObservation {

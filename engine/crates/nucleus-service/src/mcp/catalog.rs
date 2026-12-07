@@ -24,14 +24,6 @@ const KNOWN_TOOLS: &[&str] = &[
     "lane_runway_set",
     "lane_phase_done",
     "lane_pause",
-    "lane_sequence_get",
-    "lane_sequence_set",
-    "lane_sequence_step_append",
-    "lane_sequence_step_insert",
-    "lane_sequence_step_remove",
-    "lane_sequence_assess",
-    "lane_sequence_promote_stage",
-    "lane_checkpoint_prepare",
     "lane_wakeup_acknowledge",
     "milestone_list",
     "milestone_get",
@@ -100,19 +92,6 @@ fn task_prop() -> Value {
     })
 }
 
-fn sequence_fence() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "revision": { "type": "integer", "minimum": 1 },
-            "stepId": { "type": "string" },
-            "authorizationId": { "type": "string" }
-        },
-        "required": ["revision", "stepId", "authorizationId"],
-        "additionalProperties": false
-    })
-}
-
 fn peer_targets_schema() -> Value {
     json!({
         "type": "array",
@@ -156,6 +135,20 @@ fn runway_items_schema() -> Value {
     })
 }
 
+fn lane_wake_tools() -> Vec<Value> {
+    vec![tool(
+        "lane_wakeup_acknowledge",
+        "Acknowledge a lane wakeup from attention_list after handling it. This records handling only.",
+        json!({
+            "type": "object",
+            "properties": { "project": project_prop(), "id": { "type": "string" } },
+            "required": ["project", "id"],
+            "additionalProperties": false
+        }),
+        false,
+    )]
+}
+
 fn runway_tools() -> impl Iterator<Item = Value> {
     [
         ("lane_runway_get", "Read a lane's runway, current state and history.", true),
@@ -173,216 +166,6 @@ fn runway_tools() -> impl Iterator<Item = Value> {
             "type": "object", "properties": properties, "required": required, "additionalProperties": false
         }), read_only)
     })
-}
-
-fn sequence_step_tool(name: &str, description: &str, insert: bool, remove: bool) -> Value {
-    let mut properties = json!({
-        "project": project_prop(), "lane": {"type": "string"},
-        "revision": {"type": "integer", "minimum": 0}, "reason": {"type": "string"}
-    });
-    let mut required = vec!["project", "lane", "revision", "reason"];
-    if remove {
-        properties["stepId"] = json!({"type": "string"});
-        required.push("stepId");
-    } else {
-        properties["step"] = json!({"type": "object", "properties": {
-            "id": {"type": "string"}, "type": {"enum": ["stage", "checkpoint"]},
-            "title": {"type": "string"}, "instructions": {"type": "string"},
-            "kind": {"enum": ["operator_review", "ui_check", "decision", "replan", "peer_work", null]},
-            "targets": peer_targets_schema(),
-            "status": {"enum": ["pending"]}, "leads": {"type": "array", "items": {
-                "type": "object", "properties": {"leadId": {"type": "string"}},
-                "required": ["leadId"], "additionalProperties": false
-            }}
-        }, "required": ["type", "title"], "additionalProperties": false});
-        required.push("step");
-        if insert {
-            properties["beforeStepId"] = json!({"type": "string"});
-            required.push("beforeStepId");
-        }
-    }
-    tool(
-        name,
-        description,
-        json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false}),
-        false,
-    )
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "declarative JSON Schema catalog for lane sequences"
-)]
-fn sequence_tools() -> Vec<Value> {
-    vec![
-        tool(
-            "lane_sequence_get",
-            "Read the lane sequence, current barrier, peer targets, lead assessments and recorded authorization.",
-            json!({
-                "type": "object",
-                "properties": { "project": project_prop(), "lane": { "type": "string" } },
-                "required": ["project", "lane"],
-                "additionalProperties": false
-            }),
-            true,
-        ),
-        tool(
-            "lane_sequence_set",
-            "Replace upcoming sequence steps at the expected revision. Preserve protected steps from the read. Saving revokes the active authorization and never grants a new one.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "project": project_prop(),
-                    "lane": { "type": "string" },
-                    "revision": { "type": "integer", "minimum": 0 },
-                    "reason": { "type": "string" },
-                    "steps": { "type": "array", "items": {
-                        "type": "object",
-                        "properties": {
-                            "id": { "type": "string" },
-                            "type": { "enum": ["stage", "checkpoint"] },
-                            "title": { "type": "string" },
-                            "instructions": { "type": "string" },
-                            "kind": { "enum": ["operator_review", "ui_check", "decision", "replan", "peer_work", null] },
-                            "status": { "enum": ["pending", "active", "halted", "done", "reached"] },
-                            "targets": peer_targets_schema(),
-                            "leads": { "type": "array", "items": {
-                                "type": "object", "properties": {
-                                    "leadId": { "type": "string" },
-                                    "taskId": { "type": ["string", "null"] }
-                                },
-                                "required": ["leadId"], "additionalProperties": false
-                            }}
-                        },
-                        "required": ["type", "title"], "additionalProperties": false
-                    }}
-                },
-                "required": ["project", "lane", "revision", "reason", "steps"],
-                "additionalProperties": false
-            }),
-            false,
-        ),
-        sequence_step_tool(
-            "lane_sequence_step_append",
-            "Append a pending step",
-            false,
-            false,
-        ),
-        sequence_step_tool(
-            "lane_sequence_step_insert",
-            "Insert a pending step before another",
-            true,
-            false,
-        ),
-        sequence_step_tool(
-            "lane_sequence_step_remove",
-            "Remove a pending step",
-            false,
-            true,
-        ),
-        tool(
-            "lane_sequence_assess",
-            "Record a lead assessment at the published integration head under an active authorization. For mundane drift supply the full repaired brief, including any extra dependencies. Flag material or uncertain drift for the operator.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "project": project_prop(),
-                    "lane": { "type": "string" },
-                    "lead": { "type": "string" },
-                    "assessment": {
-                        "type": "object",
-                        "properties": {
-                            "fence": sequence_fence(),
-                            "itemVersion": { "type": "integer", "minimum": 1 },
-                            "repository": { "type": "string" },
-                            "head": { "type": "string", "description": "Full published integration SHA." },
-                            "outcome": { "enum": ["ready", "repaired", "material_drift", "unpromotable"] },
-                            "reason": { "type": "string" },
-                            "repairedBrief": { "type": "string" }
-                        },
-                        "required": ["fence", "itemVersion", "head", "outcome", "reason"],
-                        "additionalProperties": false
-                    }
-                },
-                "required": ["project", "lane", "lead", "assessment"],
-                "additionalProperties": false
-            }),
-            false,
-        ),
-        tool(
-            "lane_sequence_promote_stage",
-            "Assess a whole authorized stage at one published integration head and promote its eligible leads. A material drift or unpromotable assessment halts admission. Linked leads return their existing task references.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "project": project_prop(),
-                    "lane": { "type": "string" },
-                    "stage": {
-                        "type": "object",
-                        "properties": {
-                            "fence": sequence_fence(),
-                            "repository": { "type": "string" },
-                            "head": { "type": "string", "description": "Full published integration SHA." },
-                            "assessments": { "type": "array", "items": {
-                                "type": "object",
-                                "properties": {
-                                    "leadId": { "type": "string" },
-                                    "itemVersion": { "type": "integer", "minimum": 1, "description": "Required for unlinked leads. Read it from leadVersions." },
-                                    "outcome": { "enum": ["ready", "repaired", "material_drift", "unpromotable"] },
-                                    "reason": { "type": "string" },
-                                    "repairedBrief": { "type": "string" }
-                                },
-                                "required": ["leadId", "outcome", "reason"],
-                                "additionalProperties": false
-                            }}
-                        },
-                        "required": ["fence", "head", "assessments"],
-                        "additionalProperties": false
-                    }
-                },
-                "required": ["project", "lane", "stage"],
-                "additionalProperties": false
-            }),
-            false,
-        ),
-        tool(
-            "lane_checkpoint_prepare",
-            "Retired: always refuses. Discuss a reached checkpoint or material drift with the operator in the planner thread, then authorize with the relayed go-ahead or revise the plan first.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "project": project_prop(),
-                    "lane": { "type": "string" },
-                    "handoff": {
-                        "type": "object",
-                        "properties": {
-                            "revision": { "type": "integer", "minimum": 1 },
-                            "wakeupId": { "type": "string" },
-                            "previousSummary": { "type": ["string", "null"] },
-                            "summary": { "type": "string" },
-                            "recommendation": { "enum": ["continue", "redirect", "pause"] }
-                        },
-                        "required": ["revision", "wakeupId", "summary"],
-                        "additionalProperties": false
-                    }
-                },
-                "required": ["project", "lane", "handoff"],
-                "additionalProperties": false
-            }),
-            false,
-        ),
-        tool(
-            "lane_wakeup_acknowledge",
-            "Acknowledge a lane wakeup from attention_list after handling it. This records handling only.",
-            json!({
-                "type": "object",
-                "properties": { "project": project_prop(), "id": { "type": "string" } },
-                "required": ["project", "id"],
-                "additionalProperties": false
-            }),
-            false,
-        ),
-    ]
 }
 
 fn request_id_prop() -> Value {
@@ -588,8 +371,8 @@ fn milestone_tools() -> Vec<Value> {
 pub(super) fn definitions() -> Vec<Value> {
     let mut tools = discovery_tools();
     tools.extend(planning_write_tools());
-    tools.extend(sequence_tools());
     tools.extend(runway_tools());
+    tools.extend(lane_wake_tools());
     tools.extend(milestone_tools());
     tools.extend(task_control_tools());
     tools
@@ -744,7 +527,7 @@ fn discovery_tools() -> Vec<Value> {
         ),
         tool(
             "attention_list",
-            "Surface tasks requiring attention, tasks with open questions or holds/waits, pending decisions, unresolved lane sequence wakeups, and unresolved milestone wakeups across active projects (or one project).",
+            "Surface tasks requiring attention, tasks with open questions or holds/waits, pending decisions, unresolved lane wakeups, and unresolved milestone wakeups across active projects (or one project).",
             json!({
                 "type": "object",
                 "properties": {
@@ -935,7 +718,7 @@ fn planning_write_tools() -> Vec<Value> {
         ),
         tool(
             "item_promote",
-            "Promote a lead or papercut into a queued Nucleus task. For ordinary items in multi-repo projects, pass `repository` (`owner/repo` from `projects_list`). Pass `complexity` for papercuts or to override an ordinary lead's complexity. Sequenced leads use their current assessed promotion fence and repository automatically.",
+            "Promote a lead or papercut into a queued Nucleus task. For ordinary items in multi-repo projects, pass `repository` (`owner/repo` from `projects_list`). Pass `complexity` for papercuts or to override an ordinary lead's complexity. Pass `lane` to name the runway lane the task joins.",
             json!({
                 "type": "object",
                 "properties": {
@@ -948,16 +731,7 @@ fn planning_write_tools() -> Vec<Value> {
                         "description": "Task complexity level."
                     },
                     "version": { "type": "integer", "minimum": 1, "description": "Optional expected item version fence." },
-                    "sequence": {
-                        "type": "object",
-                        "properties": {
-                            "lane": { "type": "string" },
-                            "fence": sequence_fence(),
-                            "assessmentId": { "type": "string" }
-                        },
-                        "required": ["lane", "fence", "assessmentId"],
-                        "additionalProperties": false
-                    }
+                    "lane": { "type": "string", "description": "Optional runway lane key in the item's project to attach the promoted task to." }
                 },
                 "required": ["project", "id"],
                 "additionalProperties": false

@@ -1,10 +1,4 @@
 import type { LaneRunway } from "../../shared/schema/lanes";
-import {
-  checkinChoiceLabels,
-  type CheckinChoice,
-  type LaneSequence,
-  type SequenceAuthorizationAction,
-} from "../../shared/schema/lane-sequences";
 import * as api from "../../shared/contracts";
 import { z, type output } from "zod";
 import { laneDocumentVersionSchema } from "../../shared/schema/lanes";
@@ -202,14 +196,7 @@ export function boardDecision(
       papercuts: [],
     },
     status,
-    gate: Boolean(decision.task || decision.checkin),
-    ...(decision.checkin && {
-      checkin: decision.checkin,
-      details: decision.checkin.summary,
-      recommendation: decision.checkin.recommendation
-        ? checkinChoiceLabels[decision.checkin.recommendation]
-        : null,
-    }),
+    gate: Boolean(decision.task),
     answer:
       answer && (chosen || answer.answer)
         ? {
@@ -999,18 +986,6 @@ export function createRustPlanning(
         throw new Error(`Project ${input.project} has no accessible plan.`);
       await rust.resumeRunway(row.id, input.key, input.gateId);
       return { ok: true as const };
-    },
-    "rust.lane-sequence.authorization": async (input: {
-      project: string;
-      key: string;
-      action: SequenceAuthorizationAction;
-    }) => {
-      const row = (await projects()).find(
-        ({ board }) => board.key === input.project,
-      );
-      if (!row)
-        throw new Error(`Project ${input.project} has no accessible plan.`);
-      return rust.setSequenceAuthorization(row.id, input.key, input.action);
     },
     "lane.status": async (input: {
       key: string;
