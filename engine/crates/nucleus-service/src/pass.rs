@@ -817,13 +817,8 @@ impl Service {
                     let (host_state, _, _) = self.read_current_run(row, run, host).await?;
                     observation.host = host_state;
                 }
-                match &observation.host {
-                    Observed::Known(Host::Current { instance, state })
-                        if instance == &run.launch().instance && state.quiescent() => {}
-                    Observed::Known(Host::Current { .. }) => {
-                        return Ok(Action::Wait(WaitReason::Running));
-                    }
-                    _ => return Ok(Action::Wait(WaitReason::HostUnknown)),
+                if let Some(wait) = dirty_review_wait(run, &observation.host) {
+                    return Ok(Action::Wait(wait));
                 }
             }
             let mut review_workspace = self
@@ -3667,6 +3662,14 @@ impl Service {
             audit.detail = serde_json::Value::Object(detail).to_string();
         }
         Ok(())
+    }
+}
+
+fn dirty_review_wait(run: &Run, host: &Observed<Host>) -> Option<WaitReason> {
+    match batch::exact_state(run, host) {
+        Some(state) if state.quiescent() => None,
+        Some(state) => Some(batch::wait_for_turn(state)),
+        None => Some(WaitReason::HostUnknown),
     }
 }
 

@@ -1235,11 +1235,63 @@ async fn dirty_review_checkout_is_reported_without_modifying_it() {
             .expect("attention"),
         crate::attention::TaskAttention::Attention
     );
+    let next = crate::web::task_next_for(
+        &service,
+        "reviewer",
+        &crate::web::ControllerScope::default(),
+        &Authority::Operator {
+            actor: "fixture".into(),
+        },
+    )
+    .await
+    .expect("next view");
+    let next = serde_json::to_value(next).expect("serialize next");
+    assert!(next["answerForm"].is_null());
+    assert!(
+        !next["commands"]
+            .as_array()
+            .expect("commands")
+            .iter()
+            .any(|command| command["name"] == "answer")
+    );
     assert_eq!(
         std::fs::read_to_string(dirty).expect("retained changes"),
         "local changes"
     );
     forge_server.abort();
+}
+
+#[test]
+fn dirty_review_preserves_host_state_and_accepts_provider_limit() {
+    let head = "a".repeat(40).parse().expect("head");
+    let (task, _, _) = reservation("reviewer", Entry::ReviewEntry, &head);
+    let run = task.run().expect("review run");
+    let instance = run.launch().instance.clone();
+    let limited = Observed::Known(Host::ProviderLimited {
+        instance: instance.clone(),
+        cause: "limited".into(),
+    });
+    assert_eq!(dirty_review_wait(run, &limited), None);
+    for (state, wait) in [
+        (RunState::Starting, WaitReason::Starting),
+        (RunState::Permission, WaitReason::Permission),
+        (RunState::Input, WaitReason::Input),
+        (
+            RunState::IdleWithoutTerminalRun,
+            WaitReason::IdleWithoutTerminalRun,
+        ),
+        (RunState::Running, WaitReason::Running),
+    ] {
+        let observed = Observed::Known(Host::Current {
+            instance: instance.clone(),
+            state,
+        });
+        assert_eq!(dirty_review_wait(run, &observed), Some(wait));
+    }
+    assert_eq!(
+        dirty_review_wait(run, &Observed::Unknown),
+        Some(WaitReason::HostUnknown)
+    );
 }
 
 #[tokio::test]

@@ -1006,6 +1006,16 @@ fn dirty_review_is_a_planner_question_until_explicitly_moved() {
     assert!(paths.contains("source.rs"));
     assert!(paths.contains("new file.txt"));
     assert_eq!(recovery, "nucleus move fixture#1 reviewing");
+    assert_eq!(task.question().expect("dirty review").answer_form(), None);
+    let error = task
+        .command(
+            Command::Answer(Answer::Work("retry".into())),
+            &planner(),
+            &dirty,
+        )
+        .expect_err("dirty review requires a move");
+    assert_eq!(error, CommandError::DirtyReviewNeedsMove);
+    assert!(error.to_string().contains("nucleus move REF reviewing"));
     assert_eq!(task.reconcile(&clean), Action::Wait(WaitReason::Question));
     task.command(Command::Move(Phase::Reviewing), &planner(), &clean)
         .expect("planner restarts review");
