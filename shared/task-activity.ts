@@ -1,3 +1,4 @@
+import { isRecord } from "./record";
 import type { Run } from "./schema/runs";
 import type { Task } from "./schema/tasks";
 import { z } from "zod";
@@ -192,14 +193,12 @@ export function coordinatorObservationDeferral(
     const event = events[index];
     if (event.kind !== COORDINATOR_OBSERVATION_DEFERRED_EVENT) continue;
     try {
-      const detail = JSON.parse(
-        event.detail,
-      ) as Partial<CoordinatorObservationDeferral>;
-      if (detail.runId !== run.id) continue;
+      const detail: unknown = JSON.parse(event.detail);
+      if (!isRecord(detail) || detail.runId !== run.id) continue;
       return detail.since === since &&
-        detail.until &&
-        detail.cause !== undefined
-        ? (detail as CoordinatorObservationDeferral)
+        typeof detail.until === "string" && Boolean(detail.until) &&
+        typeof detail.cause === "string"
+        ? { runId: run.id, since, until: detail.until, cause: detail.cause }
         : null;
     } catch {
       continue;

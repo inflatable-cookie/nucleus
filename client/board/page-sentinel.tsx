@@ -67,7 +67,7 @@ export function PageSentinel({
   return (
     <Pressable
       ref={(node: unknown) => {
-        target.current = node as HTMLElement | null;
+        target.current = typeof HTMLElement !== "undefined" && node instanceof HTMLElement ? node : null;
       }}
       accessibilityRole="button"
       accessibilityLabel={label}
