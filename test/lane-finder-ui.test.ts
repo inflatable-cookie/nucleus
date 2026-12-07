@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import React, { useState } from "react";
 import { mount, useNativeStubs } from "./support/render";
-import type { LaneView, Project, ProjectPlan } from "../shared/contracts";
+import type { LaneView, Project, ProjectPlan } from "../shared/board-contracts";
 import type { PlanEdit, PlanSection } from "../client/planning-panel";
 
 useNativeStubs();

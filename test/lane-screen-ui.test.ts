@@ -8,7 +8,7 @@ import type {
   LaneDocumentVersion,
   LaneView,
   Project,
-} from "../shared/contracts";
+} from "../shared/board-contracts";
 import type {
   LaneDocumentRead,
   LaneDraft,

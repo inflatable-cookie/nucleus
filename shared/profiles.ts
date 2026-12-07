@@ -288,7 +288,7 @@ export function routingProfiles(
   profiles: NucleusProfile[],
   catalog: HostCatalog,
   vocabulary: HostVocabulary,
-): import("./contracts").Profile[] {
+): import("./board-contracts").Profile[] {
   return profiles.map((profile) => {
     const answer = profileCompatibility(profile, catalog, vocabulary);
     return {

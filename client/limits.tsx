@@ -20,14 +20,14 @@ import {
 import { radius, roles, space, type } from "./design";
 import { DateTimeLink, formatLocalDateTime } from "./date-time-field";
 import { USAGE_LABELS } from "../shared/pool";
-import * as api from "../shared/contracts";
+import * as api from "../shared/board-contracts";
 import type { HostCatalog } from "../shared/host";
 import { THINKING_LABELS, type ThinkingLevel } from "../shared/profile-vocabulary";
 import {
   usageLevels,
   type UiQueueState,
   type UsageLevel,
-} from "../shared/contracts";
+} from "../shared/board-contracts";
 
 /*
  * Settings → Dispatch limits. One place for what the host runs with: the usage

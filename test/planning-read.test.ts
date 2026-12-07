@@ -4,7 +4,7 @@ import {
   laneViewSchema,
   projectSchema,
   type TaskSummary,
-} from "../shared/contracts";
+} from "../shared/board-contracts";
 import {
   projectLastActivity,
   projectStatus,

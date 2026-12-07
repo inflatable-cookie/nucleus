@@ -14,8 +14,8 @@ import { Button, Dialog, DropdownSelect, Field, HelpTip, row, type Colors } from
 import { radius, roles, space, taskDetail, toneSurface, wash, type as typeScale } from "../design";
 import { errorText } from "../error-text";
 import { Markdown } from "../markdown";
-import * as api from "../../shared/contracts";
-import type { ItemDetail, ItemHistoryEntry } from "../../shared/contracts";
+import * as api from "../../shared/board-contracts";
+import type { ItemDetail, ItemHistoryEntry } from "../../shared/board-contracts";
 import { defaultRecheckDate, recheckDateLabel, recheckIsoFromDate } from "../../shared/parking";
 import { relativeAge } from "../../shared/pipeline-board";
 import { generatedProjectBadge, type ProjectBadge } from "../../shared/t3/project-badge";

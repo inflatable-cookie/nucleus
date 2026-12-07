@@ -6,7 +6,7 @@ import { boardSource } from "./support/board-source";
 import React from "react";
 import { mount, useNativeStubs } from "./support/render";
 import { planningLaneLeads, type ProjectScope } from "../shared/project-scope";
-import type { Lead, Project, TaskSummary } from "../shared/contracts";
+import type { Lead, Project, TaskSummary } from "../shared/board-contracts";
 
 useNativeStubs();
 const load = () => import("../client/project-scope-controls");

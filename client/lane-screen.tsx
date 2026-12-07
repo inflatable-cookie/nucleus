@@ -7,7 +7,7 @@ import type {
   LaneView,
   Project,
   ProjectPlan,
-} from "../shared/contracts";
+} from "../shared/board-contracts";
 import { formatLocalDateTime } from "../shared/date-time";
 import { decisionAge } from "../shared/pipeline-board";
 import { lanePlaces } from "../shared/lane-finder";

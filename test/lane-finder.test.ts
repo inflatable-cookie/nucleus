@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { LaneView, Project, ProjectPlan } from "../shared/contracts";
+import type { LaneView, Project, ProjectPlan } from "../shared/board-contracts";
 import {
   chooserProjects,
   laneFinderCount,

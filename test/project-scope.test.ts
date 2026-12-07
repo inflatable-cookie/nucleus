@@ -18,7 +18,7 @@ import {
   toggleProject,
   writeProjectScope,
 } from "../shared/project-scope";
-import type { Project } from "../shared/contracts";
+import type { Project } from "../shared/board-contracts";
 
 const repo = (name: string) => ({ origin: `owner/${name}`, path: `/${name}` });
 const project = (

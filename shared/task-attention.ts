@@ -1,4 +1,4 @@
-import type { HoldKind, Task } from "./contracts";
+import type { HoldKind, Task } from "./board-contracts";
 import { isTerminalPhase } from "./task-state";
 import { blockingHoldKind } from "./holds";
 import { isSettledWaitProse } from "./task-stop";

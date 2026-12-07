@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type * as api from "../../shared/contracts";
+import type * as api from "../../shared/board-contracts";
 import { isCanonicalProvider } from "../../shared/profile-vocabulary";
 import {
   profileCompatibility,

@@ -11,7 +11,7 @@ import type {
   CapacityAuthorityValues,
   CapacityChange,
   CapacityInput,
-} from "../shared/contracts";
+} from "../shared/board-contracts";
 
 useNativeStubs();
 const h = React.createElement;

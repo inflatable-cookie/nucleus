@@ -2,7 +2,7 @@ import React from "react";
 import { Text, View } from "react-native";
 import { FieldCaption, type Colors } from "../controls";
 import { space, type } from "../design";
-import type { RepositorySettings } from "../../shared/contracts";
+import type { RepositorySettings } from "../../shared/board-contracts";
 
 /**
  * The operator's per-repository settings on the Rust engine: the base branch is the

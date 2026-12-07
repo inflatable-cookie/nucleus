@@ -25,7 +25,7 @@ import {
   type ProjectPlan,
   type Task,
   type TaskSummary,
-} from "../shared/contracts";
+} from "../shared/board-contracts";
 import { taskStopReasons } from "../shared/task-stop";
 import { waitStates } from "../shared/wait-state";
 

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Project } from "./contracts";
+import type { Project } from "./board-contracts";
 
 /**
  * Spec 026 (nucleus#1446, brief v3): one activity rule for the board project selector and

@@ -6,8 +6,8 @@ import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
 import { mount, useNativeStubs } from "./support/render";
-import { laneViewSchema, projectSchema } from "../shared/contracts";
-import type { LaneView, Project, ProjectPlan } from "../shared/contracts";
+import { laneViewSchema, projectSchema } from "../shared/board-contracts";
+import type { LaneView, Project, ProjectPlan } from "../shared/board-contracts";
 import type { PlanEdit } from "../client/planning-panel";
 
 useNativeStubs();

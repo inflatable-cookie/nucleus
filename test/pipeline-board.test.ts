@@ -12,7 +12,7 @@ import {
   triagePageSize,
   triageStatus,
 } from "../shared/pipeline-board";
-import { taskSchema } from "../shared/contracts";
+import { taskSchema } from "../shared/board-contracts";
 
 type Input = Parameters<typeof pipelineBoard>[0];
 const repo = { origin: "owner/app", path: "/app" };

@@ -7,8 +7,8 @@ import {
   useWindowDimensions,
   type ViewInstance,
 } from "react-native";
-import * as api from "../../shared/contracts";
-import type { UiQueueState } from "../../shared/contracts";
+import * as api from "../../shared/board-contracts";
+import type { UiQueueState } from "../../shared/board-contracts";
 import { headerControls, type SettingsTarget } from "../../shared/queue-navigation";
 import { useRpc, Icon } from "../shell";
 import { ActionButton, Button, FocusRing, SurfacePress, muted, noOutline, row, type Colors } from "../controls";

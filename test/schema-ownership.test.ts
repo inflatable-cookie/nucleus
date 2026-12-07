@@ -22,7 +22,7 @@ import {
   retiredSubmissionRefusals,
   syncHoldProjection,
   type Task,
-} from "../shared/contracts";
+} from "../shared/board-contracts";
 import { RETAINED_WORKER_PROFILE_REASON as OWNED_REASON } from "../shared/retained-profile";
 
 /**

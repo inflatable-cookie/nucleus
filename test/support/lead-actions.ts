@@ -1,4 +1,4 @@
-import { leadActionsSchema, type LeadDetail } from "../../shared/contracts";
+import { leadActionsSchema, type LeadDetail } from "../../shared/board-contracts";
 
 type ActionHints = LeadDetail["actions"];
 

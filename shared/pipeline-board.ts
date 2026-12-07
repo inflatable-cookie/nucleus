@@ -5,7 +5,7 @@ import type {
   PendingSubmission,
   Project,
   TaskSummary,
-} from "./contracts";
+} from "./board-contracts";
 import { effectiveSelection } from "./project-scope";
 import { taskAttention } from "./task-attention";
 

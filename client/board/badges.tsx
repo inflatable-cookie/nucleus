@@ -14,7 +14,7 @@ import type {
   HeavyRunView,
   HoldKind,
   TaskSummary,
-} from "../../shared/contracts";
+} from "../../shared/board-contracts";
 import {
   holdBadgeTone,
   recordBadgeTone,

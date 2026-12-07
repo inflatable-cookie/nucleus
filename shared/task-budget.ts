@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { CapabilityLevel, HoldFence, RepositorySettings, Run, Task } from "./contracts";
+import type { CapabilityLevel, HoldFence, RepositorySettings, Run, Task } from "./board-contracts";
 import type { TaskStopReason } from "./task-stop";
 
 /**

@@ -29,7 +29,7 @@ import {
   hostRunRecordSchema,
   summarizeTask,
   type ProjectQaRun,
-} from "../shared/contracts";
+} from "../shared/board-contracts";
 import { CAPACITY_WAIT_PREFIX } from "../shared/wait-state";
 import { pillWash, planningRead, space, toneSurface, wash } from "../client/design";
 

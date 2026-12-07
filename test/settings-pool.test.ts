@@ -11,7 +11,7 @@ import {
   poolSchema,
   type PoolEntry,
   type Profile,
-} from "../shared/contracts";
+} from "../shared/board-contracts";
 
 useNativeStubs();
 

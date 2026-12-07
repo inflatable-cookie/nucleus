@@ -27,7 +27,7 @@ import {
   type ProjectArchiveAudit,
   type ProjectSettings,
   type ProjectSettingsRow,
-  } from "../shared/contracts";
+  } from "../shared/board-contracts";
 
 /*
  * Settings → Projects (lane `nucleus-ui`, "Projects in Settings, replacing

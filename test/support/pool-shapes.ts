@@ -1,4 +1,4 @@
-import type { PoolEntry } from '../../shared/contracts';
+import type { PoolEntry } from '../../shared/board-contracts';
 
 /**
  * The installed nightly's provider snapshot as `server.getConfig` reports it

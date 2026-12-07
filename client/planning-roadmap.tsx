@@ -6,7 +6,7 @@ import type {
   Project,
   ProjectPlan,
   ProjectPlanWithMilestones,
-} from "../shared/contracts";
+} from "../shared/board-contracts";
 import {
   HORIZON_HINTS,
   PHASE_GROUP_WORDS,

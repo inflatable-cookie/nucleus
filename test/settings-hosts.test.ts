@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
 import { mount, useNativeStubs, type HostNode } from "./support/render";
 import { hostList } from "../shared/rpc/hosts";
-import type { CapacityAuthorityValues } from "../shared/contracts";
+import type { CapacityAuthorityValues } from "../shared/board-contracts";
 
 useNativeStubs();
 const h = React.createElement;

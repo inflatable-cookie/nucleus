@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRpc } from "./shell";
-import * as api from "../shared/contracts";
-import type { Project, ProjectUpsertInput } from "../shared/contracts";
+import * as api from "../shared/board-contracts";
+import type { Project, ProjectUpsertInput } from "../shared/board-contracts";
 import type { ProjectManagementApi } from "./project-management-view";
 import type { ProjectSelectorActions } from "./project-scope-controls";
 import { rustProjectArchive } from "./rust-contracts";

@@ -9,7 +9,7 @@ import {
   type Project,
   type ProjectPlan,
   type TaskSummary,
-} from "../shared/contracts";
+} from "../shared/board-contracts";
 import type { ProjectActivity } from "../shared/project-activity";
 import type { PlanEdit, PlanSection } from "../client/planning-panel";
 

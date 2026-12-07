@@ -17,7 +17,7 @@ import type {
   UnchangedBoard,
   AwaitingProof,
   ProofRoute,
-} from "./contracts";
+} from "./board-contracts";
 import type { Incident } from "./incident";
 import { isDispositionComplete } from "./disposition";
 import {

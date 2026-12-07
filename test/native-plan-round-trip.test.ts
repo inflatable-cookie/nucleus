@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import * as api from "../shared/contracts";
+import * as api from "../shared/board-contracts";
 import { createRustApi } from "../client/web/rust-api";
 import { createRustAdapter } from "../client/web/rust-adapter";
 

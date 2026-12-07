@@ -6,8 +6,8 @@ import type {
   RoutePolicy,
   UsageLevel,
   UsageView,
-} from "./contracts";
-import { profileCapabilityLevels } from "./contracts";
+} from "./board-contracts";
+import { profileCapabilityLevels } from "./board-contracts";
 export type ProfileSettings = PoolEntry;
 /** Ordinal rank of the five task-complexity levels, lowest first (a profile's capability is a bracket). */
 export const CAPABILITY_LEVELS: readonly CapabilityLevel[] = [

@@ -1,4 +1,4 @@
-import type { Project } from "../../shared/contracts";
+import type { Project } from "../../shared/board-contracts";
 import { normalizeRepositoryOrigin } from "../../shared/lanes";
 import { projectHasRepository } from "../../shared/project-scope";
 import type { RustPhase, RustTask } from "./rust-board";

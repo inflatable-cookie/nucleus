@@ -5,7 +5,7 @@ import {
   type LeadListFacts,
   type Project,
   type TaskSummary,
-} from "./contracts";
+} from "./board-contracts";
 import { projectPlanningCounts } from "./planning-tab";
 import { hiddenQueuedByProject } from "./queued-more";
 import {

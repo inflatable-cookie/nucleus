@@ -9,7 +9,7 @@ import type {
   ProjectPlanWithMilestones,
   LaneView,
   TaskSummary,
-} from "../../shared/contracts";
+} from "../../shared/board-contracts";
 import { roadmapView, type RoadmapStep } from "../../shared/planning-tab";
 import {
   PLAN_HORIZONS,

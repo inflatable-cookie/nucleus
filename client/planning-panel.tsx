@@ -14,7 +14,7 @@ import type {
   ProjectPlan,
   ProjectPlanWithMilestones,
   TaskSummary,
-} from "../shared/contracts";
+} from "../shared/board-contracts";
 import {
   laneFinderCount,
   laneFinderRows,

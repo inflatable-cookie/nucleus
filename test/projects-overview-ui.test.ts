@@ -18,7 +18,7 @@ import {
 } from "./support/rust-planning-engine";
 import { planningFixture } from "./support/planning-fixture";
 import { planningEntry } from "./support/inbox";
-import * as api from "../shared/contracts";
+import * as api from "../shared/board-contracts";
 import { projectSelectorRows } from "../shared/project-scope";
 import {
   createRustBoardTransport,

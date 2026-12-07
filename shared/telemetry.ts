@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { incidentRoleSchema } from "./incident";
-import type { Task } from "./contracts";
+import type { Task } from "./board-contracts";
 
 export const telemetryStageKeySchema = z.enum([
   "prerequisite_wait",

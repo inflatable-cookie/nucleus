@@ -22,7 +22,8 @@ carries an assume-unchanged or skip-worktree flag that would hide its edits.
 ## Import and compatibility rules
 
 Shared browser modules depend on other shared modules and browser-safe
-libraries. Board screens use their shell interface. The engine board entry
+libraries. The board uses the explicit exports in `shared/board-contracts.ts`;
+contract definitions remain in their domain modules. Board screens use their shell interface. The engine board entry
 selects the web shell and uses the retained host vocabulary, profile and theme
 readers. Keep the native host client and controller credentials in Rust.
 

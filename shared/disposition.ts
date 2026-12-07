@@ -1,4 +1,4 @@
-import type { Disposition, WorkDisposition } from "./contracts";
+import type { Disposition, WorkDisposition } from "./board-contracts";
 
 /**
  * The proof policy a disposition applies now: the policy its original request

@@ -23,7 +23,7 @@ import {
 } from "./rust-contracts";
 import { ProjectManagementView } from "./project-management-view";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import * as api from "../shared/contracts";
+import * as api from "../shared/board-contracts";
 import { planSaveInput } from "../shared/planning-tab";
 import {
   effectiveSelection,

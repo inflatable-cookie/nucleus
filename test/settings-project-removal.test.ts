@@ -4,7 +4,7 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PluginRpcProvider } from './support/board-shell';
 import { mount, useNativeStubs, type HostNode } from './support/render';
-import { type Project, type ProjectManagementPreview, type ProjectSettings, type ProjectSettingsRow } from '../shared/contracts';
+import { type Project, type ProjectManagementPreview, type ProjectSettings, type ProjectSettingsRow } from '../shared/board-contracts';
 
 /*
  * Settings → Projects → Remove (lane `nucleus-ui`, "Projects in Settings", build

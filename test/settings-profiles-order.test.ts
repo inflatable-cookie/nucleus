@@ -10,7 +10,7 @@ import {
   profileCapabilityLevels,
   type PoolEntry,
   type UiQueueState,
-} from "../shared/contracts";
+} from "../shared/board-contracts";
 
 /**
  * nucleus#1398: the Profiles list in Settings displays profiles in

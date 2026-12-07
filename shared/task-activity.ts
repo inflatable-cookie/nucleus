@@ -1,4 +1,4 @@
-import type { Run, Task } from "./contracts";
+import type { Run, Task } from "./board-contracts";
 import { z } from "zod";
 import type {
   ParticipantActivity,

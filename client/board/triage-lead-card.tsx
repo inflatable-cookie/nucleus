@@ -4,7 +4,7 @@ import {
   RESERVED_LEAD_TAGS,
   type BoardLead,
   type UiQueueState,
-} from "../../shared/contracts";
+} from "../../shared/board-contracts";
 import {
   decisionAge,
   triageKind,

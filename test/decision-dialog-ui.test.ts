@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
 import { mount, useNativeStubs } from "./support/render";
 import { waitFor } from "./support/budgets";
-import type { DecisionView } from "../shared/contracts";
+import type { DecisionView } from "../shared/board-contracts";
 
 useNativeStubs();
 const h = React.createElement;

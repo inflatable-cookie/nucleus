@@ -21,7 +21,7 @@ import {
 import { createRustAdapter } from "./rust-adapter";
 import { DevicePairPrompt } from "./device-pairing";
 import { boardThemeFromT3 } from "../../hosts/t3code/board-theme";
-import type * as api from "../../shared/contracts";
+import type * as api from "../../shared/board-contracts";
 
 export function WebApp() {
   const [planningIssues, setPlanningIssues] = useState<Record<string, string>>(

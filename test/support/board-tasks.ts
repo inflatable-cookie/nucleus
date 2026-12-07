@@ -1,4 +1,4 @@
-import { taskDetailView, taskNextSchema, taskSchema, type TaskDetail, type TaskNext, type Task, type WaitStateContext } from "../../shared/contracts";
+import { taskDetailView, taskNextSchema, taskSchema, type TaskDetail, type TaskNext, type Task, type WaitStateContext } from "../../shared/board-contracts";
 
 /** Numbered board rows, in admission order within each test. */
 export function boardTasks() {

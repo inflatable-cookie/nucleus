@@ -13,7 +13,7 @@ import { acrossViews, openView, planningEntry } from "./support/inbox";
 const mountInbox = (element: React.ReactElement) => acrossViews(mount(element));
 import { build } from "esbuild";
 import { createRequire } from "node:module";
-import { taskSummarySchema, uiSnapshot, type UiBoard } from "../shared/contracts";
+import { taskSummarySchema, uiSnapshot, type UiBoard } from "../shared/board-contracts";
 import { BOARD_STATE_KEY, nextBoardState } from "../client/board-state";
 
 useNativeStubs();

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { completionSchema } from "../shared/contracts";
+import { completionSchema } from "../shared/board-contracts";
 
 /**
  * Papercut 8647384e: intake's `reviewedInputs` refusal is read by a reviewer whose

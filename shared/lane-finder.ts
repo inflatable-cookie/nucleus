@@ -11,7 +11,7 @@
  * single global order, and nothing here reads or changes planning authority —
  * it is a view of the same lane records the agent CLI uses.
  */
-import type { LaneView, Project, ProjectPlan } from "./contracts";
+import type { LaneView, Project, ProjectPlan } from "./board-contracts";
 import { effectiveSelection } from "./project-scope";
 
 export type LaneHorizon = "now" | "next" | "later";

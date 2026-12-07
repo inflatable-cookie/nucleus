@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { attention, prerequisiteLine } from "../client/board/text";
-import type { TaskSummary } from "../shared/contracts";
+import type { TaskSummary } from "../shared/board-contracts";
 
 test("board attention delegates its phase rule and retains explicit origin and resolution faults", () => {
   const task = (phase: string, extra: Record<string, unknown> = {}) => ({

@@ -9,7 +9,7 @@ import {
   projectPlanningCounts,
   roadmapView,
 } from "../shared/planning-tab";
-import type { LaneView, Lead, Project, ProjectPlan } from "../shared/contracts";
+import type { LaneView, Lead, Project, ProjectPlan } from "../shared/board-contracts";
 
 const entry = (lane: string, horizon: "now" | "next" | "later" = "now") => ({
   lane,

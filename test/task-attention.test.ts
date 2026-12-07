@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { taskAttention } from "../shared/task-attention";
 import { pipelineColumn } from "../shared/pipeline-board";
 import { attention } from "../client/board/text";
-import type { TaskSummary, Task } from "../shared/contracts";
+import type { TaskSummary, Task } from "../shared/board-contracts";
 import { taskStopKind } from "../shared/task-view";
 
 /**

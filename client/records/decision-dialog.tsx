@@ -15,7 +15,7 @@ import {
   muted,
   type Colors,
 } from "../controls";
-import * as api from "../../shared/contracts";
+import * as api from "../../shared/board-contracts";
 import { decisionAge } from "../../shared/pipeline-board";
 import {
   UNKNOWN_ASKER_LABEL,

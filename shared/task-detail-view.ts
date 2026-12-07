@@ -6,8 +6,8 @@ import type {
   TaskNext,
   TaskNextExplicitCommand,
   UiQueueState,
-} from "./contracts";
-import { holdsOf } from "./contracts";
+} from "./board-contracts";
+import { holdsOf } from "./board-contracts";
 import { projectHasRepository } from "./project-scope";
 import { hostDisplayLabel } from "./host-outage";
 import { decisionAge } from "./pipeline-board";

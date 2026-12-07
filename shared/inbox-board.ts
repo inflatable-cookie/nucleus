@@ -4,7 +4,7 @@ import type {
   PipelineColumn,
 } from "./pipeline-board";
 import { pipelineBoard, triageKind } from "./pipeline-board";
-import type { BoardLead, Project } from "./contracts";
+import type { BoardLead, Project } from "./board-contracts";
 
 /**
  * The inbox board (Tom, 2026-11-21): a menu, a list and a detail pane replace the

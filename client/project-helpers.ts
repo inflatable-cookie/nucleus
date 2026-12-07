@@ -1,4 +1,4 @@
-import type { Project, ProjectSettingsRow } from "../shared/contracts";
+import type { Project, ProjectSettingsRow } from "../shared/board-contracts";
 
 /* Repository naming and refusal text shared by the Projects list, Add project and an opened project. */
 

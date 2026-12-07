@@ -1,4 +1,4 @@
-import type { Run, Task, TaskNext, TaskNextVerb } from "./contracts";
+import type { Run, Task, TaskNext, TaskNextVerb } from "./board-contracts";
 import { TASK_PROGRESSING_REASON } from "./task-stop";
 import type { TaskBudgetView } from "./task-budget";
 import { waitStateLabels, type WaitStateView } from "./wait-state";

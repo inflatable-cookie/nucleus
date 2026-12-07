@@ -4,7 +4,7 @@ import type {
   ProjectPlan,
   TaskSummary,
   LeadListFacts,
-} from "./contracts";
+} from "./board-contracts";
 
 export type PlanEntry = ProjectPlan["entries"][number];
 /** Whether the open lane shows: on a board without a detail pane, 'lane' opens it in a modal. */

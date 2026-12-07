@@ -24,8 +24,8 @@ import {
 import { space } from "./design";
 import { PopoverHost } from "./popover";
 import { BOARD_STATE_KEY, useBoardState } from "./board-state";
-import * as api from "../shared/contracts";
-import { BACKUP_STALE_AFTER_MS } from "../shared/contracts";
+import * as api from "../shared/board-contracts";
+import { BACKUP_STALE_AFTER_MS } from "../shared/board-contracts";
 import { settingsViews } from "../shared/queue-navigation";
 import { useSettingsSection } from "./settings-hint";
 import { StoragePanel } from "./storage-settings";

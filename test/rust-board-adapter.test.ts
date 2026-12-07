@@ -17,7 +17,7 @@ import {
 import { rustTaskCard } from "./support/rust-task-card";
 import { useNativeStubs, mount } from "./support/render";
 import { waitFor, HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS } from "./support/budgets";
-import * as api from "../shared/contracts";
+import * as api from "../shared/board-contracts";
 import { createRustApi, namedProfile } from "../client/web/rust-api";
 import {
   createRustAdapter,

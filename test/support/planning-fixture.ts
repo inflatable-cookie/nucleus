@@ -9,7 +9,7 @@ import {
   type LaneView,
   type ProjectPlan,
   type TaskSummary,
-} from "../../shared/contracts";
+} from "../../shared/board-contracts";
 import { recentProjectActivity } from "./project-activity";
 
 const projectNames = { roadmap: "roadmap", idle: "idle", dormant: "dormant" };

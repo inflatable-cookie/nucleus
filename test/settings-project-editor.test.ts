@@ -23,7 +23,7 @@ import {
   type ProjectSettings,
   type ProjectSettingsRow,
   type RepositorySettings,
-} from "../shared/contracts";
+} from "../shared/board-contracts";
 
 useNativeStubs();
 const h = React.createElement;
@@ -697,7 +697,7 @@ test("a project keeps test temp on RAM or the scratch drive and says which it sa
 test("Settings → Projects drives the Rust adapter for premerge edits, planner clear, rejection feedback and repository move without merge-check", async () => {
   const { createRustAdapter } = await import("../client/web/rust-adapter");
   const { createRustApi } = await import("../client/web/rust-api");
-  const contracts = await import("../shared/contracts");
+  const contracts = await import("../shared/board-contracts");
   const requests: Array<{ method: string; path: string }> = [];
   let revision = 1;
   let storedProjects: Record<

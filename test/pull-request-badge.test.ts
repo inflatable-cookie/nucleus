@@ -8,7 +8,7 @@ import {
   pullRequestNumberLabel,
 } from '../shared/pull-request-badge';
 import { repositoryLabel, repositoryShortName } from '../shared/repository-label';
-import type { TaskSummary } from '../shared/contracts';
+import type { TaskSummary } from '../shared/board-contracts';
 
 /**
  * nucleus#1313 (Tom, 2026-11-17, live trial poodle-lab#029): the container's PR is the

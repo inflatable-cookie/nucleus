@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import React from "react";
 import { mount, useNativeStubs, type HostNode } from "./support/render";
 import { generatedProjectBadge, projectBadgeWebForeground } from "../shared/t3/project-badge";
-import { taskSummarySchema } from "../shared/contracts";
+import { taskSummarySchema } from "../shared/board-contracts";
 
 /**
  * nucleus#1450: a board task card shows the generated T3 project badge in the colours of

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { NucleusProfile } from "./profiles";
 import type { HostVocabulary } from "./profile-vocabulary";
-import type { Profile, Task } from "./contracts";
+import type { Profile, Task } from "./board-contracts";
 
 /**
  * One agent application Nucleus drives (Paseo today, others later). The host

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import React from "react";
 import { mount, useNativeStubs } from "./support/render";
 import { projectNameProblem } from "../shared/project-scope";
-import type { Project } from "../shared/contracts";
+import type { Project } from "../shared/board-contracts";
 
 useNativeStubs();
 const load = () => import("../client/project-scope-controls");
