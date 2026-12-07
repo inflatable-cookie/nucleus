@@ -184,3 +184,28 @@ test("the board header gains nothing: Settings, Refresh and Pause stay its only 
     ["settings", "refresh", "pause"],
   );
 });
+
+/**
+ * Button arms its enabled state in its own effect, after the press responder's.
+ * A caller that must wait for the first click to register names the mark.
+ */
+test("a button carries its armed test id only once it is enabled, and only when the caller names one", async () => {
+  const { Button } = await controls();
+  const element = (disabled: boolean, armedTestID?: string) =>
+    h(Button, {
+      c,
+      text: "Resume",
+      label: "Resume lane at gate",
+      disabled,
+      armedTestID,
+      onPress: noop,
+    });
+  const ui = mount(element(true, "resume-armed"));
+  assert.equal(ui.get("Resume lane at gate").props.testID, undefined);
+  ui.update(element(false, "resume-armed"));
+  assert.equal(ui.get("Resume lane at gate").props.testID, "resume-armed");
+  ui.update(element(true, "resume-armed"));
+  assert.equal(ui.get("Resume lane at gate").props.testID, undefined);
+  const unnamed = mount(element(false));
+  assert.equal(unnamed.get("Resume lane at gate").props.testID, undefined);
+});

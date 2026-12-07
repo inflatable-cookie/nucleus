@@ -5,7 +5,7 @@ use std::{
 };
 
 use nucleus_core::{
-    Brief, Head, Launch, PullRequest, ReportTask, Review, Role, Run, Task, Verdict,
+    Brief, Head, Launch, PullRequest, ReportKind, ReportTask, Review, Role, Run, Task, Verdict,
 };
 use nucleus_store::{TaskRow, planning::Lane};
 use serde::Serialize;
@@ -122,7 +122,6 @@ report only your own same-head findings and the checks you actually performed.
 ";
 
 const WORKER_QUESTION: &str = "Ask the planner only about a failure you cannot resolve, missing access, or a scope decision, not to retry or reassign.";
-const PLANNER_QUESTION: &str = "Planner question: {\"question\":{\"prompt\":\"CONTEXT AND RECOMMENDATION\",\"options\":[\"FIRST CHOICE AND CONSEQUENCE\",\"SECOND CHOICE AND CONSEQUENCE\"]}}\n";
 const FOREGROUND_RULE: &str = "Run checks and long commands in the foreground and wait for them. Don't end your turn while a background command is still running. Push and report before you stop.";
 
 #[derive(Default)]
@@ -143,40 +142,80 @@ pub(super) struct Assignment {
     pub(super) size: PromptSize,
 }
 
-impl Assignment {
-    /// Add scratch bindings to assignments rendered outside the ordinary prompt.
-    pub(super) fn with_scratch(mut self, scratch: &Path, test_temp: &Path) -> Self {
-        let mut text = format!(
-            "Run scratch: {}\nKeep all run scratch inside this directory; never create folders elsewhere under the scratch namespace.\n",
-            scratch.display()
-        );
-        write_test_temp(&mut text, test_temp);
-        text.push('\n');
-        let size = text.encode_utf16().count();
-        self.text.insert_str(0, &text);
-        self.size.total += size;
-        self.size.sections.insert("scratch", size);
+/// The run scratch and test temp an assignment names.
+#[derive(Clone, Copy)]
+pub(super) struct ScratchBindings<'a> {
+    pub(super) scratch: &'a Path,
+    pub(super) test_temp: &'a Path,
+}
+
+/// Assembles an assignment's text and sizes. Every assignment path writes
+/// through it, so the scratch bindings and section sizes are counted once.
+#[derive(Default)]
+pub(super) struct AssignmentBuilder {
+    text: String,
+    sections: BTreeMap<&'static str, usize>,
+}
+
+impl AssignmentBuilder {
+    /// Writes one named section. A section that writes nothing has no size.
+    pub(super) fn section(mut self, name: &'static str, write: impl FnOnce(&mut String)) -> Self {
+        let before = self.text.len();
+        write(&mut self.text);
+        let units = self.text[before..].encode_utf16().count();
+        if units > 0 {
+            *self.sections.entry(name).or_default() += units;
+        }
         self
+    }
+
+    /// The run scratch and test temp bindings every assignment carries.
+    pub(super) fn scratch(self, bindings: ScratchBindings<'_>) -> Self {
+        self.section("scratch", |text| write_scratch(text, bindings))
+    }
+
+    pub(super) fn finish(self) -> Assignment {
+        let total = self.sections.values().sum();
+        Assignment {
+            text: self.text,
+            size: PromptSize {
+                total,
+                sections: self.sections,
+            },
+        }
     }
 }
 
-fn write_test_temp(text: &mut String, path: &Path) {
+fn write_scratch(text: &mut String, bindings: ScratchBindings<'_>) {
+    let _ = writeln!(
+        text,
+        "Run scratch: {}\nKeep all run scratch inside this directory; never create folders elsewhere under the scratch namespace.",
+        bindings.scratch.display()
+    );
     let _ = writeln!(
         text,
         "Test temp: {}\nExport TMPDIR, TMP, TEMP and NUCLEUS_TEST_TMPDIR with this path before running tests.",
-        path.display()
+        bindings.test_temp.display()
     );
 }
 
-pub(super) fn batch_assignment(text: String) -> Assignment {
-    let total = text.encode_utf16().count();
-    Assignment {
-        text,
-        size: PromptSize {
-            total,
-            sections: BTreeMap::from([("batch", total)]),
-        },
-    }
+/// A body rendered outside the ordinary prompt, under the same scratch bindings.
+fn scratch_assignment(
+    bindings: ScratchBindings<'_>,
+    section: &'static str,
+    body: &str,
+) -> Assignment {
+    AssignmentBuilder::default()
+        .scratch(bindings)
+        .section(section, |text| {
+            text.push('\n');
+            text.push_str(body);
+        })
+        .finish()
+}
+
+pub(super) fn batch_assignment(bindings: ScratchBindings<'_>, text: &str) -> Assignment {
+    scratch_assignment(bindings, "batch", text)
 }
 
 pub(super) fn report_reminder(
@@ -184,6 +223,7 @@ pub(super) fn report_reminder(
     prior: &Run,
     command: &Path,
     ticket: &Path,
+    bindings: ScratchBindings<'_>,
 ) -> Assignment {
     let launch = prior.launch();
     let callback = bound_command(command, "report", ticket);
@@ -221,14 +261,7 @@ pub(super) fn report_reminder(
             "If you cannot report a completed result, use a planner question with the concrete reason and next step.\n"
         });
     }
-    let total = text.encode_utf16().count();
-    Assignment {
-        text,
-        size: PromptSize {
-            total,
-            sections: BTreeMap::from([("report", total)]),
-        },
-    }
+    scratch_assignment(bindings, "report", &text)
 }
 
 /// Writes the result shapes a reminder repeats. It calls the same helpers as the
@@ -243,16 +276,19 @@ fn write_reminder_shapes(text: &mut String, task: &Task, review_head: Option<&He
         Some(head) => write_review_shapes(text, head),
         None => write_work_shape(text, task.pull_request().map(|pr| pr.url.as_str())),
     }
-    text.push_str(PLANNER_QUESTION);
+    write_question(text);
+}
+
+fn write_question(text: &mut String) {
+    let _ = writeln!(text, "Planner question: {}", ReportKind::Question.example());
 }
 
 fn write_work_shape(text: &mut String, pr_url: Option<&str>) {
-    let example = serde_json::json!({"work": {
-        "url": pr_url.unwrap_or("https://github.com/OWNER/REPO/pull/NUMBER"),
-        "head": "FULL_SHA",
-        "summary": "ONE_SENTENCE_DESCRIBING_THE_CHANGE",
-    }});
-    let _ = writeln!(text, "Ready for review: {example}");
+    let kind = ReportKind::Work {
+        url: pr_url,
+        head: None,
+    };
+    let _ = writeln!(text, "Ready for review: {}", kind.example());
 }
 
 fn write_review_shapes(text: &mut String, head: &Head) {
@@ -260,34 +296,37 @@ fn write_review_shapes(text: &mut String, head: &Head) {
         ("Approve", Review::Approve),
         ("Request changes", Review::Changes),
     ] {
-        let mut example = serde_json::json!({"review": {
-            "head": head, "decision": decision, "summary": "FULL_FINDINGS",
-            "finding_titles": if decision == Review::Changes { vec!["SHORT_TITLE_FOR_EACH_FINDING"] } else { vec![] },
-        }});
-        if decision == Review::Changes {
-            example["review"]["no_code_defect"] = false.into();
-        }
-        let _ = writeln!(text, "{label}: {example}");
+        let kind = ReportKind::Review {
+            decision,
+            head: Some(head),
+        };
+        let _ = writeln!(text, "{label}: {}", kind.example());
     }
 }
 
 fn write_report_only_shapes(text: &mut String, lane: Option<&str>) {
     if let Some(key) = lane {
-        let example = serde_json::json!({"report_ready": {
-            "artifact": {"key": key, "version": 1, "digest": "DIGEST"},
-            "headline": "HEADLINE",
-            "summary": "SUMMARY",
-            "head": "FULL_SHA",
-        }});
+        let kind = ReportKind::ReportReady {
+            lane: Some(key),
+            head: None,
+        };
         let _ = writeln!(
             text,
-            "Report ready: {example} (replace the example version with the returned version)."
+            "Report ready: {} (replace the example version with the returned version).",
+            kind.example()
         );
     } else {
-        text.push_str("Report ready: {\"report_ready\":{\"headline\":\"HEADLINE\",\"summary\":\"FINDINGS\"}}\n");
+        let kind = ReportKind::ReportReady {
+            lane: None,
+            head: None,
+        };
+        let _ = writeln!(text, "Report ready: {}", kind.example());
     }
-    text.push_str(
-        "Blocked: {\"blocked\":{\"summary\":\"REASON\"}}\nError: {\"error\":{\"summary\":\"REASON\"}}\n",
+    let _ = writeln!(
+        text,
+        "Blocked: {}\nError: {}",
+        ReportKind::Blocked.example(),
+        ReportKind::Error.example()
     );
 }
 
@@ -322,19 +361,6 @@ pub(super) fn lane_document_path(key: &str) -> PathBuf {
     }
     file.push_str(".md");
     Path::new("lane-documents").join(file)
-}
-
-fn section(
-    sections: &mut BTreeMap<&'static str, usize>,
-    name: &'static str,
-    text: &mut String,
-    write: impl FnOnce(&mut String),
-) {
-    let before = text.len();
-    write(text);
-    if text.len() > before {
-        sections.insert(name, text[before..].encode_utf16().count());
-    }
 }
 
 /// What one launch works on, fixed when its run is reserved.
@@ -433,40 +459,32 @@ impl Prompt<'_> {
             Role::Worker => "Worker",
             Role::Reviewer => "Reviewer",
         };
-        let mut text = self.identity(role);
-        let mut sections = BTreeMap::from([("identity", text.encode_utf16().count())]);
         let task = &self.row.task;
-        section(&mut sections, "history", &mut text, |text| {
-            self.write_history(text, pr_description);
-        });
-        section(&mut sections, "lane", &mut text, |text| {
-            self.write_lane_context(text);
-        });
-        section(&mut sections, "laneDocuments", &mut text, |text| {
-            self.write_lane_documents(text);
-        });
-        section(&mut sections, "brief", &mut text, |text| {
-            Self::write_brief(text, task.brief());
-        });
-        section(&mut sections, "standingRules", &mut text, |text| {
-            text.push_str("\nKeep the Nucleus-held brief unchanged. Stay on the assigned branch. Never push to another branch or repository. Report only through this run's binding.\n");
-            text.push_str(FOREGROUND_RULE);
-            text.push('\n');
-        });
-        section(&mut sections, "report", &mut text, |text| {
-            self.write_report(text);
-        });
-        section(&mut sections, "roleInstructions", &mut text, |text| {
-            write_protocol(text, self.target.role());
-        });
-        let size = PromptSize {
-            total: sections.values().sum(),
-            sections,
-        };
-        Assignment { text, size }
+        AssignmentBuilder::default()
+            // The identity is split around the scratch bindings it carries.
+            .section("identity", |text| self.identity_head(text, role))
+            .scratch(ScratchBindings {
+                scratch: self.scratch,
+                test_temp: self.test_temp,
+            })
+            .section("identity", |text| self.identity_tail(text, role))
+            .section("history", |text| self.write_history(text, pr_description))
+            .section("lane", |text| self.write_lane_context(text))
+            .section("laneDocuments", |text| self.write_lane_documents(text))
+            .section("brief", |text| Self::write_brief(text, task.brief()))
+            .section("standingRules", |text| {
+                text.push_str("\nKeep the Nucleus-held brief unchanged. Stay on the assigned branch. Never push to another branch or repository. Report only through this run's binding.\n");
+                text.push_str(FOREGROUND_RULE);
+                text.push('\n');
+            })
+            .section("report", |text| self.write_report(text))
+            .section("roleInstructions", |text| {
+                write_protocol(text, self.target.role());
+            })
+            .finish()
     }
 
-    fn identity(&self, section: &str) -> String {
+    fn identity_head(&self, text: &mut String, section: &str) {
         let task = &self.row.task;
         let identity = task.identity();
         let reference = self.row.reference();
@@ -487,16 +505,19 @@ impl Prompt<'_> {
                 (None, _) => "Implementation",
             },
         };
-        let mut text = format!(
-            "Nucleus {section} assignment\n\n{reference}: {title}\nAssignment: {assignment}\nTask ID: {}\nRun ID: {}\nRepository: {}\nCheckout: {}\nBranch: {}\nBase: {base}\nRun scratch: {}\nKeep all run scratch inside this directory; never create folders elsewhere under the scratch namespace.\n",
+        let _ = write!(
+            text,
+            "Nucleus {section} assignment\n\n{reference}: {title}\nAssignment: {assignment}\nTask ID: {}\nRun ID: {}\nRepository: {}\nCheckout: {}\nBranch: {}\nBase: {base}\n",
             identity.id,
             self.instance,
             identity.repository,
             self.checkout.display(),
             self.branch,
-            self.scratch.display(),
         );
-        write_test_temp(&mut text, self.test_temp);
+    }
+
+    fn identity_tail(&self, text: &mut String, section: &str) {
+        let task = &self.row.task;
         if let Some(head) = self.target.checkout_head() {
             let _ = writeln!(text, "Checkout head: {head}");
         }
@@ -510,9 +531,9 @@ impl Prompt<'_> {
         if matches!(self.target, LaunchTarget::Worker { .. })
             && let Some(number) = self.row.number
         {
+            let title = crate::titles::brief_title(task);
             let _ = writeln!(text, "PR title: {number:03}: {title}");
         }
-        text
     }
 
     fn write_history(&self, text: &mut String, pr_description: Option<&str>) {
@@ -724,7 +745,7 @@ impl Prompt<'_> {
             }
             LaunchTarget::WaveReview { head } => write_verdict(text, head),
         }
-        text.push_str(PLANNER_QUESTION);
+        write_question(text);
     }
 
     fn write_report_only(&self, text: &mut String, report: &ReportTask) {
@@ -937,9 +958,14 @@ mod tests {
         let head: Head = HEAD.parse().unwrap();
         let command = Path::new("/bin/nucleus");
         let ticket = Path::new("/scratch/ticket");
+        let bindings = ScratchBindings {
+            scratch: Path::new("/scratch/run"),
+            test_temp: Path::new("/fixture/temp"),
+        };
 
         let (worker, _, _) = crate::tests::reservation("worker", Entry::Brief, &head);
-        let text = report_reminder(&worker, worker.run().unwrap(), command, ticket).text;
+        let text = report_reminder(&worker, worker.run().unwrap(), command, ticket, bindings).text;
+        assert!(text.starts_with("Run scratch: /scratch/run\n"));
         assert!(matches!(
             serde_json::from_str::<Report>(&example(&text, "Ready for review: ")).unwrap(),
             Report::Work(_),
@@ -951,7 +977,14 @@ mod tests {
 
         // The fixture names the reviewer thread after the id, so the id must not be "reviewer".
         let (reviewer, _, _) = crate::tests::reserved_reviewer("reminder", &head);
-        let text = report_reminder(&reviewer, reviewer.run().unwrap(), command, ticket).text;
+        let text = report_reminder(
+            &reviewer,
+            reviewer.run().unwrap(),
+            command,
+            ticket,
+            bindings,
+        )
+        .text;
         for (label, expected) in [
             ("Approve: ", Review::Approve),
             ("Request changes: ", Review::Changes),
@@ -970,7 +1003,14 @@ mod tests {
             "fixture".into(),
             Some(("qa".into(), head.clone())),
         );
-        let text = report_reminder(&report.task, reviewer.run().unwrap(), command, ticket).text;
+        let text = report_reminder(
+            &report.task,
+            reviewer.run().unwrap(),
+            command,
+            ticket,
+            bindings,
+        )
+        .text;
         assert!(matches!(
             serde_json::from_str::<Report>(&example(&text, "Report ready: ")).unwrap(),
             Report::ReportReady(_),
@@ -1007,7 +1047,17 @@ mod tests {
                     crate::tests::reserved_reviewer("reminder", &HEAD.parse().unwrap());
                 let command = Path::new("/bin/nucleus");
                 prompts.push(
-                    report_reminder(&row.task, reserved.run().unwrap(), command, command).text,
+                    report_reminder(
+                        &row.task,
+                        reserved.run().unwrap(),
+                        command,
+                        command,
+                        ScratchBindings {
+                            scratch: Path::new("/scratch/run"),
+                            test_temp: Path::new("/fixture/temp"),
+                        },
+                    )
+                    .text,
                 );
             }
         }

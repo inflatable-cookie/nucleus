@@ -324,6 +324,7 @@ export function Button({
   wrap = false,
   joined,
   softPill = false,
+  armedTestID,
 }: {
   text: string;
   label?: string;
@@ -344,9 +345,21 @@ export function Button({
     | "end";
   /** A soft pill (nucleus#1909): the resting, hover and selected `pillWash` fills
    * instead of the accent and raised ones, for tabs and segmented controls. */ softPill?: boolean;
+  /** The test id the enabled button carries once it is armed (see below). */
+  armedTestID?: string;
 }) {
   const [hovered, setShowHint] = useState(false);
   const focus = useFocusVisible();
+  // React Native Web gives the press responder a button's `disabled` flag in a
+  // passive effect, so the commit that re-enables a button can leave a window
+  // where it looks enabled but swallows its first click. This effect runs after
+  // the responder's own, so recording the flip here marks the first click that
+  // will register. A caller that needs to wait for that point names it with
+  // `armedTestID`.
+  const [armed, setArmed] = useState(!disabled);
+  useEffect(() => {
+    setArmed(!disabled);
+  }, [disabled]);
   // Keyboard focus shows the tooltip; the focus a dialog hands its first control after a click does not.
   const showHint = hovered || focus.visible;
   const anchor = useRef<ViewInstance | null>(null);
@@ -391,6 +404,7 @@ export function Button({
   return (
     <Pressable
       ref={anchor}
+      testID={armed && !disabled ? armedTestID : undefined}
       accessibilityRole={checked === undefined ? "button" : "switch"}
       accessibilityLabel={label ?? text}
       accessibilityHint={iconOnly ? text : hint}

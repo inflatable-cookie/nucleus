@@ -8,6 +8,7 @@ pub mod durability;
 pub mod milestone_qa;
 mod model;
 pub mod profiles;
+mod run_protocol;
 
 pub use command::{Answer, Command, CommandError};
 pub use decision::{
@@ -25,3 +26,4 @@ pub use model::{
     ReportDelivery, ReportFailure, ReportTask, Review, Role, Run, Task, Threads, Verdict,
     WorkReport,
 };
+pub use run_protocol::{ReportKind, TICKET_COMMANDS};

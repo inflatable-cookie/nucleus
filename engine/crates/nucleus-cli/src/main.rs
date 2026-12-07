@@ -22,7 +22,9 @@ use std::{
 };
 
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
-use nucleus_core::{Answer, Authority, Command, Head, Phase, Report};
+use nucleus_core::{
+    Answer, Authority, Command, Head, Phase, Report, ReportKind, Review, TICKET_COMMANDS,
+};
 use nucleus_forge::GitHub;
 use nucleus_hosts::T3;
 use nucleus_service::{
@@ -295,21 +297,7 @@ enum RunAction {
         ticket: Option<PathBuf>,
     },
     /// Send a run report as JSON from stdin.
-    #[command(
-        long_about = "Send a run report as JSON from stdin. Use the shape your assignment names.
-
-Bodies, one object per report:
-  work          {\"work\":{\"url\":\"PR_URL\",\"head\":\"FULL_SHA\",\"summary\":\"...\",\"code_changed\":true}}
-  review        {\"review\":{\"head\":\"FULL_SHA\",\"decision\":\"approve|changes\",\"summary\":\"...\",\"finding_titles\":[],\"no_code_defect\":false}}
-  report_ready  {\"report_ready\":{\"headline\":\"...\",\"summary\":\"...\",\"head\":\"FULL_SHA\"}}
-  question      {\"question\":{\"prompt\":\"CONTEXT AND RECOMMENDATION\",\"options\":[\"FIRST CHOICE\",\"SECOND CHOICE\"]}}
-  blocked       {\"blocked\":{\"summary\":\"REASON\"}}
-  error         {\"error\":{\"summary\":\"REASON\"}}
-
-Send code_changed:false only for an unchanged head that needed no code change; never after changing code.
-Report-only lanes add artifact {key, version, digest} to report_ready.
-Exit status zero means accepted. Retry the identical JSON after a transport failure."
-    )]
+    #[command(long_about = report_help())]
     Report {
         #[arg(long)]
         ticket: PathBuf,
@@ -1235,12 +1223,67 @@ fn shard_command_path(
     Ok((method, path, body))
 }
 
+/// The `report` help. Each body comes from the shape `nucleus-core` accepts, so the
+/// help cannot drift from what the engine parses.
+fn report_help() -> String {
+    use std::fmt::Write as _;
+
+    let rows = [
+        (
+            "work",
+            ReportKind::Work {
+                url: None,
+                head: None,
+            },
+        ),
+        (
+            "review",
+            ReportKind::Review {
+                decision: Review::Approve,
+                head: None,
+            },
+        ),
+        (
+            "review",
+            ReportKind::Review {
+                decision: Review::Changes,
+                head: None,
+            },
+        ),
+        (
+            "report_ready",
+            ReportKind::ReportReady {
+                lane: None,
+                head: None,
+            },
+        ),
+        ("question", ReportKind::Question),
+        ("blocked", ReportKind::Blocked),
+        ("error", ReportKind::Error),
+    ];
+    let mut text = String::from(
+        "Send a run report as JSON from stdin. Use the shape your assignment names.\n\nBodies, one object per report:\n",
+    );
+    for (label, kind) in rows {
+        let _ = writeln!(text, "  {label:<13} {}", kind.example());
+    }
+    text.push_str(
+        "\nSend code_changed:false only for an unchanged head that needed no code change; never after changing code.\nReport-only lanes add artifact {key, version, digest} to report_ready.\nExit status zero means accepted. Retry the identical JSON after a transport failure.",
+    );
+    text
+}
+
 /// What a run ticket can do instead of a control command. A role shell carries its ticket as a
 /// `--ticket` path, not an environment variable, so a missing control key names this route too.
-const RUN_TICKET_ROUTE: &str = "a run ticket cannot make this control command, so use report, worker-notice, stage-report or papercut with the ticket";
+fn run_ticket_route() -> String {
+    format!(
+        "a run ticket cannot make this control command, so use {} with the ticket",
+        TICKET_COMMANDS.join(", ")
+    )
+}
 
 fn control_key_for_caller() -> Result<[u8; 32]> {
-    control_key(CONTROL_KEY).map_err(|error| format!("{error}; {RUN_TICKET_ROUTE}").into())
+    control_key(CONTROL_KEY).map_err(|error| format!("{error}; {}", run_ticket_route()).into())
 }
 
 fn run_ticket_present() -> bool {
@@ -1254,7 +1297,7 @@ fn control_caller() -> Result<([u8; 32], Option<String>)> {
     // Without the machine-local T3 caller credential, the control key identifies the caller.
     if env::var_os(T3_CALLER_KEY).is_none() || (actor.trim().is_empty() && host.trim().is_empty()) {
         if env::var_os(CONTROL_KEY).is_none() && run_ticket_present() {
-            return Err(RUN_TICKET_ROUTE.into());
+            return Err(run_ticket_route().into());
         }
         return Ok((control_key_for_caller()?, None));
     }
@@ -1262,7 +1305,7 @@ fn control_caller() -> Result<([u8; 32], Option<String>)> {
         return Err("T3 caller identity requires the host's thread ID and desktop scope".into());
     }
     if run_ticket_present() {
-        return Err(RUN_TICKET_ROUTE.into());
+        return Err(run_ticket_route().into());
     }
     Ok((control_key(T3_CALLER_KEY)?, Some(actor.trim().into())))
 }

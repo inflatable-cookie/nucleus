@@ -182,13 +182,10 @@ test("the built dark Board shows runways and resumes operator gates", async () =
     );
     control(label, root)?.click();
   };
-  // Issue one click only once the press responder is armed. React Native
-  // Web hands the responder its latest `disabled` flag in a passive effect,
-  // so the commit that re-enables Resume leaves a window where the button
-  // looks enabled but still swallows clicks. The lane control records the
-  // flip in its own parent effect, which always runs after the responder's
-  // child effect, so `data-testid="resume-armed"` proves one click will
-  // register.
+  // Issue one click only once the press responder is armed. Button marks
+  // the first enabled commit with `armedTestID` after its own effect, which
+  // runs after the press responder's passive effect, so
+  // `data-testid="resume-armed"` proves one click will register.
   const clickArmed = async (label: string) => {
     await eventually(
       () => control(label)?.closest('[data-testid="resume-armed"]'),

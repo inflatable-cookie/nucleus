@@ -1741,7 +1741,9 @@ fn a_run_ticket_refused_for_a_planner_command_names_the_commands_it_can_use() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("use report, worker-notice, stage-report or papercut"),
+        stderr.contains(
+            "use report, worker-notice, papercut, stage-report, next, watch, unwatch, lane.get, lane.put",
+        ),
         "{stderr}"
     );
     assert!(!stderr.contains("NUCLEUS_ENGINE_CONTROL_KEY"), "{stderr}");
@@ -1764,7 +1766,9 @@ fn a_role_shell_without_a_ticket_variable_still_names_the_run_ticket_commands() 
         "{stderr}"
     );
     assert!(
-        stderr.contains("use report, worker-notice, stage-report or papercut"),
+        stderr.contains(
+            "use report, worker-notice, papercut, stage-report, next, watch, unwatch, lane.get, lane.put",
+        ),
         "{stderr}"
     );
 }

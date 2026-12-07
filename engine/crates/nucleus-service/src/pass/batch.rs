@@ -9,8 +9,8 @@ use nucleus_store::batch::{Execution, ItemResult, WaveChange, WavePage};
 use serde::Deserialize;
 
 use nucleus_core::{
-    Action, Forge, Head, Host, Observation, Observed, Phase, Report, Review, Run, RunState,
-    Verdict, WaitReason, Workspace,
+    Action, Forge, Head, Host, Observation, Observed, Phase, Report, ReportKind, Review, Run,
+    RunState, Verdict, WaitReason, Workspace,
 };
 use nucleus_hosts::{Binding, HostError, ParentRun, TaskHost};
 use nucleus_store::{StoreError, TaskRow};
@@ -20,7 +20,7 @@ use super::RetireMode;
 use crate::{
     Service, ServiceError, event,
     project::ProjectRoute,
-    prompt::{Assignment, bound_command},
+    prompt::{Assignment, ScratchBindings, batch_assignment, bound_command},
     volume::Limit,
 };
 
@@ -37,6 +37,11 @@ struct ScratchCheckpoint {
     checkpoint: WaveCheckpoint,
 }
 
+/// The `wave_complete` body a wave worker sends for `wave`.
+fn wave_complete_example(wave: i64) -> serde_json::Value {
+    ReportKind::WaveComplete { wave, head: None }.example()
+}
+
 impl Service {
     pub(super) async fn batch_worker_assignment(
         &self,
@@ -44,7 +49,7 @@ impl Service {
         row: &TaskRow,
         checkout: &Checkout<'_>,
         workspace: &Observed<Workspace>,
-        scratch: &Path,
+        bindings: ScratchBindings<'_>,
         ticket: &Path,
     ) -> Result<Option<BatchAssignment>, ServiceError> {
         if !shard.phase.wave_worker() && shard.phase != ShardPhase::PrPublishing {
@@ -67,7 +72,7 @@ impl Service {
                 &state.store,
                 shard,
                 row,
-                scratch,
+                bindings,
                 &callback,
                 text,
                 brief,
@@ -86,16 +91,16 @@ impl Service {
         };
         let page = shard.page(&parent, config.shard_count, initial, pending, previous)?;
         let name = "wave.json";
+        let wave_example = wave_complete_example(page.wave_number);
         let _ = write!(
             text,
-            "Wave {} of shard {}. Work on the items in `{}`. Its previous verified head is {}. The `completedInWave` entries are settled. Before editing, inspect `git status` and commits since the verified head. For a resumed wave, preserve existing work and recover its outcomes.\n\n             Commit changes locally on this branch. Each wave commit must carry a `Nucleus-Wave-Checkpoint` Git trailer with JSON keys `task`, `shard`, `wave`, `done` (item IDs), `skipped` and `failed` (objects with `id` and `reason`). Use task ID {}, shard {}, wave {}. You may also write `wave-checkpoint.json` beside the wave file with the same fields and the exact `head`.\n\n             Leave the checkout clean. Send `{{\"wave_complete\":{{\"wave\":{},\"head\":\"FULL_SHA\",\"done_ids\":[],\"skipped\":[],\"failed\":[],\"context_pressure\":false,\"summary\":\"SUMMARY\"}}}}` on stdin to `{callback}`. Cover each listed item exactly once. Set `context_pressure` if the next wave needs a fresh thread. The ticket is a credential; never write the report to it. Exit status zero means accepted. End the turn after reporting. Keep all work local until publication is assigned.\n\n",
+            "Wave {} of shard {}. Work on the items in `{}`. Its previous verified head is {}. The `completedInWave` entries are settled. Before editing, inspect `git status` and commits since the verified head. For a resumed wave, preserve existing work and recover its outcomes.\n\n             Commit changes locally on this branch. Each wave commit must carry a `Nucleus-Wave-Checkpoint` Git trailer with JSON keys `task`, `shard`, `wave`, `done` (item IDs), `skipped` and `failed` (objects with `id` and `reason`). Use task ID {}, shard {}, wave {}. You may also write `wave-checkpoint.json` beside the wave file with the same fields and the exact `head`.\n\n             Leave the checkout clean. Send `{wave_example}` on stdin to `{callback}`. Cover each listed item exactly once. Set `context_pressure` if the next wave needs a fresh thread. The ticket is a credential; never write the report to it. Exit status zero means accepted. End the turn after reporting. Keep all work local until publication is assigned.\n\n",
             page.wave_number,
             shard.index,
-            scratch.join(name).display(),
+            bindings.scratch.join(name).display(),
             page.prev_wave_head,
             shard.task,
             shard.index,
-            page.wave_number,
             page.wave_number,
         );
         if page.is_exception_sweep {
@@ -140,7 +145,7 @@ impl Service {
         let _ = writeln!(text, "\n{brief}");
         let artifact = serde_json::to_vec(&page).map_err(StoreError::from)?;
         Ok(Some(BatchAssignment {
-            assignment: crate::prompt::batch_assignment(text),
+            assignment: batch_assignment(bindings, &text),
             page: Some(page),
             artifact: (name, artifact),
         }))
@@ -150,7 +155,7 @@ impl Service {
         store: &nucleus_store::Store,
         shard: &Execution,
         row: &TaskRow,
-        scratch: &Path,
+        bindings: ScratchBindings<'_>,
         callback: &str,
         mut text: String,
         brief: &str,
@@ -173,11 +178,11 @@ impl Service {
         let _ = write!(
             text,
             "Publish this shard at {head}. Leave the checkout clean. Find and reuse any open PR for this exact branch before opening one non-draft PR. Use the branch name after `origin/` as the PR base. Push only this branch. Use `{}` to summarize completed work and include a Batch Exceptions section listing every failed and skipped item, its attempt count, and its latest note. Report the exact clean published head as `{{\"work\":{{\"head\":\"FULL_SHA\",\"url\":\"PR_URL\",\"summary\":\"SUMMARY\"}}}}` on stdin to `{callback}`. The ticket is a credential; never write the report to it. Exit status zero means accepted.\n\n{brief}\n",
-            scratch.join(name).display(),
+            bindings.scratch.join(name).display(),
         );
         let artifact = serde_json::to_vec(&summary).map_err(StoreError::from)?;
         Ok(Some(BatchAssignment {
-            assignment: crate::prompt::batch_assignment(text),
+            assignment: batch_assignment(bindings, &text),
             page: None,
             artifact: (name, artifact),
         }))
@@ -187,7 +192,7 @@ impl Service {
         &self,
         shard: &Execution,
         head: &Head,
-        scratch: &Path,
+        bindings: ScratchBindings<'_>,
         ticket: &Path,
         checkout: &Checkout<'_>,
         shared_model: Option<&str>,
@@ -212,10 +217,10 @@ impl Service {
             shard.index,
             shard.wave,
             checkout.path().display(),
-            scratch.join(name).display(),
+            bindings.scratch.join(name).display(),
         );
         Ok(BatchAssignment {
-            assignment: crate::prompt::batch_assignment(text),
+            assignment: batch_assignment(bindings, &text),
             page: None,
             artifact: (name, serde_json::to_vec(&page).map_err(StoreError::from)?),
         })

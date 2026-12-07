@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { Text, View } from "react-native";
 import { Button, LabelHelp, TextLink, muted, type Colors } from "./controls";
 import { roles, space } from "./design";
@@ -34,16 +34,6 @@ export function LaneRunwayProgress({
   const [submitted, setSubmitted] = useState<string | null>(null);
   const current = runway.items.find((item) => item.status === "current");
   const resumeDisabled = busy || submitted === current?.id;
-  // The press responder inside Button only receives the latest `disabled`
-  // flag in a passive effect, so the commit that re-enables Resume leaves a
-  // window where the button looks enabled but still swallows clicks. React
-  // always flushes child effects before parent effects, so recording the
-  // flip here proves the responder is armed. The board test waits for this
-  // signal before issuing its single post-refresh click.
-  const [resumeArmed, setResumeArmed] = useState(false);
-  useEffect(() => {
-    setResumeArmed(!resumeDisabled);
-  }, [resumeDisabled]);
   const wave = runway.tasks.filter((task) =>
     ["queued", "working", "reviewing", "merging"].includes(task.phase),
   );
@@ -162,17 +152,14 @@ export function LaneRunwayProgress({
         runway.state === "waiting_at_gate" &&
         current?.type === "gate" &&
         current.kind && (
-          <View
-            testID={resumeArmed && !resumeDisabled ? "resume-armed" : undefined}
-          >
-            <Button
-              c={c}
-              text="Resume"
-              label="Resume lane at gate"
-              disabled={resumeDisabled}
-              onPress={() => void resume()}
-            />
-          </View>
+          <Button
+            c={c}
+            text="Resume"
+            label="Resume lane at gate"
+            disabled={resumeDisabled}
+            armedTestID="resume-armed"
+            onPress={() => void resume()}
+          />
         )}
       {submitted && !busy && current?.id === submitted && onRefresh && (
         <Button

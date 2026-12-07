@@ -38,7 +38,10 @@ use crate::{
     event, now_ms,
     profiles::{LaunchSelection, SelectedLaunch},
     project::ProjectRoute,
-    prompt::{Assignment, LaneContext, LaunchTarget, Prompt, PromptSize, report_reminder},
+    prompt::{
+        Assignment, LaneContext, LaunchTarget, Prompt, PromptSize, ScratchBindings,
+        batch_assignment, report_reminder,
+    },
     schedule::{self, Priority},
     scratch, ticket,
     volume::{Limit, Step},
@@ -1535,6 +1538,10 @@ impl Service {
             .reserve_run_scratch(&identity.id, checkout, &instance, route.test_temp)
             .await?;
         let scratch = run_scratch.path;
+        let bindings = ScratchBindings {
+            scratch: &scratch,
+            test_temp: &test_temp,
+        };
         let profile = &selected.native;
         let shard = self.batch_execution(&identity.id).await?;
         let batch = match (shard.as_ref(), &target) {
@@ -1544,7 +1551,7 @@ impl Service {
                     row,
                     checkout,
                     &observation.workspace,
-                    &scratch,
+                    bindings,
                     &ticket_path,
                 )
                 .await?
@@ -1553,7 +1560,7 @@ impl Service {
                 self.batch_review_assignment(
                     shard,
                     head,
-                    &scratch,
+                    bindings,
                     &ticket_path,
                     checkout,
                     selected.intent.shared_model(),
@@ -1565,11 +1572,7 @@ impl Service {
         let (lanes, dependencies, readable_reports) = self.prompt_context(row, &route).await?;
         let wave_review = matches!(target, LaunchTarget::WaveReview { .. });
         let (assignment, page, artifact) = if let Some(batch) = batch {
-            (
-                batch.assignment.with_scratch(&scratch, &test_temp),
-                batch.page,
-                Some(batch.artifact),
-            )
+            (batch.assignment, batch.page, Some(batch.artifact))
         } else {
             let assignment = {
                 let description = self.revision_description(task, checkout, &target).await;
@@ -1791,6 +1794,10 @@ impl Service {
             .reserve_run_scratch(&task.identity().id, checkout, &instance, route.test_temp)
             .await?;
         let scratch = run_scratch.path;
+        let bindings = ScratchBindings {
+            scratch: &scratch,
+            test_temp: &test_temp,
+        };
         let assignment = if let Some(shard) = self.batch_execution(&task.identity().id).await?
             && shard.phase.wave_worker()
         {
@@ -1801,16 +1808,18 @@ impl Service {
                 .ok_or(ServiceError::Ticket)?;
             let callback =
                 crate::prompt::bound_command(&self.report_command, "report", &ticket_path);
-            crate::prompt::batch_assignment(format!(
-                "Recover the actual result for shard {} wave {} from `{}` and the current checkout. Do not redo work. If the complete result can be proven and the checkout is clean, send the same wave_complete JSON format on stdin to `{callback}`. Exit status zero means accepted. If the result is incomplete, end this turn and the engine will reconcile it.",
-                shard.index,
-                shard.wave,
-                directory.join("wave.json").display()
-            ))
+            batch_assignment(
+                bindings,
+                &format!(
+                    "Recover the actual result for shard {} wave {} from `{}` and the current checkout. Do not redo work. If the complete result can be proven and the checkout is clean, send the same wave_complete JSON format on stdin to `{callback}`. Exit status zero means accepted. If the result is incomplete, end this turn and the engine will reconcile it.",
+                    shard.index,
+                    shard.wave,
+                    directory.join("wave.json").display()
+                ),
+            )
         } else {
-            report_reminder(task, prior, &self.report_command, &ticket_path)
-        }
-        .with_scratch(&scratch, &test_temp);
+            report_reminder(task, prior, &self.report_command, &ticket_path, bindings)
+        };
         let binding = self.checkout_binding(task.identity(), &route, checkout)?;
         let mut inputs =
             T3::prepare_report_reminder(prior, &binding, &instance, now_ms(), &assignment.text)?;

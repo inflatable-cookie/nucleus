@@ -12,6 +12,13 @@ use serde_json::json;
 use super::*;
 use crate::tests::{Due, REPOSITORY, create_fixture_commit, git, registry_fixture};
 
+fn bindings(scratch: &Path) -> crate::prompt::ScratchBindings<'_> {
+    crate::prompt::ScratchBindings {
+        scratch,
+        test_temp: Path::new("test-temp"),
+    }
+}
+
 const PARENT: &str = "t-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 async fn fixture(
@@ -116,7 +123,7 @@ async fn reserve_wave(
             &row,
             checkout,
             &observed.workspace,
-            &scratch,
+            bindings(&scratch),
             &ticket,
         )
         .await
@@ -695,7 +702,7 @@ async fn reserve_pr_role(
             .unwrap();
         let head = task.wave_review_head().unwrap();
         let assignment = service
-            .batch_review_assignment(&shard, head, &scratch, &ticket, checkout, None)
+            .batch_review_assignment(&shard, head, bindings(&scratch), &ticket, checkout, None)
             .await
             .unwrap();
         let base = shard.review_base().unwrap();
@@ -719,7 +726,7 @@ async fn reserve_pr_role(
                 row,
                 checkout,
                 &observation.workspace,
-                &scratch,
+                bindings(&scratch),
                 &ticket,
             )
             .await
@@ -729,7 +736,7 @@ async fn reserve_pr_role(
         (assignment.assignment.size, Some(assignment.artifact))
     } else {
         (
-            crate::prompt::batch_assignment("fixture review".into()).size,
+            crate::prompt::batch_assignment(bindings(Path::new("scratch")), "fixture review").size,
             None,
         )
     };

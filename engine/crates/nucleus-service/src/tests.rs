@@ -708,6 +708,10 @@ fn report_reminder_continues_ordinary_work_and_preserves_the_review_verdict() {
             task.run().unwrap(),
             Path::new("nucleus"),
             Path::new("ticket"),
+            crate::prompt::ScratchBindings {
+                scratch: Path::new("scratch"),
+                test_temp: Path::new("test-temp"),
+            },
         );
         assert_eq!(
             reminder
