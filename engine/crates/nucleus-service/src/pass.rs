@@ -309,7 +309,7 @@ impl Service {
                     &run.launch().instance,
                     directory,
                     custody,
-                    scratch::volume_present,
+                    scratch::ready_test_temp_area,
                 )?;
             }
             let test_temp = found

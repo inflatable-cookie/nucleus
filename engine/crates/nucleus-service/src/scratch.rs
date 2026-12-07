@@ -24,7 +24,7 @@ pub(super) use run_root::task_id_from_instance;
 pub(super) use run_root::{
     ReclaimReport, RunScratch, RunScratchCursor, prepare_run_scratch, sweep_run_scratch,
 };
-pub(super) use test_temp::{TestTemp, prepare_test_temp, recover_test_temp, volume_present};
+pub(super) use test_temp::{TestTemp, prepare_test_temp, ready_test_temp_area, recover_test_temp};
 #[cfg(not(test))]
 pub(super) use test_temp::{collect_released_test_temp, release_test_temp};
 

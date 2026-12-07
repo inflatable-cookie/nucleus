@@ -264,9 +264,11 @@ disappears during a run, the recorded binding stays: while the volume is
 present Nucleus records the restored identity in the receipt and lease before
 it recreates the assigned path in place, and while the volume or Barge's state
 is unavailable it retries on the next pass rather than downgrading the run.
-The replacement is built beside the path with its marker inside and published
-with one rename, so a directory at that path always carries the marker of the
-restoration that created it. A recorded identity repeats across interruptions,
+A volume that came back without its scratch area is asked to rebuild the area
+through one allocation Barge hands straight back, so staging always has a
+verified parent. The replacement is then built beside the path with its marker
+inside and published with one rename, so a directory at that path always
+carries the marker of the restoration that created it. A recorded identity repeats across interruptions,
 and a marker left by a pass that stopped before recording it is adopted; a
 directory that carries neither is left alone, because recorded intent does not
 identify what now sits at the path, and an empty directory is not proof that
