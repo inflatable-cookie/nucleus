@@ -981,6 +981,7 @@ impl Service {
         host: &impl TaskHost,
     ) -> Result<(Observed<Host>, Option<HostError>, Option<serde_json::Value>), ServiceError> {
         let _step = Step::enter("observing the T3 run");
+        let _operation = self.volume.background.start("observing a T3 run");
         let mut limited = None;
         let mut limit_fact = None;
         let (state, activity, progress, error) = match host.observe_run(run, now_ms()).await {
@@ -1059,6 +1060,7 @@ impl Service {
     ) -> Result<(Forge, Option<PullTarget>, Option<Head>), ServiceError> {
         self.check_forge_ready()?;
         let _step = Step::enter("reading GitHub");
+        let _operation = self.volume.background.start("reading GitHub");
         let identity = task.identity();
         let route = self.ensure_project_route(identity).await?;
         route.binding(checkout)?;
@@ -2368,6 +2370,7 @@ impl Service {
         host: &impl TaskHost,
     ) -> Result<SendAttempt, ServiceError> {
         let _step = Step::enter("sending to T3");
+        let _operation = self.volume.background.start("sending to T3");
         let task = &row.task;
         let run = task.run().ok_or(ServiceError::Input)?;
         let _fence = self.effect(row).await?;
@@ -2914,6 +2917,7 @@ impl Service {
         if let Some(block) = earlier.and_then(|earlier| earlier.block(None, self.merge_now())) {
             return Ok(ControlFlow::Break(block));
         }
+        let _operation = self.volume.background.start("sending a GitHub merge");
         let mut claim = Ok(None);
         let slot = &mut claim;
         let attempt = self

@@ -363,8 +363,14 @@ observations. See
 The daemon supervises the scheduler and host watcher alongside HTTP serving.
 An unexpected return or panic from either task ends serving, cancels and joins
 the sibling task, and logs the failed task before the process exits with an
-error. A normal shutdown signal cancels and joins both tasks and records a
-clean exit.
+error. SIGTERM, SIGINT and SIGHUP close the listener and cancel both tasks.
+After one second, the engine logs the work still running, including named
+filesystem and blocking housekeeping calls. The engine has five seconds in
+total to stop, including runtime teardown. A clean exit is recorded after
+teardown. At the deadline, the watchdog sends SIGKILL to the engine and the
+supervisor records `signal 9 (KILL)`. The profile stays locked through shutdown.
+On startup, the engine logs that the previous run `ended unannounced` with that
+cause and reconciles interrupted work from durable state and current observations.
 
 The engine owns its durable database, settings, backups and credentials.
 Storage defaults to the internal drive. Worktrees, scratch and builds may use
