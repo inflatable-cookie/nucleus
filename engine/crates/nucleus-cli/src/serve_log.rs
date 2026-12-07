@@ -95,7 +95,7 @@ pub(super) fn line(message: fmt::Arguments<'_>) {
     write_line(io::stderr(), message);
 }
 
-pub(super) fn panic_line(message: fmt::Arguments<'_>) {
+pub(super) fn diagnostic_line(message: fmt::Arguments<'_>) {
     try_write_line(io::stderr(), message);
 }
 

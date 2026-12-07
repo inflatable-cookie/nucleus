@@ -2,6 +2,7 @@ mod ensure;
 mod mcp;
 mod planning;
 mod serve_log;
+mod shutdown;
 mod supervise;
 mod sweep_test_trash;
 mod t3_setup;
@@ -14,7 +15,7 @@ use std::{
     future::Future,
     io::{self, Read},
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    os::fd::AsFd,
+    os::fd::{AsFd, OwnedFd},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -25,7 +26,7 @@ use nucleus_core::{Answer, Authority, Command, Head, Phase, Report};
 use nucleus_forge::GitHub;
 use nucleus_hosts::T3;
 use nucleus_service::{
-    Controller, MAX_BRIEF_BYTES, ReportTicket, Service, check_brief_size,
+    BackgroundWork, Controller, MAX_BRIEF_BYTES, ReportTicket, Service, check_brief_size,
     router_with_board_and_t3_callers, router_with_t3_callers,
 };
 use nucleus_store::{EngineSettings, Hosts, SettingsFile, StoragePlacement};
@@ -39,6 +40,7 @@ use serde_json::{Value, json};
 use tokio::{
     net::TcpListener,
     signal::unix::{Signal, SignalKind, signal},
+    sync::oneshot,
     task::JoinSet,
     time::{self, Instant},
 };
@@ -430,8 +432,20 @@ fn print_all_help() -> Result<()> {
     Ok(())
 }
 
+fn main() -> Result<()> {
+    let mut serve_lock = None;
+    run(&mut serve_lock)?;
+    if serve_lock.is_some() {
+        // Tokio has stopped. Keep the profile locked until the process also
+        // abandons any detached filesystem work still running on native threads.
+        serve_log::finish(true)?;
+        std::process::exit(0);
+    }
+    Ok(())
+}
+
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn run(serve_lock: &mut Option<Arc<OwnedFd>>) -> Result<()> {
     if std::env::args().skip(1).collect::<Vec<_>>() == ["help", "--all"] {
         return print_all_help();
     }
@@ -464,12 +478,12 @@ async fn main() -> Result<()> {
             }
             EngineAction::Serve(args) => {
                 std::panic::set_hook(Box::new(|info| {
-                    serve_log::panic_line(format_args!(
+                    serve_log::diagnostic_line(format_args!(
                         "{}",
                         info.to_string().replace(['\r', '\n'], " ")
                     ));
                 }));
-                if let Err(error) = Box::pin(serve(
+                match Box::pin(serve(
                     endpoint,
                     args.home.as_deref(),
                     args.acp_provider,
@@ -481,11 +495,14 @@ async fn main() -> Result<()> {
                 ))
                 .await
                 {
-                    serve_log::line(format_args!(
-                        "{}",
-                        error.to_string().replace(['\r', '\n'], " ")
-                    ));
-                    std::process::exit(1);
+                    Ok(lock) => *serve_lock = Some(lock),
+                    Err(error) => {
+                        serve_log::line(format_args!(
+                            "{}",
+                            error.to_string().replace(['\r', '\n'], " ")
+                        ));
+                        std::process::exit(1);
+                    }
                 }
                 Ok(())
             }
@@ -571,14 +588,16 @@ async fn serve(
     actor: String,
     board_assets: Option<&Path>,
     #[cfg(test)] fixture: Option<tests::ServeFixture>,
-) -> Result<()> {
+) -> Result<Arc<OwnedFd>> {
     let started = Instant::now();
-    let signals = ShutdownSignals::new()?;
+    let work = BackgroundWork::default();
+    let signals = shutdown::listen(work.clone())?;
+    let initializing = work.start("engine initialization");
     loopback(endpoint)?;
     let settings = open_settings(home)?;
     let profile = settings.lock_profile()?;
     // Initialization can drop the service before there is an exit to record.
-    let _profile_lock = profile.retain_lock();
+    let profile_lock = profile.retain_lock();
     serve_log::start(settings.home())?;
     let result = async {
         let provider = provider.ok_or("supply the T3 ACP provider")?;
@@ -599,6 +618,7 @@ async fn serve(
         let command = env::current_exe()?.canonicalize()?;
         let service = Arc::new(
             Service::open_projects(profile, provider, host, forge, endpoint, command)?
+                .with_background_work(work.clone())
                 .with_inbox_from_env()?,
         );
         let api = match board_assets {
@@ -618,12 +638,20 @@ async fn serve(
             None => (TcpListener::bind(endpoint).await?, None),
         };
         let install = settings.clone();
+        let background = work.clone();
+        #[cfg(test)]
+        let launcher_probe = probe.clone();
         // Off the startup path, so it cannot delay readiness.
-        tokio::task::spawn_blocking(move || match install.configured_storage() {
-            Ok(storage) => t3_setup::refresh_launcher(&storage, endpoint),
-            Err(error) => serve_log::line(format_args!(
-                "Could not check the installed launchers: {error}"
-            )),
+        tokio::task::spawn_blocking(move || {
+            let _operation = background.start("refreshing installed launchers");
+            #[cfg(test)]
+            tests::hold_launcher(launcher_probe.as_deref());
+            match install.configured_storage() {
+                Ok(storage) => t3_setup::refresh_launcher(&storage, endpoint),
+                Err(error) => serve_log::line(format_args!(
+                    "Could not check the installed launchers: {error}"
+                )),
+            }
         });
         let watch = Arc::clone(&service);
         let scheduler = schedule(service);
@@ -632,25 +660,20 @@ async fn serve(
         let scheduler = tests::controlled_task(Box::pin(scheduler), probe.clone(), "scheduler");
         #[cfg(test)]
         let watcher = tests::controlled_task(Box::pin(watcher), probe, "watcher");
-        serve_http(tcp, api, scheduler, watcher, signals, started).await
+        drop(initializing);
+        serve_http(tcp, api, scheduler, watcher, signals, &work, started).await
     }
     .await;
-    finish_serve(started, &result)
-}
-
-fn finish_serve(started: Instant, result: &Result<()>) -> Result<()> {
     if let Err(error) = result {
         serve_log::line(format_args!(
             "Nucleus engine exited with an error after {:.3}s: {}",
             started.elapsed().as_secs_f64(),
             error.to_string().replace(['\r', '\n'], " ")
         ));
-    }
-    serve_log::finish(result.is_ok())?;
-    if result.is_err() {
+        serve_log::finish(false)?;
         std::process::exit(1);
     }
-    Ok(())
+    Ok(profile_lock)
 }
 
 struct ShutdownSignals {
@@ -682,13 +705,24 @@ async fn serve_http(
     api: axum::Router,
     scheduler: impl Future<Output = ()> + Send + 'static,
     watcher: impl Future<Output = ()> + Send + 'static,
-    mut signals: ShutdownSignals,
+    signal: oneshot::Receiver<&'static str>,
+    work: &BackgroundWork,
     started: Instant,
 ) -> Result<()> {
     let address = tcp.local_addr()?;
     let mut tasks = JoinSet::new();
-    let watcher_id = tasks.spawn(watcher).id();
-    tasks.spawn(scheduler);
+    let watching = work.start("host watcher");
+    let watcher_id = tasks
+        .spawn(async move {
+            let _watching = watching;
+            watcher.await;
+        })
+        .id();
+    let scheduling = work.start("scheduler");
+    tasks.spawn(async move {
+        let _scheduling = scheduling;
+        scheduler.await;
+    });
     serve_log::listening(address);
     let result = tokio::select! {
         biased;
@@ -704,13 +738,12 @@ async fn serve_http(
             }.into())
         },
         result = axum::serve(tcp, api) => result.map_err(Into::into),
-        signal = signals.next() => {
+        signal = signal => signal.map_err(Into::into).map(|signal| {
             serve_log::line(format_args!(
                 "Nucleus engine shutting down on {signal} after {:.3}s",
                 started.elapsed().as_secs_f64()
             ));
-            Ok(())
-        },
+        }),
     };
     tasks.shutdown().await;
     result
@@ -1376,6 +1409,7 @@ mod tests {
     use std::{
         env, fs,
         future::{Future, pending},
+        os::{fd::OwnedFd, unix::process::ExitStatusExt},
         path::{Path, PathBuf},
         sync::Arc,
         time::Duration,
@@ -1408,7 +1442,23 @@ mod tests {
         stop: Notify,
         stopping_task: Option<&'static str>,
         panic_message: Option<&'static str>,
+        hang_watcher: bool,
+        hang_launcher: bool,
+        stall_entered: Notify,
         running: PathBuf,
+    }
+
+    pub(super) fn hold_launcher(probe: Option<&ServeProbe>) {
+        if let Some(probe) = probe.filter(|probe| probe.hang_launcher) {
+            probe.stall_entered.notify_one();
+            hang();
+        }
+    }
+
+    fn hang() -> ! {
+        loop {
+            std::thread::park();
+        }
     }
 
     pub(super) async fn controlled_task(
@@ -1429,6 +1479,10 @@ mod tests {
                 .unwrap(),
         );
         probe.ready.wait().await;
+        if role == "watcher" && probe.hang_watcher {
+            probe.stall_entered.notify_one();
+            hang();
+        }
         if probe.stopping_task != Some(role) {
             pending::<()>().await;
         }
@@ -1438,68 +1492,97 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn serve_exits_and_reaps_background_tasks() {
+    #[test]
+    fn serve_exits_and_reaps_background_tasks() {
         const CHILD_HOME: &str = "NUCLEUS_TEST_SERVE_HOME";
         const CASE: &str = "NUCLEUS_TEST_SERVE_CASE";
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
         if let Some(home) = env::var_os(CHILD_HOME) {
-            serve_fixture(Path::new(&home), &env::var(CASE).unwrap()).await;
+            let _profile_lock =
+                runtime.block_on(serve_fixture(Path::new(&home), &env::var(CASE).unwrap()));
+            drop(runtime);
+            super::serve_log::finish(true).unwrap();
             return;
         }
 
-        for (case, code, disposition, diagnostic) in [
-            (
-                "watcher-return",
-                1,
-                b'F',
-                "host watcher stopped unexpectedly",
-            ),
-            ("watcher-panic", 1, b'F', "host watcher stopped"),
-            ("scheduler-panic", 1, b'F', "scheduler stopped"),
-            ("signal", 0, b'C', "shutting down on SIGTERM"),
-        ] {
-            let home = tempfile::tempdir().unwrap();
-            let output = timeout(
-                Duration::from_secs(10),
-                Command::new(env::current_exe().unwrap())
-                    .args(["--exact", "tests::serve_exits_and_reaps_background_tasks"])
-                    .env(CHILD_HOME, home.path().canonicalize().unwrap())
-                    .env(CASE, case)
-                    .env(CONTROL_KEY, hex::encode(KEY))
-                    .env(T3_CALLER_KEY, hex::encode([0x12; 32]))
-                    .env(T3_BEARER, "fixture-bearer")
-                    .env("NUCLEUS_ENGINE_GITHUB_TOKEN", "fixture-token")
-                    .env_remove("NUCLEUS_ENGINE_T3_RUNTIME_DESCRIPTOR")
-                    .env_remove("NUCLEUS_RUST_NATIVE_INBOX")
-                    .kill_on_drop(true)
-                    .output(),
-            )
-            .await
-            .unwrap_or_else(|_| panic!("serve did not exit for {case}"))
-            .unwrap();
-            let log = String::from_utf8_lossy(&output.stderr);
-            assert_eq!(output.status.code(), Some(code), "{case}: {log}");
-            let ending = log.lines().find(|line| line.contains(diagnostic));
-            let ending = ending.unwrap_or_else(|| panic!("{case}: {log}"));
-            if case.ends_with("-panic") {
-                assert!(ending.contains(&format!("fixture {case}")), "{log}");
+        runtime.block_on(async {
+            for (case, code, disposition, diagnostic) in [
+                (
+                    "watcher-return",
+                    Some(1),
+                    b'F',
+                    "host watcher stopped unexpectedly",
+                ),
+                ("watcher-panic", Some(1), b'F', "host watcher stopped"),
+                ("scheduler-panic", Some(1), b'F', "scheduler stopped"),
+                ("signal", Some(0), b'C', "shutting down on SIGTERM"),
+                ("stalled-watcher", None, b'R', "Active work: host watcher"),
+                (
+                    "stalled-launcher",
+                    None,
+                    b'R',
+                    "Active work: refreshing installed launchers",
+                ),
+            ] {
+                let home = tempfile::tempdir().unwrap();
+                let output = timeout(
+                    Duration::from_secs(10),
+                    Command::new(env::current_exe().unwrap())
+                        .args(["--exact", "tests::serve_exits_and_reaps_background_tasks"])
+                        .env(CHILD_HOME, home.path().canonicalize().unwrap())
+                        .env(CASE, case)
+                        .env(CONTROL_KEY, hex::encode(KEY))
+                        .env(T3_CALLER_KEY, hex::encode([0x12; 32]))
+                        .env(T3_BEARER, "fixture-bearer")
+                        .env("NUCLEUS_ENGINE_GITHUB_TOKEN", "fixture-token")
+                        .env_remove("NUCLEUS_ENGINE_T3_RUNTIME_DESCRIPTOR")
+                        .env_remove("NUCLEUS_RUST_NATIVE_INBOX")
+                        .kill_on_drop(true)
+                        .output(),
+                )
+                .await
+                .unwrap_or_else(|_| panic!("serve did not exit for {case}"))
+                .unwrap();
+                let log = String::from_utf8_lossy(&output.stderr);
+                assert_eq!(output.status.code(), code, "{case}: {log}");
+                if code.is_none() {
+                    assert_eq!(
+                        output.status.signal(),
+                        Some(Signal::SIGKILL as i32),
+                        "{case}: {log}"
+                    );
+                    assert!(
+                        log.contains("still shutting down on SIGTERM"),
+                        "{case}: {log}"
+                    );
+                }
+                let ending = log.lines().find(|line| line.contains(diagnostic));
+                let ending = ending.unwrap_or_else(|| panic!("{case}: {log}"));
+                if case.ends_with("-panic") {
+                    assert!(ending.contains(&format!("fixture {case}")), "{log}");
+                }
+                assert_eq!(
+                    fs::read(home.path().join("serve.last-run")).unwrap()[0],
+                    disposition,
+                    "{case}: {log}"
+                );
+                assert_eq!(
+                    fs::read_dir(home.path().join("running-tasks"))
+                        .unwrap()
+                        .next()
+                        .is_none(),
+                    case != "stalled-watcher",
+                    "{case}: background task cleanup"
+                );
             }
-            assert_eq!(
-                fs::read(home.path().join("serve.last-run")).unwrap()[0],
-                disposition,
-                "{case}: {log}"
-            );
-            assert!(
-                fs::read_dir(home.path().join("running-tasks"))
-                    .unwrap()
-                    .next()
-                    .is_none(),
-                "{case}: serve did not join every background task"
-            );
-        }
+        });
     }
 
-    async fn serve_fixture(home: &Path, case: &str) {
+    async fn serve_fixture(home: &Path, case: &str) -> Arc<OwnedFd> {
         let settings = SettingsFile::open(home).unwrap();
         let engine = settings.read::<EngineSettings>().unwrap();
         settings
@@ -1522,7 +1605,7 @@ mod tests {
             "watcher-return" => (Some("watcher"), None),
             "watcher-panic" => (Some("watcher"), Some("fixture watcher-panic")),
             "scheduler-panic" => (Some("scheduler"), Some("fixture scheduler-panic")),
-            "signal" => (None, None),
+            "signal" | "stalled-watcher" | "stalled-launcher" => (None, None),
             _ => panic!("unknown serve fixture {case}"),
         };
         let running = home.join("running-tasks");
@@ -1532,6 +1615,9 @@ mod tests {
             stop: Notify::new(),
             stopping_task,
             panic_message,
+            hang_watcher: case == "stalled-watcher",
+            hang_launcher: case == "stalled-launcher",
+            stall_entered: Notify::new(),
             running,
         });
         let drive = async {
@@ -1545,6 +1631,9 @@ mod tests {
             );
             assert_eq!(health["lanes"]["t3"]["depth"], 0);
             probe.ready.wait().await;
+            if probe.hang_launcher || probe.hang_watcher {
+                probe.stall_entered.notified().await;
+            }
             if stopping_task.is_some() {
                 probe.stop.notify_one();
             } else {
@@ -1566,12 +1655,7 @@ mod tests {
             )),
             drive,
         );
-        result.unwrap();
-        assert_eq!(
-            Arc::strong_count(&probe),
-            1,
-            "serve returned with a live task"
-        );
+        result.unwrap()
     }
 
     #[test]

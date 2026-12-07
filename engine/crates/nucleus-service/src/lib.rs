@@ -9,6 +9,7 @@ macro_rules! service_log {
 mod acp;
 mod allowance;
 mod attention;
+mod background_work;
 mod batch;
 mod checkout_cleanup;
 mod checkout_io;
@@ -48,6 +49,8 @@ mod ticket;
 mod titles;
 mod volume;
 mod web;
+
+pub use background_work::{ActiveOperation, BackgroundWork};
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -501,6 +504,13 @@ pub struct PassOutcome {
 }
 
 impl Service {
+    /// Use the daemon's activity tracker for work the service starts.
+    #[must_use]
+    pub fn with_background_work(mut self, work: BackgroundWork) -> Self {
+        self.volume.background = work;
+        self
+    }
+
     /// Open one service for the repositories registered in Projects settings.
     ///
     /// # Errors
@@ -1286,7 +1296,9 @@ impl Service {
                 let home = self.storage.home().to_owned();
                 let database = self.storage.database().clone();
                 let isolated = self.storage.backup().clone();
+                let background = self.volume.background.clone();
                 let result = tokio::task::spawn_blocking(move || {
+                    let _operation = background.start("scheduled database backup");
                     let root = EngineStorage::scheduled_directory(&home, &isolated)?;
                     let now = now_ms();
                     if let Some(sequence) = Store::scheduled_backup(&database, &root, now)? {

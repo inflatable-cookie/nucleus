@@ -22,7 +22,7 @@ use tokio::{
     time,
 };
 
-use crate::{Service, ServiceError};
+use crate::{BackgroundWork, Service, ServiceError};
 
 /// A pass step older than this is logged once.
 const STUCK: Duration = Duration::from_mins(1);
@@ -80,6 +80,7 @@ pub(super) const fn busy(error: &WorkError) -> bool {
 }
 
 pub(crate) struct WorkVolume {
+    pub(crate) background: BackgroundWork,
     pub(crate) check: Duration,
     pub(crate) change: Duration,
     /// The hung calls an owner may collect before further ones take turns.
@@ -154,6 +155,7 @@ impl Drop for Waiting<'_> {
 impl WorkVolume {
     pub(crate) fn new(wake: Arc<Notify>) -> Self {
         Self {
+            background: BackgroundWork::default(),
             check: Duration::from_mins(2),
             change: Duration::from_mins(12),
             unreturned: 16,
@@ -266,12 +268,15 @@ impl WorkVolume {
             let custody = Arc::new(Custody::default());
             let running = Arc::clone(&custody);
             let (answer, answered) = oneshot::channel();
+            let background = self.background.clone();
+            let operation = format!("{owner} ({step})");
             #[cfg(test)]
             let job = self.gates.hold(owner, step, job);
             // A hung call keeps its thread, so it must not take one from a shared pool.
             std::thread::Builder::new()
                 .name("nucleus-volume".into())
                 .spawn(move || {
+                    let _operation = background.start(operation);
                     let done = job(Arc::clone(&running));
                     drop(running);
                     let _ = answer.send(done);
