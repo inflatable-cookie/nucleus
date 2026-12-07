@@ -41,25 +41,19 @@ intent. Dispatch, scope changes and outward actions require their own authority.
 - For order across repositories, use `dependsOn: ['other-project#N']` on the
   task. No command moves a lane to another project. `lane.put` the text on the
   successor and build its runway there.
-- Group parallel lanes under a scope-bound milestone (`milestone_qa`, `release`,
-  or `checkpoint`) using `milestone.list`, `milestone.get`, `milestone.add`
-  (JSON on stdin with `--request-id`), `milestone.edit`, `milestone.lane.add`,
-  `milestone.lane.remove`, `milestone.activate`, `milestone.reopen`,
-  `milestone.cancel`, `milestone.close`, `milestone.wakeups`, and
-  `milestone.wakeup.acknowledge` (or MCP `milestone_*` and `attention_list`).
-  Assemble and edit scope in `draft`, then `milestone.activate`. Once all
-  member lanes reach `done` (and any lane runway finishes), the barrier
-  starts automatically: `milestone_qa` and `release` pin `origin/main` and run
-  report-only Milestone QA (`milestone-qa.md`), while `checkpoint` (and
-  `release` after green QA) enter `check_in` and wake the project's planner
-  thread for direct operator–planner conversation (no Inbox `planning_decisions`
-  card). Record explicit operator confirmation with `milestone.close [PROJECT]
-  ID REVISION --outcome release_approved|checked|held|redirected --reason TEXT`
-  (`--outcome` is required for `release` and defaults to `checked` for
-  `checkpoint`; use `--relayed QUOTE` when quoting chat), and acknowledge handled
-  wakeups with `milestone.wakeup.acknowledge [PROJECT] ID`. Settlement wakes the
-  planner with outcomes, open papercuts, and `next`-horizon lanes to propose
-  the next milestone. See [Spec 075](../../docs/knowledge/specs/075-milestones.md).
+- Group parallel lanes under an open milestone (`milestone_qa`, `release`, or
+  `checkpoint`). Use `milestone.list`, `milestone.get` and `milestone.add` with
+  JSON on stdin, `--request-id` and `--lanes a,b,c` (or `requestId` and `lanes`
+  in the JSON). Use `milestone.lanes add|remove [PROJECT] ID REVISION LANE`
+  while open, with `--reason TEXT` for removal. A last member reaching `done`
+  starts the barrier. Membership edits wait 60 seconds before starting it.
+  QA pins `origin/main`. For a checkpoint or release after green QA, record
+  operator confirmation with `milestone.close [PROJECT] ID REVISION --reason TEXT`
+  and `--outcome release_approved|checked|held|redirected` (required for release,
+  defaults to `checked` for checkpoint). Redirect returns to open. Cancel with
+  `milestone.cancel`. Read pending wakeups in `milestone.get` or MCP
+  `attention_list`. Milestone actions settle them. See
+  [Spec 075](../../docs/knowledge/specs/075-milestones.md).
 - Use one batch task for a highly repetitive sweep across hundreds or
   thousands of items in one repository. For ordinary work, keep one task per
   item. A batch uses one brief and a separate manifest, split into bounded

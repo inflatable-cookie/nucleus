@@ -267,6 +267,9 @@ async fn handle_tool_call(
             );
         }
     };
+    if let Some(message) = catalog::retired_milestone_tool(&call.name) {
+        return JsonRpcResponse::err(id, INVALID_PARAMS, message, None);
+    }
     if !catalog::is_known_tool(&call.name) {
         return JsonRpcResponse::err(
             id,

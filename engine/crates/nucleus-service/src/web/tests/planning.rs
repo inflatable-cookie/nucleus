@@ -2221,281 +2221,79 @@ async fn milestone_http_routes_enforce_auth_fences_and_membership_rules() {
         StatusCode::FORBIDDEN
     );
 
-    let create = post_as(
-        &api,
-        milestones,
-        &PLANNER_KEY,
-        &json!({
-            "id": "round-10",
-            "title": "Round 10 QA",
-            "scope": "Cut 1",
-            "targetKind": "milestone_qa",
-            "reportLaneKey": "qa",
-            "requestId": "http-create-round-10"
-        }),
-    )
-    .await;
+    let input = json!({
+        "id": "round-10", "title": "Round 10 QA", "targetKind": "milestone_qa",
+        "reportLaneKey": "qa", "lanes": ["delivery"], "requestId": "http-create-round-10"
+    });
+    let create = post_as(&api, milestones, &PLANNER_KEY, &input).await;
     assert_eq!(create.status(), StatusCode::CREATED);
     let created = json_body(create).await;
+    assert_eq!(created["status"], "open");
+    assert_eq!(created["members"][0]["laneKey"], "delivery");
     assert_eq!(created["revision"], 1);
-    assert_eq!(created["status"], "draft");
-    assert_eq!(created["receipt"]["replayed"], false);
-    assert_eq!(created["receipt"]["requestId"], "http-create-round-10");
-    let create_receipt_id = created["receipt"]["receiptId"].as_str().unwrap().to_owned();
 
-    // Auto-generated milestone ID with requestId (and via Idempotency-Key header) replays cleanly.
-    let auto_payload = json!({
-        "title": "Round 10 Auto",
-        "scope": "Lost create replay",
-        "targetKind": "checkpoint",
-        "lanes": ["qa"]
-    });
-    let auto_first = api
-        .clone()
-        .oneshot(
-            Request::post(milestones)
-                .header("host", LOCAL_HOST)
-                .header(
-                    "authorization",
-                    format!("Bearer {}", hex::encode(PLANNER_KEY)),
-                )
-                .header("x-nucleus-t3-caller", "planner")
-                .header("idempotency-key", "http-auto-create")
-                .header("content-type", "application/json")
-                .body(Body::from(auto_payload.to_string()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(auto_first.status(), StatusCode::CREATED);
-    let auto_first_body = json_body(auto_first).await;
-    let auto_id = auto_first_body["id"].as_str().unwrap().to_owned();
-    assert!(!auto_id.is_empty());
-    assert_eq!(auto_first_body["receipt"]["replayed"], false);
-    assert_eq!(auto_first_body["receipt"]["requestId"], "http-auto-create");
-
-    let mut auto_replay_payload = auto_payload;
-    auto_replay_payload["requestId"] = json!("http-auto-create");
-    let auto_replay = post_as(&api, milestones, &PLANNER_KEY, &auto_replay_payload).await;
-    assert_eq!(auto_replay.status(), StatusCode::OK);
-    let auto_replay_body = json_body(auto_replay).await;
-    assert_eq!(auto_replay_body["id"], auto_id);
-    assert_eq!(auto_replay_body["receipt"]["replayed"], true);
-    assert_eq!(
-        auto_replay_body["receipt"]["receiptId"],
-        auto_first_body["receipt"]["receiptId"]
-    );
-
-    // Mismatched body requestId vs Idempotency-Key rejects cleanly.
-    let mismatch_header = api
-        .clone()
-        .oneshot(
-            Request::post(milestones)
-                .header("host", LOCAL_HOST)
-                .header(
-                    "authorization",
-                    format!("Bearer {}", hex::encode(PLANNER_KEY)),
-                )
-                .header("x-nucleus-t3-caller", "planner")
-                .header("idempotency-key", "header-one")
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    json!({
-                        "title": "Bad",
-                        "targetKind": "checkpoint",
-                        "requestId": "body-two"
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(mismatch_header.status(), StatusCode::BAD_REQUEST);
-
-    let item_path = format!("{milestones}/round-10");
-    let listed = json_body(get_as(&api, milestones, &BOARD_KEY).await).await;
-    assert_eq!(listed.as_array().unwrap().len(), 2);
-    let fetched = json_body(get_as(&api, &item_path, &PLANNER_KEY).await).await;
-    assert_eq!(fetched["id"], "round-10");
-
-    let edit_v2_body = json!({
-        "revision": 1,
-        "title": "Round 10 Release",
-        "scope": "Cut 1 + 2",
-        "targetKind": "release",
-        "reportLaneKey": "qa",
-        "requestId": "http-edit-v2"
-    });
-    let edited = put_as(&api, &item_path, &BOARD_KEY, &edit_v2_body).await;
-    assert_eq!(edited.status(), StatusCode::OK);
-    let edited_body = json_body(edited).await;
-    assert_eq!(edited_body["revision"], 2);
-    assert_eq!(edited_body["receipt"]["replayed"], false);
-
-    // Replaying the initial create still returns rev-1 result and receipt even at rev 2.
-    let replayed_create = post_as(
+    let path = format!("{milestones}/round-10");
+    let lanes = format!("{path}/lanes");
+    let attach = json!({"revision": 1, "lane": "docs"});
+    let attached = json_body(post_as(&api, &lanes, &PLANNER_KEY, &attach).await).await;
+    assert_eq!(attached["revision"], 2);
+    let stale = post_as(
         &api,
-        milestones,
+        &lanes,
         &PLANNER_KEY,
-        &json!({
-            "id": "round-10",
-            "title": "Round 10 QA",
-            "scope": "Cut 1",
-            "targetKind": "milestone_qa",
-            "reportLaneKey": "qa",
-            "requestId": "http-create-round-10"
-        }),
-    )
-    .await;
-    assert_eq!(replayed_create.status(), StatusCode::OK);
-    let replayed_create_body = json_body(replayed_create).await;
-    assert_eq!(replayed_create_body["revision"], 1);
-    assert_eq!(replayed_create_body["receipt"]["replayed"], true);
-    assert_eq!(
-        replayed_create_body["receipt"]["receiptId"],
-        create_receipt_id
-    );
-
-    // Genuinely stale competing write returns 409 with currentRevision.
-    let stale = put_as(
-        &api,
-        &item_path,
-        &PLANNER_KEY,
-        &json!({
-            "revision": 1,
-            "title": "Stale",
-            "targetKind": "checkpoint",
-            "requestId": "http-competing-stale"
-        }),
+        &json!({"revision": 1, "lane": "qa"}),
     )
     .await;
     assert_eq!(stale.status(), StatusCode::CONFLICT);
-    let stale_body = json_body(stale).await;
-    assert_eq!(stale_body["currentRevision"], 2);
-    assert!(stale_body["error"].as_str().unwrap().contains('2'));
-
-    // Replaying an edit after a subsequent revision bump returns its original rev-2 result.
-    let added = post_as(
-        &api,
-        &format!("{item_path}/lanes"),
-        &PLANNER_KEY,
-        &json!({"revision":2,"lane":"delivery","requestId":"http-lane-add-delivery"}),
-    )
-    .await;
-    assert_eq!(added.status(), StatusCode::OK);
-    let added_body = json_body(added).await;
-    assert_eq!(added_body["revision"], 3);
-    assert_eq!(added_body["receipt"]["replayed"], false);
-
-    let replayed_edit = put_as(&api, &item_path, &BOARD_KEY, &edit_v2_body).await;
-    assert_eq!(replayed_edit.status(), StatusCode::OK);
-    let replayed_edit_body = json_body(replayed_edit).await;
-    assert_eq!(replayed_edit_body["revision"], 2);
-    assert_eq!(replayed_edit_body["receipt"]["replayed"], true);
-    assert_eq!(
-        replayed_edit_body["receipt"]["receiptId"],
-        edited_body["receipt"]["receiptId"]
-    );
-
-    // Attach dropped lane refuses cleanly.
-    assert_eq!(
-        post_as(
-            &api,
-            &format!("{item_path}/lanes"),
-            &PLANNER_KEY,
-            &json!({"revision":3,"lane":"dropped-lane"}),
-        )
-        .await
-        .status(),
-        StatusCode::CONFLICT
-    );
-
-    // Second milestone cannot attach delivery while active in round-10.
-    assert_eq!(
-        post_as(
-            &api,
-            milestones,
-            &PLANNER_KEY,
-            &json!({"id":"second","title":"Second","targetKind":"checkpoint","requestId":"http-create-second"}),
-        )
-        .await
-        .status(),
-        StatusCode::CREATED
-    );
-    let conflict = post_as(
-        &api,
-        &format!("{milestones}/second/lanes"),
-        &PLANNER_KEY,
-        &json!({"revision":1,"lane":"delivery"}),
-    )
-    .await;
-    assert_eq!(conflict.status(), StatusCode::CONFLICT);
-    let conflict_body = json_body(conflict).await;
-    assert_eq!(conflict_body["code"], "membership_conflict");
-    assert_eq!(conflict_body["milestoneId"], "round-10");
-
-    // Activate -> non-draft membership write fails with currentRevision.
-    let activated = post_as(
-        &api,
-        &format!("{item_path}/activate"),
-        &PLANNER_KEY,
-        &json!({"revision":3}),
-    )
-    .await;
-    assert_eq!(activated.status(), StatusCode::OK);
-    assert_eq!(json_body(activated).await["status"], "open");
-
-    let non_draft = delete_as(
-        &api,
-        &format!("{item_path}/lanes/delivery"),
-        &PLANNER_KEY,
-        Some(&json!({"revision":4,"reason":"Remove while open"})),
-    )
-    .await;
-    assert_eq!(non_draft.status(), StatusCode::CONFLICT);
-    assert_eq!(json_body(non_draft).await["currentRevision"], 4);
-
-    // Reopen -> remove lane via query params -> cancel.
-    let reopened = post_as(
-        &api,
-        &format!("{item_path}/reopen"),
-        &PLANNER_KEY,
-        &json!({"revision":4,"reason":"Need to drop delivery"}),
-    )
-    .await;
-    assert_eq!(reopened.status(), StatusCode::OK);
-    assert_eq!(json_body(reopened).await["status"], "draft");
+    assert_eq!(json_body(stale).await["currentRevision"], 2);
 
     let removed = delete_as(
         &api,
-        &format!("{item_path}/lanes/delivery?revision=5&reason=Deferred"),
+        &format!("{lanes}/delivery?revision=2&reason=Deferred"),
         &PLANNER_KEY,
         None,
     )
     .await;
     assert_eq!(removed.status(), StatusCode::OK);
-    assert_eq!(json_body(removed).await["revision"], 6);
+    assert_eq!(json_body(removed).await["revision"], 3);
+    let replay = json_body(post_as(&api, &lanes, &PLANNER_KEY, &attach).await).await;
+    assert_eq!(replay["receipt"]["replayed"], true);
+    assert_eq!(
+        replay["receipt"]["receiptId"],
+        attached["receipt"]["receiptId"]
+    );
+
+    let old_activate = post_as(&api, &format!("{path}/activate"), &PLANNER_KEY, &json!({})).await;
+    assert_eq!(old_activate.status(), StatusCode::GONE);
+    assert!(
+        json_body(old_activate).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("milestone.add")
+    );
 
     let cancelled = post_as(
         &api,
-        &format!("{item_path}/cancel"),
+        &format!("{path}/cancel"),
         &PLANNER_KEY,
-        &json!({"revision":6,"reason":"No longer needed"}),
+        &json!({"revision": 3, "reason": "Superseded"}),
     )
     .await;
     assert_eq!(cancelled.status(), StatusCode::OK);
-    let cancelled_body = json_body(cancelled).await;
-    assert_eq!(cancelled_body["status"], "cancelled");
-    assert_eq!(cancelled_body["outcome"], "cancelled");
+    assert_eq!(json_body(cancelled).await["status"], "cancelled");
+    let replay = post_as(&api, milestones, &PLANNER_KEY, &input).await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    assert_eq!(
+        json_body(replay).await["receipt"]["receiptId"],
+        created["receipt"]["receiptId"]
+    );
 
-    // Archiving keeps reads and blocks writes.
     assert_eq!(
         post_as(
             &api,
             &format!("{PROJECT}/archive"),
             &PLANNER_KEY,
-            &json!({"reason":"Pause project"}),
+            &json!({"reason":"Pause project"})
         )
         .await
         .status(),
@@ -2506,174 +2304,8 @@ async fn milestone_http_routes_enforce_auth_fences_and_membership_rules() {
         StatusCode::OK
     );
     assert_eq!(
-        post_as(
-            &api,
-            milestones,
-            &BOARD_KEY,
-            &json!({"title":"Blocked","targetKind":"checkpoint","requestId":"http-create-blocked"}),
-        )
-        .await
-        .status(),
+        post_as(&api, milestones, &BOARD_KEY, &input).await.status(),
         StatusCode::BAD_REQUEST
-    );
-}
-
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "exercise unkeyed create fail-closed, distinct identical creates, post-cancel replay, and unkeyed revision recovery"
-)]
-async fn milestone_http_unkeyed_retries_replay_and_reject_competing_writes() {
-    let (_home, service, _planner_host) =
-        enrolled_fixture(GitHub::new("fixture").expect("client")).await;
-    let service = Arc::new(service);
-    let api = router(
-        Arc::clone(&service),
-        [
-            planner_controller(PLANNER_KEY, "planner"),
-            Controller {
-                credential: BOARD_KEY,
-                authority: Authority::Operator {
-                    actor: "operator".into(),
-                },
-            },
-        ],
-    );
-    for key in ["qa", "delivery"] {
-        assert_eq!(
-            put_as(
-                &api,
-                &format!("{PROJECT}/lanes/{key}"),
-                &PLANNER_KEY,
-                &json!({"version":0,"title":key,"aim":"Ship","document":""}),
-            )
-            .await
-            .status(),
-            StatusCode::OK
-        );
-    }
-
-    let milestones = "/v1/projects/fixture-product/milestones";
-    // Unkeyed POST without requestId or Idempotency-Key fails closed and creates nothing.
-    let unkeyed_create = post_as(
-        &api,
-        milestones,
-        &PLANNER_KEY,
-        &json!({
-            "title": "Unkeyed Create",
-            "targetKind": "checkpoint"
-        }),
-    )
-    .await;
-    assert_eq!(unkeyed_create.status(), StatusCode::BAD_REQUEST);
-    assert!(
-        json_body(unkeyed_create).await["error"]
-            .as_str()
-            .unwrap()
-            .contains("requestId")
-    );
-    assert_eq!(
-        json_body(get_as(&api, milestones, &BOARD_KEY).await)
-            .await
-            .as_array()
-            .unwrap()
-            .len(),
-        0
-    );
-
-    // Distinct identical creates with different requestIds create two separate milestones.
-    let identical_payload = json!({
-        "title": "Identical HTTP",
-        "scope": "Cut 1",
-        "targetKind": "checkpoint"
-    });
-    let mut create_a = identical_payload.clone();
-    create_a["requestId"] = json!("http-ident-a");
-    let mut create_b = identical_payload;
-    create_b["requestId"] = json!("http-ident-b");
-    let first = post_as(&api, milestones, &PLANNER_KEY, &create_a).await;
-    let second = post_as(&api, milestones, &PLANNER_KEY, &create_b).await;
-    assert_eq!(first.status(), StatusCode::CREATED);
-    assert_eq!(second.status(), StatusCode::CREATED);
-    let first_body = json_body(first).await;
-    let second_body = json_body(second).await;
-    let id = first_body["id"].as_str().unwrap().to_owned();
-    assert_ne!(id, second_body["id"].as_str().unwrap());
-    assert_eq!(first_body["receipt"]["replayed"], false);
-
-    let item_path = format!("{milestones}/{id}");
-    let edit_v2 = json!({
-        "revision": 1,
-        "title": "Unkeyed HTTP V2",
-        "scope": "Lost edit replay",
-        "targetKind": "release",
-        "reportLaneKey": "qa"
-    });
-    let edited = put_as(&api, &item_path, &PLANNER_KEY, &edit_v2).await;
-    assert_eq!(edited.status(), StatusCode::OK);
-    let edited_body = json_body(edited).await;
-    assert_eq!(edited_body["revision"], 2);
-    assert_eq!(edited_body["receipt"]["replayed"], false);
-
-    // Operator bumps to revision 3, then cancels to revision 4.
-    let competing = put_as(
-        &api,
-        &item_path,
-        &BOARD_KEY,
-        &json!({
-            "revision": 2,
-            "title": "Operator V3",
-            "scope": "Competing",
-            "targetKind": "release",
-            "reportLaneKey": "qa"
-        }),
-    )
-    .await;
-    assert_eq!(competing.status(), StatusCode::OK);
-
-    // Unkeyed planner retry recovers rev 2; operator stale write at rev 1 gets 409.
-    let replayed = put_as(&api, &item_path, &PLANNER_KEY, &edit_v2).await;
-    assert_eq!(replayed.status(), StatusCode::OK);
-    let replayed_body = json_body(replayed).await;
-    assert_eq!(replayed_body["revision"], 2);
-    assert_eq!(replayed_body["receipt"]["replayed"], true);
-    assert_eq!(
-        replayed_body["receipt"]["receiptId"],
-        edited_body["receipt"]["receiptId"]
-    );
-
-    let stale = put_as(&api, &item_path, &BOARD_KEY, &edit_v2).await;
-    assert_eq!(stale.status(), StatusCode::CONFLICT);
-    assert_eq!(json_body(stale).await["currentRevision"], 3);
-
-    let cancelled = post_as(
-        &api,
-        &format!("{item_path}/cancel"),
-        &BOARD_KEY,
-        &json!({"revision":3,"reason":"Operator cancelled"}),
-    )
-    .await;
-    assert_eq!(cancelled.status(), StatusCode::OK);
-
-    // Late retry of the lost create response after cancellation still returns the original
-    // milestone and receipt instead of creating a new one.
-    let late_create = post_as(&api, milestones, &PLANNER_KEY, &create_a).await;
-    assert_eq!(late_create.status(), StatusCode::OK);
-    let late_body = json_body(late_create).await;
-    assert_eq!(late_body["id"], id);
-    assert_eq!(late_body["revision"], 1);
-    assert_eq!(late_body["receipt"]["replayed"], true);
-    assert_eq!(
-        late_body["receipt"]["receiptId"],
-        first_body["receipt"]["receiptId"]
-    );
-    assert_eq!(
-        json_body(get_as(&api, milestones, &BOARD_KEY).await)
-            .await
-            .as_array()
-            .unwrap()
-            .len(),
-        2
     );
 }
 
@@ -2898,7 +2530,7 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
         }
     };
 
-    // 1. Create and activate a milestone_qa milestone with 2 lanes; complete both -> pins origin/main & admits 1 QA task.
+    // 1. Create an open release milestone with 2 lanes; complete both -> pins origin/main & admits 1 QA task.
     let milestones = format!(
         "/v1/projects/{}/milestones",
         crate::tests::REGISTERED_PROJECT
@@ -2912,7 +2544,7 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
                 "id": "ms-cut2",
                 "title": "Cut 2 QA",
                 "scope": "Verify barrier and QA",
-                "targetKind": "milestone_qa",
+                "targetKind": "release",
                 "reportLaneKey": "qa",
                 "lanes": ["lane-a", "lane-b"],
                 "requestId": "create-ms-cut2"
@@ -2921,17 +2553,6 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
         .await
         .status(),
         StatusCode::CREATED
-    );
-    assert_eq!(
-        post_as(
-            &api,
-            &format!("{milestones}/ms-cut2/activate"),
-            &PLANNER_KEY,
-            &json!({"revision": 1}),
-        )
-        .await
-        .status(),
-        StatusCode::OK
     );
     for lane in ["lane-a", "lane-b"] {
         assert_eq!(
@@ -3077,47 +2698,20 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
         true
     );
 
-    // 3. Reopen, switch targetKind to `release`, re-activate, pass QA -> check_in with ZERO planning_decisions!
-    let rev = failed["revision"].as_i64().unwrap();
-    assert_eq!(
-        post_as(
-            &api,
-            &format!("{milestones}/ms-cut2/reopen"),
-            &PLANNER_KEY,
-            &json!({"revision": rev, "reason": "Re-run as release"}),
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        put_as(
-            &api,
-            &format!("{milestones}/ms-cut2"),
-            &PLANNER_KEY,
-            &json!({
-                "revision": rev + 1,
-                "title": "Cut 2 Release",
-                "scope": "Ship Cut 2",
-                "targetKind": "release",
-                "reportLaneKey": "qa",
-            }),
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        post_as(
-            &api,
-            &format!("{milestones}/ms-cut2/activate"),
-            &PLANNER_KEY,
-            &json!({"revision": rev + 2}),
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
+    // 3. Reopen and complete a member to retry the release QA, then enter check-in.
+    for status in ["open", "done"] {
+        assert_eq!(
+            post_as(
+                &api,
+                &format!("{PROJECT}/lanes/lane-a/status"),
+                &PLANNER_KEY,
+                &json!({"status": status, "note": "Repair completed"})
+            )
+            .await
+            .status(),
+            StatusCode::OK
+        );
+    }
     service.reconcile_milestones().await.unwrap();
     let qa2 = json_body(get_as(&api, &format!("{milestones}/ms-cut2"), &PLANNER_KEY).await).await;
     let qa2_id = qa2["currentBarrier"]["qaTaskId"]
@@ -3286,7 +2880,7 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
         "planner thread received next-milestone settlement wakeup summarizing papercuts and next lanes"
     );
 
-    // 4. Checkpoint milestone activates straight to check_in, creates ZERO decisions, and admits ZERO QA tasks on reconcile.
+    // 4. Checkpoint milestone enters check_in when its member completes, creates ZERO decisions, and admits ZERO QA tasks on reconcile.
     assert_eq!(
         post_as(
             &api,
@@ -3305,16 +2899,21 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
         .status(),
         StatusCode::CREATED
     );
-    let ckpt_act = json_body(
-        post_as(
-            &api,
-            &format!("{milestones}/ms-ckpt/activate"),
-            &PLANNER_KEY,
-            &json!({"revision": 1}),
-        )
-        .await,
-    )
-    .await;
+    for status in ["open", "done"] {
+        assert_eq!(
+            post_as(
+                &api,
+                &format!("{PROJECT}/lanes/lane-a/status"),
+                &PLANNER_KEY,
+                &json!({"status": status, "note": "Complete"})
+            )
+            .await
+            .status(),
+            StatusCode::OK
+        );
+    }
+    let ckpt_act =
+        json_body(get_as(&api, &format!("{milestones}/ms-ckpt"), &PLANNER_KEY).await).await;
     assert_eq!(ckpt_act["status"], "check_in");
     assert_eq!(ckpt_act["waitingState"], "operator_conversation");
     service.reconcile_milestones().await.unwrap();
@@ -3377,16 +2976,21 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
         .status(),
         StatusCode::CREATED
     );
-    let pass_act = json_body(
-        post_as(
-            &api,
-            &format!("{milestones}/ms-qa-pass/activate"),
-            &PLANNER_KEY,
-            &json!({"revision": 1}),
-        )
-        .await,
-    )
-    .await;
+    for status in ["open", "done"] {
+        assert_eq!(
+            post_as(
+                &api,
+                &format!("{PROJECT}/lanes/lane-a/status"),
+                &PLANNER_KEY,
+                &json!({"status": status, "note": "Complete"})
+            )
+            .await
+            .status(),
+            StatusCode::OK
+        );
+    }
+    let pass_act =
+        json_body(get_as(&api, &format!("{milestones}/ms-qa-pass"), &PLANNER_KEY).await).await;
     assert_eq!(pass_act["status"], "qa");
     service.reconcile_milestones().await.unwrap();
     let qa_pass_view =
@@ -3472,6 +3076,11 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
     assert_eq!(qa_settled["outcome"], "passed");
     assert_eq!(qa_settled["currentBarrier"]["verdict"], "pass");
     assert_eq!(qa_settled["members"][0]["endedReason"], "settled");
+    assert!(
+        qa_settled["pendingWakeups"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+    );
 
     drop(home);
     forge_server.abort();

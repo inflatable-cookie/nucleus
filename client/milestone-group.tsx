@@ -31,9 +31,7 @@ export function MilestoneGroup({
   };
   const wait =
     (milestone.waitingState && waits[milestone.waitingState]) ??
-    (milestone.status === "draft"
-      ? "Draft"
-      : milestone.status.replaceAll("_", " "));
+    milestone.status.replaceAll("_", " ");
   const meta = {
     color: r.muted,
     fontSize: type.metadata.fontSize,

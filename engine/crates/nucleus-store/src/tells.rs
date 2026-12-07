@@ -497,6 +497,9 @@ impl Store {
                 {
                     continue;
                 }
+                if matches!(state, TellState::Delivered { .. }) {
+                    settle_delivered_milestone_notice(&tx, column, id, now)?;
+                }
                 update.execute(params![id, encoded, due, command])?;
             }
         } else {
@@ -511,6 +514,24 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+}
+
+// Terminal notices report the result and have no further action to settle them.
+fn settle_delivered_milestone_notice(
+    tx: &Transaction<'_>,
+    column: &str,
+    id: &str,
+    now: i64,
+) -> Result<(), StoreError> {
+    tx.execute(
+        &format!(
+            "UPDATE milestone_wakeups SET settled_at = ?1
+             WHERE transition = 'milestone_settled' AND settled_at IS NULL
+               AND id IN (SELECT id FROM project_tell_deliveries WHERE {column} = ?2)"
+        ),
+        params![now, id],
+    )?;
+    Ok(())
 }
 
 pub(crate) fn insert_tell_in_tx(

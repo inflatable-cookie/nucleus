@@ -1,13 +1,11 @@
-//! Milestone barrier reconciliation, QA task admission, and wakeup acknowledgement.
+//! Milestone barrier reconciliation, QA task admission, and planner wakeups.
 
 use std::time::Duration;
 
 use nucleus_core::{Authority, Entry, Head, Identity, Task};
 use nucleus_store::{
     TaskAdmissionFacts,
-    planning::{
-        CloseMilestoneInput, MilestoneWakeup, MilestoneWriteResult, PendingMilestoneQaAdmission,
-    },
+    planning::{CloseMilestoneInput, MilestoneWriteResult, PendingMilestoneQaAdmission},
 };
 
 use crate::{
@@ -47,30 +45,6 @@ impl Service {
             self.milestone_changed();
         }
         Ok(saved)
-    }
-
-    pub(crate) async fn milestone_wakeups(
-        &self,
-        project: Option<&str>,
-        scope: &ControllerScope,
-    ) -> Result<Vec<MilestoneWakeup>, ServiceError> {
-        let (state, project) = self.planning_read_in_scope(project, scope).await?;
-        Ok(state.store.pending_milestone_wakeups(&project)?)
-    }
-
-    pub(crate) async fn acknowledge_milestone_wakeup(
-        &self,
-        project: Option<&str>,
-        id: &str,
-        caller: &Authority,
-        scope: &ControllerScope,
-    ) -> Result<(), ServiceError> {
-        let (mut state, project) = self.planning_state_in_scope(project, scope).await?;
-        state
-            .store
-            .acknowledge_milestone_wakeup(&project, id, stamp(caller))?;
-        self.milestone_changed();
-        Ok(())
     }
 
     pub(super) fn milestone_changed(&self) {

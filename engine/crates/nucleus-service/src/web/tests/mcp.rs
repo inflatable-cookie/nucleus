@@ -266,14 +266,9 @@ async fn mcp_protocol_handshake_catalog_auth_and_http_boundary() {
         "milestone_list",
         "milestone_get",
         "milestone_add",
-        "milestone_edit",
-        "milestone_lane_add",
-        "milestone_lane_remove",
-        "milestone_reopen",
-        "milestone_activate",
+        "milestone_lanes",
         "milestone_close",
         "milestone_cancel",
-        "milestone_wakeup_acknowledge",
         "plan_set",
         "lane_put",
         "lane_status",
@@ -1587,270 +1582,66 @@ async fn http_and_mcp_milestone_parity_and_token_standing() {
         .unwrap();
     assert_eq!(impersonate.status(), StatusCode::UNAUTHORIZED);
 
-    let created = call_tool(
-        &api,
-        &token,
-        "milestone_add",
-        json!({
-            "project": PROJECT,
-            "id": "ms-mcp",
-            "title": "MCP Milestone",
-            "scope": "Cut 1",
-            "targetKind": "milestone_qa",
-            "reportLaneKey": "qa",
-            "requestId": "mcp-create-ms-mcp"
-        }),
-    )
-    .await;
+    let create = json!({
+        "project": PROJECT, "id": "ms-mcp", "title": "MCP milestone",
+        "targetKind": "checkpoint", "lanes": ["qa"], "requestId": "mcp-create"
+    });
+    let created = call_tool(&api, &token, "milestone_add", create.clone()).await;
     assert_eq!(created["isError"], false, "{created}");
-    assert_eq!(created["structuredContent"]["revision"], 1);
-    assert_eq!(created["structuredContent"]["receipt"]["replayed"], false);
-    assert_eq!(
-        created["structuredContent"]["receipt"]["requestId"],
-        "mcp-create-ms-mcp"
-    );
+    assert_eq!(created["structuredContent"]["status"], "open");
+    assert_eq!(created["structuredContent"]["members"][0]["laneKey"], "qa");
 
-    // Unkeyed milestone_add fails closed without requestId.
-    let unkeyed_create = call_tool(
-        &api,
-        &token,
-        "milestone_add",
-        json!({
-            "project": PROJECT,
-            "title": "MCP Unkeyed Rejected",
-            "targetKind": "checkpoint"
-        }),
-    )
-    .await;
-    assert_eq!(unkeyed_create["isError"], true);
-    assert!(
-        unkeyed_create["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("requestId")
-    );
-
-    // Identical milestone_add calls with distinct requestIds create distinct milestones, and
-    // unkeyed edits replay unambiguously even across cancellation.
-    let ident_a = call_tool(
-        &api,
-        &token,
-        "milestone_add",
-        json!({
-            "project": PROJECT,
-            "title": "MCP Identical",
-            "scope": "Distinct",
-            "targetKind": "checkpoint",
-            "requestId": "mcp-ident-a"
-        }),
-    )
-    .await;
-    assert_eq!(ident_a["isError"], false, "{ident_a}");
-    let ident_a_id = ident_a["structuredContent"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let ident_b = call_tool(
-        &api,
-        &token,
-        "milestone_add",
-        json!({
-            "project": PROJECT,
-            "title": "MCP Identical",
-            "scope": "Distinct",
-            "targetKind": "checkpoint",
-            "requestId": "mcp-ident-b"
-        }),
-    )
-    .await;
-    assert_eq!(ident_b["isError"], false, "{ident_b}");
-    assert_ne!(
-        ident_a_id,
-        ident_b["structuredContent"]["id"].as_str().unwrap()
-    );
-
-    // Unkeyed edit replays original rev-2 result after rev moves to 3 and after cancellation.
-    let unkeyed_edit_args = json!({
-        "project": PROJECT,
-        "id": ident_a_id,
-        "revision": 1,
-        "title": "MCP Unkeyed V2",
-        "targetKind": "checkpoint"
-    });
-    let unkeyed_edited = call_tool(&api, &token, "milestone_edit", unkeyed_edit_args.clone()).await;
-    assert_eq!(unkeyed_edited["isError"], false, "{unkeyed_edited}");
-    assert_eq!(unkeyed_edited["structuredContent"]["revision"], 2);
-    let bump = call_tool(
-        &api,
-        &token,
-        "milestone_edit",
-        json!({
-            "project": PROJECT,
-            "id": ident_a_id,
-            "revision": 2,
-            "title": "MCP Unkeyed V3",
-            "targetKind": "checkpoint"
-        }),
-    )
-    .await;
-    assert_eq!(bump["isError"], false, "{bump}");
-    let cancel_ident_a = call_tool(
-        &api,
-        &token,
-        "milestone_cancel",
-        json!({"project": PROJECT, "id": ident_a_id, "revision": 3, "reason": "Cleanup unkeyed"}),
-    )
-    .await;
-    assert_eq!(cancel_ident_a["isError"], false, "{cancel_ident_a}");
-    let unkeyed_edit_replay = call_tool(&api, &token, "milestone_edit", unkeyed_edit_args).await;
-    assert_eq!(
-        unkeyed_edit_replay["isError"], false,
-        "{unkeyed_edit_replay}"
-    );
-    assert_eq!(unkeyed_edit_replay["structuredContent"]["revision"], 2);
-    assert_eq!(
-        unkeyed_edit_replay["structuredContent"]["receipt"]["replayed"],
-        true
-    );
-
-    // Auto-generated ID create with requestId replays original milestone & receipt even after
-    // cancellation, without creating a duplicate or conflicting on lanes.
-    let auto_args = json!({
-        "project": PROJECT,
-        "title": "MCP Auto ID",
-        "scope": "Replay",
-        "targetKind": "checkpoint",
-        "lanes": ["delivery"],
-        "requestId": "mcp-create-auto"
-    });
-    let auto_created = call_tool(&api, &token, "milestone_add", auto_args.clone()).await;
-    assert_eq!(auto_created["isError"], false, "{auto_created}");
-    let auto_id = auto_created["structuredContent"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    // Cancel the auto-created milestone so delivery lane is released for ms-mcp.
-    let cancel_auto = call_tool(
-        &api,
-        &token,
-        "milestone_cancel",
-        json!({"project": PROJECT, "id": auto_id, "revision": 1, "reason": "Cleanup fixture"}),
-    )
-    .await;
-    assert_eq!(cancel_auto["isError"], false, "{cancel_auto}");
-    let auto_replayed = call_tool(&api, &token, "milestone_add", auto_args).await;
-    assert_eq!(auto_replayed["isError"], false, "{auto_replayed}");
-    assert_eq!(auto_replayed["structuredContent"]["id"], auto_id);
-    assert_eq!(
-        auto_replayed["structuredContent"]["receipt"]["replayed"],
-        true
-    );
-    assert_eq!(
-        auto_replayed["structuredContent"]["receipt"]["receiptId"],
-        auto_created["structuredContent"]["receipt"]["receiptId"]
-    );
-
-    let attach_args = json!({
-        "project": PROJECT,
-        "id": "ms-mcp",
-        "revision": 1,
-        "lane": "delivery",
-        "requestId": "mcp-attach-delivery"
-    });
-    let attached = call_tool(&api, &token, "milestone_lane_add", attach_args.clone()).await;
+    let add = json!({"project": PROJECT, "id": "ms-mcp", "revision": 1, "lane": "delivery", "action": "add"});
+    let attached = call_tool(&api, &token, "milestone_lanes", add.clone()).await;
     assert_eq!(attached["isError"], false, "{attached}");
     assert_eq!(attached["structuredContent"]["revision"], 2);
-    assert_eq!(attached["structuredContent"]["receipt"]["replayed"], false);
 
-    // Stale revision surfaces current revision via MCP error text.
-    let stale = call_tool(
-        &api,
-        &token,
-        "milestone_edit",
-        json!({
-            "project": PROJECT,
-            "id": "ms-mcp",
-            "revision": 1,
-            "title": "Stale",
-            "targetKind": "checkpoint",
-            "requestId": "mcp-stale-competing"
-        }),
-    )
-    .await;
-    assert_eq!(stale["isError"], true);
-    assert!(stale["content"][0]["text"].as_str().unwrap().contains('2'));
-
-    let edited = call_tool(
-        &api,
-        &token,
-        "milestone_edit",
-        json!({
-            "project": PROJECT,
-            "id": "ms-mcp",
-            "revision": 2,
-            "title": "MCP Milestone Edited",
-            "scope": "Expanded",
-            "targetKind": "milestone_qa",
-            "reportLaneKey": "qa",
-            "requestId": "mcp-edit-3"
-        }),
-    )
-    .await;
-    assert_eq!(edited["isError"], false, "{edited}");
-    assert_eq!(edited["structuredContent"]["revision"], 3);
-
-    // Replay earlier attach receipt at rev 1 after rev moved to 3.
-    let attach_replay = call_tool(&api, &token, "milestone_lane_add", attach_args).await;
-    assert_eq!(attach_replay["isError"], false, "{attach_replay}");
-    assert_eq!(attach_replay["structuredContent"]["revision"], 2);
-    assert_eq!(
-        attach_replay["structuredContent"]["receipt"]["replayed"],
-        true
-    );
-    assert_eq!(
-        attach_replay["structuredContent"]["receipt"]["receiptId"],
-        attached["structuredContent"]["receipt"]["receiptId"]
-    );
-
-    let activated = call_tool(
-        &api,
-        &token,
-        "milestone_activate",
-        json!({"project": PROJECT, "id": "ms-mcp", "revision": 3}),
-    )
-    .await;
-    assert_eq!(activated["isError"], false, "{activated}");
-    assert_eq!(activated["structuredContent"]["status"], "open");
-
-    let reopened = call_tool(
-        &api,
-        &token,
-        "milestone_reopen",
-        json!({"project": PROJECT, "id": "ms-mcp", "revision": 4, "reason": "Remove lane"}),
-    )
-    .await;
-    assert_eq!(reopened["isError"], false, "{reopened}");
-    assert_eq!(reopened["structuredContent"]["status"], "draft");
-
-    let removed = call_tool(
-        &api,
-        &token,
-        "milestone_lane_remove",
-        json!({"project": PROJECT, "id": "ms-mcp", "revision": 5, "lane": "delivery", "reason": "Deferred"}),
-    )
-    .await;
+    let mut remove = json!({"project": PROJECT, "id": "ms-mcp", "revision": 2, "lane": "delivery", "action": "remove"});
+    let no_reason = call_tool(&api, &token, "milestone_lanes", remove.clone()).await;
+    assert_eq!(no_reason["isError"], true);
+    remove["reason"] = json!("Deferred");
+    let removed = call_tool(&api, &token, "milestone_lanes", remove).await;
     assert_eq!(removed["isError"], false, "{removed}");
-    assert_eq!(removed["structuredContent"]["revision"], 6);
+    assert_eq!(removed["structuredContent"]["revision"], 3);
+    let replay = call_tool(&api, &token, "milestone_lanes", add).await;
+    assert_eq!(replay["structuredContent"]["receipt"]["replayed"], true);
+
+    for (name, replacement) in [
+        ("milestone_edit", "milestone_lanes"),
+        ("milestone_activate", "milestone_add"),
+        ("milestone_reopen", "lane_status"),
+        ("milestone_lane_add", "milestone_lanes"),
+        ("milestone_lane_remove", "milestone_lanes"),
+        ("milestone_wakeups", "attention_list"),
+        ("milestone_wakeup_acknowledge", "attention_list"),
+    ] {
+        let response = post_mcp(
+            &api,
+            Some(&token),
+            &json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name}
+            }),
+        )
+        .await;
+        let refused = json_body(response).await;
+        let message = refused["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains(replacement) && message.lines().count() == 1,
+            "{refused}"
+        );
+    }
 
     let cancelled = call_tool(
         &api,
         &token,
         "milestone_cancel",
-        json!({"project": PROJECT, "id": "ms-mcp", "revision": 6, "reason": "Done testing"}),
+        json!({"project": PROJECT, "id": "ms-mcp", "revision": 3, "reason": "Superseded"}),
     )
     .await;
     assert_eq!(cancelled["isError"], false, "{cancelled}");
     assert_eq!(cancelled["structuredContent"]["status"], "cancelled");
+    let replay = call_tool(&api, &token, "milestone_add", create).await;
+    assert_eq!(replay["structuredContent"]["receipt"]["replayed"], true);
 
     // Verify HTTP and MCP return identical milestone state.
     let mcp_get = call_tool(
@@ -1907,7 +1698,7 @@ async fn http_and_mcp_milestone_parity_and_token_standing() {
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "exercise MCP attention_list milestoneWakeups, milestone_close, and milestone_wakeup_acknowledge"
+    reason = "exercise MCP check-in, redirect, and wakeup settlement through planner action"
 )]
 async fn mcp_milestone_cut2_exposes_wakeups_attention_and_close() {
     const PROJECT: &str = crate::tests::REGISTERED_PROJECT;
@@ -1973,14 +1764,23 @@ async fn mcp_milestone_cut2_exposes_wakeups_attention_and_close() {
     .await;
     assert_eq!(created["isError"], false, "{created}");
 
+    for status in ["open", "done"] {
+        let lane = call_tool(
+            &api,
+            &token,
+            "lane_status",
+            json!({"project": PROJECT, "key": "delivery", "status": status, "note": "Complete"}),
+        )
+        .await;
+        assert_eq!(lane["isError"], false, "{lane}");
+    }
     let activated = call_tool(
         &api,
         &token,
-        "milestone_activate",
-        json!({"project": PROJECT, "id": "ms-ckpt-mcp", "revision": 1}),
+        "milestone_get",
+        json!({"project": PROJECT, "id": "ms-ckpt-mcp"}),
     )
     .await;
-    assert_eq!(activated["isError"], false, "{activated}");
     assert_eq!(activated["structuredContent"]["status"], "check_in");
     assert_eq!(
         activated["structuredContent"]["waitingState"],
@@ -2006,7 +1806,7 @@ async fn mcp_milestone_cut2_exposes_wakeups_attention_and_close() {
     assert_eq!(wakes[0]["transition"], "milestone_barrier_ready");
     let wake_id = wakes[0]["id"].as_str().unwrap().to_owned();
 
-    // Close via MCP (redirect first, then re-activate, then settle as checked).
+    // Redirect, then complete more work and settle as checked.
     let redirected = call_tool(
         &api,
         &token,
@@ -2021,7 +1821,7 @@ async fn mcp_milestone_cut2_exposes_wakeups_attention_and_close() {
     )
     .await;
     assert_eq!(redirected["isError"], false, "{redirected}");
-    assert_eq!(redirected["structuredContent"]["status"], "draft");
+    assert_eq!(redirected["structuredContent"]["status"], "open");
 
     let attention_after_redirect =
         call_tool(&api, &token, "attention_list", json!({"project": PROJECT})).await;
@@ -2029,25 +1829,26 @@ async fn mcp_milestone_cut2_exposes_wakeups_attention_and_close() {
         .as_array()
         .unwrap();
     assert!(redirect_wakes.iter().all(|w| w["id"] != wake_id));
-    let redirect_wake_id = redirect_wakes[0]["id"].as_str().unwrap().to_owned();
-
-    let ack = call_tool(
-        &api,
-        &token,
-        "milestone_wakeup_acknowledge",
-        json!({"project": PROJECT, "id": redirect_wake_id}),
-    )
-    .await;
-    assert_eq!(ack["isError"], false, "{ack}");
-
-    let reactivated = call_tool(
-        &api,
-        &token,
-        "milestone_activate",
-        json!({"project": PROJECT, "id": "ms-ckpt-mcp", "revision": 3}),
-    )
-    .await;
-    assert_eq!(reactivated["isError"], false, "{reactivated}");
+    assert_eq!(redirect_wakes[0]["transition"], "milestone_redirected");
+    let redirect_wake_id = redirect_wakes[0]["id"].as_str().unwrap();
+    for status in ["open", "done"] {
+        let lane = call_tool(
+            &api,
+            &token,
+            "lane_status",
+            json!({"project": PROJECT, "key": "delivery", "status": status, "note": "Complete"}),
+        )
+        .await;
+        assert_eq!(lane["isError"], false, "{lane}");
+    }
+    let attention = call_tool(&api, &token, "attention_list", json!({"project": PROJECT})).await;
+    assert!(
+        attention["structuredContent"]["milestoneWakeups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|wake| wake["id"] != redirect_wake_id)
+    );
     let settled = call_tool(
         &api,
         &token,
