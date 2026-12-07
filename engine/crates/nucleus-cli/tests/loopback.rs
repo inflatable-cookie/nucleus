@@ -1790,3 +1790,46 @@ async fn declare_author_models_cli_uses_repeated_flags_and_refuses_json_file() {
     server.abort();
     let _ = server.await;
 }
+
+#[test]
+fn a_run_ticket_refused_for_a_planner_command_names_the_commands_it_can_use() {
+    let ticket = report_ticket("127.0.0.1:9".parse().unwrap());
+    let output = Command::new(env!("CARGO_BIN_EXE_nucleus"))
+        .args(["tell", "Fixture", "hello"])
+        .env("NUCLEUS_TICKET", ticket.path())
+        .env_remove("NUCLEUS_CONTINUATION_TICKET")
+        .env_remove("NUCLEUS_ENGINE_CONTROL_KEY")
+        .env_remove("NUCLEUS_ENGINE_T3_CALLER_KEY")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("use report, worker-notice, stage-report or papercut"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("NUCLEUS_ENGINE_CONTROL_KEY"), "{stderr}");
+}
+
+#[test]
+fn report_help_documents_each_accepted_body() {
+    let output = Command::new(env!("CARGO_BIN_EXE_nucleus"))
+        .args(["report", "--help"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let help = String::from_utf8_lossy(&output.stdout);
+    for shape in [
+        "work",
+        "review",
+        "report_ready",
+        "question",
+        "blocked",
+        "error",
+    ] {
+        assert!(
+            help.contains(&format!("{{\"{shape}\":{{")),
+            "{shape} missing from\n{help}"
+        );
+    }
+}

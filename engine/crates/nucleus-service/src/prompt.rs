@@ -122,6 +122,7 @@ report only your own same-head findings and the checks you actually performed.
 ";
 
 const WORKER_QUESTION: &str = "Ask the planner only about a failure you cannot resolve, missing access, or a scope decision, not to retry or reassign.";
+const PLANNER_QUESTION: &str = "Planner question: {\"question\":{\"prompt\":\"CONTEXT AND RECOMMENDATION\",\"options\":[\"FIRST CHOICE AND CONSEQUENCE\",\"SECOND CHOICE AND CONSEQUENCE\"]}}\n";
 const FOREGROUND_RULE: &str = "Run checks and long commands in the foreground and wait for them. Don't end your turn while a background command is still running. Push and report before you stop.";
 
 #[derive(Default)]
@@ -212,8 +213,9 @@ pub(super) fn report_reminder(
     }
     let _ = writeln!(
         text,
-        "Use the report JSON format from the earlier assignment. Submit it on stdin to `{callback}`; never write the report to the ticket file. Exit status zero means accepted."
+        "Send actual JSON on stdin to `{callback}`; never write the report to the ticket file. Exit status zero means accepted."
     );
+    write_reminder_shapes(&mut text, task, launch.role, launch.review_head.as_ref());
     if !continue_work {
         text.push_str(if task.report_task().is_some() {
             "If you cannot report an existing delivery, report blocked or error with the concrete reason.\n"
@@ -229,6 +231,67 @@ pub(super) fn report_reminder(
             sections: BTreeMap::from([("report", total)]),
         },
     }
+}
+
+/// Writes the result shapes a reminder repeats. It calls the same helpers as the
+/// assignment, so the two cannot drift apart.
+fn write_reminder_shapes(text: &mut String, task: &Task, role: Role, review_head: Option<&Head>) {
+    if let Some(report) = task.report_task() {
+        write_report_only_shapes(text, report.lane.as_deref());
+        return;
+    }
+    match role {
+        Role::Worker => write_work_shape(text, None),
+        Role::Reviewer => {
+            write_review_shapes(text, review_head.map_or("FULL_SHA", Head::as_str));
+        }
+    }
+    text.push_str(PLANNER_QUESTION);
+}
+
+fn write_work_shape(text: &mut String, pr_url: Option<&str>) {
+    let example = serde_json::json!({"work": {
+        "url": pr_url.unwrap_or("https://github.com/OWNER/REPO/pull/NUMBER"),
+        "head": "FULL_SHA",
+        "summary": "ONE_SENTENCE_DESCRIBING_THE_CHANGE",
+    }});
+    let _ = writeln!(text, "Ready for review: {example}");
+}
+
+fn write_review_shapes(text: &mut String, head: &str) {
+    for (label, decision) in [
+        ("Approve", Review::Approve),
+        ("Request changes", Review::Changes),
+    ] {
+        let mut example = serde_json::json!({"review": {
+            "head": head, "decision": decision, "summary": "FULL_FINDINGS",
+            "finding_titles": if decision == Review::Changes { vec!["SHORT_TITLE_FOR_EACH_FINDING"] } else { vec![] },
+        }});
+        if decision == Review::Changes {
+            example["review"]["no_code_defect"] = false.into();
+        }
+        let _ = writeln!(text, "{label}: {example}");
+    }
+}
+
+fn write_report_only_shapes(text: &mut String, lane: Option<&str>) {
+    if let Some(key) = lane {
+        let example = serde_json::json!({"report_ready": {
+            "artifact": {"key": key, "version": 1, "digest": "DIGEST"},
+            "headline": "HEADLINE",
+            "summary": "SUMMARY",
+            "head": "FULL_SHA",
+        }});
+        let _ = writeln!(
+            text,
+            "Report ready: {example} (replace the example version with the returned version)."
+        );
+    } else {
+        text.push_str("Report ready: {\"report_ready\":{\"headline\":\"HEADLINE\",\"summary\":\"FINDINGS\"}}\n");
+    }
+    text.push_str(
+        "Blocked: {\"blocked\":{\"summary\":\"REASON\"}}\nError: {\"error\":{\"summary\":\"REASON\"}}\n",
+    );
 }
 
 impl Assignment {
@@ -591,12 +654,7 @@ impl Prompt<'_> {
                 if self.pr.is_some() {
                     text.push_str("After a review requests changes or a gating check fails, report a new pushed head. If the revision needed no code change, report the unchanged head with \"code_changed\":false inside \"work\"; never send false after changing code. This includes a no-code-defect review and a check rerun, which a bound continuation instruction must allow. On other resumes that only add proof or correct the PR description, report the unchanged head and describe the update in the summary.\n");
                 }
-                let example = serde_json::json!({"work": {
-                    "url": self.pr.map_or("https://github.com/OWNER/REPO/pull/NUMBER", |pr| &pr.url),
-                    "head": "FULL_SHA",
-                    "summary": "ONE_SENTENCE_DESCRIBING_THE_CHANGE",
-                }});
-                let _ = writeln!(text, "Ready for review: {example}");
+                write_work_shape(text, self.pr.map(|pr| pr.url.as_str()));
                 let _ = writeln!(
                     text,
                     "There is no run or time limit. Keep working until the assignment is done. {WORKER_QUESTION}"
@@ -613,25 +671,10 @@ impl Prompt<'_> {
                 text.push_str("Report the verdict and complete findings here. Nucleus publishes your summary on GitHub. Cite command results and omit local paths.\n");
                 text.push_str("Pending checks are not a finding: the merge gate waits for them and handles failures, so judge the code at this head. Set no_code_defect to true only when no finding needs a code change (a PR description or missing evidence, for example); the worker is then told no push is needed.\n");
                 // The launcher already requires an observed open PR for a review.
-                let head = self.pr.map_or("FULL_SHA", |pr| pr.head.as_str());
-                for (label, decision) in [
-                    ("Approve", Review::Approve),
-                    ("Request changes", Review::Changes),
-                ] {
-                    let mut example = serde_json::json!({"review": {
-                        "head": head, "decision": decision, "summary": "FULL_FINDINGS",
-                        "finding_titles": if decision == Review::Changes { vec!["SHORT_TITLE_FOR_EACH_FINDING"] } else { vec![] },
-                    }});
-                    if decision == Review::Changes {
-                        example["review"]["no_code_defect"] = false.into();
-                    }
-                    let _ = writeln!(text, "{label}: {example}");
-                }
+                write_review_shapes(text, self.pr.map_or("FULL_SHA", |pr| pr.head.as_str()));
             }
         }
-        text.push_str(
-            "Planner question: {\"question\":{\"prompt\":\"CONTEXT AND RECOMMENDATION\",\"options\":[\"FIRST CHOICE AND CONSEQUENCE\",\"SECOND CHOICE AND CONSEQUENCE\"]}}\n",
-        );
+        text.push_str(PLANNER_QUESTION);
     }
 
     fn write_report_only(&self, text: &mut String, report: &ReportTask) {
@@ -640,22 +683,14 @@ impl Prompt<'_> {
             let lane = shell_quote(key);
             let read = self.bound_command(&format!("lane.get {project} {lane}"));
             let write = self.bound_command(&format!("lane.put {project} {lane} VERSION"));
-            let example = serde_json::json!({"report_ready": {
-                "artifact": {"key": key, "version": 1, "digest": "DIGEST"},
-                "headline": "HEADLINE",
-                "summary": "SUMMARY",
-                "head": "FULL_SHA",
-            }});
             let _ = writeln!(
                 text,
-                "Read the delivery lane with `{read}`. Feed updated Markdown on stdin to `{write}`, using the version you last read.\nReport ready: {example} (replace the example version with the returned version)."
+                "Read the delivery lane with `{read}`. Feed updated Markdown on stdin to `{write}`, using the version you last read."
             );
         } else {
-            text.push_str("Report your findings as text.\nReport ready: {\"report_ready\":{\"headline\":\"HEADLINE\",\"summary\":\"FINDINGS\"}}\n");
+            text.push_str("Report your findings as text.\n");
         }
-        text.push_str(
-            "Blocked: {\"blocked\":{\"summary\":\"REASON\"}}\nError: {\"error\":{\"summary\":\"REASON\"}}\n",
-        );
+        write_report_only_shapes(text, report.lane.as_deref());
     }
 
     pub(super) fn bound_command(&self, verb: &str) -> String {
@@ -844,6 +879,55 @@ mod tests {
                 Report::Review { head, decision, .. } if head == pr.head && decision == expected,
             ));
         }
+    }
+
+    #[test]
+    fn reminders_repeat_result_shapes_that_parse_as_reports() {
+        let head: Head = HEAD.parse().unwrap();
+        let command = Path::new("/bin/nucleus");
+        let ticket = Path::new("/scratch/ticket");
+
+        let (worker, _, _) = crate::tests::reservation("worker", Entry::Brief, &head);
+        let text = report_reminder(&worker, worker.run().unwrap(), command, ticket).text;
+        assert!(matches!(
+            serde_json::from_str::<Report>(&example(&text, "Ready for review: ")).unwrap(),
+            Report::Work(_),
+        ));
+        assert!(matches!(
+            serde_json::from_str::<Report>(&example(&text, "Planner question: ")).unwrap(),
+            Report::Question { .. },
+        ));
+
+        // The fixture names the reviewer thread after the id, so the id must not be "reviewer".
+        let (reviewer, _, _) = crate::tests::reserved_reviewer("reminder", &head);
+        let text = report_reminder(&reviewer, reviewer.run().unwrap(), command, ticket).text;
+        for (label, expected) in [
+            ("Approve: ", Review::Approve),
+            ("Request changes: ", Review::Changes),
+        ] {
+            let payload = example(&text, label);
+            assert!(matches!(
+                serde_json::from_str::<Report>(&payload).unwrap(),
+                Report::Review { head: reported, decision, .. } if reported == head && decision == expected,
+            ));
+        }
+
+        let mut report = fixture();
+        report.task = Task::new_report_only(
+            report.task.identity().clone(),
+            report.task.brief().text.clone(),
+            "fixture".into(),
+            Some(("qa".into(), head.clone())),
+        );
+        let text = report_reminder(&report.task, reviewer.run().unwrap(), command, ticket).text;
+        assert!(matches!(
+            serde_json::from_str::<Report>(&example(&text, "Report ready: ")).unwrap(),
+            Report::ReportReady(_),
+        ));
+        assert!(matches!(
+            serde_json::from_str::<Report>(&example(&text, "Blocked: ")).unwrap(),
+            Report::Blocked(_),
+        ));
     }
 
     #[test]

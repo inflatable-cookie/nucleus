@@ -291,6 +291,20 @@ enum RunAction {
         ticket: Option<PathBuf>,
     },
     /// Send a run report as JSON from stdin.
+    #[command(
+        long_about = "Send a run report as JSON from stdin. Use the shape your assignment names.
+
+Bodies, one object per report:
+  work          {\"work\":{\"url\":\"PR_URL\",\"head\":\"FULL_SHA\",\"summary\":\"...\",\"code_changed\":true}}
+  review        {\"review\":{\"head\":\"FULL_SHA\",\"decision\":\"approve|changes\",\"summary\":\"...\",\"finding_titles\":[],\"no_code_defect\":false}}
+  report_ready  {\"report_ready\":{\"headline\":\"...\",\"summary\":\"...\",\"head\":\"FULL_SHA\"}}
+  question      {\"question\":{\"prompt\":\"CONTEXT AND RECOMMENDATION\",\"options\":[\"FIRST CHOICE\",\"SECOND CHOICE\"]}}
+  blocked       {\"blocked\":{\"summary\":\"REASON\"}}
+  error         {\"error\":{\"summary\":\"REASON\"}}
+
+Report-only lanes add artifact {key, version, digest} to report_ready.
+Exit status zero means accepted. Retry the identical JSON after a transport failure."
+    )]
     Report {
         #[arg(long)]
         ticket: PathBuf,
@@ -1158,20 +1172,29 @@ fn shard_command_path(
     Ok((method, path, body))
 }
 
+/// The refusal for a run ticket that calls a planner or operator command.
+const RUN_TICKET_REFUSAL: &str = "a run ticket cannot make this planner command; use report, worker-notice, stage-report or papercut with the ticket";
+
+fn run_ticket_present() -> bool {
+    env::var_os("NUCLEUS_CONTINUATION_TICKET").is_some()
+        || env::var_os("NUCLEUS_TICKET").is_some_and(|path| Path::new(&path).exists())
+}
+
 fn control_caller() -> Result<([u8; 32], Option<String>)> {
     let actor = env::var("T3CODE_THREAD_ID").unwrap_or_default();
     let host = env::var("T3CODE_DESKTOP_HOST_SCOPE").unwrap_or_default();
     // Without the machine-local T3 caller credential, the control key identifies the caller.
     if env::var_os(T3_CALLER_KEY).is_none() || (actor.trim().is_empty() && host.trim().is_empty()) {
+        if env::var_os(CONTROL_KEY).is_none() && run_ticket_present() {
+            return Err(RUN_TICKET_REFUSAL.into());
+        }
         return Ok((control_key(CONTROL_KEY)?, None));
     }
     if actor.trim().is_empty() || host.trim().is_empty() {
         return Err("T3 caller identity requires the host's thread ID and desktop scope".into());
     }
-    if env::var_os("NUCLEUS_CONTINUATION_TICKET").is_some()
-        || env::var_os("NUCLEUS_TICKET").is_some_and(|path| Path::new(&path).exists())
-    {
-        return Err("use the authenticated Nucleus task ticket for this call".into());
+    if run_ticket_present() {
+        return Err(RUN_TICKET_REFUSAL.into());
     }
     Ok((control_key(T3_CALLER_KEY)?, Some(actor.trim().into())))
 }
