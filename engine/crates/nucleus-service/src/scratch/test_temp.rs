@@ -499,11 +499,6 @@ fn write_marker(path: &Path, restored: &RestoredRoot) -> Result<(), ServiceError
     Ok(())
 }
 
-/// An unmarked directory Nucleus may claim: only one it created empty.
-fn is_empty_dir(path: &Path) -> bool {
-    fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none())
-}
-
 /// Create a Barge root's canonical path after its volume lost it, carrying the
 /// identity already recorded for it. The contents are gone with the volume, as
 /// expected of RAM, but the path a live run was assigned keeps working.
@@ -601,42 +596,40 @@ pub(crate) fn recover_test_temp(
         return Ok(());
     }
 
-    // The directory is there. A previous pass may have created it and stopped
-    // before recording the identity, so adopt what it left.
-    let mut adopted = false;
-    if scratch.restored.is_none() {
-        let marker = match read_marker(&path) {
-            Some(marker) => Some(marker),
-            // A directory Nucleus created empty and did not get to mark.
-            None if is_empty_dir(&path) => {
-                let mut token = [0; 16];
-                getrandom::fill(&mut token).map_err(|_| ServiceError::Ticket)?;
-                Some(RestoredRoot {
-                    token: hex::encode(token),
-                })
-            }
-            None => None,
-        };
-        if let Some(marker) = marker {
-            // A directory that is not ours is left alone: the lease stays and
-            // cleanup refuses to remove it.
-            if read_marker(&path).is_none() {
-                write_marker(&path, &marker)?;
-            }
-            scratch.restored = Some(marker);
-            adopted = true;
-        }
+    // The directory is there. Only durable evidence makes it Nucleus's: a
+    // marker the restoration wrote, or the identity this run recorded before
+    // it created the directory. Anything else is left alone.
+    let ours = path
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.is_dir());
+    let marker = ours.then(|| read_marker(&path)).flatten();
+    let adopt = match (&scratch.restored, &marker) {
+        // A pass wrote the marker and stopped before recording the identity.
+        (None, Some(marker)) => Some(marker.clone()),
+        _ => None,
+    };
+    let mark = match (&scratch.restored, &marker) {
+        // The identity was recorded, then the directory was created without
+        // its marker: write the marker that proves this directory is ours.
+        (Some(restored), None) if ours => Some(restored.clone()),
+        _ => None,
+    };
+    if let Some(restored) = &adopt {
+        scratch.restored = Some(restored.clone());
     }
     let unleased = lease.as_ref().is_some_and(|entry| {
         entry.allocation.scratch.root.path == scratch.root.path
             && entry.allocation.scratch.restored != scratch.restored
     });
-    if !adopted && !unleased {
+    if adopt.is_none() && mark.is_none() && !unleased {
         return Ok(());
     }
     root.verify().map_err(nucleus_work::WorkError::from)?;
     let _step = custody.mutate().map_err(nucleus_work::WorkError::from)?;
-    if adopted {
+    if let Some(restored) = mark {
+        write_marker(&path, &restored)?;
+    }
+    if adopt.is_some() {
         recorded(&scratch)?;
     }
     leased(&scratch)?;
@@ -1175,23 +1168,109 @@ mod tests {
     }
 
     #[test]
-    fn an_interrupted_restore_adopts_an_unmarked_directory() {
+    fn an_interrupted_restore_marks_the_directory_it_created() {
         let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
         let root = service.storage.scratch();
         let (_fixture, _os, barge, _ram) = real_barge(root.path());
-        let instance = "task-role-path-unmarked";
+        let instance = "task-role-path-half-created";
         let (role, run) = recorded_ram_root(root, &barge, instance);
-        // A pass created the directory and stopped before writing its marker.
+        // A pass recorded the identity and created the directory, then stopped
+        // before writing the marker.
+        let token = "c".repeat(32);
+        let Some(TestTemp::Barge(mut scratch)) = TestTemp::read(&run).unwrap() else {
+            panic!("a recorded Barge root")
+        };
+        scratch.restored = Some(RestoredRoot {
+            token: token.clone(),
+        });
+        record(&run.join(RECEIPT), &TestTemp::Barge(scratch.clone())).unwrap();
+        let mut lease = lease_of(root, instance);
+        lease.allocation.scratch = scratch;
+        let label = relative_path(instance).file_name().unwrap().to_owned();
+        record(&root.path().join(LEASES).join(label), &lease).unwrap();
         fs::remove_dir_all(&role).unwrap();
         fs::create_dir(&role).unwrap();
 
         let custody = nucleus_work::Custody::default();
         recover_test_temp(root, instance, &run, &custody, |_| true).unwrap();
-        let marker = read_marker(&role).expect("the empty directory is marked");
-        let Some(TestTemp::Barge(scratch)) = TestTemp::read(&run).unwrap() else {
-            panic!("the restoration keeps the recorded binding");
+        assert_eq!(
+            read_marker(&role).unwrap().token,
+            token,
+            "the recorded identity marks the directory it created"
+        );
+
+        // With the marker in place, cleanup can verify and remove it.
+        fs::remove_dir_all(&run).unwrap();
+        collect_released_test_temp(
+            root,
+            &custody,
+            |_| true,
+            |_| true,
+            |scratch| scratch.release(&barge, || false),
+        )
+        .unwrap();
+        assert!(!role.exists());
+    }
+
+    #[test]
+    fn a_foreign_directory_is_never_claimed() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_fixture, _os, barge, _ram) = real_barge(root.path());
+        let instance = "task-role-path-foreign";
+        let (role, run) = recorded_ram_root(root, &barge, instance);
+        // An empty directory nobody recorded is not evidence that Nucleus
+        // created it.
+        fs::remove_dir_all(&role).unwrap();
+        fs::create_dir(&role).unwrap();
+        let custody = nucleus_work::Custody::default();
+        recover_test_temp(root, instance, &run, &custody, |_| true).unwrap();
+        assert!(read_marker(&role).is_none());
+        assert!(matches!(
+            TestTemp::read(&run).unwrap(),
+            Some(TestTemp::Barge(scratch)) if scratch.restored.is_none()
+        ));
+
+        // It may receive data; cleanup keeps it and the lease.
+        fs::write(role.join("someone-elses"), "kept").unwrap();
+        fs::remove_dir_all(&run).unwrap();
+        collect_released_test_temp(
+            root,
+            &custody,
+            |_| true,
+            |_| true,
+            |scratch| scratch.release(&barge, || false),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(role.join("someone-elses")).unwrap(),
+            "kept"
+        );
+        let label = relative_path(instance).file_name().unwrap().to_owned();
+        assert!(root.path().join(LEASES).join(label).exists());
+    }
+
+    #[test]
+    fn a_marked_directory_is_adopted_from_an_earlier_interruption() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_fixture, _os, barge, _ram) = real_barge(root.path());
+        let instance = "task-role-path-marked";
+        let (role, run) = recorded_ram_root(root, &barge, instance);
+        // A pass wrote the marker first and stopped before recording it.
+        fs::remove_dir_all(&role).unwrap();
+        let restored = RestoredRoot {
+            token: "d".repeat(32),
         };
-        assert_eq!(scratch.restored.unwrap().token, marker.token);
+        assert!(create_restored(&role, &restored).unwrap());
+
+        let custody = nucleus_work::Custody::default();
+        recover_test_temp(root, instance, &run, &custody, |_| true).unwrap();
+        assert_eq!(read_marker(&role).unwrap().token, restored.token);
+        let Some(TestTemp::Barge(scratch)) = TestTemp::read(&run).unwrap() else {
+            panic!("a recorded Barge root")
+        };
+        assert_eq!(scratch.restored.unwrap().token, restored.token);
         assert_eq!(
             lease_of(root, instance)
                 .allocation
@@ -1199,7 +1278,7 @@ mod tests {
                 .restored
                 .unwrap()
                 .token,
-            marker.token
+            restored.token
         );
     }
 
