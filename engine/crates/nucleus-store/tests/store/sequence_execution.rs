@@ -4,11 +4,11 @@ use nucleus_core::{Head, QuestionDelivery};
 use nucleus_store::{
     TellDispatch, TellRows, TellState,
     planning::{
-        AssessmentOutcome, CheckpointHandoffInput, ItemContent, ItemKind, ItemSource, ItemState,
-        LaneDocument, LaneSequence, PeerTarget, PeerTargetKey, PromotionCheck, SequenceAssessment,
-        SequenceAssessmentInput, SequenceFence, SequenceGrantFence, SequenceLead,
-        SequencePromotion, SequencePromotionProof, SequenceStep, SequenceStepEdit,
-        SequenceTaskWait, WriteAt,
+        AssessmentOutcome, CheckpointHandoffInput, EarlierStageTask, ItemContent, ItemKind,
+        ItemSource, ItemState, LaneDocument, LaneSequence, PeerTarget, PeerTargetKey,
+        PromotionCheck, SequenceAssessment, SequenceAssessmentInput, SequenceFence,
+        SequenceGrantFence, SequenceLead, SequencePromotion, SequencePromotionProof, SequenceStep,
+        SequenceStepEdit, SequenceTaskWait, WriteAt,
     },
 };
 use serde_json::{Value, json};
@@ -344,6 +344,153 @@ fn ready_wakeup_tracks_remaining_promotions_and_next_stage() {
             .unwrap()
             .is_some()
     );
+}
+
+/// Promote one stage lead in a second lane, as `task-x`.
+fn promote_other_lane_stage(store: &mut Store) {
+    store
+        .put_lane(
+            PROJECT,
+            "other",
+            0,
+            LaneDocument {
+                title: "Other".into(),
+                aim: "Ship other work".into(),
+                document: String::new(),
+            },
+            STAMP,
+        )
+        .unwrap();
+    store
+        .add_item_with_author_project(
+            PROJECT,
+            "x".into(),
+            ItemKind::Lead,
+            ItemContent {
+                title: "x".into(),
+                body: "Original brief".into(),
+                lanes: vec!["other".into()],
+            },
+            None,
+            STAMP,
+        )
+        .unwrap();
+    store
+        .set_lane_sequence(
+            PROJECT,
+            "other",
+            0,
+            vec![stage("other-first", &["x"])],
+            "Other sequence",
+            STAMP,
+        )
+        .unwrap();
+    store
+        .authorize_lane_sequence(
+            PROJECT,
+            "other",
+            1,
+            "other-grant",
+            "operator",
+            "Proceed",
+            STAMP,
+        )
+        .unwrap();
+    let item_version = store
+        .items_with_times(PROJECT)
+        .unwrap()
+        .into_iter()
+        .find(|saved| saved.item.id == "x")
+        .unwrap()
+        .version;
+    let x = store
+        .assess_sequence_lead(
+            &source("x"),
+            "other",
+            REPO,
+            SequenceAssessmentInput {
+                fence: fence("other-first", "other-grant", 1),
+                item_version,
+                repository: None,
+                head: head(),
+                outcome: AssessmentOutcome::Ready,
+                reason: "Observed integration and queue evidence".into(),
+                repaired_brief: None,
+            },
+            STAMP,
+        )
+        .unwrap();
+    let other = SequencePromotion {
+        lane: "other".into(),
+        fence: x.fence.clone(),
+        assessment_id: x.id.clone(),
+    };
+    promote(store, "x", "task-x", Some(&other), head()).unwrap();
+}
+
+#[test]
+fn earlier_stage_tasks_name_linked_stages_before_the_task_in_its_lane() {
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    fixture(
+        &mut store,
+        vec![stage("first", &["a", "b"]), stage("next", &["c"])],
+    );
+    grant(&mut store, "grant", 1);
+    let a = assess(
+        &mut store,
+        "a",
+        fence("first", "grant", 1),
+        AssessmentOutcome::Ready,
+        None,
+    )
+    .unwrap();
+    let b = assess(
+        &mut store,
+        "b",
+        fence("first", "grant", 1),
+        AssessmentOutcome::Ready,
+        None,
+    )
+    .unwrap();
+    promote(&mut store, "a", "task-a", Some(&request(&a)), head()).unwrap();
+    promote(&mut store, "b", "task-b", Some(&request(&b)), head()).unwrap();
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    phase(&db, "task-a", "done");
+    phase(&db, "task-b", "done");
+    drop(db);
+    assert!(reconcile(&mut store));
+    let c = assess(
+        &mut store,
+        "c",
+        fence("next", "grant", 1),
+        AssessmentOutcome::Ready,
+        None,
+    )
+    .unwrap();
+    promote(&mut store, "c", "task-c", Some(&request(&c)), head()).unwrap();
+
+    assert_eq!(
+        store.earlier_stage_tasks("task-c").unwrap(),
+        vec![
+            EarlierStageTask {
+                task_id: "task-a".into(),
+                position: 0,
+            },
+            EarlierStageTask {
+                task_id: "task-b".into(),
+                position: 0,
+            },
+        ]
+    );
+    assert!(store.earlier_stage_tasks("task-a").unwrap().is_empty());
+    assert!(store.earlier_stage_tasks("not-a-stage").unwrap().is_empty());
+
+    // A stage promoted in another lane is never earlier in this lane.
+    promote_other_lane_stage(&mut store);
+    assert!(store.earlier_stage_tasks("task-x").unwrap().is_empty());
+    assert_eq!(store.earlier_stage_tasks("task-c").unwrap().len(), 2);
 }
 
 #[test]

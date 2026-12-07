@@ -1,8 +1,9 @@
 use nucleus_store::{
     TellDelivery, TellState,
     planning::{
-        AssessmentOutcome, ItemContent, ItemKind, ItemSource, LaneDocument, SequenceAssessment,
-        SequenceAssessmentInput, SequenceFence, WriteAt,
+        AssessmentOutcome, ItemContent, ItemKind, ItemSource, LaneDocument, PromotionCheck,
+        SequenceAssessment, SequenceAssessmentInput, SequenceFence, SequencePromotion,
+        SequencePromotionProof, WriteAt,
     },
 };
 
@@ -177,16 +178,20 @@ async fn assert_superseded(registry: &Registry, row: &TellDelivery) {
     assert_eq!(batch[0].retry_at, None);
 }
 
-async fn start_task(registry: &Registry, response: Response) {
-    assert_eq!(response.status(), StatusCode::CREATED);
+async fn start_task(registry: &Registry, response: Response) -> String {
+    let status = response.status();
     let promoted = json_body(response).await;
-    let row = registry
-        .service
-        .task(promoted["identity"]["id"].as_str().unwrap())
-        .await
-        .unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{promoted}");
+    let id = promoted["identity"]["id"].as_str().unwrap().to_owned();
+    run_promoted(registry, &id).await;
+    id
+}
+
+/// Occupy a slot for a promoted task and observe its run as working. Returns the run's bearer.
+async fn run_promoted(registry: &Registry, id: &str) -> [u8; 32] {
+    let row = registry.service.task(id).await.unwrap();
     let mut task = row.task.clone();
-    occupy_slot(&mut task, &"a".repeat(40).parse().unwrap());
+    let credential = occupy_slot(&mut task, &"a".repeat(40).parse().unwrap());
     let instance = task.run().unwrap().launch().instance.clone();
     task.reconcile(&Observation {
         host: Observed::Known(Host::Current {
@@ -202,6 +207,7 @@ async fn start_task(registry: &Registry, response: Response) {
         .await
         .unwrap();
     assert_eq!(active.task.phase(), Phase::Working);
+    credential
 }
 
 #[tokio::test]
@@ -653,4 +659,319 @@ async fn peer_task_reference_keeps_its_registry_id_through_rename_and_restart() 
         json!(saved)["steps"][0]["targets"][0]["progress"]["state"],
         "done"
     );
+}
+
+fn report_stage_brief(lane: &str) -> String {
+    format!(
+        "---\nqueue:\n  complexity: low\n  lanes: [{lane}]\n  reportOnly: true\n  reportLane: {lane}\n---\n# Stage {lane}"
+    )
+}
+
+async fn plan_report_stages(registry: &Registry, project: &str, lane: &str, leads: &[&str]) {
+    let mut state = registry.service.state.lock().await;
+    state
+        .store
+        .put_lane(
+            project,
+            lane,
+            0,
+            LaneDocument {
+                title: lane.into(),
+                aim: "Deliver the report stages".into(),
+                document: String::new(),
+            },
+            stamp(PLANNER),
+        )
+        .unwrap();
+    for lead in leads {
+        state
+            .store
+            .add_item_with_author_project(
+                project,
+                (*lead).into(),
+                ItemKind::Lead,
+                ItemContent {
+                    title: (*lead).into(),
+                    body: report_stage_brief(lane),
+                    lanes: vec![lane.into()],
+                },
+                None,
+                stamp(PLANNER),
+            )
+            .unwrap();
+    }
+    let steps: Vec<Value> = leads.iter().map(|lead| stage(lead)).collect();
+    state
+        .store
+        .set_lane_sequence(
+            project,
+            lane,
+            0,
+            serde_json::from_value(Value::Array(steps)).unwrap(),
+            "Plan the report stages",
+            stamp(PLANNER),
+        )
+        .unwrap();
+}
+
+/// Assess and promote one stage lead through the planner route, then start its run.
+async fn admit_stage(
+    registry: &Registry,
+    project: &str,
+    lane: &str,
+    lead: &str,
+) -> (String, [u8; 32]) {
+    let mut state = registry.service.state.lock().await;
+    let sequence = state.store.lane_sequence(project, lane).unwrap();
+    let source = ItemSource {
+        project_id: project.into(),
+        item_id: lead.into(),
+    };
+    let assessment = state
+        .store
+        .assess_sequence_lead(
+            &source,
+            lane,
+            ALPHA_REPO,
+            SequenceAssessmentInput {
+                fence: SequenceFence {
+                    revision: sequence.revision,
+                    step_id: lead.into(),
+                    authorization_id: sequence.authorization.unwrap().id,
+                },
+                item_version: sequence.lead_versions[lead],
+                repository: None,
+                head: "a".repeat(40).parse().unwrap(),
+                outcome: AssessmentOutcome::Ready,
+                reason: "Review live main".into(),
+                repaired_brief: None,
+            },
+            stamp(PLANNER),
+        )
+        .unwrap();
+    // Promotion's planning-pin proof reads a real checkout, so this admits the
+    // report-only candidate at the store boundary with the sequence proof.
+    let request = SequencePromotion {
+        lane: lane.into(),
+        fence: assessment.fence.clone(),
+        assessment_id: assessment.id.clone(),
+    };
+    let head: Head = "a".repeat(40).parse().unwrap();
+    let heads = BTreeMap::from([(ALPHA_REPO.to_owned(), head.clone())]);
+    let body = report_stage_brief(lane);
+    let id = format!("{lead}-task");
+    let candidate = Task::new_report_only(
+        nucleus_core::Identity {
+            id: id.clone(),
+            reference: id.clone(),
+            repository: ALPHA_REPO.into(),
+            base: "main".into(),
+            entry: nucleus_core::Entry::Brief,
+            origin_thread: None,
+        },
+        body.clone(),
+        project.into(),
+        Some((lane.into(), head)),
+    );
+    state
+        .store
+        .promote_planning_item(
+            &source,
+            PromotionCheck {
+                body: &body,
+                version: None,
+                source_body: None,
+            },
+            &candidate,
+            &event("admitted"),
+            stamp(PLANNER),
+            nucleus_store::TaskAdmissionFacts::default(),
+            Some(SequencePromotionProof {
+                request: &request,
+                published_heads: &heads,
+            }),
+        )
+        .unwrap();
+    drop(state);
+    let credential = run_promoted(registry, &id).await;
+    (id, credential)
+}
+
+async fn instance_of(registry: &Registry, task: &str) -> String {
+    registry
+        .service
+        .task(task)
+        .await
+        .unwrap()
+        .task
+        .run()
+        .unwrap()
+        .launch()
+        .instance
+        .clone()
+}
+
+/// Record the worker's delivered report through the core callback, as the route does.
+async fn deliver_stage_report(
+    registry: &Registry,
+    task: &str,
+    lane: &str,
+    summary: &str,
+    credential: &[u8; 32],
+) {
+    let row = registry.service.task(task).await.unwrap();
+    let mut updated = row.task.clone();
+    let instance = instance_of(registry, task).await;
+    updated
+        .record_report(
+            &instance,
+            credential,
+            Report::ReportReady(ReportDelivery {
+                artifact: Some(ReportArtifact {
+                    key: lane.into(),
+                    version: 1,
+                    digest: "0".repeat(64),
+                }),
+                headline: Some(format!("{lane} findings")),
+                summary: summary.into(),
+                head: None,
+            }),
+        )
+        .unwrap();
+    registry
+        .service
+        .save(&row, updated, &event("stage report delivered"))
+        .await
+        .unwrap();
+}
+
+/// End the run and let the planner accept the delivered report, which finishes the stage.
+async fn accept_stage_report(registry: &Registry, task: &str, lane: &str) {
+    let row = registry.service.task(task).await.unwrap();
+    let mut updated = row.task.clone();
+    let observation = Observation {
+        host: Observed::Known(Host::Current {
+            instance: instance_of(registry, task).await,
+            state: RunState::Ended,
+        }),
+        forge: Observed::Known(Forge::Absent),
+        workspace: Observed::Unknown,
+    };
+    updated.reconcile(&observation);
+    updated
+        .command(
+            nucleus_core::Command::Complete {
+                version: row.version,
+                artifact: ReportArtifact {
+                    key: lane.into(),
+                    version: 1,
+                    digest: "0".repeat(64),
+                },
+                reason: "Stage findings accepted".into(),
+            },
+            &nucleus_core::Authority::Planner {
+                actor: PLANNER.into(),
+            },
+            &observation,
+        )
+        .unwrap();
+    registry
+        .service
+        .save(&row, updated, &event("stage report accepted"))
+        .await
+        .unwrap();
+    registry.service.reconcile_lane_sequences().await.unwrap();
+}
+
+#[tokio::test]
+async fn stage_report_reads_only_an_earlier_delivered_stage_in_its_own_lane() {
+    let (forge, forge_server) = serve_forge(Router::new().route(
+        &format!("/repos/{ALPHA_REPO}/branches/main"),
+        axum::routing::get(|| async {
+            Json(json!({"name":"main","commit":{"sha":"a".repeat(40)}}))
+        }),
+    ))
+    .await;
+    let registry = registry_with_forge(BETA_REPO, false, forge).await;
+    let project = project(&registry).await;
+    let lane = "delivery";
+    plan_report_stages(&registry, &project, lane, &["one", "two"]).await;
+    plan(
+        &registry,
+        &project,
+        "side",
+        json!([stage("side")]),
+        &report_stage_brief("side"),
+    )
+    .await;
+    authorize(&registry, &project, lane, json!({"revision":1}), OPERATOR).await;
+    authorize(&registry, &project, "side", json!({"revision":1}), OPERATOR).await;
+
+    let (first, first_key) = admit_stage(&registry, &project, lane, "one").await;
+    deliver_stage_report(
+        &registry,
+        &first,
+        lane,
+        "Stage one found the cache race",
+        &first_key,
+    )
+    .await;
+    accept_stage_report(&registry, &first, lane).await;
+    let (second, second_key) = admit_stage(&registry, &project, lane, "two").await;
+    let (side, side_key) = admit_stage(&registry, &project, "side", "side").await;
+
+    let read = post_as(
+        &registry.api,
+        &format!(
+            "/v1/runs/{second}/{}/stage-report",
+            instance_of(&registry, &second).await
+        ),
+        &second_key,
+        &json!({"task": first}),
+    )
+    .await;
+    assert_eq!(read.status(), StatusCode::OK);
+    let body = json_body(read).await;
+    assert_eq!(
+        body["delivery"]["summary"],
+        "Stage one found the cache race"
+    );
+    assert_eq!(body["delivery"]["headline"], "delivery findings");
+    assert_eq!(body["phase"], "done");
+
+    // Another lane's stage and the caller's own task are outside its sequence. The
+    // other lane's caller cannot read this lane's stage either.
+    for (caller, key, target) in [
+        (&second, &second_key, &side),
+        (&second, &second_key, &second),
+        (&side, &side_key, &first),
+    ] {
+        let instance = instance_of(&registry, caller).await;
+        let refused = post_as(
+            &registry.api,
+            &format!("/v1/runs/{caller}/{instance}/stage-report"),
+            key,
+            &json!({"task": target}),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        assert!(
+            json_body(refused).await["error"]
+                .as_str()
+                .unwrap()
+                .contains("not an earlier stage")
+        );
+    }
+
+    let instance = instance_of(&registry, &second).await;
+    let unauthorized = post_as(
+        &registry.api,
+        &format!("/v1/runs/{second}/{instance}/stage-report"),
+        &[9; 32],
+        &json!({"task": first}),
+    )
+    .await;
+    assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+    forge_server.abort();
+    assert!(forge_server.await.unwrap_err().is_cancelled());
 }

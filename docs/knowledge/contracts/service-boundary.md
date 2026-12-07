@@ -84,6 +84,18 @@ includes the explicit text, canonical task and run identity, and the source
 planner route for follow-up. Worker tickets grant no broadcast, reply,
 controller or task-mutation authority through this path.
 
+### Stage reports
+
+`nucleus stage-report TASK --ticket PATH` reads the delivered report of an
+earlier report-only stage in the caller's lane sequence. It uses the run ticket
+at `POST /v1/runs/{task}/{instance}/stage-report` and grants nothing else.
+Another lane's task, a later stage, the caller's own task and a stage that is
+not in the sequence are refused with 403. An earlier stage with no delivered
+report returns 404. The response carries the reference, title, phase and
+delivered report. Role prompts name the immediately preceding report-only
+stage's references and this command on one line. The report body is never
+attached to the prompt.
+
 ### Host identity registry
 
 T3 is the integrated host. Planner first contact verifies the exact thread and

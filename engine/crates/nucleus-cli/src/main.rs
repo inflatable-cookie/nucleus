@@ -146,6 +146,13 @@ enum TaskQueryAction {
         #[arg(long)]
         ticket: Option<PathBuf>,
     },
+    /// Read the delivered report of an earlier stage in this run's lane sequence.
+    StageReport {
+        id: String,
+        /// Authenticate with this run's report ticket. Required.
+        #[arg(long)]
+        ticket: Option<PathBuf>,
+    },
     /// Read the task's recent activity.
     History { id: String },
     /// Attach to a task over ACP with read-only access.
@@ -424,35 +431,7 @@ async fn main() -> Result<()> {
             let text = planning::reply_text(text, io::stdin().lock())?;
             ticket_post(&path, "notice", json!({"to": project, "text": text})).await
         }
-        Action::TaskQuery(TaskQueryAction::Next { id, ticket }) => {
-            if let Some(path) = ticket_path(ticket.as_deref()) {
-                ticket_post(&path, "watchers", json!({"task": id})).await
-            } else {
-                next_control(endpoint, &id).await
-            }
-        }
-        Action::TaskQuery(TaskQueryAction::Watch { id, ticket }) => {
-            if let Some(path) = ticket_path(ticket.as_deref()) {
-                ticket_post(&path, "watch", json!({"task": id})).await
-            } else {
-                control(
-                    endpoint,
-                    Action::TaskQuery(TaskQueryAction::Watch { id, ticket }),
-                )
-                .await
-            }
-        }
-        Action::TaskQuery(TaskQueryAction::Unwatch { id, ticket }) => {
-            if let Some(path) = ticket_path(ticket.as_deref()) {
-                ticket_post(&path, "unwatch", json!({"task": id})).await
-            } else {
-                control(
-                    endpoint,
-                    Action::TaskQuery(TaskQueryAction::Unwatch { id, ticket }),
-                )
-                .await
-            }
-        }
+        Action::TaskQuery(query) if query.uses_ticket() => ticket_task_query(endpoint, query).await,
         Action::Planning(action) if action.uses_ticket() => action.run_ticket().await,
         other => control(endpoint, other).await,
     }
@@ -722,6 +701,43 @@ async fn report(path: &Path) -> Result<()> {
     Err(format!("run report was refused ({status})").into())
 }
 
+/// Task reads that a run ticket can authenticate. Without a ticket, Next, Watch and
+/// Unwatch use the T3 caller's control API.
+async fn ticket_task_query(endpoint: SocketAddr, query: TaskQueryAction) -> Result<()> {
+    match query {
+        TaskQueryAction::Next { id, ticket } => match ticket_path(ticket.as_deref()) {
+            Some(path) => ticket_post(&path, "watchers", json!({"task": id})).await,
+            None => next_control(endpoint, &id).await,
+        },
+        TaskQueryAction::Watch { id, ticket } => match ticket_path(ticket.as_deref()) {
+            Some(path) => ticket_post(&path, "watch", json!({"task": id})).await,
+            None => {
+                control(
+                    endpoint,
+                    Action::TaskQuery(TaskQueryAction::Watch { id, ticket }),
+                )
+                .await
+            }
+        },
+        TaskQueryAction::Unwatch { id, ticket } => match ticket_path(ticket.as_deref()) {
+            Some(path) => ticket_post(&path, "unwatch", json!({"task": id})).await,
+            None => {
+                control(
+                    endpoint,
+                    Action::TaskQuery(TaskQueryAction::Unwatch { id, ticket }),
+                )
+                .await
+            }
+        },
+        TaskQueryAction::StageReport { id, ticket } => {
+            let path =
+                ticket_path(ticket.as_deref()).ok_or("stage-report requires a run ticket")?;
+            ticket_post(&path, "stage-report", json!({"task": id})).await
+        }
+        _ => control(endpoint, Action::TaskQuery(query)).await,
+    }
+}
+
 fn ticket_path(explicit: Option<&Path>) -> Option<PathBuf> {
     explicit
         .map(Path::to_path_buf)
@@ -946,6 +962,17 @@ async fn resolve_sequence_revoke(
 }
 
 impl TaskQueryAction {
+    /// Whether a run ticket can authenticate this read.
+    fn uses_ticket(&self) -> bool {
+        matches!(
+            self,
+            Self::Next { .. }
+                | Self::Watch { .. }
+                | Self::Unwatch { .. }
+                | Self::StageReport { .. }
+        )
+    }
+
     fn request(self) -> Result<(Method, String, Option<Value>)> {
         match self {
             Self::Tasks => Ok((Method::GET, "/v1/tasks".into(), None)),
@@ -977,7 +1004,9 @@ impl TaskQueryAction {
             )),
             Self::Ui { revoke: false } => Ok((Method::POST, "/v1/board/link".into(), None)),
             Self::Ui { revoke: true } => Ok((Method::POST, "/v1/board/revoke".into(), None)),
-            Self::Next { .. } => Err("this command does not use the control API".into()),
+            Self::Next { .. } | Self::StageReport { .. } => {
+                Err("this command does not use the control API".into())
+            }
         }
     }
 }

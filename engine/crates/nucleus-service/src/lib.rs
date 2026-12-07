@@ -39,6 +39,7 @@ mod review_publication;
 pub use review_publication::PublicationError;
 mod schedule;
 mod scratch;
+mod stage_report;
 mod task_rows;
 mod tell;
 #[cfg(test)]
@@ -198,6 +199,10 @@ pub enum ServiceError {
     TellReply,
     #[error("watching a task requires a verified planner thread or active run ticket")]
     WatchAgentRequired,
+    #[error("the task is not an earlier stage in this run's lane sequence")]
+    StageReportScope,
+    #[error("the earlier stage has no delivered report")]
+    StageReportUndelivered,
     #[error("no project named {0}. Use a registered project ID, name or repository.")]
     TellUnknownProject(String),
     #[error("no project named {selector}; repository {repository} belongs to project {project}")]

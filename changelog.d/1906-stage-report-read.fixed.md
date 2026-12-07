@@ -1,0 +1,1 @@
+Workers and reviewers can read the delivered report of an earlier stage in their lane sequence with `nucleus stage-report`. Their assignment names the preceding stage and the command. Reads stay within that lane and sequence.

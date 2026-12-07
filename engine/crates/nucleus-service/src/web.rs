@@ -311,6 +311,10 @@ fn routes(
             "/v1/runs/{task}/{instance}/watchers",
             post(watchers_task_by_ticket),
         )
+        .route(
+            "/v1/runs/{task}/{instance}/stage-report",
+            post(stage_report_by_ticket),
+        )
         .merge(inbox::routes().layer(middleware::from_fn(log_acp_error)))
         .merge(planning::report_lane_routes())
         .merge(crate::mcp::http::routes())
@@ -389,7 +393,7 @@ async fn tell(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct WatchTicketRequest {
+struct TicketTaskRequest {
     task: String,
 }
 
@@ -446,7 +450,7 @@ async fn watch_task_by_ticket(
     State(api): State<Api>,
     Path((task, instance)): Path<(String, String)>,
     headers: HeaderMap,
-    input: Result<Json<WatchTicketRequest>, JsonRejection>,
+    input: Result<Json<TicketTaskRequest>, JsonRejection>,
 ) -> Result<Json<crate::report_only::WatchResponse>, ApiError> {
     let credential = credential(&headers)?;
     let input = body(input)?;
@@ -454,7 +458,7 @@ async fn watch_task_by_ticket(
         api.service
             .watch_with_ticket(&task, &instance, &credential, &input.task, true)
             .await
-            .map_err(ticket_watch_error)?,
+            .map_err(ticket_error)?,
     ))
 }
 
@@ -462,7 +466,7 @@ async fn unwatch_task_by_ticket(
     State(api): State<Api>,
     Path((task, instance)): Path<(String, String)>,
     headers: HeaderMap,
-    input: Result<Json<WatchTicketRequest>, JsonRejection>,
+    input: Result<Json<TicketTaskRequest>, JsonRejection>,
 ) -> Result<Json<crate::report_only::WatchResponse>, ApiError> {
     let credential = credential(&headers)?;
     let input = body(input)?;
@@ -470,7 +474,7 @@ async fn unwatch_task_by_ticket(
         api.service
             .watch_with_ticket(&task, &instance, &credential, &input.task, false)
             .await
-            .map_err(ticket_watch_error)?,
+            .map_err(ticket_error)?,
     ))
 }
 
@@ -478,7 +482,7 @@ async fn watchers_task_by_ticket(
     State(api): State<Api>,
     Path((task, instance)): Path<(String, String)>,
     headers: HeaderMap,
-    input: Result<Json<WatchTicketRequest>, JsonRejection>,
+    input: Result<Json<TicketTaskRequest>, JsonRejection>,
 ) -> Result<Json<crate::report_only::WatcherStatus>, ApiError> {
     let credential = credential(&headers)?;
     let input = body(input)?;
@@ -486,11 +490,27 @@ async fn watchers_task_by_ticket(
         api.service
             .watchers_with_ticket(&task, &instance, &credential, &input.task)
             .await
-            .map_err(ticket_watch_error)?,
+            .map_err(ticket_error)?,
     ))
 }
 
-fn ticket_watch_error(error: ServiceError) -> ApiError {
+async fn stage_report_by_ticket(
+    State(api): State<Api>,
+    Path((task, instance)): Path<(String, String)>,
+    headers: HeaderMap,
+    input: Result<Json<TicketTaskRequest>, JsonRejection>,
+) -> Result<Json<crate::stage_report::StageReport>, ApiError> {
+    let credential = credential(&headers)?;
+    let input = body(input)?;
+    Ok(Json(
+        api.service
+            .stage_report_with_ticket(&task, &instance, &credential, &input.task)
+            .await
+            .map_err(ticket_error)?,
+    ))
+}
+
+fn ticket_error(error: ServiceError) -> ApiError {
     match error {
         ServiceError::Core(nucleus_core::CommandError::InvalidReportCredential) => {
             ApiError::Unauthorized
@@ -1992,6 +2012,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
         | ServiceError::TellUnknownProject(_)
         | ServiceError::RepositoryOwner { .. }
         | ServiceError::TaskReferenceMissing
+        | ServiceError::StageReportUndelivered
         | ServiceError::Store(nucleus_store::StoreError::PlanningMissing) => StatusCode::NOT_FOUND,
         ServiceError::Input
         | ServiceError::ReviewBase(nucleus_forge::ForgeError::Identity)
@@ -2029,6 +2050,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
             | nucleus_store::StorageError::ConfinedDirectory(_),
         ) => StatusCode::BAD_REQUEST,
         ServiceError::WatchAgentRequired
+        | ServiceError::StageReportScope
         | ServiceError::WorkerNoticeDenied
         | ServiceError::UnboundCheckout { planner: true, .. }
         | ServiceError::PlannerEnrollmentRefused(_)
