@@ -453,8 +453,17 @@ impl Service {
         let now = Instant::now();
         match state.enrollments.0.get(actor) {
             Some(Contact::Refused { until, failure }) if now < *until => return (*failure).into(),
-            Some(Contact::Requested { finished, .. } | Contact::Checking { finished, .. }) => {
-                return ServiceError::PlannerEnrollmentPending(finished.subscribe());
+            Some(Contact::Requested { finished, .. }) => {
+                return ServiceError::PlannerEnrollmentPending {
+                    finished: finished.subscribe(),
+                    started: false,
+                };
+            }
+            Some(Contact::Checking { finished, .. }) => {
+                return ServiceError::PlannerEnrollmentPending {
+                    finished: finished.subscribe(),
+                    started: true,
+                };
             }
             _ => {}
         }
@@ -480,7 +489,10 @@ impl Service {
             },
         );
         self.enrollment_wake.notify_one();
-        ServiceError::PlannerEnrollmentPending(wait)
+        ServiceError::PlannerEnrollmentPending {
+            finished: wait,
+            started: false,
+        }
     }
 
     pub(super) async fn watch_enrollments(&self) {
@@ -511,12 +523,15 @@ impl Service {
         else {
             return None;
         };
+        let started = finished.clone();
         *contact = Contact::Checking {
-            finished: finished.clone(),
+            finished: started.clone(),
             requested_ms: *requested_ms,
             binding: binding.take(),
             observed: None,
         };
+        // A request that waited only for the worker to start now waits for the proofs.
+        started.send_replace(());
         Some(actor.clone())
     }
 

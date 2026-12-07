@@ -103,6 +103,10 @@ pub(crate) struct ControllerScope {
     enrollment_deadline: Option<tokio::time::Instant>,
 }
 
+/// A verification whose thread and checkout proofs are already running. A cold
+/// checkout inspection reads Git and can outlast the wait for the worker to start.
+const VERIFICATION_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
 impl ControllerScope {
     fn for_request(mut self) -> Self {
         self.enrollment_deadline =
@@ -115,14 +119,19 @@ impl ControllerScope {
         &self,
         mut check: impl FnMut() -> F,
     ) -> Result<T, ServiceError> {
-        let Some(deadline) = self.enrollment_deadline else {
+        let Some(mut deadline) = self.enrollment_deadline else {
             return check().await;
         };
         loop {
-            let mut finished = match check().await {
-                Err(ServiceError::PlannerEnrollmentPending(receiver)) => receiver,
+            let (mut finished, started) = match check().await {
+                Err(ServiceError::PlannerEnrollmentPending { finished, started }) => {
+                    (finished, started)
+                }
                 result => return result,
             };
+            if started {
+                deadline = deadline.max(tokio::time::Instant::now() + VERIFICATION_WAIT);
+            }
             // The last sender drops when the worker publishes the result or the binding is invalidated.
             if tokio::time::Instant::now() >= deadline
                 || tokio::time::timeout_at(deadline, finished.changed())

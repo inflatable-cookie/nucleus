@@ -249,7 +249,7 @@ impl Registry {
         let mut state = self.service.state.lock().await;
         assert!(matches!(
             self.service.request_enrollment(&mut state, actor),
-            ServiceError::PlannerEnrollmentPending(_)
+            ServiceError::PlannerEnrollmentPending { .. }
         ));
         drop(state);
         self.service.enrollment_wake.notified().await;

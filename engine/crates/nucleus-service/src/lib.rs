@@ -146,7 +146,11 @@ pub enum ServiceError {
     #[error("name a project to run this command, using its ID, name or repository")]
     ProjectRequired,
     #[error("Nucleus is verifying this T3 planner and repository. Retry shortly.")]
-    PlannerEnrollmentPending(watch::Receiver<()>),
+    PlannerEnrollmentPending {
+        finished: watch::Receiver<()>,
+        /// Whether the enrollment worker has started the exact thread and checkout proofs.
+        started: bool,
+    },
     #[error("{0}")]
     PlannerEnrollmentRefused(&'static str),
     #[error("{0}")]

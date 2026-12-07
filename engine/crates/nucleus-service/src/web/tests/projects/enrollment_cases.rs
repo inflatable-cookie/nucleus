@@ -309,6 +309,28 @@ async fn cold_task_reads_request_one_check_then_return_the_saved_tasks() {
     assert_eq!(json_body(tasks).await[0]["identity"]["id"], "first");
 }
 
+/// #1930: the first planner request after a restart rechecks the exact thread
+/// and checkout, and a cold checkout inspection outlasts the ordinary wait.
+#[tokio::test]
+async fn a_planner_request_waits_for_the_checkout_verification_it_started() {
+    const PLAN: &str = "/v1/planning-current/plan";
+
+    let registry = registry().await;
+    let actor = "alpha-planner";
+    let request = caller_request(&registry.api, Method::GET, PLAN, actor, Value::Null);
+    let verification = async {
+        registry.service.enrollment_wake.notified().await;
+        registry.take_requested(actor).await;
+        // Inspecting a cold checkout with Git can outlast the three second wait.
+        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+        registry.service.complete_enrollment(actor).await;
+    };
+    let (response, ()) = tokio::join!(request, verification);
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json_body(response).await["version"], 0);
+    assert_eq!(registry.reads.load(Ordering::Relaxed), 1);
+}
+
 #[tokio::test]
 async fn planning_uses_the_verified_callers_project_for_reads_and_writes() {
     const PLAN: &str = "/v1/planning-current/plan";

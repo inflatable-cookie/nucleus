@@ -30,7 +30,9 @@ credential. A T3 call uses a separate caller credential and names its native
 thread. On first contact and after loss of host observation, the scheduler
 verifies the exact active thread and checks its checkout when it has a
 repository. Concurrent requests share the verification. Each request waits up
-to three seconds and asks the caller to retry if verification is still pending.
+to three seconds for the scheduler to start the verification and up to fifteen
+seconds for the started proofs, then asks the caller to retry if verification is
+still pending.
 A verified thread may work across projects under [Spec 070, ruling 65](../specs/070-small-engine.md#rulings).
 The caller names the target when it differs from the thread's project or the
 thread has no project. Commands that use operator authority have an explicit
