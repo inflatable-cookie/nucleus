@@ -32,8 +32,6 @@ import {
 } from "../shared/contracts";
 import { CAPACITY_WAIT_PREFIX } from "../shared/wait-state";
 import { pillWash, planningRead, space, toneSurface, wash } from "../client/design";
-import { leadFromPapercut } from "../shared/papercut-lead";
-import type { Papercut } from "../shared/contracts";
 
 useNativeStubs();
 
@@ -203,7 +201,20 @@ const papercut = {
   source: null,
   lanes: ["first"],
 };
-const taggedLead = () => leadFromPapercut(papercut as Papercut);
+const taggedLead = () => ({
+  ...lead,
+  id: "cut-1",
+  title: "Cut one",
+  tags: ["papercut"],
+  papercut: {
+    area: null,
+    happened: "It happened",
+    impact: "Impact",
+    fix: null,
+    source: null,
+    draftId: null,
+  },
+});
 /** The narrow lead.board card a fixture projects to; lead.get keeps serving the full record. */
 const boardRow = (row: {
   id: string;
