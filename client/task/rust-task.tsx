@@ -671,7 +671,7 @@ export function RustTaskDialog({
               icon="ExternalLink"
               text="Open PR"
               label="Open pull request"
-              onPress={() => void Linking.openURL(detail.pullRequest!.url)}
+              onPress={() => { if (detail.pullRequest) void Linking.openURL(detail.pullRequest.url); }}
             />
           )}
           {detail.hold && offered("release") && (

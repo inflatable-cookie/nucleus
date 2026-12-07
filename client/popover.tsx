@@ -131,7 +131,8 @@ export function Popover({ anchor, children, align = "start", gap = 4, matchAncho
   const measure = useCallback(() => {
     const target = anchor.current as unknown as Measurable | null, base = layer?.node.current as unknown as Measurable | null;
     if (!target?.measureInWindow || !base?.measureInWindow) return;
-    target.measureInWindow((x, y, width, height) => base.measureInWindow!((lx, ly, lwidth, lheight) => {
+    const measureBase = base.measureInWindow.bind(base);
+    target.measureInWindow((x, y, width, height) => measureBase((lx, ly, lwidth, lheight) => {
       const next = { anchor: { x, y, width, height }, layer: { x: lx, y: ly, width: lwidth, height: lheight } };
       setRects(previous => previous && sameRect(previous.anchor, next.anchor) && sameRect(previous.layer, next.layer) ? previous : next);
     }));

@@ -105,7 +105,7 @@ export function ProjectEditor({
       onPress={onBack}
     />
   );
-  if (!entry)
+  if (!entry || !data)
     return (
       <View style={{ gap: space.sm }}>
         <View style={{ ...row, flexWrap: "nowrap" }}>{back}</View>
@@ -129,7 +129,7 @@ export function ProjectEditor({
       c={c}
       compact={compact}
       entry={entry}
-      data={data!}
+      data={data}
       error={error}
       refetch={refetch}
       actions={actions}

@@ -704,9 +704,8 @@ export function taskHappeningView(input: {
           ? ("dispatch" as const)
           : null;
   const holdKind: "dispatch" | "merge" | null = blockingHold;
-  const holdOwner = blockingHold
-    ? waitOwnerLabel(fences[blockingHold]!.owner)
-    : null;
+  const fence = blockingHold ? fences[blockingHold] : undefined;
+  const holdOwner = fence ? waitOwnerLabel(fence.owner) : null;
 
   // 1. Terminal phases
   if (task.phase === "done") {
