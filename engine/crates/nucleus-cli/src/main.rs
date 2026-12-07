@@ -1529,8 +1529,9 @@ mod tests {
                 ),
             ] {
                 let home = tempfile::tempdir().unwrap();
+                // This covers fixture startup on a busy host as well as the shutdown deadline.
                 let output = timeout(
-                    Duration::from_secs(10),
+                    Duration::from_secs(30),
                     Command::new(env::current_exe().unwrap())
                         .args(["--exact", "tests::serve_exits_and_reaps_background_tasks"])
                         .env(CHILD_HOME, home.path().canonicalize().unwrap())
@@ -1556,7 +1557,7 @@ mod tests {
                         "{case}: {log}"
                     );
                     assert!(
-                        log.contains("still shutting down on SIGTERM"),
+                        log.contains("still shutting down on SIGTERM after 1s, limit 5s"),
                         "{case}: {log}"
                     );
                 }

@@ -57,3 +57,36 @@ impl Drop for ActiveOperation {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlapping_operations_are_counted_until_the_last_finishes() {
+        let work = BackgroundWork::default();
+        let first = work.start("checkout pruning");
+        let second = work.clone().start("checkout pruning");
+
+        assert_eq!(work.active(), ["checkout pruning (2)"]);
+        drop(first);
+        assert_eq!(work.active(), ["checkout pruning"]);
+        drop(second);
+        assert!(work.active().is_empty());
+    }
+
+    #[test]
+    fn activity_can_still_be_read_and_cleared_after_lock_poisoning() {
+        let work = BackgroundWork::default();
+        let operation = work.start("checkout pruning");
+        let panic = std::panic::catch_unwind(|| {
+            let _guard = work.operations();
+            panic!("poison the activity lock");
+        });
+
+        assert!(panic.is_err());
+        assert_eq!(work.active(), ["checkout pruning"]);
+        drop(operation);
+        assert!(work.active().is_empty());
+    }
+}

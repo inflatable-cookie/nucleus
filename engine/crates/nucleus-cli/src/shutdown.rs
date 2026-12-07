@@ -43,8 +43,13 @@ pub(super) fn listen(work: BackgroundWork) -> io::Result<oneshot::Receiver<&'sta
             thread::sleep(deadline.saturating_duration_since(Instant::now()));
             // The supervisor records the child's signal and exit. Leave the run
             // marked interrupted so startup reconciles from durable evidence.
-            let _ = kill(Pid::this(), Signal::SIGKILL);
-            std::process::exit(1);
+            if kill(Pid::this(), Signal::SIGKILL).is_err() {
+                std::process::exit(1);
+            }
+            // A successful kill can return before the signal is delivered.
+            loop {
+                thread::park();
+            }
         })?;
     Ok(received)
 }
