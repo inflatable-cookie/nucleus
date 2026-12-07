@@ -497,15 +497,19 @@ fn reconcile(
         .filter(|item| matches!(item.definition.kind, RunwayItemKind::Gate { .. }))
     {
         let key = format!("passed/{}", gate.id);
-        let mut signal = before.signals.get(&key).cloned().unwrap_or_else(|| Signal {
-            detail: Some(format!("Passed gate {}.", excerpt(&gate.definition.title))),
-            actor,
-            observed_version: None,
-        });
-        if live {
-            signal.detail = None;
+        // Retain known passes across waves and record new passes once idle.
+        if let Some(mut signal) = before.signals.get(&key).cloned().or_else(|| {
+            (!live).then(|| Signal {
+                detail: Some(format!("Passed gate {}.", excerpt(&gate.definition.title))),
+                actor,
+                observed_version: None,
+            })
+        }) {
+            if live {
+                signal.detail = None;
+            }
+            signals.insert(key, signal);
         }
-        signals.insert(key, signal);
     }
     let fresh: Vec<_> = signals
         .iter()

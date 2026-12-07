@@ -73,7 +73,8 @@ a drained runway never closes the lane by itself.
      reviewing or merging);
    - a lane-tagged task fails, is cancelled, or needs its planner; this wake
      doesn't wait for the rest of the wave;
-   - a gate passes and nothing is live;
+   - a gate passes and nothing is live, including when the last live task
+     finishes after the gate passes;
    - the runway drains with the lane still open.
 
    Wakes use the existing lane-wakeup delivery: one pending notice per lane, a

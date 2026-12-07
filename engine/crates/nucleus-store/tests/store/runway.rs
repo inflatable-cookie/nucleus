@@ -981,6 +981,62 @@ mod wave_loop {
     }
 
     #[test]
+    fn a_wait_gate_pass_during_live_work_wakes_once_the_lane_is_idle() {
+        let scratch = tempfile::tempdir().unwrap();
+        let storage = fixture_storage(scratch.path());
+        let mut store = Store::open(&storage).unwrap();
+        add_task(&mut store, "peer");
+        runway(
+            &mut store,
+            &[
+                phase("Build"),
+                gate(
+                    "Wait for peer",
+                    RunwayGate::Wait {
+                        targets: vec![WaitTarget::Task {
+                            project_id: PROJECT.into(),
+                            task_id: "peer".into(),
+                        }],
+                    },
+                ),
+                gate("Inspect", RunwayGate::Decision),
+            ],
+        );
+        linked(&mut store, "live-task", false);
+        store
+            .mark_current_runway_phase_done(PROJECT, LANE, STAMP)
+            .unwrap();
+        assert!(!tick(&mut store, 200));
+
+        done(&mut store, "peer");
+        assert!(tick(&mut store, 300));
+        let runway = store.lane_runway(PROJECT, LANE).unwrap();
+        assert_eq!(
+            statuses(&runway.items),
+            [
+                RunwayItemStatus::Done,
+                RunwayItemStatus::Done,
+                RunwayItemStatus::Current
+            ]
+        );
+        assert!(runway.wakeup.is_none());
+        assert!(store.next_tell().unwrap().is_none());
+
+        drop(store);
+        let mut store = Store::open(&storage).unwrap();
+        assert!(!tick(&mut store, 400));
+        done(&mut store, "live-task");
+        assert!(tick(&mut store, 500));
+        let notice = wake(&store).id;
+        let digest = delivered(&mut store, &notice, 500 + SETTLE);
+        assert!(digest.contains("Passed gate Wait for peer"), "{digest}");
+        assert!(digest.contains("Current gate · Inspect"), "{digest}");
+        assert!(!tick(&mut store, 600 + SETTLE));
+        assert_eq!(wake(&store).id, notice);
+        assert!(store.next_tell().unwrap().is_none());
+    }
+
+    #[test]
     fn a_passed_gate_stays_observed_across_the_following_wave() {
         for gate_passed_by_planner in [false, true] {
             let scratch = tempfile::tempdir().unwrap();
