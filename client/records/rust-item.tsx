@@ -905,6 +905,7 @@ function LinkedTask({
   }
   const reference = task ? rustTaskLabel(task) : taskId;
   const title = task?.title || reference;
+  const age = task ? rustCardAgeAt(task) : null;
   return (
     <BoardCardVariantContext.Provider value="card">
       <BoardCard
@@ -915,7 +916,7 @@ function LinkedTask({
         meta={reference}
         title={title}
         status={task ? { tone: task.phase === "done" ? "success" : task.attention === "attention" ? "warning" : "muted", state: task.stateLabel } : { tone: "muted", state: "Not on the board" }}
-        age={task && rustCardAgeAt(task) !== null ? relativeAge(rustCardAgeAt(task)!) : null}
+        age={age !== null ? relativeAge(age) : null}
         progress={task ? <RustTaskProgress task={task} c={c} /> : undefined}
         onPress={() => onOpenTask(taskId)}
       />

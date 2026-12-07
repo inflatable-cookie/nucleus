@@ -396,14 +396,16 @@ export function ProfilesPanel({
             onClose={() => setEditor(null)}
           />
         )}
-        {live.map((item) => (
-          <ProfileRow
+        {live.map((item) => {
+          const profile = item.stored ?? item.board;
+          if (!profile) return null;
+          return <ProfileRow
             key={item.id}
             visibleProfileIds={visibleProfileIds}
             usageRole={usageRole}
             usageReady={usageReady}
             c={c}
-            profile={item.stored ?? item.board!}
+            profile={profile}
             board={item.board}
             stored={item.stored}
             compatibility={compatibility}
@@ -418,11 +420,11 @@ export function ProfilesPanel({
               setCreated(profile);
               setEditor(profile.id);
             }}
-            onDuplicate={() => void duplicate(item.stored ?? item.board!)}
+            onDuplicate={() => void duplicate(profile)}
             onRemove={() => remove(item.id)}
             actionStatus={actionStatus}
-          />
-        ))}
+          />;
+        })}
         {stale.map((entry) => (
           <StalePoolEntry
             key={entry.profileId}
@@ -430,7 +432,7 @@ export function ProfilesPanel({
             entry={entry}
             busy={panelBusy || !canEdit}
             onRemove={() =>
-              void savePoolList(removePoolEntry(state!.pool, entry.profileId))
+              state && void savePoolList(removePoolEntry(state.pool, entry.profileId))
             }
           />
         ))}
