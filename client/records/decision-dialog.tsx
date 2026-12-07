@@ -1,6 +1,6 @@
 import { Markdown } from "../markdown";
 import { useContext, useRef, useState } from "react";
-import { Pressable, Text, TextInput, View } from "react-native";
+import { Pressable, Text, TextInput, View, type ViewInstance } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { Icon, useRpc } from "../shell";
 import { BoardLiveContext } from "../board-live";
@@ -78,7 +78,7 @@ export function DecisionDialog({
     string | null
   >(null);
   const [answerHelpOpen, setAnswerHelpOpen] = useState(false);
-  const answerAnchor = useRef<View | null>(null);
+  const answerAnchor = useRef<ViewInstance | null>(null);
   const decisionDetailQuery = useQuery({
     queryKey: ["nucleus", "decision", openDecisionId, project],
     queryFn: () => fetchDecision({ ...scope, id: openDecisionId! }),

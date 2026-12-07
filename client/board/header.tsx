@@ -1,5 +1,12 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
+import {
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+  useWindowDimensions,
+  type ViewInstance,
+} from "react-native";
 import * as api from "../../shared/contracts";
 import type { UiQueueState } from "../../shared/contracts";
 import { headerControls, type SettingsTarget } from "../../shared/queue-navigation";
@@ -87,7 +94,7 @@ export function BoardHeader({ c, workspaceName, state, activeWorkers, refetchSta
   const queueMenuFocus = useFocusVisible();
   // Queue #1391: the queue menu's anchor. Its panel renders in the shell's
   // popover layer, positioned from the anchor's window coordinates.
-  const queueAnchor = useRef<View | null>(null), queueMenu = useRef<View | null>(null);
+  const queueAnchor = useRef<ViewInstance | null>(null), queueMenu = useRef<ViewInstance | null>(null);
   // Queue #665: Escape closes the queue menu on hosts with a DOM. The anchored
   // dropdown has no Modal onRequestClose to lean on; native hosts skip it.
   useEffect(() => {

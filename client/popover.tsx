@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { View, useWindowDimensions, type ViewStyle } from "react-native";
+import { View, useWindowDimensions, type ViewStyle, type ViewInstance } from "react-native";
 
 /*
  * One overlay layer for every popover (Tom, 2026-11-08: "fix the z-index issues
@@ -69,7 +69,7 @@ type Layer = {
   /** Writes and layer renders, counted: an owner asks the layer to render again only when it missed a write. */
   written: number; rendered: number;
   refresh: (() => void) | null;
-  node: React.RefObject<View | null>;
+  node: React.RefObject<ViewInstance | null>;
 };
 const PopoverContext = createContext<Layer | null>(null);
 let nextPopoverId = 1;
@@ -83,7 +83,7 @@ export const POPOVER_LAYER_ID = "nucleus-popover-layer";
  */
 export function PopoverHost({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
   const layer = useRef<Layer | null>(null);
-  const node = useRef<View | null>(null);
+  const node = useRef<ViewInstance | null>(null);
   if (!layer.current) layer.current = { entries: new Map(), written: 0, rendered: 0, refresh: null, node };
   return <PopoverContext.Provider value={layer.current}>
     <View style={{ flex: 1, minWidth: 0, minHeight: 0, ...style }}>
@@ -118,11 +118,11 @@ const sameRect = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.width ===
  * outside-press check can tell a press on the popover from one outside it.
  */
 export function Popover({ anchor, children, align = "start", gap = 4, matchAnchorWidth = false, minWidth, atLeastAnchorWidth = false, maxWidth, inlineStyle, contentRef, pointerEvents }: {
-  anchor: React.RefObject<View | null>; children: React.ReactNode; align?: PopoverAlign; gap?: number;
+  anchor: React.RefObject<ViewInstance | null>; children: React.ReactNode; align?: PopoverAlign; gap?: number;
   /** As wide as the anchor. */ matchAnchorWidth?: boolean;
   minWidth?: number; /** Never narrower than the anchor. */ atLeastAnchorWidth?: boolean; maxWidth?: number;
   /** Where the content sits outside a host, relative to the owner's own box. */ inlineStyle?: ViewStyle;
-  contentRef?: React.RefObject<View | null>; pointerEvents?: "none" | "auto" | "box-none";
+  contentRef?: React.RefObject<ViewInstance | null>; pointerEvents?: "none" | "auto" | "box-none";
 }) {
   const layer = useContext(PopoverContext);
   const id = useRef(0);

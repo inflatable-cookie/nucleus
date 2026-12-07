@@ -6,6 +6,7 @@ import {
   Text,
   TextInput,
   View,
+  type ViewInstance,
 } from "react-native";
 import { Icon } from "./shell";
 import { Popover } from "./popover";
@@ -131,7 +132,7 @@ type DocumentHost = {
   ) => void;
 };
 /** True when a press landed inside one of these boxes (the trigger's or its popover's). Hosts without a DOM report false. */
-function withinBoxes(boxes: React.RefObject<View | null>[], target: unknown) {
+function withinBoxes(boxes: React.RefObject<ViewInstance | null>[], target: unknown) {
   return boxes.some((box) => {
     try {
       const node = box.current as unknown as {
@@ -426,8 +427,8 @@ export function ProjectSelector({
     setOpenState(next);
     onOpenChange(next);
   };
-  const trigger = useRef<View | null>(null),
-    menu = useRef<View | null>(null);
+  const trigger = useRef<ViewInstance | null>(null),
+    menu = useRef<ViewInstance | null>(null);
   // Escape and outside presses close the popover on hosts with a DOM. The pointer
   // listener checks the press landed outside the trigger and the popover first, so
   // choosing a project still reaches its own press; guarded like the header menus,

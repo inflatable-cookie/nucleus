@@ -1,6 +1,6 @@
 /** Small pieces of the Rust task detail view (Spec 071): tooltips, quiet buttons, pills and the meter. */
 import { useRef, useState, type ReactNode } from "react";
-import { Pressable, Text, View, type ViewStyle } from "react-native";
+import { Pressable, Text, View, type ViewStyle, type ViewInstance } from "react-native";
 import { FocusRing, noOutline, popover, row, type Colors } from "../controls";
 import { useFocusVisible } from "../focus-modality";
 import { Popover } from "../popover";
@@ -40,7 +40,7 @@ export function Hint({
 }) {
   const [hovered, setHovered] = useState(false);
   const focus = useFocusVisible();
-  const anchor = useRef<View | null>(null);
+  const anchor = useRef<ViewInstance | null>(null);
   const open = Boolean(text) && (hovered || focus.visible);
   return (
     <Pressable

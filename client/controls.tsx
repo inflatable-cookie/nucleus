@@ -8,6 +8,9 @@ import {
   View,
   type TextStyle,
   type ViewStyle,
+  type ViewInstance,
+  type TextInputInstance,
+  type PressableProps,
 } from "react-native";
 import { Icon } from "./shell";
 import {
@@ -215,7 +218,8 @@ export function SurfacePress({
             ? { selected }
             : { selected, disabled }
       }
-      {...(onKeyDown ? { onKeyDown } : {})}
+      // react-native-web passes the DOM keyboard event through; RN's type describes a native one.
+      {...(onKeyDown ? { onKeyDown: onKeyDown as unknown as PressableProps["onKeyDown"] } : {})}
       aria-checked={role === "radio" ? selected : undefined}
       disabled={disabled}
       hitSlop={hitSlop}
@@ -345,7 +349,7 @@ export function Button({
   const focus = useFocusVisible();
   // Keyboard focus shows the tooltip; the focus a dialog hands its first control after a click does not.
   const showHint = hovered || focus.visible;
-  const anchor = useRef<View | null>(null);
+  const anchor = useRef<ViewInstance | null>(null);
   const r = roles(c);
   const on = checked ?? selected;
   const highlighted = showHint && !disabled;
@@ -627,7 +631,7 @@ export function StatusGlyph({
 }) {
   const [showHint, setShowHint] = useState(false);
   const focus = useFocusVisible();
-  const anchor = useRef<View | null>(null);
+  const anchor = useRef<ViewInstance | null>(null);
   const r = roles(c);
   return (
     <Pressable
@@ -807,7 +811,7 @@ export function HelpPopover({
   text,
 }: {
   c: Colors;
-  anchor: React.RefObject<View | null>;
+  anchor: React.RefObject<ViewInstance | null>;
   label: string;
   text: string;
 }) {
@@ -835,7 +839,7 @@ export function LabelHelp({
   color?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const anchor = useRef<View | null>(null);
+  const anchor = useRef<ViewInstance | null>(null);
   return (
     <View ref={anchor} style={{ ...row, flexWrap: "nowrap" }}>
       <Text
@@ -873,7 +877,7 @@ export function FieldCaption({
   help?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const anchor = useRef<View | null>(null);
+  const anchor = useRef<ViewInstance | null>(null);
   return (
     <View ref={anchor} style={{ ...row, flexWrap: "nowrap", minHeight: 18 }}>
       <Text style={{ ...captionText(c), flexShrink: 1 }}>{text}</Text>
@@ -1157,7 +1161,7 @@ function StepperLabel({
   inline?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const anchor = useRef<View | null>(null);
+  const anchor = useRef<ViewInstance | null>(null);
   const text = (
     <Text
       style={{
@@ -1443,9 +1447,9 @@ export function DropdownSelect({
   const [open, setOpen] = useState(false);
   const [focused, setFocused] = useState(false);
   const r = roles(c);
-  const box = useRef<View | null>(null),
-    trigger = useRef<View | null>(null),
-    menu = useRef<View | null>(null);
+  const box = useRef<ViewInstance | null>(null),
+    trigger = useRef<ViewInstance | null>(null),
+    menu = useRef<ViewInstance | null>(null);
   const chosen = options.find((option) => option.value === value);
   const selected = chosen?.label ?? placeholder ?? value;
   const selectedDetail = optionDetail(chosen);
@@ -1636,7 +1640,7 @@ export function DropdownSelect({
   );
 }
 /** True when a press landed inside one of these boxes (the trigger's or its popover's). Hosts without a DOM report false. */
-function within(boxes: React.RefObject<View | null>[], target: unknown) {
+function within(boxes: React.RefObject<ViewInstance | null>[], target: unknown) {
   return boxes.some((box) => {
     try {
       const node = box.current as unknown as {
@@ -1827,7 +1831,7 @@ export function Field({
   /** The value cannot be saved: the border takes the danger role, focused or not. */ invalid?: boolean;
 }) {
   const [focused, setFocused] = useState(false);
-  const input = useRef<TextInput | null>(null);
+  const input = useRef<TextInputInstance | null>(null);
   // The box stays at the control height; the wrapper's hit slop keeps a 44-point reach that focuses the input.
   return (
     <View style={{ gap: space.xxs, minWidth: 0 }}>
@@ -1998,7 +2002,7 @@ export function Section({
   children: React.ReactNode;
 }) {
   const [helpOpen, setHelpOpen] = useState(false);
-  const header = useRef<View | null>(null);
+  const header = useRef<ViewInstance | null>(null);
   const r = roles(c);
   return (
     <View

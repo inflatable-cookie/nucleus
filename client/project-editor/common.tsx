@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import { Text, View } from "react-native";
+import { Text, View, type ViewInstance } from "react-native";
 import { HelpPopover, HelpTip, row, type Colors } from "../controls";
 import { roles, space, type } from "../design";
 
@@ -13,7 +13,7 @@ export function Pair({ children }: { children: React.ReactNode }) {
 /** "Saved", or "Not saved" with its reason behind a (?). Saving… stays quiet. */
 export function SaveWord({ c, status, name }: { c: Colors; status: string; name: string }) {
   const [open, setOpen] = useState(false);
-  const anchor = useRef<View | null>(null);
+  const anchor = useRef<ViewInstance | null>(null);
   const r = roles(c);
   if (status === "Saved") return <Text accessibilityLabel={`${name} save status`} accessibilityLiveRegion="polite" style={{ color: r.muted, fontSize: type.metadata.fontSize, lineHeight: type.metadata.lineHeight }}>Saved</Text>;
   const refreshFailurePrefix = "Saved, but refresh failed:";
