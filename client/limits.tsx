@@ -20,7 +20,7 @@ import { DateTimeLink } from "./date-time-field";
 import { USAGE_LABELS } from "../shared/pool";
 import * as api from "../shared/board-contracts";
 import type { HostCatalog } from "../shared/host";
-import { THINKING_LABELS, type ThinkingLevel } from "../shared/profile-vocabulary";
+import { THINKING_LABELS, isThinkingLevel } from "../shared/profile-vocabulary";
 import {
   usageLevels,
   type UiQueueState,
@@ -434,7 +434,7 @@ function PlannerModelSetting({
             { value: "", label: "Host default" },
             ...levels.map((level) => ({ value: level.id, label: level.label })),
             ...(shown.effort && !levels.some((level) => level.id === shown.effort)
-              ? [{ value: shown.effort, label: THINKING_LABELS[shown.effort as ThinkingLevel] ?? shown.effort }]
+              ? [{ value: shown.effort, label: (isThinkingLevel(shown.effort) ? THINKING_LABELS[shown.effort] : shown.effort) }]
               : []),
           ]}
           onChange={(effort) => edit({ ...shown, effort: effort || null })}

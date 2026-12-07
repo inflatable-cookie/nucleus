@@ -120,8 +120,8 @@ function bindings(source: ts.SourceFile) {
       }
     } else if (ts.isVariableStatement(statement)) {
       for (const item of statement.declarationList.declarations) if (ts.isIdentifier(item.name)) map.set(item.name.text, withoutExtension(source.fileName));
-    } else if ('name' in statement && statement.name && ts.isIdentifier(statement.name as ts.Node)) {
-      map.set((statement.name as ts.Identifier).text, withoutExtension(source.fileName));
+    } else if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) || ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement) || ts.isEnumDeclaration(statement) || ts.isModuleDeclaration(statement)) && statement.name && ts.isIdentifier(statement.name)) {
+      map.set(statement.name.text, withoutExtension(source.fileName));
     }
   }
   return map;

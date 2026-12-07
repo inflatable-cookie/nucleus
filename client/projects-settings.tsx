@@ -454,9 +454,7 @@ export function ProjectsSection({
   const [view, setView] = useState<"list" | "project">("list");
   const [opened, setOpened] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
-  const scroll = useRef<{
-    scrollTo?: (to: { y: number; animated: boolean }) => void;
-  } | null>(null);
+  const scroll = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
   const offset = useRef(0);
   // Back returns to the list where it was.
   useEffect(() => {
@@ -499,7 +497,7 @@ export function ProjectsSection({
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
       <ScrollView
-        ref={scroll as never}
+        ref={scroll}
         onScroll={(event) => {
           offset.current = event.nativeEvent.contentOffset.y;
         }}

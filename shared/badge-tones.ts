@@ -1,3 +1,4 @@
+import { taskPhaseSchema } from "./schema/task-primitives";
 import { phaseNeedsAttention } from './pipeline-board';
 
 /**
@@ -35,7 +36,8 @@ export function recordBadgeTone(label: string): BadgeTone {
 /** A task's phase badge tone: attention red, needs-a-hand amber, in progress blue, on its way to done green. */
 export function phaseBadgeTone(task: { held: boolean; phase: string; disposition?: { status: string } | null }): BadgeTone {
   if (task.disposition && task.disposition.status !== "complete") return "danger";
-  if (phaseNeedsAttention(task.phase as Parameters<typeof phaseNeedsAttention>[0])) return "danger";
+  const phase = taskPhaseSchema.safeParse(task.phase);
+  if (phase.success && phaseNeedsAttention(phase.data)) return "danger";
   if (task.phase === "changes_requested") return "warning";
   if (["dispatching", "working"].includes(task.phase)) return "accent";
   if (["awaiting_review", "report_ready", "reviewing", "verifying", "merging", "syncing", "closing"].includes(task.phase)) return "success";
