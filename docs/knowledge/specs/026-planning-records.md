@@ -701,7 +701,10 @@ so a lead or papercut can be followed through to its merged outcome (Spec 025).
   - Only editable fields (inputs, selects, checkboxes) keep a border. A floating
     surface (popover, menu, dialog) keeps a hairline edge, since it otherwise
     blends into what it covers; so do the rows of a dense settings table. Keyboard
-    focus keeps its ring.
+    focus keeps its ring. A control that is not a field — a tab, a filter pill,
+    a split button, a choice, a segment toggle — takes the soft-pill washes in
+    `pillWash` at rest, hover and selection instead of a border or an underline
+    (nucleus#1864, #1909).
   - Components paint with the roles in `client/design.ts` (`canvas`, `section`,
     `raised`, `hover`, `selected`, `hairline`, `border` for fields), derived from
     the theme colours, never a literal, so a host theme supplies the palette.

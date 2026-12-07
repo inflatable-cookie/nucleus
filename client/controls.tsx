@@ -12,8 +12,10 @@ import {
 import { Icon } from "./shell";
 import {
   caption,
+  cardTitleColor,
   control,
   overlay,
+  pillSurface,
   radius,
   roles,
   space,
@@ -177,6 +179,7 @@ export function SurfacePress({
   children,
   onKeyDown,
   selectionWash = true,
+  stateFill,
 }: {
   label: string;
   onPress: () => void;
@@ -185,6 +188,9 @@ export function SurfacePress({
   role?: "button" | "menuitem" | "tab" | "radio";
   onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
   selectionWash?: boolean;
+  /** A control that paints its own rest, hover or selected fill, such as a soft
+   * pill, instead of layering the role washes over its `style` (nucleus#1909). */
+  stateFill?: (state: "rest" | "hover" | "selected") => string;
   hitSlop?: ReturnType<typeof touchSlop>;
   style?: ViewStyle;
   c: Colors;
@@ -193,6 +199,11 @@ export function SurfacePress({
 }) {
   const [hovered, setHovered] = useState(false);
   const focus = useFocusVisible();
+  const state = selected
+    ? "selected"
+    : !disabled && (hovered || focus.visible)
+      ? "hover"
+      : "rest";
   return (
     <Pressable
       accessibilityRole={role}
@@ -213,18 +224,25 @@ export function SurfacePress({
       onHoverOut={() => setHovered(false)}
       onFocus={focus.onFocus}
       onBlur={focus.onBlur}
-      style={{ borderRadius: corner, ...style, ...noOutline() }}
+      style={{
+        borderRadius: corner,
+        ...style,
+        ...(stateFill ? { backgroundColor: stateFill(state) } : {}),
+        ...noOutline(),
+      }}
     >
-      <StateWash
-        c={c}
-        hovered={
-          !disabled &&
-          (hovered || focus.visible) &&
-          (selectionWash || !selected)
-        }
-        selected={selectionWash && selected}
-        corners={{ borderRadius: corner }}
-      />
+      {!stateFill && (
+        <StateWash
+          c={c}
+          hovered={
+            !disabled &&
+            (hovered || focus.visible) &&
+            (selectionWash || !selected)
+          }
+          selected={selectionWash && selected}
+          corners={{ borderRadius: corner }}
+        />
+      )}
       {children}
       <FocusRing c={c} visible={focus.visible} corner={corner} />
     </Pressable>
@@ -301,6 +319,7 @@ export function Button({
   hint,
   wrap = false,
   joined,
+  softPill = false,
 }: {
   text: string;
   label?: string;
@@ -319,6 +338,8 @@ export function Button({
   /** Square the inner corners so this button can share a border with a chevron. */ joined?:
     | "start"
     | "end";
+  /** A soft pill (nucleus#1909): the resting, hover and selected `pillWash` fills
+   * instead of the accent and raised ones, for tabs and segmented controls. */ softPill?: boolean;
 }) {
   const [hovered, setShowHint] = useState(false);
   const focus = useFocusVisible();
@@ -327,8 +348,23 @@ export function Button({
   const anchor = useRef<View | null>(null);
   const r = roles(c);
   const on = checked ?? selected;
-  const backgroundColor = danger ? r.danger : on ? r.accent : r.raised;
-  const foregroundColor = danger ? r.onDanger : on ? r.onAccent : r.foreground;
+  const highlighted = showHint && !disabled;
+  const backgroundColor = danger
+    ? r.danger
+    : softPill
+      ? pillSurface(c, on ? "selected" : highlighted ? "hover" : "rest")
+      : on
+        ? r.accent
+        : r.raised;
+  const foregroundColor = danger
+    ? r.onDanger
+    : softPill
+      ? on || highlighted
+        ? r.foreground
+        : cardTitleColor(c, false)
+      : on
+        ? r.onAccent
+        : r.foreground;
   // The visual stays compact; hitSlop lifts the responder to the 44-point target.
   const height =
     matchField || iconOnly ? control.height : small ? 30 : touchTarget;
@@ -385,7 +421,11 @@ export function Button({
         ...(wrap ? { maxWidth: "100%", flexShrink: 1 } : {}),
       }}
     >
-      <StateWash c={c} hovered={hovered && !disabled && !on && !danger} corners={corners} />
+      <StateWash
+        c={c}
+        hovered={!softPill && hovered && !disabled && !on && !danger}
+        corners={corners}
+      />
       <FocusRing c={c} visible={focus.visible} corners={corners} />
       <View
         style={{
@@ -556,6 +596,7 @@ export function TabRow<Id extends string>({
         <Button
           key={tab.id}
           small
+          softPill
           c={c}
           text={tab.text}
           label={tab.label}

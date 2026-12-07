@@ -39,6 +39,7 @@ import {
 import {
   cardTitleColor,
   control,
+  pillSurface,
   space,
   radius,
   roles,
@@ -412,6 +413,9 @@ export function ProjectSelector({
   // Hover and keyboard focus reveal a row's chevron on a pointer device.
   const [hovered, setHovered] = useState<string | null>(null),
     [focused, setFocused] = useState<string | null>(null);
+  // The trigger, and the filter it carries, read as one soft pill in the header.
+  const [triggerHovered, setTriggerHovered] = useState(false);
+  const triggerFocus = useFocusVisible();
   const setMenu = (next: RowMenu | null) => {
     menuRef.current = next;
     setMenuState(next);
@@ -895,8 +899,22 @@ export function ProjectSelector({
         accessibilityHint={compact ? `Projects: ${label}` : undefined}
         accessibilityState={{ expanded: open }}
         onPress={() => setOpen(!open)}
+        onHoverIn={() => setTriggerHovered(true)}
+        onHoverOut={() => setTriggerHovered(false)}
+        onFocus={triggerFocus.onFocus}
+        onBlur={triggerFocus.onBlur}
         style={{
-          ...controlFrame(c, { focused: open }),
+          minHeight: control.height,
+          paddingHorizontal: control.paddingX,
+          borderRadius: control.radius,
+          backgroundColor: pillSurface(
+            c,
+            open || filtering
+              ? "selected"
+              : triggerHovered || triggerFocus.visible
+                ? "hover"
+                : "rest",
+          ),
           flexDirection: "row",
           alignItems: "center",
           justifyContent: compact ? "center" : "space-between",
@@ -904,6 +922,7 @@ export function ProjectSelector({
           ...(compact
             ? { width: control.height, minWidth: control.height, paddingHorizontal: 0 }
             : {}),
+          ...noOutline(),
         }}
       >
         <View
@@ -932,6 +951,7 @@ export function ProjectSelector({
             color={c.foregroundMuted}
           />
         )}
+        <FocusRing c={c} visible={triggerFocus.visible} />
       </Pressable>
       {open && !compact && (
         <Popover

@@ -124,7 +124,18 @@ test("the detail answer control submits through the web binding and refuses with
       ui.query("Submit answer")!.props.accessibilityState.disabled,
       true,
     );
+    const pill = (alpha: number) => `rgba(0, 0, 0, ${alpha})`;
+    const main = () => ui.get("Answer Question 1: main");
+    const release = () => ui.get("Answer Question 1: release");
+    assert.equal(main().props.style.borderWidth, undefined, "no border at rest");
+    assert.equal(main().props.style.backgroundColor, pill(0.045));
+    main().props.onHoverIn();
+    assert.equal(main().props.style.backgroundColor, pill(0.08), "hover steps the pill up");
+    main().props.onHoverOut();
+    assert.equal(main().props.style.backgroundColor, pill(0.045));
     ui.press("Answer Question 1: release");
+    assert.equal(release().props.style.backgroundColor, pill(0.145), "the chosen option takes the selected pill");
+    assert.equal(main().props.style.backgroundColor, pill(0.045), "the other option returns to rest");
     assert.equal(
       ui.query("Submit answer")!.props.accessibilityState.disabled,
       false,

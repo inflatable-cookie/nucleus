@@ -1877,3 +1877,52 @@ test("a board that cannot edit settings shows no Edit control on the profile row
     ui.update(h("View", null));
   }
 });
+
+test("1909 the feature On/Off segments are soft pills at rest, hover and selection", async () => {
+  await load();
+  const ui = mount(screenTree(fixture()));
+  try {
+    await settle(() => ui.text().includes("Profiles"));
+    ui.press("Profiles");
+    await settle(() => Boolean(ui.query("Add profile")));
+    ui.press("Add profile");
+    await settle(() => Boolean(ui.query("Provider, Choose a provider")));
+    choose(ui, "Provider", "Codex", "Choose a provider");
+    choose(ui, "Model", "GPT-5, gpt-5", "Choose a model");
+    await settle(() => Boolean(ui.query("Feature Web search on")));
+    const pill = (alpha: number) => `rgba(0, 0, 0, ${alpha})`;
+    const on = () => ui.get("Feature Web search on");
+    const off = () => ui.get("Feature Web search off");
+    assert.equal(on().props.style.borderWidth, undefined, "no border at rest");
+    assert.equal(
+      on().props.style.backgroundColor,
+      pill(0.045),
+      "Off is selected, so On rests",
+    );
+    assert.equal(
+      off().props.style.backgroundColor,
+      pill(0.145),
+      "the stored Off takes the selected pill",
+    );
+    on().props.onHoverIn();
+    assert.equal(
+      on().props.style.backgroundColor,
+      pill(0.08),
+      "hover steps the pill up",
+    );
+    on().props.onHoverOut();
+    ui.press("Feature Web search on");
+    assert.equal(
+      ui.get("Feature Web search on").props.style.backgroundColor,
+      pill(0.145),
+      "choosing On selects its pill",
+    );
+    assert.equal(
+      ui.get("Feature Web search off").props.style.backgroundColor,
+      pill(0.045),
+      "Off returns to rest",
+    );
+  } finally {
+    ui.update(h("View", null));
+  }
+});

@@ -1463,6 +1463,7 @@ export function PlanningTab({
               {Boolean(chosenScope.length) && (
                 <Button
                   small
+                  softPill
                   c={c}
                   text={laneFinderScopeLabel(projects, chosenScope)}
                   label={`Search lanes in ${laneFinderScopeLabel(projects, chosenScope)}`}
@@ -1472,6 +1473,7 @@ export function PlanningTab({
               )}
               <Button
                 small
+                softPill
                 c={c}
                 text="All projects"
                 label="Search lanes in all projects"

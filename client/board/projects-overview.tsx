@@ -42,8 +42,8 @@ import { localStore, type ScopeStorage } from "../project-scope-controls";
 import { useFocusVisible } from "../focus-modality";
 import {
   cardTitleColor,
-  pillWash,
   cardRow,
+  pillSurface,
   radius,
   roles,
   space,
@@ -575,14 +575,9 @@ function CountTab({
         paddingBottom: space.xxs,
         paddingHorizontal: space.xxs,
         borderRadius: radius.control,
-        backgroundColor: toneSurface(
-          c.foreground,
-          c.surface2,
-          selected
-            ? pillWash.selected
-            : highlighted
-              ? pillWash.hover
-              : pillWash.rest,
+        backgroundColor: pillSurface(
+          c,
+          selected ? "selected" : highlighted ? "hover" : "rest",
         ),
         ...noOutline(),
       }}
@@ -644,14 +639,13 @@ function PlanTab({
       style={{
         padding: space.xxs,
         borderRadius: radius.control,
-        backgroundColor: toneSurface(
-          c.foreground,
-          c.surface2,
+        backgroundColor: pillSurface(
+          c,
           selected
-            ? pillWash.selected
+            ? "selected"
             : hovered || focus.visible
-              ? pillWash.hover
-              : pillWash.rest,
+              ? "hover"
+              : "rest",
         ),
         ...noOutline(),
       }}

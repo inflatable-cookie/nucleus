@@ -9,7 +9,23 @@ import type { DecisionView } from "../shared/contracts";
 
 useNativeStubs();
 const h = React.createElement;
-const c = new Proxy({}, { get: () => "#123456" }) as never;
+// Distinct surface steps prove a choice does not rest on the panel's own fill.
+const theme = {
+  accent: "#4a90e2",
+  accentForeground: "#ffffff",
+  surface0: "#101010",
+  surface1: "#181818",
+  surface2: "#202020",
+  border: "#333333",
+  foreground: "#f0f0f0",
+  foregroundMuted: "#9a9a9a",
+  statusSuccess: "#4caf50",
+  statusWarning: "#e0a800",
+  statusDanger: "#d9534f",
+} as const;
+const c = theme as never;
+/** The soft pill: a foreground wash at the `pillWash` step (nucleus#1909). */
+const pill = (alpha: number) => `rgba(240, 240, 240, ${alpha})`;
 const base: DecisionView = {
   id: "decision",
   version: 1,
@@ -37,7 +53,7 @@ const base: DecisionView = {
   projectKey: null,
 };
 
-async function setup(decision: DecisionView) {
+async function setup(decision: DecisionView, inline = true) {
   const { DecisionDialog } = await import("../client/records/decision-dialog");
   const answers: Record<string, unknown>[] = [];
   const client = new QueryClient({
@@ -68,7 +84,7 @@ async function setup(decision: DecisionView) {
           onOpenTask: () => {},
           onClose: () => {},
           c,
-          inline: true,
+          inline,
         }),
       }),
     }),
@@ -118,6 +134,50 @@ test("decision choice, editable answer and replacement", async () => {
     assert.equal(answers[1].basedOnOptionId, "one");
   } finally {
     close();
+  }
+});
+
+test("choice cards are borderless soft pills in both the modal and inline detail", async () => {
+  for (const inline of [true, false]) {
+    const mode = inline ? "inline" : "modal";
+    const { ui, close } = await setup(base, inline);
+    try {
+      const first = () => ui.get("Use option: First, recommended");
+      assert.equal(first().props.style.borderWidth, undefined, `${mode}: no border at rest`);
+      assert.equal(
+        first().props.style.backgroundColor,
+        pill(0.045),
+        `${mode}: the choice rests on the pill fill, not the panel's raised step`,
+      );
+      first().props.onHoverIn();
+      assert.equal(
+        first().props.style.backgroundColor,
+        pill(0.08),
+        `${mode}: hover steps the pill up`,
+      );
+      first().props.onHoverOut();
+      assert.equal(first().props.style.backgroundColor, pill(0.045));
+      ui.press("Use option: Second");
+      assert.equal(
+        ui.get("Use option: Second").props.style.backgroundColor,
+        pill(0.145),
+        `${mode}: the chosen card takes the selected pill`,
+      );
+      assert.equal(ui.get("Use option: Second").props.accessibilityState.checked, true);
+      assert.equal(
+        first().props.style.backgroundColor,
+        pill(0.045),
+        `${mode}: the other card keeps the resting pill`,
+      );
+      ui.get("Use option: Second").props.onHoverIn();
+      assert.equal(
+        ui.get("Use option: Second").props.style.backgroundColor,
+        pill(0.145),
+        `${mode}: hovering the chosen card keeps it selected`,
+      );
+    } finally {
+      close();
+    }
   }
 });
 
