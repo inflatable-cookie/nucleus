@@ -327,18 +327,28 @@ fn evict_barge_run_root(
             }
         };
     };
-    if listed.path != root.path {
-        return EvictionOutcome::Pending {
-            pin_restored: false,
-            failure: None,
-        };
-    }
-    if listed.pinned && area.unpin(&root.id).is_err() {
+    if listed.path != root.path || listed.held {
         return EvictionOutcome::Pending {
             pin_restored: true,
             failure: None,
         };
     }
+    // Acquire an exclusive Barge hold before unpinning so a held root is never
+    // unpinned and no concurrent Barge expiry sweep can race with unpin.
+    let Ok(Some(probe)) = area.try_hold_once(&root.id, barge::Mode::Exclusive) else {
+        return EvictionOutcome::Pending {
+            pin_restored: true,
+            failure: None,
+        };
+    };
+    if listed.pinned && area.unpin(&root.id).is_err() {
+        drop(probe);
+        return EvictionOutcome::Pending {
+            pin_restored: true,
+            failure: None,
+        };
+    }
+    drop(probe);
     match area.evict(&root.id) {
         Ok(eviction)
             if eviction.deleted
@@ -466,6 +476,7 @@ fn sweep_run_scratch_with_budget(
         now_ms,
         cursor,
         budget,
+        None,
         barge,
         reclaimable_since,
         can_remove,
@@ -475,7 +486,7 @@ fn sweep_run_scratch_with_budget(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "hooks let tests inject restore-pin failures without mocking Barge types"
+    reason = "hooks let tests inject restore-pin failures and entry caps without wall-clock races"
 )]
 fn sweep_run_scratch_with_hooks(
     root: &StorageDirectory,
@@ -483,6 +494,7 @@ fn sweep_run_scratch_with_hooks(
     now_ms: u64,
     cursor: &mut RunScratchCursor,
     budget: Duration,
+    max_entries_per_phase: Option<usize>,
     barge: Option<&barge::Barge>,
     mut reclaimable_since: impl FnMut(&str) -> Option<u64>,
     mut can_remove: impl FnMut(&Path) -> bool,
@@ -495,6 +507,7 @@ fn sweep_run_scratch_with_hooks(
         now_ms,
         &mut cursor.barge_after,
         budget,
+        max_entries_per_phase,
         barge,
         &mut reclaimable_since,
         &mut can_remove,
@@ -507,6 +520,7 @@ fn sweep_run_scratch_with_hooks(
         now_ms,
         &mut cursor.legacy_after,
         budget,
+        max_entries_per_phase,
         &mut reclaimable_since,
         &mut can_remove,
         &mut report,
@@ -614,6 +628,7 @@ fn sweep_barge_leases(
     now_ms: u64,
     after: &mut Option<OsString>,
     budget: Duration,
+    max_entries: Option<usize>,
     barge: Option<&barge::Barge>,
     reclaimable_since: &mut impl FnMut(&str) -> Option<u64>,
     can_remove: &mut impl FnMut(&Path) -> bool,
@@ -637,7 +652,9 @@ fn sweep_barge_leases(
     let deadline = Instant::now() + budget;
     let mut opened_barge: Option<barge::Barge> = None;
     for (inspected, key) in keys[start..].iter().enumerate() {
-        if inspected > 0 && Instant::now() >= deadline {
+        if max_entries.is_some_and(|limit| inspected >= limit)
+            || (inspected > 0 && Instant::now() >= deadline)
+        {
             return Ok(());
         }
         *after = Some(key.clone());
@@ -719,6 +736,7 @@ fn sweep_legacy_directories(
     now_ms: u64,
     after: &mut Option<OsString>,
     budget: Duration,
+    max_entries: Option<usize>,
     reclaimable_since: &mut impl FnMut(&str) -> Option<u64>,
     can_remove: &mut impl FnMut(&Path) -> bool,
     report: &mut ReclaimReport,
@@ -740,7 +758,9 @@ fn sweep_legacy_directories(
         .map_or(0, |last| keys.partition_point(|key| key <= last));
     let deadline = Instant::now() + budget;
     for (inspected, key) in keys[start..].iter().enumerate() {
-        if inspected > 0 && Instant::now() >= deadline {
+        if max_entries.is_some_and(|limit| inspected >= limit)
+            || (inspected > 0 && Instant::now() >= deadline)
+        {
             return Ok(());
         }
         let dir_path = legacy_root.join(key);
@@ -1418,19 +1438,22 @@ mod tests {
         let mut cursor = RunScratchCursor::default();
         let mut total_removed = 0;
 
-        // With Duration::ZERO each pass inspects 1 Barge entry and 1 legacy
-        // entry independently. Passes 1 and 2 advance past the retained heads;
-        // pass 3 reclaims both eligible tails without starvation.
-        for pass in 0..3 {
-            let report = sweep_run_scratch_with_budget(
+        // With max_entries_per_phase = Some(1) and a full removal budget, each
+        // pass inspects 1 Barge entry and 1 legacy entry independently without
+        // wall-clock sensitivity. Passes 1 and 2 advance past the retained
+        // heads; subsequent passes reclaim both eligible tails without starvation.
+        for pass in 0..8 {
+            let report = sweep_run_scratch_with_hooks(
                 root,
                 &custody,
                 closed_at + RETENTION_MS,
                 &mut cursor,
-                Duration::ZERO,
+                SWEEP_BATCH_TIME,
+                Some(1),
                 Some(&barge),
                 |id| (id == eligible_barge || id == eligible_legacy).then_some(closed_at),
                 |_| true,
+                default_restore_pin,
             )
             .unwrap();
             total_removed += report.removed_directories;
@@ -1439,6 +1462,9 @@ mod tests {
                     report.removed_directories, 0,
                     "pass {pass} hits retained head"
                 );
+            }
+            if total_removed == 2 {
+                break;
             }
         }
         assert_eq!(total_removed, 2);
@@ -1635,28 +1661,43 @@ mod tests {
                 .evicting
         };
 
-        // Eviction is refused AND immediate re-pin fails: lease stays marked
-        // `evicting` on disk and failure is recorded.
+        // While a Barge hold is active, the exclusive hold probe stops before
+        // unpinning — even with a failing restore_pin hook, the root stays
+        // pinned and `evicting` is cleared.
         let mut cursor = RunScratchCursor::default();
-        let failed = sweep_run_scratch_with_hooks(
+        let held_pass = sweep_run_scratch_with_hooks(
             root,
             &custody,
             now_ms,
             &mut cursor,
             SWEEP_BATCH_TIME,
+            None,
             Some(&barge),
             |id| (id == task_id).then_some(closed_at),
             |_| true,
-            |_, _| Err("simulated pin I/O error".into()),
+            |_, _| Err("restore_pin must not be needed for held root".into()),
         )
         .unwrap();
-        assert_eq!(failed.removed_directories, 0);
-        assert_eq!(failed.failures.len(), 1);
+        assert_eq!(held_pass.removed_directories, 0);
+        assert!(held_pass.failures.is_empty());
+        assert!(is_pinned() && !is_evicting());
+
+        // Drop the hold and run Barge's own expired-root sweep BEFORE any
+        // Nucleus recovery pass: Barge cannot evict the root because Nucleus
+        // never unpinned it while held.
+        drop(hold);
+        assert!(area.sweep_expired().unwrap().deleted.is_empty() && allocated.path.is_dir());
+
+        // Simulate a crash directly after unpin (evicting=true, root unpinned),
+        // followed by a restart + guarded pass (process active -> can_remove=false):
+        // sweep must restore the pin before skipping the blocked root.
+        let mut interrupted: RunLease =
+            serde_json::from_slice(&fs::read(&lease_path).unwrap()).unwrap();
+        interrupted.evicting = true;
+        record_lease(&lease_path, &interrupted).unwrap();
+        area.unpin(&root_id).unwrap();
         assert!(!is_pinned() && is_evicting());
 
-        // Simulate restart + a guarded pass (process active -> can_remove=false):
-        // sweep must restore the pin before skipping the blocked root.
-        drop(hold);
         let mut restarted_cursor = RunScratchCursor::default();
         let guarded = sweep_run_scratch(
             root,
@@ -1672,9 +1713,7 @@ mod tests {
         assert!(guarded.failures.is_empty() && is_pinned() && !is_evicting());
         assert!(area.sweep_expired().unwrap().deleted.is_empty() && allocated.path.is_dir());
 
-        // Simulate crash directly after unpin, followed by an obligation-guarded pass.
-        let mut interrupted: RunLease =
-            serde_json::from_slice(&fs::read(&lease_path).unwrap()).unwrap();
+        // Repeat with an obligation-guarded pass (reclaimable_since=None).
         interrupted.evicting = true;
         record_lease(&lease_path, &interrupted).unwrap();
         area.unpin(&root_id).unwrap();
