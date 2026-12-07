@@ -230,6 +230,63 @@ async fn operator_passes_board_gates_without_a_relay_and_records_history() {
 }
 
 #[tokio::test]
+async fn operator_gate_resume_rejects_a_delayed_retry_at_the_next_gate() {
+    let (_home, service, _host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
+    let api = router(
+        Arc::new(service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "board operator".into(),
+            },
+        }],
+    );
+    let lane = format!("{PROJECT}/lanes/gates");
+    let resume = format!("{lane}/runway/resume");
+    assert_eq!(
+        put_as(
+            &api,
+            &lane,
+            &BOARD_KEY,
+            &json!({
+                "version":0,"title":"Gates","aim":"Ship","document":"",
+                "runway":[{"type":"gate","kind":"ui_check","title":"First"},
+                          {"type":"gate","kind":"decision","title":"Second"}]
+            })
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let active = json_body(post_as(&api, &resume, &BOARD_KEY, &json!({})).await).await;
+    let first = active["items"][0]["id"].as_str().unwrap();
+    let second = active["items"][1]["id"].as_str().unwrap();
+    let first_request = json!({"expectedGateId": first});
+    assert_eq!(
+        post_as(&api, &resume, &BOARD_KEY, &first_request)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        post_as(&api, &resume, &BOARD_KEY, &first_request)
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let current = json_body(get_as(&api, &format!("{lane}/runway"), &BOARD_KEY).await).await;
+    assert_eq!(current["state"], "waiting_at_gate");
+    assert_eq!(current["items"][1]["status"], "current");
+    assert_eq!(current["history"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        post_as(&api, &resume, &BOARD_KEY, &json!({"expectedGateId":second}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
 async fn dropped_items_keep_the_disposition_and_note_on_readback() {
     let (_home, service, _planner_host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
     let api = router(

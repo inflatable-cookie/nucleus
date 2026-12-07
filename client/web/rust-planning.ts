@@ -975,7 +975,7 @@ export function createRustPlanning(
       });
       return currentLaneRevision(row, saved);
     },
-    "rust.lane-runway.resume": async (input: {
+    "rust.lane-runway.read": async (input: {
       project: string;
       key: string;
     }) => {
@@ -984,7 +984,19 @@ export function createRustPlanning(
       );
       if (!row)
         throw new Error(`Project ${input.project} has no accessible plan.`);
-      await rust.resumeRunway(row.id, input.key);
+      return rust.readRunway(row.id, input.key);
+    },
+    "rust.lane-runway.resume": async (input: {
+      project: string;
+      key: string;
+      gateId: string;
+    }) => {
+      const row = (await projects()).find(
+        ({ board }) => board.key === input.project,
+      );
+      if (!row)
+        throw new Error(`Project ${input.project} has no accessible plan.`);
+      await rust.resumeRunway(row.id, input.key, input.gateId);
       return { ok: true as const };
     },
     "rust.lane-sequence.authorization": async (input: {

@@ -136,8 +136,13 @@ pub struct TaskRunwayLink {
 /// Authority to pass an operator gate. A planner must carry the operator's words.
 #[derive(Debug, Clone, Copy)]
 pub enum RunwayResumeAuthority<'a> {
-    Operator { relayed: Option<&'a str> },
-    Planner { relayed: Option<&'a str> },
+    Operator {
+        relayed: Option<&'a str>,
+        expected_gate_id: Option<&'a str>,
+    },
+    Planner {
+        relayed: Option<&'a str>,
+    },
 }
 
 impl Store {
@@ -287,6 +292,27 @@ impl Store {
         let tx = self.write_transaction()?;
         let mode = read_mode(&tx, project, lane)?;
         let items = read_items(&tx, project, lane)?;
+        if let RunwayResumeAuthority::Operator {
+            expected_gate_id: Some(expected),
+            ..
+        } = authority
+        {
+            let matches_gate = matches!(mode, Some(Mode::Active))
+                && current_item(&items).is_some_and(|item| {
+                    item.id == expected
+                        && matches!(
+                            item.definition.kind,
+                            RunwayItemKind::Gate {
+                                gate: RunwayGate::UiCheck | RunwayGate::Decision
+                            }
+                        )
+                });
+            if !matches_gate {
+                return Err(StoreError::RunwayRule(
+                    "The gate changed. Refresh the lane before resuming.",
+                ));
+            }
+        }
         match mode {
             None => return Err(StoreError::RunwayRule("The lane has no runway.")),
             Some(Mode::Ready) if items.is_empty() => {
@@ -301,7 +327,7 @@ impl Store {
                         return Err(gate_held(item, gate));
                     }
                     let quote = match authority {
-                        RunwayResumeAuthority::Operator { relayed } => relayed,
+                        RunwayResumeAuthority::Operator { relayed, .. } => relayed,
                         RunwayResumeAuthority::Planner { relayed } => Some(
                             relayed
                                 .filter(|quote| !quote.trim().is_empty())

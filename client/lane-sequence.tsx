@@ -26,7 +26,7 @@ export function LaneRunwayProgress({
   c: Colors;
   onOpenTask?: (id: string) => void;
   detail?: boolean;
-  onResume?: () => Promise<unknown>;
+  onResume?: (gateId: string) => Promise<unknown>;
   onRefresh?: (gateId: string) => Promise<boolean>;
 }) {
   const [busy, setBusy] = useState(false);
@@ -58,12 +58,12 @@ export function LaneRunwayProgress({
     }
   };
   const resume = async () => {
-    if (!onResume) return;
+    if (!onResume || !current) return;
     setBusy(true);
     setSubmitted(current?.id ?? null);
     setError("");
     try {
-      await onResume();
+      await onResume(current.id);
     } catch (failure) {
       setError(
         `${errorText(failure)} Checking the lane before another attempt.`,

@@ -16,7 +16,11 @@ import {
   useProjectScope,
 } from "./project-scope-controls";
 import { useProjectSelectorActions } from "./project-selector-actions";
-import { rustLaneRunwayResume, rustPlanningProjects } from "./rust-contracts";
+import {
+  rustLaneRunwayRead,
+  rustLaneRunwayResume,
+  rustPlanningProjects,
+} from "./rust-contracts";
 import { ProjectManagementView } from "./project-management-view";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as api from "../shared/contracts";
@@ -177,6 +181,7 @@ export function MainSurface({
   );
   const fetchProjects = useRpc(rustPlanningProjects);
   const resumeRunway = useRpc(rustLaneRunwayResume);
+  const readRunway = useRpc(rustLaneRunwayRead);
   const planningProjectQuery = useQuery({
     queryKey: ["nucleus", "planning-projects"],
     queryFn: () => fetchProjects({}),
@@ -576,29 +581,21 @@ export function MainSurface({
           setLaneDraft((current) => draftAfterSave(current, saved))
         }
         onOpenTask={selectRustTask}
-        onRunwayResume={async () => {
-          await resumeRunway({ ...planningLaneRef });
+        onRunwayResume={async (gateId) => {
+          await resumeRunway({ ...planningLaneRef, gateId });
           void queryClient.invalidateQueries({
             queryKey: ["nucleus", "plans"],
           });
         }}
         onRunwayRefresh={async (gateId) => {
-          const result = await planQuery.refetch({ throwOnError: true });
-          const plan = result.data?.find(
-            (entry) => entry.project === planningLaneRef.project,
-          );
-          if (!plan?.laneViews || plan.laneViewsComplete === false)
-            throw new Error("Lane unavailable");
-          const lane = plan.laneViews.find(
-            (entry) => entry.key === planningLaneRef.key,
-          );
-          if (!lane) throw new Error("Lane unavailable");
-          const current = lane.runway?.items.find(
+          const runway = await readRunway({ ...planningLaneRef });
+          void queryClient.invalidateQueries({
+            queryKey: ["nucleus", "plans"],
+          });
+          const current = runway.items.find(
             (item) => item.status === "current",
           );
-          return (
-            lane.runway?.state === "waiting_at_gate" && current?.id === gateId
-          );
+          return runway.state === "waiting_at_gate" && current?.id === gateId;
         }}
         onRetryDocument={() => void documentQuery.refetch()}
         readVersion={(version) =>

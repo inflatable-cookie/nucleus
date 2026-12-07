@@ -529,11 +529,26 @@ export function createRustApi(fetcher: typeof fetch = fetch) {
         planning(project, `/items/${encodeURIComponent(id)}/assess`),
         json("POST", value),
       ),
-    resumeRunway: (project: string, lane: string) =>
+    readRunway: (project: string, lane: string) =>
+      board.read(
+        laneRunwaySchema.omit({ tasks: true }).extend({
+          state: z.enum([
+            "none",
+            "ready",
+            "running",
+            "waiting_at_gate",
+            "paused",
+            "drained",
+          ]),
+        }),
+        planning(project, `/lanes/${encodeURIComponent(lane)}/runway`),
+        { cache: "no-store" },
+      ),
+    resumeRunway: (project: string, lane: string, gateId: string) =>
       board.read(
         laneRunwaySchema.omit({ tasks: true }).passthrough(),
         planning(project, `/lanes/${encodeURIComponent(lane)}/runway/resume`),
-        json("POST", {}),
+        json("POST", { expectedGateId: gateId }),
       ),
     setSequenceAuthorization: (
       project: string,

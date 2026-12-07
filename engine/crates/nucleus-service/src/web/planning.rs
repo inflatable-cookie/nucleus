@@ -566,9 +566,10 @@ enum RunwayVerb {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RunwayRelay {
     relayed: Option<String>,
+    expected_gate_id: Option<String>,
 }
 
 async fn change_runway(
@@ -579,13 +580,18 @@ async fn change_runway(
     Extension(caller): Extension<Authority>,
     input: Result<Option<Json<RunwayRelay>>, JsonRejection>,
 ) -> Result<Json<LaneRunway>, ApiError> {
-    let relay = input
+    let input = input
         .map_err(|_| ApiError::Invalid)?
-        .and_then(|Json(input)| input.relayed);
-    let action = match (action, relay) {
-        (RunwayVerb::PhaseDone, None) => RunwayAction::PhaseDone,
-        (RunwayVerb::Pause, None) => RunwayAction::Pause,
-        (RunwayVerb::Resume, relayed) => RunwayAction::Resume { relayed },
+        .map(|Json(input)| input);
+    let relay = input.as_ref().and_then(|input| input.relayed.clone());
+    let expected_gate_id = input.and_then(|input| input.expected_gate_id);
+    let action = match (action, relay, expected_gate_id) {
+        (RunwayVerb::PhaseDone, None, None) => RunwayAction::PhaseDone,
+        (RunwayVerb::Pause, None, None) => RunwayAction::Pause,
+        (RunwayVerb::Resume, relayed, expected_gate_id) => RunwayAction::Resume {
+            relayed,
+            expected_gate_id,
+        },
         _ => return Err(ApiError::Invalid),
     };
     Ok(Json(

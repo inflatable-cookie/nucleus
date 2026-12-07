@@ -1117,7 +1117,10 @@ mod wave_loop {
                 .resume_lane_runway(
                     PROJECT,
                     LANE,
-                    RunwayResumeAuthority::Operator { relayed: None },
+                    RunwayResumeAuthority::Operator {
+                        relayed: None,
+                        expected_gate_id: None,
+                    },
                     OPERATOR,
                 )
                 .unwrap();
@@ -1139,7 +1142,10 @@ mod wave_loop {
             .resume_lane_runway(
                 PROJECT,
                 LANE,
-                RunwayResumeAuthority::Operator { relayed: None },
+                RunwayResumeAuthority::Operator {
+                    relayed: None,
+                    expected_gate_id: None,
+                },
                 OPERATOR,
             )
             .unwrap();
@@ -1232,7 +1238,10 @@ mod wave_loop {
             .resume_lane_runway(
                 PROJECT,
                 LANE,
-                RunwayResumeAuthority::Operator { relayed: None },
+                RunwayResumeAuthority::Operator {
+                    relayed: None,
+                    expected_gate_id: None,
+                },
                 OPERATOR,
             )
             .unwrap();

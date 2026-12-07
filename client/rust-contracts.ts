@@ -1,3 +1,4 @@
+import { laneRunwaySchema } from "../shared/schema/lanes";
 import { z } from "zod";
 import { defineRpc } from "../shared/rpc";
 import { uiStateSchema } from "../shared/schema/state";
@@ -62,6 +63,23 @@ export const rustLaneSequenceAuthorization = defineRpc({
 
 export const rustLaneRunwayResume = defineRpc({
   name: "rust.lane-runway.resume",
-  input: z.object({ project: z.string(), key: z.string() }).strict(),
+  input: z
+    .object({ project: z.string(), key: z.string(), gateId: z.string().min(1) })
+    .strict(),
   output: z.object({ ok: z.literal(true) }).strict(),
+});
+
+export const rustLaneRunwayRead = defineRpc({
+  name: "rust.lane-runway.read",
+  input: z.object({ project: z.string(), key: z.string() }).strict(),
+  output: laneRunwaySchema.omit({ tasks: true }).extend({
+    state: z.enum([
+      "none",
+      "ready",
+      "running",
+      "waiting_at_gate",
+      "paused",
+      "drained",
+    ]),
+  }),
 });

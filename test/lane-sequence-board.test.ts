@@ -262,7 +262,7 @@ test("the built dark Board shows runways and resumes operator gates", async () =
   );
   const writes: { path: string; body: unknown }[] = [];
   let decisionReads = 0;
-  let planReads = 0;
+  let runwayReads = 0;
   const encoder = new TextEncoder();
   let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
   const fetcher: typeof fetch = async (input, options) => {
@@ -309,7 +309,6 @@ test("the built dark Board shows runways and resumes operator gates", async () =
       );
     }
     if (path === "/planning/nucleus/plan") {
-      planReads += 1;
       const lanes = Object.keys(titles).map((key) => ({
         key,
         horizon: "now",
@@ -337,6 +336,13 @@ test("the built dark Board shows runways and resumes operator gates", async () =
     if (path.startsWith("/planning/nucleus/decisions")) {
       decisionReads += 1;
       return Response.json([...decisions.values()]);
+    }
+    if (path === "/planning/nucleus/lanes/gate/runway") {
+      assert.equal(options?.cache, "no-store");
+      runwayReads += 1;
+      if (runwayReads === 1)
+        return Response.json({ error: "Read unavailable" }, { status: 503 });
+      return Response.json(runways.gate);
     }
     if (path.endsWith("/runway/resume")) {
       writes.push({ path, body: JSON.parse(String(options?.body)) });
@@ -429,21 +435,27 @@ test("the built dark Board shows runways and resumes operator gates", async () =
       /Planner.*Changed the plan/,
     );
     assert.ok(control("Lane runway")?.textContent?.includes("Next 4"));
-    const beforeResume = planReads;
     await click("Resume lane at gate");
-    await eventually(() => writes.length === 1, "failed resume submitted");
+    await eventually(() => runwayReads === 1, "failed direct runway read");
     await eventually(
-      () => planReads > beforeResume,
-      "lane re-read after failure",
+      () => Boolean(control("Refresh lane after resume")),
+      "refresh offered after failed read",
     );
+    assert.equal(
+      control("Resume lane at gate")?.getAttribute("aria-disabled"),
+      "true",
+    );
+    assert.equal(writes.length, 1, "retained plan cannot rearm the gate");
+    await click("Refresh lane after resume");
+    await eventually(() => runwayReads === 2, "fresh runway read");
     await click("Resume lane at gate");
     await eventually(
       () => writes.length === 2,
-      "resume rearmed after the fresh read",
+      "resume rearmed after direct read",
     );
     assert.deepEqual(writes[0], {
       path: "/planning/nucleus/lanes/gate/runway/resume",
-      body: {},
+      body: { expectedGateId: "current" },
     });
     assert.deepEqual(writes[1], writes[0]);
   } finally {
