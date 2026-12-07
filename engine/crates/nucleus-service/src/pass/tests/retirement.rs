@@ -320,9 +320,9 @@ async fn retirement_claim_refuses_abandoned_calls_for_both_operations() {
         let volume = &mut Arc::get_mut(&mut fixture.service).unwrap().volume;
         volume.change = Duration::from_secs(3);
         volume.unreturned = 1;
+        let other = cancelled_cleanup_task(&fixture.service).await;
         let before = fixture.checkpoint("before-claim", 0);
-        fixture.wake().await;
-        let (outcome, ()) = tokio::join!(fixture.pass(), before.wait_for_call(1));
+        let outcome = fixture.pass_with_stalled_retirement(&before).await;
         assert!(
             matches!(
                 outcome,
@@ -333,6 +333,9 @@ async fn retirement_claim_refuses_abandoned_calls_for_both_operations() {
             "{operation:?}: {outcome:?}"
         );
         fixture.assert_untouched(operation);
+        tokio::time::timeout(Duration::from_secs(2), fixture.read_task(&other))
+            .await
+            .expect("unrelated HTTP read progressed while retirement admission was stalled");
         before.0.release();
         fixture.wait_for_custody().await;
         fixture.assert_untouched(operation);
@@ -352,25 +355,7 @@ async fn claimed_retirement_keeps_http_stop_and_shell_responsive_past_the_volume
         volume.unreturned = 1;
         let other = cancelled_cleanup_task(&fixture.service).await;
         let after = fixture.checkpoint("after-claim", 0);
-        let (deadline_ready, start_deadline) = fixture.service.volume.gates.install(
-            &fixture.row.task.identity().id,
-            "starting the volume deadline",
-        );
-        fixture.wake().await;
-        let pass = fixture.pass();
-        tokio::pin!(pass);
-        tokio::select! {
-            result = &mut pass => panic!("retirement finished before the claim: {result:?}"),
-            () = async {
-                after.wait_for_call(1).await;
-                tokio::time::timeout(Duration::from_mins(1), deadline_ready)
-                    .await
-                    .expect("volume deadline readiness timed out")
-                    .expect("volume deadline is ready");
-            } => {}
-        }
-        start_deadline.send(()).expect("volume deadline is waiting");
-        let outcome = pass.await;
+        let outcome = fixture.pass_with_stalled_retirement(&after).await;
         assert_call_held(&outcome);
         fixture.assert_untouched(operation);
         let progress = tokio::time::timeout(Duration::from_secs(2), async {
@@ -531,6 +516,32 @@ fn assert_call_held<T: std::fmt::Debug>(outcome: &Result<T, ServiceError>) {
 }
 
 impl RemovalFixture {
+    async fn pass_with_stalled_retirement(
+        &self,
+        checkpoint: &ReleaseGit,
+    ) -> Result<Action, ServiceError> {
+        let (deadline_ready, start_deadline) = self
+            .service
+            .volume
+            .gates
+            .install(&self.row.task.identity().id, "starting the volume deadline");
+        self.wake().await;
+        let pass = self.pass();
+        tokio::pin!(pass);
+        tokio::select! {
+            result = &mut pass => panic!("retirement finished before the checkpoint: {result:?}"),
+            () = async {
+                checkpoint.wait_for_call(1).await;
+                tokio::time::timeout(Duration::from_mins(1), deadline_ready)
+                    .await
+                    .expect("volume deadline readiness timed out")
+                    .expect("volume deadline is ready");
+            } => {}
+        }
+        start_deadline.send(()).expect("volume deadline is waiting");
+        pass.await
+    }
+
     async fn read_task(&self, other: &TaskRow) {
         use axum::{
             body::Body,
