@@ -4,12 +4,9 @@ import type { TaskSummary } from "../shared/schema/task-view";
 import { test } from "node:test";
 import { recentProjectActivity } from "./support/project-activity";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { boardSource } from "./support/board-source";
 import React from "react";
 import { mount, useNativeStubs } from "./support/render";
 import { planningLaneLeads, type ProjectScope } from "../shared/project-scope";
-
 
 useNativeStubs();
 const load = () => import("../client/project-scope-controls");
@@ -407,9 +404,22 @@ test("Spec 027 #11 retired 2026-11-22: the rendered selector has no Parked heade
 
 test("planning selection keeps the project with a lane across scope and partial reads", async () => {
   const { usePlanningLane } = await load();
-  let api: ReturnType<typeof usePlanningLane> | null = null, left = 0;
-  function Harness({ scope, records }: { scope: string[]; records: Record<string, string[] | null> }) {
-    api = usePlanningLane(scope, (project, key) => records[project]?.includes(key) ?? null, () => { left++; });
+  let api: ReturnType<typeof usePlanningLane> | null = null,
+    left = 0;
+  function Harness({
+    scope,
+    records,
+  }: {
+    scope: string[];
+    records: Record<string, string[] | null>;
+  }) {
+    api = usePlanningLane(
+      scope,
+      (project, key) => records[project]?.includes(key) ?? null,
+      () => {
+        left++;
+      },
+    );
     return null;
   }
   const both = { a: ["shared"], b: ["shared"] };
@@ -417,23 +427,43 @@ test("planning selection keeps the project with a lane across scope and partial 
   api!.setLane("shared", "a");
   api!.setStep("lane");
   ui.update(h(Harness, { scope: ["b"], records: both }));
-  assert.equal(api!.lane, "", "a namesake in the new scope does not retain the selection");
+  assert.equal(
+    api!.lane,
+    "",
+    "a namesake in the new scope does not retain the selection",
+  );
   assert.equal(api!.step, "plan");
   api!.setLane("shared", "a");
   api!.setStep("lane");
   ui.update(h(Harness, { scope: ["b"], records: { a: null, b: ["shared"] } }));
-  assert.equal(api!.project, "a", "an incomplete read keeps a cross-scope search selection");
+  assert.equal(
+    api!.project,
+    "a",
+    "an incomplete read keeps a cross-scope search selection",
+  );
   ui.update(h(Harness, { scope: ["b"], records: { a: [], b: ["shared"] } }));
-  assert.equal(api!.lane, "", "a complete missing record clears the selected project, even with a namesake");
+  assert.equal(
+    api!.lane,
+    "",
+    "a complete missing record clears the selected project, even with a namesake",
+  );
   assert.equal(left, 2);
 
   ui.update(h(Harness, { scope: ["a"], records: both }));
   api!.setLane("shared", "b");
   api!.setStep("lane");
   ui.update(h(Harness, { scope: ["b"], records: both }));
-  assert.equal(api!.project, "b", "moving into the searched project keeps the lane");
+  assert.equal(
+    api!.project,
+    "b",
+    "moving into the searched project keeps the lane",
+  );
   ui.update(h(Harness, { scope: ["a"], records: both }));
-  assert.equal(api!.lane, "", "returning to the original scope closes the outside lane");
+  assert.equal(
+    api!.lane,
+    "",
+    "returning to the original scope closes the outside lane",
+  );
   assert.equal(api!.step, "plan");
   assert.equal(left, 3);
 });
@@ -469,9 +499,7 @@ test("026-14a a lane shared by two projects shows only the selected projects' le
 test("026-14a/14b rendered Planning: two selected projects show both plans, none shows all, compact opens the lane in a modal over the plan", async () => {
   const { ProjectSelector, usePlanningLane, useProjectScope } = await load();
   const { PlanningTab } = await import("../client/planning-panel");
-  const { scopedProjects } = await import(
-    "../shared/project-scope"
-  );
+  const { scopedProjects } = await import("../shared/project-scope");
   const entry = (lane: string, horizon: "now" | "next" | "later" = "now") => ({
     lane,
     note: "",
@@ -839,18 +867,7 @@ test("1476 rendered: a legacy filter-off preference opens as all projects and Cl
   );
 });
 
-test("1476: the board's selector commits the selection it reports; the other scope entry points write it too", () => {
-  const source = boardSource();
-  assert.match(
-    source,
-    /onChange=\{\(projects\) => setScope\(\{ projects \}\)\}/,
-  );
-  // A lane's "Show plan" writes the same selection (Planning has no chooser of its own since 2026-11-21).
-  assert.match(
-    source,
-    /const showLanePlan = \(project: string\) => \{\s*setScope\(\{ projects: \[project\] \}\);/,
-  );
-});
+// The selection that the header selector commits is rendered in board-project-lanes.
 
 test("1544 rendered: the picker shows active / total counts, sorts by total and keeps the count in Rename", async () => {
   const { ProjectSelector } = await load();
@@ -937,7 +954,11 @@ test("1544 rendered: the picker shows active / total counts, sorts by total and 
       ui.press("Project actions for other");
       ui.press("Rename other");
       assert.ok(ui.get("Name for other"));
-      assert.match(ui.text(), /2 \/ 4/, "Rename keeps the active / total count");
+      assert.match(
+        ui.text(),
+        /2 \/ 4/,
+        "Rename keeps the active / total count",
+      );
     }
   }
 });
@@ -957,7 +978,11 @@ test("1909 the project filter is a borderless soft pill at rest, on hover and wh
   });
   const ui = mount(h(ProjectSelector, props([])));
   const trigger = () => ui.get(/^Projects, /);
-  assert.equal(trigger().props.style.borderWidth, undefined, "no border at rest");
+  assert.equal(
+    trigger().props.style.borderWidth,
+    undefined,
+    "no border at rest",
+  );
   assert.equal(trigger().props.style.borderRadius, 8);
   assert.equal(
     trigger().props.style.backgroundColor,

@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { boardSource } from "./support/board-source";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 // Source and bundled surfaces share these test provider contexts.
 import {
@@ -214,29 +213,19 @@ test("026-14c rendered: a workspace without a snapshot or project root cannot re
   unmount(ui);
 });
 
-test("026-14c the panel reuses the main surface board; there is no second copy of board code", () => {
-  const ui = boardSource();
-  assert.match(
-    ui,
-    /<MainSurface \{\.\.\.props\} workspaceBoard=\{resolution\} \/>/,
+test("026-14c rendered: the panel has one project selector and one navigation, not a second board", async (t) => {
+  await ready();
+  const ui = mount(panelTree(project, "/repo"));
+  t.after(() => unmount(ui));
+  await settle(
+    () =>
+      ui.query("Nucleus navigation") !== undefined &&
+      ui.query(/^Projects, /) !== undefined,
   );
   assert.equal(
-    ui.match(/<ProjectSelector\b/g)?.length,
+    ui.all(/^Projects, /).length,
     1,
-    "one selector, preset by the workspace variant",
+    "one selector, preset by the workspace",
   );
-  assert.equal(ui.match(/<InboxList\b/g)?.length, 1, "one list view");
-  // The menu counts and the list read one memoised projection; a second board
-  // would have to introduce its own derivation.
-  assert.equal(
-    ui.match(/pipelineBoard\(/g)?.length,
-    1,
-    "the one board projection",
-  );
-  // The panel's scope is preset in the panel and never touches the main surface's persisted scope.
-  assert.match(ui, /usePanelScope\(\s*workspaceBoard\?\.key \?\? null,?\s*\)/);
-  assert.match(
-    ui,
-    /const scope = workspaceBoard\s*\? \(?panelScope \?\? \{ projects: \[workspaceBoard\.key\] \}\)?\s*: surfaceScope;/,
-  );
+  assert.equal(ui.all("Nucleus navigation").length, 1, "one navigation");
 });

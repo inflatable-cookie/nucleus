@@ -1,0 +1,1 @@
+Pruned the retired and duplicate TypeScript tests, re-activated thirteen live board tests in the unit suite, and replaced the source-text assertions in nine board tests with rendered checks or removed them where a rendered test already covers the behaviour.

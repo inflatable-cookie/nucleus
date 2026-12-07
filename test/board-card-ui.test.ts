@@ -10,7 +10,6 @@ import type { TaskSummary } from "../shared/schema/task-view";
 import { boardTasks } from "./support/board-tasks";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { boardSource } from "./support/board-source";
 import { recentProjectActivity } from "./support/project-activity";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -206,9 +205,11 @@ function pagingObserver(t: { after(fn: () => void): void }) {
   const sentinel = (tree: ReturnType<typeof mountBoard>) =>
     tree.raw.query(/^Show \d+ more /);
   return {
-    scrollToEnd: (tree: ReturnType<typeof mountBoard>) => io.enter(sentinel(tree)),
+    scrollToEnd: (tree: ReturnType<typeof mountBoard>) =>
+      io.enter(sentinel(tree)),
     fillTall(tree: ReturnType<typeof mountBoard>) {
-      for (let step = 0; step < 20 && sentinel(tree); step++) io.enter(sentinel(tree));
+      for (let step = 0; step < 20 && sentinel(tree); step++)
+        io.enter(sentinel(tree));
     },
   };
 }
@@ -308,7 +309,8 @@ function invokeWith(
     if (method === "queue.service-state") return serviceState;
     if (method === "queue.detail") return undefined;
     if (method === "task.next") return null;
-    if (method === "queue.queued-page") throw new Error("retired queue pager was called");
+    if (method === "queue.queued-page")
+      throw new Error("retired queue pager was called");
     if (method === "project.qa.list" || method === "host.run.list") return [];
     if (method === "host.run.board")
       return {
@@ -413,7 +415,10 @@ test("a queued hold shows its state and keeps the complete reason accessible", a
   );
   try {
     assert.match(ui.text(), /Dispatch held/);
-    assert.doesNotMatch(ui.text(), /record the source ruling|start after that decision/);
+    assert.doesNotMatch(
+      ui.text(),
+      /record the source ruling|start after that decision/,
+    );
     const label = ui
       .all(/.*/)
       .find((node) =>
@@ -549,13 +554,25 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
       `(?:${uuid}|\\b[0-9a-f]{40}\\b|\\b[0-9a-f]{64}\\b)`,
       "i",
     );
-    const decisionTree = mount(h(queue.DecisionCard as never, {
-      decision, selected: false, onPress: () => {}, c, board: true,
-    }));
+    const decisionTree = mount(
+      h(queue.DecisionCard as never, {
+        decision,
+        selected: false,
+        onPress: () => {},
+        c,
+        board: true,
+      }),
+    );
     try {
       assert.match(decisionTree.text(), /Should we keep task at details\?/);
       assert.doesNotMatch(decisionTree.text(), raw);
-      assert.ok(decisionTree.all(/.*/).every((node) => !raw.test(String(node.props.accessibilityLabel ?? ""))));
+      assert.ok(
+        decisionTree
+          .all(/.*/)
+          .every(
+            (node) => !raw.test(String(node.props.accessibilityLabel ?? "")),
+          ),
+      );
     } finally {
       decisionTree.update(h("View", null));
     }
@@ -640,22 +657,26 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
   }
 });
 
-test("the card drops the repository and phase chips and moves lanes to the task view", () => {
-  const ui = boardSource();
-  const start = ui.indexOf("function TaskCard(");
-  const end = ui.indexOf("\n});\n", start);
-  const card = ui.slice(start, end);
-  // The meta line carries the short number.
-  assert.match(card, /taskNumberLabel\(task, false\)/);
-  assert.doesNotMatch(card, /repoChip|phaseChip|laneChips|profile\?\.name/);
-  // The board call site passes only what the card still uses.
-  const call = ui.slice(
-    ui.indexOf("<TaskCard"),
-    ui.indexOf("/>", ui.indexOf("<TaskCard")),
+test("the card drops the repository and phase chips: its meta line is the short number and the hold reason", async () => {
+  await load();
+  const makeTask = boardTasks();
+  const { held } = fixtures(makeTask);
+  const ui = mount(
+    h(queue.TaskCard as never, {
+      task: held,
+      selected: false,
+      onPress: () => {},
+      c,
+      board: true,
+    }),
   );
-  assert.doesNotMatch(call, /phaseChip|repoChip|laneChips/);
-  assert.match(card, /return\s*\(?\s*<BoardCard/);
-  assert.match(card, /holdReasonPreview\(dispatchWait\.reason\)/);
+  const number = `#${String(held.number).padStart(3, "0")}`;
+  assert.ok(
+    ui.text().includes(number),
+    "the meta line carries the short number",
+  );
+  assert.doesNotMatch(ui.text(), /\/app/, "no repository path chip on the row");
+  assert.match(ui.text(), /Dispatch held/);
 });
 
 // Triage (Tom, 2026-11-07): a lead card is a title, a kind, the project and one state line. The
@@ -718,7 +739,10 @@ test("a long papercut and a long lead render as three-line rows with a one-line 
       tree.query(/^Papercut: A papercut whose title runs well past/),
       "the papercut row keeps its full title in its accessible label",
     );
-    assert.ok(tree.query(/Open · board/), "a papercut names its area accessibly");
+    assert.ok(
+      tree.query(/Open · board/),
+      "a papercut names its area accessibly",
+    );
     assert.ok(
       !text.includes("What happened"),
       "the body passage stays in the record",
@@ -1136,7 +1160,11 @@ test("single-kind views drop the kind word from line 1; mixed lists keep it", as
       undefined,
       "the Leads view drops the kind word; the label keeps it",
     );
-    assert.match(nodeText(card), /^\s*(?:AP\s+)?App\s/, "line 1 starts with the project");
+    assert.match(
+      nodeText(card),
+      /^\s*(?:AP\s+)?App\s/,
+      "line 1 starts with the project",
+    );
     openView(tree, "Papercuts");
     const cut = tree.raw.query(
       /^Papercut: Tiny papercut, Status: /,
@@ -1346,7 +1374,9 @@ test("Planning lists its projects as inbox rows, grouped, with the selected surf
       author: "planner-agent",
       createdAt: at,
       entries: [{ lane: name, note: "", horizon: "now", doneWhen: "It ships" }],
-      savedEntries: [{ lane: name, note: "", horizon: "now", doneWhen: "It ships" }],
+      savedEntries: [
+        { lane: name, note: "", horizon: "now", doneWhen: "It ships" },
+      ],
       laneViews: [
         {
           id: `lane-${name}`,
@@ -1355,7 +1385,9 @@ test("Planning lists its projects as inbox rows, grouped, with the selected surf
           aim: `Ship ${name}.`,
           status: "active",
           note: "",
-          repositories: [{ origin: `owner/${projectKey}`, path: `/${projectKey}` }],
+          repositories: [
+            { origin: `owner/${projectKey}`, path: `/${projectKey}` },
+          ],
           createdAt: at,
           updatedAt: at,
           closedAt: null,
@@ -1377,7 +1409,8 @@ test("Planning lists its projects as inbox rows, grouped, with the selected surf
     mounted = mountRustBoard(async (method: string) => {
       if (method === "queue.ui-snapshot") return snapshot;
       if (method === "projects") return snapshot.projects;
-      if (method === "rust.planning-projects") return { projects: snapshot.projects, canEditSettings: true };
+      if (method === "rust.planning-projects")
+        return { projects: snapshot.projects, canEditSettings: true };
       if (method === "queue.service-state") return serviceState;
       if (method === "queue.detail") return undefined;
       if (method === "task.next") return null;
@@ -1535,7 +1568,9 @@ test("lead and decision rows keep failed rechecks, project badges, and ages", as
       ]),
     );
     const tree = mounted;
-    await settle(() => Boolean(tree.query(/^Decision: Which repo hosts the badge\?/)));
+    await settle(() =>
+      Boolean(tree.query(/^Decision: Which repo hosts the badge\?/)),
+    );
 
     // A failed recheck wins over a retained approval; the lead row carries its age and full status.
     const lead = tree.query(/^Lead: Rechecked lead,/) as HostNode;
@@ -1561,7 +1596,10 @@ test("lead and decision rows keep failed rechecks, project badges, and ages", as
     );
 
     // The decision's three lines name its project, question and status.
-    assert.match(nodeText(asked), /^\s*Decision\s+AP\s+App\s+\d+d ago\s+Which repo hosts the badge\?\s+Your answer/);
+    assert.match(
+      nodeText(asked),
+      /^\s*Decision\s+AP\s+App\s+\d+d ago\s+Which repo hosts the badge\?\s+Your answer/,
+    );
 
     // Many projects stay inside line 1: two marks, a count, and the age keeps its place,
     // at the board's measured narrow layout (390 points, below the 720 breakpoint).

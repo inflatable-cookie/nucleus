@@ -1,15 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { boardSource } from "./support/board-source";
 import { headerControls, settingsViews } from "../shared/queue-navigation";
 import { inboxViews } from "../shared/inbox-board";
 
-const ui = boardSource();
-const settingsScreen = readFileSync(
-  new URL("../client/settings-screen.tsx", import.meta.url),
-  "utf8",
-);
+// The rendered board, its header and the Settings tabs are asserted by
+// workspace-board, board-queue-controls and settings-navigation-ui.
 
 test("the menu is Planning, Needs you, Leads, Papercuts, Queue, Working, In review and Closing; QA runs is not a board view", () => {
   assert.deepEqual(
@@ -25,16 +20,6 @@ test("the menu is Planning, Needs you, Leads, Papercuts, Queue, Working, In revi
       "Closing",
     ],
   );
-  // The bundled board and workspace panel tests also check the rendered menus.
-});
-
-test("the list views render the inbox list; Planning keeps its own panes; no Lanes view remains", () => {
-  assert.doesNotMatch(ui, /LanesSwitch/);
-  assert.match(ui, /view === "planning" \? \(\s*<PlanningTab\b/);
-  assert.match(ui, /<InboxList\b/);
-  assert.doesNotMatch(ui, /PipelineBoard|tab === "lanes"/);
-  assert.doesNotMatch(ui, /accessibilityLabel="Board mode"/);
-  assert.doesNotMatch(ui, /text="Status"/);
 });
 
 test("header controls expose icon-only Settings, Refresh and Pause or Resume in order", () => {
@@ -55,20 +40,6 @@ test("header controls expose icon-only Settings, Refresh and Pause or Resume in 
   );
   assert.equal(headerControls(false, false, false)[2].disabled, true);
   assert.equal(headerControls(false, true, true)[1].disabled, true);
-  assert.match(ui, /headerControls\(\s*Boolean\(state\?\.paused\)/);
-  assert.match(ui, /accessibilityLabel="Queue controls menu"/);
-  assert.match(
-    ui,
-    /Submissions are stored\. No new run starts\. In-flight work drains\./,
-  );
-  assert.doesNotMatch(ui, /Dispatch and result processing/);
-  assert.match(ui, /small iconOnly joined="start"/);
-  assert.match(ui, /text=\{control\.label\} disabled=\{control\.disabled\}/);
-  assert.match(ui, /name=\{queueMenuOpen \? "ChevronUp" : "ChevronDown"\}/);
-  assert.match(
-    ui,
-    /accessibilityState=\{\{ expanded: queueMenuOpen, disabled: control\.disabled \}\}/,
-  );
 });
 
 test("Settings keeps shared sections and the operator GitHub section behind the same tab row", () => {
@@ -113,35 +84,12 @@ test("Settings keeps shared sections and the operator GitHub section behind the 
       "the visible short labels fit one line",
     );
   }
-  assert.match(settingsScreen, /settingsViews\s*\.map\(\(?view\)? =>/);
-  for (const view of settingsViews)
-    assert.ok(
-      settingsScreen.includes(`settingsTab === "${view.id}" &&`),
-      `${view.label} panel missing`,
-    );
-  // The four panels left the main surface; the header's Settings icon opens the native screen.
-  assert.doesNotMatch(ui, /settingsTab|settingsViews/);
-  assert.match(ui, /control\.id === "settings"\) settingsOpener\?\.\(\)/);
-  assert.match(
-    ui,
-    /export function registerSettingsOpener\(\s*open: \(section\?: SettingsTarget\) => void,?\s*\): void \{\s*settingsOpener = open;\s*\}/,
-  );
-  assert.match(
-    ui,
-    /onSettings=\{\s*settingsOpener\s*\? \(\) => settingsOpener\?\.\("projects"\)\s*: undefined,?\s*\}/,
-    "the chooser opens Settings at Projects",
-  );
 });
 
-test("Backups and Telemetry screens are absent from Settings while pause remains in the header", () => {
+test("Backups and Telemetry are not Settings sections", () => {
   const sectionIds: readonly string[] = settingsViews.map((view) => view.id);
   assert.equal(sectionIds.includes("backups"), false);
   assert.equal(sectionIds.includes("telemetry"), false);
-  assert.doesNotMatch(ui, /control\.id === "telemetry"/);
-  assert.doesNotMatch(
-    settingsScreen,
-    /BackupsPanel|SettingsTelemetry|backupList|backupNow|settingsTab === "backups"|settingsTab === "telemetry"/,
-  );
 });
 
 test("open-task predicate keeps terminal tasks with either origin error", async () => {

@@ -1,8 +1,9 @@
 import { taskSchema } from "../shared/schema/tasks";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { boardSource } from "./support/board-source";
+import React from "react";
+import { mount, useNativeStubs } from "./support/render";
+import { rustTaskCard } from "./support/rust-task-card";
 import {
   pipelineBoard,
   pipelineColumn,
@@ -14,6 +15,29 @@ import {
   triageStatus,
 } from "../shared/pipeline-board";
 
+useNativeStubs();
+type ListModule = typeof import("../client/board/inbox-list");
+let RustListRows: ListModule["RustListRows"];
+const load = async () => {
+  RustListRows ??= (await import("../client/board/inbox-list")).RustListRows;
+};
+const c = new Proxy(
+  { surface0: "#000000" },
+  {
+    get: (target, key) =>
+      key in target ? target[key as keyof typeof target] : "#000000",
+  },
+) as never;
+
+/** Mounts a list and unmounts it when the test ends, so its age tick stops. */
+function mountList(
+  t: { after(fn: () => void): void },
+  element: React.ReactElement[],
+) {
+  const tree = mount(element as never);
+  t.after(() => tree.update(React.createElement("View", null)));
+  return tree;
+}
 
 type Input = Parameters<typeof pipelineBoard>[0];
 const repo = { origin: "owner/app", path: "/app" };
@@ -21,7 +45,7 @@ const project = {
   key: "app",
   name: "App",
   version: 1,
-  
+
   repositories: [repo],
   primary: repo,
   drain: null,
@@ -259,7 +283,7 @@ test("026-14b two selected projects share one pipeline; none means all", () => {
     key: "other",
     name: "Other",
     version: 1,
-    
+
     repositories: [otherRepo],
     primary: otherRepo,
     drain: null,
@@ -268,7 +292,7 @@ test("026-14b two selected projects share one pipeline; none means all", () => {
     key: "third-project",
     name: "Third",
     version: 1,
-    
+
     repositories: [thirdRepo],
     primary: thirdRepo,
     drain: null,
@@ -443,7 +467,7 @@ test("papercut decision links scope through tagged lead facts", () => {
     key: "other",
     name: "Other",
     version: 1,
-    
+
     repositories: [other],
     primary: other,
     drain: null,
@@ -481,7 +505,7 @@ test("032 decisions scope by their links, then by the asker's project, and answe
     key: "other",
     name: "Other",
     version: 1,
-    
+
     repositories: [other],
     primary: other,
     drain: null,
@@ -535,7 +559,7 @@ test("032 General decisions stay visible under a project filter when linked task
     key: "project-d",
     name: "Project-D",
     version: 1,
-    
+
     repositories: [other],
     primary: other,
     drain: null,
@@ -580,7 +604,13 @@ test("032 a stale decision stays on the board, and the age label stays coarse", 
   const { decisionAge, relativeAge } = await import("../shared/pipeline-board");
   const now = Date.parse("2026-09-29T12:00:00.000Z");
   // The numeric form the Rust card uses reads the same instants as the TypeScript age.
-  for (const at of ["2026-09-29T11:59:01.000Z", "2026-09-29T11:00:00.001Z", "2026-09-29T11:00:00.000Z", "2026-09-28T12:00:00.000Z", "2026-09-30T00:00:00.000Z"])
+  for (const at of [
+    "2026-09-29T11:59:01.000Z",
+    "2026-09-29T11:00:00.001Z",
+    "2026-09-29T11:00:00.000Z",
+    "2026-09-28T12:00:00.000Z",
+    "2026-09-30T00:00:00.000Z",
+  ])
     assert.equal(relativeAge(Date.parse(at), now), decisionAge(at, now), at);
   assert.equal(decisionAge("2026-09-29T12:00:30.000Z", now), "just now");
   assert.equal(decisionAge("2026-09-29T11:30:00.000Z", now), "30m ago");
@@ -607,107 +637,8 @@ test("long columns hold every card and the header counts them all", () => {
   );
 });
 
-test("026-12a every inbox card renders through the shared board card, and the list is one scroll", () => {
-  const ui = boardSource();
-  // The inbox list (Tom, 2026-11-21) lives in its own module, which the shell mounts for every list view.
-  const list = readFileSync(
-    new URL("../client/board/inbox-list.tsx", import.meta.url),
-    "utf8",
-  );
-  assert.match(ui, /<InboxList\b/);
-  // One card component: TaskCard renders through BoardCard, and leads render BoardCard too.
-  assert.match(ui, /function BoardCard\(/);
-  // Commit 308157c4 (2026-09-27, one board card component) pinned TaskCard to
-  // BoardCard. Its body since grew hooks and helpers, so the window is bounded by
-  // the component itself: the match may not cross the next function declaration.
-  assert.match(
-    ui,
-    /function TaskCard\((?:(?!function )[\s\S])*?return\s*\(?\s*<BoardCard/,
-  );
-  assert.ok(
-    !ui.includes("PipelineRecordCard"),
-    "the list must not keep a separate record card component",
-  );
-  assert.match(list, /case "task":\s*return \(?\s*<TaskCard/);
-  assert.doesNotMatch(
-    list,
-    /card\.kind==='papercut'|card\.kind === "papercut"/,
-  );
-  assert.match(list, /<BoardCard\s+key=\{key\}/);
-  assert.doesNotMatch(list, /actionsLabel/);
-  // Every card draws as a row of the one list, which is its view's single scroll.
-  assert.match(list, /<BoardCardVariantContext\.Provider value="row">/);
-  assert.equal(
-    (list.match(/<ScrollView\b/g) ?? []).length,
-    1,
-    "the list is one scroll",
-  );
-  // Leads, Papercuts and the Queue's held-back pages load as their end nears view (nucleus#1608):
-  // one shared sentinel, not the list's own scroll arithmetic.
-  assert.match(list, /<PageSentinel\b/);
-  assert.doesNotMatch(list, /onScroll=\{/);
-  assert.doesNotMatch(list, /onContentSizeChange=/);
-  assert.doesNotMatch(
-    list,
-    /const visible = page \? page\.visible : section\.cards;/,
-  );
-  assert.doesNotMatch(list, /…and \$\{page\.hidden\} more/);
-  // Swim-lane rows, kanban columns and their stubs are gone (Tom, 2026-11-08; 2026-11-21).
-  assert.doesNotMatch(
-    ui,
-    /text="Show less"|expandedCells|collapsedRows|lane, \$\{total\} cards|Nothing in this lane|pipelineColumnWidths|pipelineStubColumns/,
-  );
-});
-
-test("026-13 the inbox menu has no Lanes or QA destination; Planning holds the lane search", () => {
-  const ui = boardSource();
-  const controls = readFileSync(
-    new URL("../client/project-scope-controls.tsx", import.meta.url),
-    "utf8",
-  );
-  const inbox = readFileSync(
-    new URL("../shared/inbox-board.ts", import.meta.url),
-    "utf8",
-  );
-  // #866: the separate Lanes destination is folded into Planning's lane search; QA is a task (Tom, 2026-11-21).
-  assert.doesNotMatch(inbox, /id: 'lanes'|id: 'qa'/);
-  assert.match(inbox, /\{ id: ["']planning["'], label: ["']Planning["']/);
-  assert.doesNotMatch(ui, /accessibilityLabel="Board mode"/);
-  assert.doesNotMatch(ui, /text="Pipeline"/);
-  assert.doesNotMatch(ui, /text="Status"/);
-  assert.doesNotMatch(ui, /statusColumn/);
-  assert.doesNotMatch(ui, /<QaRunsTab\b/);
-  // Tom, 2026-11-08: the board's swim-lane view and its switch are retired; the header keeps the project selector.
-  assert.doesNotMatch(ui, /LanesSwitch|useLanesSwitch|lanesOn|swimlanes/);
-  assert.doesNotMatch(
-    controls,
-    /LanesSwitch|accessibilityLabel="Lanes"|pipeline-lanes|BoardMode|board-mode/,
-  );
-  assert.match(
-    ui,
-    /<ProjectSelector\s+projects=\{state\?\.projects \?\? \[\]\}/,
-    "the selector holds the project selection",
-  );
-  assert.doesNotMatch(controls, /ProjectFilterSwitch/);
-  assert.doesNotMatch(controls, /accessibilityLabel="Enabled"/);
-  // A lane opened from Planning's lane search keeps the plan and lane panes.
-  assert.match(
-    ui,
-    /const selectPlanningLane = \(key: string, project\?: string\) => \{\s*if \(!project\) \{\s*setError\("Select a project before opening this lane\."\);\s*return;\s*\}\s*setPlanningLane\(key, project\);/,
-  );
-  assert.doesNotMatch(ui, /setPipelineTarget/);
-  // The menu counts and every list read one derivation, then the Leads tag filter narrows a copy.
-  assert.match(ui, /const columns = useMemo\(\s*\(\)\s*=>\s*pipelineBoard\(\{/);
-  assert.equal(
-    (ui.match(/pipelineBoard\(/g) ?? []).length,
-    1,
-    "derive the board once, then filter Leads cards",
-  );
-  // The project selection is the only filter state (nucleus#1476).
-  assert.match(ui, /const inbox = useInboxBoard\(\{\s*state,\s*selection,/);
-  // #866 retired the Lanes table and its second projection.
-  assert.doesNotMatch(ui, /tablePipeline|laneTableRows/);
-});
+// 026-12a (one shared card and one list scroll) and 026-13 (no Lanes or QA destination) are
+// rendered by card-list-paging and workspace-board; their source scans are retired.
 
 test("026-15 an accepted submission shows queued as submitting until its task appears", () => {
   const pending = {
@@ -738,58 +669,41 @@ test("026-15 an accepted submission shows queued as submitting until its task ap
   assert.equal(replaced.counts.Queued, 1);
 });
 
-test("026-15a inbox cards open details and eligible tasks offer priority actions", () => {
-  const ui = boardSource();
-  // The inbox list lives in its own module, which the shell mounts (Tom, 2026-11-21).
-  const pipeline = readFileSync(
-    new URL("../client/board/inbox-list.tsx", import.meta.url),
-    "utf8",
-  );
-  const triageLeadCard = readFileSync(
-    new URL("../client/board/triage-lead-card.tsx", import.meta.url),
-    "utf8",
-  );
-  assert.match(ui, /<InboxList\b/);
-  // A wide board opens a record in the detail pane; Planning and narrower boards open the same record as a modal.
-  assert.match(ui, /const inlineDetail = wide && view !== "planning";/);
-  assert.match(ui, /\{wide && detailPane\}/);
-  assert.match(ui, /\{!inlineDetail && detail\}/);
-  assert.doesNotMatch(pipeline, /setTab\('papercuts'\)/);
-  assert.doesNotMatch(pipeline, /text="Approve"/);
-  assert.doesNotMatch(pipeline, /text="Promote"/);
-  assert.doesNotMatch(pipeline, /text="Drop"/);
-  assert.doesNotMatch(pipeline, /text="Check again"/);
-  assert.doesNotMatch(pipeline, /actionsLabel/);
-  // Only eligible Rust tasks have a card action, and it is the one priority button.
-  assert.equal((pipeline.match(/\bactions=\{/g) ?? []).length, 1);
-  assert.match(pipeline, /const canPrioritize = task\.phase === "queued" \|\| task\.wait === "capacity";/);
-  assert.match(
-    pipeline,
-    /actions=\{canPrioritize && rust\.onCommand \? \(\s*<View style=\{\{ \.\.\.row, gap: space\.xs \}\}>\s*<Button\s+small\s+c=\{c\}\s+disabled=\{rust\.busy\}\s+text=\{promoted \? "Demote" : "Promote"\}\s+label=\{`\$\{promoted \? "Demote" : "Promote"\} \$\{reference\}`\}\s+onPress=\{\(\) => rust\.onCommand\?\.\(task\.identity\.id, promoted \? \{ demote: task\.version \} : \{ promote: task\.version \}\)\}\s*\/>\s*<\/View>\s*\) : undefined\}/,
-  );
-  assert.match(triageLeadCard, /onSelectPapercut\(lead\.id\)/);
-  assert.match(triageLeadCard, /onSelectLead\(lead\.id\)/);
-  assert.match(
-    ui,
-    /const selectPapercut = \(id: string, project\?: string\) => \{[^}]*setOpenPapercutId\(id\); \}/,
-  );
-  assert.match(
-    ui,
-    /const selectLead = \(id: string, lane: [^)]*\) => \{[^}]*setSelectedLeadId\(id\); \}/,
-  );
-  assert.match(ui, /label="Lead detail"/);
-  assert.match(ui, /label="Papercut detail"/);
-  assert.match(ui, /text="Close as completed"/);
-  assert.match(ui, /text="Close as deprecated"/);
-  assert.match(ui, /papercutPromoteReason/);
-  assert.match(ui, /Record action result/);
-  assert.match(ui, /Record action error/);
-  assert.match(ui, /board: true/);
+test("026-15a inbox rows open their detail, and only a queued task offers the priority action", async (t) => {
+  await load();
+  const queued = rustTaskCard("task-001", "queued");
+  const done = rustTaskCard("task-002", "done");
+  const picked: string[] = [];
+  const commands: string[] = [];
+  const tree = mountList(t, [
+    React.createElement(RustListRows, {
+      key: "queue",
+      c,
+      view: "queue" as never,
+      rust: {
+        tasks: [queued, done],
+        error: undefined,
+        retry: () => {},
+        selected: null,
+        onSelect: (id: string) => picked.push(id),
+        onCommand: (id: string) => commands.push(id),
+        project: () => ({ name: "Orbit", key: "orbit", badge: null }),
+        busy: false,
+      },
+    } as never),
+  ] as never);
   assert.equal(
-    ui.match(/<MainSurface \{\.\.\.props\} workspaceBoard=\{resolution\} \/>/g)
-      ?.length,
+    tree.all(/^Promote /).length,
     1,
-    "the workspace board reuses the same record modals",
+    "only the queued task offers a priority action",
+  );
+  tree.press(/^task-001$/);
+  assert.deepEqual(picked, ["task-001"], "a row opens its detail");
+  tree.press(/^Promote /);
+  assert.deepEqual(
+    commands,
+    ["task-001"],
+    "the queued task sends its priority command",
   );
 });
 
@@ -815,35 +729,6 @@ test("032 a linked promoted lead outside the card set places its decision throug
     view.cards.Triage.map((card) => card.id),
     ["lead-1"],
     "link facts never become Triage cards",
-  );
-});
-
-test("377 planning lists read the narrow lead.board projection, never every full page", () => {
-  const ui = boardSource();
-  assert.match(
-    ui,
-    /queryFn: \(\) => fetchLeadBoard\(\{\}\)/,
-    "one narrow read replaces the open-then-promoted page walk",
-  );
-  assert.doesNotMatch(
-    ui,
-    /fetchLeadPages/,
-    "the client no longer downloads full bodies for lists",
-  );
-  assert.doesNotMatch(
-    ui,
-    /snippet\(card\.value\.preview\)/,
-    "a Triage card shows one state line; the body preview stays in the record",
-  );
-  assert.match(
-    ui,
-    /triageStatus\(lead\)/,
-    "the state line reads the presence facts through the shared helper",
-  );
-  assert.match(
-    ui,
-    /linkedLeads:\s*leadLinks/,
-    "open decisions resolve linked promoted leads from link facts",
   );
 });
 
