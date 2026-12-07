@@ -573,7 +573,7 @@ impl Service {
         let lane_notice = if row.request_key.starts_with(RUNWAY_WAKEUP_PREFIX) {
             self.storage.database().verify()?;
             let mut state = self.state.lock().await;
-            let Some(notice) = self.prepare_lane_tell(&mut state, &row.id, None, clock())? else {
+            let Some(notice) = Self::prepare_lane_tell(&mut state, &row.id, None, clock())? else {
                 return Ok(());
             };
             Some(notice)
@@ -630,8 +630,7 @@ impl Service {
             let mut state = self.state.lock().await;
             let now = clock();
             if lane_notice.is_some()
-                && self
-                    .prepare_lane_tell(&mut state, &row.id, Some(&attempt.thread), now)?
+                && Self::prepare_lane_tell(&mut state, &row.id, Some(&attempt.thread), now)?
                     .as_deref()
                     != Some(text)
             {

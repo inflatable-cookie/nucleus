@@ -74,7 +74,7 @@ pub use usage::{ProfileUsage, SubscriptionPause, UsageWindow};
 pub use volume::StorageDirectory;
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
-const SCHEMA_VERSION: i32 = 31;
+const SCHEMA_VERSION: i32 = 32;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
@@ -632,10 +632,19 @@ impl Store {
                  DROP INDEX task_runway_links_phase;",
             )?;
         }
+        if version >= 26 {
+            tx.execute_batch(
+                "ALTER TABLE lane_runway_items RENAME TO lane_runway_items_v31;
+                 DROP INDEX lane_runway_one_current;",
+            )?;
+        }
         tx.execute_batch(planning::RUNWAY_SCHEMA)?;
         if version < 26 {
             tx.execute_batch(planning::RUNWAY_MIGRATION)?;
-        } else if version == 26 {
+        } else {
+            tx.execute_batch(include_str!("planning/runway_v32.sql"))?;
+        }
+        if version == 26 {
             tx.execute_batch(
                 "INSERT INTO task_runway_links SELECT * FROM task_runway_links_v26;
                  DROP TABLE task_runway_links_v26;",

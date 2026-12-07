@@ -3,7 +3,7 @@ use std::{sync::Barrier, thread};
 use nucleus_store::planning::{
     Item, ItemContent, ItemKind, ItemSource, ItemState, LaneDocument, PromotionCheck, RunwayGate,
     RunwayItem, RunwayItemDefinition, RunwayItemInput, RunwayItemKind, RunwayItemStatus,
-    RunwayResumeAuthority, RunwayState, WaitTarget, WriteAt,
+    RunwayResumeAuthority, RunwayState, WriteAt,
 };
 
 use super::*;
@@ -316,6 +316,7 @@ fn schema_27_preserves_the_existing_runway_and_phase_link() {
     drop(store);
 
     let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    let current_version = stored_version(&db);
     remove_wave_loop(&db);
     db.execute_batch(
         "ALTER TABLE lane_runway_history DROP COLUMN relayed;
@@ -334,7 +335,7 @@ fn schema_27_preserves_the_existing_runway_and_phase_link() {
     .unwrap();
 
     let upgraded = Store::open(&storage).unwrap();
-    assert_eq!(stored_version(&db), 31);
+    assert_eq!(stored_version(&db), current_version);
     assert_eq!(upgraded.lane_runway(PROJECT, LANE).unwrap(), before);
     assert_eq!(upgraded.task_runway_link("linked").unwrap(), Some(link));
 }
@@ -453,7 +454,6 @@ mod wave_loop {
                 u64::try_from(now).unwrap(),
                 |_| true,
                 |_| WaitObservation::Unobserved,
-                |_| None,
             )
             .unwrap()
     }
@@ -464,13 +464,7 @@ mod wave_loop {
 
     fn prepare(store: &mut Store, id: &str, now: i64) -> Option<String> {
         store
-            .prepare_runway_tell(
-                id,
-                Some(STAMP.actor),
-                now,
-                |_| WaitObservation::Unobserved,
-                |_| None,
-            )
+            .prepare_runway_tell(id, Some(STAMP.actor), now, |_| WaitObservation::Unobserved)
             .unwrap()
     }
 
@@ -675,39 +669,13 @@ mod wave_loop {
     }
 
     #[test]
-    fn wait_gate_halts_on_cancelled_target_or_parked_lead_and_passes_after_recovery() {
+    fn a_passed_gate_stays_observed_across_the_following_wave() {
         let scratch = tempfile::tempdir().unwrap();
-        let mut store = Store::open(&fixture_storage(scratch.path())).unwrap();
-        add_task(&mut store, "peer");
-        let target = WaitTarget::Task {
-            project_id: PROJECT.into(),
-            task_id: "peer".into(),
-        };
-        let wait = |targets| gate("Wait for the peer", RunwayGate::Wait { targets });
-        let lead = store
-            .add_item_with_author_project(
-                PROJECT,
-                "peer-lead".into(),
-                ItemKind::Lead,
-                ItemContent {
-                    title: "Peer lead".into(),
-                    body: "Deliver the peer work".into(),
-                    lanes: vec![],
-                },
-                None,
-                STAMP,
-            )
-            .unwrap();
-        let lead_target = WaitTarget::Lead {
-            project_id: PROJECT.into(),
-            lead_id: lead.id.clone(),
-        };
+        let storage = fixture_storage(scratch.path());
+        let mut store = Store::open(&storage).unwrap();
         runway(
             &mut store,
-            &[
-                wait(vec![target.clone(), lead_target]),
-                gate("Inspect", RunwayGate::Decision),
-            ],
+            &[gate("Proceed", RunwayGate::Decision), phase("Build")],
         );
         store
             .resume_lane_runway(
@@ -717,199 +685,47 @@ mod wave_loop {
                 STAMP,
             )
             .unwrap();
-        assert!(!tick(&mut store, 200));
-        command(&mut store, "peer", Command::Cancel);
-        assert!(tick(&mut store, 300));
-        let cancelled = wake(&store).id;
-        assert!(!tick(&mut store, 400));
-        assert!(delivered(&mut store, &cancelled, 300 + SETTLE).contains("fixture#1 · cancelled"));
         store
-            .set_item_state(
+            .resume_lane_runway(
                 PROJECT,
-                &lead.id,
-                ItemState::Parked {
-                    reason: "Waiting on the owner".into(),
-                    revisit_at: None,
+                LANE,
+                RunwayResumeAuthority::Planner {
+                    relayed: Some("Proceed"),
                 },
                 STAMP,
             )
             .unwrap();
-        assert!(tick(&mut store, 400 + SETTLE));
-        let parked = wake(&store).id;
-        assert!(!tick(&mut store, 500 + SETTLE));
-        assert!(delivered(&mut store, &parked, 400 + 2 * SETTLE).contains("peer-lead · parked"));
-        assert_eq!(
-            store.lane_runway(PROJECT, LANE).unwrap().state,
-            RunwayState::WaitingAtGate
-        );
-
-        add_task(&mut store, "replacement");
-        let replacement = WaitTarget::Task {
-            project_id: PROJECT.into(),
-            task_id: "replacement".into(),
-        };
-        let current = store.lane_runway(PROJECT, LANE).unwrap();
-        store
-            .replace_lane_runway(
-                PROJECT,
-                LANE,
-                &[
-                    wait(vec![replacement]),
-                    revised(&current.items[1], gate("Inspect", RunwayGate::Decision)),
-                ],
-                STAMP,
-            )
-            .unwrap();
-        done(&mut store, "replacement");
-        assert!(tick(&mut store, 600 + 2 * SETTLE));
-        let saved = store.lane_runway(PROJECT, LANE).unwrap();
-        assert_eq!(
-            statuses(&saved.items),
-            [RunwayItemStatus::Done, RunwayItemStatus::Current]
-        );
-        let passed = saved.wakeup.unwrap().id;
-        assert!(
-            delivered(&mut store, &passed, 600 + 3 * SETTLE)
-                .contains("Passed gate Wait for the peer")
-        );
-        assert!(!tick(&mut store, 700 + 3 * SETTLE));
-    }
-
-    #[test]
-    fn a_wait_gate_pass_during_live_work_wakes_once_the_lane_is_idle() {
-        let scratch = tempfile::tempdir().unwrap();
-        let storage = fixture_storage(scratch.path());
-        let mut store = Store::open(&storage).unwrap();
-        add_task(&mut store, "peer");
-        runway(
-            &mut store,
-            &[
-                phase("Build"),
-                gate(
-                    "Wait for peer",
-                    RunwayGate::Wait {
-                        targets: vec![WaitTarget::Task {
-                            project_id: PROJECT.into(),
-                            task_id: "peer".into(),
-                        }],
-                    },
-                ),
-                gate("Inspect", RunwayGate::Decision),
-            ],
-        );
-        linked(&mut store, "live-task", false);
-        store
-            .mark_current_runway_phase_done(PROJECT, LANE, STAMP)
-            .unwrap();
-        assert!(!tick(&mut store, 200));
-
-        done(&mut store, "peer");
         assert!(tick(&mut store, 300));
-        let runway = store.lane_runway(PROJECT, LANE).unwrap();
-        assert_eq!(
-            statuses(&runway.items),
-            [
-                RunwayItemStatus::Done,
-                RunwayItemStatus::Done,
-                RunwayItemStatus::Current
-            ]
-        );
-        assert!(runway.wakeup.is_none());
-        assert!(store.next_tell().unwrap().is_none());
+        let initial = wake(&store).id;
+        assert_eq!(prepare(&mut store, &initial, 300 + SETTLE), None);
 
+        linked(&mut store, "next-wave", false);
+        assert!(!tick(&mut store, 400 + SETTLE));
         drop(store);
         let mut store = Store::open(&storage).unwrap();
-        assert!(!tick(&mut store, 400));
-        done(&mut store, "live-task");
-        assert!(tick(&mut store, 500));
-        let notice = wake(&store).id;
-        let digest = delivered(&mut store, &notice, 500 + SETTLE);
-        assert!(digest.contains("Passed gate Wait for peer"), "{digest}");
-        assert!(digest.contains("Current gate · Inspect"), "{digest}");
-        assert!(!tick(&mut store, 600 + SETTLE));
-        assert_eq!(wake(&store).id, notice);
-        assert!(store.next_tell().unwrap().is_none());
-    }
+        done(&mut store, "next-wave");
+        assert!(tick(&mut store, 500 + SETTLE));
+        let wave = wake(&store).id;
+        assert_ne!(wave, initial);
+        let digest = delivered(&mut store, &wave, 500 + 2 * SETTLE);
+        assert!(digest.contains("The lane has no live tasks."));
+        assert!(!digest.contains("Passed gate Proceed"), "{digest}");
 
-    #[test]
-    fn a_passed_gate_stays_observed_across_the_following_wave() {
-        for gate_passed_by_planner in [false, true] {
-            let scratch = tempfile::tempdir().unwrap();
-            let storage = fixture_storage(scratch.path());
-            let mut store = Store::open(&storage).unwrap();
-            let kind = if gate_passed_by_planner {
-                RunwayGate::Decision
-            } else {
-                add_task(&mut store, "peer");
-                done(&mut store, "peer");
-                RunwayGate::Wait {
-                    targets: vec![WaitTarget::Task {
-                        project_id: PROJECT.into(),
-                        task_id: "peer".into(),
-                    }],
-                }
-            };
-            runway(&mut store, &[gate("Proceed", kind), phase("Build")]);
-            store
-                .resume_lane_runway(
-                    PROJECT,
-                    LANE,
-                    RunwayResumeAuthority::Planner { relayed: None },
-                    STAMP,
-                )
-                .unwrap();
-            if gate_passed_by_planner {
-                store
-                    .resume_lane_runway(
-                        PROJECT,
-                        LANE,
-                        RunwayResumeAuthority::Planner {
-                            relayed: Some("Proceed"),
-                        },
-                        STAMP,
-                    )
-                    .unwrap();
-            }
-            assert!(tick(&mut store, 300));
-            let initial = wake(&store).id;
-            if gate_passed_by_planner {
-                assert_eq!(prepare(&mut store, &initial, 300 + SETTLE), None);
-            } else {
-                assert!(
-                    delivered(&mut store, &initial, 300 + SETTLE).contains("Passed gate Proceed")
-                );
-            }
-
-            linked(&mut store, "next-wave", false);
-            assert!(!tick(&mut store, 400 + SETTLE));
-            drop(store);
-            let mut store = Store::open(&storage).unwrap();
-            done(&mut store, "next-wave");
-            assert!(tick(&mut store, 500 + SETTLE));
-            let wave = wake(&store).id;
-            assert_ne!(wave, initial);
-            let digest = delivered(&mut store, &wave, 500 + 2 * SETTLE);
-            assert!(digest.contains("The lane has no live tasks."));
-            assert!(!digest.contains("Passed gate Proceed"), "{digest}");
-
-            store.pause_lane_runway(PROJECT, LANE, STAMP).unwrap();
-            store
-                .resume_lane_runway(
-                    PROJECT,
-                    LANE,
-                    RunwayResumeAuthority::Operator {
-                        relayed: None,
-                        expected_gate_id: None,
-                    },
-                    OPERATOR,
-                )
-                .unwrap();
-            assert!(tick(&mut store, 600 + 2 * SETTLE));
-            let resumed = wake(&store).id;
-            assert!(
-                !delivered(&mut store, &resumed, 600 + 3 * SETTLE).contains("Passed gate Proceed")
-            );
-        }
+        store.pause_lane_runway(PROJECT, LANE, STAMP).unwrap();
+        store
+            .resume_lane_runway(
+                PROJECT,
+                LANE,
+                RunwayResumeAuthority::Operator {
+                    relayed: None,
+                    expected_gate_id: None,
+                },
+                OPERATOR,
+            )
+            .unwrap();
+        assert!(tick(&mut store, 600 + 2 * SETTLE));
+        let resumed = wake(&store).id;
+        assert!(!delivered(&mut store, &resumed, 600 + 3 * SETTLE).contains("Passed gate Proceed"));
     }
 
     #[test]
@@ -1011,6 +827,77 @@ mod wave_loop {
 }
 
 #[test]
+fn schema_31_retires_waits_without_advancing_the_runway() {
+    use RunwayItemStatus::{Current, Done, Pending};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    put_lane(&mut store, LANE);
+    store
+        .replace_lane_runway(
+            PROJECT,
+            LANE,
+            &[
+                phase("Completed peer work"),
+                phase("Current peer work"),
+                gate("Inspect", RunwayGate::UiCheck),
+            ],
+            STAMP,
+        )
+        .unwrap();
+    store.activate_lane_runway(PROJECT, LANE).unwrap();
+    let before = store
+        .mark_current_runway_phase_done(PROJECT, LANE, STAMP)
+        .unwrap();
+    drop(store);
+
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    // Seed the v31 wait definitions, which the current table rejects on write.
+    db.execute_batch(
+        "PRAGMA user_version=31;
+         PRAGMA ignore_check_constraints=ON;
+         UPDATE lane_runway_items SET definition=json_object(
+           'type', 'gate', 'kind', 'wait', 'title', definition ->> '$.title',
+           'targets', json('[{\"type\":\"task_ref\",\"reference\":\"peer#1\"}]'))
+         WHERE status IN ('done', 'current');",
+    )
+    .unwrap();
+    drop(db);
+
+    let mut store = Store::open(&storage).unwrap();
+    let upgraded = store.lane_runway(PROJECT, LANE).unwrap();
+    assert_eq!(upgraded.state, RunwayState::WaitingAtGate);
+    assert_eq!(statuses(&upgraded.items), [Done, Current, Pending]);
+    assert_eq!(upgraded.history, before.history);
+    for (saved, original) in upgraded.items.iter().zip(&before.items) {
+        assert_eq!(saved.id, original.id);
+        assert_eq!(saved.position, original.position);
+        assert_eq!(saved.definition.title, original.definition.title);
+    }
+    assert!(matches!(
+        upgraded.items[0].definition.kind,
+        RunwayItemKind::Phase { .. }
+    ));
+    assert_eq!(
+        upgraded.items[1].definition.kind,
+        RunwayItemKind::Gate {
+            gate: RunwayGate::Decision
+        }
+    );
+    assert_eq!(upgraded.items[2], before.items[2]);
+    assert!(matches!(
+        store.resume_lane_runway(
+            PROJECT,
+            LANE,
+            RunwayResumeAuthority::Planner { relayed: None },
+            STAMP,
+        ),
+        Err(StoreError::RunwayGate { .. })
+    ));
+}
+
+#[test]
 fn schema_28_drops_the_sequence_tables_and_keeps_the_runway() {
     let scratch = tempfile::tempdir().unwrap();
     let storage = fixture_storage(scratch.path());
@@ -1028,6 +915,7 @@ fn schema_28_drops_the_sequence_tables_and_keeps_the_runway() {
 
     // Schema 28 still carried the Spec 074 tables and a wake view over both wake tables.
     let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    let current_version = stored_version(&db);
     db.execute_batch(include_str!("../../src/planning/legacy/sequence.sql"))
         .unwrap();
     db.execute_batch(include_str!("../../src/planning/legacy/sequence_steps.sql"))
@@ -1097,10 +985,7 @@ fn schema_28_drops_the_sequence_tables_and_keeps_the_runway() {
         )
         .unwrap();
     assert_eq!(retired, 0);
-    let version: i32 = db
-        .pragma_query_value(None, "user_version", |row| row.get(0))
-        .unwrap();
-    assert_eq!(version, 31);
+    assert_eq!(stored_version(&db), current_version);
 }
 
 fn lead(store: &mut Store, id: &str, body: &str) -> Item {

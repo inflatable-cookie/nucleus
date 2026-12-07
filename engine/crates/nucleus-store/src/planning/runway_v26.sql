@@ -24,8 +24,6 @@ INSERT INTO lane_runway_items(project_id, lane_key, id, position, definition, st
 SELECT s.project_id, s.lane_key, s.id, s.position,
   CASE WHEN s.status='done' OR s.type='stage'
     THEN json_object('type', 'phase', 'title', s.title, 'intent', s.instructions)
-    WHEN s.kind='peer_work'
-    THEN json_object('type', 'gate', 'title', s.title, 'kind', 'wait', 'targets', json(s.targets))
     ELSE json_object('type', 'gate', 'title', s.title, 'kind',
                      CASE WHEN s.kind='ui_check' THEN 'ui_check' ELSE 'decision' END)
   END,

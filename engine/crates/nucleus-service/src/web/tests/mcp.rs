@@ -495,6 +495,23 @@ async fn mcp_runway_commands_share_admission_and_gate_rules() {
     assert_eq!(put["isError"], false, "{put}");
     let ready = call_tool(&api, &token, "lane_runway_get", lane.clone()).await;
     assert_eq!(ready["structuredContent"]["state"], "ready");
+    let retired = call_tool(
+        &api,
+        &token,
+        "lane_runway_set",
+        json!({
+            "project": project, "lane": "delivery",
+            "runway": [{"type":"gate","kind":"wait","title":"Peer work"}]
+        }),
+    )
+    .await;
+    assert_eq!(retired["isError"], true, "{retired}");
+    assert!(
+        retired["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("queue.dependsOn")
+    );
     let revision = call_tool(&api, &token, "lane_runway_set", json!({
         "project":project, "lane":"delivery",
         "runway":[

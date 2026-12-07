@@ -34,7 +34,7 @@ reactive work: incidents, papercuts and peer requests.
 | Item | Fields |
 | --- | --- |
 | Phase | `id`, `title`, `intent` (one or two lines), `status` (`pending`, `current`, `done`) |
-| Gate | `id`, `kind` (`ui_check`, `decision`, `wait`), `title`, `targets` for `wait` (task references in any registered project, or leads in another project), `status` |
+| Gate | `id`, `kind` (`ui_check` or `decision`), `title`, `status` |
 
 The lane's state is derived:
 
@@ -43,7 +43,7 @@ The lane's state is derived:
 | none | No runway. No wakes. |
 | `ready` | A runway has been saved but no lane-tagged work has started. Quiet: a saved plan never dispatches or wakes. |
 | `running` | The current item is a phase. The engine drives the wave loop. |
-| `waiting_at_gate` | The current item is a `ui_check` or `decision` gate, waiting for the operator. A `wait` gate waits for its targets. |
+| `waiting_at_gate` | The current item is a gate waiting for the operator. |
 | `paused` | The planner or operator paused it. No wakes. |
 | `drained` | Every item is done, and the lane is not yet closed. |
 
@@ -62,9 +62,9 @@ a drained runway never closes the lane by itself.
    `task.add --lane LANE` is refused. Lane-less `task.add` is never affected.
    The gate passes with `lane.resume LANE --relayed QUOTE` from the planner
    thread, carrying the operator's exact words, or with the Board's resume
-   control. A `wait` gate passes by itself when every target is done. A failed
-   or cancelled target, or a parked or dropped lead, halts it and wakes the
-   planner.
+   control. Cross-project order belongs on the downstream task. Set
+   `queue.dependsOn: ['other-project#N']` to hold it until the upstream task
+   finishes.
 3. **Advancing.** The planner moves on with `lane.phase.done LANE`. The next
    item becomes current. Marking a phase done is always explicit.
 4. **The wave loop.** Over the lane's tasks, the engine wakes the planner
@@ -138,7 +138,8 @@ the CLI, use `lane.put --runway PATH` with a JSON array file and send the lane
 Markdown on stdin. `plan.set` stays for reordering lanes. For either runway
 write, supply the current and pending items in order, excluding done items. A
 phase takes `type: "phase"`, `title` and `intent`. A gate takes `type: "gate"`,
-`title` and `kind`, plus `targets` for a wait gate.
+`title` and `kind`. Writes that specify kind `wait` are refused with
+guidance to use `queue.dependsOn`.
 
 `--relayed` is required to pass a current `ui_check` or `decision` gate from
 the CLI. The runway history records the exact quote and actor. Resuming a
@@ -165,11 +166,17 @@ Batch 1 converted the four live Spec 074 sequences in place:
 - done steps become done phases;
 - pending stages become phases with their titles and instructions as intent.
   Lead links are dropped from the runway and the leads stay in the backlog;
-- checkpoints become gates. `peer_work` becomes `wait`, `ui_check` keeps its
-  kind, and `decision`, `operator_review` and `replan` become `decision` gates;
+- unfinished checkpoints become gates. `ui_check` keeps its kind.
+  `decision`, `operator_review` and `replan` become `decision` gates;
 - the active authorization activates the runway at its first unfinished item,
   including when the grant belongs to an older revision;
 - a reached checkpoint lands the lane at that gate even after its grant ends.
+
+Tom retired `wait` gates on 2026-12-07. Use task `dependsOn` for cross-project
+ordering. On upgrade, completed wait gates remain as done phases. An unfinished
+`wait` or legacy `peer_work` checkpoint becomes a `decision` gate at the same
+position and status, so the operator can confirm the task dependencies before
+advancing the runway.
 
 The following retired, together with their CLI, HTTP and MCP surfaces and tables:
 - stages and the lead-to-stage mapping;

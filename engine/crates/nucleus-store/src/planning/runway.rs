@@ -10,25 +10,29 @@ use super::{
 };
 use crate::{Store, StoreError};
 
-/// A task or peer lead that a wait gate depends on.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(
-    tag = "type",
-    rename_all = "snake_case",
-    rename_all_fields = "camelCase"
-)]
-pub enum WaitTarget {
-    TaskRef { reference: String },
-    Task { project_id: String, task_id: String },
-    Lead { project_id: String, lead_id: String },
-}
+/// Guidance for clients submitting a retired runway gate.
+pub const RETIRED_WAIT_GATE: &str =
+    "Runway wait gates have been removed. Use queue.dependsOn on the downstream task.";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RunwayGate {
     UiCheck,
     Decision,
-    Wait { targets: Vec<WaitTarget> },
+}
+
+impl<'de> Deserialize<'de> for RunwayGate {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match String::deserialize(deserializer)?.as_str() {
+            "ui_check" => Ok(Self::UiCheck),
+            "decision" => Ok(Self::Decision),
+            "wait" => Err(serde::de::Error::custom(RETIRED_WAIT_GATE)),
+            other => Err(serde::de::Error::unknown_variant(
+                other,
+                &["ui_check", "decision"],
+            )),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,7 +42,7 @@ pub enum RunwayItemKind {
         intent: String,
     },
     Gate {
-        #[serde(flatten)]
+        #[serde(rename = "kind")]
         gate: RunwayGate,
     },
 }
@@ -302,12 +306,7 @@ impl Store {
             let matches_gate = matches!(mode, Some(Mode::Active))
                 && current_item(&items).is_some_and(|item| {
                     item.id == expected
-                        && matches!(
-                            item.definition.kind,
-                            RunwayItemKind::Gate {
-                                gate: RunwayGate::UiCheck | RunwayGate::Decision
-                            }
-                        )
+                        && matches!(item.definition.kind, RunwayItemKind::Gate { .. })
                 });
             if !matches_gate {
                 return Err(StoreError::RunwayRule(
@@ -323,17 +322,14 @@ impl Store {
             Some(Mode::Ready | Mode::Paused) => set_mode(&tx, project, lane, Mode::Active)?,
             Some(Mode::Active) => {
                 if let Some(item) = current_item(&items)
-                    && let RunwayItemKind::Gate { gate } = &item.definition.kind
+                    && matches!(item.definition.kind, RunwayItemKind::Gate { .. })
                 {
-                    if matches!(gate, RunwayGate::Wait { .. }) {
-                        return Err(gate_held(item, gate));
-                    }
                     let quote = match authority {
                         RunwayResumeAuthority::Operator { relayed, .. } => relayed,
                         RunwayResumeAuthority::Planner { relayed } => Some(
                             relayed
                                 .filter(|quote| !quote.trim().is_empty())
-                                .ok_or_else(|| gate_held(item, gate))?,
+                                .ok_or_else(|| gate_held(item))?,
                         ),
                     };
                     pass_gate(&tx, project, lane, item)?;
@@ -530,7 +526,7 @@ pub(crate) fn admission_phase(
     ))?;
     match &current.definition.kind {
         RunwayItemKind::Phase { .. } => Ok(Some(current.id.clone())),
-        RunwayItemKind::Gate { gate } => Err(gate_held(current, gate)),
+        RunwayItemKind::Gate { .. } => Err(gate_held(current)),
     }
 }
 
@@ -552,16 +548,10 @@ pub(crate) fn insert_task_link(
     Ok(())
 }
 
-fn gate_held(item: &RunwayItem, gate: &RunwayGate) -> StoreError {
-    let action = match gate {
-        RunwayGate::UiCheck | RunwayGate::Decision => {
-            "Pass the gate with lane.resume --relayed QUOTE."
-        }
-        RunwayGate::Wait { .. } => "The gate is waiting for its targets.",
-    };
+fn gate_held(item: &RunwayItem) -> StoreError {
     StoreError::RunwayGate {
         title: item.definition.title.clone(),
-        action,
+        action: "Pass the gate with lane.resume --relayed QUOTE.",
     }
 }
 
@@ -572,11 +562,11 @@ fn set_mode(conn: &Connection, project: &str, lane: &str, mode: Mode) -> Result<
     )?;
     if mode == Mode::Active {
         // A resumed runway can reach a new idle barrier. Preserve the
-        // observations of task blockers, wait blockers, and passed gates.
+        // observations of task blockers and passed gates.
         conn.execute(
             "UPDATE lane_runway_loop SET signals=(
                SELECT json_group_object(key,json(value)) FROM json_each(signals)
-               WHERE key LIKE 'task/%' OR key LIKE 'gate/%' OR key LIKE 'passed/%')
+               WHERE key LIKE 'task/%' OR key LIKE 'passed/%')
              WHERE project_id=?1 AND lane_key=?2",
             params![project, lane],
         )?;
@@ -679,9 +669,7 @@ fn validate_edit(
     let mut seen = HashSet::new();
     for (position, input) in upcoming.iter().enumerate() {
         let definition = &input.definition;
-        if definition.title.trim().is_empty()
-            || matches!(&definition.kind, RunwayItemKind::Gate { gate: RunwayGate::Wait { targets } } if targets.is_empty())
-        {
+        if definition.title.trim().is_empty() {
             return Err(StoreError::PlanningInput);
         }
         if let Some(id) = &input.id {
@@ -708,10 +696,8 @@ fn validate_edit(
     let Some(current) = current_item(items).filter(|item| !seen.contains(&item.id)) else {
         return Ok(());
     };
-    if let RunwayItemKind::Gate { gate } = &current.definition.kind
-        && matches!(gate, RunwayGate::UiCheck | RunwayGate::Decision)
-    {
-        return Err(gate_held(current, gate));
+    if matches!(current.definition.kind, RunwayItemKind::Gate { .. }) {
+        return Err(gate_held(current));
     }
     if conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM task_runway_links l JOIN tasks t ON t.id=l.task_id
@@ -727,7 +713,7 @@ fn validate_edit(
     Ok(())
 }
 
-pub(super) fn pass_gate(
+fn pass_gate(
     conn: &Connection,
     project: &str,
     lane: &str,

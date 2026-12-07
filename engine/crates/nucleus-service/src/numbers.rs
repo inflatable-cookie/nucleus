@@ -88,35 +88,6 @@ impl Service {
         self.resolve_reference(state, value, default_repository, |_| true)
     }
 
-    pub(super) fn resolve_peer_task_reference(
-        &self,
-        state: &State,
-        value: &str,
-    ) -> Result<String, ServiceError> {
-        let mut reference = TaskReference::parse(value)?;
-        let selector = reference
-            .repository
-            .ok_or(ServiceError::TaskReferenceNeedsRepository)?;
-        match self.select_reference(state, &reference, |identity| {
-            state
-                .settings
-                .project_for_origin(&identity.repository)
-                .is_some()
-        }) {
-            Err(ServiceError::TaskReferenceMissing) => {
-                let project = state.settings.resolve_planning_project(selector)?;
-                reference.repository = None;
-                self.select_reference(state, &reference, |identity| {
-                    state
-                        .settings
-                        .project_for_origin(&identity.repository)
-                        .is_some_and(|(id, _, _)| id == project)
-                })
-            }
-            resolved => resolved,
-        }
-    }
-
     fn resolve_reference(
         &self,
         state: &State,

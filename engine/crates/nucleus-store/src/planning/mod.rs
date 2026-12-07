@@ -17,7 +17,7 @@ pub use milestone::*;
 pub use milestone_barrier::*;
 pub use runway::*;
 pub use runway_loop::{PendingLaneWake, RUNWAY_WAKEUP_PREFIX, RunwayWakeup};
-pub use wait::{PeerTargetProgress, WaitObservation};
+pub use wait::WaitObservation;
 pub(super) const MILESTONE_ROW_SCHEMA: &str = include_str!("milestone_row.sql");
 pub(super) const MILESTONE_SCHEMA: &str = include_str!("milestone.sql");
 pub(super) const RUNWAY_LOOP_SCHEMA: &str = include_str!("runway_loop.sql");

@@ -143,6 +143,46 @@ async fn runway_admission_links_tasks_under_the_planners_current_phase() {
 }
 
 #[tokio::test]
+async fn runway_writes_reject_wait_gates_with_dependency_guidance() {
+    let (_home, service, _host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
+    let api = router(
+        Arc::new(service),
+        [planner_controller(PLANNER_KEY, "planner")],
+    );
+    let lane = "/v1/planning-current/lanes/delivery";
+    let runway_path = format!("{lane}/runway");
+    let mut edit = json!({
+        "version":0,"title":"Delivery","aim":"Ship","document":"",
+        "runway":[{"type":"gate","kind":"ui_check","title":"Visual sign-off"}]
+    });
+    assert_eq!(
+        put_as(&api, lane, &PLANNER_KEY, &edit).await.status(),
+        StatusCode::OK
+    );
+    let ready = json_body(get_as(&api, &runway_path, &PLANNER_KEY).await).await;
+
+    edit["version"] = json!(1);
+    edit["runway"] = json!([{
+        "type":"gate","kind":"wait","title":"Peer work",
+        "targets":[{"type":"task_ref","reference":"other-project#42"}]
+    }]);
+    for response in [
+        put_as(&api, lane, &PLANNER_KEY, &edit).await,
+        put_as(&api, &runway_path, &PLANNER_KEY, &edit["runway"]).await,
+    ] {
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            json_body(response).await["error"],
+            nucleus_store::planning::RETIRED_WAIT_GATE
+        );
+    }
+    assert_eq!(
+        json_body(get_as(&api, &runway_path, &PLANNER_KEY).await).await,
+        ready
+    );
+}
+
+#[tokio::test]
 async fn verified_planner_resume_records_the_exact_operator_relay() {
     let (_home, service, _host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
     let api = router(

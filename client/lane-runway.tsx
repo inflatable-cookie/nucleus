@@ -161,7 +161,7 @@ export function LaneRunwayProgress({
         onResume &&
         runway.state === "waiting_at_gate" &&
         current?.type === "gate" &&
-        (current.kind === "ui_check" || current.kind === "decision") && (
+        current.kind && (
           <View
             testID={resumeArmed && !resumeDisabled ? "resume-armed" : undefined}
           >

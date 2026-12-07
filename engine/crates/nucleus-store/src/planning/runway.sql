@@ -17,8 +17,6 @@ CREATE TABLE IF NOT EXISTS lane_runway_items (
   CHECK(CASE definition ->> '$.type'
     WHEN 'phase' THEN json_type(definition, '$.intent') IS 'text'
     WHEN 'gate' THEN CASE definition ->> '$.kind'
-      WHEN 'wait' THEN json_type(definition, '$.targets') IS 'array'
-                       AND json_array_length(definition, '$.targets') > 0
       WHEN 'ui_check' THEN json_type(definition, '$.targets') IS NULL
       WHEN 'decision' THEN json_type(definition, '$.targets') IS NULL
       ELSE 0 END

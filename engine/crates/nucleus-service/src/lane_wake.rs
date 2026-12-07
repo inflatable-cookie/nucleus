@@ -1,12 +1,12 @@
 //! Runway wake delivery: reconcile lane runways against committed task
 //! evidence, prepare the planner's notices.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::time::Duration;
 
 use nucleus_core::WaitReason;
 use nucleus_store::{
     TaskRow,
-    planning::{RUNWAY_WAKEUP_PREFIX, WaitObservation, WaitTarget},
+    planning::{RUNWAY_WAKEUP_PREFIX, WaitObservation},
 };
 
 use crate::{Service, ServiceError, State, TaskWait, WaitDetail, now_ms, schedule::Schedule};
@@ -38,7 +38,6 @@ impl Service {
     pub(super) async fn reconcile_lane_runways(&self) -> Result<(), ServiceError> {
         self.storage.database().verify()?;
         let mut state = self.state.lock().await;
-        let targets = self.resolve_runway_references(&state)?;
         let State {
             store,
             settings,
@@ -50,7 +49,6 @@ impl Service {
             now_ms(),
             |project| settings.require_active_project(project).is_ok(),
             |row| task_wait(row, waits.get(&row.task.identity().id), schedule),
-            |reference| targets.get(reference).cloned(),
         )?;
         if changed {
             self.lane_changed();
@@ -58,31 +56,7 @@ impl Service {
         Ok(())
     }
 
-    fn resolve_runway_references(
-        &self,
-        state: &State,
-    ) -> Result<BTreeMap<String, WaitTarget>, ServiceError> {
-        let mut targets = BTreeMap::new();
-        for reference in state.store.runway_task_references()? {
-            let target = match self.runway_target(state, &reference) {
-                Ok(target) => target,
-                Err(
-                    ServiceError::TaskReferenceMissing
-                    | ServiceError::TaskReferenceAmbiguous
-                    | ServiceError::TaskReferenceNeedsRepository
-                    | ServiceError::Project
-                    | ServiceError::TellUnknownProject(_)
-                    | ServiceError::TellAmbiguousProject(_),
-                ) => continue,
-                Err(error) => return Err(error),
-            };
-            targets.insert(reference, target);
-        }
-        Ok(targets)
-    }
-
     pub(super) fn prepare_lane_tell(
-        &self,
         state: &mut State,
         id: &str,
         recipient: Option<&str>,
@@ -91,7 +65,6 @@ impl Service {
         if !id.starts_with(RUNWAY_WAKEUP_PREFIX) {
             return Ok(None);
         }
-        let targets = self.resolve_runway_references(state)?;
         let wait = |row: &TaskRow| {
             task_wait(
                 row,
@@ -99,11 +72,7 @@ impl Service {
                 &state.schedule,
             )
         };
-        Ok(state
-            .store
-            .prepare_runway_tell(id, recipient, now, wait, |reference| {
-                targets.get(reference).cloned()
-            })?)
+        Ok(state.store.prepare_runway_tell(id, recipient, now, wait)?)
     }
 }
 
