@@ -655,6 +655,7 @@ impl Service {
                 id: Some(id),
                 reference: Some(reference),
                 repository: repository.map(str::to_owned),
+                lane: None,
                 brief,
                 review: None,
                 author_declaration: None,

@@ -73,7 +73,7 @@ pub use usage::{ProfileUsage, SubscriptionPause, UsageWindow};
 pub use volume::StorageDirectory;
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
-const SCHEMA_VERSION: i32 = 26;
+const SCHEMA_VERSION: i32 = 27;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
@@ -150,6 +150,8 @@ pub enum StoreError {
     SequenceNext(String),
     #[error("{0}")]
     RunwayRule(&'static str),
+    #[error("The runway is waiting at \"{title}\". {action}")]
+    RunwayGate { title: String, action: &'static str },
     #[error("milestone changed; current revision is {current}")]
     MilestoneConflict { current: i64 },
     #[error("milestone is {status}; current revision is {current}")]
@@ -368,6 +370,8 @@ pub struct TaskAdmissionFacts<'a> {
     pub usage_permission: Option<planning::UsagePermission<'a>>,
     pub affected_tests: bool,
     pub batch: Option<&'a batch::Admission>,
+    /// Project and lane selected by a direct task add.
+    pub runway_lane: Option<(&'a str, &'a str)>,
 }
 
 /// Pending completion notice recipient (`None` for the dispatching planner, `Some(thread)` for a watcher).
@@ -625,8 +629,22 @@ impl Store {
         if version < 16 {
             parent_delivery::migrate(tx)?;
         }
+        if version == 26 {
+            tx.execute_batch(
+                "ALTER TABLE lane_runway_history ADD COLUMN relayed TEXT;
+                 ALTER TABLE task_runway_links RENAME TO task_runway_links_v26;
+                 DROP INDEX task_runway_links_phase;",
+            )?;
+        }
         tx.execute_batch(planning::RUNWAY_SCHEMA)?;
-        tx.execute_batch(planning::RUNWAY_MIGRATION)?;
+        if version < 26 {
+            tx.execute_batch(planning::RUNWAY_MIGRATION)?;
+        } else {
+            tx.execute_batch(
+                "INSERT INTO task_runway_links SELECT * FROM task_runway_links_v26;
+                 DROP TABLE task_runway_links_v26;",
+            )?;
+        }
         if !tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('acp_sessions') WHERE name='controller_thread')",
             [],
@@ -1346,7 +1364,7 @@ impl Store {
         Ok(tasks)
     }
 
-    /// Admit a task with its prerequisites and any Low usage decision together.
+    /// Admit a task with its prerequisites, lane link and any Low usage decision together.
     ///
     /// # Errors
     /// Returns an error if any part of admission cannot commit.
@@ -1357,7 +1375,24 @@ impl Store {
         facts: TaskAdmissionFacts<'_>,
     ) -> Result<i64, StoreError> {
         let tx = self.write_transaction()?;
+        let phase = if let Some((project, lane)) = facts.runway_lane {
+            match planning::admission_phase(&tx, project, lane) {
+                Ok(phase) => phase,
+                Err(error @ StoreError::RunwayGate { .. }) => {
+                    // The first add can reach a gate even though it cannot create a task.
+                    tx.commit()?;
+                    return Err(error);
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            None
+        };
+        let runway_lane = facts.runway_lane;
         let number = admit(&tx, task, event, facts)?;
+        if let Some((project, lane)) = runway_lane {
+            planning::insert_task_link(&tx, &task.identity().id, project, lane, phase.as_deref())?;
+        }
         tx.commit()?;
         Ok(number)
     }

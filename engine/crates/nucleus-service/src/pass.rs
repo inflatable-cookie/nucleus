@@ -2014,6 +2014,12 @@ impl Service {
         } else {
             policy.lanes().to_vec()
         };
+        if let Some(link) = state.store.task_runway_link(&task.identity().id)?
+            && link.project_id == *project
+            && !keys.contains(&link.lane_key)
+        {
+            keys.push(link.lane_key);
+        }
         if task.report_task().is_none()
             && let Some(source) = state.store.task_source(&task.identity().id)?
             && source.project_id == *project

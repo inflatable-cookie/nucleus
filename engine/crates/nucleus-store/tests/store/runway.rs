@@ -180,7 +180,7 @@ fn an_edit_cannot_remove_a_phase_with_live_tasks() {
     let link = store
         .link_task_to_runway_phase(PROJECT, LANE, "delivery-task")
         .unwrap();
-    assert_eq!(link.phase_id, active.items[0].id);
+    assert_eq!(link.phase_id.as_deref(), Some(active.items[0].id.as_str()));
 
     let replacement = gate("Check", RunwayGate::Decision);
     assert!(matches!(
@@ -196,7 +196,7 @@ fn an_edit_cannot_remove_a_phase_with_live_tasks() {
             STAMP,
         )
         .unwrap();
-    assert_eq!(link.phase_id, edit.items[0].id);
+    assert_eq!(link.phase_id.as_deref(), Some(edit.items[0].id.as_str()));
 
     drop(store);
     let mut reopened = Store::open(&storage).unwrap();
@@ -222,7 +222,7 @@ fn an_edit_cannot_remove_a_phase_with_live_tasks() {
         .replace_lane_runway(PROJECT, LANE, &[replacement], STAMP)
         .unwrap();
     assert_eq!(edited.state, RunwayState::WaitingAtGate);
-    assert_ne!(edited.items[0].id, link.phase_id);
+    assert_ne!(Some(edited.items[0].id.as_str()), link.phase_id.as_deref());
     assert_eq!(
         reopened
             .link_task_to_runway_phase(PROJECT, LANE, "delivery-task")
@@ -268,7 +268,7 @@ fn a_concurrent_link_and_current_phase_removal_cannot_both_commit() {
         (Ok(link), Err(StoreError::RunwayRule(_))) => {
             assert_eq!(saved.state, RunwayState::Running);
             assert_eq!(saved.history.len(), 1);
-            assert_eq!(link.phase_id, saved.items[0].id);
+            assert_eq!(link.phase_id.as_deref(), Some(saved.items[0].id.as_str()));
         }
         (Err(StoreError::RunwayRule(_)), Ok(edited)) => {
             assert_eq!(saved, edited);
@@ -449,7 +449,7 @@ fn schema_26_replays_stored_sequences_without_changing_the_legacy_rows() {
     drop(store);
 
     let upgraded = Store::open(&storage).unwrap();
-    assert_eq!(stored_version(&db), 26);
+    assert_eq!(stored_version(&db), 27);
     let visual = upgraded.lane_runway(PROJECT, "visual").unwrap();
     assert_eq!(visual.state, RunwayState::WaitingAtGate);
     assert_eq!(
@@ -519,4 +519,43 @@ fn schema_26_replays_stored_sequences_without_changing_the_legacy_rows() {
         )
         .unwrap()
     );
+}
+
+#[test]
+fn schema_27_preserves_the_existing_runway_and_phase_link() {
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    put_lane(&mut store, LANE);
+    add_task(&mut store, "linked");
+    store
+        .replace_lane_runway(PROJECT, LANE, &[phase("Build")], STAMP)
+        .unwrap();
+    let before = store.activate_lane_runway(PROJECT, LANE).unwrap();
+    let link = store
+        .link_task_to_runway_phase(PROJECT, LANE, "linked")
+        .unwrap();
+    drop(store);
+
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    db.execute_batch(
+        "ALTER TABLE lane_runway_history DROP COLUMN relayed;
+         ALTER TABLE task_runway_links RENAME TO task_runway_links_v27;
+         DROP INDEX task_runway_links_phase;
+         CREATE TABLE task_runway_links (
+           task_id TEXT PRIMARY KEY REFERENCES tasks(id),
+           project_id TEXT NOT NULL, lane_key TEXT NOT NULL, phase_id TEXT NOT NULL,
+           FOREIGN KEY(project_id, lane_key) REFERENCES lane_runways(project_id, lane_key)
+         ) STRICT;
+         CREATE INDEX task_runway_links_phase ON task_runway_links(project_id, lane_key, phase_id);
+         INSERT INTO task_runway_links SELECT * FROM task_runway_links_v27;
+         DROP TABLE task_runway_links_v27;
+         PRAGMA user_version=26;",
+    )
+    .unwrap();
+
+    let upgraded = Store::open(&storage).unwrap();
+    assert_eq!(stored_version(&db), 27);
+    assert_eq!(upgraded.lane_runway(PROJECT, LANE).unwrap(), before);
+    assert_eq!(upgraded.task_runway_link("linked").unwrap(), Some(link));
 }
