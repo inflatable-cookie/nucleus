@@ -35,6 +35,7 @@ const TRASH: &str = ".trash";
 const TRASH_CHECKOUT: &str = "checkout";
 const TRASH_MARKER: &str = ".nucleus-trash";
 const TRASH_RETENTION_MS: u64 = 60 * 60 * 1000;
+const LOCAL_AGENT_ENV: &str = ".agents.local.env";
 // Yield between deletion batches so checkout launches can take priority.
 const TRASH_BATCH_TIME: Duration = Duration::from_secs(10);
 // Git's bounded runner closes stdin. Batch lookup reports absence on stdout
@@ -1521,6 +1522,7 @@ impl Checkout<'_> {
     pub fn allocate(&self, start: &Head) -> Result<Workspace, WorkError> {
         let existing = self.observe()?;
         if existing != Workspace::Absent {
+            self.copy_local_agent_env()?;
             return Ok(existing);
         }
         if self.pending_trash()?.is_some() {
@@ -1549,7 +1551,45 @@ impl Checkout<'_> {
             let _step = self.admit()?;
             self.git(&self.repository, &args)?;
         }
-        self.observe()
+        let workspace = self.observe()?;
+        if workspace != Workspace::Absent {
+            self.copy_local_agent_env()?;
+        }
+        Ok(workspace)
+    }
+
+    fn copy_local_agent_env(&self) -> Result<(), WorkError> {
+        let destination = self.path.join(LOCAL_AGENT_ENV);
+        match fs::symlink_metadata(&destination) {
+            Ok(_) => return Ok(()),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+
+        let source = self.repository.join(LOCAL_AGENT_ENV);
+        let metadata = match fs::metadata(&source) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        if !metadata.is_file() {
+            return Err(std::io::Error::new(
+                ErrorKind::InvalidInput,
+                "registered local agent environment is not a file",
+            )
+            .into());
+        }
+
+        let mut source = fs::File::open(source)?;
+        let mut staged = tempfile::NamedTempFile::new_in(&self.path)?;
+        std::io::copy(&mut source, &mut staged)?;
+        staged.as_file().set_permissions(metadata.permissions())?;
+        if let Err(error) = staged.persist_noclobber(&destination)
+            && error.error.kind() != ErrorKind::AlreadyExists
+        {
+            return Err(error.error.into());
+        }
+        Ok(())
     }
 
     /// Quarantine an interrupted initialization and retire its observed branch tip.
