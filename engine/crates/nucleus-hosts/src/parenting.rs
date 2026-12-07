@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Binding, ControlDispatch, HostError, RowChildren, SendOutcome, T3,
-    launch::Method,
+    launch::{Method, Wire},
     message_id,
     projection::Projection,
     rpc::{CallError, Read, Reply, Rpc, ThreadFence, closed_row},
@@ -444,7 +444,22 @@ pub struct QuietCheckout {
     missing: Vec<String>,
     epoch: u64,
     archive_seq: u64,
-    stopped: Vec<RoleStop>,
+    requirement: CheckoutThreads,
+}
+
+enum CheckoutThreads {
+    Quiet(Vec<RoleStop>),
+    Absent,
+}
+
+impl CheckoutThreads {
+    fn check(&self, binding: &Binding, row: &Value) -> Result<(), HostError> {
+        match self {
+            Self::Absent if !row["deletedAt"].is_string() => Err(HostError::RowChildBusy),
+            Self::Absent => check_quiet_thread(binding, row, &[]),
+            Self::Quiet(stopped) => check_quiet_thread(binding, row, stopped),
+        }
+    }
 }
 
 impl QuietCheckout {
@@ -460,7 +475,7 @@ impl QuietCheckout {
                 &self.binding,
                 &self.parent,
                 &self.threads,
-                &self.stopped,
+                &self.requirement,
             )?;
             if self.rpc.shell_revision(Some(shell)).0 != self.epoch
                 || shell.removed_since(&self.parent, &self.threads, self.archive_seq)
@@ -506,7 +521,7 @@ fn check_live_threads(
     binding: &Binding,
     parent: &str,
     threads: &[impl AsRef<str>],
-    stopped: &[RoleStop],
+    requirement: &CheckoutThreads,
 ) -> Result<(), HostError> {
     for id in threads
         .iter()
@@ -514,7 +529,7 @@ fn check_live_threads(
         .chain(shell.children(parent))
     {
         if let Some(row) = shell.marker(id) {
-            check_quiet_thread(binding, &row, stopped)?;
+            requirement.check(binding, &row)?;
         }
     }
     Ok(())
@@ -662,6 +677,42 @@ impl T3 {
         task: &Task,
         stopped: &[RoleStop],
     ) -> Result<QuietCheckout, HostError> {
+        self.prepare_checkout_threads(binding, task, CheckoutThreads::Quiet(stopped.to_vec()))
+            .await
+    }
+
+    /// Prove that a sent, revoked run and all of its checkout's T3 participants
+    /// have been deleted or are absent. The caller verifies the merge and checkout.
+    ///
+    /// # Errors
+    /// Returns an error if the frozen binding disagrees or any thread survives
+    /// or cannot be accounted for.
+    pub async fn prepare_absent_run(
+        &self,
+        binding: &Binding,
+        task: &Task,
+    ) -> Result<QuietCheckout, HostError> {
+        let run = task
+            .run()
+            .filter(|run| run.revoked() && run.last_send_at_ms().is_some())
+            .ok_or(HostError::Binding)?;
+        let wire = Wire::read(run)?;
+        if wire.binding != *binding
+            || wire.parent_binding() != binding
+            || task.threads().get(run.launch().role) != Some(run.launch().thread.as_str())
+        {
+            return Err(HostError::Binding);
+        }
+        self.prepare_checkout_threads(binding, task, CheckoutThreads::Absent)
+            .await
+    }
+
+    async fn prepare_checkout_threads(
+        &self,
+        binding: &Binding,
+        task: &Task,
+        requirement: CheckoutThreads,
+    ) -> Result<QuietCheckout, HostError> {
         let parent = parent_thread(Path::new(&binding.worktree_path));
         let threads: Vec<_> = [Role::Reviewer, Role::Worker]
             .into_iter()
@@ -672,7 +723,7 @@ impl T3 {
             .collect();
         let (revision, missing) = self.rpc.with_shell(|shell| {
             let shell = shell.ok_or(HostError::Uncertain)?;
-            check_live_threads(shell, binding, &parent, &threads, stopped)?;
+            check_live_threads(shell, binding, &parent, &threads, &requirement)?;
             let missing = threads
                 .iter()
                 .filter(|id| shell.marker(id).is_none())
@@ -695,7 +746,7 @@ impl T3 {
             if row["archivedAt"].is_null() && row["deletedAt"].is_null() {
                 return Err(HostError::Protocol);
             }
-            check_quiet_thread(binding, row, stopped)?;
+            requirement.check(binding, row)?;
         }
         for id in &missing {
             if !rows.iter().any(|row| row["id"] == id.as_str()) {
@@ -713,7 +764,7 @@ impl T3 {
             missing,
             epoch: revision.0,
             archive_seq: seq,
-            stopped: stopped.to_vec(),
+            requirement,
         };
         guard.with_quiet_shell(|| ())?;
         Ok(guard)

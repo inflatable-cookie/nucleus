@@ -617,6 +617,172 @@ async fn external_merge_at_the_refused_head_requires_verified_source_acceptance(
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise a real continued worker, both host observations and forge acceptance"
+)]
+async fn an_external_merge_with_a_removed_checkout_and_threads_reaches_acceptance() {
+    let (_home, mut service) = registry_fixture(GitHub::new("unused-fixture").unwrap());
+    let id = "reviewer";
+    let head = service.fixture().start.clone();
+    let (mut task, credential, mut observation) = reservation(id, Entry::Brief, &head);
+    let run = task.run().unwrap().launch().clone();
+    let pr = PullRequest {
+        url: format!("https://github.com/{REPOSITORY}/pull/1"),
+        head: head.clone(),
+    };
+    task.record_report(
+        &run.instance,
+        credential.as_bytes(),
+        Report::Work(pr.clone().into()),
+    )
+    .unwrap();
+    observation.host = Observed::Known(current(&task, RunState::Ended).unwrap());
+    observation.forge = Observed::Known(Forge::Open {
+        pr,
+        checks: CheckState::Ready,
+    });
+    assert_eq!(
+        task.reconcile(&observation),
+        Action::Advance(Phase::Reviewing)
+    );
+    let operator = Authority::Operator {
+        actor: "fixture".into(),
+    };
+    task.command(Command::Move(Phase::Working), &operator, &observation)
+        .unwrap();
+    observation.host = Observed::Known(Host::Retained {
+        thread: run.thread.clone(),
+        state: nucleus_core::RetainedThread::Queueable,
+    });
+
+    let binding = {
+        let worktrees = service.worktrees();
+        let checkout = worktrees
+            .checkout(&service.fixture().checkout, REPOSITORY, id)
+            .unwrap();
+        checkout.allocate(&head).unwrap();
+        let binding = service.binding(&checkout).unwrap();
+        crate::tests::git(
+            &service.fixture().checkout,
+            &["worktree", "remove", &binding.worktree_path],
+        );
+        binding
+    };
+    let parent = nucleus_hosts::parent_thread(Path::new(&binding.worktree_path));
+    let instance = task.next_launch_instance().unwrap();
+    let launch = RunRequest {
+        binding: binding.clone(),
+        dispatch: Dispatch::Continue {
+            profile: nucleus_hosts::RoleProfile {
+                instance_id: "fixture-provider".into(),
+                model: "fixture-model".into(),
+                options: vec![],
+                runtime_mode: "full-access".into(),
+            },
+        },
+        parent: Some(parent.clone()),
+        text: "Revise the PR".into(),
+    }
+    .inputs(&instance, run.thread, 2)
+    .unwrap();
+    task.reserve_grouped_launch(&observation, launch, &[5; 32], None, "fixture-group".into())
+        .unwrap();
+    task.record_send(&instance, 3).unwrap();
+    task.command(Command::Move(Phase::Reviewing), &operator, &observation)
+        .unwrap();
+    service
+        .state
+        .lock()
+        .await
+        .store
+        .create_with_facts(
+            &task,
+            &event("fixture"),
+            nucleus_store::TaskAdmissionFacts::default(),
+        )
+        .unwrap();
+
+    let mut pull = forge_pull(&head);
+    pull["merged"] = json!(true);
+    pull["state"] = json!("closed");
+    pull["merge_commit_sha"] = json!(head);
+    let (forge, forge_server) = serve_forge(
+        Router::new()
+            .route(
+                &format!("/repos/{REPOSITORY}/pulls/1"),
+                get(move || async move { Json(pull) }),
+            )
+            .route(
+                &format!("/repos/{REPOSITORY}/branches/main"),
+                get({
+                    let head = head.clone();
+                    move || async move { Json(json!({"name":"main", "commit":{"sha":head}})) }
+                }),
+            ),
+    )
+    .await;
+    service.forge = forge;
+
+    let parent_gone = Arc::new(AtomicBool::new(false));
+    let parent_deleted = Arc::clone(&parent_gone);
+    let (host, native_server) = native_fixture(move |request| {
+        if request["tag"] == "orchestration.getArchivedShellSnapshot" {
+            return crate::tests::archive_snapshot_reply(request, 1, &[]);
+        }
+        assert_eq!(request["tag"], "orchestration.subscribeThread");
+        let thread = &request["payload"]["threadId"];
+        let absent = *thread != parent || parent_deleted.load(Ordering::Relaxed);
+        let cause = absent.then(|| {
+            json!({
+                "name":"ProjectionStoreThreadNotFoundError",
+                "threadId":thread
+            })
+        });
+        json!({"_tag":"Exit","requestId":request["id"],"exit":{"_tag":"Failure","cause":[
+            {"_tag":"Fail","error":{"_tag":"OrchestrationV2GetThreadProjectionError",
+                "threadId":thread,"cause":cause}}
+        ]}})
+    })
+    .await;
+    host.fixture_held_shell(&json!({"kind":"snapshot","snapshot":{
+        "snapshotSequence":1,
+        "projects":[{"id":binding.project_id,"workspaceRoot":service.fixture().checkout}],
+        "threads":[]
+    }}));
+    service.host = host;
+    let pass = service.host.fixture_pass();
+    let stopping = service.task(id).await.unwrap();
+    let result = Box::pin(service.advance(&stopping, &pass)).await;
+    assert!(
+        matches!(
+            result,
+            Err(ServiceError::Host(HostError::ProcessCoverage(_)))
+        ),
+        "{result:?}"
+    );
+    assert_eq!(service.task(id).await.unwrap(), stopping);
+
+    parent_gone.store(true, Ordering::Relaxed);
+    assert_eq!(
+        Box::pin(service.advance(&stopping, &pass)).await.unwrap(),
+        Action::Advance(Phase::Reviewing)
+    );
+    let settled = service.task(id).await.unwrap();
+    assert!(settled.task.run().is_none());
+    assert_eq!(
+        Box::pin(service.advance(&settled, &pass)).await.unwrap(),
+        Action::Ask(Question::Accept { head })
+    );
+    assert!(matches!(
+        service.task(id).await.unwrap().task.question(),
+        Some(Question::Accept { .. })
+    ));
+    native_server.abort();
+    forge_server.abort();
+}
+
+#[tokio::test]
 async fn a_forge_outage_defers_other_tasks_without_sending_a_request() {
     let requests = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&requests);
