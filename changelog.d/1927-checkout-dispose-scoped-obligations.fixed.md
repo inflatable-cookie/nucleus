@@ -1,0 +1,1 @@
+Fixed `checkout.dispose` refusing without `--obligation-id` when other tasks had open checkout obligations. The open-obligation count and listing are now scoped to the named task, so the single-obligation shortcut applies regardless of other tasks.
