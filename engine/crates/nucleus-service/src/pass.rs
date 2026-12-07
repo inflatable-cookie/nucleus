@@ -2038,17 +2038,7 @@ impl Service {
                 context.missing.push(key);
             }
         }
-        let earlier = state.store.earlier_stage_tasks(&task.identity().id)?;
-        if let Some(nearest) = earlier.first().map(|stage| stage.position) {
-            for stage in earlier.iter().take_while(|stage| stage.position == nearest) {
-                let predecessor = self.lookup(&state, &stage.task_id)?;
-                if crate::stage_report::has_delivery(&predecessor.task) {
-                    context
-                        .predecessors
-                        .push(predecessor.reference().into_owned());
-                }
-            }
-        }
+        context.predecessors = self.predecessor_references(&state, task)?;
         Ok((context, dependencies))
     }
 

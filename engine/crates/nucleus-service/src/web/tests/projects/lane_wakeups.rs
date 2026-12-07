@@ -883,22 +883,27 @@ async fn deliver_work_stage(
         .unwrap();
 }
 
-/// End the run with its pull request observed, then let the planner complete the stage.
-async fn finish_work_stage(registry: &Registry, task: &str, url: &str) {
+/// End the run, observing the pull request when one is given, then let the
+/// planner complete the stage with `done`.
+async fn finish_work_stage(registry: &Registry, task: &str, observed_pr: Option<&str>) {
     let row = registry.service.task(task).await.unwrap();
     let mut updated = row.task.clone();
-    let observation = Observation {
-        host: Observed::Known(Host::Current {
-            instance: instance_of(registry, task).await,
-            state: RunState::Ended,
-        }),
-        forge: Observed::Known(Forge::Open {
+    let forge = match observed_pr {
+        Some(url) => Forge::Open {
             pr: nucleus_core::PullRequest {
                 url: url.into(),
                 head: "a".repeat(40).parse().unwrap(),
             },
             checks: nucleus_core::CheckState::Unknown,
+        },
+        None => Forge::Absent,
+    };
+    let observation = Observation {
+        host: Observed::Known(Host::Current {
+            instance: instance_of(registry, task).await,
+            state: RunState::Ended,
         }),
+        forge: Observed::Known(forge),
         workspace: Observed::Unknown,
     };
     updated.reconcile(&observation);
@@ -1083,7 +1088,7 @@ async fn stage_report_reads_an_ordinary_work_stage_pull_request_and_summary() {
         &first_key,
     )
     .await;
-    finish_work_stage(&registry, &first, &url).await;
+    finish_work_stage(&registry, &first, Some(&url)).await;
     let (second, second_key) = admit_stage(&registry, &project, lane, "verify", true).await;
 
     let read = post_as(
@@ -1106,6 +1111,70 @@ async fn stage_report_reads_an_ordinary_work_stage_pull_request_and_summary() {
         body["delivery"]["summary"],
         "Stage compile changed the cache"
     );
+    forge_server.abort();
+    assert!(forge_server.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
+async fn stage_report_reads_a_work_stage_done_without_an_observed_pull_request() {
+    let (forge, forge_server) = serve_forge(Router::new().route(
+        &format!("/repos/{ALPHA_REPO}/branches/main"),
+        axum::routing::get(|| async {
+            Json(json!({"name":"main","commit":{"sha":"a".repeat(40)}}))
+        }),
+    ))
+    .await;
+    let registry = registry_with_forge(BETA_REPO, false, forge).await;
+    let project = project(&registry).await;
+    let lane = "build";
+    plan_stages(
+        &registry,
+        &project,
+        lane,
+        &[("compile", false), ("verify", true)],
+    )
+    .await;
+    authorize(&registry, &project, lane, json!({"revision":1}), OPERATOR).await;
+
+    let url = format!("https://github.com/{ALPHA_REPO}/pull/8");
+    let summary = "Stage compile reported without a visible pull request";
+    let (first, first_key) = admit_stage(&registry, &project, lane, "compile", false).await;
+    deliver_work_stage(&registry, &first, &url, summary, &first_key).await;
+    // The forge shows no open pull request at closeout, and the planner completes the stage.
+    finish_work_stage(&registry, &first, None).await;
+    let finished = registry.service.task(&first).await.unwrap();
+    assert_eq!(finished.task.phase(), nucleus_core::Phase::Done);
+    assert!(finished.task.pull_request().is_none());
+    let (second, second_key) = admit_stage(&registry, &project, lane, "verify", true).await;
+
+    // The role prompt names the delivered predecessor, which the store lookup found.
+    let verify = registry.service.task(&second).await.unwrap();
+    let predecessors = {
+        let state = registry.service.state.lock().await;
+        registry
+            .service
+            .predecessor_references(&state, &verify.task)
+            .unwrap()
+    };
+    assert_eq!(predecessors, vec![finished.reference().into_owned()]);
+
+    let read = post_as(
+        &registry.api,
+        &format!(
+            "/v1/runs/{second}/{}/stage-report",
+            instance_of(&registry, &second).await
+        ),
+        &second_key,
+        &json!({"task": first}),
+    )
+    .await;
+    assert_eq!(read.status(), StatusCode::OK);
+    let body = json_body(read).await;
+    assert_eq!(body["phase"], "done");
+    assert_eq!(body["delivery"]["kind"], "work");
+    assert_eq!(body["delivery"]["url"], url);
+    assert_eq!(body["delivery"]["head"], "a".repeat(40));
+    assert_eq!(body["delivery"]["summary"], summary);
     forge_server.abort();
     assert!(forge_server.await.unwrap_err().is_cancelled());
 }

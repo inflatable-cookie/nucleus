@@ -2437,10 +2437,14 @@ impl Service {
         task.record_report(instance, credential, report)?;
         if task != prior.task {
             let mut audit = event("reported");
-            if let Some(Report::Work(work)) = task.run().and_then(nucleus_core::Run::report)
-                && let Some(summary) = &work.summary
-            {
-                audit.detail = serde_json::json!({ "workerSummary": summary }).to_string();
+            if let Some(Report::Work(work)) = task.run().and_then(nucleus_core::Run::report) {
+                // The full work report stays in history, so a later stage can read it
+                // without an observed pull request.
+                let mut detail = serde_json::json!({ "workReport": work });
+                if let Some(summary) = &work.summary {
+                    detail["workerSummary"] = serde_json::json!(summary);
+                }
+                audit.detail = detail.to_string();
             }
             self.commit(&mut state, &prior, &task, &audit, None)?;
         }

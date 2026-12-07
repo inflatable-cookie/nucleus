@@ -1888,6 +1888,26 @@ impl Store {
         ).optional()?.flatten())
     }
 
+    /// The latest work report a worker delivered, as recorded in task history.
+    ///
+    /// # Errors
+    /// Returns an error if the task history cannot be read.
+    pub fn last_work_report(&self, id: &str) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT workReport FROM (
+                     SELECT CASE WHEN json_valid(detail) THEN json_extract(detail, '$.workReport') END AS workReport,
+                            sequence
+                     FROM events WHERE task_id = ?1 AND kind = 'reported'
+                 ) WHERE workReport IS NOT NULL
+                 ORDER BY sequence DESC LIMIT 1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     fn last_event_text(
         &self,
         id: &str,

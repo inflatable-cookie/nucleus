@@ -89,10 +89,12 @@ controller or task-mutation authority through this path.
 `nucleus stage-report TASK --ticket PATH` reads the delivered report of an
 earlier stage in the caller's lane sequence. It uses the run ticket at
 `POST /v1/runs/{task}/{instance}/stage-report` and grants nothing else. A
-report-only stage returns its findings. An ordinary work stage returns its pull
-request URL, head and the worker's latest summary. Another lane's task, a later
-stage, the caller's own task and a stage outside the sequence are refused with
-403. An earlier stage with no delivered report returns 404. Only the latest
+report-only stage returns its findings. An ordinary work stage returns the
+worker's latest accepted work report: pull request URL, head and summary. It
+counts as delivered whether or not the forge still shows the pull request, so a
+stage closed with `done` without one stays readable. Another lane's task, a
+later stage, the caller's own task and a stage outside the sequence are refused
+with 403. An earlier stage with no delivered report returns 404. Only the latest
 sequence revision counts, so each predecessor is named once. Role prompts name
 the stages just before the caller's stage that have a delivered report, with
 this command on one line. The report body is never attached to the prompt.
