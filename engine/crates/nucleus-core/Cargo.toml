@@ -18,6 +18,8 @@ sha2.workspace = true
 subtle.workspace = true
 yaml_serde = "0.10.7"
 
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

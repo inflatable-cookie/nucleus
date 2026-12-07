@@ -2800,6 +2800,36 @@ mod trash_batch_tests {
     }
 
     #[test]
+    fn pruning_removes_one_oldest_entry_per_pass_and_keeps_the_rest() {
+        let home = tempfile::tempdir().unwrap();
+        let settings = nucleus_store::SettingsFile::open(home.path()).unwrap();
+        settings
+            .configure(&settings.read().unwrap(), |current| current.enabled = true)
+            .unwrap();
+        let storage = settings.storage().unwrap();
+        storage.work().ensure().unwrap();
+        let trash = storage.work().path().join(TRASH);
+        fs::create_dir(&trash).unwrap();
+        // Names sort oldest-first by their embedded timestamp.
+        let entries = [
+            owned_entry(&trash, "one-1-a"),
+            owned_entry(&trash, "two-2-b"),
+            owned_entry(&trash, "three-3-c"),
+        ];
+        for (removed, entry) in entries.iter().enumerate() {
+            prune_trash(storage.work(), u64::MAX, |_| true).unwrap();
+            assert!(!entry.exists(), "the oldest entry must be removed first");
+            for survivor in &entries[removed + 1..] {
+                assert!(survivor.is_dir(), "{survivor:?} must survive this pass");
+            }
+            assert_eq!(
+                fs::read_dir(&trash).unwrap().count(),
+                entries.len() - removed - 1
+            );
+        }
+    }
+
+    #[test]
     fn wait_for_removal_drains_remaining_stderr_after_exit() {
         let mut child = Command::new("/bin/sh")
             .args([

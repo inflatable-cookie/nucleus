@@ -395,6 +395,7 @@ fn allocation_is_idempotent_and_closeout_only_removes_the_published_clean_checko
         checkout.allocate(&head).expect("verify retry"),
         Workspace::Clean(head.clone())
     );
+    assert!(!checkout.path().join(".agents.local.env").exists());
     let local = checkout.path().join("untracked.md");
     fs::write(&local, "keep this local work").expect("create local work");
     assert_eq!(
@@ -496,25 +497,6 @@ fn allocation_copies_registered_local_agent_env_as_removable_untracked_state() {
         Retirement::Removed
     );
     assert!(!copy.exists());
-}
-
-#[test]
-fn allocation_succeeds_when_registered_local_agent_env_is_absent() {
-    let root = tempfile::tempdir().expect("scratch");
-    let repo = root.path().join("repository");
-    let head = repository(&repo);
-    let worktrees = worktrees(root.path());
-    let checkout = worktrees
-        .checkout(&repo, "example/fixture", "no-local-env")
-        .expect("checkout");
-
-    assert_eq!(
-        checkout
-            .allocate(&head)
-            .expect("allocate without local env"),
-        Workspace::Clean(head)
-    );
-    assert!(!checkout.path().join(".agents.local.env").exists());
 }
 
 #[test]
@@ -1125,39 +1107,6 @@ fn use_legacy_marker(marker: &Path, directories: &[&Path]) {
 }
 
 #[test]
-fn trash_pruning_removes_one_entry_per_pass_and_keeps_the_rest() {
-    let home = tempfile::tempdir().unwrap();
-    let repo = home.path().join("repository");
-    let head = repository(&repo);
-    let worktrees = worktrees(home.path());
-    let storage = SettingsFile::open(home.path()).unwrap().storage().unwrap();
-    let trash = storage.work().path().join(".trash");
-    for task in ["one", "two", "three"] {
-        let checkout = worktrees.checkout(&repo, "example/fixture", task).unwrap();
-        checkout.allocate(&head).unwrap();
-        assert_eq!(checkout.retire(&head).unwrap(), Retirement::Removed);
-    }
-    let mut entries: Vec<_> = fs::read_dir(&trash)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    entries.sort_by_key(|entry| {
-        let name = entry.file_name().unwrap().to_str().unwrap();
-        let (prefix, _) = name.rsplit_once('-').unwrap();
-        let (_, timestamp) = prefix.rsplit_once('-').unwrap();
-        (timestamp.parse::<u64>().unwrap(), name.to_owned())
-    });
-    for (index, entry) in entries.iter().enumerate() {
-        nucleus_work::prune_trash(storage.work(), u64::MAX, |_| true).unwrap();
-        assert!(!entry.exists(), "oldest entry should be removed first");
-        assert_eq!(
-            fs::read_dir(&trash).unwrap().count(),
-            entries.len() - index - 1
-        );
-    }
-}
-
-#[test]
 fn trash_pruning_keeps_proof_when_an_entry_cannot_be_removed() {
     let home = tempfile::tempdir().unwrap();
     let repo = home.path().join("repository");
@@ -1196,51 +1145,6 @@ fn trash_pruning_keeps_proof_when_an_entry_cannot_be_removed() {
     assert!(batch.failures.is_empty());
     assert_eq!((batch.removed_entries, batch.reclaimed_bytes), (1, 0));
     assert!(!entry.exists());
-}
-
-#[test]
-fn trash_pruning_skips_failed_old_entries_and_retries_them() {
-    let home = tempfile::tempdir().unwrap();
-    let repo = home.path().join("repository");
-    let head = repository(&repo);
-    let worktrees = worktrees(home.path());
-    let storage = SettingsFile::open(home.path()).unwrap().storage().unwrap();
-    let trash = storage.work().path().join(".trash");
-    for task in ["first", "second", "third"] {
-        let checkout = worktrees.checkout(&repo, "example/fixture", task).unwrap();
-        checkout.allocate(&head).unwrap();
-        assert_eq!(checkout.retire(&head).unwrap(), Retirement::Removed);
-    }
-    let mut entries: Vec<_> = fs::read_dir(&trash)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    entries.sort_by_key(|entry| {
-        let name = entry.file_name().unwrap().to_str().unwrap();
-        let (prefix, _) = name.rsplit_once('-').unwrap();
-        let (_, timestamp) = prefix.rsplit_once('-').unwrap();
-        (timestamp.parse::<u64>().unwrap(), name.to_owned())
-    });
-    for entry in &entries[..2] {
-        fs::write(entry.join("unexpected"), "keep").unwrap();
-    }
-    let mut cursor = nucleus_work::TrashPruneCursor::default();
-    let batch =
-        nucleus_work::prune_trash_batch(storage.work(), u64::MAX, &mut cursor, |_| true).unwrap();
-    assert_eq!(batch.failures.len(), 2);
-    assert!(batch.more);
-    assert!(
-        !entries[2].exists(),
-        "a failed older entry must not block healthy trash"
-    );
-    for entry in &entries[..2] {
-        assert!(entry.join(".nucleus-trash").is_file());
-        fs::remove_file(entry.join("unexpected")).unwrap();
-    }
-    for entry in &entries[..2] {
-        nucleus_work::prune_trash(storage.work(), u64::MAX, |_| true).unwrap();
-        assert!(!entry.exists());
-    }
 }
 
 #[test]

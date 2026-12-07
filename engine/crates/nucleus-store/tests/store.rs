@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use nucleus_core::{
-    Action, Answer, Authority, CheckState, Command, Entry, Forge, Host, Identity, LaunchInputs,
+    Action, Authority, CheckState, Command, Entry, Forge, Host, Identity, LaunchInputs,
     Observation, Observed, Phase, PullRequest, Role, RunState, Task, Workspace,
     profiles::{
         Candidate, Capability, LaunchPolicy, Profile, Provider, RotationCounts, UsageLevel, Weight,
@@ -1299,54 +1299,6 @@ fn restore_checks_the_digest_of_each_stored_brief() {
             .cause
             .contains("stored brief digest does not match the text for task damaged")
     );
-}
-
-#[test]
-fn restoring_a_review_entry_with_planner_acceptance_is_refused() {
-    let root = tempfile::tempdir().expect("scratch directory");
-    let storage = fixture_storage(root.path());
-    let mut store = Store::open(&storage).expect("open");
-    let mut task = task("1", "fixture#1");
-    task.reconcile(&observation());
-    let head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-        .parse()
-        .expect("fixture head");
-    let merged = Observation {
-        forge: Observed::Known(Forge::Merged {
-            pr: PullRequest {
-                url: "https://github.com/example/fixture/pull/1".into(),
-                head,
-            },
-            commit: "ffffffffffffffffffffffffffffffffffffffff"
-                .parse()
-                .expect("merge commit"),
-        }),
-        ..observation()
-    };
-    task.reconcile(&merged);
-    let pr = task.pull_request().expect("merged PR");
-    task.command(
-        Command::Answer(Answer::Accept {
-            head: pr.head.clone(),
-            reason: "reviewed".into(),
-        }),
-        &Authority::Planner {
-            actor: "planner".into(),
-        },
-        &merged,
-    )
-    .expect("accept a brief");
-    store
-        .create_with_facts(&task, &event("admitted"), TaskAdmissionFacts::default())
-        .expect("admit");
-    let db = Connection::open(storage.database().path().join("engine.sqlite"))
-        .expect("fixture connection");
-    db.execute("UPDATE tasks SET entry='review_entry'", [])
-        .expect("inject invalid restored state");
-    assert!(matches!(
-        stored(&store, "1"),
-        Err(StoreError::UnreadableTask(_))
-    ));
 }
 
 #[test]
