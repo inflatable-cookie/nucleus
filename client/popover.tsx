@@ -82,13 +82,12 @@ export const POPOVER_LAYER_ID = "nucleus-popover-layer";
  * Its layer is the last child, above everything the host contains.
  */
 export function PopoverHost({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
-  const layer = useRef<Layer | null>(null);
   const node = useRef<ViewInstance | null>(null);
-  if (!layer.current) layer.current = { entries: new Map(), written: 0, rendered: 0, refresh: null, node };
-  return <PopoverContext.Provider value={layer.current}>
+  const [layer] = useState<Layer>(() => ({ entries: new Map(), written: 0, rendered: 0, refresh: null, node }));
+  return <PopoverContext.Provider value={layer}>
     <View style={{ flex: 1, minWidth: 0, minHeight: 0, ...style }}>
       {children}
-      <PopoverLayer layer={layer.current} />
+      <PopoverLayer layer={layer} />
     </View>
   </PopoverContext.Provider>;
 }
@@ -125,8 +124,7 @@ export function Popover({ anchor, children, align = "start", gap = 4, matchAncho
   contentRef?: React.RefObject<ViewInstance | null>; pointerEvents?: "none" | "auto" | "box-none";
 }) {
   const layer = useContext(PopoverContext);
-  const id = useRef(0);
-  if (!id.current) id.current = nextPopoverId++;
+  const [id] = useState(() => nextPopoverId++);
   const viewport = useWindowDimensions();
   const [rects, setRects] = useState<{ anchor: Rect; layer: Rect } | null>(null);
   const [size, setSize] = useState<Size | null>(null);
@@ -153,14 +151,14 @@ export function Popover({ anchor, children, align = "start", gap = 4, matchAncho
   useLayoutEffect(() => { if (layer && layer.rendered < layer.written) layer.refresh?.(); });
   useEffect(() => {
     if (!layer) return;
-    const key = id.current;
+    const key = id;
     return () => { layer.entries.delete(key); layer.written++; layer.refresh?.(); };
   }, [layer]);
   if (!layer) return <View ref={contentRef} pointerEvents={pointerEvents} style={{ position: "absolute", zIndex: 40, ...inlineStyle }}>{children}</View>;
   const placement = rects && size ? placePopover({ anchor: rects.anchor, layer: rects.layer, size, viewport, align, gap, matchAnchorWidth }) : null;
   const shown = Boolean(placement?.visible);
   const floor = Math.max(minWidth ?? 0, atLeastAnchorWidth && rects ? rects.anchor.width : 0);
-  layer.entries.set(id.current, <View ref={contentRef} pointerEvents={shown ? pointerEvents : "none"}
+  layer.entries.set(id, <View ref={contentRef} pointerEvents={shown ? pointerEvents : "none"}
     onLayout={event => {
       const { width, height } = event.nativeEvent.layout;
       setSize(previous => previous && Math.round(previous.width) === Math.round(width) && Math.round(previous.height) === Math.round(height) ? previous : { width, height });
