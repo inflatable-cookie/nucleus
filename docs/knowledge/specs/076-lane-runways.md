@@ -1,0 +1,196 @@
+# Spec 076 — Lane runways
+
+Status: approved (Tom, 2026-12-07: "Yeah this sounds great. Let's get it
+going."); replaces [Spec 074](074-lane-sequencing.md) once built
+Audience: planners, Board and engine maintainers
+
+## Problem
+
+A lane should be able to carry a plan over days and keep moving without the
+operator prompting its planner. Spec 074 tried this with a stored execution
+graph: stages of leads, per-lead assessment, revision fences and an operator
+go-ahead per segment. On 2026-12-06, 4 of 526 lanes used it, and about 92% of
+tasks were plain `task.add` with no lane. Every safeguard cost the planner a
+command, so a long plan took more work than dispatching tasks one at a time.
+Where planners did use it (Praxis), it served mostly as a list of places to
+stop for the operator's visual check.
+
+Ordering alone isn't the missing piece: `dependsOn` and the queue already run
+tasks in order. What's missing is something that brings planner judgement
+back between waves of work. That judgement looks at what finished, checks it
+against the goal and writes the next work against live `main`. It must not
+fall back to treating lanes as a bucket for tasks dumped in at dispatch time.
+
+## Model
+
+A lane may hold a **runway**: a short, editable, ordered list of the phases
+and gates still ahead. The near horizon is ordinary tasks. The runway holds the
+mid and far horizon as intent, not briefs. Briefs are written fresh at the
+start of each wave.
+
+A lane with no runway behaves as today. Tasks without a lane stay valid for
+reactive work: incidents, papercuts and peer requests.
+
+| Item | Fields |
+| --- | --- |
+| Phase | `id`, `title`, `intent` (one or two lines), `status` (`pending`, `current`, `done`) |
+| Gate | `id`, `kind` (`ui_check`, `decision`, `wait`), `title`, `targets` for `wait` (task references in any registered project, or leads in another project), `status` |
+
+The lane's state is derived:
+
+| State | Meaning |
+| --- | --- |
+| none | No runway. No wakes. |
+| `ready` | A runway has been saved but no lane-tagged work has started. Quiet: a saved plan never dispatches or wakes. |
+| `running` | The current item is a phase. The engine drives the wave loop. |
+| `waiting_at_gate` | The current item is a `ui_check` or `decision` gate, waiting for the operator. A `wait` gate waits for its targets. |
+| `paused` | The planner or operator paused it. No wakes. |
+| `drained` | Every item is done, and the lane is not yet closed. |
+
+A task can carry a lane and a phase. `task.add --lane LANE` links the task to
+the lane's current phase automatically. Lane completion stays the explicit
+`lane.status done` from [Spec 041](041-planning-roadmap.md#lane-close-out);
+a drained runway never closes the lane by itself.
+
+## Rules
+
+1. **Activation.** A `ready` runway becomes active on the first
+   `task.add --lane LANE` or on `lane.resume`. If the first item is a
+   `ui_check` or `decision` gate, activation lands the lane at that gate, and
+   the add is refused with a message naming the gate.
+2. **Gates hold.** While a lane waits at a `ui_check` or `decision` gate,
+   `task.add --lane LANE` is refused. Lane-less `task.add` is never affected.
+   The gate passes with `lane.resume LANE --relayed QUOTE` from the planner
+   thread, carrying the operator's exact words, or with the Board's resume
+   control. A `wait` gate passes by itself when every target is done. A failed
+   or cancelled target, or a parked or dropped lead, halts it and wakes the
+   planner.
+3. **Advancing.** The planner moves on with `lane.phase.done LANE`. The next
+   item becomes current. Marking a phase done is always explicit.
+4. **The wave loop.** Over the lane's tasks, the engine wakes the planner
+   when any of these happen:
+   - the lane is `running` and has no live lane-tagged task (queued, working,
+     reviewing or merging);
+   - a lane-tagged task fails, is cancelled, or needs its planner; this wake
+     doesn't wait for the rest of the wave;
+   - a gate passes and nothing is live;
+   - the runway drains with the lane still open.
+
+   Wakes use the existing lane-wakeup delivery: one pending notice per lane, a
+   60-second settle, a recheck before sending, and no wake for a change caused
+   by that planner thread's own command. Acknowledgement and uncertain-send
+   rules are unchanged.
+5. **The digest.** A wake carries a compact digest:
+   - the lane, its `doneWhen`, and the current phase with its intent;
+   - each task finished since the last wake, with its reference, state, PR and
+     a one-line outcome;
+   - the `main` head;
+   - the next three runway items;
+   - any churn flag;
+   - one line of commands.
+
+   It cites references, not report bodies. The expected response is to
+   dispatch the next wave, advance or revise the runway, pause, or close the
+   lane. A drained runway asks the planner to extend it or close the lane,
+   never to add tasks.
+6. **Unanswered wakes.** A wake that hasn't been acted on after 30 minutes is
+   sent once more. After another 30 minutes, the lane shows **stalled** on its
+   card in the Project plan and Roadmap, and counts in the project's attention
+   total. The stalled mark is not an Inbox decision and doesn't appear in the
+   Board header. It clears as soon as the planner acts on the lane (any lane
+   command or lane-tagged `task.add`) or the lane is paused.
+7. **Churn.** A phase that has used 8 tasks or 4 waves without being marked
+   done is flagged in the digest and on the lane detail. The flag never
+   blocks.
+8. **Editing.** `lane.runway.set LANE` replaces the pending items. Done items
+   are immutable. The current item can be retitled or re-intented, but can't
+   be removed while it has live linked tasks. Each set writes one history
+   entry: actor, time and a one-line summary of the change. This history is
+   how the operator sees a plan drift. There are no revisions or fences.
+9. **Authority.** Between operator gates, a runway runs on the planner's
+   ordinary `task.add` authority. No segment authorization is needed. Only the
+   operator passes a `ui_check` or `decision` gate. The 2026-12-05 ruling
+   stands: gate conversations happen in the planner thread and never become
+   Inbox decision cards.
+
+## Surfaces
+
+| Operation | CLI | MCP |
+| --- | --- | --- |
+| Read a lane's runway, state, history and open wake | `lane.runway.get [PROJECT] LANE` | `lane_runway_get` |
+| Replace the pending runway | `lane.runway.set [PROJECT] LANE` (JSON array on stdin) | `lane_runway_set` |
+| Mark the current phase done | `lane.phase.done [PROJECT] LANE` | `lane_phase_done` |
+| Pass a gate or unpause | `lane.resume [PROJECT] LANE [--relayed QUOTE]` | none; operator authority stays out of MCP ([Spec 072](072-mcp-server.md)) |
+| Pause | `lane.pause [PROJECT] LANE` | `lane_pause` |
+| Dispatch into the lane | `task.add --lane LANE` | `task_add` with `lane` |
+
+`lane.put` may include a `runway` array, so a planner can write the lane and
+its runway in one call. `--relayed` is required to pass a `ui_check` or
+`decision` gate from the CLI. Unpausing needs no quote.
+
+The **Board** reuses the existing Project plan, Roadmap and lane detail
+screens. A lane card shows its state, current phase, the wave in flight, the
+next three items, and gate, stalled or churn badges. Lane detail shows the
+full runway, linked tasks per phase and the edit history. A gate has a resume
+control for the operator. No new header items.
+
+The **skill**'s lane-sequence section shrinks to about 15 lines covering one
+path. It changes only after the Board shows runways.
+
+## Migration and retirement
+
+The four live Spec 074 sequences convert in place:
+- done steps become done phases;
+- pending stages become phases with their titles, with lead links dropped and
+  the leads left in the backlog;
+- checkpoints become gates: `peer_work` becomes `wait`, while `ui_check`,
+  `decision` and `operator_review` become operator gates (`operator_review`
+  maps to `decision`);
+- the active authorization maps to `running`;
+- a reached checkpoint lands the lane at that gate.
+
+The following retire, together with their CLI, HTTP and MCP surfaces and tables:
+- stages and lead-to-stage mapping;
+- `lane.sequence.assess` and `lane.sequence.promote-stage`;
+- revision fences and segment authorizations (`lane.sequence.authorize` and
+  `revoke`);
+- check-in records and `lane.checkin.answer`;
+- the retired handoff.
+
+Leads remain a plain backlog promoted with `item.promote`. A promoted lead
+can name its lane.
+
+[Spec 075](075-milestones.md) keeps using `lane.status done` as the lane
+completion fact. Its references to sequence state move to this spec in the
+retirement batch.
+
+## Delivery
+
+Each batch covers its migration, restart and concurrency boundary, with tests
+using real stored shapes.
+
+1. **Store.** Runway items, lane runway state, history, task lane and phase
+   links, and the migration that converts the four live sequences. Spec 074
+   tables stay readable until batch 5.
+2. **Commands.** Service, HTTP, CLI and MCP for `lane.runway.get` and `set`,
+   `lane.phase.done`, `lane.resume`, `lane.pause` and `task.add --lane`,
+   including activation and gate refusal.
+3. **Wave loop.** The wake triggers, the digest, re-wake and stalled marking,
+   and the churn flag, on the existing lane-wakeup delivery.
+4. **Board.** The lane card, lane detail, history and gate resume on the
+   existing screens.
+5. **Retirement.** Remove Spec 074's engine paths, surfaces and tables. Rewrite
+   the skill section. Update Specs 072 and 075. Move Spec 074 to `retired/`.
+
+## Acceptance
+
+- Saving a runway never dispatches or wakes. The first lane-tagged add starts
+  it.
+- A lane at a `ui_check` or `decision` gate refuses lane-tagged adds until the
+  operator's go-ahead. Lane-less adds are unaffected.
+- Every wave end, failure, passed gate and drained runway reaches the planner
+  once, with a digest. An ignored wake becomes visible as stalled, never
+  silent.
+- Runway edits keep done items and leave a history entry.
+- The four live sequences keep their progress and any waiting gate.
+- The planner-facing surface is the six operations above.
