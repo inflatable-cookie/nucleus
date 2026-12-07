@@ -8,4 +8,3 @@ export function isHTMLElement(value: unknown): value is HTMLElement {
   const prototype: unknown = view.HTMLElement.prototype;
   return Boolean(prototype && typeof prototype === "object" && Object.prototype.isPrototypeOf.call(prototype, value));
 }
-
