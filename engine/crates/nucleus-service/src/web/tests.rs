@@ -1080,6 +1080,21 @@ async fn run_mounted_board(
     cookie: &str,
 ) -> std::process::Output {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let jsdom = tokio::process::Command::new("node")
+        .current_dir(&root)
+        .args([
+            "--input-type=module",
+            "--eval",
+            "import.meta.resolve('jsdom')",
+        ])
+        .output()
+        .await
+        .expect("run node to check jsdom before mounted board tests");
+    assert!(
+        jsdom.status.success(),
+        "run npm ci in the repository root first"
+    );
+
     let mut child = tokio::process::Command::new("node");
     child
         .current_dir(root)

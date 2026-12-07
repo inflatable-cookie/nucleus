@@ -102,6 +102,11 @@ when the outcome of a send is uncertain. See [Spec 070](docs/knowledge/specs/070
 
 ## Validate
 
+Before running the Rust `nucleus-service` tests, run `npm ci` in the repository
+root. Its mounted-board tests need `jsdom`; they check that it resolves and
+fail with `run npm ci in the repository root first` when it is missing. The
+test harness does not install Node dependencies.
+
 For Rust changes, run each selector once, with every affected crate, and keep
 the selectors serial:
 
