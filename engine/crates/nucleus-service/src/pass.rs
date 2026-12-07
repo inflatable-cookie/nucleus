@@ -310,6 +310,7 @@ impl Service {
                     directory,
                     custody,
                     scratch::ready_test_temp_area,
+                    |scratch| scratch::release_test_temp_with(root, scratch, None),
                 )?;
             }
             let test_temp = found
