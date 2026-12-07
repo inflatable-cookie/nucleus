@@ -27,16 +27,19 @@ source file opens no write authority. Repository hooks and validation follow
 
 The Rust API listens on loopback. Controller calls authenticate with a local
 credential. A T3 call uses a separate caller credential and names its native
-thread. On first contact and after loss of host observation, the scheduler
+thread. On first contact and after loss of host observation, the service
 verifies the exact active thread and checks its checkout when it has a
-repository. Concurrent requests share the verification. A broadcast waits for the
-candidate proofs that decide its recipients, one verified planner per project; a
-proof still queued for a project that already has one runs on. Each request
-waits up to three seconds for the scheduler to reach a queued proof and up to
-fifteen seconds for a proof once started. The earliest running proof bounds the
-request, and a proof never borrows another proof's remaining time. After each
-settlement the next queued proof gets its own three seconds, then the request asks
-the caller to retry if verification is still pending.
+repository. Concurrent requests share one verification per thread and wait for
+it outside the service state lock for up to 15 seconds. A broadcast waits for
+its cold recipients concurrently. Up to four repository discoveries can run at
+once.
+
+Authority changes during verification require a fresh proof. A completed proof
+can carry forward when its thread and exact route still match. Failed checks
+have a five-second cooldown. A host reopen event clears a cached closure so
+the thread can prove its route again. Checkout cleanup shares verification for
+saved planner routes, including those in archived projects.
+
 A verified thread may work across projects under [Spec 070, ruling 65](../specs/070-small-engine.md#rulings).
 The caller names the target when it differs from the thread's project or the
 thread has no project. Commands that use operator authority have an explicit

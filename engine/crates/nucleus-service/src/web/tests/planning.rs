@@ -2205,17 +2205,6 @@ async fn milestone_http_routes_enforce_auth_fences_and_membership_rules() {
             .body(Body::empty())
             .unwrap(),
     );
-    tokio::pin!(unverified_req);
-    tokio::select! {
-        biased;
-        () = service.enrollment_wake.notified() => {}
-        _ = &mut unverified_req => panic!("unverified request finished before enrollment"),
-    }
-    assert_eq!(
-        service.take_enrollment().await.as_deref(),
-        Some("unrelated-planner")
-    );
-    service.complete_enrollment("unrelated-planner").await;
     assert_eq!(
         unverified_req.await.unwrap().status(),
         StatusCode::FORBIDDEN
@@ -2457,14 +2446,6 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
             .body(Body::empty())
             .unwrap(),
     );
-    tokio::pin!(enroll);
-    tokio::select! {
-        biased;
-        () = service.enrollment_wake.notified() => {}
-        _ = &mut enroll => panic!("expected enrollment"),
-    }
-    assert_eq!(service.take_enrollment().await.as_deref(), Some("planner"));
-    service.complete_enrollment("planner").await;
     assert_eq!(enroll.await.unwrap().status(), StatusCode::OK);
     assert_eq!(
         post_as(&api, "/v1/planning/claim", &PLANNER_KEY, &json!({}))

@@ -434,17 +434,10 @@ async fn hosts_and_storage_changes_require_a_reason_and_project_bound_planner() 
         );
 
         for actor in ["child", "closed"] {
-            let response = registry
-                .inline_command(actor, send(actor, request("Not mine to do")))
-                .await;
+            let response = send(actor, request("Not mine to do")).await;
             assert_eq!(response.status(), StatusCode::FORBIDDEN, "{actor}");
         }
-        let scratch = registry
-            .inline_command(
-                SCRATCH_AGENT,
-                send(SCRATCH_AGENT, request("From a scratch folder")),
-            )
-            .await;
+        let scratch = send(SCRATCH_AGENT, request("From a scratch folder")).await;
         assert_eq!(scratch.status(), StatusCode::FORBIDDEN);
         assert_eq!(
             json_body(scratch).await["error"],
@@ -612,7 +605,7 @@ async fn a_stale_proof_refuses_hosts_and_storage_changes_without_recording_audit
             state.enrolled_planners.clear();
             registry.archived.store(true, Ordering::Relaxed);
         }
-        let response = registry.inline_command(PLANNER, request).await;
+        let response = request.await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN, "{change_path}");
         let after = json_body(get_as(&registry.api, settings_path, &BOARD_KEY).await).await;
         assert_eq!(after["settings"], before["settings"]);

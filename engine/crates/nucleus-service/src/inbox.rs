@@ -86,7 +86,8 @@ impl Service {
     /// # Errors
     /// Returns an error if the flag, provider or native Inbox binding is invalid.
     pub fn with_inbox_from_env(mut self) -> Result<Self, ServiceError> {
-        self.native_inbox = crate::native_inbox::NativeInbox::configured(&self)?;
+        self.native_inbox =
+            crate::native_inbox::NativeInbox::configured(&self)?.map(std::sync::Arc::new);
         Ok(self)
     }
 

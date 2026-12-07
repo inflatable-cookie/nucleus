@@ -504,18 +504,11 @@ async fn dispatch_changes_need_a_reason_and_a_project_bound_planner() {
     assert_eq!(send(PLANNER, named).await.status(), StatusCode::BAD_REQUEST);
 
     for actor in ["child", "closed"] {
-        let response = registry
-            .inline_command(actor, send(actor, request("Not mine to do")))
-            .await;
+        let response = send(actor, request("Not mine to do")).await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN, "{actor}");
     }
     // A verified thread with no project keeps its reads but not this command.
-    let scratch = registry
-        .inline_command(
-            SCRATCH_AGENT,
-            send(SCRATCH_AGENT, request("From a scratch folder")),
-        )
-        .await;
+    let scratch = send(SCRATCH_AGENT, request("From a scratch folder")).await;
     assert_eq!(scratch.status(), StatusCode::FORBIDDEN);
     assert_eq!(
         json_body(scratch).await["error"],
@@ -642,7 +635,7 @@ async fn a_proof_that_goes_stale_before_the_change_refuses_it() {
         state.enrolled_planners.clear();
         registry.archived.store(true, Ordering::Relaxed);
     }
-    let response = registry.inline_command(PLANNER, request).await;
+    let response = request.await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(
         saved(&registry),

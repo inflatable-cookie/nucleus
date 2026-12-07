@@ -1157,14 +1157,6 @@ impl ReportFixture {
                 .body(Body::empty())
                 .unwrap(),
         );
-        tokio::pin!(request);
-        tokio::select! {
-            biased;
-            () = service.enrollment_wake.notified() => {}
-            _ = &mut request => panic!("planner request finished before enrollment"),
-        }
-        assert_eq!(service.take_enrollment().await.as_deref(), Some(PLANNER));
-        service.complete_enrollment(PLANNER).await;
         assert_eq!(request.await.unwrap().status(), StatusCode::OK);
         let api = crate::router_with_t3_callers(
             Arc::clone(&service),

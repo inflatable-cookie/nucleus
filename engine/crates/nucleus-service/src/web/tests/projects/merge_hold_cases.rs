@@ -114,10 +114,15 @@ async fn a_claimed_planner_takes_over_an_archived_planners_merge_hold() {
         .unwrap()
         .archived_threads
         .remove("alpha-planner");
-    registry.service.host.fixture_shell_delta(&json!({
+    let reopened = json!({
         "kind": "thread.updated", "sequence": 18,
         "thread": {"id": "alpha-planner", "projectId": "alpha-native", "archivedAt": null},
-    }));
+    });
+    registry.service.host.fixture_shell_delta(&reopened);
+    registry
+        .service
+        .wake_from_host(nucleus_hosts::ThreadHint::fixture(&reopened).expect("reopen event"))
+        .await;
     assert!(
         registry
             .service
@@ -650,7 +655,7 @@ async fn a_stale_proof_before_merge_hold_release_refuses_without_audit() {
         state.enrolled_planners.clear();
         registry.archived.store(true, Ordering::Relaxed);
     }
-    let response = registry.inline_command("alpha-planner", request).await;
+    let response = request.await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert!(
         registry

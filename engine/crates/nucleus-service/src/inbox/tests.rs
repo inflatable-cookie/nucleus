@@ -84,7 +84,7 @@ async fn acceptance_waits_for_evidence_of_the_exact_external_merge() {
 async fn native_offer_creates_a_pending_decision() {
     let (_home, mut service) = registry_fixture(GitHub::new("unused").unwrap());
     let (row, _) = seed(&service, "handoff").await;
-    service.native_inbox = Some(NativeInbox::open(&service).unwrap());
+    service.native_inbox = Some(std::sync::Arc::new(NativeInbox::open(&service).unwrap()));
     assert_eq!(
         service.operator_decision(&row).await.unwrap(),
         Action::Wait(WaitReason::Question)

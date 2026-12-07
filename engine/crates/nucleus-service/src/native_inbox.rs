@@ -66,6 +66,11 @@ pub fn native_inbox_directory(storage: &EngineStorage) -> PathBuf {
 }
 
 impl NativeInbox {
+    pub(super) fn project_settings_changed(&self) {
+        self.observed.send_modify(|_| {});
+        self.wake();
+    }
+
     pub(super) fn configured(service: &Service) -> Result<Option<Self>, ServiceError> {
         let Some(enabled) = env::var_os("NUCLEUS_RUST_NATIVE_INBOX") else {
             return Ok(None);
@@ -156,8 +161,7 @@ impl Service {
     pub(super) fn inbox_changed(&self) {
         if let Some(inbox) = &self.native_inbox {
             self.title_wake.notify_one();
-            inbox.observed.send_modify(|_| {});
-            inbox.wake();
+            inbox.project_settings_changed();
         }
     }
 

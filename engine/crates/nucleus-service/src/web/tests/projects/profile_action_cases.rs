@@ -284,18 +284,14 @@ async fn profile_actions_require_a_reason_and_verified_actor() {
             StatusCode::BAD_REQUEST
         );
     }
-    let scratch = registry
-        .inline_command(
-            SCRATCH_AGENT,
-            caller_request(
-                &registry.api,
-                Method::POST,
-                PAUSE,
-                SCRATCH_AGENT,
-                pause_edit("record", now_ms() + 60_000),
-            ),
-        )
-        .await;
+    let scratch = caller_request(
+        &registry.api,
+        Method::POST,
+        PAUSE,
+        SCRATCH_AGENT,
+        pause_edit("record", now_ms() + 60_000),
+    )
+    .await;
     assert_eq!(scratch.status(), StatusCode::FORBIDDEN);
     assert_eq!(read(&registry, SETTINGS).await, before);
     assert_eq!(read(&registry, PAUSES).await["limitedGroups"], json!({}));
@@ -331,7 +327,7 @@ async fn assert_stale_proof(registry: Registry, path: &str, body: Value) {
         state.enrolled_planners.clear();
         registry.archived.store(true, Ordering::Relaxed);
     }
-    let response = registry.inline_command(PLANNER, request).await;
+    let response = request.await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(read(&registry, SETTINGS).await, before);
     assert_eq!(read(&registry, PAUSES).await["limitedGroups"], json!({}));

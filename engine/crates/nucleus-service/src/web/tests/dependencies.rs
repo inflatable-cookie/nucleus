@@ -180,17 +180,6 @@ async fn dependencies_admit_resolve_and_edit_without_host_reads() {
             .body(Body::from(clear.to_string()))
             .unwrap(),
     );
-    tokio::pin!(request);
-    tokio::select! {
-        biased;
-        () = service.enrollment_wake.notified() => {}
-        _ = &mut request => panic!("unverified request finished before enrollment"),
-    }
-    assert_eq!(
-        service.take_enrollment().await.as_deref(),
-        Some("unrelated-planner")
-    );
-    service.complete_enrollment("unrelated-planner").await;
     assert_eq!(request.await.unwrap().status(), StatusCode::FORBIDDEN);
     let same = json!({"set_dependencies":{"version":dependent.version,"depends_on":["#1"]}});
     assert_eq!(

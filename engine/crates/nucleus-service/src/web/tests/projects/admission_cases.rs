@@ -83,7 +83,6 @@ async fn assert_destination_binding(registry: &Registry, task_id: &str, origin: 
         );
         assert!(state.planner_candidates_for("product").is_empty());
     }
-    assert!(service.take_enrollment().await.is_none());
 
     service
         .command(

@@ -534,14 +534,6 @@ async fn enrolled_fixture(
             .body(Body::empty())
             .unwrap(),
     );
-    tokio::pin!(request);
-    tokio::select! {
-        biased;
-        () = service.enrollment_wake.notified() => {}
-        _ = &mut request => panic!("planner request finished before enrollment"),
-    }
-    assert_eq!(service.take_enrollment().await.as_deref(), Some("planner"));
-    service.complete_enrollment("planner").await;
     assert_eq!(request.await.unwrap().status(), StatusCode::OK);
     drop(api);
     let service = Arc::try_unwrap(service)

@@ -387,6 +387,8 @@ impl RegisteredProject {
     }
 }
 
+/// A clone shares the connection, shell cache and host traffic accounting.
+#[derive(Clone)]
 pub struct T3 {
     #[cfg(any(test, feature = "loopback-fixture"))]
     fixture_quiet_processes: bool,

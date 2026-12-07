@@ -4,10 +4,9 @@ use nucleus_core::{
 };
 use nucleus_hosts::{NoticeAuthorization, NoticeOutcome, NoticeState, T3};
 use nucleus_store::TaskRow;
-use tokio::time::Instant;
 
 use crate::pass::{DispatchPermit, DispatchTarget};
-use crate::{Service, ServiceError, State, event, schedule::Priority};
+use crate::{Service, ServiceError, State, event};
 
 pub(super) enum MergeHoldStanding {
     Origin,
@@ -43,13 +42,7 @@ impl State {
 
 impl Service {
     pub(super) fn planner_routes_changed(&self, state: &mut State) {
-        let now = Instant::now();
-        for id in &state.planner_notice_waiters {
-            state.schedule.wake(id, now, Priority::Wake);
-        }
-        self.wake.notify_one();
-        self.tell_wake.notify_one();
-        self.project_changes.send_replace(());
+        self.project_wakes().routes_changed(state);
     }
 
     pub(super) async fn planner_notice_target(

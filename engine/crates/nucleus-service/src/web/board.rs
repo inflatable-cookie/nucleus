@@ -848,7 +848,7 @@ async fn authorize_browser(
     let now = now_ms();
     let (session, refresh, revoked) = board.authenticate_cookie(&key, now).await?;
     request.extensions_mut().insert(session.authority);
-    let scope = session.scope.for_request();
+    let scope = session.scope;
     super::reauthorize_controller(&api, &scope).await?;
     request.extensions_mut().insert(scope.clone());
     request.extensions_mut().insert(BrowserSession {

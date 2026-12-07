@@ -243,43 +243,7 @@ impl Registry {
     }
 
     async fn enroll(&self, actor: &str) {
-        self.start_contact(actor).await;
-        self.service.complete_enrollment(actor).await;
-    }
-
-    async fn start_contact(&self, actor: &str) {
-        let mut state = self.service.state.lock().await;
-        assert!(matches!(
-            self.service.request_enrollment(&mut state, actor),
-            ServiceError::PlannerEnrollmentPending { .. }
-        ));
-        drop(state);
-        self.service.enrollment_wake.notified().await;
-        self.take_requested(actor).await;
-    }
-
-    async fn inline_command<F: std::future::Future>(&self, actor: &str, command: F) -> F::Output {
-        tokio::pin!(command);
-        // Poll the request until it queues proof. Complete the real checkout and
-        // host proof before polling the request again, even on a loaded runner.
-        tokio::select! {
-            biased;
-            () = self.service.enrollment_wake.notified() => {}
-            _ = &mut command => panic!("cold request completed before it queued enrollment"),
-        }
-        self.take_requested(actor).await;
-        self.service.complete_enrollment(actor).await;
-        command.await
-    }
-
-    async fn take_requested(&self, actor: &str) {
-        let requested = self
-            .service
-            .take_enrollment()
-            .await
-            .expect("one queued proof");
-        assert_eq!(requested, actor);
-        assert!(self.service.take_enrollment().await.is_none());
+        self.service.ensure_enrolled(actor).await.unwrap();
     }
 
     async fn task(&self, actor: &str, id: &str) -> Task {
@@ -1920,11 +1884,6 @@ async fn assert_board_reauthorized(board: &Router, cookie: &str, task_id: &str) 
     let list = json_body(tasks).await;
     assert_eq!(list.as_array().unwrap().len(), 1);
     assert_eq!(list[0]["identity"]["id"], task_id);
-}
-
-fn spawn_enrollments(service: &Arc<Service>) -> tokio::task::JoinHandle<()> {
-    let service = Arc::clone(service);
-    tokio::spawn(async move { service.watch_enrollments().await })
 }
 
 async fn acp_call(

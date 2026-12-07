@@ -1,27 +1,136 @@
-use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
-use nucleus_hosts::{HostError, PlannerIdentity, RepositoryProject, ThreadHint};
-use nucleus_store::{ProjectSettings, Projects, RepositorySettings, StorageError};
+use futures_util::{
+    FutureExt,
+    future::{BoxFuture, Shared},
+};
+use nucleus_hosts::{HostError, PlannerIdentity, RepositoryProject, T3, ThreadHint};
+use nucleus_store::{ProjectSettings, Projects, RepositorySettings, SettingsFile, StorageError};
 use sha2::{Digest, Sha256};
-use tokio::{sync::watch, time::Instant};
-
-use crate::{
-    ControllerScope, PlannerEnrollmentWait, Service, ServiceError, State,
-    project::discover_repository,
+use tokio::{
+    sync::{Notify, RwLock, Semaphore, watch},
+    time::Instant,
 };
 
+use crate::{
+    ControllerScope, Service, ServiceError, State,
+    diagnostics::StateMutex,
+    native_inbox::NativeInbox,
+    project::{LocalGit, discover_repository},
+    schedule::Priority,
+};
+
+pub(super) const DISCOVERY_CONCURRENCY: usize = 4;
 const MAX_PENDING: usize = 128;
 const RETRY_DELAY: Duration = Duration::from_secs(5);
+const VERIFICATION_WAIT: Duration = Duration::from_secs(15);
+const CLOSED_THREAD: &str = "The T3 planner thread is archived or gone.";
+const CHANGED_IDENTITY: &str =
+    "The T3 planner identity changed during verification. Retry shortly.";
 
-/// A request waits on this actor's queued proof of the exact thread and checkout.
-fn pending(finished: &watch::Sender<()>, started_at: Option<Instant>) -> ServiceError {
-    ServiceError::PlannerEnrollmentPending {
-        waits: vec![PlannerEnrollmentWait::new(finished.subscribe(), started_at)],
+type Verification = Shared<BoxFuture<'static, Result<(), EnrollmentFailure>>>;
+
+#[derive(Default)]
+pub(super) struct EnrollmentCache(HashMap<String, Contact>);
+
+enum Contact {
+    Checking {
+        verification: Verification,
+        observed: Option<Box<ThreadHint>>,
+    },
+    Failed {
+        epoch: u64,
+        until: Instant,
+        failure: EnrollmentFailure,
+    },
+}
+
+#[derive(Clone, Copy)]
+enum EnrollmentFailure {
+    Refused(&'static str),
+    Unavailable(&'static str),
+    Host(HostError),
+    Deadline,
+    Capacity,
+    AuthorityChanged,
+}
+
+impl From<ServiceError> for EnrollmentFailure {
+    fn from(error: ServiceError) -> Self {
+        match error {
+            ServiceError::PlannerEnrollmentRefused(reason) => Self::Refused(reason),
+            ServiceError::PlannerEnrollmentUnavailable(CHANGED_IDENTITY) => Self::AuthorityChanged,
+            ServiceError::PlannerEnrollmentUnavailable(reason) => Self::Unavailable(reason),
+            ServiceError::Settings(StorageError::InvalidSettings(_)) => Self::Refused(
+                "The GitHub repository is already bound to a different checkout or T3 project.",
+            ),
+            ServiceError::Host(error) => Self::Host(error),
+            _ => Self::Unavailable("Nucleus could not save the Projects binding. Retry shortly."),
+        }
     }
 }
 
-#[derive(Default)]
-pub(super) struct Enrollments(BTreeMap<String, Contact>);
+impl From<EnrollmentFailure> for ServiceError {
+    fn from(failure: EnrollmentFailure) -> Self {
+        match failure {
+            EnrollmentFailure::Refused(reason) => Self::PlannerEnrollmentRefused(reason),
+            EnrollmentFailure::Unavailable(reason) => Self::PlannerEnrollmentUnavailable(reason),
+            EnrollmentFailure::Host(_) => Self::PlannerEnrollmentUnavailable(
+                "Nucleus could not save the Projects binding. Retry shortly.",
+            ),
+            EnrollmentFailure::Deadline => Self::PlannerEnrollmentUnavailable(
+                "T3 planner and repository verification exceeded the request deadline. Retry the request.",
+            ),
+            EnrollmentFailure::Capacity => Self::PlannerEnrollmentUnavailable(
+                "The T3 enrollment queue is full. Retry shortly.",
+            ),
+            EnrollmentFailure::AuthorityChanged => Self::PlannerEnrollmentUnavailable(
+                "The T3 project or planner proof changed during verification. Retry shortly.",
+            ),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum EnrollmentUse {
+    Controller,
+    ActiveRoute,
+    SavedRoute,
+    DeliveryRoute,
+}
+
+/// Owns an attempt so a request timing out cannot interrupt a Projects write.
+struct EnrollmentAttempt {
+    state: Arc<StateMutex>,
+    project_writes: Arc<RwLock<()>>,
+    discovery: Arc<Semaphore>,
+    host: T3,
+    git: LocalGit,
+    settings: SettingsFile,
+    acp_provider: String,
+    wakes: ProjectWakes,
+    _profile: Arc<std::os::fd::OwnedFd>,
+}
+
+pub(super) struct ProjectWakes {
+    pub(super) title: Arc<Notify>,
+    tell: Arc<Notify>,
+    routes: watch::Sender<()>,
+    pub(super) scheduler: Arc<Notify>,
+    pub(super) inbox: Option<Arc<NativeInbox>>,
+}
+
+impl ProjectWakes {
+    pub(super) fn routes_changed(&self, state: &mut State) {
+        let now = Instant::now();
+        for id in &state.planner_notice_waiters {
+            state.schedule.wake(id, now, Priority::Wake);
+        }
+        self.scheduler.notify_one();
+        self.tell.notify_one();
+        self.routes.send_replace(());
+    }
+}
 
 #[derive(Default)]
 struct EnrollmentTiming {
@@ -32,46 +141,14 @@ struct EnrollmentTiming {
 }
 
 impl EnrollmentTiming {
-    async fn lock_state<'a>(&mut self, service: &'a Service) -> crate::diagnostics::StateGuard<'a> {
+    async fn lock_state<'a>(
+        &mut self,
+        state: &'a StateMutex,
+    ) -> crate::diagnostics::StateGuard<'a> {
         let start = Instant::now();
-        let state = service.state.lock().await;
+        let state = state.lock().await;
         self.state_wait += start.elapsed();
         state
-    }
-}
-
-enum Contact {
-    Requested {
-        finished: watch::Sender<()>,
-        binding: Option<Box<PlannerBinding>>,
-        requested_ms: u64,
-    },
-    Checking {
-        finished: watch::Sender<()>,
-        /// When the worker began the exact checks, so each proof keeps its own budget.
-        started_at: Instant,
-        requested_ms: u64,
-        binding: Option<Box<PlannerBinding>>,
-        observed: Option<Box<ThreadHint>>,
-    },
-    Refused {
-        until: Instant,
-        failure: EnrollmentFailure,
-    },
-}
-
-#[derive(Clone, Copy)]
-enum EnrollmentFailure {
-    Refused(&'static str),
-    Unavailable(&'static str),
-}
-
-impl From<EnrollmentFailure> for ServiceError {
-    fn from(failure: EnrollmentFailure) -> Self {
-        match failure {
-            EnrollmentFailure::Refused(reason) => Self::PlannerEnrollmentRefused(reason),
-            EnrollmentFailure::Unavailable(reason) => Self::PlannerEnrollmentUnavailable(reason),
-        }
     }
 }
 
@@ -80,6 +157,25 @@ pub(super) struct EnrolledPlanner {
     pub(super) identity: PlannerIdentity,
     pub(super) verified_at: Instant,
     binding: Option<PlannerBinding>,
+}
+
+impl EnrolledPlanner {
+    fn matches_host_snapshot(&self, host: &T3) -> bool {
+        let Some(binding) = &self.binding else {
+            return false;
+        };
+        host.cached_thread_identity(&self.identity.id)
+            .is_ok_and(|identity| identity.as_ref() == Some(&self.identity))
+            && host
+                .cached_project(&binding.native_project)
+                .is_ok_and(|project| {
+                    std::path::Path::new(&project.root) == binding.checkout
+                        && project.origin_key.is_none_or(|origin| {
+                            origin
+                                .eq_ignore_ascii_case(&format!("github.com/{}", binding.repository))
+                        })
+                })
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -137,11 +233,6 @@ impl State {
             repository: repo.origin.clone(),
             base: repo.base.clone(),
         })
-    }
-
-    fn active_planner_binding(&self, actor: &str) -> Option<PlannerBinding> {
-        self.settings.planner_route(actor)?;
-        self.planner_binding(actor)
     }
 
     pub(super) fn planner_candidates_for(&self, project: &str) -> Vec<String> {
@@ -244,6 +335,21 @@ impl State {
             .then_some((id, repository))
     }
 
+    pub(super) fn invalidate_planner_authority(&mut self) {
+        self.planner_authority_epoch += 1;
+        // Attempts from the previous epoch recheck. Completed proofs can carry
+        // forward when the registry still authorizes their exact binding.
+        self.enrolled_planners.retain(|actor, proof| {
+            match self.settings.registered_planner_route(actor) {
+                Some((project, repo)) => proof
+                    .binding
+                    .as_ref()
+                    .is_some_and(|binding| binding.matches(project, repo)),
+                None => proof.binding.is_none(),
+            }
+        });
+    }
+
     pub(super) fn invalidate_enrolled_planner(&mut self, hint: &ThreadHint) -> bool {
         let changed = self
             .enrolled_planners
@@ -251,25 +357,41 @@ impl State {
             .is_some_and(|planner| hint.is_identity_change(Some(&planner.identity)));
         if changed {
             self.enrolled_planners.remove(&hint.thread);
-            self.planner_authority_epoch += 1;
         }
-        if let Some(Contact::Checking { observed, .. }) = self.enrollments.0.get_mut(&hint.thread) {
-            // Compare the shell identity to the exact read before publishing.
-            // Keep a closure even if a later update arrives during this attempt.
+        if let Some(Contact::Checking { observed, .. }) =
+            self.enrollment_cache.0.get_mut(&hint.thread)
+        {
+            // Preserve closure evidence even if another update arrives during the attempt.
             if hint.is_identity_change(None) && !observed.as_ref().is_some_and(|hint| hint.closed())
             {
                 *observed = Some(Box::new(hint.clone()));
             }
-        } else if hint.closed() && self.settings.planner_route(&hint.thread).is_some() {
-            self.enrollments.0.insert(
+        } else if hint.closed()
+            && self
+                .settings
+                .registered_planner_route(&hint.thread)
+                .is_some()
+        {
+            self.enrollment_cache.0.insert(
                 hint.thread.clone(),
-                Contact::Refused {
+                Contact::Failed {
+                    epoch: self.planner_authority_epoch,
                     until: Instant::now() + RETRY_DELAY,
-                    failure: EnrollmentFailure::Refused(
-                        "The T3 planner thread is archived or gone.",
-                    ),
+                    failure: EnrollmentFailure::Refused(CLOSED_THREAD),
                 },
             );
+        } else if !hint.closed()
+            && hint.is_identity_change(None)
+            && matches!(
+                self.enrollment_cache.0.get(&hint.thread),
+                Some(Contact::Failed {
+                    failure: EnrollmentFailure::Refused(CLOSED_THREAD),
+                    ..
+                })
+            )
+        {
+            // A live identity supersedes the closure. It still needs proof.
+            self.enrollment_cache.0.remove(&hint.thread);
         }
         changed
     }
@@ -285,29 +407,25 @@ pub(crate) struct PlanningRepository {
 }
 
 impl Service {
-    pub(super) fn require_controller(
-        &self,
-        state: &mut State,
-        actor: &str,
-    ) -> Result<(), ServiceError> {
+    pub(super) fn require_controller(state: &State, actor: &str) -> Result<(), ServiceError> {
         if state.verified_controller(actor) {
             Ok(())
         } else {
-            Err(self.request_enrollment(state, actor))
+            Err(ServiceError::PlannerAuthorityRefused)
         }
     }
 
-    /// Resolve an admission's local route, or queue one proof for a new T3 caller.
+    /// Resolve an admission's local route after proving the caller.
     pub(crate) fn planning_repository(
         &self,
-        state: &mut State,
+        state: &State,
         scope: &ControllerScope,
         selector: Option<&str>,
         origin: Option<&str>,
         mcp: bool,
     ) -> Result<PlanningRepository, ServiceError> {
         if let Some(actor) = scope.actor() {
-            self.require_controller(state, actor)?;
+            Self::require_controller(state, actor)?;
         }
         self.resolve_admission_route(state, scope, selector, origin, mcp)
     }
@@ -446,229 +564,228 @@ impl Service {
         })
     }
 
-    /// A completed negative check can settle this recipient while a later demand
-    /// refreshes its saved binding on the enrollment worker's retry cadence.
-    pub(super) fn request_tell_enrollment(
-        &self,
-        state: &mut State,
-        actor: &str,
-    ) -> Option<ServiceError> {
-        let checked = matches!(
-            state.enrollments.0.get(actor),
-            Some(Contact::Refused { until, .. }) if Instant::now() < *until
-        );
-        let result = self.request_enrollment(state, actor);
-        (!checked).then_some(result)
-    }
-
-    pub(super) fn request_enrollment(&self, state: &mut State, actor: &str) -> ServiceError {
-        let now = Instant::now();
-        match state.enrollments.0.get(actor) {
-            Some(Contact::Refused { until, failure }) if now < *until => return (*failure).into(),
-            Some(Contact::Requested { finished, .. }) => return pending(finished, None),
-            Some(Contact::Checking {
-                finished,
-                started_at,
-                ..
-            }) => return pending(finished, Some(*started_at)),
-            _ => {}
-        }
-        let binding = state.active_planner_binding(actor).map(Box::new);
-        let contacts = &mut state.enrollments.0;
-        if contacts.len() >= MAX_PENDING {
-            contacts.retain(
-                |_, contact| !matches!(contact, Contact::Refused { until, .. } if now >= *until),
-            );
-            if contacts.len() >= MAX_PENDING {
-                return ServiceError::PlannerEnrollmentUnavailable(
-                    "The T3 enrollment queue is full. Retry shortly.",
-                );
-            }
-        }
-        let (finished, wait) = watch::channel(());
-        let queued = PlannerEnrollmentWait::new(wait, None);
-        contacts.insert(
-            actor.into(),
-            Contact::Requested {
-                binding,
-                requested_ms: crate::now_ms(),
-                finished,
-            },
-        );
-        self.enrollment_wake.notify_one();
-        ServiceError::PlannerEnrollmentPending {
-            waits: vec![queued],
+    pub(super) fn project_wakes(&self) -> ProjectWakes {
+        ProjectWakes {
+            title: self.title_wake.clone(),
+            tell: self.tell_wake.clone(),
+            routes: self.project_changes.clone(),
+            scheduler: self.wake.clone(),
+            inbox: self.native_inbox.clone(),
         }
     }
 
-    pub(super) async fn watch_enrollments(&self) {
-        loop {
-            self.enrollment_wake.notified().await;
-            loop {
-                self.host.wait_for_requests().await;
-                let Some(actor) = self.take_enrollment().await else {
-                    break;
-                };
-                self.complete_enrollment(&actor).await;
+    pub(super) async fn ensure_enrolled(&self, actor: &str) -> Result<(), ServiceError> {
+        self.enrollment(actor, EnrollmentUse::Controller).await?;
+        Ok(())
+    }
+
+    /// A negative result settles this broadcast recipient. An exhausted wait
+    /// fails the broadcast before any receipts are written.
+    pub(super) async fn verify_broadcast_recipient(&self, actor: &str) -> Result<(), ServiceError> {
+        match self.enrollment(actor, EnrollmentUse::ActiveRoute).await {
+            Err(failure @ (EnrollmentFailure::Deadline | EnrollmentFailure::Capacity)) => {
+                Err(failure.into())
             }
+            _ => Ok(()),
         }
     }
 
-    pub(super) async fn take_enrollment(&self) -> Option<String> {
-        let mut state = self.state.lock().await;
-        let (actor, contact) = state
-            .enrollments
-            .0
-            .iter_mut()
-            .find(|(_, contact)| matches!(contact, Contact::Requested { .. }))?;
-        let Contact::Requested {
-            finished,
-            binding,
-            requested_ms,
-        } = contact
-        else {
-            return None;
-        };
-        let started = finished.clone();
-        let started_at = Instant::now();
-        *contact = Contact::Checking {
-            finished: started.clone(),
-            started_at,
-            requested_ms: *requested_ms,
-            binding: binding.take(),
-            observed: None,
-        };
-        // A request that waited only for the worker to start now waits for the proofs.
-        started.send_replace(());
-        Some(actor.clone())
-    }
-
-    pub(super) async fn complete_enrollment(&self, actor: &str) {
-        let (binding, requested_ms) = {
-            let state = self.state.lock().await;
-            let Some(Contact::Checking {
-                binding,
-                requested_ms,
-                ..
-            }) = state.enrollments.0.get(actor)
-            else {
-                return;
-            };
-            (
-                binding
-                    .clone()
-                    .or_else(|| state.active_planner_binding(actor).map(Box::new)),
-                *requested_ms,
-            )
-        };
-        let result = self
-            .verify_enrollment(actor, binding.as_deref(), requested_ms)
-            .await;
-        let mut state = self.state.lock().await;
-        let failure = match result {
-            Ok(()) => {
-                state.enrollments.0.remove(actor);
-                return;
-            }
-            Err(ServiceError::PlannerEnrollmentRefused(reason)) => {
-                EnrollmentFailure::Refused(reason)
-            }
-            Err(ServiceError::PlannerEnrollmentUnavailable(reason)) => {
-                EnrollmentFailure::Unavailable(reason)
-            }
-            Err(ServiceError::Settings(StorageError::InvalidSettings(_))) => {
-                EnrollmentFailure::Refused(
-                    "The GitHub repository is already bound to a different checkout or T3 project.",
-                )
-            }
-            Err(_) => EnrollmentFailure::Unavailable(
-                "Nucleus could not save the Projects binding. Retry shortly.",
-            ),
-        };
-        state.enrollments.0.insert(
-            actor.into(),
-            Contact::Refused {
-                until: Instant::now() + RETRY_DELAY,
-                failure,
-            },
-        );
-    }
-
-    /// A persisted route is a candidate until checked against the exact thread and checkout.
     pub(super) async fn check_registered_planner(&self, actor: &str) -> Result<bool, ServiceError> {
-        if self
-            .state
-            .lock()
+        self.check_saved_planner(actor, EnrollmentUse::DeliveryRoute)
             .await
-            .settings
-            .planner_route(actor)
-            .is_none()
-        {
-            return Ok(false);
-        }
-        Ok(self.check_cleanup_planner(actor).await?
-            && self
-                .state
-                .lock()
-                .await
-                .live_planner_project(actor)
-                .is_some())
     }
 
     pub(super) async fn check_cleanup_planner(&self, actor: &str) -> Result<bool, ServiceError> {
-        let requested_ms = crate::now_ms();
-        let binding = {
-            let mut state = self.state.lock().await;
-            let Some(binding) = state.planner_binding(actor) else {
-                return Ok(false);
-            };
-            if matches!(
-                state.enrollments.0.get(actor),
-                Some(Contact::Requested { .. } | Contact::Checking { .. })
-            ) {
-                return Err(HostError::Uncertain.into());
+        self.check_saved_planner(actor, EnrollmentUse::SavedRoute)
+            .await
+    }
+
+    async fn check_saved_planner(
+        &self,
+        actor: &str,
+        usage: EnrollmentUse,
+    ) -> Result<bool, ServiceError> {
+        match self.enrollment(actor, usage).await {
+            Ok(verified) => Ok(verified),
+            Err(EnrollmentFailure::Refused(CLOSED_THREAD)) => Ok(false),
+            Err(_)
+                if self
+                    .state
+                    .lock()
+                    .await
+                    .settings
+                    .registered_planner_route(actor)
+                    .is_none() =>
+            {
+                Ok(false)
             }
-            state.enrollments.0.insert(
-                actor.into(),
-                Contact::Checking {
-                    finished: watch::channel(()).0,
-                    started_at: Instant::now(),
-                    requested_ms,
-                    binding: None,
-                    observed: None,
-                },
-            );
-            binding
+            Err(EnrollmentFailure::Host(error)) => Err(error.into()),
+            Err(_) => Err(HostError::Uncertain.into()),
+        }
+    }
+
+    async fn enrollment(
+        &self,
+        actor: &str,
+        usage: EnrollmentUse,
+    ) -> Result<bool, EnrollmentFailure> {
+        tokio::time::timeout(VERIFICATION_WAIT, async {
+            let mut checked = false;
+            loop {
+                let verification = {
+                    let mut state = self.state.lock().await;
+                    let active = state.settings.planner_route(actor).is_some();
+                    let saved = state.settings.registered_planner_route(actor).is_some();
+                    match usage {
+                        EnrollmentUse::Controller if saved && !active => {
+                            return Err(EnrollmentFailure::Refused(
+                                "The GitHub repository is already bound to a different checkout or T3 project.",
+                            ));
+                        }
+                        EnrollmentUse::ActiveRoute | EnrollmentUse::DeliveryRoute if !active => {
+                            return Ok(false);
+                        }
+                        EnrollmentUse::SavedRoute if !saved => return Ok(false),
+                        _ => {}
+                    }
+                    // When delivery or cleanup lacks current shell evidence,
+                    // it joins verification to recheck the exact route.
+                    if state.verified_cleanup_controller(actor)
+                        && (checked
+                            || matches!(usage, EnrollmentUse::Controller | EnrollmentUse::ActiveRoute)
+                            || state.enrolled_planners[actor].matches_host_snapshot(&self.host))
+                    {
+                        return Ok(true);
+                    }
+                    self.enrollment_flight(&mut state, actor)?
+                };
+                match verification.await {
+                    Ok(()) => checked = true,
+                    Err(EnrollmentFailure::AuthorityChanged) => checked = false,
+                    Err(failure) => return Err(failure),
+                }
+                // Recheck the route after the flight. A registry edit can also
+                // invalidate a proof between its publication and this wake.
+            }
+        })
+        .await
+        .map_err(|_| EnrollmentFailure::Deadline)?
+    }
+
+    fn enrollment_flight(
+        &self,
+        state: &mut State,
+        actor: &str,
+    ) -> Result<Verification, EnrollmentFailure> {
+        let now = Instant::now();
+        let epoch = state.planner_authority_epoch;
+        match state.enrollment_cache.0.get(actor) {
+            Some(Contact::Checking { verification, .. }) => return Ok(verification.clone()),
+            Some(Contact::Failed {
+                epoch: checked,
+                until,
+                failure,
+            }) if *checked == epoch && now < *until => return Err(*failure),
+            _ => {}
+        }
+        let binding = state.planner_binding(actor);
+        let cache = &mut state.enrollment_cache.0;
+        if cache.len() >= MAX_PENDING {
+            cache.retain(|_, contact| match contact {
+                Contact::Checking { .. } => true,
+                Contact::Failed {
+                    epoch: checked,
+                    until,
+                    ..
+                } => *checked == epoch && now < *until,
+            });
+            if cache.len() >= MAX_PENDING {
+                return Err(EnrollmentFailure::Capacity);
+            }
+        }
+        let attempt = EnrollmentAttempt {
+            state: self.state.clone(),
+            project_writes: self.project_writes.clone(),
+            discovery: self.enrollment_git.clone(),
+            host: self.host.clone(),
+            git: self.git.clone(),
+            settings: self.settings.clone(),
+            acp_provider: self.acp_provider.clone(),
+            wakes: self.project_wakes(),
+            _profile: self.profile_lock.clone(),
         };
+        let actor = actor.to_owned();
+        let work = tokio::spawn(attempt.run(actor.clone(), binding, epoch, crate::now_ms()));
+        let verification = async move {
+            work.await.unwrap_or(Err(EnrollmentFailure::Unavailable(
+                "Nucleus could not finish T3 planner verification. Retry shortly.",
+            )))
+        }
+        .boxed()
+        .shared();
+        cache.insert(
+            actor,
+            Contact::Checking {
+                verification: verification.clone(),
+                observed: None,
+            },
+        );
+        Ok(verification)
+    }
+}
+
+impl EnrollmentAttempt {
+    async fn run(
+        self,
+        actor: String,
+        binding: Option<PlannerBinding>,
+        epoch: u64,
+        requested_ms: u64,
+    ) -> Result<(), EnrollmentFailure> {
         let result = self
-            .verify_enrollment(actor, Some(&binding), requested_ms)
+            .verify_enrollment(&actor, binding.as_ref(), epoch, requested_ms)
             .await;
         let mut state = self.state.lock().await;
-        state.enrollments.0.remove(actor);
-        if result.is_ok() {
-            return Ok(state.registered_planner_project(actor) == Some(binding.project.as_str()));
+        let observed = match state.enrollment_cache.0.remove(&actor) {
+            Some(Contact::Checking { observed, .. }) => observed,
+            _ => None,
+        };
+        let result = if observed.is_some_and(|hint| hint.closed()) {
+            Err(EnrollmentFailure::Refused(CLOSED_THREAD))
+        } else if state.planner_authority_epoch != epoch {
+            Err(EnrollmentFailure::AuthorityChanged)
+        } else {
+            result.map_err(EnrollmentFailure::from)
+        };
+        if let Err(failure) = result
+            && !matches!(failure, EnrollmentFailure::AuthorityChanged)
+        {
+            if binding.is_some() && state.enrolled_planners.remove(&actor).is_some() {
+                self.wakes.routes_changed(&mut state);
+            }
+            state.enrollment_cache.0.insert(
+                actor,
+                Contact::Failed {
+                    epoch,
+                    until: Instant::now() + RETRY_DELAY,
+                    failure,
+                },
+            );
         }
-        if state.enrolled_planners.remove(actor).is_some() {
-            self.planner_routes_changed(&mut state);
-        }
-        if state.planner_binding(actor).is_none() {
-            return Ok(false);
-        }
-        Err(match result {
-            Err(ServiceError::Settings(error)) => error.into(),
-            Err(ServiceError::Host(error)) => error.into(),
-            _ => HostError::Uncertain.into(),
-        })
+        result
     }
 
     async fn verify_enrollment(
         &self,
         actor: &str,
         binding: Option<&PlannerBinding>,
+        epoch: u64,
         requested_ms: u64,
     ) -> Result<(), ServiceError> {
         let mut timing = EnrollmentTiming::default();
-        let result = self.resolve_enrollment(actor, binding, &mut timing).await;
+        let result = self
+            .resolve_enrollment(actor, binding, epoch, &mut timing)
+            .await;
         let outcome = result
             .as_ref()
             .map_or_else(|error| format!("failed: {error}"), |()| "bound".to_owned());
@@ -689,14 +806,15 @@ impl Service {
         &self,
         actor: &str,
         binding: Option<&PlannerBinding>,
+        epoch: u64,
         timing: &mut EnrollmentTiming,
     ) -> Result<(), ServiceError> {
+        self.host.wait_for_requests().await;
         if !self.host.projects_synchronized() {
             return Err(ServiceError::PlannerEnrollmentUnavailable(
                 "The T3 project snapshot has not synchronized. Retry shortly.",
             ));
         }
-        let epoch = timing.lock_state(self).await.planner_authority_epoch;
         let planner = self.host.planner_identity(actor).await.map_err(|error| {
             if binding.is_some() {
                 return ServiceError::Host(error);
@@ -725,14 +843,14 @@ impl Service {
             return Err(ServiceError::PlannerEnrollmentRefused(reason));
         }
         let planner = planner.ok_or(ServiceError::Input)?;
-        if planner.provider_instance_id.as_deref() == Some(self.acp_provider()) {
+        if planner.provider_instance_id.as_deref() == Some(self.acp_provider.as_str()) {
             return Err(ServiceError::PlannerEnrollmentRefused(
                 "Submit from a top-level T3 planner thread.",
             ));
         }
         let known_project = binding.is_some()
             || timing
-                .lock_state(self)
+                .lock_state(&self.state)
                 .await
                 .has_native_project(&planner.project_id);
         let registered = match self.host.cached_project(&planner.project_id) {
@@ -764,14 +882,22 @@ impl Service {
         };
         let checkout = PathBuf::from(registered.root);
         let git = self.git.clone();
-        let mut repository =
-            tokio::task::spawn_blocking(move || discover_repository(checkout, &git))
-                .await
-                .map_err(|_| {
-                    ServiceError::PlannerEnrollmentUnavailable(
-                        "Nucleus could not inspect the registered Git checkout. Retry shortly.",
-                    )
-                })??;
+        let permit = self
+            .discovery
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("discovery semaphore stays open");
+        let mut repository = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            discover_repository(checkout, &git)
+        })
+        .await
+        .map_err(|_| {
+            ServiceError::PlannerEnrollmentUnavailable(
+                "Nucleus could not inspect the registered Git checkout. Retry shortly.",
+            )
+        })??;
         timing.checkout = Some(crate::now_ms());
         repository.host_project = Some(planner.project_id.clone());
         repository.host_project_title = host_project_title(registered.title);
@@ -790,24 +916,21 @@ impl Service {
         timing: &mut EnrollmentTiming,
     ) -> Result<(), ServiceError> {
         let _projects = self.project_writes.write().await;
-        let mut state = timing.lock_state(self).await;
+        let mut state = timing.lock_state(&self.state).await;
         if let Some(Contact::Checking {
             observed: Some(hint),
             ..
-        }) = state.enrollments.0.get(&planner.id)
+        }) = state.enrollment_cache.0.get(&planner.id)
         {
             if hint.closed() {
-                return Err(ServiceError::PlannerEnrollmentRefused(
-                    "The T3 planner thread is archived or gone.",
-                ));
+                return Err(ServiceError::PlannerEnrollmentRefused(CLOSED_THREAD));
             }
             if hint.is_identity_change(Some(&planner)) {
-                return Err(ServiceError::PlannerEnrollmentUnavailable(
-                    "The T3 planner identity changed during verification. Retry shortly.",
-                ));
+                return Err(ServiceError::PlannerEnrollmentUnavailable(CHANGED_IDENTITY));
             }
         }
         if state.planner_authority_epoch != epoch
+            || state.planner_binding(&planner.id).as_ref() != binding
             || repository.as_ref().is_some_and(|repo| {
                 !self
                     .host
@@ -829,8 +952,7 @@ impl Service {
             return Ok(());
         };
         if let Some(binding) = binding {
-            if state.planner_binding(&planner.id).as_ref() != Some(binding)
-                || binding.checkout != repository.path
+            if binding.checkout != repository.path
                 || !binding.repository.eq_ignore_ascii_case(&repository.origin)
                 || binding.base != repository.base
             {
@@ -846,7 +968,7 @@ impl Service {
                 })
             {
                 state.record_enrollment(planner, Some(binding.clone()));
-                self.planner_routes_changed(&mut state);
+                self.wakes.routes_changed(&mut state);
             }
             return Ok(());
         }
@@ -870,9 +992,9 @@ impl Service {
             .ok_or(ServiceError::Project)?;
         state.record_enrollment(planner, Some(binding));
         if changed {
-            self.project_settings_changed(&mut state);
+            self.wakes.settings_changed(&mut state);
         } else {
-            self.planner_routes_changed(&mut state);
+            self.wakes.routes_changed(&mut state);
         }
         Ok(())
     }
@@ -885,11 +1007,11 @@ impl Service {
         timing: &mut EnrollmentTiming,
     ) -> Result<(), ServiceError> {
         let _projects = self.project_writes.write().await;
-        let mut state = timing.lock_state(self).await;
+        let mut state = timing.lock_state(&self.state).await;
         if state.planner_authority_epoch != epoch
             || state.planner_binding(actor).as_ref() != Some(binding)
             || matches!(
-                state.enrollments.0.get(actor),
+                state.enrollment_cache.0.get(actor),
                 Some(Contact::Checking {
                     observed: Some(_),
                     ..
@@ -925,7 +1047,7 @@ impl Service {
         .map_err(|_| HostError::Uncertain)??;
         state.settings.projects = Some(snapshot.value);
         state.enrolled_planners.remove(&actor);
-        self.project_settings_changed(&mut state);
+        self.wakes.settings_changed(&mut state);
         Ok(())
     }
 }

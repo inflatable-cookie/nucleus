@@ -161,11 +161,7 @@ impl CleanupFixture {
             request = request.header("x-nucleus-t3-caller", actor);
         }
         let request = request.body(Body::from(body.to_string())).unwrap();
-        let service = self.service.clone();
-        let enrollments = tokio::spawn(async move { service.watch_enrollments().await });
         let response = api.oneshot(request).await.unwrap();
-        enrollments.abort();
-        assert!(enrollments.await.unwrap_err().is_cancelled());
         let (parts, body) = response.into_parts();
         let body = serde_json::from_slice(&to_bytes(body, 1024 * 1024).await.unwrap()).unwrap();
         (parts.status, body)

@@ -925,7 +925,7 @@ impl Service {
         state.refresh_allowance_clock();
         self.title_wake.notify_one();
         state.stop_owed |= stopped;
-        self.wake_settings_capacity(state);
+        wake_settings_capacity(state, &self.wake);
         self.settings_changes.send_replace(());
         stopped
     }
@@ -958,14 +958,14 @@ impl Service {
         match &edited {
             Ok((saved, true)) => {
                 state.settings.profiles = Some(Arc::new(saved.value.clone()));
-                self.wake_settings_capacity(state);
+                wake_settings_capacity(state, &self.wake);
             }
             Err(error) if error.may_have_published() => {
                 let profiles = read::<Profiles>(&self.settings)
                     .await
                     .map_or_else(|_| Profiles::default(), |saved| saved.value);
                 state.settings.profiles = Some(Arc::new(profiles));
-                self.wake_settings_capacity(state);
+                wake_settings_capacity(state, &self.wake);
             }
             _ => {}
         }
@@ -980,7 +980,7 @@ impl Service {
         now: u64,
     ) -> Result<Option<u64>, ServiceError> {
         let deadline = self.record_subscription_pause(state, group, until_ms, now)?;
-        self.wake_settings_capacity(state);
+        wake_settings_capacity(state, &self.wake);
         Ok(deadline)
     }
 
@@ -994,7 +994,7 @@ impl Service {
             return Err(ServiceError::FallbackPauseChanged);
         }
         self.profile_usage_changes.send_replace(());
-        self.wake_settings_capacity(state);
+        wake_settings_capacity(state, &self.wake);
         Ok(())
     }
 }
@@ -1102,18 +1102,31 @@ impl Service {
     }
 
     pub(crate) fn project_settings_changed(&self, state: &mut crate::State) {
-        state.planner_authority_epoch += 1;
-        state.observed_forge.clear();
-        self.title_wake.notify_one();
-        self.planner_routes_changed(state);
-        self.inbox_changed();
-        self.wake_settings_capacity(state);
+        state.invalidate_planner_authority();
+        self.project_wakes().settings_changed(state);
     }
+}
 
-    fn wake_settings_capacity(&self, state: &mut crate::State) {
-        let now = Instant::now();
-        for id in state.capacity_waiters.iter().map(|(_, _, _, id)| id).chain(
-            state.waits.iter().filter_map(|(id, wait)| {
+impl crate::enrollment::ProjectWakes {
+    pub(crate) fn settings_changed(&self, state: &mut crate::State) {
+        state.observed_forge.clear();
+        self.title.notify_one();
+        self.routes_changed(state);
+        if let Some(inbox) = &self.inbox {
+            inbox.project_settings_changed();
+        }
+        wake_settings_capacity(state, &self.scheduler);
+    }
+}
+
+fn wake_settings_capacity(state: &mut crate::State, wake: &tokio::sync::Notify) {
+    let now = Instant::now();
+    for id in
+        state
+            .capacity_waiters
+            .iter()
+            .map(|(_, _, _, id)| id)
+            .chain(state.waits.iter().filter_map(|(id, wait)| {
                 wait.reason
                     .is_some_and(|reason| {
                         reason.is_profile_wait()
@@ -1126,14 +1139,13 @@ impl Service {
                             )
                     })
                     .then_some(id)
-            }),
-        ) {
-            state
-                .schedule
-                .wake(id, now, crate::schedule::Priority::Wake);
-        }
-        self.wake.notify_one();
+            }))
+    {
+        state
+            .schedule
+            .wake(id, now, crate::schedule::Priority::Wake);
     }
+    wake.notify_one();
 }
 
 impl crate::State {

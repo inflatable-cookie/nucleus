@@ -32,9 +32,7 @@ async fn done_refuses_an_agent_who_does_not_own_the_task() {
 async fn first_contact_enrolls_two_routes_and_allows_cross_project_task_commands() {
     let registry = registry().await;
     let api = &registry.api;
-    let created = registry
-        .inline_command("alpha-planner", submit(api, "alpha-planner", "first", None))
-        .await;
+    let created = submit(api, "alpha-planner", "first", None).await;
     assert_eq!(created.status(), StatusCode::CREATED);
     registry.enroll("beta-planner").await;
     let alpha = registry.service.task("first").await.unwrap().task;
@@ -135,12 +133,7 @@ async fn scratch_thread_dispatches_to_two_projects_and_receives_their_completion
             json!({"id": id, "brief": BRIEF}),
         )
     };
-    let ready = registry
-        .inline_command(
-            SCRATCH_AGENT,
-            admit("/v1/planning/nucleus-fixture/tasks", "scratch-alpha"),
-        )
-        .await;
+    let ready = admit("/v1/planning/nucleus-fixture/tasks", "scratch-alpha").await;
     assert_eq!(ready.status(), StatusCode::CREATED);
     assert_eq!(
         admit("/v1/planning/second/tasks", "scratch-beta")
@@ -289,221 +282,136 @@ async fn cold_task_reads_request_one_check_then_return_the_saved_tasks() {
     registry.task(actor, "first").await;
     let registry = registry.reopen();
     let reads = registry.reads.load(Ordering::Relaxed);
-    let (tasks, detail) = registry
-        .inline_command(actor, async {
-            tokio::join!(
-                caller_request(&registry.api, Method::GET, "/v1/tasks", actor, Value::Null),
-                caller_request(
-                    &registry.api,
-                    Method::GET,
-                    "/v1/tasks/first",
-                    actor,
-                    Value::Null
-                )
-            )
-        })
-        .await;
+    let (tasks, detail) = tokio::join!(
+        caller_request(&registry.api, Method::GET, "/v1/tasks", actor, Value::Null),
+        caller_request(
+            &registry.api,
+            Method::GET,
+            "/v1/tasks/first",
+            actor,
+            Value::Null
+        )
+    );
     assert_eq!(tasks.status(), StatusCode::OK);
     assert_eq!(detail.status(), StatusCode::OK);
     assert_eq!(registry.reads.load(Ordering::Relaxed), reads + 1);
     assert_eq!(json_body(tasks).await[0]["identity"]["id"], "first");
 }
 
-/// #1930: a started proof that outlasts its budget refuses the request without
-/// queueing its message, and the late proof still leaves the retry safe.
-#[tokio::test]
-async fn a_started_verification_that_outlasts_its_budget_refuses_without_queueing() {
-    let registry = registry().await;
-    let actor = "alpha-planner";
-    registry.enroll(actor).await;
-    registry.enroll("beta-planner").await;
-    {
-        let mut state = registry.service.state.lock().await;
-        state.enrolled_planners.remove(actor);
+struct HeldDiscovery(Arc<crate::project::git_gate::Gate>);
+
+impl HeldDiscovery {
+    fn first(registry: &Registry) -> Self {
+        let gate = crate::project::git_gate::install(registry.service.git.0.clone());
+        gate.only.set("get-url").unwrap();
+        gate.holds.store(1, Ordering::Relaxed);
+        Self(gate)
     }
-    let note = "Synthetic late proof";
-    let request = registry.tell(actor, json!("all"), note);
-    let proof = async {
-        registry.service.enrollment_wake.notified().await;
-        let queued = registry
-            .service
-            .take_enrollment()
+
+    async fn entered(&self) {
+        tokio::time::timeout(Duration::from_secs(5), self.0.entered_notify.notified())
             .await
-            .expect("queued proof");
-        assert_eq!(queued, actor);
-        // Longer than the fifteen second budget for a started proof.
-        tokio::time::sleep(std::time::Duration::from_secs(16)).await;
-        registry.service.complete_enrollment(actor).await;
-    };
-    let (response, ()) = tokio::join!(request, proof);
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(
-        json_body(response).await["error"],
-        "T3 planner and repository verification exceeded the request deadline. Retry the request."
-    );
-    assert!(
-        registry
-            .service
-            .state
-            .lock()
-            .await
-            .store
-            .next_tell()
-            .expect("tell queue")
-            .is_none(),
-        "a refused request queues no message"
-    );
-    let retried = registry.tell(actor, json!("all"), note).await;
-    assert_eq!(retried.status(), StatusCode::OK);
-    assert_eq!(
-        json_body(retried).await["deliveries"]
-            .as_array()
-            .expect("receipts")
-            .len(),
-        1,
-        "the late proof leaves one queued message"
-    );
+            .expect("checkout discovery started");
+    }
 }
 
-/// #1930: a finished proof's allowance does not carry to a proof the enrollment
-/// worker has not reached. The queued proof gets its own admission wait, so a
-/// stalled queue answers the caller instead of holding the request.
-#[tokio::test]
-async fn a_later_queued_proof_gets_its_own_admission_wait() {
-    let registry = registry().await;
-    let actor = "alpha-planner";
-    registry.enroll(actor).await;
-    registry.enroll("beta-planner").await;
-    {
-        let mut state = registry.service.state.lock().await;
-        state.enrolled_planners.remove(actor);
-        state.enrolled_planners.remove("beta-planner");
+impl Drop for HeldDiscovery {
+    fn drop(&mut self) {
+        self.0.release();
     }
-    let note = "Synthetic stalled queue";
-    let started = tokio::time::Instant::now();
-    let request = registry.tell(actor, json!("all"), note);
-    let proofs = async {
-        registry.service.enrollment_wake.notified().await;
-        let caller = registry
-            .service
-            .take_enrollment()
-            .await
-            .expect("caller proof");
-        assert_eq!(caller, actor);
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        registry.service.complete_enrollment(&caller).await;
-        // The recipient's proof stays queued: the enrollment worker is not progressing.
-    };
-    let (response, ()) = tokio::join!(request, proofs);
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(8),
-        "a queued proof does not inherit the finished proof's budget"
-    );
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(
-        json_body(response).await["error"],
-        "T3 planner and repository verification exceeded the request deadline. Retry the request."
-    );
-    assert!(
-        registry
-            .service
-            .state
-            .lock()
-            .await
-            .store
-            .next_tell()
-            .expect("tell queue")
-            .is_none(),
-        "a refused request queues no message"
-    );
 }
 
-/// #1930: two proofs can run at once, because a cleanup check starts its own
-/// contact outside the enrollment worker. The earliest running proof bounds the
-/// request, so a proof that starts later cannot extend an earlier one's budget.
 #[tokio::test]
-async fn the_earliest_running_proof_bounds_the_request() {
+async fn slow_checkout_discovery_leaves_other_planners_free_to_enroll() {
     let registry = registry().await;
-    let actor = "alpha-planner";
-    registry.enroll(actor).await;
-    registry.enroll("beta-planner").await;
-    registry.enroll("gamma-planner").await;
-    {
-        let mut state = registry.service.state.lock().await;
-        state.enrolled_planners.remove("beta-planner");
-        state.enrolled_planners.remove("gamma-planner");
-    }
-    let note = "Synthetic overlapping proofs";
-    let request = registry.tell(actor, json!("all"), note);
-    let proofs = async {
-        registry.service.enrollment_wake.notified().await;
-        let first = registry
-            .service
-            .take_enrollment()
+    let held = HeldDiscovery::first(&registry);
+    let alpha = registry.enroll("alpha-planner");
+    let beta = async {
+        held.entered().await;
+        tokio::time::timeout(Duration::from_secs(5), registry.enroll("beta-planner"))
             .await
-            .expect("first proof");
-        // The second project's proof starts five seconds into the first one.
-        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-        let second = registry
-            .service
-            .take_enrollment()
-            .await
-            .expect("second proof");
-        // Both keep running past the first proof's fifteen second budget.
-        tokio::time::sleep(std::time::Duration::from_secs(12)).await;
-        registry.service.complete_enrollment(&first).await;
-        registry.service.complete_enrollment(&second).await;
+            .expect("another checkout can complete while Alpha is blocked");
+        held.0.release();
     };
-    let (response, ()) = tokio::join!(request, proofs);
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(
-        json_body(response).await["error"],
-        "T3 planner and repository verification exceeded the request deadline. Retry the request."
-    );
-    assert!(
-        registry
-            .service
-            .state
-            .lock()
-            .await
-            .store
-            .next_tell()
-            .expect("tell queue")
-            .is_none(),
-        "a refused request queues no message"
-    );
-    let retried = registry.tell(actor, json!("all"), note).await;
-    assert_eq!(retried.status(), StatusCode::OK);
-    assert_eq!(
-        json_body(retried).await["deliveries"]
-            .as_array()
-            .expect("receipts")
-            .len(),
-        2,
-        "the late proofs leave one queued message per project"
-    );
+    tokio::join!(alpha, beta);
+    assert_eq!(registry.reads.load(Ordering::Relaxed), 2);
 }
 
-/// #1930: the first planner request after a restart rechecks the exact thread
-/// and checkout, and a cold checkout inspection outlasts the ordinary wait.
 #[tokio::test]
-async fn a_planner_request_waits_for_the_checkout_verification_it_started() {
-    const PLAN: &str = "/v1/planning-current/plan";
-
+async fn epoch_change_during_discovery_requires_a_fresh_proof() {
     let registry = registry().await;
-    let actor = "alpha-planner";
-    let request = caller_request(&registry.api, Method::GET, PLAN, actor, Value::Null);
-    let verification = async {
-        registry.service.enrollment_wake.notified().await;
-        registry.take_requested(actor).await;
-        // Inspecting a cold checkout with Git can outlast the three second wait.
-        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
-        registry.service.complete_enrollment(actor).await;
+    let held = HeldDiscovery::first(&registry);
+    let enroll = registry.enroll("alpha-planner");
+    let change = async {
+        held.entered().await;
+        {
+            let mut state = registry.service.state.lock().await;
+            registry.service.project_settings_changed(&mut state);
+            assert!(state.enrolled_planners.is_empty());
+        }
+        held.0.release();
     };
-    let (response, ()) = tokio::join!(request, verification);
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(json_body(response).await["version"], 0);
+    tokio::join!(enroll, change);
+    assert_eq!(registry.reads.load(Ordering::Relaxed), 2);
+}
+
+#[tokio::test]
+async fn refused_planner_reuses_the_refusal_during_cooldown() {
+    let registry = registry().await;
+    registry.archived.store(true, Ordering::Relaxed);
+    let request = || {
+        caller_request(
+            &registry.api,
+            Method::GET,
+            "/v1/tasks",
+            "alpha-planner",
+            Value::Null,
+        )
+    };
+    let refused = request().await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    registry.archived.store(false, Ordering::Relaxed);
+    let cached = request().await;
+    assert_eq!(cached.status(), StatusCode::FORBIDDEN);
+    assert_eq!(json_body(refused).await, json_body(cached).await);
     assert_eq!(registry.reads.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn verification_timeout_leaves_no_tell_and_the_retry_shares_the_late_proof() {
+    let registry = registry().await;
+    registry.enroll("beta-planner").await;
+    let write = registry.service.project_writes.write().await;
+    let note = "Synthetic late proof";
+    let response = registry.tell("alpha-planner", json!("all"), note).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        json_body(response).await["error"],
+        "T3 planner and repository verification exceeded the request deadline. Retry the request."
+    );
+    assert!(
+        registry
+            .service
+            .state
+            .lock()
+            .await
+            .store
+            .next_tell()
+            .unwrap()
+            .is_none()
+    );
+
+    drop(write);
+    let retried = registry.tell("alpha-planner", json!("all"), note).await;
+    assert_eq!(retried.status(), StatusCode::OK);
+    assert_eq!(
+        json_body(retried).await["deliveries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(registry.reads.load(Ordering::Relaxed), 2);
 }
 
 #[tokio::test]
@@ -515,23 +423,6 @@ async fn planning_uses_the_verified_callers_project_for_reads_and_writes() {
     let api = &registry.api;
     let actor = "alpha-planner";
     let item = json!({"kind":"papercut","title":"Own project","body":"A synthetic item."});
-    let started = tokio::time::Instant::now();
-    let response = caller_request(api, Method::GET, PLAN, actor, Value::Null).await;
-    assert!(started.elapsed() >= std::time::Duration::from_secs(3));
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(
-        json_body(response).await["error"],
-        "T3 planner and repository verification exceeded the request deadline. Retry the request."
-    );
-    assert_eq!(registry.reads.load(Ordering::Relaxed), 0);
-    assert_eq!(
-        registry.service.take_enrollment().await.as_deref(),
-        Some(actor)
-    );
-    assert!(registry.service.take_enrollment().await.is_none());
-    registry.service.complete_enrollment(actor).await;
-    assert_eq!(registry.reads.load(Ordering::Relaxed), 1);
-
     let read = |path| caller_request(api, Method::GET, path, actor, Value::Null);
     assert_eq!(json_body(read(PLAN).await).await["version"], 0);
     assert_eq!(json_body(read(ITEMS).await).await, json!([]));
@@ -686,9 +577,7 @@ async fn planning_records_need_a_live_binding_but_not_a_cached_checkout() {
     // A new thread belonging to the registered native project still needs
     // the checkout proof when that project's root moves to a non-Git folder.
     let new_caller = "next-planner";
-    let refused = registry
-        .inline_command(new_caller, submit(api, new_caller, "new-planner", None))
-        .await;
+    let refused = submit(api, new_caller, "new-planner", None).await;
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
     assert_eq!(
         json_body(refused).await["error"],
@@ -981,11 +870,10 @@ async fn paired_board_gives_verified_planners_access_to_both_projects() {
 async fn first_contact_uses_stable_identity_even_while_the_caller_is_active() {
     let registry = registry().await;
     for (actor, closes) in [("active-planner", false), ("closed-during-proof", true)] {
-        registry.start_contact(actor).await;
         // Hold the commit until a shell update has arrived during the exact read.
         let write = registry.service.project_writes.write().await;
         let service = Arc::clone(&registry.service);
-        let check = tokio::spawn(async move { service.complete_enrollment(actor).await });
+        let check = tokio::spawn(async move { service.ensure_enrolled(actor).await });
         tokio::time::timeout(Duration::from_secs(5), registry.read_started.notified())
             .await
             .expect("exact caller proof started");
@@ -1006,7 +894,7 @@ async fn first_contact_uses_stable_identity_even_while_the_caller_is_active() {
         .expect("ordinary activity");
         registry.service.wake_from_host(hint).await;
         drop(write);
-        check.await.expect("finished proof");
+        assert_eq!(check.await.expect("finished proof").is_err(), closes);
 
         let response = submit(&registry.api, actor, actor, None).await;
         if closes {
@@ -1036,7 +924,6 @@ async fn first_contact_refuses_child_closed_task_session_and_missing_checkout() 
             "The checkout registered in T3 is missing or is not a canonical directory.",
         ),
     ] {
-        registry.enroll(actor).await;
         let response = submit(&registry.api, actor, actor, None).await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
         assert_eq!(json_body(response).await["error"], reason);
@@ -1061,7 +948,6 @@ async fn a_thread_a_task_retains_as_a_role_cannot_enroll() {
     // Both are top-level threads in a registered T3 project. Only the stored
     // task row marks them as roles.
     for (actor, id) in [("thread:held", "worker"), ("thread:reviewer", "reviewer")] {
-        registry.enroll(actor).await;
         let response = submit(&registry.api, actor, id, None).await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
         assert_eq!(
@@ -1275,12 +1161,8 @@ async fn a_cold_promotion_keeps_imported_items_addressable_after_enrollment() {
 async fn verified_planners_can_answer_across_projects_but_other_credentials_cannot() {
     let registry = registry().await;
     for actor in ["alpha-planner", "beta-planner"] {
-        let response = registry
-            .inline_command(
-                actor,
-                caller_request(&registry.api, Method::GET, "/v1/tasks", actor, Value::Null),
-            )
-            .await;
+        let response =
+            caller_request(&registry.api, Method::GET, "/v1/tasks", actor, Value::Null).await;
         assert_eq!(response.status(), StatusCode::OK);
     }
     let head = registry.service.fixture().start;
@@ -1351,18 +1233,14 @@ async fn verified_planners_can_answer_across_projects_but_other_credentials_cann
         .await
         .unwrap();
     assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
-    let unverified = registry
-        .inline_command(
-            "unknown-caller",
-            caller_request(
-                &registry.api,
-                Method::POST,
-                path,
-                "unknown-caller",
-                answer.clone(),
-            ),
-        )
-        .await;
+    let unverified = caller_request(
+        &registry.api,
+        Method::POST,
+        path,
+        "unknown-caller",
+        answer.clone(),
+    )
+    .await;
     assert_eq!(unverified.status(), StatusCode::FORBIDDEN);
     for (actor, task) in [
         ("alpha-planner", "same-project-answer"),
@@ -1397,18 +1275,14 @@ async fn verified_planners_can_answer_across_projects_but_other_credentials_cann
 #[tokio::test]
 async fn legacy_acp_planner_writer_is_fenced_after_its_thread_is_archived() {
     let registry = registry().await;
-    let response = registry
-        .inline_command(
-            "alpha-planner",
-            caller_request(
-                &registry.api,
-                Method::GET,
-                "/v1/tasks",
-                "alpha-planner",
-                Value::Null,
-            ),
-        )
-        .await;
+    let response = caller_request(
+        &registry.api,
+        Method::GET,
+        "/v1/tasks",
+        "alpha-planner",
+        Value::Null,
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     seed_planner_task(&registry.service, "handover", "alpha-planner").await;
     let writer = [0x42; 32];
@@ -1457,12 +1331,8 @@ async fn legacy_acp_planner_writer_is_fenced_after_its_thread_is_archived() {
 async fn reassign_commits_once_and_invalidates_planner_at_publication() {
     let registry = registry().await;
     for actor in ["alpha-planner", "beta-planner"] {
-        let response = registry
-            .inline_command(
-                actor,
-                caller_request(&registry.api, Method::GET, "/v1/tasks", actor, Value::Null),
-            )
-            .await;
+        let response =
+            caller_request(&registry.api, Method::GET, "/v1/tasks", actor, Value::Null).await;
         assert_eq!(response.status(), StatusCode::OK);
     }
     let (alpha, beta, epoch) = {
