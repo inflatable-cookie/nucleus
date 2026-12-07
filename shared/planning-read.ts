@@ -54,7 +54,7 @@ export function projectLastActivity(input: {
   activity?: ProjectActivity;
   lanes?: readonly Pick<
     LaneView,
-    "repositories" | "createdAt" | "updatedAt" | "closedAt" | "keep"
+    "repositories" | "project" | "createdAt" | "updatedAt" | "closedAt" | "keep"
   >[];
   tasks: readonly Pick<
     TaskSummary,
@@ -75,9 +75,7 @@ export function projectLastActivity(input: {
       .filter((task) => owns(task.repository, task.repoPath))
       .map((task) => task.updatedAt),
     input.plan?.createdAt,
-    ...projectLanes(input.project, [
-      ...(input.lanes ?? []),
-    ] as LaneView[]).flatMap((lane) => [
+    ...projectLanes(input.project, input.lanes ?? []).flatMap((lane) => [
       lane.createdAt,
       lane.updatedAt,
       lane.closedAt,

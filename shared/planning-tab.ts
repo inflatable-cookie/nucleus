@@ -153,7 +153,7 @@ export function projectPlanningCounts(
   };
 }
 
-export function projectLanes(project: Project, lanes: LaneView[]) {
+export function projectLanes<T extends Pick<LaneView, "repositories" | "project">>(project: Project, lanes: readonly T[]): T[] {
   return lanes.filter((lane) => {
     if (lane.project) return lane.project === project.key;
     return (lane.repositories ?? []).some((member) =>

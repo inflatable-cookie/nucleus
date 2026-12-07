@@ -119,12 +119,11 @@ const modeFlags = (mode: RustDispatchMode) => ({
 
 /** The values the shared Limits section edits, from the Dispatch domain. */
 function capacityValues(dispatch: RustDispatch): api.CapacityAuthorityValues {
-  const fallback = Object.fromEntries(
-    Object.entries(capacityBounds).map(([field, bound]) => [
-      field,
-      bound.fallback,
-    ]),
-  ) as Record<keyof typeof capacityBounds, number>;
+  const fallback = {
+    hostCallLimit: capacityBounds.hostCallLimit.fallback,
+    threadRetentionDays: capacityBounds.threadRetentionDays.fallback,
+    threadRetentionIntervalHours: capacityBounds.threadRetentionIntervalHours.fallback,
+  };
   return {
     ...fallback,
     globalLimit: dispatch.totalSlots,

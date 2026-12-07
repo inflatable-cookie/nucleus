@@ -30,7 +30,7 @@ export type HoldFields = Pick<
  * otherwise the legacy `held`/`mergeHold` projection is rebuilt so older rows
  * and tests that only set those fields keep their meaning.
  */
-export function holdsOf(task: HoldFields): TaskHolds {
+export function holdsOf(task: Pick<HoldFields, "held" | "phase"> & Partial<HoldFields>): TaskHolds {
   if (!task.held) return {};
   if (task.holds?.dispatch || task.holds?.merge) {
     return {
@@ -362,7 +362,7 @@ export function holdEscalated(
   > &
     Partial<HoldFields>,
 ): boolean {
-  const merge = holdsOf(task as HoldFields).merge;
+  const merge = holdsOf(task).merge;
   const b = merge?.blocking ?? task.holdBlocking;
   const generation = merge?.generation ?? task.holdGeneration;
   const owner = merge?.owner ?? task.holdOwner;
