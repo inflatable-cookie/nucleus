@@ -1436,8 +1436,8 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "longhorn-config"
-version = "0.7.0"
-source = "git+https://github.com/inflatable-cookie/longhorn.git?tag=v0.7.0#f4f884cd5e823d08ad592736122b272bf6bebc94"
+version = "0.8.0"
+source = "git+https://github.com/inflatable-cookie/longhorn.git?tag=v0.8.0#5abc51acb1ffc7059f3d5aa93e127cf3840f351e"
 dependencies = [
  "cap-std",
  "fs4",
@@ -1452,16 +1452,16 @@ dependencies = [
 
 [[package]]
 name = "longhorn-core"
-version = "0.7.0"
-source = "git+https://github.com/inflatable-cookie/longhorn.git?tag=v0.7.0#f4f884cd5e823d08ad592736122b272bf6bebc94"
+version = "0.8.0"
+source = "git+https://github.com/inflatable-cookie/longhorn.git?tag=v0.8.0#5abc51acb1ffc7059f3d5aa93e127cf3840f351e"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "longhorn-credential-keyring"
-version = "0.7.0"
-source = "git+https://github.com/inflatable-cookie/longhorn.git?tag=v0.7.0#f4f884cd5e823d08ad592736122b272bf6bebc94"
+version = "0.8.0"
+source = "git+https://github.com/inflatable-cookie/longhorn.git?tag=v0.8.0#5abc51acb1ffc7059f3d5aa93e127cf3840f351e"
 dependencies = [
  "keyring",
  "longhorn-core",
@@ -1469,8 +1469,8 @@ dependencies = [
 
 [[package]]
 name = "longhorn-git-workspace"
-version = "0.7.0"
-source = "git+https://github.com/inflatable-cookie/longhorn.git?tag=v0.7.0#f4f884cd5e823d08ad592736122b272bf6bebc94"
+version = "0.8.0"
+source = "git+https://github.com/inflatable-cookie/longhorn.git?tag=v0.8.0#5abc51acb1ffc7059f3d5aa93e127cf3840f351e"
 dependencies = [
  "longhorn-core",
  "longhorn-redact",
@@ -1487,13 +1487,13 @@ dependencies = [
 
 [[package]]
 name = "longhorn-redact"
-version = "0.7.0"
-source = "git+https://github.com/inflatable-cookie/longhorn.git?tag=v0.7.0#f4f884cd5e823d08ad592736122b272bf6bebc94"
+version = "0.8.0"
+source = "git+https://github.com/inflatable-cookie/longhorn.git?tag=v0.8.0#5abc51acb1ffc7059f3d5aa93e127cf3840f351e"
 
 [[package]]
 name = "longhorn-storage-layout"
-version = "0.7.0"
-source = "git+https://github.com/inflatable-cookie/longhorn.git?tag=v0.7.0#f4f884cd5e823d08ad592736122b272bf6bebc94"
+version = "0.8.0"
+source = "git+https://github.com/inflatable-cookie/longhorn.git?tag=v0.8.0#5abc51acb1ffc7059f3d5aa93e127cf3840f351e"
 dependencies = [
  "longhorn-core",
  "serde",
@@ -1503,8 +1503,8 @@ dependencies = [
 
 [[package]]
 name = "longhorn-support-log"
-version = "0.7.0"
-source = "git+https://github.com/inflatable-cookie/longhorn.git?tag=v0.7.0#f4f884cd5e823d08ad592736122b272bf6bebc94"
+version = "0.8.0"
+source = "git+https://github.com/inflatable-cookie/longhorn.git?tag=v0.8.0#5abc51acb1ffc7059f3d5aa93e127cf3840f351e"
 dependencies = [
  "longhorn-redact",
 ]
@@ -2704,7 +2704,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
