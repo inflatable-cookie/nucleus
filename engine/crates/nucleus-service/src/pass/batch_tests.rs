@@ -693,12 +693,12 @@ async fn reserve_pr_role(
             .await
             .unwrap()
             .unwrap();
+        let head = task.wave_review_head().unwrap();
         let assignment = service
-            .batch_review_assignment(&shard, &scratch, &ticket, checkout, None)
+            .batch_review_assignment(&shard, head, &scratch, &ticket, checkout, None)
             .await
             .unwrap();
         let base = shard.review_base().unwrap();
-        let head = shard.head.as_ref().unwrap();
         assert!(
             assignment
                 .assignment

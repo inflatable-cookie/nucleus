@@ -106,8 +106,6 @@ pub enum ServiceError {
     CheckoutUnproved(&'static str),
     #[error("Explain what happened to the files and supply a location for retained work.")]
     CheckoutDispositionInput,
-    #[error("Several checkout obligations are open; pass --obligation-id: {0}")]
-    CheckoutDispositionAmbiguous(String),
     #[error("The checkout cleanup obligation is already settled. Read it before retrying.")]
     CheckoutCleanupSettled,
     #[error("T3 has yet to show that all task threads are idle")]

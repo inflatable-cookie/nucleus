@@ -38,7 +38,7 @@ use crate::{
     event, now_ms,
     profiles::{LaunchSelection, SelectedLaunch},
     project::ProjectRoute,
-    prompt::{Assignment, LaneContext, Prompt, PromptSize, report_reminder},
+    prompt::{Assignment, LaneContext, LaunchTarget, Prompt, PromptSize, report_reminder},
     schedule::{self, Priority},
     scratch, ticket,
     volume::{Limit, Step},
@@ -1521,36 +1521,13 @@ impl Service {
             }
         }
         let instance = task.next_launch_instance()?;
-        let pr = match &observation.forge {
-            Observed::Known(Forge::Open { pr, .. }) => Some(pr),
-            _ if role == Role::Reviewer && task.wave_review_head().is_none() => {
-                return Ok(Action::Wait(WaitReason::ForgeUnknown));
-            }
-            _ => task.pull_request(),
-        };
         let binding = route.binding(checkout)?;
-        let review_base = if role == Role::Reviewer && task.wave_review_head().is_none() {
-            let Ok(turn) = self
-                .merges
-                .fetch_turn(checkout.repository())
-                .try_lock_owned()
-            else {
-                return Ok(Action::Wait(self.retry_checkout_start(task).await));
-            };
-            self.verify_route(identity, &route).await?;
-            let base = identity.base.clone();
-            Some(
-                self.fetch_registered(checkout, turn, Limit::Change, move |checkout| {
-                    checkout.fetch_base(&base)
-                })
-                .await?,
-            )
-        } else {
-            None
-        };
-        let checkout_head = match &observation.workspace {
-            Observed::Known(Workspace::Clean(head)) => Some(head),
-            _ => None,
+        let target = match self
+            .run_target(task, checkout, &route, &observation, role)
+            .await?
+        {
+            ControlFlow::Continue(target) => target,
+            ControlFlow::Break(wait) => return Ok(Action::Wait(wait)),
         };
         let (ticket_path, run_scratch, test_temp) = self
             .reserve_run_scratch(&identity.id, checkout, &instance, route.test_temp)
@@ -1558,8 +1535,8 @@ impl Service {
         let scratch = run_scratch.path;
         let profile = &selected.native;
         let shard = self.batch_execution(&identity.id).await?;
-        let batch = match (shard.as_ref(), role) {
-            (Some(shard), Role::Worker) => {
+        let batch = match (shard.as_ref(), &target) {
+            (Some(shard), LaunchTarget::Worker { .. } | LaunchTarget::ReportOnly { .. }) => {
                 self.batch_worker_assignment(
                     shard,
                     row,
@@ -1570,9 +1547,10 @@ impl Service {
                 )
                 .await?
             }
-            (Some(shard), Role::Reviewer) if task.wave_review_head().is_some() => Some(
+            (Some(shard), LaunchTarget::WaveReview { head }) => Some(
                 self.batch_review_assignment(
                     shard,
+                    head,
                     &scratch,
                     &ticket_path,
                     checkout,
@@ -1582,7 +1560,8 @@ impl Service {
             ),
             _ => None,
         };
-        let (lanes, dependencies) = self.prompt_context(row, &route).await?;
+        let (lanes, dependencies, readable_reports) = self.prompt_context(row, &route).await?;
+        let wave_review = matches!(target, LaunchTarget::WaveReview { .. });
         let (assignment, page, artifact) = if let Some(batch) = batch {
             (
                 batch.assignment.with_scratch(&scratch, &test_temp),
@@ -1591,10 +1570,10 @@ impl Service {
             )
         } else {
             let assignment = {
-                let description = self.revision_description(task, checkout, role, pr).await;
+                let description = self.revision_description(task, checkout, &target).await;
                 Prompt {
                     row: &authored,
-                    role,
+                    target,
                     via: &via,
                     replaced_thread: selected.intent.replaced_thread(),
                     instance: &instance,
@@ -1602,14 +1581,12 @@ impl Service {
                     scratch: &scratch,
                     test_temp: &test_temp,
                     branch: checkout.branch(),
-                    review_base: review_base.as_ref(),
-                    checkout_head,
-                    pr,
                     pr_description: description.as_deref(),
                     model: &profile.model,
                     shared_model: selected.intent.shared_model(),
                     lanes: &lanes,
                     dependencies: &dependencies,
+                    readable_reports: &readable_reports,
                     command: &self.report_command,
                     ticket: &ticket_path,
                 }
@@ -1647,7 +1624,7 @@ impl Service {
                     format!("Shard {} · Wave {}", shard.index, page.wave_number)
                 }
                 (Role::Worker, None) => format!("Shard {} · Publish or revise PR", shard.index),
-                (Role::Reviewer, _) if task.wave_review_head().is_some() => {
+                (Role::Reviewer, _) if wave_review => {
                     format!("Shard {} · Review wave {}", shard.index, shard.wave)
                 }
                 (Role::Reviewer, _) => format!("Shard {} · Review PR", shard.index),
@@ -1692,6 +1669,52 @@ impl Service {
             wave,
         )
         .await
+    }
+
+    /// Fix what a new run works on from one observation. A PR review also reads
+    /// the base it diffs against.
+    async fn run_target<'a>(
+        &self,
+        task: &'a Task,
+        checkout: &Checkout<'_>,
+        route: &ProjectRoute,
+        observation: &'a Observation,
+        role: Role,
+    ) -> Result<ControlFlow<WaitReason, LaunchTarget<'a>>, ServiceError> {
+        let open = match &observation.forge {
+            Observed::Known(Forge::Open { pr, .. }) => Some(pr),
+            _ => None,
+        };
+        if role == Role::Worker {
+            let head = match &observation.workspace {
+                Observed::Known(Workspace::Clean(head)) => Some(head),
+                _ => None,
+            };
+            let pr = open.or_else(|| task.pull_request());
+            return Ok(ControlFlow::Continue(LaunchTarget::worker(task, head, pr)));
+        }
+        if let Some(head) = task.wave_review_head() {
+            return Ok(ControlFlow::Continue(LaunchTarget::WaveReview { head }));
+        }
+        let Some(pr) = open else {
+            return Ok(ControlFlow::Break(WaitReason::ForgeUnknown));
+        };
+        let identity = task.identity();
+        let Ok(turn) = self
+            .merges
+            .fetch_turn(checkout.repository())
+            .try_lock_owned()
+        else {
+            return Ok(ControlFlow::Break(self.retry_checkout_start(task).await));
+        };
+        self.verify_route(identity, route).await?;
+        let base = identity.base.clone();
+        let base = self
+            .fetch_registered(checkout, turn, Limit::Change, move |checkout| {
+                checkout.fetch_base(&base)
+            })
+            .await?;
+        Ok(ControlFlow::Continue(LaunchTarget::PrReview { pr, base }))
     }
 
     /// An unlaunched review entry with no declaration takes its authors from
@@ -2091,7 +2114,7 @@ impl Service {
         &self,
         row: &TaskRow,
         route: &ProjectRoute,
-    ) -> Result<(LaneContext, crate::DependencyStatus), ServiceError> {
+    ) -> Result<(LaneContext, crate::DependencyStatus, Vec<String>), ServiceError> {
         let task = &row.task;
         let policy = nucleus_core::profiles::BriefPolicy::parse(&task.brief().text)
             .map_err(nucleus_core::profiles::ProfileLaunchError::Brief)?;
@@ -2143,8 +2166,8 @@ impl Service {
                 context.missing.push(key);
             }
         }
-        context.predecessors = self.predecessor_references(&state, task)?;
-        Ok((context, dependencies))
+        let readable_reports = self.readable_predecessors(&state, task)?;
+        Ok((context, dependencies, readable_reports))
     }
 
     async fn persist_reservation(
@@ -2344,10 +2367,11 @@ impl Service {
         &self,
         task: &Task,
         checkout: &Checkout<'_>,
-        role: Role,
-        pr: Option<&nucleus_core::PullRequest>,
+        target: &LaunchTarget<'_>,
     ) -> Option<String> {
-        let pr = pr.filter(|_| role == Role::Reviewer)?;
+        let LaunchTarget::PrReview { pr, .. } = target else {
+            return None;
+        };
         if !matches!(task.verdict(), Some(Verdict::Reviewed { head, decision: nucleus_core::Review::Changes, .. }) if *head == pr.head)
         {
             return None;

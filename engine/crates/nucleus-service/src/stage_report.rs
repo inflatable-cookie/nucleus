@@ -13,8 +13,8 @@ pub struct StageReport {
     delivery: StageDelivery,
 }
 
-/// What a stage delivered. A report-only stage delivers findings. An ordinary
-/// work stage delivers its worker's work report: pull request and summary.
+/// What a task delivered. A report-only task delivers findings. An ordinary task
+/// delivers its worker's work report: pull request and summary.
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StageDelivery {
@@ -29,7 +29,7 @@ pub enum StageDelivery {
     },
 }
 
-/// The delivered report of a stage, read from its report or its latest work
+/// The delivered report of a task, read from its report or its latest work
 /// report in history. A pull request is not needed.
 fn delivered(state: &State, task: &Task) -> Result<Option<StageDelivery>, ServiceError> {
     if let Some(report) = task.report_task() {
@@ -62,7 +62,7 @@ fn delivered(state: &State, task: &Task) -> Result<Option<StageDelivery>, Servic
 impl Service {
     /// Delivered tasks in the nearest earlier phase and delivered prerequisites.
     /// The role prompt names these for `stage-report`.
-    pub(crate) fn predecessor_references(
+    pub(crate) fn readable_predecessors(
         &self,
         state: &State,
         task: &Task,
@@ -111,7 +111,7 @@ impl Service {
         let caller = self.lookup(&state, task_id)?;
         caller.task.authenticate_run(instance, credential)?;
         let default_repo = &caller.task.identity().repository;
-        // An unknown reference and one outside the sequence read the same way.
+        // An unknown reference and one outside the caller's scope read the same way.
         let id = self
             .resolve_watch_reference(&state, selector, Some(default_repo))
             .map_err(|_| ServiceError::StageReportScope)?;

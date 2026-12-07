@@ -1263,7 +1263,7 @@ impl ReportFixture {
         };
         let prompt = crate::prompt::Prompt {
             row: &row,
-            role: Role::Worker,
+            target: crate::prompt::LaunchTarget::worker(&row.task, Some(&self.head), None),
             via: &nucleus_core::Launch::Create,
             replaced_thread: None,
             instance: &task.next_launch_instance().expect("run identity"),
@@ -1271,14 +1271,12 @@ impl ReportFixture {
             scratch: std::path::Path::new("/scratch/run"),
             test_temp: std::path::Path::new("/scratch/run/tmp"),
             branch: checkout.branch(),
-            review_base: None,
-            checkout_head: Some(&self.head),
-            pr: None,
             pr_description: None,
             model: "fixture",
             shared_model: None,
             lanes: &crate::prompt::LaneContext::default(),
             dependencies: &crate::DependencyStatus::default(),
+            readable_reports: &[],
             command: std::path::Path::new("/engine"),
             ticket: std::path::Path::new("/scratch/ticket"),
         }
@@ -1547,7 +1545,7 @@ async fn setup_240_byte_report_turn(fixture: &ReportFixture, project_240: &str) 
     assert_eq!(row.task.report_task().unwrap().project, project_240);
     let prompt = crate::prompt::Prompt {
         row: &row,
-        role: Role::Worker,
+        target: crate::prompt::LaunchTarget::worker(&row.task, Some(&fixture.head), None),
         via: &nucleus_core::Launch::Create,
         replaced_thread: None,
         instance: &row.task.next_launch_instance().unwrap(),
@@ -1555,14 +1553,12 @@ async fn setup_240_byte_report_turn(fixture: &ReportFixture, project_240: &str) 
         scratch: std::path::Path::new("/scratch/run"),
         test_temp: std::path::Path::new("/scratch/run/tmp"),
         branch: "ns-report-cutover",
-        review_base: None,
-        checkout_head: Some(&fixture.head),
-        pr: None,
         pr_description: None,
         model: "fixture",
         shared_model: None,
         lanes: &crate::prompt::LaneContext::default(),
         dependencies: &crate::DependencyStatus::default(),
+        readable_reports: &[],
         command: std::path::Path::new("/engine"),
         ticket: std::path::Path::new("/scratch/ticket"),
     }

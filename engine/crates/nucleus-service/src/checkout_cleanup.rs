@@ -288,18 +288,6 @@ impl Service {
         request: DispositionRequest,
     ) -> Result<CleanupView, ServiceError> {
         let actor = scope.actor().ok_or(ServiceError::PlannerAuthorityRefused)?;
-        if request.obligation_id.is_none() {
-            let reference = self.task(id).await?.reference().into_owned();
-            let open = self.planner_checkout_cleanups(scope).await?;
-            let mine = open
-                .iter()
-                .filter(|item| item.task == reference)
-                .map(|item| format!("{} ({})", item.obligation_id, item.task))
-                .collect::<Vec<_>>();
-            if mine.len() > 1 {
-                return Err(ServiceError::CheckoutDispositionAmbiguous(mine.join(", ")));
-            }
-        }
         let reason = disposition_text(&request.reason)?;
         let disposition = match request.disposition {
             CleanupDisposition::Retained { location } => CleanupDisposition::Retained {
