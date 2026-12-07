@@ -98,7 +98,7 @@ manual suspension stays in force until an operator edit. See the
 Use the configured allocator and recorded checkout. Materialize siblings at
 pinned `[sources]` revisions. The checkout, branch and run scratch are bound
 before handing work to the worker. Follow [repository hooks](repository-hooks.md)
-and [worktree handling](../../../engine/crates/nucleus-work/src/lib.rs).
+and [worktree handling](../../../engine/crates/nucleus-work/src/custody.rs).
 
 ### Checkout start
 
@@ -173,7 +173,7 @@ create. Before any role is sent, the engine can quarantine a partially
 initialized checkout under the task fence and allocate from the verified
 start. Workspace observation errors receive the bounded recheck in
 [Spec 070 ruling 37](../specs/070-small-engine.md#rulings).
-After repairing the checkout, the owner can use Recheck at the version shown by Next. See the [worktree implementation](../../../engine/crates/nucleus-work/src/lib.rs).
+After repairing the checkout, the owner can use Recheck at the version shown by Next. See the [quarantine implementation](../../../engine/crates/nucleus-work/src/quarantine.rs).
 
 ### Work volume outages
 
@@ -655,7 +655,7 @@ housekeeping stay in task history and do not block removal.
 Already archived, absent and deleted threads count as settled for archival.
 Retirement waits while a listed task thread is active or has unknown activity.
 See [Spec 070 rulings 34, 58 and 84–86](../specs/070-small-engine.md#rulings)
-and [worktree custody](../../../engine/crates/nucleus-work/src/lib.rs).
+and [worktree retirement](../../../engine/crates/nucleus-work/src/retire.rs).
 
 ### Published source
 
