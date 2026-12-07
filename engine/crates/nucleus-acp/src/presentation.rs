@@ -360,6 +360,9 @@ fn plan(detail: &Detail) -> Value {
 
 fn question_summary(question: &Question) -> String {
     match question {
+        Question::DirtyReview { paths, recovery } => format!(
+            "DirtyReview: preserve or clean the checkout changes, then use `{recovery}` to start a fresh review.\n\nDirty paths (Git status):\n{paths}"
+        ),
         Question::Work { prompt, .. } | Question::BatchExceptions { prompt, .. } => prompt.clone(),
         Question::Retry { role: Role::Worker } => "The worker could not finish.".into(),
         Question::Retry {

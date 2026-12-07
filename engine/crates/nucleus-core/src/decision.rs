@@ -120,6 +120,11 @@ pub enum Workspace {
     /// The expected task checkout is definitively absent.
     Absent,
     Dirty,
+    /// A dirty review checkout and its Git status records.
+    ReviewDirty {
+        paths: String,
+        recovery: Option<String>,
+    },
     /// Fresh Git evidence from the owned checkout binds its current head and
     /// confirms no staged, modified, conflicted or non-ignored untracked files. The adapter
     /// rechecks this immediately before any unforced removal.
@@ -291,6 +296,24 @@ fn signal(task: &Task, observation: &Observation) -> Signal {
     }
     if task.hold.is_some() {
         return Signal::Wait(WaitReason::Hold);
+    }
+    if task.phase == Phase::Reviewing
+        && (task.wave_review_head().is_some()
+            || matches!(&observation.forge, Observed::Known(Forge::Open { pr, .. }) if Some(pr) == task.pr.as_ref()))
+        && (task.question.is_none()
+            || matches!(
+                task.question(),
+                Some(Question::Repair(Repair::WorkspaceHeadMismatch))
+            ))
+        && let Observed::Known(Workspace::ReviewDirty { paths, recovery }) = &observation.workspace
+    {
+        let command = recovery
+            .clone()
+            .unwrap_or_else(|| format!("nucleus move {} reviewing", task.identity.reference));
+        return Signal::Question(Question::DirtyReview {
+            paths: paths.clone(),
+            recovery: command,
+        });
     }
     if task.question.is_some() {
         return Signal::Wait(WaitReason::Question);
@@ -550,9 +573,9 @@ fn unbound(task: &Task, observation: &Observation) -> Signal {
                 commit.clone(),
                 CloseWorkspace::RemoveClean { head: head.clone() },
             ),
-            Observed::Known(Workspace::Dirty | Workspace::Clean(_)) => {
-                Signal::ReadyToClose(commit.clone(), CloseWorkspace::Retain)
-            }
+            Observed::Known(
+                Workspace::Dirty | Workspace::ReviewDirty { .. } | Workspace::Clean(_),
+            ) => Signal::ReadyToClose(commit.clone(), CloseWorkspace::Retain),
         };
     }
     match task.phase {
@@ -586,7 +609,9 @@ fn unbound(task: &Task, observation: &Observation) -> Signal {
             }
             (
                 Observed::Known(Forge::Open { .. }),
-                Observed::Known(Workspace::Clean(_) | Workspace::Dirty),
+                Observed::Known(
+                    Workspace::Clean(_) | Workspace::Dirty | Workspace::ReviewDirty { .. },
+                ),
             ) => Signal::Question(Question::Repair(Repair::WorkspaceHeadMismatch)),
             (Observed::Known(_), _) => {
                 Signal::Question(Question::Repair(Repair::PullRequestUnavailable))
@@ -749,7 +774,8 @@ impl Observation {
                 Forge::Open { pr, .. } => match &self.workspace {
                     Observed::Known(Workspace::Clean(head)) => *head == pr.head,
                     Observed::Known(Workspace::Absent) => true,
-                    Observed::Known(Workspace::Dirty) | Observed::Unknown => false,
+                    Observed::Known(Workspace::Dirty | Workspace::ReviewDirty { .. })
+                    | Observed::Unknown => false,
                 },
                 _ => true,
             },

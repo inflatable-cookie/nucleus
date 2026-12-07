@@ -675,7 +675,7 @@ impl Service {
     }
 }
 
-fn exact_state(run: &Run, seen: &Observed<Host>) -> Option<RunState> {
+pub(super) fn exact_state(run: &Run, seen: &Observed<Host>) -> Option<RunState> {
     match seen {
         Observed::Known(Host::Current { instance, state })
             if *instance == run.launch().instance =>
@@ -691,7 +691,7 @@ fn exact_state(run: &Run, seen: &Observed<Host>) -> Option<RunState> {
     }
 }
 
-const fn wait_for_turn(state: RunState) -> WaitReason {
+pub(super) const fn wait_for_turn(state: RunState) -> WaitReason {
     match state {
         RunState::Input => WaitReason::Input,
         RunState::Permission => WaitReason::Permission,

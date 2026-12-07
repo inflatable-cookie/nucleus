@@ -195,6 +195,31 @@ fn repository(path: &Path) -> Head {
 }
 
 #[test]
+fn dirty_review_lists_tracked_and_untracked_paths_without_changing_them() {
+    let home = tempfile::tempdir().expect("scratch");
+    let repo = home.path().join("registered");
+    let head = repository(&repo);
+    let worktrees = worktrees(home.path());
+    let checkout = worktrees
+        .checkout(&repo, "example/fixture", "review")
+        .expect("review checkout");
+    checkout.allocate(&head).expect("allocate checkout");
+    fs::write(checkout.path().join("README.md"), "formatter changes").expect("modify tracked file");
+    fs::write(checkout.path().join("new file.txt"), "new").expect("create untracked file");
+    let Workspace::ReviewDirty { paths, .. } =
+        checkout.observe_review().expect("observe dirty review")
+    else {
+        panic!("expected dirty review");
+    };
+    assert!(paths.contains("README.md"), "status: {paths}");
+    assert!(paths.contains("new file.txt"), "status: {paths}");
+    assert_eq!(
+        fs::read_to_string(checkout.path().join("README.md")).expect("read retained file"),
+        "formatter changes"
+    );
+}
+
+#[test]
 fn review_allocation_can_fetch_a_pull_head_missing_from_the_registered_checkout() {
     let home = tempfile::tempdir().expect("scratch");
     let upstream = home.path().join("upstream");

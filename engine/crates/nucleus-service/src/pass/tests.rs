@@ -1171,6 +1171,130 @@ async fn review_recovers_its_checkout_before_creating_a_reservation() {
 }
 
 #[tokio::test]
+async fn dirty_review_checkout_is_reported_without_modifying_it() {
+    let (_home, mut service) = registry_fixture(GitHub::new("unused-fixture").expect("client"));
+    let head = service.fixture().start.clone();
+    let (forge, _, forge_server) = forge_fixture(&head).await;
+    service.forge = forge;
+    let git = service.git.clone();
+    let worktrees = crate::Worktrees::new(
+        &service.storage,
+        &git,
+        crate::Redactor::new([], crate::RedactionRules::common()),
+    );
+    let checkout = worktrees
+        .checkout(
+            &service.fixture().checkout,
+            &service.fixture().repository,
+            "reviewer",
+        )
+        .expect("checkout");
+    checkout.allocate(&head).expect("allocate checkout");
+    let dirty = checkout.path().join("formatter output.txt");
+    std::fs::write(&dirty, "local changes").expect("write local changes");
+    let (reserved, _, observation) = reservation("reviewer", Entry::ReviewEntry, &head);
+    let mut task = Task::new(
+        reserved.identity().clone(),
+        reserved.brief().text.clone(),
+        reserved.pull_request().cloned(),
+    )
+    .with_author_declaration(crate::tests::author_declaration())
+    .expect("declare author");
+    task.reconcile(&observation);
+    service
+        .state
+        .lock()
+        .await
+        .store
+        .create_with_facts(
+            &task,
+            &event("fixture"),
+            nucleus_store::TaskAdmissionFacts::default(),
+        )
+        .expect("seed");
+    let row = service.task("reviewer").await.expect("reviewing task");
+    let host = service.host.pass(service.storage.scratch().path());
+    let action = Box::pin(service.advance(&row, &host))
+        .await
+        .expect("surface fault");
+    let Action::Ask(Question::DirtyReview { paths, recovery }) = action else {
+        panic!("expected dirty review question: {action:?}")
+    };
+    assert!(paths.contains("formatter output.txt"));
+    assert!(recovery.contains("reviewing"));
+    let updated = service.task("reviewer").await.expect("updated task");
+    assert!(
+        matches!(updated.task.question(), Some(Question::DirtyReview { paths, .. }) if paths.contains("formatter output.txt"))
+    );
+    assert_eq!(
+        service
+            .state
+            .lock()
+            .await
+            .task_attention(&updated)
+            .expect("attention"),
+        crate::attention::TaskAttention::Attention
+    );
+    let next = crate::web::task_next_for(
+        &service,
+        "reviewer",
+        &crate::web::ControllerScope::default(),
+        &Authority::Operator {
+            actor: "fixture".into(),
+        },
+    )
+    .await
+    .expect("next view");
+    let next = serde_json::to_value(next).expect("serialize next");
+    assert!(next["answerForm"].is_null());
+    assert!(
+        !next["commands"]
+            .as_array()
+            .expect("commands")
+            .iter()
+            .any(|command| command["name"] == "answer")
+    );
+    assert_eq!(
+        std::fs::read_to_string(dirty).expect("retained changes"),
+        "local changes"
+    );
+    forge_server.abort();
+}
+
+#[test]
+fn dirty_review_preserves_host_state_and_accepts_provider_limit() {
+    let head = "a".repeat(40).parse().expect("head");
+    let (task, _, _) = reservation("reviewer", Entry::ReviewEntry, &head);
+    let run = task.run().expect("review run");
+    let instance = run.launch().instance.clone();
+    let limited = Observed::Known(Host::ProviderLimited {
+        instance: instance.clone(),
+        cause: "limited".into(),
+    });
+    assert_eq!(dirty_review_wait(run, &limited), None);
+    for (state, wait) in [
+        (RunState::Starting, WaitReason::Starting),
+        (RunState::Permission, WaitReason::Permission),
+        (RunState::Input, WaitReason::Input),
+        (
+            RunState::IdleWithoutTerminalRun,
+            WaitReason::IdleWithoutTerminalRun,
+        ),
+        (RunState::Running, WaitReason::Running),
+    ] {
+        let observed = Observed::Known(Host::Current {
+            instance: instance.clone(),
+            state,
+        });
+        assert_eq!(dirty_review_wait(run, &observed), Some(wait));
+    }
+    assert_eq!(
+        dirty_review_wait(run, &Observed::Unknown),
+        Some(WaitReason::HostUnknown)
+    );
+}
+
+#[tokio::test]
 async fn an_edit_during_native_authorization_cannot_send_the_review() {
     let (_home, mut service) = registry_fixture(GitHub::new("unused-fixture").expect("client"));
     let head = service.fixture().start.clone();

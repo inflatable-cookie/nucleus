@@ -1060,7 +1060,7 @@ fn next_view(
         answer_form: task
             .question()
             .filter(|_| commands.iter().any(|command| command.name == "answer"))
-            .map(Question::answer_form),
+            .and_then(Question::answer_form),
         question: summary.card.question,
         critical_review_fallbacks: store.critical_review_fallbacks(id)?,
         allowance: state.allowance_view(task)?,
@@ -1090,6 +1090,7 @@ fn command_options(
         },
     ];
     if let Some(question) = task.question()
+        && !matches!(question, Question::DirtyReview { .. })
         && task.operator_decline().is_none()
         && !(inbox_enabled && task.operator_question().is_some())
     {
@@ -1099,6 +1100,9 @@ fn command_options(
                 Answer::Retry
             }
             Question::Work { .. } | Question::Repair(_) => Answer::Work("Continue work".into()),
+            Question::DirtyReview { .. } => {
+                unreachable!("dirty reviews do not have an answer command")
+            }
             Question::Allowance { .. } => Answer::Extend,
             Question::Accept { head } | Question::BatchExceptions { head, .. } => Answer::Accept {
                 head: head.clone(),

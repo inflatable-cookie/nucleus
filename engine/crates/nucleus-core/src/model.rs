@@ -272,6 +272,10 @@ impl Verdict {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Question {
+    DirtyReview {
+        paths: String,
+        recovery: String,
+    },
     Work {
         prompt: String,
         options: Vec<String>,
