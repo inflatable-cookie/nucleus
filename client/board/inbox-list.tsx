@@ -112,14 +112,7 @@ export function useInboxBoard({
         pendingSubmissions: [],
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      projects,
-      lanes,
-      selectionKey,
-      boardLeads,
-      leadLinks,
-      decisions,
-    ],
+    [projects, lanes, selectionKey, boardLeads, leadLinks, decisions],
   );
   // The tag filter narrows Leads only: papercuts are their own list with no filter (Tom, 2026-11-21).
   const board = {
@@ -401,7 +394,10 @@ export function InboxList({
     ? totalInList
     : (legacyView ? counts[legacyView] : 0) + (rust?.tasks?.length ?? 0);
   const title = viewTitles[view];
-  const total = sections.reduce((sum, section) => sum + section.cards.length, 0);
+  const total = sections.reduce(
+    (sum, section) => sum + section.cards.length,
+    0,
+  );
   const readState =
     rust && !rust.tasks
       ? rust.error
@@ -745,9 +741,7 @@ export function RustListRows({
                     onPress={() =>
                       rust.onCommand?.(
                         task.identity.id,
-                        promoted
-                          ? { demote: task.version }
-                          : { promote: task.version },
+                        promoted ? { demote: null } : { promote: null },
                       )
                     }
                   />

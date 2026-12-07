@@ -201,6 +201,7 @@ pub(crate) struct MergeHoldReleaseRequest {
     version: i64,
     hold_id: String,
     reason: String,
+    relayed: String,
 }
 
 /// Amend a brief to remove or replace an operator-owned merge hold at the task
@@ -213,6 +214,7 @@ pub(crate) struct MergeHoldAmendRequest {
     reason: String,
     brief: String,
     brief_version: Option<u64>,
+    relayed: String,
 }
 
 pub(crate) struct TaskMutation {
@@ -568,7 +570,11 @@ impl Service {
             version,
             hold_id,
             reason,
+            relayed,
         } = request;
+        if relayed.trim().is_empty() {
+            return Err(ServiceError::Input);
+        }
         let (_, reason) = validate_delegation_input(scope, &reason)?;
         let hold_id = hold_id.trim();
         if hold_id.is_empty() {
@@ -580,6 +586,7 @@ impl Service {
         let change = serde_json::json!({
             "version": version,
             "holdId": hold_id,
+            "relayed": relayed,
         });
         if prior.version > version
             && let Some(retried) =
@@ -601,6 +608,7 @@ impl Service {
                 "holdId": hold_id,
                 "plannerActionId": record,
                 "reason": delegation.reason,
+                "relayed": relayed,
             })
             .to_string();
             let saved_version = self.commit(&mut delegation.state, &prior, &task, &audit, None)?;
@@ -627,7 +635,11 @@ impl Service {
             reason,
             brief,
             brief_version,
+            relayed,
         } = request;
+        if relayed.trim().is_empty() {
+            return Err(ServiceError::Input);
+        }
         let (_, reason) = validate_delegation_input(scope, &reason)?;
         let hold_id = hold_id.trim();
         if hold_id.is_empty() {
@@ -639,8 +651,10 @@ impl Service {
             hold_id,
             brief: &brief,
             brief_version,
+            relayed: &relayed,
         };
-        let change = amend_change_payload(version, hold_id, &brief, brief_version);
+        let mut change = amend_change_payload(version, hold_id, &brief, brief_version);
+        change["relayed"] = serde_json::json!(relayed);
 
         let mut proved: Option<(TaskRow, Proof)> = None;
         loop {
@@ -755,6 +769,7 @@ impl Service {
             "holdId": input.hold_id,
             "plannerActionId": record,
             "reason": delegation.reason,
+            "relayed": input.relayed,
         })
         .to_string();
         let saved_version = if let Some(ids) = self.amended_dependencies(
@@ -770,6 +785,7 @@ impl Service {
                 "holdId": input.hold_id,
                 "plannerActionId": record,
                 "reason": delegation.reason,
+                "relayed": input.relayed,
                 "prerequisites": ids,
             })
             .to_string();
@@ -1105,6 +1121,7 @@ impl Service {
 
 #[derive(Clone, Copy)]
 struct DelegatedAmend<'a> {
+    relayed: &'a str,
     version: i64,
     hold_id: &'a str,
     brief: &'a str,

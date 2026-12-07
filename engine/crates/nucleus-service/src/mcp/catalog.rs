@@ -867,28 +867,26 @@ fn task_control_tools() -> Vec<Value> {
         ),
         tool(
             "task_promote",
-            "Promote a task's queue priority to `promoted`. Version-fenced: pass `version` from `task_get` or `task_next`.",
+            "Promote a task's queue priority to `promoted`.",
             json!({
                 "type": "object",
                 "properties": {
-                    "task": task_prop(),
-                    "version": { "type": "integer", "minimum": 1, "description": "Current task version fence." }
+                    "task": task_prop()
                 },
-                "required": ["task", "version"],
+                "required": ["task"],
                 "additionalProperties": false
             }),
             false,
         ),
         tool(
             "task_demote",
-            "Demote a promoted task's queue priority back to `normal`. Version-fenced: pass `version` from `task_get` or `task_next`.",
+            "Demote a promoted task's queue priority back to `normal`.",
             json!({
                 "type": "object",
                 "properties": {
-                    "task": task_prop(),
-                    "version": { "type": "integer", "minimum": 1, "description": "Current task version fence." }
+                    "task": task_prop()
                 },
-                "required": ["task", "version"],
+                "required": ["task"],
                 "additionalProperties": false
             }),
             false,
@@ -915,34 +913,11 @@ fn task_control_tools() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "task": task_prop(),
-                    "reason": { "type": "string", "description": "Nonblank reason explaining why the work is complete without a PR." }
+                    "reason": { "type": "string", "description": "Nonblank reason." },
+                    "version": { "type": "integer", "minimum": 1 },
+                    "artifact": { "type": "object", "properties": {"key": {"type":"string"}, "version": {"type":"integer"}, "digest": {"type":"string"}}, "required": ["key", "version", "digest"], "additionalProperties": false }
                 },
                 "required": ["task", "reason"],
-                "additionalProperties": false
-            }),
-            false,
-        ),
-        tool(
-            "task_complete",
-            "Accept a delivered report-only task (`report_ready`) against its exact delivered artifact. Version-fenced: pass `version` and `artifact` from `task_get`.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "task": task_prop(),
-                    "version": { "type": "integer", "minimum": 1, "description": "Current task version fence." },
-                    "artifact": {
-                        "type": "object",
-                        "properties": {
-                            "key": { "type": "string" },
-                            "version": { "type": "integer", "minimum": 1 },
-                            "digest": { "type": "string" }
-                        },
-                        "required": ["key", "version", "digest"],
-                        "additionalProperties": false
-                    },
-                    "reason": { "type": "string", "description": "Nonblank acceptance reason." }
-                },
-                "required": ["task", "version", "artifact", "reason"],
                 "additionalProperties": false
             }),
             false,
@@ -959,29 +934,10 @@ fn task_control_tools() -> Vec<Value> {
                         "type": "array",
                         "items": { "type": "string" },
                         "description": "Prerequisite task references or IDs (empty array clears dependencies)."
-                    }
+                    },
+                    "reason": {"type": "string", "description": "Required for a post-dispatch wait."}
                 },
                 "required": ["task", "version", "dependsOn"],
-                "additionalProperties": false
-            }),
-            false,
-        ),
-        tool(
-            "task_set_prerequisite_wait",
-            "Place a task in a prerequisite wait on one or more tasks with a reason. Version-fenced: pass `version` from `task_get` or `task_next`.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "task": task_prop(),
-                    "version": { "type": "integer", "minimum": 1, "description": "Current task version fence." },
-                    "waitsFor": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "Task references or IDs this task must wait for."
-                    },
-                    "reason": { "type": "string", "description": "Reason for the prerequisite wait (1-4000 chars)." }
-                },
-                "required": ["task", "version", "waitsFor", "reason"],
                 "additionalProperties": false
             }),
             false,

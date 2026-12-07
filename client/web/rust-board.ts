@@ -285,11 +285,9 @@ const commandName = z.enum([
   "recheck",
   "promote",
   "demote",
-  "complete",
   "done",
   "move_work",
   "set_dependencies",
-  "set_prerequisite_wait",
 ]);
 const nextCommand = z.discriminatedUnion("name", [
   z.object({ name: z.literal("move"), phase, preflight: readiness }),
@@ -425,7 +423,7 @@ export type RustCommand =
   | { move: RustPhase }
   | { move_work: { instruction: string } }
   | {
-      complete: {
+      done: {
         version: number;
         artifact: z.infer<typeof reportArtifact>;
         reason: string;
@@ -441,8 +439,8 @@ export type RustCommand =
   | { amend: string; briefVersion: number }
   | { recheck: number }
   | { set_dependencies: { version: number; depends_on: string[] } }
-  | { promote: number }
-  | { demote: number }
+  | { promote: null }
+  | { demote: null }
   | { hold: string }
   | { done: { reason: string } }
   | "cancel"

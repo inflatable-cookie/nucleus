@@ -1028,26 +1028,18 @@ fn next_view(
             phase: None,
         });
     }
-    for (name, available) in [
-        ("set_dependencies", dependency_edits.set_dependencies),
-        (
-            "set_prerequisite_wait",
-            dependency_edits.set_prerequisite_wait,
-        ),
-    ] {
-        commands.push(CommandView {
-            name,
-            preflight: if available {
-                CommandReadiness::Ready
-            } else {
-                CommandReadiness::Unavailable
-            },
-            phase: None,
-        });
-    }
+    commands.push(CommandView {
+        name: "set_dependencies",
+        preflight: if dependency_edits.set_dependencies || dependency_edits.set_prerequisite_wait {
+            CommandReadiness::Ready
+        } else {
+            CommandReadiness::Unavailable
+        },
+        phase: None,
+    });
     if summary.dependency_status.blocking {
         for command in &mut commands {
-            if command.name == "complete"
+            if command.name == "done"
                 || matches!(
                     command.phase,
                     Some(Phase::Merging | Phase::Closing | Phase::Done)
@@ -1161,7 +1153,7 @@ fn command_options(
     {
         // The real command rechecks the caller's version, forge and participant custody.
         commands.push((
-            "complete",
+            "done",
             Command::Complete {
                 version: 0,
                 artifact: artifact.clone(),
@@ -1194,7 +1186,7 @@ fn command_options(
         .chain(commands.into_iter().map(|(name, command)| CommandView {
             name,
             preflight: match check(command) {
-                CommandReadiness::Ready if name == "complete" => CommandReadiness::Pending,
+                CommandReadiness::Ready if name == "done" => CommandReadiness::Pending,
                 availability => availability,
             },
             phase: None,
@@ -1206,6 +1198,12 @@ fn command_options(
 #[serde(untagged, deny_unknown_fields)]
 enum TaskCommand {
     Recheck(Recheck),
+    DelegatedRelease {
+        release: crate::planner_action::MergeHoldReleaseRequest,
+    },
+    DelegatedAmend {
+        amend_hold: crate::planner_action::MergeHoldAmendRequest,
+    },
     QueuePriority(QueuePriorityCommand),
     VersionedAmend(VersionedAmend),
     DeclareAuthorModels {
@@ -1220,8 +1218,8 @@ enum TaskCommand {
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum QueuePriorityCommand {
-    Promote(i64),
-    Demote(i64),
+    Promote(()),
+    Demote(()),
 }
 
 #[derive(Deserialize)]
@@ -1262,7 +1260,9 @@ async fn command(
     if size.load(Ordering::Relaxed) > DEFAULT_BODY_LIMIT
         && !matches!(
             &input,
-            TaskCommand::Lifecycle(Command::Amend(_)) | TaskCommand::VersionedAmend(_)
+            TaskCommand::Lifecycle(Command::Amend(_))
+                | TaskCommand::VersionedAmend(_)
+                | TaskCommand::DelegatedAmend { .. }
         )
     {
         return Err(ApiError::Invalid);
@@ -1278,7 +1278,46 @@ async fn command(
     {
         return Err(ApiError::Invalid);
     }
+    let mut changed = None;
+    let dependency_effect = matches!(
+        &input,
+        TaskCommand::Dependency(DependencyCommand::ApplyDependencies { .. })
+    );
     let row = match input {
+        TaskCommand::DelegatedRelease { release } => {
+            if session.is_some() {
+                return Err(ApiError::Unauthorized);
+            }
+            let service = api.service.clone();
+            let scope = scope.clone();
+            let id = id.clone();
+            let result = tokio::spawn(async move {
+                service
+                    .release_operator_merge_hold_for_planner(&id, &scope, release)
+                    .await
+            })
+            .await
+            .map_err(|_| ServiceError::Input)??;
+            changed = Some(result.changed);
+            result.row
+        }
+        TaskCommand::DelegatedAmend { amend_hold } => {
+            if session.is_some() {
+                return Err(ApiError::Unauthorized);
+            }
+            let service = api.service.clone();
+            let scope = scope.clone();
+            let id = id.clone();
+            let result = tokio::spawn(async move {
+                service
+                    .amend_operator_merge_hold_for_planner(&id, &scope, amend_hold)
+                    .await
+            })
+            .await
+            .map_err(|_| ServiceError::Input)??;
+            changed = Some(result.changed);
+            result.row
+        }
         TaskCommand::Recheck(input) => {
             api.service
                 .batch_recheck(
@@ -1292,19 +1331,12 @@ async fn command(
                 .await?
         }
         TaskCommand::QueuePriority(input) => {
-            let (version, priority) = match input {
-                QueuePriorityCommand::Promote(version) => (version, QueuePriority::Promoted),
-                QueuePriorityCommand::Demote(version) => (version, QueuePriority::Normal),
+            let priority = match input {
+                QueuePriorityCommand::Promote(()) => QueuePriority::Promoted,
+                QueuePriorityCommand::Demote(()) => QueuePriority::Normal,
             };
             api.service
-                .set_queue_priority(
-                    &id,
-                    version,
-                    priority,
-                    &authority,
-                    session.as_deref(),
-                    &scope,
-                )
+                .set_queue_priority(&id, priority, &authority, session.as_deref(), &scope)
                 .await?
         }
         TaskCommand::Lifecycle(command) => {
@@ -1364,7 +1396,20 @@ async fn command(
                 .await?
         }
     };
-    Ok(Json(summary_after(&api.service, &row, &scope, &authority).await?).into_response())
+    let mut summary =
+        serde_json::to_value(summary_after(&api.service, &row, &scope, &authority).await?)
+            .map_err(|_| ApiError::Invalid)?;
+    if let Some(changed) = changed {
+        summary["changed"] = json!(changed);
+    }
+    if dependency_effect {
+        summary["effect"] = json!(if row.task.dispatch_started() {
+            "post-dispatch wait"
+        } else {
+            "dependencies replaced before dispatch"
+        });
+    }
+    Ok(Json(summary).into_response())
 }
 
 fn parse_shard_command(
@@ -1379,6 +1424,30 @@ fn parse_shard_command(
         .map_err(|_| ApiError::Invalid)?;
     if shard.is_some() && query_shard.is_some() && shard != query_shard {
         return Err(ApiError::Invalid);
+    }
+    if let Some(object) = input.as_object_mut() {
+        if object.contains_key("complete") {
+            return Err(ApiError::Retired("Use done."));
+        }
+        if object.contains_key("set_prerequisite_wait") {
+            return Err(ApiError::Retired("Use set_dependencies."));
+        }
+        if let Some(done) = object.get("done")
+            && done.get("version").is_some()
+        {
+            let report = object.remove("done").ok_or(ApiError::Invalid)?;
+            object.insert("complete".into(), report);
+        }
+        if object
+            .get("amend")
+            .is_some_and(serde_json::Value::is_object)
+        {
+            let amend = object.remove("amend").ok_or(ApiError::Invalid)?;
+            object.insert("amend_hold".into(), amend);
+        }
+        if let Some(deps) = object.remove("set_dependencies") {
+            object.insert("apply_dependencies".into(), deps);
+        }
     }
     let command = serde_json::from_value(std::mem::take(input)).map_err(|_| ApiError::Invalid)?;
     Ok((command, shard.or(query_shard)))
@@ -1919,6 +1988,7 @@ enum ApiError {
     Unauthorized,
     Address,
     Invalid,
+    Retired(&'static str),
     BriefBodyTooLarge,
     SettingsOperator,
     GitHubAccountsOperator,
@@ -1957,6 +2027,7 @@ impl IntoResponse for ApiError {
                 "request must use the engine's loopback address and origin".into(),
             ),
             Self::Invalid => (StatusCode::BAD_REQUEST, "invalid request".into()),
+            Self::Retired(pointer) => (StatusCode::BAD_REQUEST, pointer.into()),
             Self::BriefBodyTooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
                 format!("request exceeds the {BRIEF_BODY_LIMIT}-byte brief JSON body limit"),
@@ -2033,6 +2104,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
         | ServiceError::ProjectArchiveReason
         | ServiceError::PlannerActionReason
         | ServiceError::CheckoutDispositionInput
+        | ServiceError::CheckoutDispositionAmbiguous(_)
         | ServiceError::ReportInput(_)
         | ServiceError::ComplexityRequired
         | ServiceError::BriefTooLarge { .. }

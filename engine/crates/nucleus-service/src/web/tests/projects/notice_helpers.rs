@@ -232,8 +232,8 @@ pub(super) async fn release_notice(registry: &Registry) {
             &registry.api,
             "/v1/tasks/notice/commands",
             &BOARD_KEY,
-            &json!({"set_prerequisite_wait": {
-                "version": row.version, "waits_for": ["finished"], "reason": "Frozen fixture reason"
+            &json!({"set_dependencies": {
+                "version": row.version, "depends_on": ["finished"], "reason": "Frozen fixture reason"
             }}),
         )
         .await,

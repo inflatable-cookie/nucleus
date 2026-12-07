@@ -286,13 +286,31 @@ async fn next_as(registry: &Registry, actor: &str, id: &str) -> Value {
 }
 
 async fn delegated_release(registry: &Registry, actor: &str, id: &str, body: Value) -> Response {
-    let path = format!("/v1/planner/tasks/{id}/merge-hold/release");
-    caller_request(&registry.api, Method::POST, &path, actor, body).await
+    let path = format!("/v1/tasks/{id}/commands");
+    let mut body = body;
+    body["relayed"] = json!("The operator asked to change the hold");
+    caller_request(
+        &registry.api,
+        Method::POST,
+        &path,
+        actor,
+        json!({"release": body}),
+    )
+    .await
 }
 
 async fn delegated_amend(registry: &Registry, actor: &str, id: &str, body: Value) -> Response {
-    let path = format!("/v1/planner/tasks/{id}/merge-hold/amend");
-    caller_request(&registry.api, Method::POST, &path, actor, body).await
+    let path = format!("/v1/tasks/{id}/commands");
+    let mut body = body;
+    body["relayed"] = json!("The operator asked to change the hold");
+    caller_request(
+        &registry.api,
+        Method::POST,
+        &path,
+        actor,
+        json!({"amend": body}),
+    )
+    .await
 }
 
 async fn actions_as(registry: &Registry, actor: &str) -> Vec<Value> {
@@ -356,7 +374,7 @@ async fn a_verified_planner_releases_an_operator_merge_hold_with_reason_and_audi
     assert_eq!(recorded[0]["target"], "operator-held");
     assert_eq!(
         recorded[0]["change"],
-        json!({"version": version, "holdId": hold_id})
+        json!({"version": version, "holdId": hold_id, "relayed": "The operator asked to change the hold"})
     );
     assert_eq!(recorded[0]["reason"], "Operator asked in chat");
     assert_eq!(recorded[0]["outcome"], "applied");
@@ -524,10 +542,6 @@ async fn delegated_release_requires_reason_authority_version_and_hold_identity()
         ),
         (
             StatusCode::BAD_REQUEST,
-            json!({"version": version, "holdId": hold_id}),
-        ),
-        (
-            StatusCode::BAD_REQUEST,
             json!({
                 "version": version,
                 "holdId": hold_id,
@@ -540,6 +554,16 @@ async fn delegated_release_requires_reason_authority_version_and_hold_identity()
         assert_eq!(response.status(), status);
     }
 
+    let missing_quote = caller_request(
+        &registry.api,
+        Method::POST,
+        "/v1/tasks/guarded/commands",
+        "alpha-planner",
+        json!({"release": {"version": version, "holdId": hold_id, "reason": "Operator asked"}}),
+    )
+    .await;
+    assert_eq!(missing_quote.status(), StatusCode::BAD_REQUEST);
+
     // Operator key (no planner thread) and scratch thread (no active project) are forbidden without audit.
     let valid = json!({
         "version": version,
@@ -548,9 +572,9 @@ async fn delegated_release_requires_reason_authority_version_and_hold_identity()
     });
     let operator_resp = post_as(
         &registry.api,
-        "/v1/planner/tasks/guarded/merge-hold/release",
+        "/v1/tasks/guarded/commands",
         &BOARD_KEY,
-        &valid,
+        &json!({"release": {"version": version, "holdId": hold_id, "reason": "Operator asked", "relayed": "Release it"}}),
     )
     .await;
     assert_eq!(operator_resp.status(), StatusCode::FORBIDDEN);

@@ -20,12 +20,12 @@ use std::{
     time::Duration,
 };
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use nucleus_core::{Answer, Authority, Command, Head, Phase, Report};
 use nucleus_forge::GitHub;
 use nucleus_hosts::T3;
 use nucleus_service::{
-    Controller, DependencyCommand, MAX_BRIEF_BYTES, ReportTicket, Service, check_brief_size,
+    Controller, MAX_BRIEF_BYTES, ReportTicket, Service, check_brief_size,
     router_with_board_and_t3_callers, router_with_t3_callers,
 };
 use nucleus_store::{EngineSettings, Hosts, SettingsFile, StoragePlacement};
@@ -80,22 +80,28 @@ enum Action {
 #[derive(Subcommand)]
 enum EngineAction {
     /// Serve the Nucleus ACP agent on stdio.
+    #[command(hide = true)]
     Acp {
         /// The installed provider launcher for this engine endpoint.
         #[arg(long, hide = true)]
         ensure_launcher: Option<PathBuf>,
     },
     /// Serve Nucleus MCP over newline-delimited JSON-RPC 2.0 on stdio.
+    #[command(hide = true)]
     Mcp(mcp::Args),
     /// Start the local engine if a verified instance is not running.
+    #[command(hide = true)]
     Ensure(ensure::Args),
     /// Enable the engine and optionally set its storage placement and overrides.
+    #[command(hide = true)]
     Configure(Box<Configure>),
     /// Serve the engine for the configured projects.
+    #[command(hide = true)]
     Serve(Box<ServeArgs>),
     #[command(hide = true)]
     SweepTestTrash(sweep_test_trash::Args),
     /// Set up the Nucleus Rust provider in a local T3 environment.
+    #[command(hide = true)]
     T3(t3_setup::Args),
 }
 
@@ -156,6 +162,7 @@ enum TaskQueryAction {
     /// Read the task's recent activity.
     History { id: String },
     /// Attach to a task over ACP with read-only access.
+    #[command(hide = true)]
     BindAcp {
         id: String,
         #[arg(long = "read-only", hide = true)]
@@ -181,25 +188,19 @@ enum TaskControlAction {
         #[arg(long)]
         instruction: Option<String>,
     },
-    /// Accept the exact delivered report.
-    Complete {
-        id: String,
-        #[arg(long)]
-        version: i64,
-        #[arg(long)]
-        lane: String,
-        #[arg(long)]
-        artifact_version: u64,
-        #[arg(long)]
-        digest: String,
-        #[arg(long)]
-        reason: String,
-    },
-    /// Mark ordinary work done when it has no code to merge.
+    /// Mark ordinary work done, or accept the exact delivered report.
     Done {
         id: String,
         #[arg(long)]
         reason: String,
+        #[arg(long, requires_all = ["lane", "artifact_version", "digest"])]
+        version: Option<i64>,
+        #[arg(long, requires = "version")]
+        lane: Option<String>,
+        #[arg(long, requires = "version")]
+        artifact_version: Option<u64>,
+        #[arg(long, requires = "version")]
+        digest: Option<String>,
     },
     /// Answer the current question.
     Answer {
@@ -212,7 +213,17 @@ enum TaskControlAction {
     /// Cancel the task and revoke its current run.
     Cancel { id: String },
     /// Release the task hold.
-    Release { id: String },
+    Release {
+        id: String,
+        #[arg(long, requires_all = ["version", "hold_id", "reason"])]
+        relayed: Option<String>,
+        #[arg(long, requires = "relayed")]
+        version: Option<i64>,
+        #[arg(long, requires = "relayed")]
+        hold_id: Option<String>,
+        #[arg(long, requires = "relayed")]
+        reason: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -226,7 +237,19 @@ enum TaskUpdateAction {
         relayed: Option<String>,
     },
     /// Replace the brief. Read the text from stdin.
-    Amend { id: String },
+    Amend {
+        id: String,
+        #[arg(long, requires_all = ["version", "hold_id", "reason"])]
+        relayed: Option<String>,
+        #[arg(long, requires = "relayed")]
+        version: Option<i64>,
+        #[arg(long, requires = "relayed")]
+        hold_id: Option<String>,
+        #[arg(long, requires = "relayed")]
+        reason: Option<String>,
+        #[arg(long)]
+        brief_version: Option<u64>,
+    },
     /// Hold the task for a reason.
     Hold { id: String, reason: String },
     /// Recheck a repaired task at the version shown by Next.
@@ -238,21 +261,11 @@ enum TaskUpdateAction {
         version: i64,
     },
     /// Promote a queued or capacity-waiting task ahead of normal queue order.
-    Promote {
-        id: String,
-        #[arg(long)]
-        version: i64,
-    },
+    Promote { id: String },
     /// Return a promoted task to normal queue order.
-    Demote {
-        id: String,
-        #[arg(long)]
-        version: i64,
-    },
+    Demote { id: String },
     /// Replace the prerequisites of a task before dispatch.
     SetDependencies(DependencyArgs),
-    /// Wait for prerequisites after dispatch. Omit references to clear the wait.
-    SetPrerequisiteWait(PrerequisiteWaitArgs),
 }
 
 #[derive(Subcommand)]
@@ -278,37 +291,15 @@ struct DependencyArgs {
     #[arg(long)]
     version: i64,
     prerequisites: Vec<String>,
+    #[arg(long)]
+    reason: Option<String>,
 }
 
 impl DependencyArgs {
     fn request(self) -> Result<(Method, String, Option<Value>)> {
         command_path(
             &self.id,
-            DependencyCommand::SetDependencies {
-                version: self.version,
-                depends_on: self.prerequisites,
-            },
-        )
-    }
-}
-
-#[derive(Args)]
-struct PrerequisiteWaitArgs {
-    #[command(flatten)]
-    task: DependencyArgs,
-    #[arg(long)]
-    reason: String,
-}
-
-impl PrerequisiteWaitArgs {
-    fn request(self) -> Result<(Method, String, Option<Value>)> {
-        command_path(
-            &self.task.id,
-            DependencyCommand::SetPrerequisiteWait {
-                version: self.task.version,
-                waits_for: self.task.prerequisites,
-                reason: self.reason,
-            },
+            json!({"set_dependencies": {"version": self.version, "depends_on": self.prerequisites, "reason": self.reason}}),
         )
     }
 }
@@ -366,6 +357,23 @@ async fn main() -> Result<()> {
     if let Some(pointer) = planning::retired_milestone_verb() {
         eprintln!("{pointer}");
         std::process::exit(1);
+    }
+    if std::env::args().skip(1).collect::<Vec<_>>() == ["help", "--all"] {
+        let mut command = Cli::command();
+        for name in [
+            "acp",
+            "mcp",
+            "ensure",
+            "configure",
+            "serve",
+            "t3",
+            "bind-acp",
+        ] {
+            command = command.mut_subcommand(name, |sub| sub.hide(false));
+        }
+        command.print_long_help()?;
+        println!();
+        return Ok(());
     }
     let Cli {
         endpoint: named,
@@ -968,31 +976,43 @@ impl TaskControlAction {
                 shard,
             } => shard_command_path(&id, shard, Command::Move(phase)),
             Self::Move { .. } => Err("--instruction requires move to work".into()),
-            Self::Complete {
+            Self::Done {
                 id,
+                reason,
                 version,
                 lane,
                 artifact_version,
                 digest,
-                reason,
-            } => command_path(
-                &id,
-                Command::Complete {
-                    version,
-                    artifact: nucleus_core::ReportArtifact {
-                        key: lane,
-                        version: artifact_version,
-                        digest,
-                    },
-                    reason,
-                },
-            ),
-            Self::Done { id, reason } => command_path(&id, Command::Done { reason }),
+            } => {
+                let report = match (version, lane, artifact_version, digest) {
+                    (Some(version), Some(key), Some(artifact_version), Some(digest)) =>
+                        json!({"version": version, "artifact": {"key": key, "version": artifact_version, "digest": digest}, "reason": reason}),
+                    (None, None, None, None) => json!({"reason": reason}),
+                    _ => return Err("report acceptance requires --version, --lane, --artifact-version and --digest".into()),
+                };
+                command_path(&id, json!({"done": report}))
+            }
             Self::Answer { id, shard, answer } => {
                 shard_command_path(&id, shard, Command::Answer(answer.into()))
             }
             Self::Cancel { id } => command_path(&id, Command::Cancel),
-            Self::Release { id } => command_path(&id, Command::Release),
+            Self::Release {
+                id,
+                relayed,
+                version,
+                hold_id,
+                reason,
+            } => match (relayed, version, hold_id, reason) {
+                (None, None, None, None) => command_path(&id, Command::Release),
+                (Some(relayed), Some(version), Some(hold_id), Some(reason)) => command_path(
+                    &id,
+                    json!({"release": {"version":version,"holdId":hold_id,"reason":reason,"relayed":relayed}}),
+                ),
+                _ => Err(
+                    "operator merge holds require --relayed, --version, --hold-id and --reason"
+                        .into(),
+                ),
+            },
         }
     }
 }
@@ -1004,15 +1024,40 @@ impl TaskUpdateAction {
                 &id,
                 json!({ "declareAuthorModels": planning::read_author_declaration(file)?, "relayed": relayed }),
             ),
-            Self::Amend { id } => command_path(&id, Command::Amend(stdin_brief()?)),
+            Self::Amend {
+                id,
+                relayed,
+                version,
+                hold_id,
+                reason,
+                brief_version,
+            } => {
+                let brief = stdin_brief()?;
+                match (relayed, version, hold_id, reason) {
+                    (None, None, None, None) => {
+                        if let Some(version) = brief_version {
+                            command_path(&id, json!({"amend": brief, "briefVersion": version}))
+                        } else {
+                            command_path(&id, Command::Amend(brief))
+                        }
+                    }
+                    (Some(relayed), Some(version), Some(hold_id), Some(reason)) => command_path(
+                        &id,
+                        json!({"amend": {"version":version,"holdId":hold_id,"reason":reason,"relayed":relayed,"brief":brief,"briefVersion":brief_version}}),
+                    ),
+                    _ => Err(
+                        "operator merge holds require --relayed, --version, --hold-id and --reason"
+                            .into(),
+                    ),
+                }
+            }
             Self::Hold { id, reason } => command_path(&id, Command::Hold(reason)),
             Self::Recheck { id, shard, version } => {
                 shard_command_path(&id, shard, json!({ "recheck": version }))
             }
-            Self::Promote { id, version } => command_path(&id, json!({ "promote": version })),
-            Self::Demote { id, version } => command_path(&id, json!({ "demote": version })),
+            Self::Promote { id } => command_path(&id, json!({ "promote": null })),
+            Self::Demote { id } => command_path(&id, json!({ "demote": null })),
             Self::SetDependencies(args) => args.request(),
-            Self::SetPrerequisiteWait(args) => args.request(),
         }
     }
 }

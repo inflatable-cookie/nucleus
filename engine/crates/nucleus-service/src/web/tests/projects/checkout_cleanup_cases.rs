@@ -405,3 +405,67 @@ async fn replaced_destination_claim_cannot_commit_an_inflight_disposition() {
     fixture.assert_visibility(SUCCESSOR, true).await;
     fixture.assert_disposition(SUCCESSOR, true).await;
 }
+
+#[tokio::test]
+async fn multiple_open_obligations_require_an_explicit_identity() {
+    let fixture = CrossProjectCleanup::new().await;
+    let response = caller_request(
+        &fixture.registry.api,
+        Method::POST,
+        &format!("/v1/planning/{}/tasks", fixture.destination_project),
+        ORIGIN,
+        json!({"id": "second-cleanup", "repository": BETA_REPO, "brief": BRIEF}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let second = {
+        let mut state = fixture.registry.service.state.lock().await;
+        state
+            .store
+            .open_checkout_cleanup(
+                "second-cleanup",
+                CheckoutCleanup {
+                    checkout: "/synthetic/second".into(),
+                    reason: "Retained files".into(),
+                },
+                None,
+                1,
+            )
+            .unwrap();
+        state
+            .store
+            .checkout_cleanup("second-cleanup")
+            .unwrap()
+            .unwrap()
+            .id
+    };
+    let mut disposition = fixture.disposition(fixture.obligation);
+    disposition.as_object_mut().unwrap().remove("obligationId");
+    let (status, body) = fixture
+        .request(ORIGIN, Method::POST, &fixture.detail, disposition)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let error = body["error"].as_str().unwrap();
+    assert!(error.contains(&fixture.obligation.to_string()), "{error}");
+    assert!(error.contains(&second.to_string()), "{error}");
+    let (status, settled) = fixture
+        .request(
+            ORIGIN,
+            Method::POST,
+            &fixture.detail,
+            fixture.disposition(fixture.obligation),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{settled}");
+    assert_eq!(settled["obligationId"], fixture.obligation);
+    assert_eq!(
+        fixture
+            .request(ORIGIN, Method::GET, LIST, Value::Null)
+            .await
+            .1
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}

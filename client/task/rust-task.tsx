@@ -548,11 +548,7 @@ export function RustTaskDialog({
                 hint="Take the next free slot first"
                 disabled={locked}
                 onPress={() =>
-                  run(
-                    promoted
-                      ? { demote: commands.version }
-                      : { promote: commands.version },
-                  )
+                  run(promoted ? { demote: null } : { promote: null })
                 }
               />
             )}
@@ -694,7 +690,7 @@ export function RustTaskDialog({
               detail={detail}
               panel={panel}
               setPanel={setPanel}
-              canComplete={offered("complete")}
+              canComplete={offered("done")}
               canReturn={offered("move_work")}
               busy={locked}
               reason={reason}
@@ -1204,7 +1200,7 @@ function ReportActions({
               run(
                 panel === "complete"
                   ? {
-                      complete: {
+                      done: {
                         version: detail.version,
                         artifact,
                         reason: reason.trim(),

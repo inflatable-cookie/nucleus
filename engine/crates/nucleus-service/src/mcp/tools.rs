@@ -85,9 +85,11 @@ pub(super) async fn dispatch(
         "task_demote" => task_priority(service, actor, arguments, QueuePriority::Normal).await,
         "task_recheck" => task_recheck(service, actor, arguments).await,
         "task_done" => task_done(service, actor, arguments).await,
-        "task_complete" => task_complete(service, actor, arguments).await,
+        "task_complete" => Err(ToolError::Message("Use task_done.".into())),
         "task_set_dependencies" => task_set_dependencies(service, actor, arguments).await,
-        "task_set_prerequisite_wait" => task_set_prerequisite_wait(service, actor, arguments).await,
+        "task_set_prerequisite_wait" => {
+            Err(ToolError::Message("Use task_set_dependencies.".into()))
+        }
         other => Err(ToolError::Message(format!("unknown tool: {other}"))),
     };
 
@@ -1295,25 +1297,18 @@ async fn task_cancel(service: &Service, actor: &McpActor, arguments: Value) -> T
     run_task_command(service, actor, &args.task, Command::Cancel, None).await
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TaskVersionArgs {
-    task: String,
-    version: i64,
-}
-
 async fn task_priority(
     service: &Service,
     actor: &McpActor,
     arguments: Value,
     priority: QueuePriority,
 ) -> ToolResult {
-    let args: TaskVersionArgs = parse_args(arguments)?;
+    let args: TaskArgs = parse_args(arguments)?;
     let scope = ControllerScope::default();
     let authority = actor.authority();
     let id = resolve_task_id(service, &args.task, &scope).await?;
     let row = service
-        .set_queue_priority(&id, args.version, priority, &authority, None, &scope)
+        .set_queue_priority(&id, priority, &authority, None, &scope)
         .await?;
     let summary = summary_after(service, &row, &scope, &authority).await?;
     to_json(&summary)
@@ -1344,45 +1339,28 @@ async fn task_recheck(service: &Service, actor: &McpActor, arguments: Value) -> 
 struct TaskDoneArgs {
     task: String,
     reason: String,
+    version: Option<i64>,
+    artifact: Option<ReportArtifact>,
 }
 
 async fn task_done(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
     let args: TaskDoneArgs = parse_args(arguments)?;
-    run_task_command(
-        service,
-        actor,
-        &args.task,
-        Command::Done {
+    let command = match (args.version, args.artifact) {
+        (None, None) => Command::Done {
             reason: args.reason,
         },
-        None,
-    )
-    .await
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TaskCompleteArgs {
-    task: String,
-    version: i64,
-    artifact: ReportArtifact,
-    reason: String,
-}
-
-async fn task_complete(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
-    let args: TaskCompleteArgs = parse_args(arguments)?;
-    run_task_command(
-        service,
-        actor,
-        &args.task,
-        Command::Complete {
-            version: args.version,
-            artifact: args.artifact,
+        (Some(version), Some(artifact)) => Command::Complete {
+            version,
+            artifact,
             reason: args.reason,
         },
-        None,
-    )
-    .await
+        _ => {
+            return Err(ToolError::Message(
+                "report acceptance requires version and artifact".into(),
+            ));
+        }
+    };
+    run_task_command(service, actor, &args.task, command, None).await
 }
 
 #[derive(Deserialize)]
@@ -1391,6 +1369,7 @@ struct TaskSetDependenciesArgs {
     task: String,
     version: i64,
     depends_on: Vec<String>,
+    reason: Option<String>,
 }
 
 async fn task_set_dependencies(
@@ -1406,51 +1385,22 @@ async fn task_set_dependencies(
         .command_dependencies_in_scope(
             &id,
             &authority,
-            DependencyCommand::SetDependencies {
+            DependencyCommand::ApplyDependencies {
                 version: args.version,
                 depends_on: args.depends_on,
-            },
-            None,
-            &scope,
-        )
-        .await?;
-    let summary = summary_after(service, &row, &scope, &authority).await?;
-    to_json(&summary)
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct TaskSetPrerequisiteWaitArgs {
-    task: String,
-    version: i64,
-    waits_for: Vec<String>,
-    reason: String,
-}
-
-async fn task_set_prerequisite_wait(
-    service: &Service,
-    actor: &McpActor,
-    arguments: Value,
-) -> ToolResult {
-    let args: TaskSetPrerequisiteWaitArgs = parse_args(arguments)?;
-    let scope = ControllerScope::default();
-    let authority = actor.authority();
-    let id = resolve_task_id(service, &args.task, &scope).await?;
-    let row = service
-        .command_dependencies_in_scope(
-            &id,
-            &authority,
-            DependencyCommand::SetPrerequisiteWait {
-                version: args.version,
-                waits_for: args.waits_for,
                 reason: args.reason,
             },
             None,
             &scope,
         )
         .await?;
-    let summary = summary_after(service, &row, &scope, &authority).await?;
-    to_json(&summary)
+    let mut summary = to_json(&summary_after(service, &row, &scope, &authority).await?)?;
+    summary["effect"] = json!(if row.task.dispatch_started() {
+        "post-dispatch wait"
+    } else {
+        "dependencies replaced before dispatch"
+    });
+    Ok(summary)
 }
 
 async fn run_task_command(

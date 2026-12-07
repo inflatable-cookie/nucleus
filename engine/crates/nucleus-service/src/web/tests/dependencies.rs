@@ -209,9 +209,11 @@ async fn dependencies_admit_resolve_and_edit_without_host_reads() {
         "cancelled"
     );
     assert_eq!(detail["dependencyStatus"]["blocking"], true);
+    let response = post_as(&api, dependent_path, &BOARD_KEY, &clear).await;
+    assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
-        post_json(&api, dependent_path, &BOARD_KEY, &clear).await,
-        StatusCode::OK
+        json_body(response).await["effect"],
+        "dependencies replaced before dispatch"
     );
     assert_eq!(
         post_json(&api, dependent_path, &BOARD_KEY, &clear).await,
@@ -234,8 +236,8 @@ async fn dispatched_tasks_cannot_wait_on_each_other() {
     }
     let api = controller(Arc::clone(&service));
     let wait = |prerequisite| {
-        json!({"set_prerequisite_wait":{
-            "version": 1, "waits_for": [prerequisite], "reason": "publish the prerequisite"
+        json!({"set_dependencies":{
+            "version": 1, "depends_on": [prerequisite], "reason": "publish the prerequisite"
         }})
     };
     assert_eq!(
@@ -274,15 +276,14 @@ async fn prerequisite_wait_releases_once_and_preserves_reserved_run() {
             })
         )
         .await,
-        StatusCode::CONFLICT
+        StatusCode::BAD_REQUEST
     );
-    let wait = json!({"set_prerequisite_wait":{
-        "version":1, "waits_for":["nucleus-fixture#2"], "reason":"  publish the prerequisite  "
+    let wait = json!({"set_dependencies":{
+        "version":1, "depends_on":["nucleus-fixture#2"], "reason":"  publish the prerequisite  "
     }});
-    assert_eq!(
-        post_json(&api, path, &BOARD_KEY, &wait).await,
-        StatusCode::OK
-    );
+    let response = post_as(&api, path, &BOARD_KEY, &wait).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json_body(response).await["effect"], "post-dispatch wait");
     let parked = service.task("worker").await.unwrap();
     {
         let mut state = service.state.lock().await;
@@ -511,4 +512,38 @@ async fn warm_active_cards_follow_dependency_attention_and_scheduler_waits() {
         );
     }
     assert!(card().await["nextCheckAt"].as_u64().unwrap() > before + 50_000);
+}
+
+#[tokio::test]
+async fn retired_http_commands_refuse_with_replacement_pointers() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let service = Arc::new(service);
+    add(&service, "fixture", ADMIT).await;
+    let api = controller(service);
+    for (path, body, pointer) in [
+        (
+            "/v1/tasks/fixture/commands",
+            json!({"complete": {}}),
+            "Use done.",
+        ),
+        (
+            "/v1/tasks/fixture/commands",
+            json!({"set_prerequisite_wait": {}}),
+            "Use set_dependencies.",
+        ),
+        (
+            "/v1/planner/tasks/fixture/merge-hold/release",
+            json!({}),
+            "Use release.",
+        ),
+        (
+            "/v1/planner/tasks/fixture/merge-hold/amend",
+            json!({}),
+            "Use amend.",
+        ),
+    ] {
+        let response = post_as(&api, path, &BOARD_KEY, &body).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+        assert_eq!(json_body(response).await["error"], pointer);
+    }
 }

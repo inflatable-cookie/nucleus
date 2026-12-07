@@ -254,8 +254,8 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   Only when the operator has asked for it, a verified planner in an active
   project may release or amend an operator-owned merge hold using the current
   `version` and `mergeHold.id` from `nucleus next REF`:
-  `nucleus merge-hold.release REF --version N --hold-id ID --reason TEXT` or
-  `nucleus merge-hold.amend REF --version N --hold-id ID --reason TEXT [--brief-version V]`
+  `nucleus release REF --version N --hold-id ID --reason TEXT --relayed "EXACT WORDS"` or
+  `nucleus amend REF --version N --hold-id ID --reason TEXT --relayed "EXACT WORDS" [--brief-version V]`
   (reading the replacement brief from stdin). Standard task holds, planner-owned
   merge holds, and review, merge and Dispatch gates stay unchanged; check
   `nucleus next REF` and `nucleus planner.actions` after an uncertain failure
@@ -297,7 +297,7 @@ intent. Dispatch, scope changes and outward actions require their own authority.
 - Use `tasks`, `task REF` and `history REF` for reads. Start task decisions with
   `next REF`, using the public reference from the board, such as `'repo#42'`.
   Follow its wait and command preflight. With the version from `next`, use
-  `set-dependencies` before dispatch or `set-prerequisite-wait` after dispatch.
+  `set-dependencies` before or after dispatch (with `--reason` after dispatch).
   See the [prerequisite commands](https://github.com/inflatable-cookie/nucleus/blob/main/docs/knowledge/specs/070-small-engine.md#commands)
   for references and how to clear a wait. Use `watch REF` to receive one queued
   completion notice when a task you did not dispatch (such as a dependency or a
@@ -313,10 +313,10 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   or `unwatch` to manage your own subscription.
   `next REF` shows the watcher count and whether you are watching. `move`, `answer`, `cancel`, `amend`,
   `hold` and `release` act on the task. After a repair, use `recheck REF --version N`
-  when Next offers it. Use `promote REF --version N` or `demote REF --version N`
+  when Next offers it. Use `promote REF` or `demote REF`
   on a queued or capacity-waiting task to move it between Promoted and Normal order. The task's planner answers its work and
   retry questions and approves allowance extensions by default, including
-  beyond twice the original allowance. Any verified planner may use `complete`
+  beyond twice the original allowance. Any verified planner may use `done`
   to accept the exact report version and lane artifact on the operator's
   instruction ([Spec 070 ruling 78](../../docs/knowledge/specs/070-small-engine.md#rulings)).
   The operator owns review-entry acceptance without an exact-head approving
@@ -326,8 +326,8 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   `nucleus checkout.cleanup REF` to read a task's checkout location, reason
   and current resolution. Inspect retained work. If you handle the files
   yourself, record what happened with
-  `nucleus checkout.dispose REF --obligation-id ID --reason TEXT --retained-at LOCATION`.
-  Use the `obligationId` from the read, and pass `--removed` in place of
+  `nucleus checkout.dispose REF --reason TEXT --retained-at LOCATION`.
+  Pass `--removed` in place of
   `--retained-at LOCATION` once the files are removed. An acknowledgement
   leaves cleanup open. These commands also work for obligations you own in
   archived projects. See the [checkout contract](../../docs/knowledge/contracts/orchestration.md#terminal-workspace-cleanup).
