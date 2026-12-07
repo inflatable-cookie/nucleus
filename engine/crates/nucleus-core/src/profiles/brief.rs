@@ -150,6 +150,10 @@ struct Requests {
     reviewer: Option<ProfileRequest>,
 }
 
+const fn default_required() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileRequest {
@@ -157,7 +161,7 @@ pub struct ProfileRequest {
     pub profile_id: String,
     #[serde(deserialize_with = "text_scalar")]
     pub reason: String,
-    #[serde(default)]
+    #[serde(default = "default_required")]
     pub required: bool,
     pub thinking_option_id: Option<Effort>,
 }
@@ -172,7 +176,7 @@ fn batch_profile_request<'de, D: Deserializer<'de>>(
         profile_id: String,
         #[serde(deserialize_with = "text_scalar")]
         reason: String,
-        #[serde(default)]
+        #[serde(default = "default_required")]
         required: bool,
         thinking_option_id: Option<Effort>,
     }
@@ -213,7 +217,7 @@ pub enum BriefPolicyError {
 impl fmt::Display for BriefPolicyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::RetiredProfile => f.write_str("queue.preferredProfileId is retired; use queue.profileRequests.worker with profileId and reason (required: true to require it)"),
+            Self::RetiredProfile => f.write_str("queue.preferredProfileId is retired; use queue.profileRequests.worker with profileId and reason (required: false for a hint)"),
             Self::RetiredInteractive => f.write_str("queue.interactive is retired; submit the work as a normal brief"),
             Self::UnknownQueueKey(key) => write!(f, "unknown queue key: queue.{key}"),
             Self::Weight(value) => write!(
@@ -448,23 +452,30 @@ impl BriefPolicy {
             yaml_serde::from_str(front).map_err(BriefPolicyError::InvalidFrontmatter)?;
         let mut policy = parsed.and_then(|front| front.queue).unwrap_or_default();
         policy.normalize_requests()?;
-        if policy.report_lane.is_some() && policy.report_only != Some(true) {
+        if policy.lane.is_some() && policy.lanes.is_some() {
             return Err(BriefPolicyError::ReportPolicy(
-                "queue.reportLane requires queue.reportOnly: true",
+                "provide queue.lane or queue.lanes, not both",
             ));
         }
-        if policy.report_only == Some(true) {
-            if policy.lane.is_some() && policy.lanes.is_some() {
-                return Err(BriefPolicyError::ReportPolicy(
-                    "provide queue.lane or queue.lanes, not both",
-                ));
+        if let Some(lane) = policy.report_lane.clone() {
+            match policy.report_only {
+                None => policy.report_only = Some(true),
+                Some(true) => {}
+                Some(false) => {
+                    return Err(BriefPolicyError::ReportPolicy(
+                        "queue.reportLane requires queue.reportOnly: true",
+                    ));
+                }
             }
-            if let Some(lane) = &policy.report_lane
-                && !policy.lanes().contains(lane)
-            {
-                return Err(BriefPolicyError::ReportPolicy(
-                    "queue.reportLane must also be attached through queue.lane or queue.lanes",
-                ));
+            let lanes = policy
+                .lanes
+                .get_or_insert_with(|| match policy.lane.take() {
+                    Some(LaneSelection::Key(key)) => vec![key],
+                    Some(LaneSelection::Keys(keys)) => keys,
+                    None => Vec::new(),
+                });
+            if !lanes.contains(&lane) {
+                lanes.push(lane);
             }
         }
         Ok(policy)
@@ -748,6 +759,64 @@ mod title_tests {
         assert_eq!(
             BriefPolicy::with_title_if_missing(queued, "   ").unwrap(),
             queued
+        );
+    }
+}
+
+#[cfg(test)]
+mod cleanup_c3_tests {
+    use super::*;
+
+    #[test]
+    fn report_lane_implies_report_only_and_adds_lane_while_explicit_values_hold() {
+        let implied = BriefPolicy::submitted(
+            "---\nqueue:\n  complexity: low\n  reportLane: qa\n---\nCheck it.",
+        )
+        .unwrap();
+        assert_eq!(implied.report_only, Some(true));
+        assert_eq!(implied.report_lane.as_deref(), Some("qa"));
+        assert_eq!(implied.lanes(), ["qa"]);
+
+        let merged = BriefPolicy::submitted(
+            "---\nqueue:\n  complexity: low\n  lane: notes\n  reportLane: qa\n---\nCheck it.",
+        )
+        .unwrap();
+        assert_eq!(merged.report_only, Some(true));
+        assert_eq!(merged.lanes(), ["notes", "qa"]);
+
+        let deduped = BriefPolicy::submitted(
+            "---\nqueue:\n  complexity: low\n  lanes: [qa, notes]\n  reportLane: qa\n---\nCheck it.",
+        )
+        .unwrap();
+        assert_eq!(deduped.lanes(), ["qa", "notes"]);
+
+        let refused = BriefPolicy::submitted(
+            "---\nqueue:\n  complexity: low\n  reportOnly: false\n  reportLane: qa\n---\nCheck it.",
+        );
+        assert!(
+            refused
+                .unwrap_err()
+                .to_string()
+                .contains("requires queue.reportOnly: true")
+        );
+    }
+
+    #[test]
+    fn profile_requests_default_to_required_unless_explicitly_false() {
+        let policy = BriefPolicy::submitted(
+            "---\nqueue:\n  complexity: high\n  profileRequests:\n    worker: {profileId: sol, reason: build}\n    reviewer: {profileId: peer, reason: review, required: false}\n  batch:\n    exceptionSweep:\n      profileRequest: {profileId: sweep, reason: recover}\n---\nWork.",
+        )
+        .unwrap();
+        assert!(policy.request(Role::Worker).unwrap().required);
+        assert!(!policy.request(Role::Reviewer).unwrap().required);
+        assert!(
+            policy
+                .batch
+                .unwrap()
+                .exception_sweep
+                .profile_request
+                .unwrap()
+                .required
         );
     }
 }

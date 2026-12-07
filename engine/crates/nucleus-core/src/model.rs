@@ -799,16 +799,23 @@ pub struct AuthorDeclaration {
 }
 
 impl AuthorDeclaration {
-    fn is_valid(&self) -> bool {
+    /// Whether `models` holds 1 to 16 concrete `provider/model` identifiers.
+    #[must_use]
+    pub fn models_valid(models: &[String]) -> bool {
         let bounded = |text: &str, limit| !text.trim().is_empty() && text.len() <= limit;
-        (1..=16).contains(&self.models.len())
-            && self.models.iter().all(|model| {
+        (1..=16).contains(&models.len())
+            && models.iter().all(|model| {
                 bounded(model, 200)
                     && model
                         .split_once('/')
                         .is_some_and(|(provider, _)| !provider.trim().is_empty())
                     && model_key(model).is_some()
             })
+    }
+
+    fn is_valid(&self) -> bool {
+        let bounded = |text: &str, limit| !text.trim().is_empty() && text.len() <= limit;
+        Self::models_valid(&self.models)
             && bounded(&self.github_author, 100)
             && bounded(&self.authoring_system, 200)
             && bounded(&self.attested_by, 240)

@@ -9,8 +9,8 @@ use nucleus_core::{
 use nucleus_store::{
     StoreError,
     planning::{
-        CloseMilestoneInput, CreateMilestoneInput, DecisionInput, ItemContent, ItemDisposition,
-        ItemKind, ItemState, LaneDisposition, LaneDocument, MilestoneCloseOutcome,
+        CloseMilestoneInput, CreateMilestoneInput, DecisionInput, Horizon, ItemContent,
+        ItemDisposition, ItemKind, ItemState, LaneDisposition, LaneDocument, MilestoneCloseOutcome,
         MilestoneTargetKind, Plan, RunwayItemInput,
     },
 };
@@ -823,7 +823,7 @@ async fn plan_set(service: &Service, actor: &McpActor, arguments: Value) -> Tool
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct LanePutArgs {
     project: String,
     key: String,
@@ -832,6 +832,9 @@ struct LanePutArgs {
     aim: String,
     document: String,
     runway: Option<Vec<RunwayItemInput>>,
+    horizon: Option<Horizon>,
+    done_when: Option<String>,
+    status_note: Option<String>,
 }
 
 async fn lane_put(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
@@ -848,6 +851,9 @@ async fn lane_put(service: &Service, actor: &McpActor, arguments: Value) -> Tool
                     document: args.document,
                 },
                 runway: args.runway,
+                horizon: args.horizon,
+                done_when: args.done_when,
+                status_note: args.status_note,
             },
             &ControllerScope::default(),
             &actor.authority(),

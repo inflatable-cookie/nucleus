@@ -130,12 +130,14 @@ authorizations.
 | Pause | `lane.pause [PROJECT] LANE` | `lane_pause` |
 | Dispatch into the lane | `task.add --lane LANE` | `task_add` with `lane` |
 
-`lane.put` may include a `runway` array, so a planner can write the lane and
-its runway in one call. From the CLI, use `lane.put --runway PATH` with a JSON
-array file and send the lane Markdown on stdin. For either write, supply the
-current and pending items in order, excluding done items. A phase takes
-`type: "phase"`, `title` and `intent`. A gate takes `type: "gate"`, `title`
-and `kind`, plus `targets` for a wait gate.
+`lane.put` may include `--horizon`, `--done-when`, `--status-note` and a
+`runway` array, so a planner can write the lane, its plan fields (last write
+wins per field, without a plan `VERSION`) and its runway in one call. From
+the CLI, use `lane.put --runway PATH` with a JSON array file and send the lane
+Markdown on stdin. `plan.set` stays for reordering lanes. For either runway
+write, supply the current and pending items in order, excluding done items. A
+phase takes `type: "phase"`, `title` and `intent`. A gate takes `type: "gate"`,
+`title` and `kind`, plus `targets` for a wait gate.
 
 `--relayed` is required to pass a current `ui_check` or `decision` gate from
 the CLI. The runway history records the exact quote and actor. Resuming a

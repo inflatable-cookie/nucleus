@@ -7,7 +7,7 @@ Markdown brief starting with YAML frontmatter (`--- ... ---`). \
 Frontmatter requires `queue.complexity` (`very_low`, `low`, `medium`, `high`, or `very_high`) and supports optional \
 `queue.weight` (`light`, `normal`, `heavy`), `queue.lanes` (array of lane keys), `queue.dependsOn` (array of task refs like `project#123` or task IDs), \
 `queue.mergeHold` (boolean, paired with `queue.mergeHoldReason` of 1-4000 chars for a planner-owned merge hold), `queue.priority` (`normal` or `promoted`), \
-`queue.reportOnly` (boolean), and `queue.reportLane` (delivery lane key for report-only tasks).";
+`queue.reportOnly` (boolean), and `queue.reportLane` (delivery lane key; implies `reportOnly: true` and adds that lane to the task). Profile requests in `queue.profileRequests` default to `required: true`.";
 
 const KNOWN_TOOLS: &[&str] = &[
     // Discovery & reads
@@ -517,7 +517,7 @@ fn planning_write_tools() -> Vec<Value> {
         ),
         tool(
             "lane_put",
-            "Create or update a planning lane document. Version-fenced: pass `version: 0` to create a new lane, or the current lane `version` from `plan_get` to update it.",
+            "Create or update a planning lane document, and optionally set its plan fields (`horizon`, `doneWhen`, `statusNote`) and `runway` in one call (last write wins per field, no plan version needed). Lane document writes are version-fenced: pass `version: 0` to create a new lane, or the current lane `version` from `plan_get` to update it.",
             json!({
                 "type": "object",
                 "properties": {
@@ -527,6 +527,9 @@ fn planning_write_tools() -> Vec<Value> {
                     "title": { "type": "string", "description": "Human-readable lane title." },
                     "aim": { "type": "string", "description": "Short statement of the lane's goal." },
                     "document": { "type": "string", "description": "Full Markdown document for the lane." },
+                    "horizon": { "type": "string", "enum": ["now", "next", "later"], "description": "Optional plan horizon for this lane." },
+                    "doneWhen": { "type": "string", "description": "Optional concrete completion criterion for this lane." },
+                    "statusNote": { "type": "string", "description": "Optional current status note for this lane." },
                     "runway": runway_items_schema()
                 },
                 "required": ["project", "key", "version", "title", "aim", "document"],
@@ -651,7 +654,7 @@ fn planning_write_tools() -> Vec<Value> {
         ),
         tool(
             "item_promote",
-            "Promote a lead or papercut into a queued Nucleus task. For ordinary items in multi-repo projects, pass `repository` (`owner/repo` from `projects_list`). Pass `complexity` for papercuts or to override an ordinary lead's complexity. Pass `lane` to name the runway lane the task joins.",
+            "Promote a lead or papercut into a queued Nucleus task. For ordinary items in multi-repo projects, pass `repository` (`owner/repo` from `projects_list`). Pass `complexity` to set or override the task's complexity (for leads and papercuts). Pass `lane` to name the lane (and runway phase) the task joins.",
             json!({
                 "type": "object",
                 "properties": {

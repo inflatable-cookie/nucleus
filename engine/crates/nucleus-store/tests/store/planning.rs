@@ -1,7 +1,7 @@
 use nucleus_store::planning::{
     Decision, DecisionAnswerInput, DecisionAnswerOrigin, DecisionInput, DecisionKind,
     DecisionOption, DecisionTarget, Horizon, Item, ItemContent, ItemDisposition, ItemKind,
-    ItemSource, ItemState, LaneDisposition, LaneDocument, Plan, PlanLane,
+    ItemSource, ItemState, LaneDisposition, LaneDocument, LanePlanFields, Plan, PlanLane,
     ProjectRemovalConfirmation, PromotionCheck, RecordKind, WriteAt,
 };
 
@@ -3351,4 +3351,114 @@ fn run_papercut_records_source_replays_idempotently_and_cleans_up_on_removal() {
         .unwrap();
     assert!(store.items("project").unwrap().is_empty());
     assert_eq!(store.run_papercut_replay("req-run-1-first").unwrap(), None);
+}
+
+#[test]
+fn put_lane_with_options_updates_plan_fields_per_field_without_plan_version() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let mut store = Store::open(&fixture_storage(scratch.path())).expect("store");
+    let first = store
+        .put_lane_with_options(
+            "project",
+            "alpha",
+            0,
+            LaneDocument {
+                title: "Alpha".into(),
+                aim: "Ship alpha".into(),
+                document: "# Alpha".into(),
+            },
+            &LanePlanFields {
+                horizon: Some(Horizon::Now),
+                done_when: Some("Alpha done".into()),
+                status_note: Some("Starting".into()),
+            },
+            None,
+            STAMP,
+        )
+        .expect("create alpha");
+    assert_eq!(first.version, 1);
+
+    store
+        .put_lane_with_options(
+            "project",
+            "beta",
+            0,
+            LaneDocument {
+                title: "Beta".into(),
+                aim: "Ship beta".into(),
+                document: "# Beta".into(),
+            },
+            &LanePlanFields {
+                horizon: Some(Horizon::Later),
+                done_when: Some("Beta done".into()),
+                status_note: Some("Queued".into()),
+            },
+            None,
+            STAMP,
+        )
+        .expect("create beta");
+
+    // Partial update on alpha preserves lane order, horizon, and done_when.
+    let second = store
+        .put_lane_with_options(
+            "project",
+            "alpha",
+            1,
+            LaneDocument {
+                title: "Alpha".into(),
+                aim: "Ship alpha".into(),
+                document: "# Alpha v2".into(),
+            },
+            &LanePlanFields {
+                horizon: None,
+                done_when: None,
+                status_note: Some("Halfway".into()),
+            },
+            None,
+            STAMP,
+        )
+        .expect("update alpha note only");
+    assert_eq!(second.version, 2);
+
+    let plan = store.plan("project").expect("read plan");
+    assert_eq!(plan.version, 3);
+    assert_eq!(
+        plan.lanes,
+        vec![
+            PlanLane {
+                key: "alpha".into(),
+                horizon: Horizon::Now,
+                done_when: "Alpha done".into(),
+                status_note: "Halfway".into(),
+            },
+            PlanLane {
+                key: "beta".into(),
+                horizon: Horizon::Later,
+                done_when: "Beta done".into(),
+                status_note: "Queued".into(),
+            },
+        ]
+    );
+
+    // Invalid doneWhen fails before writing.
+    assert!(matches!(
+        store.put_lane_with_options(
+            "project",
+            "alpha",
+            2,
+            LaneDocument {
+                title: "Alpha".into(),
+                aim: "Ship alpha".into(),
+                document: "# Alpha v3".into(),
+            },
+            &LanePlanFields {
+                horizon: None,
+                done_when: Some("bad\nline".into()),
+                status_note: None,
+            },
+            None,
+            STAMP,
+        ),
+        Err(StoreError::PlanningInput)
+    ));
 }

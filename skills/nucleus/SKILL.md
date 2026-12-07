@@ -13,11 +13,12 @@ Use `nucleus <command> --help` for exact arguments. `nucleus ui` prints a
 one-use board link for the current authority. A plan or decision records
 intent. Dispatch, scope changes and outward actions require their own authority.
 
-- Read lanes and the current plan with `nucleus plan.get [PROJECT]`. Update the
-  order with `plan.set [PROJECT] VERSION` and a JSON array on stdin. Each entry
-  has `key`, `horizon` (`now`, `next` or `later`), `doneWhen` and `statusNote`.
-  Use the current version and keep unrelated entries. `lane.put` reads Markdown
-  on stdin. `lane.status` records the disposition.
+- Read lanes and the current plan with `nucleus plan.get [PROJECT]`. Create or
+  update a lane in one call with `nucleus lane.put [PROJECT] KEY VERSION TITLE
+  AIM [--horizon now|next|later] [--done-when TEXT] [--status-note TEXT]
+  [--runway PATH]`, reading Markdown on stdin (no plan version needed; last
+  write wins per field). Use `plan.set [PROJECT] VERSION` with a JSON array on
+  stdin to reorder lanes. `lane.status` records the disposition.
 - A lane runway is the lane's ordered **phases** (work) and **gates** (operator
   checkpoints such as `ui_check` or `decision`). Write it with `lane.runway.set
   [PROJECT] LANE` and a JSON array on stdin, and read it with `lane.runway.get`.
@@ -36,7 +37,7 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   recommendation. Do not publish Inbox decision cards for them. Once the
   operator approves, pass the gate with `lane.resume [PROJECT] LANE --relayed
   "EXACT WORDS"`. A planner must quote the operator's words.
-- Promote a lead onto a lane with `item.promote [PROJECT] ID --lane LANE`.
+- Promote a lead onto a lane with `item.promote [PROJECT] ID --lane LANE [--complexity LEVEL]`.
   Leads stay a backlog until then.
 - For order across repositories, use `dependsOn: ['other-project#N']` on the
   task. No command moves a lane to another project. `lane.put` the text on the
@@ -107,18 +108,18 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   reviewers can also file papercuts in their task's own project with
   `nucleus papercut --ticket PATH TITLE` (description on stdin), recording the
   source task reference and role. Reopen a parked or dropped item with `item.reopen [PROJECT] ID [--note NOTE]`; a due revisit stays parked until reopened. Promote approved work with
-  `item.promote [PROJECT] ID`. Use `--repository OWNER/REPO` to select a
-  repository explicitly. A lead carries its complexity in the brief.
+  `item.promote [PROJECT] ID [--lane LANE] [--complexity LEVEL]`. Use `--repository OWNER/REPO` to select a
+  repository explicitly. Both leads and papercuts can set `--lane` and `--complexity` in one call.
   Promoted task and thread titles come from the brief’s YAML `title:` or
   first `#` heading; promotion fills a missing `title:` from the lead title.
-  Supply `--complexity` when promoting a papercut. When you receive an item
+  When you receive an item
   assessment message from the board, assess the lead or papercut and record the
   outcome on the item: drop it with the right disposition and reason
   (`nucleus item.drop [PROJECT] ID --disposition completed|deprecated --reason "…"`)
   if it is stale, already done or no longer wanted (a promoted item only once
   its linked task is Cancelled); otherwise write or update
   the brief and dispatch it (`nucleus item.edit [PROJECT] ID TITLE` on stdin,
-  then `nucleus item.promote [PROJECT] ID [--complexity LEVEL]`).
+  then `nucleus item.promote [PROJECT] ID [--lane LANE] [--complexity LEVEL]`).
 - Only when the user has asked for it, archive or restore a project with
   `nucleus project.archive PROJECT --reason TEXT` or
   `nucleus project.restore PROJECT --reason TEXT`, naming its key or name.
@@ -239,9 +240,9 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   saves their registry IDs at admission. Use IDs to keep routing through renames.
   To put a task on a specific or stronger model, add a profile request under
   `queue` with the profile ID from Settings → Profiles and a reason:
-  `profileRequests: {worker: {profileId: ID, reason: "why", required: true}}`
-  (`reviewer` works the same way). `required: true` makes it the profile used,
-  never a hint. A Frontier profile is used only this way, with a reason, and
+  `profileRequests: {worker: {profileId: ID, reason: "why"}}`
+  (`reviewer` works the same way). Entries default to `required: true` (set
+  `required: false` for a hint). A Frontier profile is used only this way, with a reason, and
   applies directly at the Low, Normal and High usage levels (Spec 052).
   Nucleus prefers different models for work and review and honours required
   requests even when they share a model. The task view and `next` show shared
@@ -271,8 +272,9 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   Declare the author models yourself at submission with
   `--author-declaration FILE`. Never ask the operator for them or to confirm
   them. While the entry is unlaunched, you may declare later with
-  `nucleus declare-author-models REF FILE`; `--relayed "<his exact words>"`
-  optionally quotes what the operator already said. The JSON object contains
+  `nucleus declare-author-models REF --author-model provider/model` (repeat for
+  multiple models); `--relayed "<his exact words>"`
+  optionally quotes what the operator already said. The `--author-declaration` JSON object contains
   `models` (concrete `provider/model` names), `githubAuthor`, `authoringSystem`,
   `attestedBy` and `provenance`; Nucleus records you as the attester. Without a
   declaration, Nucleus reads commit co-author trailers, and the review launches
@@ -283,15 +285,14 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   dispatching thread. To close an audit already admitted as ordinary work,
   use `nucleus done REF --reason TEXT` as its planner or the operator.
 
-  For milestone QA or another report that belongs in a lane, use these fields.
+  For milestone QA or another report that belongs in a lane, set `reportLane: qa`
+  (which implies `reportOnly: true` and adds `qa` to the task's lanes).
 
   ```yaml
-  lanes: [qa]
-  reportOnly: true
   reportLane: qa
   ```
 
-  Use your delivery lane in both places. A run ticket lets `lane.get` read
+  A run ticket lets `lane.get` read
   only the report-only task’s delivery lane. To give a worker lane text, set
   `laneDocuments: [design]` under `queue`. Each run pins the document version
   in its prompt and writes a read-only copy in run scratch.

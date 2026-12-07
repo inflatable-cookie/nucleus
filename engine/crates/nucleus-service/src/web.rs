@@ -1246,7 +1246,7 @@ enum TaskCommand {
     VersionedAmend(VersionedAmend),
     DeclareAuthorModels {
         #[serde(rename = "declareAuthorModels")]
-        declaration: nucleus_core::AuthorDeclaration,
+        models: Vec<String>,
         relayed: Option<String>,
     },
     Lifecycle(Command),
@@ -1413,19 +1413,9 @@ async fn command(
                 )
                 .await?
         }
-        TaskCommand::DeclareAuthorModels {
-            declaration,
-            relayed,
-        } => {
+        TaskCommand::DeclareAuthorModels { models, relayed } => {
             api.service
-                .declare_author_models(
-                    &id,
-                    declaration,
-                    relayed,
-                    &authority,
-                    session.as_deref(),
-                    &scope,
-                )
+                .declare_author_models(&id, models, relayed, &authority, session.as_deref(), &scope)
                 .await?
         }
         TaskCommand::Dependency(command) => {
@@ -1469,6 +1459,14 @@ fn parse_shard_command(
         }
         if object.contains_key("set_prerequisite_wait") {
             return Err(ApiError::Retired("Use set_dependencies."));
+        }
+        if object
+            .get("declareAuthorModels")
+            .is_some_and(|value| value.is_object() || value.is_string())
+        {
+            return Err(ApiError::Retired(
+                "Send declareAuthorModels as a list of provider/model strings.",
+            ));
         }
         if let Some(done) = object.get("done")
             && done.get("version").is_some()

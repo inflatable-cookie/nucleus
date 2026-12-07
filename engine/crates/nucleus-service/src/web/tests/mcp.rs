@@ -2046,3 +2046,91 @@ async fn retired_mcp_tools_refuse_with_replacement_pointers() {
         assert_eq!(result["content"][0]["text"], pointer);
     }
 }
+
+#[tokio::test]
+async fn mcp_lane_put_sets_plan_fields_and_item_promote_takes_lane_and_complexity() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let api = router(
+        Arc::new(service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+    );
+    let (_, token) = create_mcp_token(&api, "c3-mcp").await;
+    let project = "fixture-product";
+
+    let created = call_tool(
+        &api,
+        &token,
+        "lane_put",
+        json!({
+            "project": project, "key": "one-call", "version": 0,
+            "title": "One Call", "aim": "Author in one call", "document": "# One Call",
+            "horizon": "next", "doneWhen": "All shipped", "statusNote": "Drafted",
+            "runway": [{"type": "phase", "title": "Build", "intent": "Ship a slice"}]
+        }),
+    )
+    .await;
+    assert_eq!(created["isError"], false, "{created}");
+    assert_eq!(created["structuredContent"]["version"], 1);
+
+    let updated = call_tool(
+        &api,
+        &token,
+        "lane_put",
+        json!({
+            "project": project, "key": "one-call", "version": 1,
+            "title": "One Call", "aim": "Author in one call", "document": "# One Call v2",
+            "statusNote": "Ready"
+        }),
+    )
+    .await;
+    assert_eq!(updated["isError"], false, "{updated}");
+    assert_eq!(updated["structuredContent"]["version"], 2);
+
+    let plan = call_tool(&api, &token, "plan_get", json!({"project": project})).await;
+    assert_eq!(plan["structuredContent"]["version"], 2);
+    assert_eq!(
+        plan["structuredContent"]["lanes"][0],
+        json!({"key": "one-call", "horizon": "next", "doneWhen": "All shipped", "statusNote": "Ready"})
+    );
+
+    let lead = call_tool(
+        &api,
+        &token,
+        "item_add",
+        json!({"project": project, "kind": "lead", "title": "Lead one call", "body": "Implement feature."}),
+    )
+    .await;
+    let lead_id = lead["structuredContent"]["id"].as_str().unwrap();
+    let promoted = call_tool(
+        &api,
+        &token,
+        "item_promote",
+        json!({"project": project, "id": lead_id, "lane": "one-call", "complexity": "medium"}),
+    )
+    .await;
+    assert_eq!(promoted["isError"], false, "{promoted}");
+    assert_eq!(promoted["structuredContent"]["created"], true);
+    let task_id = promoted["structuredContent"]["task"]["identity"]["id"]
+        .as_str()
+        .unwrap();
+    let runway = call_tool(
+        &api,
+        &token,
+        "lane_runway_get",
+        json!({"project": project, "lane": "one-call"}),
+    )
+    .await;
+    assert_eq!(runway["structuredContent"]["state"], "running");
+    let task = call_tool(&api, &token, "task_get", json!({"task": task_id})).await;
+    assert!(
+        task["structuredContent"]["brief"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("complexity: medium")
+    );
+}

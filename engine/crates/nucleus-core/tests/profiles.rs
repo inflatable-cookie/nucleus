@@ -1393,7 +1393,7 @@ fn an_instructed_worker_continuation_keeps_its_profile_over_a_new_request() {
     let retained = profile("retained", Mechanical);
     let other = profile("other", Worker);
     let mut task = working(
-        "---\nqueue:\n  profileRequests:\n    worker: {profileId: other, reason: Try this model}\n---\nFix the issue.",
+        "---\nqueue:\n  profileRequests:\n    worker: {profileId: other, reason: Try this model, required: false}\n---\nFix the issue.",
     );
     finish_worker(&mut task, &retained);
     let observation = role_thread(open('a'), "worker-1", RetainedThread::Queueable);

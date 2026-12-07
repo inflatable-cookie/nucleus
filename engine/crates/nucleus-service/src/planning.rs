@@ -751,24 +751,35 @@ impl Service {
     pub(super) async fn declare_author_models(
         &self,
         id: &str,
-        mut declaration: AuthorDeclaration,
+        models: Vec<String>,
         relayed: Option<String>,
         authority: &Authority,
         session: Option<&crate::acp::WriteAccess>,
         scope: &ControllerScope,
     ) -> Result<TaskRow, ServiceError> {
-        let relay = match (authority, relayed) {
-            (Authority::Operator { .. }, None) => None,
+        if !AuthorDeclaration::models_valid(&models) {
+            return Err(ServiceError::AuthorDeclaration(
+                "declare-author-models requires 1 to 16 concrete provider/model entries",
+            ));
+        }
+        let (attested_by, relay) = match (authority, relayed) {
+            (Authority::Operator { actor }, None) => {
+                let attested = if actor.trim().is_empty() {
+                    "operator".into()
+                } else {
+                    actor.clone()
+                };
+                (attested, None)
+            }
             (Authority::Planner { actor }, None) if scope.actor() == Some(actor) => {
-                declaration.attested_by = format!("planner {actor}");
-                None
+                (format!("planner {actor}"), None)
             }
             (Authority::Planner { actor }, Some(quote)) if scope.actor() == Some(actor) => {
                 if quote.trim().is_empty() || quote.encode_utf16().count() > 48_000 {
                     return Err(ServiceError::Input);
                 }
-                declaration.attested_by = format!("operator, relayed by planner {actor} from chat");
-                Some((declaration.attested_by.clone(), quote))
+                let author = format!("operator, relayed by planner {actor} from chat");
+                (author.clone(), Some((author, quote)))
             }
             _ => return Err(ServiceError::PlannerAuthorityRefused),
         };
@@ -779,9 +790,37 @@ impl Service {
             state.command_authority(authority)?;
             self.command_row(&state, id, scope, session)?
         };
-        let mut updated = self
-            .attest_review_entry(row.task.clone(), Some(declaration))
-            .await?;
+        if !row.task.can_declare_author_models() {
+            return Err(ServiceError::AuthorDeclaration(
+                "authorDeclaration requires an unlaunched review entry without a declaration",
+            ));
+        }
+        let pr = row.task.pull_request().ok_or(ServiceError::Input)?;
+        let identity = row.task.identity();
+        let target =
+            Branches::for_review_entry(&identity.repository, &identity.base)?.target(&pr.url)?;
+        self.check_forge_ready()?;
+        let github_author = self
+            .forge
+            .review_entry_author(&target, &pr.head)
+            .await?
+            .ok_or(ServiceError::AuthorDeclaration(
+                "the declared head must match an open GitHub pull request with an author",
+            ))?;
+        let declaration = AuthorDeclaration {
+            models,
+            github_author,
+            authoring_system: "declared".into(),
+            attested_by,
+            provenance: format!("Declared for {} at {}", pr.url, pr.head),
+        };
+        let mut updated = row
+            .task
+            .clone()
+            .with_author_declaration(declaration)
+            .ok_or(ServiceError::AuthorDeclaration(
+                "authorDeclaration requires a review entry, concrete models, and attestation provenance",
+            ))?;
         let mut audit = event("author_models_declared");
         if let Some((author, quote)) = relay {
             audit.detail = serde_json::json!({"author": author, "relayed": quote}).to_string();
@@ -1148,14 +1187,9 @@ fn assess_item_text(project_id: &str, project_name: &str, item: &Item) -> String
     let drop_hint = format!(
         "`nucleus item.drop {project_id} {id} --disposition completed|deprecated --reason \"…\"`"
     );
-    let promote_hint = match item.kind {
-        ItemKind::Lead => format!(
-            "`nucleus item.edit {project_id} {id} \"<title>\"` (brief with `queue.complexity` on stdin) then `nucleus item.promote {project_id} {id}`"
-        ),
-        ItemKind::Papercut => format!(
-            "`nucleus item.edit {project_id} {id} \"<title>\"` (brief on stdin) then `nucleus item.promote {project_id} {id} --complexity <level>`"
-        ),
-    };
+    let promote_hint = format!(
+        "`nucleus item.edit {project_id} {id} \"<title>\"` (brief on stdin) then `nucleus item.promote {project_id} {id} [--lane <lane>] --complexity <level>`"
+    );
     format!(
         "Assess {kind} {id} in {project_name} ({project_id}): {title}\n\n\
          {body}\n\n\

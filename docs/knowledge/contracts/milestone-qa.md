@@ -12,9 +12,9 @@ holds only what Nucleus adds — the task shape, the export path and where to re
 
 ## The task
 
-One task per qualification. Its brief opts into report-only work
-(`queue.reportOnly: true`) and names the lane document the record belongs in
-(`queue.reportLane`), with that lane attached to the task (Spec 050). It gets no
+One task per qualification. Its brief names the delivery lane with
+`queue.reportLane` (which implies `queue.reportOnly: true` and attaches that
+lane to the task) or sets `queue.reportOnly: true` directly. It gets no
 PR, no branch to merge and no reviewer. The worker's workspace is disposable, so
 nothing the record depends on may live there. The Rust engine grants the run
 ticket access to only the delivery lane. A brief without `queue.reportLane` can
