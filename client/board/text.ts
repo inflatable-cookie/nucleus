@@ -84,7 +84,7 @@ type BudgetDisplay = NonNullable<TaskSummary["budget"]> | NonNullable<TaskDetail
 export function budgetFields(budget: BudgetDisplay) {
   return Array.isArray(budget) ? {
     effectiveTokens: { used: budget[0], limit: budget[1], evidence: budget[2] },
-    wallMs: { used: budget[3], limit: budget[4] }, exhausted: budget[5]!,
+    wallMs: { used: budget[3], limit: budget[4] }, exhausted: budget[5],
   } : budget;
 }
 export const budgetSummary = (budget: BudgetDisplay) => {

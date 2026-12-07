@@ -10,6 +10,7 @@ import React, { useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import {
   replaceEqualDeep,
+  skipToken,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -110,7 +111,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
   }, [settingsTab]);
   const focusQuery = useQuery({
     queryKey: ["nucleus", "project-settings", "focus", focusKey],
-    queryFn: () => fetchProjectSettings({ project: focusKey! }),
+    queryFn: focusKey === null ? skipToken : () => fetchProjectSettings({ project: focusKey }),
     enabled: settingsTab === "projects" && focusKey !== null,
   });
   // Settings uses this read for Storage and the backup health notice above its tabs.
@@ -430,8 +431,9 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
                 defaultValues={capacityStateQuery.data?.effective ?? null}
                 saveDefaultHost={(host) =>
                   persist(async () => {
+                    if (!capacityStateQuery.data) throw new Error("Capacity settings are unavailable");
                     await setCapacity({
-                      ...capacityStateQuery.data!.effective,
+                      ...capacityStateQuery.data.effective,
                       operatorDefaultHostKind: host,
                     });
                     await queryClient.refetchQueries({
