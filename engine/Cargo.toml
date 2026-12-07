@@ -18,7 +18,7 @@ rust-version = "1.97.1"
 publish = false
 
 [workspace.dependencies]
-barge = { git = "https://github.com/inflatable-cookie/barge", rev = "1447b8b4" }
+barge = { git = "https://github.com/inflatable-cookie/barge", rev = "ef4af12d" }
 longhorn-config = { git = "https://github.com/inflatable-cookie/longhorn.git", tag = "v0.7.0" }
 longhorn-credential-keyring = { git = "https://github.com/inflatable-cookie/longhorn.git", tag = "v0.7.0" }
 longhorn-core = { git = "https://github.com/inflatable-cookie/longhorn.git", tag = "v0.7.0" }
