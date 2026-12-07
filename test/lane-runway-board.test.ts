@@ -182,6 +182,26 @@ test("the built dark Board shows runways and resumes operator gates", async () =
     );
     control(label, root)?.click();
   };
+  // Click until the expected effect lands. React Native Web only hands the
+  // press responder its latest `disabled` flag in a passive effect, so the
+  // DOM can show an enabled button before a click registers. Under parallel
+  // load that gap is wide enough for a poll-then-click to fall into it and
+  // be swallowed, with the button staying enabled. Retrying while the
+  // button stays enabled models a user clicking again; once a click
+  // registers the lane control disables itself, so no double submit.
+  const clickUntil = async (
+    label: string,
+    effect: () => boolean,
+    message: string,
+  ) => {
+    const deadline = Date.now() + 8_000;
+    while (!effect() && Date.now() < deadline) {
+      const target = control(label);
+      if (target?.matches(':not([aria-disabled="true"])')) target.click();
+      await delay(20);
+    }
+    assert.ok(effect(), `${message}: ${dom.window.document.body.textContent}`);
+  };
 
   try {
     await promisify(execFile)(process.execPath, [
@@ -242,8 +262,8 @@ test("the built dark Board shows runways and resumes operator gates", async () =
     assert.equal(writes.length, 1, "retained plan cannot rearm the gate");
     await click("Refresh lane after resume");
     await eventually(() => runwayReads === 2, "fresh runway read");
-    await click("Resume lane at gate");
-    await eventually(
+    await clickUntil(
+      "Resume lane at gate",
       () => writes.length === 2,
       "resume rearmed after direct read",
     );
