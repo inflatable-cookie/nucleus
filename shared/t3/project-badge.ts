@@ -115,6 +115,8 @@ export interface ProjectBadge {
 const PROJECT_ICON_COLORS: ReadonlySet<string> = new Set(
   T3_PROJECT_BADGE_COLORS,
 );
+const isProjectBadgeColor = (value: string): value is ProjectBadgeColor =>
+  PROJECT_ICON_COLORS.has(value);
 /** T3's stored monogram text rule: letters and numbers, with marks and joiners, at most 32. */
 const MONOGRAM_TEXT = /^[\p{L}\p{N}][\p{L}\p{N}\p{M}‌‍]*$/u;
 
@@ -204,10 +206,10 @@ export function projectBadgeFor(
       !MONOGRAM_TEXT.test(text) ||
       Array.from(text).length > 32 ||
       typeof color !== "string" ||
-      !PROJECT_ICON_COLORS.has(color)
+      !isProjectBadgeColor(color)
     )
       return null;
-    return { monogram: text, color: color as ProjectBadgeColor };
+    return { monogram: text, color };
   }
   if (project.faviconPath !== undefined && project.faviconPath !== null)
     return null;

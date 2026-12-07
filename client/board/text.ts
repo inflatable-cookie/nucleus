@@ -46,7 +46,7 @@ export const attention = (t: DisplayTask) => taskAttention({
   originFault: Boolean(t.originError || t.originLookupError),
   prerequisiteWait: t.waitState?.state === "waiting_prerequisite" && t.waitState.owner !== "operator",
   prerequisiteOperator: t.waitState?.state === "waiting_prerequisite" && t.waitState.owner === "operator",
-  waitingOn: (t as { waitingOn?: string | null }).waitingOn, reason: t.reason,
+  waitingOn: "waitingOn" in t && typeof t.waitingOn === "string" ? t.waitingOn : null, reason: t.reason,
 }).state === "attention";
 export const holdKindLabel = (kind: HoldKind) => kind === "dispatch" ? "Dispatch held" : "Merge held";
 export function presentHoldKinds(task: { holdKind?: HoldKind; holds?: { dispatch?: unknown; merge?: unknown } }): HoldKind[] {
@@ -59,7 +59,7 @@ export function presentHoldKinds(task: { holdKind?: HoldKind; holds?: { dispatch
 /** Spec 050: card badges name the stop categories no other badge carries; hold and wait stops already have their own Spec 040/043 badges. */
 const STOP_BADGE_LABEL = { incident: "Incident", recovery: "Recovery", run: "Stopped run", attention: "Attention" } as const;
 export const stopBadgeLabel = (stop: TaskSummary["stop"]) =>
-  stop && stop in STOP_BADGE_LABEL ? STOP_BADGE_LABEL[stop as keyof typeof STOP_BADGE_LABEL] : null;
+  stop === "incident" || stop === "recovery" || stop === "run" || stop === "attention" ? STOP_BADGE_LABEL[stop] : null;
 export function prerequisiteLine(task: TaskSummary): string | null {
   if (task.waitState?.state !== "waiting_prerequisite") return null;
   const entries = prerequisiteReasonEntries(task.reason);

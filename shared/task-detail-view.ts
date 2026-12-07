@@ -1,3 +1,4 @@
+import { isRecord } from "./record";
 import type { AgentMessageRecord } from "./schema/messages";
 import type { DecisionView } from "./schema/decisions";
 import type { Run } from "./schema/runs";
@@ -1388,9 +1389,11 @@ export function taskReviewFindings(
     .forEach((line, index) => {
       const match = sevPattern.exec(line);
       if (!match) return;
+      const severity = match[1].toUpperCase();
+      if (severity !== "P1" && severity !== "P2" && severity !== "P3") return;
       items.push({
         id: `finding-${index}`,
-        severity: match[1].toUpperCase() as "P1" | "P2" | "P3",
+        severity,
         text: clipText(match[2].trim(), 240),
         status: reportNote,
       });
@@ -1791,9 +1794,8 @@ export function readableEventDetail(detail: string, kind = ""): string {
       // written apart from any host identity.
       return stripHostIdentities(text);
     }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
-      return "";
-    const record = parsed as Record<string, unknown>;
+    if (!isRecord(parsed)) return "";
+    const record = parsed;
     if (typeof record.verb === "string") {
       const parts = [
         `${record.verb.replaceAll("_", " ")}${readableActor(record.caller)}`,
