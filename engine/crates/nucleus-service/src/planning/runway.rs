@@ -1,6 +1,7 @@
 use nucleus_core::Authority;
 use nucleus_store::planning::{
-    Lane, LaneDocument, LaneRunway, RunwayGate, RunwayItemInput, RunwayItemKind, WaitTarget,
+    Lane, LaneDocument, LaneRunway, RunwayGate, RunwayItemInput, RunwayItemKind,
+    RunwayResumeAuthority, WaitTarget,
 };
 use serde::Deserialize;
 
@@ -136,9 +137,17 @@ impl Service {
                 {
                     return Err(ServiceError::DecisionOperator);
                 }
+                let authority = match caller {
+                    Authority::Operator { .. } => RunwayResumeAuthority::Operator {
+                        relayed: relayed.as_deref(),
+                    },
+                    Authority::Planner { .. } => RunwayResumeAuthority::Planner {
+                        relayed: relayed.as_deref(),
+                    },
+                };
                 state
                     .store
-                    .resume_lane_runway(&project, lane, relayed.as_deref(), stamp(caller))?
+                    .resume_lane_runway(&project, lane, authority, stamp(caller))?
             }
         };
         self.planning_changes.send_replace(());

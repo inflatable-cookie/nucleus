@@ -262,6 +262,7 @@ test("the built dark Board shows runways and resumes operator gates", async () =
   );
   const writes: { path: string; body: unknown }[] = [];
   let decisionReads = 0;
+  let planReads = 0;
   const encoder = new TextEncoder();
   let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
   const fetcher: typeof fetch = async (input, options) => {
@@ -308,6 +309,7 @@ test("the built dark Board shows runways and resumes operator gates", async () =
       );
     }
     if (path === "/planning/nucleus/plan") {
+      planReads += 1;
       const lanes = Object.keys(titles).map((key) => ({
         key,
         horizon: "now",
@@ -338,6 +340,8 @@ test("the built dark Board shows runways and resumes operator gates", async () =
     }
     if (path.endsWith("/runway/resume")) {
       writes.push({ path, body: JSON.parse(String(options?.body)) });
+      if (writes.length === 1)
+        return Response.json({ error: "Temporary refusal" }, { status: 503 });
       return Response.json(runways.gate);
     }
     if (path.endsWith("/answer")) {
@@ -425,12 +429,23 @@ test("the built dark Board shows runways and resumes operator gates", async () =
       /Planner.*Changed the plan/,
     );
     assert.ok(control("Lane runway")?.textContent?.includes("Next 4"));
+    const beforeResume = planReads;
     await click("Resume lane at gate");
-    await eventually(() => writes.length === 1, "resume submitted");
+    await eventually(() => writes.length === 1, "failed resume submitted");
+    await eventually(
+      () => planReads > beforeResume,
+      "lane re-read after failure",
+    );
+    await click("Resume lane at gate");
+    await eventually(
+      () => writes.length === 2,
+      "resume rearmed after the fresh read",
+    );
     assert.deepEqual(writes[0], {
       path: "/planning/nucleus/lanes/gate/runway/resume",
       body: {},
     });
+    assert.deepEqual(writes[1], writes[0]);
   } finally {
     stream?.close();
     dom.window.close();

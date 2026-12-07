@@ -17,6 +17,34 @@ pub(super) async fn put_as(api: &Router, path: &str, key: &[u8; 32], body: &Valu
         .unwrap()
 }
 
+async fn assert_board_runway_projection(api: &Router, service: &Service, phase_id: &Value) {
+    let snapshot = json_body(get_as(api, &format!("{PROJECT}/plan"), &PLANNER_KEY).await).await;
+    let projected = &snapshot["runways"]["delivery"];
+    assert_eq!(projected["state"], "running");
+    assert_eq!(&projected["items"][0]["id"], phase_id);
+    assert_eq!(projected["history"][0]["actor"], "planner");
+    let tasks = projected["tasks"].as_array().unwrap();
+    let linked = tasks
+        .iter()
+        .find(|task| task["id"] == "runway-task")
+        .unwrap();
+    assert_eq!(&linked["phaseId"], phase_id);
+    assert_eq!(linked["phase"], "queued");
+    let reference = service
+        .state
+        .lock()
+        .await
+        .store
+        .row("runway-task")
+        .unwrap()
+        .unwrap()
+        .task
+        .identity()
+        .reference
+        .clone();
+    assert_eq!(linked["reference"], reference);
+}
+
 #[tokio::test]
 async fn runway_admission_links_tasks_under_the_planners_current_phase() {
     let (_home, service, _host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
@@ -94,6 +122,8 @@ async fn runway_admission_links_tasks_under_the_planners_current_phase() {
         .unwrap();
     assert_eq!(link.phase_id.as_deref(), ready["items"][0]["id"].as_str());
 
+    assert_board_runway_projection(&api, &service, &ready["items"][0]["id"]).await;
+
     // A bad runway edit must roll back the lane document and its version too.
     edit["version"] = json!(2);
     edit["title"] = json!("Title that must not be saved");
@@ -152,6 +182,51 @@ async fn verified_planner_resume_records_the_exact_operator_relay() {
     assert_eq!(passed["state"], "drained");
     assert_eq!(passed["history"][1]["actor"], "planner");
     assert_eq!(passed["history"][1]["relayed"], quote);
+}
+
+#[tokio::test]
+async fn operator_passes_board_gates_without_a_relay_and_records_history() {
+    let (_home, service, _host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
+    let api = router(
+        Arc::new(service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "board operator".into(),
+            },
+        }],
+    );
+    for kind in ["ui_check", "decision"] {
+        let lane = format!("{PROJECT}/lanes/{}", kind.replace('_', "-"));
+        let resume = format!("{lane}/runway/resume");
+        assert_eq!(
+            put_as(
+                &api,
+                &lane,
+                &BOARD_KEY,
+                &json!({
+                    "version":0,"title":"Gate","aim":"Ship","document":"",
+                    "runway":[{"type":"gate","kind":kind,"title":"Sign-off"}]
+                })
+            )
+            .await
+            .status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            post_as(&api, &resume, &BOARD_KEY, &json!({}))
+                .await
+                .status(),
+            StatusCode::OK
+        );
+        let passed = post_as(&api, &resume, &BOARD_KEY, &json!({})).await;
+        assert_eq!(passed.status(), StatusCode::OK);
+        let passed = json_body(passed).await;
+        assert_eq!(passed["state"], "drained");
+        assert_eq!(passed["history"][1]["actor"], "board operator");
+        assert_eq!(passed["history"][1]["summary"], "Passed gate Sign-off");
+        assert!(passed["history"][1].get("relayed").is_none());
+    }
 }
 
 #[tokio::test]

@@ -252,6 +252,7 @@ export function LaneScreen({
   onSetStatus,
   onOpenTask,
   onRunwayResume,
+  onRunwayRefresh,
   c,
 }: {
   lane: LaneView;
@@ -282,6 +283,7 @@ export function LaneScreen({
   onSelectProject?: (key: string) => void;
   onOpenTask?: (id: string) => void;
   onRunwayResume?: () => Promise<unknown>;
+  onRunwayRefresh?: (gateId: string) => Promise<boolean>;
   onSetStatus?: (
     status: "active" | "done" | "abandoned",
     note?: string,
@@ -1124,6 +1126,7 @@ export function LaneScreen({
             c={c}
             detail
             onResume={open ? onRunwayResume : undefined}
+            onRefresh={open ? onRunwayRefresh : undefined}
           />
         </View>
       )}

@@ -430,25 +430,47 @@ pub(crate) fn build_plan_view(
             Ok::<_, nucleus_store::StoreError>((key, BoardLaneSequence { sequence, tasks }))
         })
         .collect::<Result<_, _>>()?;
+    let runways = board_runways(state, project, &documents)?;
+    Ok(PlanView {
+        plan,
+        documents,
+        active_lanes,
+        finished_lanes,
+        idle,
+        stalled_runways: state.store.stalled_runway_count(project)?,
+        sequences,
+        runways,
+    })
+}
+
+fn board_runways(
+    state: &crate::State,
+    project: &str,
+    documents: &[Lane],
+) -> Result<BTreeMap<String, BoardRunway>, ServiceError> {
     let mut runways = BTreeMap::new();
     let mut links: BTreeMap<String, Vec<BoardRunwayTask>> = BTreeMap::new();
-    for row in state.store.list()?.readable {
-        let id = &row.task.identity().id;
-        if let Some(link) = state.store.task_runway_link(id)?
-            && link.project_id == project
-        {
+    let rows = state
+        .store
+        .list()?
+        .readable
+        .into_iter()
+        .map(|row| (row.task.identity().id.clone(), row))
+        .collect::<BTreeMap<_, _>>();
+    for (id, link) in state.store.project_runway_links(project)? {
+        if let Some(row) = rows.get(&id) {
             links
                 .entry(link.lane_key)
                 .or_default()
                 .push(BoardRunwayTask {
-                    id: id.clone(),
+                    id,
                     phase_id: link.phase_id,
                     reference: row.task.identity().reference.clone(),
                     phase: row.task.phase(),
                 });
         }
     }
-    for lane in &documents {
+    for lane in documents {
         let runway = state.store.lane_runway(project, &lane.key)?;
         if runway.state != nucleus_store::planning::RunwayState::None {
             runways.insert(
@@ -460,16 +482,7 @@ pub(crate) fn build_plan_view(
             );
         }
     }
-    Ok(PlanView {
-        plan,
-        documents,
-        active_lanes,
-        finished_lanes,
-        idle,
-        stalled_runways: state.store.stalled_runway_count(project)?,
-        sequences,
-        runways,
-    })
+    Ok(runways)
 }
 
 async fn plan(

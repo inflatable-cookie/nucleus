@@ -577,13 +577,28 @@ export function MainSurface({
         }
         onOpenTask={selectRustTask}
         onRunwayResume={async () => {
-          try {
-            await resumeRunway({ ...planningLaneRef });
-          } finally {
-            void queryClient.invalidateQueries({
-              queryKey: ["nucleus", "plans"],
-            });
-          }
+          await resumeRunway({ ...planningLaneRef });
+          void queryClient.invalidateQueries({
+            queryKey: ["nucleus", "plans"],
+          });
+        }}
+        onRunwayRefresh={async (gateId) => {
+          const result = await planQuery.refetch({ throwOnError: true });
+          const plan = result.data?.find(
+            (entry) => entry.project === planningLaneRef.project,
+          );
+          if (!plan?.laneViews || plan.laneViewsComplete === false)
+            throw new Error("Lane unavailable");
+          const lane = plan.laneViews.find(
+            (entry) => entry.key === planningLaneRef.key,
+          );
+          if (!lane) throw new Error("Lane unavailable");
+          const current = lane.runway?.items.find(
+            (item) => item.status === "current",
+          );
+          return (
+            lane.runway?.state === "waiting_at_gate" && current?.id === gateId
+          );
         }}
         onRetryDocument={() => void documentQuery.refetch()}
         readVersion={(version) =>

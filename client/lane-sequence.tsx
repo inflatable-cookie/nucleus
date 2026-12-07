@@ -20,12 +20,14 @@ export function LaneRunwayProgress({
   onOpenTask,
   detail = false,
   onResume,
+  onRefresh,
 }: {
   runway: import("../shared/schema/lanes").LaneRunway;
   c: Colors;
   onOpenTask?: (id: string) => void;
   detail?: boolean;
   onResume?: () => Promise<unknown>;
+  onRefresh?: (gateId: string) => Promise<boolean>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -37,6 +39,24 @@ export function LaneRunwayProgress({
   const items = detail
     ? runway.items
     : runway.items.filter((item) => item.status === "pending").slice(0, 3);
+  const refresh = async (gateId: string) => {
+    if (!onRefresh) return;
+    setBusy(true);
+    try {
+      if (await onRefresh(gateId)) {
+        setSubmitted(null);
+        setError("Lane refreshed. You can try resuming again.");
+      } else {
+        setError("Lane changed. Review its current state.");
+      }
+    } catch {
+      setError(
+        "Could not refresh the lane. Try refreshing again before resuming.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
   const resume = async () => {
     if (!onResume) return;
     setBusy(true);
@@ -45,7 +65,10 @@ export function LaneRunwayProgress({
     try {
       await onResume();
     } catch (failure) {
-      setError(`${errorText(failure)} Refresh the lane before trying again.`);
+      setError(
+        `${errorText(failure)} Checking the lane before another attempt.`,
+      );
+      if (current) await refresh(current.id);
     } finally {
       setBusy(false);
     }
@@ -136,6 +159,14 @@ export function LaneRunwayProgress({
             onPress={() => void resume()}
           />
         )}
+      {submitted && !busy && current?.id === submitted && onRefresh && (
+        <Button
+          c={c}
+          text="Refresh lane"
+          label="Refresh lane after resume"
+          onPress={() => void refresh(submitted)}
+        />
+      )}
       {error && (
         <Text accessibilityRole="alert" style={{ color: roles(c).danger }}>
           {error}
