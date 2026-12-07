@@ -1812,6 +1812,28 @@ fn a_run_ticket_refused_for_a_planner_command_names_the_commands_it_can_use() {
 }
 
 #[test]
+fn a_role_shell_without_a_ticket_variable_still_names_the_run_ticket_commands() {
+    let output = Command::new(env!("CARGO_BIN_EXE_nucleus"))
+        .args(["tell", "Fixture", "hello"])
+        .env_remove("NUCLEUS_TICKET")
+        .env_remove("NUCLEUS_CONTINUATION_TICKET")
+        .env_remove("NUCLEUS_ENGINE_CONTROL_KEY")
+        .env_remove("NUCLEUS_ENGINE_T3_CALLER_KEY")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("set NUCLEUS_ENGINE_CONTROL_KEY"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("use report, worker-notice, stage-report or papercut"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn report_help_documents_each_accepted_body() {
     let output = Command::new(env!("CARGO_BIN_EXE_nucleus"))
         .args(["report", "--help"])

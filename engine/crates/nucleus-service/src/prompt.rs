@@ -241,7 +241,7 @@ fn write_reminder_shapes(text: &mut String, task: &Task, role: Role, review_head
         return;
     }
     match role {
-        Role::Worker => write_work_shape(text, None),
+        Role::Worker => write_work_shape(text, task.pull_request().map(|pr| pr.url.as_str())),
         Role::Reviewer => {
             write_review_shapes(text, review_head.map_or("FULL_SHA", Head::as_str));
         }
