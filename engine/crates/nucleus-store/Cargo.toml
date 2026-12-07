@@ -10,24 +10,24 @@ test-util = []
 
 [dependencies]
 barge.workspace = true
-hex = "0.4"
-getrandom = "0.4"
-subtle = "2.6"
-log = "0.4"
+hex.workspace = true
+getrandom.workspace = true
+subtle.workspace = true
+log.workspace = true
 longhorn-config.workspace = true
 longhorn-core.workspace = true
 longhorn-storage-layout.workspace = true
 nucleus-core = { path = "../nucleus-core" }
-rusqlite = { version = "0.43", features = ["backup", "bundled"] }
-rustix = { version = "1.1", features = ["fs"] }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-sha2 = "0.11"
+rusqlite.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
-time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
+time.workspace = true
 uuid = { version = "1", features = ["v4"] }
-tempfile = "3"
-thiserror = "2"
+tempfile.workspace = true
+thiserror.workspace = true
 url = { version = "2", features = ["serde"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -134,13 +134,13 @@ description = "Counts Rust engine lines"
 group = "engine"
 
 [tasks."engine:check"]
-run = "oxide check --manifest-path engine/Cargo.toml --locked {args}"
+run = "oxide check --manifest-path engine/Cargo.toml --all-targets --locked {args}"
 visibility = "public"
 description = "Checks the Rust engine workspace"
 group = "engine"
 
 [tasks."engine:clippy"]
-run = "oxide clippy --manifest-path engine/Cargo.toml --all-targets --all-features --locked {args} -- -D warnings"
+run = "oxide clippy --manifest-path engine/Cargo.toml --all-targets --locked {args} -- -D warnings"
 visibility = "public"
 description = "Lints the Rust engine workspace"
 group = "engine"
