@@ -1091,14 +1091,9 @@ is the nightly's rendered window: the page carries the window's own coverage (no
 gap, no reset, no newer history, the thread as its stable epoch and cursors as
 positions inside the window), so a page never claims the full list, and its
 entries come from the rendered rows rather than the item list that also holds
-the nightly's retained dependencies. The test transport serves only records in
-the Nightly's own wire shape:
-`test/fixtures/t3code-contract.json` (`wireShapes`) records the field sets
-captured read-only from the nightly, the fake completes every served thread,
-run, runtime request, message and turn item to them (`visibleTurnItems` derived
-from the items served, so a window holds no older rows), and it checks both the
-records and the projection's own key set, so an invented partial record or a
-missing collection cannot stand in for a real one (nucleus#1188). Archived
+the nightly's retained dependencies. The earlier fixture-backed tests for the
+TypeScript adapter's nightly wire shapes and projection were retired with their
+captured fixture data. Archived
 threads are retired participants: they report the terminal
 closed state with `archived` carried on its own field, so archive proofs and
 workspace teardown read a terminal state while retained reads still see the

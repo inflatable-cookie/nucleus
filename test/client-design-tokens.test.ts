@@ -13,10 +13,9 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-/** The token source, the logo assets and the web theme the tokens resolve from. */
+/** The token source and the web theme the tokens resolve from. */
 const ALLOWLIST = new Set([
   'client/design.ts',
-  'client/provider-logo-assets.ts',
   'client/web/theme.ts',
 ]);
 
