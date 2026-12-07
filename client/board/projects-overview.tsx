@@ -1,7 +1,7 @@
 import { LaneRunwayProgress } from "../lane-runway";
 import React, { useEffect, useRef, useState } from "react";
 import { MilestoneGroup } from "../milestone-group";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View, type ViewInstance } from "react-native";
 import type {
   BoardLead,
   LeadListFacts,
@@ -496,7 +496,7 @@ function ProjectTabTooltip({
   open,
 }: {
   c: Colors;
-  anchor: React.RefObject<View | null>;
+  anchor: React.RefObject<ViewInstance | null>;
   label: string;
   open: boolean;
 }) {
@@ -540,7 +540,7 @@ function CountTab({
 }) {
   const [hovered, setHovered] = useState(false);
   const focus = useFocusVisible();
-  const anchor = useRef<View | null>(null);
+  const anchor = useRef<ViewInstance | null>(null);
   const highlighted = hovered || focus.visible;
   const color =
     selected || highlighted
@@ -623,7 +623,7 @@ function PlanTab({
 }) {
   const [hovered, setHovered] = useState(false);
   const focus = useFocusVisible();
-  const anchor = useRef<View | null>(null);
+  const anchor = useRef<ViewInstance | null>(null);
   const icon = tabIcon("plan");
   return (
     <Pressable

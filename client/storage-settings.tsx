@@ -1,6 +1,6 @@
 import { errorText } from "./error-text";
 import React, { useEffect, useRef, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { ScrollView, Text, View, type ViewInstance } from "react-native";
 import {
   Button,
   DropdownSelect,
@@ -106,7 +106,7 @@ export function StoragePanel({
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const anchor = useRef<View | null>(null);
+  const anchor = useRef<ViewInstance | null>(null);
   // The drafts are the values `settings.json` holds, never the resolved placement:
   // an environment override is shown as the effective path, not carried into a
   // field, so saving cannot make a variable's value durable.

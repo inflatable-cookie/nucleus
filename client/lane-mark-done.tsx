@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import { Text, View } from "react-native";
+import { Text, View, type ViewInstance } from "react-native";
 import type { LaneView, Project, ProjectPlan } from "../shared/contracts";
 import { lanePlaces } from "../shared/lane-finder";
 import { horizonTitle } from "../shared/planning-read";
@@ -128,7 +128,7 @@ export function ReopenHelp({
   laneTitle: string;
 }) {
   const [open, setOpen] = useState(false);
-  const anchor = useRef<View | null>(null);
+  const anchor = useRef<ViewInstance | null>(null);
   const text = "Returns the lane to its saved plan position.";
   return (
     <View ref={anchor} style={{ ...row, flexWrap: "nowrap" }}>

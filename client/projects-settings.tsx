@@ -1,7 +1,7 @@
 import { useArchiveProject } from "./project-selector-actions";
 import { errorText } from "./error-text";
 import React, { useEffect, useRef, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View, type ViewInstance } from "react-native";
 import { Icon, useRpc } from "./shell";
 import {
   Button,
@@ -92,7 +92,7 @@ function ProblemIcon({
   color: string;
 }) {
   const [open, setOpen] = useState(false);
-  const anchor = useRef<View | null>(null);
+  const anchor = useRef<ViewInstance | null>(null);
   const text = problems.join("\n");
   return (
     <View ref={anchor}>
@@ -142,7 +142,7 @@ function ArchiveActor({
 }) {
   const r = roles(c);
   const [open, setOpen] = useState(false);
-  const anchor = useRef<View | null>(null);
+  const anchor = useRef<ViewInstance | null>(null);
   const metaStyle = {
     color: r.muted,
     fontSize: type.metadata.fontSize,
@@ -187,7 +187,7 @@ const MISSING_ARCHIVE_AUDIT_HELP =
 function MissingArchiveAudit({ c }: { c: Colors }) {
   const r = roles(c);
   const [open, setOpen] = useState(false);
-  const anchor = useRef<View | null>(null);
+  const anchor = useRef<ViewInstance | null>(null);
   return (
     <View
       ref={anchor}

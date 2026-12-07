@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, View, type ViewInstance } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRpc } from "./shell";
 import * as api from "../shared/contracts";
@@ -99,7 +99,7 @@ function ProfileUsageBar({
   role: UsageRole;
 }) {
   const [showHint, setShowHint] = useState(false);
-  const anchor = useRef<View | null>(null);
+  const anchor = useRef<ViewInstance | null>(null);
   const ratio = max > 0 ? Math.max(0, Math.min(1, count / max)) : 0;
   const percent = ratio * 100;
   const color = usageStripColor(ratio);

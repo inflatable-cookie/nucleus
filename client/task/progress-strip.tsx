@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, View, type ViewInstance } from "react-native";
 import { popover, type Colors } from "../controls";
 import { Popover } from "../popover";
 import type { DetailTone, ProgressStep } from "../../shared/task-detail-view";
@@ -140,7 +140,7 @@ function StepHint({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const anchor = useRef<View | null>(null);
+  const anchor = useRef<ViewInstance | null>(null);
   return (
     <Pressable
       ref={anchor}

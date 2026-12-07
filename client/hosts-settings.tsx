@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, View, type ViewInstance } from "react-native";
 import {
   ActionButton,
   Button,
@@ -120,7 +120,7 @@ function HelpLine({
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const anchor = useRef<View | null>(null);
+  const anchor = useRef<ViewInstance | null>(null);
   return (
     <View ref={anchor} style={{ ...row, flexWrap: "nowrap" }}>
       {children}
