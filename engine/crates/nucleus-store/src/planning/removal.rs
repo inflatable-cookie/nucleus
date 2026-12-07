@@ -355,6 +355,7 @@ fn clear_removed_project(
         )?;
     }
     for table in [
+        "run_papercut_requests",
         "planning_task_sources",
         "planning_items",
         "planning_decisions",

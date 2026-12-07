@@ -9,7 +9,7 @@ use axum::{
     routing::{delete, get, post, put},
 };
 use nucleus_core::{
-    Authority, ReportArtifact,
+    Authority, ReportArtifact, Role,
     profiles::{BriefPolicy, Complexity},
 };
 use nucleus_store::{
@@ -752,12 +752,22 @@ fn history_recipient_label(
     })
 }
 
+pub(crate) const fn role_label(role: Role) -> &'static str {
+    match role {
+        Role::Worker => "worker",
+        Role::Reviewer => "reviewer",
+    }
+}
+
 pub(crate) fn item_author_label_for(
     service: &Service,
     projects: Option<&nucleus_store::Projects>,
     project_id: &str,
     item: &Item,
 ) -> String {
+    if let (Some(reference), Some(role)) = (item.source_task.as_deref(), item.source_role) {
+        return format!("{reference} {}", role_label(role));
+    }
     item.author_project_id
         .as_deref()
         .and_then(|project_id| projects?.projects.get(project_id))
@@ -1381,13 +1391,28 @@ async fn history(
 ) -> Result<Response, ApiError> {
     let (state, project) = reading_in(&api, project.as_deref(), &scope).await?;
     let history = state.store.planning_history(&project, kind, &id)?;
+    let item = (kind == RecordKind::Item)
+        .then(|| state.store.item(&project, &id))
+        .transpose()?
+        .flatten();
     let projects = state.settings.projects.as_ref();
     let history: Vec<BoardHistory> = history
         .into_iter()
-        .map(|history| BoardHistory {
-            actor_label: actor_label(&api.service, projects, &project, &history.actor),
-            recipient_label: history_recipient_label(&api, projects, &project, &history),
-            history,
+        .map(|history| {
+            let actor_label = if history.action == "add"
+                && let Some(item) = item.as_ref()
+                && let (Some(reference), Some(role)) =
+                    (item.source_task.as_deref(), item.source_role)
+            {
+                format!("{reference} {}", role_label(role))
+            } else {
+                actor_label(&api.service, projects, &project, &history.actor)
+            };
+            BoardHistory {
+                actor_label,
+                recipient_label: history_recipient_label(&api, projects, &project, &history),
+                history,
+            }
         })
         .collect();
     Ok(Json(history).into_response())

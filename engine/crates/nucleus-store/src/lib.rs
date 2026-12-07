@@ -518,6 +518,7 @@ impl Store {
         tx.execute_batch(allowance::SCHEMA)?;
         tx.execute(planning::decisions::USAGE_PERMISSION_INDEX, [])?;
         tx.execute_batch(tells::SCHEMA)?;
+        tx.execute_batch(planning::RUN_PAPERCUT_SCHEMA)?;
         tx.execute_batch(dependencies::SCHEMA)?;
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS completion_notices (

@@ -28,7 +28,7 @@ mod retention;
 
 use std::collections::BTreeSet;
 
-use nucleus_core::Task;
+use nucleus_core::{Role, Task};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -42,6 +42,13 @@ pub use removal::{ProjectRemoval, ProjectRemovalConfirmation, RemovalCleanup, Re
 pub const MAX_TEXT_BYTES: usize = 4_000_000;
 
 pub(super) const SCHEMA: &str = include_str!("schema.sql");
+pub(super) const RUN_PAPERCUT_SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS run_papercut_requests (
+  request_key TEXT PRIMARY KEY,
+  project TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  FOREIGN KEY (project, item_id) REFERENCES planning_items(project, id)
+) STRICT;";
 
 use RecordKind::{
     Decision as DecisionRecord, Item as ItemRecord, Lane as LaneRecord, Plan as PlanRecord,
@@ -369,12 +376,86 @@ impl Store {
             author_project_id,
             repositories: Vec::new(),
             task_links: Vec::new(),
+            source_task: None,
+            source_role: None,
             content,
             state: ItemState::Open,
         };
         insert(&tx, ItemRecord, project, &item.id, "add", &item, stamp)?;
         tx.commit()?;
         Ok(item)
+    }
+
+    /// Return the existing papercut for a previously admitted run-ticket request.
+    ///
+    /// # Errors
+    /// Returns an error if the database cannot read the request or item.
+    pub fn run_papercut_replay(&self, request_key: &str) -> Result<Option<Item>, StoreError> {
+        let Some((project, id)) = self
+            .connection
+            .query_row(
+                "SELECT project, item_id FROM run_papercut_requests WHERE request_key = ?1",
+                [request_key],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(required(&self.connection, ItemRecord, &project, &id)?))
+    }
+
+    /// Record an open papercut from an authenticated worker or reviewer run,
+    /// returning the stored item and whether an identical retry replayed it.
+    ///
+    /// # Errors
+    /// Returns an error for invalid content, a duplicate ID, or database failure.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "records the project, item, source task role attribution, idempotency key, and audit stamp atomically"
+    )]
+    pub fn add_run_papercut(
+        &mut self,
+        project: &str,
+        id: String,
+        content: ItemContent,
+        source_task: &str,
+        source_role: Role,
+        request_key: &str,
+        stamp: WriteAt<'_>,
+    ) -> Result<(Item, bool), StoreError> {
+        validate_item(&content)?;
+        let tx = self.write_transaction()?;
+        if let Some((existing_project, existing_id)) = tx
+            .query_row(
+                "SELECT project, item_id FROM run_papercut_requests WHERE request_key = ?1",
+                [request_key],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?
+        {
+            let existing = required(&tx, ItemRecord, &existing_project, &existing_id)?;
+            return Ok((existing, true));
+        }
+        let item = Item {
+            id,
+            kind: ItemKind::Papercut,
+            author: stamp.actor.into(),
+            author_project_id: None,
+            repositories: Vec::new(),
+            task_links: Vec::new(),
+            source_task: Some(source_task.into()),
+            source_role: Some(source_role),
+            content,
+            state: ItemState::Open,
+        };
+        insert(&tx, ItemRecord, project, &item.id, "add", &item, stamp)?;
+        tx.execute(
+            "INSERT INTO run_papercut_requests (request_key, project, item_id) VALUES (?1, ?2, ?3)",
+            params![request_key, project, &item.id],
+        )?;
+        tx.commit()?;
+        Ok((item, false))
     }
 
     /// Replace the item content, retaining the original author and its prior history.

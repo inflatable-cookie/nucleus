@@ -104,6 +104,22 @@ Role prompts name the delivered tasks of the nearest earlier phase that has
 one, with this command on one line. A task with no lane or no phase gets no
 predecessor line. The report body is never attached to the prompt.
 
+### Run papercuts
+
+`nucleus papercut --ticket PATH TITLE` (reading the description from stdin) uses
+the run ticket at `POST /v1/runs/{task}/{instance}/papercut` to file an open
+papercut in the task's own active project. Only the task's current unrevoked
+worker or reviewer run can call it. The stored item records the source task
+reference and role (`sourceTask` and `sourceRole`, shown as `authorLabel` on
+the board and in `item.list`). Retries with the same run instance, title and
+description return the existing papercut without creating another.
+
+The route grants nothing else: no leads, no edits, no promotion, no lane
+assignment, and no access to other projects. Unknown body fields, blank titles,
+archived or removed projects, and revoked, replaced or invalid run tickets are
+refused. Role prompts name this one-line command once for friction outside the
+task's scope.
+
 ### Host identity registry
 
 T3 is the integrated host. Planner first contact verifies the exact thread and

@@ -319,6 +319,10 @@ fn routes(
         .merge(planning::report_lane_routes())
         .merge(crate::mcp::http::routes())
         .route("/v1/runs/{task}/{instance}/notice", post(worker_notice))
+        .route(
+            "/v1/runs/{task}/{instance}/papercut",
+            post(papercut_by_ticket).layer(DefaultBodyLimit::max(planning::PLANNING_BODY_LIMIT)),
+        )
         .route("/v1/runs/{task}/{instance}/report", post(report));
     if let Some(board) = board {
         routes = routes.merge(board.routes(&api));
@@ -803,6 +807,40 @@ async fn worker_notice(
             .await
             .map_err(run_api_error)?,
     ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PapercutRequest {
+    title: String,
+    body: String,
+}
+
+async fn papercut_by_ticket(
+    State(api): State<Api>,
+    Path((task, instance)): Path<(String, String)>,
+    headers: HeaderMap,
+    input: Result<Json<PapercutRequest>, JsonRejection>,
+) -> Result<
+    (
+        StatusCode,
+        Json<planning::LabeledItem<nucleus_store::planning::Item>>,
+    ),
+    ApiError,
+> {
+    let credential = credential(&headers)?;
+    let input = body(input)?;
+    let (item, author_label, replayed) = api
+        .service
+        .add_run_papercut(&task, &instance, &credential, input.title, input.body)
+        .await
+        .map_err(run_api_error)?;
+    let status = if replayed {
+        StatusCode::OK
+    } else {
+        StatusCode::CREATED
+    };
+    Ok((status, Json(planning::LabeledItem { item, author_label })))
 }
 
 #[derive(Deserialize)]

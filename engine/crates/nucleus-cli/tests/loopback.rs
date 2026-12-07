@@ -206,6 +206,80 @@ async fn worker_notice_uses_the_ticket_endpoint_and_explicit_stdin_text() {
     assert_eq!(result["deliveries"][0]["status"], "queued");
 }
 
+#[tokio::test]
+async fn papercut_uses_the_ticket_endpoint_and_stdin_description() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ticket = report_ticket(listener.local_addr().unwrap());
+    let app = Router::new().route(
+        "/v1/runs/fixture/worker-1/papercut",
+        post(
+            |headers: HeaderMap, Json(body): Json<serde_json::Value>| async move {
+                assert_eq!(
+                    headers[AUTHORIZATION],
+                    format!("Bearer {}", hex::encode(REPORT_KEY))
+                );
+                assert!(!headers.contains_key("x-nucleus-t3-caller"));
+                assert_eq!(
+                    body,
+                    json!({
+                        "title": "Flaky lint warning",
+                        "body": "Seen while checking another crate.\n"
+                    })
+                );
+                (
+                    StatusCode::CREATED,
+                    Json(json!({
+                        "id": "i-papercut-1",
+                        "kind": "papercut",
+                        "title": "Flaky lint warning",
+                        "body": "Seen while checking another crate.\n",
+                        "sourceTask": "repo#7",
+                        "sourceRole": "worker",
+                        "authorLabel": "repo#7 worker"
+                    })),
+                )
+            },
+        ),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_nucleus"))
+        .args(["papercut", "--ticket"])
+        .arg(ticket.path())
+        .arg("Flaky lint warning")
+        .env_remove("NUCLEUS_TICKET")
+        .env_remove("NUCLEUS_CONTINUATION_TICKET")
+        .env_remove("NUCLEUS_ENGINE_CONTROL_KEY")
+        .env_remove("NUCLEUS_ENGINE_T3_CALLER_KEY")
+        .kill_on_drop(true)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"Seen while checking another crate.\n")
+        .await
+        .unwrap();
+    let output = timeout(Duration::from_secs(5), child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    server.abort();
+    let _ = server.await;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["id"], "i-papercut-1");
+    assert_eq!(result["sourceTask"], "repo#7");
+    assert_eq!(result["sourceRole"], "worker");
+}
+
 async fn start_report(ticket: &FilePath, report: &str) -> Child {
     let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_nucleus"))
         .args(["report", "--ticket"])

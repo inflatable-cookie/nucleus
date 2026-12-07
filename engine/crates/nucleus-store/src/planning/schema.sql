@@ -62,3 +62,10 @@ CREATE TRIGGER planning_clock_write AFTER INSERT ON planning_history BEGIN
     ON CONFLICT(project,kind,id) DO UPDATE SET
         updated_at=excluded.updated_at, version=excluded.version;
 END;
+
+CREATE TABLE IF NOT EXISTS run_papercut_requests (
+  request_key TEXT PRIMARY KEY,
+  project TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  FOREIGN KEY (project, item_id) REFERENCES planning_items(project, id)
+) STRICT;
