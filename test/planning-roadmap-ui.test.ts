@@ -133,8 +133,7 @@ async function mountTab(over: MountOver = {}) {
         setEdits((prev) => ({ ...prev, [p]: edit })),
       onSave: (p: string, edit: PlanEdit) => log.saves.push([p, edit]),
       onCancel: () => setEdits({}),
-      onCloseLane: (lane: string, project: string, note: string) =>
-        log.closed.push(`${project}/${lane}: ${note}`),
+      onCloseLane: (lane: string, project: string, note: string) => log.closed.push(`${project}/${lane}: ${note}`),
       onReopenLane: (l: string) => log.reopened.push(l),
       c,
       projectActivity: recentProjectActivity(projects),
@@ -424,45 +423,25 @@ test("1599 rendered: side by side, each column scrolls its own lanes under its h
   for (const horizon of ["Now", "Next", "Later"]) {
     const scroll = ui.get(`${horizon} lanes`);
     const columnNode = ui.get(`${horizon} column`);
-    assert.equal(
-      scroll.type,
-      "ScrollView",
-      `${horizon} lanes scroll on their own`,
-    );
-    assert.ok(
-      within(columnNode, scroll),
-      `${horizon} scroll sits in its column`,
-    );
+    assert.equal(scroll.type, "ScrollView", `${horizon} lanes scroll on their own`);
+    assert.ok(within(columnNode, scroll), `${horizon} scroll sits in its column`);
     const heading = descendants(columnNode).find(
       (node) => node.type === "Text" && textOf(node) === horizon,
     );
     assert.ok(heading, `${horizon} heading sits in its column`);
-    assert.ok(
-      !within(scroll, heading),
-      `${horizon} heading stays above its scroll`,
-    );
+    assert.ok(!within(scroll, heading), `${horizon} heading stays above its scroll`);
   }
   assert.equal(ui.get("Now column").props.style.borderLeftWidth, undefined);
   for (const horizon of ["Next", "Later"]) {
     const style = ui.get(`${horizon} column`).props.style;
-    assert.equal(
-      style.borderLeftWidth,
-      1,
-      `${horizon} has a wide-layout divider`,
-    );
+    assert.equal(style.borderLeftWidth, 1, `${horizon} has a wide-layout divider`);
     assert.equal(typeof style.borderColor, "string");
   }
   assert.match(textOf(ui.get("Now lanes")), /Title n1/);
   assert.match(textOf(ui.get("Next lanes")), /Title x1/);
   for (const scroll of ui.ofType("ScrollView")) {
-    assert.ok(
-      !within(scroll, focus),
-      "the Focus block is outside every scroll",
-    );
-    assert.ok(
-      !within(scroll, history),
-      "the plan header is outside every scroll",
-    );
+    assert.ok(!within(scroll, focus), "the Focus block is outside every scroll");
+    assert.ok(!within(scroll, history), "the plan header is outside every scroll");
   }
   ui.press("Finished lanes, 2");
   assert.ok(
@@ -567,14 +546,13 @@ test("041-3 rendered: Next to Now writes a new plan version through Save; unplan
   );
   ui.press("1 unplanned lanes");
   ui.press("Mark done Title unplanned");
-  assert.ok(ui.get("Mark Title unplanned done"), "marking done asks first");
+  assert.ok(
+    ui.get("Mark Title unplanned done"),
+    "marking done asks first",
+  );
   assert.match(ui.text(), /No plan lists this lane yet/);
   assert.match(ui.text(), /1 live task/);
-  assert.deepEqual(
-    log.closed,
-    [],
-    "the confirmation writes nothing until it is confirmed",
-  );
+  assert.deepEqual(log.closed, [], "the confirmation writes nothing until it is confirmed");
   ui.press("Cancel marking Title unplanned done");
   assert.equal(ui.query("Mark Title unplanned done"), undefined);
   assert.deepEqual(log.closed, [], "cancel writes nothing");
@@ -603,11 +581,7 @@ test("1536 rendered: finished lanes reopen with no confirmation", async () => {
     "the Reopen explanation lives in a help popover, not inline text",
   );
   ui.press("Reopen lane Title d-old");
-  assert.deepEqual(
-    log.reopened,
-    ["d-old"],
-    "reopen writes active with no confirmation",
-  );
+  assert.deepEqual(log.reopened, ["d-old"], "reopen writes active with no confirmation");
   ui.press("Reopen lane Title d-new");
   assert.deepEqual(log.reopened, ["d-old", "d-new"]);
 });
@@ -624,6 +598,7 @@ test("041 Drained flag stays hidden until part 2 computes it", async () => {
   const { ui } = await mountTab();
   assert.doesNotMatch(ui.text(), /Drained/);
 });
+
 
 test("Planning renders the current plan while saved membership lags, but waits for the plan itself", async () => {
   const waiting = await mountTab({ sections: [{ project: projects[0] }] });
@@ -825,10 +800,7 @@ test("a kept plan whose refresh failed takes no writes: Edit, Reopen and Save ar
     onRetryPlans,
   });
   assert.equal(kept.ui.get("Edit alpha plan").props.disabled, true);
-  assert.ok(
-    kept.ui.query(/^Status for alpha: Plan may be out of date/),
-    "the row marks the kept plan",
-  );
+  assert.ok(kept.ui.query(/^Status for alpha: Plan may be out of date/), "the row marks the kept plan");
   assert.match(kept.ui.text(), /Edit and Reopen wait until it reads again/);
   kept.ui.press("Finished lanes, 2");
   assert.equal(kept.ui.get("Reopen lane Title d-old").props.disabled, true);
@@ -840,15 +812,10 @@ test("a kept plan whose refresh failed takes no writes: Edit, Reopen and Save ar
   );
   assert.ok(draft.ui.get("Draft plan for alpha"), "the draft is kept");
   assert.equal(draft.ui.get("Save alpha plan").props.disabled, true);
-  assert.match(
-    draft.ui.text(),
-    /The plan could not be refreshed\. Save when it reads again\./,
-  );
+  assert.match(draft.ui.text(), /The plan could not be refreshed\. Save when it reads again\./);
   assert.equal(draft.calls.saves.length, 0);
 
-  const fresh = await mountTab({
-    sections: [{ project: projects[0], latest, saved }],
-  });
+  const fresh = await mountTab({ sections: [{ project: projects[0], latest, saved }] });
   assert.notEqual(fresh.ui.get("Edit alpha plan").props.disabled, true);
   assert.equal(fresh.ui.query(/Plan may be out of date/), undefined);
 });
@@ -858,9 +825,7 @@ test("an open Mark done confirmation closes when the plan goes stale and cannot 
   const closed: string[] = [];
   const page = (error?: string) =>
     h(PlanningTab, {
-      sections: [
-        { project: projects[0], latest, saved, ...(error ? { error } : {}) },
-      ],
+      sections: [{ project: projects[0], latest, saved, ...(error ? { error } : {}) }],
       lanes,
       edits: { alpha: movedDraft },
       selectedLane: "",
@@ -882,16 +847,8 @@ test("an open Mark done confirmation closes when the plan goes stale and cannot 
   ui.press("Mark done Title unplanned");
   assert.ok(ui.all("Mark Title unplanned done confirmation").length > 0);
   ui.update(page("Timed out"));
-  assert.equal(
-    ui.all("Mark Title unplanned done confirmation").length,
-    0,
-    "the confirmation closes",
-  );
-  assert.equal(
-    ui.all("Mark Title unplanned done").length,
-    0,
-    "its confirm button goes with it",
-  );
+  assert.equal(ui.all("Mark Title unplanned done confirmation").length, 0, "the confirmation closes");
+  assert.equal(ui.all("Mark Title unplanned done").length, 0, "its confirm button goes with it");
   assert.deepEqual(closed, []);
 });
 
@@ -964,41 +921,16 @@ test("a failed save shows why, keeps the draft, and stays retryable", async () =
 
 test("milestones group active members and show barrier and planner waits", async () => {
   const milestone = {
-    projectId: "alpha",
-    id: "m1",
-    revision: 1,
-    title: "Release scope",
-    scope: "",
-    targetKind: "release" as const,
-    status: "qa_failed" as const,
-    waitingState: "qa_failed" as const,
+    projectId: "alpha", id: "m1", revision: 1, title: "Release scope", scope: "",
+    targetKind: "release" as const, status: "qa_failed" as const, waitingState: "qa_failed" as const,
     members: [
       { laneKey: "n1", state: "active" as const, laneStatus: "open" as const },
-      {
-        laneKey: "d-old",
-        state: "active" as const,
-        laneStatus: "done" as const,
-      },
+      { laneKey: "d-old", state: "active" as const, laneStatus: "done" as const },
       { laneKey: "x1", state: "ended" as const, laneStatus: "open" as const },
     ],
-    currentBarrier: {
-      attempt: 2,
-      state: "closed" as const,
-      phase: "qa" as const,
-      verdict: "fail" as const,
-      pinSha: "0123456789abcdef",
-      qaResult: { verdict: "fail" as const, faults: ["Tests failed"] },
-    },
+    currentBarrier: { attempt: 2, state: "closed" as const, phase: "qa" as const, verdict: "fail" as const, pinSha: "0123456789abcdef", qaResult: { verdict: "fail" as const, faults: ["Tests failed"] } },
   };
-  const { ui } = await mountTab({
-    sections: [
-      {
-        project: projects[0],
-        latest: { ...latest, milestones: [milestone] },
-        saved,
-      },
-    ],
-  });
+  const { ui } = await mountTab({ sections: [{ project: projects[0], latest: { ...latest, milestones: [milestone] }, saved }] });
   const group = JSON.stringify(ui.get("Milestone Release scope"));
   assert.match(group, /Title n1/);
   assert.match(group, /Title d-old/);
@@ -1009,24 +941,7 @@ test("milestones group active members and show barrier and planner waits", async
   assert.match(group, /Tests failed/);
   assert.doesNotMatch(JSON.stringify(ui.get("Now column")), /Title n1/);
   assert.match(JSON.stringify(ui.get("Next column")), /Title x1/);
-  const waiting = await mountTab({
-    sections: [
-      {
-        project: projects[0],
-        latest: {
-          ...latest,
-          milestones: [
-            {
-              ...milestone,
-              status: "check_in",
-              waitingState: "operator_conversation",
-            },
-          ],
-        },
-        saved,
-      },
-    ],
-  });
+  const waiting = await mountTab({ sections: [{ project: projects[0], latest: { ...latest, milestones: [{ ...milestone, status: "check_in", waitingState: "operator_conversation" }] }, saved }] });
   assert.match(waiting.ui.text(), /Waiting for planner conversation/);
   assert.doesNotMatch(waiting.ui.text(), /Approve release/);
 });
