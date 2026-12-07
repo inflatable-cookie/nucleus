@@ -1,0 +1,1 @@
+- Allocate each new managed run's scratch root through the Barge crate (pinned through closeout), record its path and Barge root ID with the run, and reclaim Barge run roots and legacy `r/<digest>` run directories in the minute sweep 7 days after a task reaches Done or Cancelled.

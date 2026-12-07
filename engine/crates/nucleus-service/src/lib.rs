@@ -1319,6 +1319,7 @@ impl Service {
         let cursor = Arc::new(std::sync::Mutex::new(
             nucleus_work::TrashPruneCursor::default(),
         ));
+        let scratch_cursor = Arc::new(std::sync::Mutex::new(scratch::RunScratchCursor::default()));
         loop {
             let retry = self.trash_sweep(Arc::clone(&cursor)).await;
             #[cfg(test)]
@@ -1331,6 +1332,7 @@ impl Service {
                         nucleus_work::prune_quarantines,
                     )
                     .await;
+                self.sweep_run_scratch(Arc::clone(&scratch_cursor)).await;
                 #[cfg(not(test))]
                 self.sweep_released_test_temp().await;
                 quarantine_due = Instant::now() + Duration::from_mins(1);
@@ -1354,6 +1356,104 @@ impl Service {
         }
     }
 
+    async fn sweep_run_scratch(&self, cursor: Arc<std::sync::Mutex<scratch::RunScratchCursor>>) {
+        let runtime = tokio::runtime::Handle::current();
+        #[cfg(test)]
+        let fixture_census = self.host.fixture_trash_census();
+        let _ = self
+            .sweep_run_scratch_with(now_ms(), cursor, None, move |root| {
+                root.verify().map_err(|_| HostError::Unavailable)?;
+                #[cfg(test)]
+                if let Some(census) = fixture_census {
+                    return Ok(census);
+                }
+                runtime.block_on(nucleus_hosts::TrashCensus::capture(root.path()))
+            })
+            .await;
+    }
+
+    async fn sweep_run_scratch_with(
+        &self,
+        now_ms: u64,
+        cursor: Arc<std::sync::Mutex<scratch::RunScratchCursor>>,
+        barge: Option<barge::Barge>,
+        capture: impl FnOnce(&StorageDirectory) -> Result<nucleus_hosts::TrashCensus, HostError>
+        + Send
+        + 'static,
+    ) -> Option<scratch::ReclaimReport> {
+        let runtime = tokio::runtime::Handle::current();
+        let root = self.storage.scratch().clone();
+        let state = Arc::clone(&self.state);
+        let result = self
+            .volume
+            .run(
+                "run scratch",
+                "reclaiming expired run scratch",
+                volume::Limit::Change,
+                move |custody| {
+                    root.verify().map_err(WorkError::from)?;
+                    let mut census = None;
+                    let mut capture = Some(capture);
+                    let mut cursor = cursor.lock().expect("run scratch cursor lock poisoned");
+                    scratch::sweep_run_scratch(
+                        &root,
+                        &custody,
+                        now_ms,
+                        &mut cursor,
+                        barge.as_ref(),
+                        |task_id| {
+                            runtime.block_on(async {
+                                match state
+                                    .lock()
+                                    .await
+                                    .store
+                                    .run_scratch_reclaimable_since(task_id)
+                                {
+                                    Ok(since) => since,
+                                    Err(error) => {
+                                        service_log!(
+                                            "reading run scratch retention for {task_id}: {error}"
+                                        );
+                                        None
+                                    }
+                                }
+                            })
+                        },
+                        |path| {
+                            if let Some(capture) = capture.take() {
+                                census = Some(capture(&root));
+                            }
+                            matches!(
+                                &census,
+                                Some(Ok(evidence)) if runtime.block_on(evidence.can_remove(path))
+                            )
+                        },
+                    )
+                },
+            )
+            .await;
+        match result {
+            Ok(Ok(report)) => {
+                if report.removed_directories > 0 || report.reclaimed_bytes > 0 {
+                    service_log!(
+                        "run scratch housekeeping: removed {} directories, reclaimed {} bytes",
+                        report.removed_directories,
+                        report.reclaimed_bytes
+                    );
+                }
+                if !report.failures.is_empty() {
+                    service_log!("run scratch housekeeping: {}", report.failures.join(", "));
+                }
+                Some(report)
+            }
+            Ok(Err(error)) => {
+                service_log!("run scratch housekeeping: {error}");
+                None
+            }
+            Err(_) => None,
+        }
+    }
+
     #[cfg(not(test))]
     async fn sweep_released_test_temp(&self) {
         let runtime = tokio::runtime::Handle::current();
@@ -1372,10 +1472,7 @@ impl Service {
                         &root,
                         &custody,
                         |instance| {
-                            let Some((task, _)) = instance
-                                .strip_prefix("task-")
-                                .and_then(|run| run.rsplit_once("-run-"))
-                            else {
+                            let Some(task) = scratch::task_id_from_instance(instance) else {
                                 return false;
                             };
                             runtime.block_on(async {

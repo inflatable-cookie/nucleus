@@ -597,6 +597,8 @@ pub struct PreparedLaunch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scratch: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scratch_root_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) profile: Option<BoundProfile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) subscription_group: Option<String>,

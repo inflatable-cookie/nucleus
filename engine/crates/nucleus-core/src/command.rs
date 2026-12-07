@@ -497,6 +497,7 @@ impl Task {
                 input: inputs.input,
                 review_head,
                 scratch: inputs.scratch,
+                scratch_root_id: None,
                 profile,
                 subscription_group: Some(group),
             },
@@ -741,6 +742,7 @@ impl Task {
         launch.credential = CredentialDigest(Sha256::digest(bearer.as_bytes()).into());
         launch.input = inputs.input;
         launch.scratch = inputs.scratch;
+        launch.scratch_root_id = None;
         self.threads.bind(&launch);
         if let Some(path) = &prior.launch.scratch {
             self.threads
@@ -806,6 +808,13 @@ impl Task {
                 self.threads.settled_scratch.as_deref(),
             )
         })
+    }
+
+    /// Record the Barge root identifier bound to the reserved run's scratch directory.
+    pub fn set_run_scratch_root_id(&mut self, root_id: String) {
+        if let Some(run) = &mut self.run {
+            run.launch.scratch_root_id = Some(root_id);
+        }
     }
 
     /// The immutable run instance whose review was applied to the task.

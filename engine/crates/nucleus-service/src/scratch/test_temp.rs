@@ -189,13 +189,13 @@ fn preferred_test_temp(
 fn provision(
     root: &StorageDirectory,
     instance: &str,
+    run: &Path,
     select: impl FnOnce(&Path, &str) -> Result<Allocation, String>,
     pin: impl FnOnce(&BargeScratch) -> Result<(), String>,
 ) -> Result<PathBuf, ServiceError> {
     let relative = relative_path(instance);
-    let run = root.path().join(&relative);
-    allocate(root, instance, &run)?;
-    let temp = if let Some(recorded) = TestTemp::read(&run)? {
+    allocate(root, instance, run)?;
+    let temp = if let Some(recorded) = TestTemp::read(run)? {
         recorded
     } else {
         let label = relative
@@ -250,7 +250,7 @@ fn provision(
         }
         temp
     };
-    materialize(root, instance, &relative, &run, temp)
+    materialize(root, instance, &relative, run, temp)
 }
 
 fn log_fallback(instance: &str, reason: &str) {
@@ -265,6 +265,21 @@ fn record(path: &Path, value: &impl Serialize) -> Result<(), ServiceError> {
     Ok(())
 }
 
+fn ensure_local_temp_dir(
+    root: &StorageDirectory,
+    relative: &Path,
+    run: &Path,
+    path: &Path,
+) -> Result<(), ServiceError> {
+    if root.path().join(relative) == run {
+        root.ensure_child(&relative.join(TEMP_LEAF))?;
+    } else {
+        fs::create_dir_all(path)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
 fn materialize(
     root: &StorageDirectory,
     instance: &str,
@@ -274,7 +289,7 @@ fn materialize(
 ) -> Result<PathBuf, ServiceError> {
     let path = run.join(TEMP_LEAF);
     match temp {
-        TestTemp::Local => root.ensure_child(&relative.join(TEMP_LEAF))?,
+        TestTemp::Local => ensure_local_temp_dir(root, relative, run, &path)?,
         TestTemp::Barge(scratch) => {
             let target = scratch.root.path;
             if !target.try_exists()?
@@ -292,7 +307,7 @@ fn materialize(
                         ) => {}
                     Err(error) => return Err(error.into()),
                 }
-                root.ensure_child(&relative.join(TEMP_LEAF))?;
+                ensure_local_temp_dir(root, relative, run, &path)?;
                 record(&run.join(RECEIPT), &TestTemp::Local)?;
                 log_fallback(instance, "RAM path check failed during recovery");
                 return Ok(path);
@@ -318,7 +333,7 @@ pub(crate) fn recover_test_temp(
     custody: &nucleus_work::Custody,
 ) -> Result<(), ServiceError> {
     let relative = relative_path(instance);
-    if root.path().join(&relative) == directory
+    if directory.is_dir()
         && let Some(TestTemp::Barge(scratch)) = TestTemp::read(directory)?
         && !directory.join(TEMP_LEAF).try_exists()?
     {
@@ -338,10 +353,12 @@ pub(crate) fn recover_test_temp(
 pub(crate) fn prepare_test_temp(
     root: &StorageDirectory,
     instance: &str,
+    run_dir: &Path,
 ) -> Result<PathBuf, ServiceError> {
     provision(
         root,
         instance,
+        run_dir,
         |scratch_root, label| {
             if cfg!(test) {
                 return Err("Barge disabled in service fixtures".into());
@@ -383,7 +400,9 @@ pub(crate) fn collect_released_test_temp(
         if !entry.file_type()?.is_file()
             || key.len() != 12
             || !key.as_encoded_bytes().iter().all(u8::is_ascii_hexdigit)
-            || !matches!(root.path().join("r").join(key).symlink_metadata(),
+            || !matches!(root.path().join("r").join(&key).symlink_metadata(),
+                Err(error) if error.kind() == ErrorKind::NotFound)
+            || !matches!(root.path().join(super::run_root::LEASES).join(&key).symlink_metadata(),
                 Err(error) if error.kind() == ErrorKind::NotFound)
         {
             continue;
@@ -401,9 +420,9 @@ pub(crate) fn collect_released_test_temp(
         }
         root.verify().map_err(nucleus_work::WorkError::from)?;
         let _step = custody.mutate().map_err(nucleus_work::WorkError::from)?;
-        if matches!(root.path().join(relative).symlink_metadata(), Err(error) if error.kind() == ErrorKind::NotFound)
-            && release(&scratch)
-        {
+        let run_absent = matches!(root.path().join(&relative).symlink_metadata(), Err(error) if error.kind() == ErrorKind::NotFound)
+            && matches!(root.path().join(super::run_root::LEASES).join(&key).symlink_metadata(), Err(error) if error.kind() == ErrorKind::NotFound);
+        if run_absent && release(&scratch) {
             fs::remove_file(entry.path())?;
             nucleus_core::durability::sync_all(&fs::File::open(&leases)?)?;
         }
@@ -499,9 +518,11 @@ mod tests {
             ]
         }).to_string()).unwrap();
         let first = "task-real-barge-ram";
+        let first_run = root.path().join(relative_path(first));
         let path = provision(
             root,
             first,
+            &first_run,
             |disk, label| preferred_test_temp(&barge, disk, label),
             |scratch| scratch.pin(&barge),
         )
@@ -510,9 +531,11 @@ mod tests {
         assert!(path.canonicalize().unwrap().starts_with(&ram));
         os.fake.set_free(&ram, 1);
         let second = "task-real-barge-fallback";
+        let second_run = root.path().join(relative_path(second));
         let path = provision(
             root,
             second,
+            &second_run,
             |disk, label| preferred_test_temp(&barge, disk, label),
             |scratch| scratch.pin(&barge),
         )
@@ -547,9 +570,11 @@ mod tests {
         let ram = tempfile::tempdir().unwrap();
         let target = ram.path().join("ram-fixture");
         fs::create_dir(&target).unwrap();
+        let run_dir = root.path().join(relative_path(instance));
         let checkout_temp = provision(
             root,
             instance,
+            &run_dir,
             |_, _| {
                 Ok(Allocation {
                     scratch: BargeScratch {
