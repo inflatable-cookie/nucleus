@@ -94,7 +94,8 @@ a drained runway never closes the lane by itself.
    lane. A drained runway asks the planner to extend it or close the lane,
    never to add tasks.
 6. **Unanswered wakes.** A wake that hasn't been acted on after 30 minutes is
-   sent once more. After another 30 minutes, the lane shows **stalled** on its
+   sent once more. Each timer starts when delivery is confirmed. After another
+   30 minutes, the lane shows **stalled** on its
    card in the Project plan and Roadmap, and counts in the project's attention
    total. The stalled mark is not an Inbox decision and doesn't appear in the
    Board header. It clears as soon as the planner acts on the lane (any lane

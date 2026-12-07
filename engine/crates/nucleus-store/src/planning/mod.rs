@@ -5,16 +5,19 @@ mod milestone;
 mod milestone_barrier;
 mod model;
 mod runway;
+pub(crate) mod runway_loop;
 mod sequence;
 mod sequence_execution;
 mod sequence_handoff;
 pub use milestone::*;
 pub use milestone_barrier::*;
 pub use runway::*;
+pub use runway_loop::{RUNWAY_WAKEUP_PREFIX, RunwayWakeup};
 pub use sequence::*;
 pub use sequence_execution::*;
 pub use sequence_handoff::*;
 pub(super) const MILESTONE_SCHEMA: &str = include_str!("milestone.sql");
+pub(super) const RUNWAY_LOOP_SCHEMA: &str = include_str!("runway_loop.sql");
 pub(super) const RUNWAY_SCHEMA: &str = include_str!("runway.sql");
 pub(super) const RUNWAY_MIGRATION: &str = include_str!("runway_v26.sql");
 pub(super) const SEQUENCE_EXECUTION_SCHEMA: &str = include_str!("sequence_execution.sql");
@@ -265,6 +268,13 @@ impl Store {
         if let Some(upcoming) = runway {
             replace_runway(&tx, project, key, upcoming, stamp)?;
         }
+        runway_loop::lane_acted(
+            &tx,
+            project,
+            key,
+            stamp.actor,
+            sequence_execution::timestamp(stamp.at_ms)?,
+        )?;
         tx.commit()?;
         Ok(lane)
     }
@@ -293,6 +303,13 @@ impl Store {
         lane.disposition = disposition;
         save(&tx, LaneRecord, project, key, "status", &lane, stamp)?;
         milestone_barrier::on_lane_status_changed(&tx, project, key, &lane.disposition, stamp)?;
+        runway_loop::lane_acted(
+            &tx,
+            project,
+            key,
+            stamp.actor,
+            sequence_execution::timestamp(stamp.at_ms)?,
+        )?;
         tx.commit()?;
         Ok(lane)
     }

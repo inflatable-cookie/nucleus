@@ -33,6 +33,7 @@ export type ProjectPlan = z.infer<typeof projectPlanSchema>;
 /** Batched board read includes the immutable saved membership alongside the current lane projection. */
 export const planningPlanSnapshotSchema = projectPlanSchema.extend({
   savedEntries: orderedEntries(planEntrySchema),
+  stalledRunways: z.number().int().nonnegative().optional(),
   milestones: z.array(milestoneSchema).optional(),
   triage: planningTriageSchema.optional(),
   laneViews: z.array(laneViewSchema).optional(),
@@ -41,4 +42,5 @@ export const planningPlanSnapshotSchema = projectPlanSchema.extend({
 
 export type PlanningPlanSnapshot = z.infer<typeof planningPlanSnapshotSchema>;
 /** A plan with its optional live milestone projection. */
-export type ProjectPlanWithMilestones = ProjectPlan & Pick<PlanningPlanSnapshot, "milestones">;
+export type ProjectPlanWithMilestones = ProjectPlan &
+  Pick<PlanningPlanSnapshot, "milestones" | "stalledRunways">;

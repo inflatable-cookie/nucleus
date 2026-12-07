@@ -339,6 +339,8 @@ fn clear_removed_project(
     for table in [
         "task_runway_links",
         "lane_runway_history",
+        "lane_runway_wakeups",
+        "lane_runway_loop",
         "lane_runway_items",
         "lane_runways",
         "milestone_wakeups",

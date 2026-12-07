@@ -719,6 +719,7 @@ export function createRustPlanning(
             api.planningPlanSnapshotSchema.parse({
               ...projected,
               savedEntries: entries,
+              stalledRunways: plan.stalledRunways,
               milestones,
               laneViews,
               laneViewsComplete: laneViews.length === plan.documents.length,

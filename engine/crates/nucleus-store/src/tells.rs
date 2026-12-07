@@ -429,7 +429,7 @@ impl Store {
                 if id.starts_with(crate::planning::LANE_WAKEUP_PREFIX)
                     && !tx.query_row(
                         "SELECT EXISTS(
-                            SELECT 1 FROM lane_step_wakeups w JOIN project_tell_deliveries d ON w.id=d.id
+                            SELECT 1 FROM lane_wakeup_deliveries w JOIN project_tell_deliveries d ON w.id=d.id
                             WHERE w.id=?1 AND w.settled_at IS NULL AND d.state=json_quote('Pending')
                                 AND d.retry_at<=?2)",
                         params![id, now], |row| row.get::<_, bool>(0),
@@ -487,9 +487,10 @@ impl Store {
                     && tx.execute(
                         &format!(
                             "UPDATE project_tell_deliveries SET state=json_quote('Superseded'),
-                              retry_at=NULL, command=NULL WHERE {column}=?1 AND EXISTS (
-                                  SELECT 1 FROM lane_step_wakeups w
-                                  WHERE w.id=project_tell_deliveries.id AND w.settled_at IS NOT NULL)"
+                              retry_at=NULL, command=NULL WHERE {column}=?1 AND NOT EXISTS (
+                                  SELECT 1 FROM lane_wakeup_deliveries w
+                                  WHERE w.id=project_tell_deliveries.id AND w.settled_at IS NULL)
+                              AND id LIKE 'lane-wakeup-%'"
                         ),
                         [id],
                     )? != 0

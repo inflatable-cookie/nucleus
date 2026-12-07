@@ -1,0 +1,1 @@
+Lane runways now wake planners with a wave digest, advance satisfied wait gates, and flag stalled or high-churn work. Unanswered wakes get one reminder before the lane counts toward project attention.

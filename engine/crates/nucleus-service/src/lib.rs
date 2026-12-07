@@ -2996,6 +2996,17 @@ fn command_audit(
         presentation::note_merge(&mut audit, forge);
     }
     note_mcp_actor(&mut audit, authority);
+    if prior.phase() != task.phase() && state.store.task_runway_link(&task.identity().id)?.is_some()
+    {
+        let mut detail =
+            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&audit.detail)
+                .unwrap_or_default();
+        detail.insert(
+            "runwayActor".into(),
+            serde_json::json!(planning::stamp(authority).actor),
+        );
+        audit.detail = serde_json::Value::Object(detail).to_string();
+    }
     Ok(audit)
 }
 

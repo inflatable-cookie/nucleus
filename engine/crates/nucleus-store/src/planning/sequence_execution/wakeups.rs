@@ -13,7 +13,7 @@ use crate::{
 };
 
 pub const LANE_WAKEUP_PREFIX: &str = "lane-wakeup-";
-const SETTLE_MS: i64 = 60_000;
+pub(in crate::planning) const SETTLE_MS: i64 = 60_000;
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -132,6 +132,10 @@ impl Store {
     ) -> Result<(), StoreError> {
         let tx = self.write_transaction()?;
         let now = timestamp(stamp.at_ms)?;
+        if super::super::runway_loop::acknowledge(&tx, project, id, stamp.actor, now)? {
+            tx.commit()?;
+            return Ok(());
+        }
         if tx.execute(
             "UPDATE lane_step_wakeups SET settled_at=coalesce(settled_at,?1),
              acknowledged_by=coalesce(acknowledged_by,?2) WHERE project_id=?3 AND id=?4",
@@ -359,6 +363,7 @@ pub(super) fn record_wakeup(
          AND id<>?4 AND settled_at IS NULL",
         params![wake.now, barrier.project, barrier.lane, id],
     )?;
+    super::super::runway_loop::settle_lane(tx, barrier.project, barrier.lane, wake.now)?;
     retire_lane_tells(tx, barrier.project, barrier.lane)?;
     insert_tell_in_tx(
         tx,
@@ -394,7 +399,10 @@ pub(in crate::planning) fn settle_wakeups(
     retire_lane_tells(db, project, lane)
 }
 
-fn retire_pending_lane_tell(db: &Connection, id: &str) -> Result<bool, StoreError> {
+pub(in crate::planning) fn retire_pending_lane_tell(
+    db: &Connection,
+    id: &str,
+) -> Result<bool, StoreError> {
     Ok(db.execute(
         "UPDATE project_tell_deliveries SET state=json_quote('Superseded'), retry_at=NULL
          WHERE id=?1 AND state=json_quote('Pending')",
@@ -402,11 +410,15 @@ fn retire_pending_lane_tell(db: &Connection, id: &str) -> Result<bool, StoreErro
     )? != 0)
 }
 
-fn retire_lane_tells(db: &Connection, project: &str, lane: &str) -> Result<(), StoreError> {
+pub(in crate::planning) fn retire_lane_tells(
+    db: &Connection,
+    project: &str,
+    lane: &str,
+) -> Result<(), StoreError> {
     db.execute(
         "UPDATE project_tell_deliveries SET state=json_quote('Superseded'), retry_at=NULL
          WHERE state=json_quote('Pending') AND id IN (
-             SELECT id FROM lane_step_wakeups WHERE project_id=?1 AND lane_key=?2 AND settled_at IS NOT NULL)",
+             SELECT id FROM lane_wakeup_deliveries WHERE project_id=?1 AND lane_key=?2 AND settled_at IS NOT NULL)",
         params![project, lane],
     )?;
     Ok(())
@@ -430,7 +442,11 @@ pub(super) fn settle_after_partial_promotion(
     Ok(())
 }
 
-fn delay_lane_tell(db: &Connection, id: &str, deadline: i64) -> Result<(), StoreError> {
+pub(in crate::planning) fn delay_lane_tell(
+    db: &Connection,
+    id: &str,
+    deadline: i64,
+) -> Result<(), StoreError> {
     db.execute(
         "UPDATE project_tell_deliveries SET retry_at=max(retry_at,?1)
          WHERE id=?2 AND state=json_quote('Pending')",
