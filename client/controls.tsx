@@ -10,7 +10,6 @@ import {
   type ViewStyle,
   type ViewInstance,
   type TextInputInstance,
-  type PressableProps,
 } from "react-native";
 import { Icon } from "./shell";
 import {
@@ -189,7 +188,7 @@ export function SurfacePress({
   selected?: boolean;
   disabled?: boolean;
   role?: "button" | "menuitem" | "tab" | "radio";
-  onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
+  onKeyDown?: (event: { key: string; currentTarget: HTMLElement; preventDefault(): void }) => void;
   selectionWash?: boolean;
   /** A control that paints its own rest, hover or selected fill, such as a soft
    * pill, instead of layering the role washes over its `style` (nucleus#1909). */
@@ -219,7 +218,11 @@ export function SurfacePress({
             : { selected, disabled }
       }
       // react-native-web passes the DOM keyboard event through; RN's type describes a native one.
-      {...(onKeyDown ? { onKeyDown: onKeyDown as unknown as PressableProps["onKeyDown"] } : {})}
+      {...(onKeyDown ? { onKeyDown: (event) => {
+        const target = event.currentTarget;
+        if (typeof HTMLElement !== "undefined" && target instanceof HTMLElement && "key" in event && typeof event.key === "string")
+          onKeyDown({ key: event.key, currentTarget: target, preventDefault: () => event.preventDefault() });
+      } } : {})}
       aria-checked={role === "radio" ? selected : undefined}
       disabled={disabled}
       hitSlop={hitSlop}
@@ -1076,9 +1079,7 @@ export function NumberStepper({
           onKeyPress={(event) => {
             const key = event.nativeEvent.key;
             if (key !== "ArrowUp" && key !== "ArrowDown") return;
-            (
-              event as unknown as { preventDefault?: () => void }
-            ).preventDefault?.();
+            event.preventDefault();
             step(key === "ArrowUp" ? 1 : -1);
           }}
           keyboardType={min < 0 ? "numbers-and-punctuation" : "number-pad"}
@@ -1653,10 +1654,9 @@ export function DropdownSelect({
 function within(boxes: React.RefObject<ViewInstance | null>[], target: unknown) {
   return boxes.some((box) => {
     try {
-      const node = box.current as unknown as {
-        contains?: (target: unknown) => boolean;
-      } | null;
-      return Boolean(node && node.contains && node.contains(target));
+      const node: unknown = box.current;
+      return Boolean(node && typeof node === "object" && "contains" in node &&
+        typeof node.contains === "function" && node.contains(target));
     } catch {
       return false;
     }

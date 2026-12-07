@@ -102,7 +102,6 @@ function PopoverLayer({ layer }: { layer: Layer }) {
   </View>;
 }
 
-type Measurable = { measureInWindow?: (callback: (x: number, y: number, width: number, height: number) => void) => void };
 /** Hosts with a DOM (the Paseo settings page, the web board) report scrolls of any element and resizes; native hosts follow window size only. */
 type ListenerHost = {
   addEventListener: (type: string, listener: () => void, options?: boolean) => void;
@@ -129,7 +128,7 @@ export function Popover({ anchor, children, align = "start", gap = 4, matchAncho
   const [rects, setRects] = useState<{ anchor: Rect; layer: Rect } | null>(null);
   const [size, setSize] = useState<Size | null>(null);
   const measure = useCallback(() => {
-    const target = anchor.current as unknown as Measurable | null, base = layer?.node.current as unknown as Measurable | null;
+    const target = anchor.current, base = layer?.node.current;
     if (!target?.measureInWindow || !base?.measureInWindow) return;
     const measureBase = base.measureInWindow.bind(base);
     target.measureInWindow((x, y, width, height) => measureBase((lx, ly, lwidth, lheight) => {

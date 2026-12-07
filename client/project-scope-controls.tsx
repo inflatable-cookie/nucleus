@@ -135,10 +135,9 @@ type DocumentHost = {
 function withinBoxes(boxes: React.RefObject<ViewInstance | null>[], target: unknown) {
   return boxes.some((box) => {
     try {
-      const node = box.current as unknown as {
-        contains?: (target: unknown) => boolean;
-      } | null;
-      return Boolean(node && node.contains && node.contains(target));
+      const node: unknown = box.current;
+      return Boolean(node && typeof node === "object" && "contains" in node &&
+        typeof node.contains === "function" && node.contains(target));
     } catch {
       return false;
     }
