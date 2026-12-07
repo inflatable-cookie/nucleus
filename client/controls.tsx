@@ -188,7 +188,7 @@ export function SurfacePress({
   selected?: boolean;
   disabled?: boolean;
   role?: "button" | "menuitem" | "tab" | "radio";
-  onKeyDown?: (event: { key: string; currentTarget: HTMLElement; preventDefault(): void }) => void;
+  onKeyDown?: (event: { key: string; currentTarget: unknown; preventDefault(): void }) => void;
   selectionWash?: boolean;
   /** A control that paints its own rest, hover or selected fill, such as a soft
    * pill, instead of layering the role washes over its `style` (nucleus#1909). */
@@ -219,9 +219,8 @@ export function SurfacePress({
       }
       // react-native-web passes the DOM keyboard event through; RN's type describes a native one.
       {...(onKeyDown ? { onKeyDown: (event) => {
-        const target = event.currentTarget;
-        if (typeof HTMLElement !== "undefined" && target instanceof HTMLElement && "key" in event && typeof event.key === "string")
-          onKeyDown({ key: event.key, currentTarget: target, preventDefault: () => event.preventDefault() });
+        if ("key" in event && typeof event.key === "string")
+          onKeyDown({ key: event.key, currentTarget: event.currentTarget, preventDefault: () => event.preventDefault() });
       } } : {})}
       aria-checked={role === "radio" ? selected : undefined}
       disabled={disabled}
@@ -1077,7 +1076,7 @@ export function NumberStepper({
           onKeyPress={(event) => {
             const key = event.nativeEvent.key;
             if (key !== "ArrowUp" && key !== "ArrowDown") return;
-            event.preventDefault();
+            event.preventDefault?.();
             step(key === "ArrowUp" ? 1 : -1);
           }}
           keyboardType={min < 0 ? "numbers-and-punctuation" : "number-pad"}

@@ -1,3 +1,4 @@
+import { isHTMLElement } from "../dom-element";
 import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { Pressable, View } from "react-native";
 import { Button, row, type Colors } from "../controls";
@@ -67,7 +68,7 @@ export function PageSentinel({
   return (
     <Pressable
       ref={(node: unknown) => {
-        target.current = typeof HTMLElement !== "undefined" && node instanceof HTMLElement ? node : null;
+        target.current = isHTMLElement(node) ? node : null;
       }}
       accessibilityRole="button"
       accessibilityLabel={label}

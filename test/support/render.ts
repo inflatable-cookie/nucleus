@@ -50,6 +50,12 @@ export type HostNode = {
   props: Record<string, any>;
   children: Array<HostNode | string>;
 };
+class HostElement implements HostNode {
+  children: Array<HostNode | string> = [];
+  // Callback refs represent elements from the host's document.
+  ownerDocument = { defaultView: { HTMLElement: HostElement }, body: null };
+  constructor(public type: string, public props: HostNode["props"]) {}
+}
 type Slot = {
   value?: unknown;
   current?: unknown;
@@ -194,7 +200,7 @@ export function mount(initial: React.ReactElement) {
     if (typeof type === "string") {
       // A host node is its own ref target, so a component can observe what the tree drew.
       // Callback refs only: an object ref's `current` would make the props circular.
-      const host: HostNode = { type, props, children: [] };
+      const host: HostNode = new HostElement(type, props);
       if (typeof props.ref === "function") props.ref(host);
       host.children = walk(props.children, `${path}/${type}`);
       return [host];
