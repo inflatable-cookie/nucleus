@@ -334,6 +334,148 @@ async fn mcp_protocol_handshake_catalog_auth_and_http_boundary() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise quiet-role attention through board and MCP projections"
+)]
+async fn a_quiet_role_flows_through_project_attention_and_clears_on_progress() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let old = crate::now_ms() - 7_200_000;
+    let (mut quiet_task, _, _) =
+        crate::tests::reservation_at("quiet-role", Entry::Brief, &service.fixture().start, old);
+    let quiet_instance = quiet_task.run().unwrap().launch().instance.clone();
+    quiet_task.record_send(&quiet_instance, old).unwrap();
+    seed_task(&service, &quiet_task).await;
+
+    let (mut recent_task, _, _) =
+        crate::tests::reservation_at("recent-role", Entry::Brief, &service.fixture().start, old);
+    let recent_instance = recent_task.run().unwrap().launch().instance.clone();
+    recent_task.record_send(&recent_instance, old).unwrap();
+    seed_task(&service, &recent_task).await;
+
+    let quiet_row = service.task("quiet-role").await.unwrap();
+    let recent_row = service.task("recent-role").await.unwrap();
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+    );
+    let (_, token) = create_mcp_token(&api, "quiet-role-regression").await;
+    let running = |instance: String| {
+        Observed::Known(Host::Current {
+            instance,
+            state: RunState::Running,
+        })
+    };
+    let quiet_observation = running(quiet_instance.clone());
+    let recent_observation = running(recent_instance.clone());
+
+    service
+        .observe_role_state(&quiet_row, &quiet_observation)
+        .await
+        .unwrap();
+    service
+        .observe_role_progress(
+            &quiet_row,
+            quiet_task.run().unwrap(),
+            &quiet_observation,
+            Some(old),
+        )
+        .await
+        .unwrap();
+    service
+        .observe_role_state(&recent_row, &recent_observation)
+        .await
+        .unwrap();
+    service
+        .observe_role_progress(
+            &recent_row,
+            recent_task.run().unwrap(),
+            &recent_observation,
+            Some(crate::now_ms()),
+        )
+        .await
+        .unwrap();
+
+    let list = json_body(get_as(&api, "/v1/tasks", &BOARD_KEY).await).await;
+    let task_rows = list.as_array().unwrap();
+    let attention_count = task_rows
+        .iter()
+        .filter(|task| task["attention"] == "attention")
+        .count();
+    assert_eq!(attention_count, 1, "only the quiet role needs attention");
+    assert_eq!(
+        task_rows
+            .iter()
+            .find(|task| task["identity"]["id"] == "quiet-role")
+            .unwrap()["attention"],
+        "attention",
+        "the task feed marks a quiet role for Needs you"
+    );
+
+    let attention = call_tool(
+        &api,
+        &token,
+        "attention_list",
+        json!({ "project": crate::tests::REGISTERED_PROJECT }),
+    )
+    .await;
+    assert_eq!(attention["isError"], false);
+    let attention_tasks = attention["structuredContent"]["tasks"].as_array().unwrap();
+    assert!(
+        attention_tasks
+            .iter()
+            .any(|task| task["identity"]["id"] == "quiet-role"),
+        "quiet role should appear in attention_list: {attention}"
+    );
+    assert!(
+        attention_tasks
+            .iter()
+            .all(|task| task["identity"]["id"] != "recent-role"),
+        "a role with recent progress should not appear in attention_list: {attention}"
+    );
+
+    service
+        .observe_role_progress(
+            &quiet_row,
+            quiet_task.run().unwrap(),
+            &quiet_observation,
+            Some(crate::now_ms()),
+        )
+        .await
+        .unwrap();
+    let resumed_list = json_body(get_as(&api, "/v1/tasks", &BOARD_KEY).await).await;
+    let resumed_rows = resumed_list.as_array().unwrap();
+    assert!(
+        resumed_rows
+            .iter()
+            .all(|task| task["attention"] != "attention"),
+        "fresh role progress clears project attention"
+    );
+    let resumed_attention = call_tool(
+        &api,
+        &token,
+        "attention_list",
+        json!({ "project": crate::tests::REGISTERED_PROJECT }),
+    )
+    .await;
+    let resumed_tasks = resumed_attention["structuredContent"]["tasks"]
+        .as_array()
+        .unwrap();
+    assert!(
+        resumed_tasks
+            .iter()
+            .all(|task| task["identity"]["id"] != "quiet-role"),
+        "a resumed role should leave attention_list: {resumed_attention}"
+    );
+}
+
+#[tokio::test]
 async fn mcp_runway_commands_share_admission_and_gate_rules() {
     let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
     let api = router(
