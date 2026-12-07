@@ -1,0 +1,1 @@
+The `report` help and the result examples in run assignments now come from one definition in `nucleus-core`. A run ticket refused for a control command now names every verb it can use: `report`, `worker-notice`, `papercut`, `stage-report`, `next`, `watch`, `unwatch`, `lane.get` and `lane.put`.
