@@ -186,6 +186,7 @@ impl Service {
     pub(super) async fn batch_review_assignment(
         &self,
         shard: &Execution,
+        head: &Head,
         scratch: &Path,
         ticket: &Path,
         checkout: &Checkout<'_>,
@@ -199,7 +200,6 @@ impl Service {
             .ok_or(ServiceError::Missing)?;
         let wave = state.store.read_wave(shard, false, config.wave_size)?;
         let mut page = shard.page(&parent, config.shard_count, None, Vec::new(), wave)?;
-        let head = shard.head.as_ref().ok_or(StoreError::StaleTask)?;
         let base = shard.review_base().ok_or(StoreError::StaleTask)?;
         page.prev_wave_head = base.clone();
         let callback = bound_command(&self.report_command, "report", ticket);

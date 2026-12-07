@@ -128,8 +128,6 @@ const FOREGROUND_RULE: &str = "Run checks and long commands in the foreground an
 #[derive(Default)]
 pub(super) struct LaneContext {
     pub(super) memberships: Vec<(String, String)>,
-    /// References of the report-only stage tasks just before this task's stage.
-    pub(super) predecessors: Vec<String>,
     pub(super) pins: Vec<Lane>,
     pub(super) missing: Vec<String>,
 }
@@ -215,7 +213,7 @@ pub(super) fn report_reminder(
         text,
         "Send actual JSON on stdin to `{callback}`; never write the report to the ticket file. Exit status zero means accepted."
     );
-    write_reminder_shapes(&mut text, task, launch.role, launch.review_head.as_ref());
+    write_reminder_shapes(&mut text, task, launch.review_head.as_ref());
     if !continue_work {
         text.push_str(if task.report_task().is_some() {
             "If you cannot report an existing delivery, report blocked or error with the concrete reason.\n"
@@ -234,17 +232,16 @@ pub(super) fn report_reminder(
 }
 
 /// Writes the result shapes a reminder repeats. It calls the same helpers as the
-/// assignment, so the two cannot drift apart.
-fn write_reminder_shapes(text: &mut String, task: &Task, role: Role, review_head: Option<&Head>) {
+/// assignment, so the two cannot drift apart. A run holds a review head exactly
+/// when it is a review.
+fn write_reminder_shapes(text: &mut String, task: &Task, review_head: Option<&Head>) {
     if let Some(report) = task.report_task() {
         write_report_only_shapes(text, report.lane.as_deref());
         return;
     }
-    match role {
-        Role::Worker => write_work_shape(text, task.pull_request().map(|pr| pr.url.as_str())),
-        Role::Reviewer => {
-            write_review_shapes(text, review_head.map_or("FULL_SHA", Head::as_str));
-        }
+    match review_head {
+        Some(head) => write_review_shapes(text, head),
+        None => write_work_shape(text, task.pull_request().map(|pr| pr.url.as_str())),
     }
     text.push_str(PLANNER_QUESTION);
 }
@@ -258,7 +255,7 @@ fn write_work_shape(text: &mut String, pr_url: Option<&str>) {
     let _ = writeln!(text, "Ready for review: {example}");
 }
 
-fn write_review_shapes(text: &mut String, head: &str) {
+fn write_review_shapes(text: &mut String, head: &Head) {
     for (label, decision) in [
         ("Approve", Review::Approve),
         ("Request changes", Review::Changes),
@@ -340,9 +337,70 @@ fn section(
     }
 }
 
+/// What one launch works on, fixed when its run is reserved.
+pub(super) enum LaunchTarget<'a> {
+    Worker {
+        checkout_head: Option<&'a Head>,
+        pr: Option<&'a PullRequest>,
+    },
+    ReportOnly {
+        report: &'a ReportTask,
+        checkout_head: Option<&'a Head>,
+    },
+    PrReview {
+        pr: &'a PullRequest,
+        base: Head,
+    },
+    WaveReview {
+        head: &'a Head,
+    },
+}
+
+impl<'a> LaunchTarget<'a> {
+    pub(super) fn worker(
+        task: &'a Task,
+        checkout_head: Option<&'a Head>,
+        pr: Option<&'a PullRequest>,
+    ) -> Self {
+        match task.report_task() {
+            Some(report) => Self::ReportOnly {
+                report,
+                checkout_head,
+            },
+            None => Self::Worker { checkout_head, pr },
+        }
+    }
+
+    fn role(&self) -> Role {
+        match self {
+            Self::Worker { .. } | Self::ReportOnly { .. } => Role::Worker,
+            Self::PrReview { .. } | Self::WaveReview { .. } => Role::Reviewer,
+        }
+    }
+
+    /// A review's checkout is verified at the head under review before launch.
+    fn checkout_head(&self) -> Option<&Head> {
+        match self {
+            Self::Worker { checkout_head, .. } | Self::ReportOnly { checkout_head, .. } => {
+                *checkout_head
+            }
+            Self::PrReview { pr, .. } => Some(&pr.head),
+            Self::WaveReview { head } => Some(head),
+        }
+    }
+
+    fn pr(&self) -> Option<&PullRequest> {
+        match self {
+            Self::Worker { pr, .. } => *pr,
+            Self::PrReview { pr, .. } => Some(pr),
+            Self::ReportOnly { .. } | Self::WaveReview { .. } => None,
+        }
+    }
+}
+
 pub(super) struct Prompt<'a> {
     pub(super) row: &'a TaskRow,
-    pub(super) role: Role,
+    pub(super) target: LaunchTarget<'a>,
     pub(super) via: &'a Launch,
     pub(super) replaced_thread: Option<&'a str>,
     pub(super) instance: &'a str,
@@ -350,14 +408,13 @@ pub(super) struct Prompt<'a> {
     pub(super) scratch: &'a Path,
     pub(super) test_temp: &'a Path,
     pub(super) branch: &'a str,
-    pub(super) review_base: Option<&'a Head>,
-    pub(super) checkout_head: Option<&'a Head>,
-    pub(super) pr: Option<&'a PullRequest>,
     pub(super) pr_description: Option<&'a str>,
     pub(super) model: &'a str,
     pub(super) shared_model: Option<&'a str>,
     pub(super) lanes: &'a LaneContext,
     pub(super) dependencies: &'a DependencyStatus,
+    /// References whose delivered report this run may read.
+    pub(super) readable_reports: &'a [String],
     pub(super) command: &'a Path,
     pub(super) ticket: &'a Path,
 }
@@ -372,7 +429,7 @@ impl Prompt<'_> {
     }
 
     fn render_sections(&self, pr_description: Option<&str>) -> Assignment {
-        let role = match self.role {
+        let role = match self.target.role() {
             Role::Worker => "Worker",
             Role::Reviewer => "Reviewer",
         };
@@ -397,10 +454,10 @@ impl Prompt<'_> {
             text.push('\n');
         });
         section(&mut sections, "report", &mut text, |text| {
-            self.write_report(text, task.report_task());
+            self.write_report(text);
         });
         section(&mut sections, "roleInstructions", &mut text, |text| {
-            write_protocol(text, self.role);
+            write_protocol(text, self.target.role());
         });
         let size = PromptSize {
             total: sections.values().sum(),
@@ -414,20 +471,21 @@ impl Prompt<'_> {
         let identity = task.identity();
         let reference = self.row.reference();
         let title = crate::titles::brief_title(task);
-        let report_only = task.report_task();
         let mut base = format!("origin/{}", identity.base);
-        if let Some(head) = self.review_base {
+        if let LaunchTarget::PrReview { base: head, .. } = &self.target {
             let _ = write!(base, " at {head}");
         }
-        let assignment = match (&self.role, self.pr, self.replaced_thread, self.via) {
-            (Role::Reviewer, ..) => "Exact-head review",
-            (Role::Worker, ..) if report_only.is_some() => "Report-only delivery",
-            (Role::Worker, Some(_), ..) => "Continue work in the existing checkout and PR",
-            (Role::Worker, None, Some(_), _) => "Replacement worker in the existing checkout",
-            (Role::Worker, None, _, Launch::Continue { .. }) => {
-                "Continue work in the existing checkout"
+        let assignment = match &self.target {
+            LaunchTarget::PrReview { .. } | LaunchTarget::WaveReview { .. } => "Exact-head review",
+            LaunchTarget::ReportOnly { .. } => "Report-only delivery",
+            LaunchTarget::Worker { pr: Some(_), .. } => {
+                "Continue work in the existing checkout and PR"
             }
-            (Role::Worker, ..) => "Implementation",
+            LaunchTarget::Worker { .. } => match (self.replaced_thread, self.via) {
+                (Some(_), _) => "Replacement worker in the existing checkout",
+                (None, Launch::Continue { .. }) => "Continue work in the existing checkout",
+                (None, _) => "Implementation",
+            },
         };
         let mut text = format!(
             "Nucleus {section} assignment\n\n{reference}: {title}\nAssignment: {assignment}\nTask ID: {}\nRun ID: {}\nRepository: {}\nCheckout: {}\nBranch: {}\nBase: {base}\nRun scratch: {}\nKeep all run scratch inside this directory; never create folders elsewhere under the scratch namespace.\n",
@@ -439,23 +497,17 @@ impl Prompt<'_> {
             self.scratch.display(),
         );
         write_test_temp(&mut text, self.test_temp);
-        // Review launch already verifies that the clean checkout matches the observed PR.
-        let checkout_head = match self.role {
-            Role::Worker => self.checkout_head,
-            Role::Reviewer => self.pr.map(|pr| &pr.head),
-        };
-        if let Some(head) = checkout_head {
+        if let Some(head) = self.target.checkout_head() {
             let _ = writeln!(text, "Checkout head: {head}");
         }
-        if let Some(pr) = self.pr {
+        if let Some(pr) = self.target.pr() {
             let _ = writeln!(text, "PR: {}\nPR head: {}", pr.url, pr.head);
         }
         if let Some(thread) = self.replaced_thread {
             let role = section.to_ascii_lowercase();
             let _ = writeln!(text, "Replaced {role} thread: {thread}");
         }
-        if self.role == Role::Worker
-            && report_only.is_none()
+        if matches!(self.target, LaunchTarget::Worker { .. })
             && let Some(number) = self.row.number
         {
             let _ = writeln!(text, "PR title: {number:03}: {title}");
@@ -471,7 +523,7 @@ impl Prompt<'_> {
                 "Run {original} ended without an authenticated report. Use the existing checkout and the context below to verify what is complete, finish the assignment, and submit the requested report using this run's binding."
             );
         }
-        if self.role == Role::Worker
+        if self.target.role() == Role::Worker
             && let Some(Verdict::Reviewed {
                 head,
                 decision,
@@ -491,7 +543,7 @@ impl Prompt<'_> {
                 "Recorded review at {head} ({decision})\n----- BEGIN REVIEW -----\n{summary}\n----- END REVIEW -----"
             );
         }
-        if self.role == Role::Reviewer {
+        if self.target.role() == Role::Reviewer {
             if let Some(summary) = task.same_head_revision_summary() {
                 let _ = writeln!(
                     text,
@@ -540,7 +592,7 @@ impl Prompt<'_> {
                 );
             }
         }
-        if self.role == Role::Worker
+        if self.target.role() == Role::Worker
             && let Some(instruction) = task.work_instruction()
         {
             let _ = writeln!(
@@ -548,31 +600,12 @@ impl Prompt<'_> {
                 "\nBound continuation instruction\n----- BEGIN INSTRUCTION -----\n{instruction}\n----- END INSTRUCTION -----"
             );
         }
-        self.write_dependencies(text);
+        self.write_prerequisites(text);
     }
 
     fn write_lane_context(&self, text: &mut String) {
         for (title, aim) in &self.lanes.memberships {
             let _ = writeln!(text, "Lane context — not scope authority: {title}\n{aim}");
-        }
-        if !self.lanes.predecessors.is_empty() {
-            let commands: Vec<String> = self
-                .lanes
-                .predecessors
-                .iter()
-                .map(|reference| {
-                    format!(
-                        "`{}`",
-                        self.bound_command(&format!("stage-report {}", shell_quote(reference)))
-                    )
-                })
-                .collect();
-            let _ = writeln!(
-                text,
-                "Readable stage and prerequisite reports: {}. Read each delivered report, read-only, with {}.",
-                self.lanes.predecessors.join(", "),
-                commands.join(", ")
-            );
         }
     }
 
@@ -604,14 +637,35 @@ impl Prompt<'_> {
         }
     }
 
-    fn write_dependencies(&self, text: &mut String) {
-        if self.dependencies.dependencies.is_empty() {
-            return;
+    /// Name each prerequisite and readable report once.
+    fn write_prerequisites(&self, text: &mut String) {
+        let facts = &self.dependencies.dependencies;
+        if !facts.is_empty() {
+            let _ = writeln!(text, "\nRecorded prerequisites");
         }
-        let _ = writeln!(text, "\nRecorded prerequisites");
-        for fact in &self.dependencies.dependencies {
-            let _ = writeln!(text, "- {} ({})", fact.reference, fact.task_id);
+        for fact in facts {
+            let _ = write!(text, "- {} ({})", fact.reference, fact.task_id);
+            if self.readable_reports.contains(&fact.reference) {
+                let _ = write!(text, ": {}", self.read_report(&fact.reference));
+            }
+            text.push('\n');
         }
+        let mut earlier = self
+            .readable_reports
+            .iter()
+            .filter(|reference| facts.iter().all(|fact| fact.reference != **reference))
+            .peekable();
+        if earlier.peek().is_some() {
+            let _ = writeln!(text, "\nEarlier phase reports");
+        }
+        for reference in earlier {
+            let _ = writeln!(text, "- {reference}: {}", self.read_report(reference));
+        }
+    }
+
+    fn read_report(&self, reference: &str) -> String {
+        let command = self.bound_command(&format!("stage-report {}", shell_quote(reference)));
+        format!("read the delivered report, read-only, with `{command}`")
     }
 
     fn write_brief(text: &mut String, brief: &Brief) {
@@ -627,7 +681,7 @@ impl Prompt<'_> {
         );
     }
 
-    fn write_report(&self, text: &mut String, report_only: Option<&ReportTask>) {
+    fn write_report(&self, text: &mut String) {
         let command = self.bound_command("report");
         let _ = writeln!(
             text,
@@ -642,37 +696,33 @@ impl Prompt<'_> {
             text,
             "File friction outside this task's scope as a papercut on stdin to `{papercut}`."
         );
-        if self.role == Role::Worker {
+        if self.target.role() == Role::Worker {
             text.push_str("Stop any server or watcher you started before reporting.\n");
         }
-        if let Some(report) = report_only {
-            self.write_report_only(text, report);
-            return;
-        }
-        match self.role {
-            Role::Worker => {
-                if self.pr.is_some() {
+        match &self.target {
+            LaunchTarget::ReportOnly { report, .. } => {
+                self.write_report_only(text, report);
+                return;
+            }
+            LaunchTarget::Worker { pr, .. } => {
+                if pr.is_some() {
                     text.push_str("After a review requests changes or a gating check fails, report a new pushed head. If the revision needed no code change, report the unchanged head with \"code_changed\":false inside \"work\"; never send false after changing code. This includes a no-code-defect review and a check rerun, which a bound continuation instruction must allow. On other resumes that only add proof or correct the PR description, report the unchanged head and describe the update in the summary.\n");
                 }
-                write_work_shape(text, self.pr.map(|pr| pr.url.as_str()));
+                write_work_shape(text, pr.map(|pr| pr.url.as_str()));
                 let _ = writeln!(
                     text,
                     "There is no run or time limit. Keep working until the assignment is done. {WORKER_QUESTION}"
                 );
             }
-            Role::Reviewer => {
-                if let (Some(base), Some(pr)) = (self.review_base, self.pr) {
-                    let _ = writeln!(
-                        text,
-                        "Review the full PR diff with `git diff {base}...{}`.",
-                        pr.head
-                    );
-                }
-                text.push_str("Report the verdict and complete findings here. Nucleus publishes your summary on GitHub. Cite command results and omit local paths.\n");
-                text.push_str("Pending checks are not a finding: the merge gate waits for them and handles failures, so judge the code at this head. Set no_code_defect to true only when no finding needs a code change (a PR description or missing evidence, for example); the worker is then told no push is needed.\n");
-                // The launcher already requires an observed open PR for a review.
-                write_review_shapes(text, self.pr.map_or("FULL_SHA", |pr| pr.head.as_str()));
+            LaunchTarget::PrReview { pr, base } => {
+                let _ = writeln!(
+                    text,
+                    "Review the full PR diff with `git diff {base}...{}`.",
+                    pr.head
+                );
+                write_verdict(text, &pr.head);
             }
+            LaunchTarget::WaveReview { head } => write_verdict(text, head),
         }
         text.push_str(PLANNER_QUESTION);
     }
@@ -696,6 +746,12 @@ impl Prompt<'_> {
     pub(super) fn bound_command(&self, verb: &str) -> String {
         bound_command(self.command, verb, self.ticket)
     }
+}
+
+fn write_verdict(text: &mut String, head: &Head) {
+    text.push_str("Report the verdict and complete findings here. Nucleus publishes your summary on GitHub. Cite command results and omit local paths.\n");
+    text.push_str("Pending checks are not a finding: the merge gate waits for them and handles failures, so judge the code at this head. Set no_code_defect to true only when no finding needs a code change (a PR description or missing evidence, for example); the worker is then told no push is needed.\n");
+    write_review_shapes(text, head);
 }
 
 pub(super) fn bound_command(command: &Path, verb: &str, ticket: &Path) -> String {
@@ -757,15 +813,26 @@ mod tests {
     };
     static EMPTY_LANES: LaneContext = LaneContext {
         memberships: Vec::new(),
-        predecessors: Vec::new(),
         pins: Vec::new(),
         missing: Vec::new(),
     };
 
+    static REVIEW_PR: std::sync::LazyLock<PullRequest> = std::sync::LazyLock::new(|| PullRequest {
+        url: PR.into(),
+        head: HEAD.parse().unwrap(),
+    });
+
     fn assignment(row: &TaskRow, role: Role) -> Prompt<'_> {
+        let target = match role {
+            Role::Worker => LaunchTarget::worker(&row.task, None, None),
+            Role::Reviewer => LaunchTarget::PrReview {
+                pr: &REVIEW_PR,
+                base: BASE.parse().unwrap(),
+            },
+        };
         Prompt {
             row,
-            role,
+            target,
             via: &Launch::Create,
             replaced_thread: None,
             instance: "task-test-run-1",
@@ -773,14 +840,12 @@ mod tests {
             scratch: Path::new("/scratch/task-test-run-1"),
             test_temp: Path::new("/fixture/test-temp"),
             branch: "ns-test",
-            review_base: None,
-            checkout_head: None,
-            pr: None,
             pr_description: None,
             model: "fixture",
             shared_model: None,
             lanes: &EMPTY_LANES,
             dependencies: &EMPTY_DEPENDENCIES,
+            readable_reports: &[],
             command: Path::new("/bin/nucleus engine"),
             ticket: Path::new("/scratch/a quote's ticket"),
         }
@@ -838,24 +903,12 @@ mod tests {
     #[test]
     fn reviewer_gets_only_the_current_pr_head_and_independent_policy() {
         let row = fixture();
-        let old_head: Head = "3333333333333333333333333333333333333333".parse().unwrap();
-        let pr = PullRequest {
-            url: PR.into(),
-            head: HEAD.parse().unwrap(),
-        };
-        let text = Prompt {
-            checkout_head: Some(&old_head),
-            pr: Some(&pr),
-            review_base: Some(&BASE.parse().unwrap()),
-            ..assignment(&row, Role::Reviewer)
-        }
-        .render()
-        .text;
+        let pr = &*REVIEW_PR;
+        let text = assignment(&row, Role::Reviewer).render().text;
         assert!(text.contains(&format!("Checkout head: {HEAD}\n")));
         assert!(text.contains(&format!("PR: {PR}\nPR head: {HEAD}")));
         assert!(text.contains(&format!("Base: origin/trunk at {BASE}\n")));
         assert!(text.contains(&format!("`git diff {BASE}...{HEAD}`")));
-        assert!(!text.contains(old_head.as_str()));
         assert!(text.contains(FOREGROUND_RULE));
         assert!(text.contains("Never read the worker's private transcript."));
         assert!(!text.contains("### Worker"));
@@ -938,19 +991,17 @@ mod tests {
             "fixture".into(),
             Some(("qa".into(), HEAD.parse().unwrap())),
         );
-        let pr = PullRequest {
-            url: PR.into(),
-            head: HEAD.parse().unwrap(),
-        };
+        let head = &REVIEW_PR.head;
         let mut prompts = Vec::new();
         for row in [&ordinary, &report] {
             for role in [Role::Worker, Role::Reviewer] {
-                let prompt = Prompt {
-                    pr: (role == Role::Reviewer).then_some(&pr),
-                    checkout_head: Some(&pr.head),
+                let mut prompt = Prompt {
                     replaced_thread: Some("fixture-thread"),
                     ..assignment(row, role)
                 };
+                if role == Role::Worker {
+                    prompt.target = LaunchTarget::worker(&row.task, Some(head), None);
+                }
                 prompts.push(prompt.render().text);
                 let (reserved, _, _) =
                     crate::tests::reserved_reviewer("reminder", &HEAD.parse().unwrap());
@@ -960,6 +1011,16 @@ mod tests {
                 );
             }
         }
+        let wave = Prompt {
+            target: LaunchTarget::WaveReview { head },
+            ..assignment(&ordinary, Role::Reviewer)
+        }
+        .render()
+        .text;
+        assert!(wave.contains(&format!("Checkout head: {head}\n")));
+        assert!(wave.contains(&format!("\"head\":\"{head}\"")));
+        assert!(!wave.contains("FULL_SHA") && !wave.contains("PR head:"));
+        prompts.push(wave);
         assert!(prompts.iter().any(|text| text.contains("\nReport ready: ")));
         for text in prompts {
             for line in text.lines() {
@@ -983,45 +1044,44 @@ mod tests {
     }
 
     #[test]
-    fn earlier_stage_tasks_get_one_read_line_per_assignment() {
+    fn each_prerequisite_and_readable_report_is_named_once() {
         let row = fixture();
-        let lanes = LaneContext {
-            predecessors: vec!["nucleus#635".into(), "nucleus#636".into()],
-            ..LaneContext::default()
+        let fact = |reference: &str| crate::DependencyFact {
+            task_id: format!("t-{reference}"),
+            reference: reference.into(),
+            phase: None,
+            title: None,
+            status: crate::DependencyState::Pending,
         };
-        let text = Prompt {
-            lanes: &lanes,
-            ..assignment(&row, Role::Reviewer)
+        let dependencies = DependencyStatus {
+            dependencies: vec![fact("nucleus#635"), fact("nucleus#637")],
+            ..DependencyStatus::default()
+        };
+        let readable = ["nucleus#635".to_owned(), "nucleus#636".to_owned()];
+        for role in [Role::Worker, Role::Reviewer] {
+            let prompt = Prompt {
+                dependencies: &dependencies,
+                readable_reports: &readable,
+                ..assignment(&row, role)
+            };
+            let read = |reference: &str| prompt.read_report(reference);
+            let text = prompt.render().text;
+            assert!(text.contains(&format!(
+                "\nRecorded prerequisites\n- nucleus#635 (t-nucleus#635): {}\n- nucleus#637 (t-nucleus#637)\n\nEarlier phase reports\n- nucleus#636: {}\n",
+                read("nucleus#635"),
+                read("nucleus#636"),
+            )));
+            for reference in ["nucleus#635", "nucleus#636", "nucleus#637"] {
+                let lines = text.lines().filter(|line| line.contains(reference));
+                assert_eq!(lines.count(), 1, "{reference}");
+            }
+            assert_eq!(text.matches(" stage-report ").count(), 2);
         }
-        .render()
-        .text;
-        let matching: Vec<&str> = text
-            .lines()
-            .filter(|line| line.starts_with("Readable stage and prerequisite reports: "))
-            .collect();
-        assert_eq!(matching.len(), 1);
-        let line = matching[0];
-        assert!(
-            line.starts_with("Readable stage and prerequisite reports: nucleus#635, nucleus#636. ")
-        );
-        assert_eq!(line.matches("stage-report").count(), 2);
-        assert!(line.contains(&format!("stage-report {}", shell_quote("nucleus#635"))));
-        assert_eq!(line.matches("--ticket").count(), 2);
-
-        let worker = Prompt {
-            lanes: &lanes,
-            ..assignment(&row, Role::Worker)
-        }
-        .render()
-        .text;
-        let worker_lines: Vec<&str> = worker
-            .lines()
-            .filter(|line| line.starts_with("Readable stage and prerequisite reports: "))
-            .collect();
-        assert_eq!(worker_lines, matching);
 
         let none = assignment(&row, Role::Reviewer).render().text;
-        assert!(!none.contains("Readable stage and prerequisite reports"));
+        assert!(!none.contains("stage-report"));
+        assert!(!none.contains("Recorded prerequisites"));
+        assert!(!none.contains("Earlier phase reports"));
     }
 
     #[test]

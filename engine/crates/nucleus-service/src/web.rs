@@ -2103,7 +2103,6 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
         | ServiceError::ProjectArchiveReason
         | ServiceError::PlannerActionReason
         | ServiceError::CheckoutDispositionInput
-        | ServiceError::CheckoutDispositionAmbiguous(_)
         | ServiceError::ReportInput(_)
         | ServiceError::ComplexityRequired
         | ServiceError::BriefTooLarge { .. }

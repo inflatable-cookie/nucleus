@@ -457,7 +457,7 @@ async fn assert_prerequisite_reports(
         let row = state.store.row(second).unwrap().unwrap();
         let references = registry
             .service
-            .predecessor_references(&state, &row.task)
+            .readable_predecessors(&state, &row.task)
             .unwrap();
         let first_ref = registry
             .service
@@ -659,7 +659,7 @@ async fn stage_report_reads_a_work_stage_done_without_an_observed_pull_request()
         let state = registry.service.state.lock().await;
         registry
             .service
-            .predecessor_references(&state, &verify.task)
+            .readable_predecessors(&state, &verify.task)
             .unwrap()
     };
     assert_eq!(predecessors, vec![finished.reference().into_owned()]);
@@ -721,7 +721,7 @@ async fn stage_report_reads_a_work_stage_reported_before_whole_reports_were_kept
         let state = registry.service.state.lock().await;
         registry
             .service
-            .predecessor_references(&state, &verify.task)
+            .readable_predecessors(&state, &verify.task)
             .unwrap()
     };
     assert_eq!(predecessors, vec![finished.reference().into_owned()]);
@@ -782,7 +782,7 @@ async fn stage_report_reads_a_legacy_work_stage_closed_without_an_observed_pull_
         let state = registry.service.state.lock().await;
         registry
             .service
-            .predecessor_references(&state, &verify.task)
+            .readable_predecessors(&state, &verify.task)
             .unwrap()
     };
     assert_eq!(predecessors, vec![finished.reference().into_owned()]);
