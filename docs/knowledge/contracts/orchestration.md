@@ -476,7 +476,8 @@ head to the task’s recorded head. An unavailable read leaves the checkout in
 place. The task fence spans removal and closeout. Before each checkout move or
 Git registration removal, Nucleus checks running Dispatch, the current route
 and quiet T3 shell evidence while claiming custody. The shared state and shell
-locks are released before volume I/O or child spawn. Stop prevents new claims.
+locks are released before volume I/O or child spawn, so a stalled checkout move
+or Git removal leaves reads of other tasks available. Stop prevents new claims.
 A step claimed before Stop can enter and finish. A registered worktree first
 moves to provisional same-volume trash. Git checks the moved files and resolves
 HEAD before and after the claim to finalize that move. A clean tree, or one with
