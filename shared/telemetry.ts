@@ -552,9 +552,12 @@ export const admissionClassStateSchema = z
   .strict();
 export const admissionLatencySchema = z.object(admissionLatencyFields).strict();
 const emptySlotWindow = { samples: 0, p50Ms: null, p95Ms: null, maxMs: null };
-const emptySlotWait = Object.fromEntries(
-  admissionClasses.map((cls) => [cls, { ...emptySlotWindow }]),
-) as Record<AdmissionClass, typeof emptySlotWindow>;
+const emptySlotWait: Record<AdmissionClass, typeof emptySlotWindow> = {
+  callback: { ...emptySlotWindow }, control: { ...emptySlotWindow },
+  observation: { ...emptySlotWindow }, title: { ...emptySlotWindow },
+  cleanup: { ...emptySlotWindow }, inventory: { ...emptySlotWindow },
+  workspace: { ...emptySlotWindow },
+};
 const emptyAdmissionTotal = {
   limit: 1,
   running: 0,
