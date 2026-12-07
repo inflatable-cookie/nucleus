@@ -853,8 +853,8 @@ so a lead or papercut can be followed through to its merged outcome (Spec 025).
 
 Tom, 2026-11-07: Planning is "horrible to use right now - works fine for agents
 but is really hard to do anything with as an operator". The lead record is the
-first operator version of it, in the shared `client/lead-screen.tsx` both shells
-render. The lane document `nucleus-ui` (U5) carries the design.
+first operator version of it, in the shared lead screen then rendered by both
+shells. That screen was retired in nucleus#1941 after it became unreachable. The lane document `nucleus-ui` (U5) carries the design.
 
 - **The brief and its checked version sit together.** The brief is read as text,
   with Markdown headings set as headings; a lead with no body says "No brief
