@@ -73,7 +73,7 @@ pub use usage::{ProfileUsage, SubscriptionPause, UsageWindow};
 pub use volume::StorageDirectory;
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
-const SCHEMA_VERSION: i32 = 27;
+const SCHEMA_VERSION: i32 = 28;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
@@ -494,6 +494,7 @@ impl Store {
                 tx.execute_batch(planning::SEQUENCE_STEPS_SCHEMA)?;
                 tx.execute_batch(planning::SEQUENCE_EXECUTION_SCHEMA)?;
                 tx.execute_batch(planning::RUNWAY_SCHEMA)?;
+                tx.execute_batch(planning::RUNWAY_LOOP_SCHEMA)?;
                 tx.execute_batch(planning::MILESTONE_SCHEMA)?;
                 tx.execute_batch(numbers::SCHEMA)?;
                 tx.execute_batch(include_str!("parent_delivery.sql"))?;
@@ -639,12 +640,13 @@ impl Store {
         tx.execute_batch(planning::RUNWAY_SCHEMA)?;
         if version < 26 {
             tx.execute_batch(planning::RUNWAY_MIGRATION)?;
-        } else {
+        } else if version == 26 {
             tx.execute_batch(
                 "INSERT INTO task_runway_links SELECT * FROM task_runway_links_v26;
                  DROP TABLE task_runway_links_v26;",
             )?;
         }
+        tx.execute_batch(planning::RUNWAY_LOOP_SCHEMA)?;
         if !tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('acp_sessions') WHERE name='controller_thread')",
             [],
@@ -1392,6 +1394,9 @@ impl Store {
         let number = admit(&tx, task, event, facts)?;
         if let Some((project, lane)) = runway_lane {
             planning::insert_task_link(&tx, &task.identity().id, project, lane, phase.as_deref())?;
+            if let Some(actor) = task.identity().origin_thread.as_deref() {
+                planning::runway_loop::lane_acted(&tx, project, lane, actor, event.at)?;
+            }
         }
         tx.commit()?;
         Ok(number)

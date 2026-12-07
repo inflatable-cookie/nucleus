@@ -1103,7 +1103,9 @@ export function PlanningTab({
   // roadmap in place and the lane page opens in the modal (below 1100 points).
   const twoPane = !inbox.laneModal;
   const groupOf = (section: PlanSection) =>
-    projectGroup(activityByKey.get(section.project.key), nowMs);
+    section.latest?.stalledRunways
+      ? "active"
+      : projectGroup(activityByKey.get(section.project.key), nowMs);
   const ordered = (["active", "dormant"] as const).flatMap((group) =>
     sections.filter((section) => groupOf(section) === group),
   );
@@ -1156,15 +1158,19 @@ export function PlanningTab({
       };
     if (lanesLoading || !section.latest)
       return { ...base, state: { kind: "loading" } };
-    const parts = projectStatusParts(
-      group,
-      { ...projectStatus({
+    const status = {
+      ...projectStatus({
         project: section.project,
         plan: section.latest,
         tasks,
         queuedCounts,
-      }), ...taskCounts?.get(section.project.key) },
-    );
+      }),
+      ...taskCounts?.get(section.project.key),
+    };
+    const parts = projectStatusParts(group, {
+      ...status,
+      attention: status.attention + (section.latest.stalledRunways ?? 0),
+    });
     return {
       ...base,
       state: {

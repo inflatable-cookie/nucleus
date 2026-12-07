@@ -1,7 +1,7 @@
 //! Reconcile the current stage or checkpoint from committed evidence.
 
 mod assessment;
-mod wakeups;
+pub(super) mod wakeups;
 
 use nucleus_core::{Phase, Report};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -33,6 +33,7 @@ use super::{
 use crate::{Store, StoreError, TaskRow, read_task_row};
 
 /// An observation of a linked task at its current version.
+#[derive(Clone)]
 pub enum SequenceTaskWait {
     Unobserved,
     Clear,
@@ -88,7 +89,7 @@ fn current_barrier<'a>(
     })
 }
 
-fn timestamp(value: u64) -> Result<i64, StoreError> {
+pub(super) fn timestamp(value: u64) -> Result<i64, StoreError> {
     i64::try_from(value).map_err(|_| StoreError::PlanningInput)
 }
 
@@ -554,7 +555,7 @@ fn lead_evidence(
     }
 }
 
-fn task_evidence(
+pub(super) fn task_evidence(
     db: &Connection,
     row: &TaskRow,
     previous: Option<&LaneWakeup>,

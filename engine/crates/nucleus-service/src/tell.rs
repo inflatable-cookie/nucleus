@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     path::Path,
     time::Duration,
@@ -9,6 +10,7 @@ use nucleus_hosts::{NoticeAuthorization, NoticeOutcome, NoticeState, T3};
 use nucleus_store::{
     StoredTell, TellDelivery, TellDispatch, TellProject, TellRows, TellState, TellSubmission,
     WORKER_NOTICE_PREFIX,
+    planning::{LANE_WAKEUP_PREFIX, RUNWAY_WAKEUP_PREFIX},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -587,13 +589,10 @@ impl Service {
         row: &TellDelivery,
         clock: impl Fn() -> i64,
     ) -> Result<(), ServiceError> {
-        let lane_notice = if row
-            .request_key
-            .starts_with(nucleus_store::planning::LANE_WAKEUP_PREFIX)
-        {
+        let lane_notice = if row.request_key.starts_with(LANE_WAKEUP_PREFIX) {
             self.storage.database().verify()?;
             let mut state = self.state.lock().await;
-            let Some(notice) = state.prepare_lane_tell(&row.id, None, clock())? else {
+            let Some(notice) = self.prepare_lane_tell(&mut state, &row.id, None, clock())? else {
                 return Ok(());
             };
             Some(notice)
@@ -631,7 +630,8 @@ impl Service {
         }
 
         let text = lane_notice.as_deref().unwrap_or(&text);
-        let mut attempt = T3::prepare_notice(thread, new_id("tell-notice")?, text)?;
+        let rendered = self.render_tell(row, text).await;
+        let mut attempt = T3::prepare_notice(thread, new_id("tell-notice")?, &rendered)?;
         let observed = self.host.observe_notice(&attempt).await?;
         if observed.state == NoticeState::Gone {
             return self.unavailable_tell(row).await;
@@ -649,8 +649,8 @@ impl Service {
             let mut state = self.state.lock().await;
             let now = clock();
             if lane_notice.is_some()
-                && state
-                    .prepare_lane_tell(&row.id, Some(&attempt.thread), now)?
+                && self
+                    .prepare_lane_tell(&mut state, &row.id, Some(&attempt.thread), now)?
                     .as_deref()
                     != Some(text)
             {
@@ -685,6 +685,51 @@ impl Service {
             NoticeOutcome::Rejected | NoticeOutcome::NotSent(_) => TellState::Pending,
         };
         self.save_tell(rows, TellDispatch::Advance(next)).await
+    }
+
+    async fn render_tell<'a>(&self, row: &TellDelivery, text: &'a str) -> Cow<'a, str> {
+        if !row.id.starts_with(RUNWAY_WAKEUP_PREFIX) {
+            return Cow::Borrowed(text);
+        }
+        let head = self.runway_heads(&row.to_project).await;
+        let (digest, commands) = text.rsplit_once('\n').unwrap_or((text, ""));
+        Cow::Owned(format!("{digest}\n{head}\n{commands}"))
+    }
+
+    async fn runway_heads(&self, project: &str) -> String {
+        use nucleus_forge::Branches;
+
+        let repositories = {
+            let state = self.state.lock().await;
+            state
+                .settings
+                .projects
+                .as_ref()
+                .and_then(|projects| projects.projects.get(project))
+                .map(|project| {
+                    project
+                        .repositories
+                        .iter()
+                        .map(|repo| (repo.origin.clone(), repo.base.clone()))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+        let mut heads = Vec::new();
+        for (origin, base) in repositories {
+            let head = match Branches::for_review_entry(&origin, &base) {
+                Ok(branches) => self.forge.branch_head(&branches, &base).await.ok(),
+                Err(_) => None,
+            };
+            heads.push(format!(
+                "{origin} {base} {}",
+                head.map_or_else(|| "unavailable".into(), |head| head.to_string())
+            ));
+        }
+        if heads.is_empty() {
+            heads.push("unavailable".into());
+        }
+        format!("Integration head · {}", heads.join(" · "))
     }
 
     async fn unavailable_tell(&self, row: &TellDelivery) -> Result<(), ServiceError> {

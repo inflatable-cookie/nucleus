@@ -1159,7 +1159,10 @@ fn schema_twenty_one_authorization_recovers_its_initial_wakeup_on_restart() {
     drop(store);
     let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
     db.execute_batch(
-        "DROP TABLE lane_step_wakeups;
+        "DROP VIEW lane_wakeup_deliveries;
+         DROP TABLE lane_runway_wakeups;
+         DROP TABLE lane_runway_loop;
+         DROP TABLE lane_step_wakeups;
          DROP INDEX lane_step_leads_item;
          ALTER TABLE checkpoint_checkins DROP COLUMN handoff_actor;
          DELETE FROM project_tell_deliveries WHERE id LIKE 'lane-wakeup-%';

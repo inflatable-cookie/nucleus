@@ -3,7 +3,11 @@ use std::collections::HashSet;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use super::{WriteAt, decode};
+use super::{
+    WriteAt, decode,
+    runway_loop::{self, RunwayWakeup, lane_acted},
+    sequence_execution::timestamp,
+};
 use crate::{Store, StoreError};
 
 /// A task or peer lead that a wait gate depends on.
@@ -115,6 +119,9 @@ pub struct LaneRunway {
     pub state: RunwayState,
     pub items: Vec<RunwayItem>,
     pub history: Vec<RunwayEdit>,
+    pub wakeup: Option<RunwayWakeup>,
+    pub stalled: bool,
+    pub churn: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -153,6 +160,7 @@ impl Store {
     ) -> Result<LaneRunway, StoreError> {
         let tx = self.write_transaction()?;
         replace_runway(&tx, project, lane, upcoming, stamp)?;
+        lane_acted(&tx, project, lane, stamp.actor, timestamp(stamp.at_ms)?)?;
         let runway = read_runway(&tx, project, lane)?;
         tx.commit()?;
         Ok(runway)
@@ -166,6 +174,7 @@ impl Store {
         &mut self,
         project: &str,
         lane: &str,
+        stamp: WriteAt<'_>,
     ) -> Result<LaneRunway, StoreError> {
         let tx = self.write_transaction()?;
         let changed = tx.execute(
@@ -178,6 +187,7 @@ impl Store {
             return Err(StoreError::RunwayRule("The runway has no current phase."));
         }
         start_next(&tx, project, lane)?;
+        lane_acted(&tx, project, lane, stamp.actor, timestamp(stamp.at_ms)?)?;
         let runway = read_runway(&tx, project, lane)?;
         tx.commit()?;
         Ok(runway)
@@ -191,8 +201,15 @@ impl Store {
         &mut self,
         project: &str,
         lane: &str,
+        stamp: WriteAt<'_>,
     ) -> Result<LaneRunway, StoreError> {
-        self.change_runway_mode(project, lane, Mode::Paused, &[Mode::Ready, Mode::Active])
+        self.change_runway_mode(
+            project,
+            lane,
+            Mode::Paused,
+            &[Mode::Ready, Mode::Active],
+            Some(stamp),
+        )
     }
 
     /// Unpause the runway, bringing its first item current if it has yet to start.
@@ -204,7 +221,7 @@ impl Store {
         project: &str,
         lane: &str,
     ) -> Result<LaneRunway, StoreError> {
-        self.change_runway_mode(project, lane, Mode::Active, &[Mode::Paused])
+        self.change_runway_mode(project, lane, Mode::Active, &[Mode::Paused], None)
     }
 
     /// Activate a ready runway, including one that starts with a gate.
@@ -216,7 +233,7 @@ impl Store {
         project: &str,
         lane: &str,
     ) -> Result<LaneRunway, StoreError> {
-        self.change_runway_mode(project, lane, Mode::Active, &[Mode::Ready])
+        self.change_runway_mode(project, lane, Mode::Active, &[Mode::Ready], None)
     }
 
     fn change_runway_mode(
@@ -225,13 +242,12 @@ impl Store {
         lane: &str,
         target: Mode,
         allowed_from: &[Mode],
+        stamp: Option<WriteAt<'_>>,
     ) -> Result<LaneRunway, StoreError> {
         let tx = self.write_transaction()?;
         let mode = read_mode(&tx, project, lane)?
             .ok_or(StoreError::RunwayRule("The lane has no runway."))?;
-        let runway = if mode == target {
-            read_runway(&tx, project, lane)?
-        } else {
+        if mode != target {
             if !allowed_from.contains(&mode) {
                 return Err(StoreError::RunwayRule(
                     "The runway is in a different state.",
@@ -241,8 +257,11 @@ impl Store {
                 return Err(StoreError::RunwayRule("The lane has no runway."));
             }
             set_mode(&tx, project, lane, target)?;
-            read_runway(&tx, project, lane)?
-        };
+        }
+        if let Some(stamp) = stamp {
+            lane_acted(&tx, project, lane, stamp.actor, timestamp(stamp.at_ms)?)?;
+        }
+        let runway = read_runway(&tx, project, lane)?;
         tx.commit()?;
         Ok(runway)
     }
@@ -277,11 +296,7 @@ impl Store {
                     if matches!(gate, RunwayGate::Wait { .. }) {
                         return Err(gate_held(item, gate));
                     }
-                    tx.execute(
-                        "UPDATE lane_runway_items SET status='done'
-                         WHERE project_id=?1 AND lane_key=?2 AND id=?3",
-                        params![project, lane, item.id],
-                    )?;
+                    pass_gate(&tx, project, lane, item)?;
                     write_history(
                         &tx,
                         project,
@@ -290,10 +305,10 @@ impl Store {
                         &format!("Passed gate {}", one_line(&item.definition.title)),
                         Some(quote),
                     )?;
-                    start_next(&tx, project, lane)?;
                 }
             }
         }
+        lane_acted(&tx, project, lane, stamp.actor, timestamp(stamp.at_ms)?)?;
         let runway = read_runway(&tx, project, lane)?;
         tx.commit()?;
         Ok(runway)
@@ -401,7 +416,7 @@ pub(super) fn replace_runway(
     write_history(conn, project, lane, stamp, &summary, None)
 }
 
-fn one_line(text: &str) -> String {
+pub(super) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -490,6 +505,15 @@ fn set_mode(conn: &Connection, project: &str, lane: &str, mode: Mode) -> Result<
         params![project, lane, mode.as_str()],
     )?;
     if mode == Mode::Active {
+        // A resumed runway can reach a new idle barrier. Preserve the
+        // observations of task blockers, wait blockers, and passed gates.
+        conn.execute(
+            "UPDATE lane_runway_loop SET signals=(
+               SELECT json_group_object(key,json(value)) FROM json_each(signals)
+               WHERE key LIKE 'task/%' OR key LIKE 'gate/%' OR key LIKE 'passed/%')
+             WHERE project_id=?1 AND lane_key=?2",
+            params![project, lane],
+        )?;
         start_next(conn, project, lane)?;
     }
     Ok(())
@@ -507,7 +531,11 @@ fn read_mode(conn: &Connection, project: &str, lane: &str) -> Result<Option<Mode
     .ok_or(StoreError::PlanningMissing)
 }
 
-fn read_items(conn: &Connection, project: &str, lane: &str) -> Result<Vec<RunwayItem>, StoreError> {
+pub(super) fn read_items(
+    conn: &Connection,
+    project: &str,
+    lane: &str,
+) -> Result<Vec<RunwayItem>, StoreError> {
     let mut stmt = conn.prepare_cached(
         "SELECT id,position,json_quote(status),definition FROM lane_runway_items
          WHERE project_id=?1 AND lane_key=?2 ORDER BY position",
@@ -524,7 +552,7 @@ fn read_items(conn: &Connection, project: &str, lane: &str) -> Result<Vec<Runway
         .collect::<Result<_, _>>()?)
 }
 
-fn current_item(items: &[RunwayItem]) -> Option<&RunwayItem> {
+pub(super) fn current_item(items: &[RunwayItem]) -> Option<&RunwayItem> {
     items
         .iter()
         .find(|item| item.status == RunwayItemStatus::Current)
@@ -558,10 +586,20 @@ fn read_runway(conn: &Connection, project: &str, lane: &str) -> Result<LaneRunwa
             })
         })?
         .collect::<Result<_, _>>()?;
+    let wakeup = runway_loop::read_wakeup(conn, project, lane)?;
+    let stalled = wakeup.as_ref().is_some_and(|wake| wake.stalled);
+    let churn = current_item(&items)
+        .filter(|item| matches!(item.definition.kind, RunwayItemKind::Phase { .. }))
+        .map(|item| runway_loop::churn(conn, project, lane, &item.id))
+        .transpose()?
+        .unwrap_or(false);
     Ok(LaneRunway {
         state,
         items,
         history,
+        wakeup,
+        stalled,
+        churn,
     })
 }
 
@@ -623,7 +661,20 @@ fn validate_edit(
     Ok(())
 }
 
-fn start_next(conn: &Connection, project: &str, lane: &str) -> Result<(), StoreError> {
+pub(super) fn pass_gate(
+    conn: &Connection,
+    project: &str,
+    lane: &str,
+    item: &RunwayItem,
+) -> Result<(), StoreError> {
+    conn.execute(
+        "UPDATE lane_runway_items SET status='done' WHERE project_id=?1 AND lane_key=?2 AND id=?3",
+        params![project, lane, item.id],
+    )?;
+    start_next(conn, project, lane)
+}
+
+pub(super) fn start_next(conn: &Connection, project: &str, lane: &str) -> Result<(), StoreError> {
     conn.execute(
         "UPDATE lane_runway_items SET status='current'
          WHERE project_id=?1 AND lane_key=?2 AND position=(

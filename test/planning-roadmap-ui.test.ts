@@ -203,6 +203,29 @@ test("041-1 / 1531 rendered: one project shows its roadmap; several list as rows
   );
 });
 
+test("stalled runways keep a quiet project active and add to its attention count", async () => {
+  const { ui } = await mountTab({
+    projectActivity: [],
+    sections: [
+      {
+        project: projects[0],
+        latest: { ...latest, stalledRunways: 2 },
+        saved,
+      },
+      { project: projects[1] },
+    ],
+    tasks: [liveTask("blocked", "blocked", ["n1"])],
+  });
+  assert.ok(ui.get("Active projects"));
+  assert.ok(ui.get("Dormant projects"));
+  assert.ok(
+    ui.get(
+      "Status for alpha: 3 need you · 3 active lanes · 2 queued lanes · 1 task live",
+    ),
+  );
+  assert.ok(ui.get("Plan for alpha"));
+});
+
 test("all-projects rows render each project plan and counts, and Views contain no raw text children", async () => {
   const betaLatest: ProjectPlan = {
     ...latest,

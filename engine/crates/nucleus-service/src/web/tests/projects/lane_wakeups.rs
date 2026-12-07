@@ -1383,3 +1383,103 @@ async fn stage_report_names_the_reported_head_not_a_later_observed_head() {
     forge_server.abort();
     assert!(forge_server.await.unwrap_err().is_cancelled());
 }
+
+#[tokio::test]
+async fn runway_uses_the_planner_delivery_and_includes_the_published_head() {
+    let (forge, forge_server) = serve_forge(Router::new().route(
+        &format!("/repos/{ALPHA_REPO}/branches/main"),
+        axum::routing::get(|| async {
+            Json(json!({"name":"main","commit":{"sha":"d".repeat(40)}}))
+        }),
+    ))
+    .await;
+    let registry = registry_with_forge(BETA_REPO, false, forge).await;
+    let project = project(&registry).await;
+    let lane = "runway";
+    let path = format!("/v1/planning/{project}/lanes/{lane}");
+    let edit = json!({"version":0,"title":"Fixture runway","aim":"Ship the change","document":"",
+        "runway":[{"type":"phase","title":"Build","intent":"Ship a slice"}]});
+    assert_eq!(
+        crate::web::tests::planning::put_as(&registry.api, &path, &BOARD_KEY, &edit)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        caller_request(
+            &registry.api,
+            Method::POST,
+            &format!("{path}/runway/resume"),
+            PLANNER,
+            json!({})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    registry.service.reconcile_lane_sequences().await.unwrap();
+    let own = pending(&registry).await;
+    assert_superseded(&registry, &own).await;
+    assert!(registry.notices.lock().unwrap().sends.is_empty());
+
+    let admission = caller_request(
+        &registry.api,
+        Method::POST,
+        &format!("/v1/planning/{project}/tasks"),
+        PLANNER,
+        json!({"id":"runway-job", "lane":lane, "brief":BRIEF}),
+    )
+    .await;
+    assert_eq!(admission.status(), StatusCode::CREATED);
+    let before = registry.service.task("runway-job").await.unwrap();
+    let mut task = before.task.clone();
+    task.command(
+        Command::Done {
+            reason: "Verified".into(),
+        },
+        &Authority::Operator {
+            actor: OPERATOR.into(),
+        },
+        &Observation {
+            host: Observed::Unknown,
+            forge: Observed::Unknown,
+            workspace: Observed::Unknown,
+        },
+    )
+    .unwrap();
+    registry
+        .service
+        .save(&before, task, &event("done_without_pr"))
+        .await
+        .unwrap();
+    registry.service.reconcile_lane_sequences().await.unwrap();
+    let wake = pending(&registry).await;
+    let due = wake.retry_at.unwrap();
+    registry
+        .service
+        .advance_tell_with_clock(&wake, || due - 1)
+        .await
+        .unwrap();
+    assert!(registry.notices.lock().unwrap().sends.is_empty());
+    registry
+        .service
+        .advance_tell_with_clock(&wake, || due)
+        .await
+        .unwrap();
+    registry
+        .service
+        .advance_tell_with_clock(&wake, || due)
+        .await
+        .unwrap();
+    {
+        let notices = registry.notices.lock().unwrap();
+        assert_eq!(notices.sends.len(), 1);
+        assert_eq!(notices.sends[0]["threadId"], PLANNER);
+        let digest = notices.sends[0]["text"].as_str().unwrap();
+        assert!(digest.contains("Build · Ship a slice"));
+        assert!(digest.contains("· done"));
+        assert!(digest.contains(&format!("{ALPHA_REPO} main {}", "d".repeat(40))));
+    }
+    forge_server.abort();
+    assert!(forge_server.await.unwrap_err().is_cancelled());
+}
