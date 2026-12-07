@@ -372,7 +372,12 @@ impl Prompt<'_> {
             self.scratch.display(),
         );
         write_test_temp(&mut text, self.test_temp);
-        if let Some(head) = self.checkout_head {
+        // Review launch already verifies that the clean checkout matches the observed PR.
+        let checkout_head = match self.role {
+            Role::Worker => self.checkout_head,
+            Role::Reviewer => self.pr.map(|pr| &pr.head),
+        };
+        if let Some(head) = checkout_head {
             let _ = writeln!(text, "Checkout head: {head}");
         }
         if let Some(pr) = self.pr {
@@ -785,19 +790,23 @@ mod tests {
     }
 
     #[test]
-    fn reviewer_gets_the_pinned_public_pr_and_independent_policy() {
+    fn reviewer_gets_only_the_current_pr_head_and_independent_policy() {
         let row = fixture();
+        let old_head: Head = "2222222222222222222222222222222222222222".parse().unwrap();
         let pr = PullRequest {
             url: PR.into(),
             head: HEAD.parse().unwrap(),
         };
         let text = Prompt {
+            checkout_head: Some(&old_head),
             pr: Some(&pr),
             ..assignment(&row, Role::Reviewer)
         }
         .render()
         .text;
+        assert!(text.contains(&format!("Checkout head: {HEAD}\n")));
         assert!(text.contains(&format!("PR: {PR}\nPR head: {HEAD}")));
+        assert!(!text.contains(old_head.as_str()));
         assert!(text.contains(FOREGROUND_RULE));
         assert!(text.contains("Never read the worker's private transcript."));
         assert!(!text.contains("### Worker"));

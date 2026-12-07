@@ -319,11 +319,13 @@ Ordinary-work `done` uses no report version under
 
 A reviewer independent of the author verifies the assigned exact head against
 the brief using public source, the pinned checkout and required evidence. The
-reviewer returns approving or change-requested findings through its bound
-report route. A different head needs a fresh view and verdict. A changes
-verdict can authorize a worker revision and a profile climb only once for the
-matching review. Retained evidence helps the next review. A missing result or
-incomplete review creates no approval. Pending checks are not a finding,
+assignment uses the same verified PR revision for its checkout head, PR head and
+both verdict examples. The reviewer returns approving or change-requested
+findings through its bound report route. A different head needs a fresh view
+and verdict. A changes verdict can authorize a worker revision and a profile
+climb only once for the matching review. Retained evidence helps the next
+review. A missing result or incomplete review creates no approval. Pending
+checks are not a finding,
 because the merge gate handles them. A changes verdict whose findings all leave
 the code as it is sets `no_code_defect`. See the [reviewer protocol](../../../engine/crates/nucleus-service/src/prompt.rs)
 and [review decisions](../../../engine/crates/nucleus-core/src/decision.rs).

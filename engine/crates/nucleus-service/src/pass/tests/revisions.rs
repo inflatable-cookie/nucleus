@@ -388,6 +388,7 @@ async fn assert_reviewer_launch(
         .or_else(|| payload["initialMessage"]["text"].as_str())
         .or_else(|| payload["task"].as_str())
         .expect("reviewer prompt");
+    assert!(prompt.contains(&format!("Checkout head: {head}")));
     assert!(prompt.contains(&format!("PR head: {head}")));
     assert!(prompt.contains("Read the current PR description from the forge"));
 }
