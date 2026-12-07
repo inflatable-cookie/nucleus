@@ -5,7 +5,9 @@ use std::time::Duration;
 use nucleus_core::{Authority, Entry, Head, Identity, Task};
 use nucleus_store::{
     TaskAdmissionFacts,
-    planning::{CloseMilestoneInput, MilestoneWriteResult, PendingMilestoneQaAdmission},
+    planning::{
+        CloseMilestoneInput, MilestoneWriteResult, PendingMilestoneQaAdmission, QaTaskAdmission,
+    },
 };
 
 use crate::{
@@ -238,18 +240,19 @@ impl Service {
         };
         if state
             .store
-            .admit_milestone_qa_task(
-                &pending.project_id,
-                &pending.milestone_id,
-                pending.attempt,
-                task.report_task()
+            .admit_milestone_qa_task(QaTaskAdmission {
+                project: &pending.project_id,
+                milestone_id: &pending.milestone_id,
+                attempt: pending.attempt,
+                pin_sha: task
+                    .report_task()
                     .and_then(|report| report.planning_base.as_ref())
                     .map_or("", Head::as_str),
-                &task,
-                &event("admitted"),
+                task: &task,
+                event: &event("admitted"),
                 facts,
-                now_ms(),
-            )?
+                at_ms: now_ms(),
+            })?
             .is_some()
         {
             state.apply_task_wait(&task, None, true);
