@@ -622,7 +622,7 @@ the grace period. After the resolution is recorded in task history, the
 ordinary trash rules apply.
 The responsible planner can also record the disposition with
 `nucleus checkout.dispose REF --reason TEXT --retained-at LOCATION`.
-If several obligations are open, pass `--obligation-id ID` from the read. Supply the location of retained work
+If several obligations are open for that task, pass `--obligation-id ID` from the read. Supply the location of retained work
 or pass `--removed` in place of `--retained-at LOCATION` once the files are
 removed. The reason explains what happened. The command records the actor and
 evidence in task history, and ends automatic cleanup for that disposition.
