@@ -119,8 +119,11 @@ async fn closeout_stops_a_finished_sessions_provider_helpers() {
     let server_home = tempfile::tempdir().unwrap();
     let at = server_home.path();
     std::fs::write(at.join("app-server"), SCRIPT).unwrap();
+    for name in ["codex", "node"] {
+        std::os::unix::fs::symlink("/bin/bash", at.join(name)).unwrap();
+    }
     let parent = |name: &str, role: &str| {
-        tokio::process::Command::new("/bin/bash")
+        tokio::process::Command::new(at.join(name))
             .arg0(name)
             .arg("app-server")
             .arg(&base)
