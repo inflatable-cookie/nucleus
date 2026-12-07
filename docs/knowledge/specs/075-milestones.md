@@ -5,15 +5,15 @@ Audience: planners, Board and engine maintainers
 
 ## Problem and authority
 
-Lanes run on their own. [Spec 074](074-lane-sequencing.md) lets each lane move
-through its stages and checkpoints without waiting for its siblings, and a
+Lanes run on their own. [Spec 076](076-lane-runways.md) lets each lane move
+through its phases and gates without waiting for its siblings, and a
 lane closes when its planner records `lane.status` `done`
 ([Spec 041](041-planning-roadmap.md#lane-close-out)). Nothing yet groups
 parallel lanes under one named scope, checks their combined result, or brings
 the operator to a release decision. A milestone does that.
 
 A milestone owns its membership, its barrier attempts, the QA and release
-sequence, and its wakeups. It does not own lane execution (Spec 074), planning
+sequence, and its wakeups. It does not own lane execution (Spec 076), planning
 records ([Spec 026](026-planning-records.md)), operator decisions
 ([Spec 032](032-operator-decisions.md)), task admission and engine authority
 ([Spec 070](070-small-engine.md)), MCP authority ([Spec 072](072-mcp-server.md))
@@ -28,10 +28,10 @@ Rulings by Tom, 2026-12-04:
    `v0.3.0 Release` or `Round 10 Milestone QA`. Its `targetKind` is
    `milestone_qa`, `release` or `checkpoint`. It closes when its member lanes
    are complete and its barrier settles. Dates never close it.
-2. **No mid-milestone synchronisation.** Member lanes run their own stages and
-   checkpoints, so a fast lane never waits for a slow sibling. Cross-lane
-   technical coupling stays at promotion, as planner-added task `dependsOn`
-   during stage assessment ([Spec 074](074-lane-sequencing.md#assessment-and-drift)).
+2. **No mid-milestone synchronisation.** Member lanes run their own phases and
+   gates, so a fast lane never waits for a slow sibling. Cross-lane
+   technical coupling stays at admission, as planner-added task `dependsOn`
+   ([Spec 076](076-lane-runways.md)).
    The milestone schema does not encode it.
 3. **Membership is durable and fenced.** Lanes join and leave under an expected
    revision. A lane belongs to at most one unsettled milestone.
@@ -81,7 +81,7 @@ the following replace the parts of this spec they contradict:
 
 ## Durable model
 
-The logical schema follows [Spec 074](074-lane-sequencing.md#durable-model):
+The logical schema follows the runway tables in [Spec 076](076-lane-runways.md):
 opaque text IDs, Unix millisecond times, validated JSON and restricted foreign
 keys. A milestone's `revision` is monotonic. Every write bumps it, including
 engine transitions.
@@ -99,8 +99,8 @@ Wakeup transitions are `milestone_barrier_ready`, `milestone_qa_reported`,
 
 Reuse, not duplication:
 
-- Lane completion is the `planning_lanes` status, which Spec 041 and Spec 074
-  own. Sequence state is Spec 074's.
+- Lane completion is the `planning_lanes` status, which Spec 041 and Spec 076
+  own. Runway state is Spec 076's.
 - Check-ins (`release` readiness and `checkpoint` handoffs) use the milestone's
   `check_in` state and `milestone_wakeups` delivered to the project's planner
   thread for operator–planner conversation (no `planning_decisions` card is
@@ -134,11 +134,11 @@ Reuse, not duplication:
 
 ### Member completion
 
-A member is complete when its lane status is `done`. For a sequenced lane, the
-sequence must also have no `pending`, `active` or `halted` step and no checkpoint
-waiting for an answer. Spec 074 says a completed sequence alone is not the
-durable fact, so `done` remains the authority and the sequence check only guards
-against closing a lane with work still in it.
+A member is complete when its lane status is `done`. For a lane with a runway,
+every runway item must also be `done`, so a lane with an open phase or gate is
+not complete. Spec 076 says a finished runway alone is not the durable fact, so
+`done` remains the authority and the runway check only guards against closing a
+lane with work still in it.
 
 ### Evaluation and retirement
 
@@ -306,7 +306,7 @@ Wakeups use the planner routes in [Spec 070](070-small-engine.md#rulings)
 (rulings 14 and 55). They queue behind the planner's current turn and never
 steer a running turn. An uncertain send keeps its cause key and is not blindly
 repeated. Unresolved milestone wakeups appear in MCP `attention_list` as
-`milestoneWakeups`, next to Spec 074's `laneWakeups`, and are acknowledged with
+`milestoneWakeups`, next to Spec 076's `laneWakeups`, and are acknowledged with
 `milestone_wakeup_acknowledge`. Acknowledgement records handling. It is not a
 promotion, a decision or consent. An unavailable route keeps the wakeup
 discoverable.
@@ -342,7 +342,7 @@ response, read the milestone before retrying. A repeated write returns its
 recorded result. Writes return the new revision and a durable receipt.
 
 Confirmed project removal deletes that project's milestone rows along with its
-other planning records, as Spec 074 does for sequences. Archive keeps them
+other planning records, as Spec 076 does for runways. Archive keeps them
 ([ruling 75](070-small-engine.md#rulings)).
 
 ## Board
@@ -415,8 +415,8 @@ other planning records, as Spec 074 does for sequences. Archive keeps them
 These are choices this spec makes where the settled decisions leave room. Each
 can be changed by a ruling.
 
-- Member completion uses the lane `done` status, not sequence end alone. This
-  follows Spec 074's durable fact.
+- Member completion uses the lane `done` status, not runway end alone. This
+  follows Spec 076's durable fact.
 - A dropped member blocks until removed. It is never counted as complete or
   silently dropped.
 - A verdict counts on acceptance, not on report-ready.

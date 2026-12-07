@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     WriteAt, decode,
     runway_loop::{self, RunwayWakeup, lane_acted},
-    sequence_execution::timestamp,
+    wait::timestamp,
 };
 use crate::{Store, StoreError};
 
@@ -764,4 +764,43 @@ fn read_task_link(conn: &Connection, task_id: &str) -> Result<Option<TaskRunwayL
             },
         )
         .optional()?)
+}
+
+/// A task linked to a phase before this task's phase in the same lane runway.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EarlierPhaseTask {
+    pub task_id: String,
+    /// The phase's position in its runway, so callers can group a phase's tasks.
+    pub position: i64,
+}
+
+impl Store {
+    /// Read the tasks linked to phases earlier in the same lane runway than
+    /// `task_id`'s phase, nearest phase first. A task with no lane or no phase
+    /// has none.
+    ///
+    /// # Errors
+    /// Returns an error if the database cannot be read.
+    pub fn earlier_phase_tasks(&self, task_id: &str) -> Result<Vec<EarlierPhaseTask>, StoreError> {
+        let mut query = self.connection.prepare_cached(
+            "SELECT l.task_id, p.position
+             FROM task_runway_links c
+             JOIN lane_runway_items cp ON cp.project_id=c.project_id AND cp.lane_key=c.lane_key
+                 AND cp.id=c.phase_id
+             JOIN lane_runway_items p ON p.project_id=c.project_id AND p.lane_key=c.lane_key
+                 AND p.position<cp.position AND p.definition ->> '$.type'='phase'
+             JOIN task_runway_links l ON l.project_id=p.project_id AND l.lane_key=p.lane_key
+                 AND l.phase_id=p.id
+             WHERE c.task_id=?1
+             ORDER BY p.position DESC, l.task_id",
+        )?;
+        Ok(query
+            .query_map([task_id], |row| {
+                Ok(EarlierPhaseTask {
+                    task_id: row.get(0)?,
+                    position: row.get(1)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?)
+    }
 }

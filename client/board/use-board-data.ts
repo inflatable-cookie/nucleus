@@ -166,36 +166,7 @@ export function usePlanningData({
           }
         }
         recentOutcomes.sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""));
-        const sequence = lane.sequence && {
-          ...lane.sequence,
-          tasks: { ...lane.sequence.tasks },
-          steps: lane.sequence.steps.map((step) => {
-            if (!step.targets) return step;
-            const targets = step.targets.map((target) => {
-              const { progress } = target;
-              if (!progress.taskId || progress.state === "done" || progress.state === "cancelled") return target;
-              const task = tasksById.get(progress.taskId);
-              if (!task) return target;
-              const state = task.phase === "error" ? "failed" : task.phase;
-              return state === progress.state ? target : {
-                ...target,
-                progress: { ...progress, state, reason: null },
-              };
-            });
-            return { ...step, targets };
-          }),
-        };
-        if (sequence) {
-          for (const task of rows) {
-            if (sequence.tasks[task.identity.id] && task.phase) {
-              sequence.tasks[task.identity.id] = {
-                reference: task.reference ?? task.identity.reference,
-                phase: task.phase,
-              };
-            }
-          }
-        }
-        const view = { ...lane, sequence, liveByPhase, attentionCount: live.filter(needsAttention).length, terminalCount: recentOutcomes.length, recentOutcomes };
+        const view = { ...lane, liveByPhase, attentionCount: live.filter(needsAttention).length, terminalCount: recentOutcomes.length, recentOutcomes };
         if (rustTasks) members.set(view, live);
         return view;
       });

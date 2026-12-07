@@ -16,7 +16,7 @@ use super::milestone::{
 };
 use super::{
     Horizon, Item, ItemKind, ItemRecord, ItemState, Lane, LaneDisposition, LaneRecord,
-    MAX_TEXT_BYTES, Plan, PlanRecord, WriteAt, list, read, sequence::read_sequence,
+    MAX_TEXT_BYTES, Plan, PlanRecord, WriteAt, list, read,
 };
 use crate::{
     EventDraft, Store, StoreError, TaskAdmissionFacts, TellSubmission, admit, load, numbers,
@@ -561,20 +561,13 @@ fn is_member_complete(db: &Connection, project: &str, lane_key: &str) -> Result<
     if !matches!(lane.disposition, LaneDisposition::Done { .. }) {
         return Ok(false);
     }
-    let sequence = read_sequence(db, project, lane_key)?;
-    if sequence.revision == 0 || sequence.steps.is_empty() {
-        return Ok(true);
-    }
-    if sequence.steps.iter().any(|step| step.status != "done") {
-        return Ok(false);
-    }
-    let pending_checkin: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM checkpoint_checkins
-         WHERE project_id = ?1 AND lane_key = ?2 AND revision = ?3 AND responded_at IS NULL)",
-        params![project, lane_key, sequence.revision],
+    // Open runway items, including a waiting gate, keep the lane out of the barrier.
+    let open_items: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM lane_runway_items WHERE project_id = ?1 AND lane_key = ?2 AND status <> 'done')",
+        params![project, lane_key],
         |row| row.get(0),
     )?;
-    Ok(!pending_checkin)
+    Ok(!open_items)
 }
 
 fn active_member_lanes(

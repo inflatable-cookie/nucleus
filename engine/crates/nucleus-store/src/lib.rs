@@ -73,7 +73,7 @@ pub use usage::{ProfileUsage, SubscriptionPause, UsageWindow};
 pub use volume::StorageDirectory;
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
-const SCHEMA_VERSION: i32 = 28;
+const SCHEMA_VERSION: i32 = 29;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
@@ -142,12 +142,6 @@ pub enum StoreError {
     PlanningInput,
     #[error("decision option labels must be distinct")]
     DuplicateDecisionOptionLabel,
-    #[error("sequence changed; current revision is {current}")]
-    SequenceConflict { current: i64 },
-    #[error("{0}")]
-    SequenceFence(&'static str),
-    #[error("{0}")]
-    SequenceNext(String),
     #[error("{0}")]
     RunwayRule(&'static str),
     #[error("The runway is waiting at \"{title}\". {action}")]
@@ -490,9 +484,6 @@ impl Store {
                 tx.execute(inbox::SCHEMA, [])?;
                 tx.execute(titles::SCHEMA, [])?;
                 tx.execute_batch(planning::SCHEMA)?;
-                tx.execute_batch(planning::SEQUENCE_SCHEMA)?;
-                tx.execute_batch(planning::SEQUENCE_STEPS_SCHEMA)?;
-                tx.execute_batch(planning::SEQUENCE_EXECUTION_SCHEMA)?;
                 tx.execute_batch(planning::RUNWAY_SCHEMA)?;
                 tx.execute_batch(planning::RUNWAY_LOOP_SCHEMA)?;
                 tx.execute_batch(planning::MILESTONE_SCHEMA)?;
@@ -647,6 +638,11 @@ impl Store {
             )?;
         }
         tx.execute_batch(planning::RUNWAY_LOOP_SCHEMA)?;
+        if version < 29 {
+            // Rebuild the lane wake view from the runway tables alone.
+            tx.execute_batch(planning::RETIRE_SCHEMA)?;
+            tx.execute_batch(planning::RUNWAY_LOOP_SCHEMA)?;
+        }
         if !tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('acp_sessions') WHERE name='controller_thread')",
             [],
@@ -2528,7 +2524,7 @@ mod completion_notice_tests {
         )
         .unwrap();
         db.execute_batch(
-            "DROP TABLE lane_step_wakeups; DROP TABLE checkpoint_checkins; DROP TABLE lane_authorizations; DROP TABLE lane_step_leads; DROP TABLE lane_steps; DROP TABLE lane_sequence_revisions; DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs;",
+            "DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs;",
         )
         .unwrap();
         db.pragma_update(None, "user_version", 16).unwrap();
@@ -2548,7 +2544,7 @@ mod completion_notice_tests {
         store
             .create_with_facts(&task, &event("admitted"), TaskAdmissionFacts::default())
             .unwrap();
-        store.connection.execute_batch("DROP TABLE lane_step_wakeups; DROP TABLE checkpoint_checkins; DROP TABLE lane_authorizations; DROP TABLE lane_step_leads; DROP TABLE lane_steps; DROP TABLE lane_sequence_revisions; DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; PRAGMA user_version = 18;").unwrap();
+        store.connection.execute_batch("DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; PRAGMA user_version = 18;").unwrap();
         drop(store);
         let root = home.path().canonicalize().unwrap().join("engine");
         let reopened = test_store(&root);
@@ -2585,7 +2581,7 @@ mod completion_notice_tests {
             .unwrap();
         store
             .connection
-            .execute_batch("DROP TABLE lane_step_wakeups; DROP TABLE checkpoint_checkins; DROP TABLE lane_authorizations; DROP TABLE lane_step_leads; DROP TABLE lane_steps; DROP TABLE lane_sequence_revisions; DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; DROP TABLE mcp_tokens; PRAGMA user_version = 17;")
+            .execute_batch("DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; DROP TABLE mcp_tokens; PRAGMA user_version = 17;")
             .unwrap();
         drop(store);
         let root = home.path().canonicalize().unwrap().join("engine");

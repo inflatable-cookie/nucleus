@@ -377,120 +377,12 @@ pub(super) enum RunwayCommand {
 }
 
 #[derive(Subcommand)]
-pub(super) enum SequenceStepAction {
-    /// Append a step from JSON on stdin.
-    #[command(name = "lane.sequence.step.append")]
-    Append {
-        #[arg(required = true, num_args = 2..=3)]
-        args: Vec<String>,
-        #[arg(long, default_value = "Sequence step appended")]
-        reason: String,
-    },
-    /// Insert a step before an existing step, reading JSON from stdin.
-    #[command(name = "lane.sequence.step.insert")]
-    Insert {
-        #[arg(required = true, num_args = 3..=4)]
-        args: Vec<String>,
-        #[arg(long, default_value = "Sequence step inserted")]
-        reason: String,
-    },
-    /// Remove a pending step.
-    #[command(name = "lane.sequence.step.remove")]
-    Remove {
-        #[arg(required = true, num_args = 3..=4)]
-        args: Vec<String>,
-        #[arg(long, default_value = "Sequence step removed")]
-        reason: String,
-    },
-}
-
-#[derive(Subcommand)]
-pub(super) enum SequenceEditAction {
-    /// Read a lane's ordered sequence.
-    #[command(name = "lane.sequence.get")]
-    LaneSequenceGet {
-        #[arg(required = true, num_args = 1..=2)]
-        args: Vec<String>,
-    },
-    /// Replace the upcoming sequence with a JSON array on stdin.
-    #[command(name = "lane.sequence.set")]
-    LaneSequenceSet {
-        #[arg(required = true, num_args = 2..=3)]
-        args: Vec<String>,
-        #[arg(long, default_value = "Sequence revised")]
-        reason: String,
-    },
-    #[command(flatten)]
-    SequenceStep(SequenceStepAction),
-    /// Record a lead assessment from JSON on stdin.
-    #[command(name = "lane.sequence.assess")]
-    LaneSequenceAssess {
-        #[arg(required = true, num_args = 2..=3)]
-        args: Vec<String>,
-    },
-    /// Assess and promote one authorized stage from JSON on stdin.
-    #[command(name = "lane.sequence.promote-stage")]
-    LaneSequencePromoteStage {
-        #[arg(required = true, num_args = 1..=2)]
-        args: Vec<String>,
-    },
-}
-
-#[derive(Subcommand)]
-pub(super) enum SequenceControlAction {
-    /// Retired: always refuses. Discuss the checkpoint in the planner thread, then run lane.sequence.authorize.
-    #[command(name = "lane.sequence.handoff")]
-    SequenceHandoff {
-        #[arg(required = true, num_args = 1..=2)]
-        args: Vec<String>,
-    },
-    /// Record the operator's answer to a legacy Inbox sequence check-in.
-    #[command(
-        name = "lane.checkin.answer",
-        override_usage = "nucleus lane.checkin.answer [PROJECT] <ID> <OPTION> --reason TEXT [--relayed TEXT]"
-    )]
-    CheckinAnswer {
-        #[arg(required = true, num_args = 2..=3, hide = true)]
-        args: Vec<String>,
-        #[arg(long)]
-        reason: String,
-        /// The operator's exact words when the asking planner records the answer.
-        #[arg(long)]
-        relayed: Option<String>,
-    },
-    /// Acknowledge a sequence wakeup after handling it.
+pub(super) enum LaneControlAction {
+    /// Acknowledge a lane wakeup after handling it.
     #[command(name = "lane.wakeup.acknowledge")]
     WakeupAcknowledge {
         #[arg(required = true, num_args = 1..=2)]
         args: Vec<String>,
-    },
-    /// Record operator authorization through the next checkpoint. With --relayed, this also passes an open planner-thread check-in.
-    #[command(name = "lane.sequence.authorize")]
-    SequenceAuthorize {
-        #[arg(required = true, num_args = 2..=3)]
-        args: Vec<String>,
-        #[arg(long)]
-        reason: Option<String>,
-        #[arg(long)]
-        relayed: Option<String>,
-        /// The step the open check-in reports. Required to pass a check-in.
-        #[arg(long)]
-        start_step_id: Option<String>,
-        /// The material drift wakeup the operator has reviewed and acknowledged.
-        #[arg(long)]
-        drift_wakeup_id: Option<String>,
-    },
-    /// Revoke the active authorization.
-    #[command(name = "lane.sequence.revoke")]
-    SequenceRevoke {
-        #[arg(required = true, num_args = 2..=3)]
-        args: Vec<String>,
-        #[arg(long)]
-        reason: String,
-        #[arg(long)]
-        relayed: Option<String>,
-        #[arg(skip)]
-        authorization_id: Option<String>,
     },
     /// Set a lane's status. A closed lane requires a note.
     #[command(
@@ -712,9 +604,9 @@ pub(super) enum ItemAction {
         /// Registered owner/repo to use for the task.
         #[arg(long, value_name = "OWNER/REPO")]
         repository: Option<String>,
-        /// Explicitly check a sequence promotion fence supplied as JSON on stdin.
-        #[arg(long)]
-        sequence: bool,
+        /// Runway lane key the promoted task joins.
+        #[arg(long, value_name = "KEY")]
+        lane: Option<String>,
     },
     /// Admit a task directly. Read the brief from stdin.
     #[command(name = "task.add")]
@@ -806,9 +698,7 @@ pub(super) enum Action {
     #[command(flatten)]
     Runway(RunwayCommand),
     #[command(flatten)]
-    SequenceEdit(SequenceEditAction),
-    #[command(flatten)]
-    SequenceControl(SequenceControlAction),
+    LaneControl(LaneControlAction),
     #[command(flatten)]
     MilestoneEdit(MilestoneEditAction),
     #[command(flatten)]
@@ -885,8 +775,7 @@ impl Action {
             Self::CheckoutHold(action) => action.request(),
             Self::PlanLane(action) => action.request(),
             Self::Runway(action) => action.request(),
-            Self::SequenceEdit(action) => action.request(),
-            Self::SequenceControl(action) => action.request(),
+            Self::LaneControl(action) => action.request(),
             Self::MilestoneEdit(action) => action.request(),
             Self::MilestoneLifecycle(action) => action.request(),
             Self::Item(action) => action.request(),
@@ -1209,100 +1098,9 @@ impl RunwayCommand {
     }
 }
 
-impl SequenceEditAction {
+impl LaneControlAction {
     fn request(self) -> Result<(Method, String, Option<Value>)> {
         let (method, project, path, body) = match self {
-            Self::LaneSequenceGet { args } => {
-                let (project, [key]) = project_and_args(args)?;
-                (
-                    Method::GET,
-                    project,
-                    format!("lanes/{}/sequence", segment(&key)?),
-                    None,
-                )
-            }
-            Self::LaneSequenceSet { args, reason } => {
-                let (project, [key, revision]) = project_and_args(args)?;
-                let revision = revision.parse::<u64>()?;
-                let steps: Value = serde_json::from_str(&stdin_text()?)?;
-                if !steps.is_array() {
-                    return Err("sequence steps must be a JSON array".into());
-                }
-                (
-                    Method::PUT,
-                    project,
-                    format!("lanes/{}/sequence", segment(&key)?),
-                    Some(json!({"revision": revision, "steps": steps, "reason": reason})),
-                )
-            }
-            Self::SequenceStep(edit) => match edit {
-                SequenceStepAction::Append { args, reason } => {
-                    sequence_step_request(args, &reason, "append")?
-                }
-                SequenceStepAction::Insert { args, reason } => {
-                    sequence_step_request(args, &reason, "insert")?
-                }
-                SequenceStepAction::Remove { args, reason } => {
-                    sequence_step_request(args, &reason, "remove")?
-                }
-            },
-            Self::LaneSequenceAssess { args } => {
-                let (project, [lane, lead]) = project_and_args(args)?;
-                (
-                    Method::POST,
-                    project,
-                    format!(
-                        "lanes/{}/sequence/leads/{}/assessment",
-                        segment(&lane)?,
-                        segment(&lead)?
-                    ),
-                    Some(serde_json::from_str(&stdin_text()?)?),
-                )
-            }
-            Self::LaneSequencePromoteStage { args } => {
-                let (project, [lane]) = project_and_args(args)?;
-                (
-                    Method::POST,
-                    project,
-                    format!("lanes/{}/sequence/promote-stage", segment(&lane)?),
-                    Some(serde_json::from_str(&stdin_text()?)?),
-                )
-            }
-        };
-        Ok((method, planning_path(project.as_deref(), &path)?, body))
-    }
-}
-
-impl SequenceControlAction {
-    fn request(self) -> Result<(Method, String, Option<Value>)> {
-        let (method, project, path, body) = match self {
-            Self::SequenceHandoff { args } => {
-                let (project, [lane]) = project_and_args(args)?;
-                (
-                    Method::PUT,
-                    project,
-                    format!("lanes/{}/sequence/handoff", segment(&lane)?),
-                    Some(serde_json::from_str(&stdin_text()?)?),
-                )
-            }
-            Self::CheckinAnswer {
-                args,
-                reason,
-                relayed,
-            } => {
-                let (project, [id, option]) = project_and_args(args)?;
-                if !matches!(option.as_str(), "continue" | "redirect" | "pause")
-                    || reason.trim().is_empty()
-                {
-                    return Err("use continue, redirect or pause with a nonblank reason".into());
-                }
-                (
-                    Method::POST,
-                    project,
-                    format!("checkins/{}/answer", segment(&id)?),
-                    Some(json!({"optionId": option, "reason": reason, "relayed": relayed})),
-                )
-            }
             Self::WakeupAcknowledge { args } => {
                 let (project, [id]) = project_and_args(args)?;
                 (
@@ -1310,49 +1108,6 @@ impl SequenceControlAction {
                     project,
                     format!("lane-wakeups/{}/acknowledge", segment(&id)?),
                     None,
-                )
-            }
-            Self::SequenceAuthorize {
-                args,
-                reason,
-                relayed,
-                start_step_id,
-                drift_wakeup_id,
-            } => {
-                let (project, [key, revision]) = project_and_args(args)?;
-                let mut body = json!({"revision": revision.parse::<u64>()?, "reason": reason, "relayed": relayed});
-                if let Some(step) = start_step_id {
-                    body["startStepId"] = Value::String(step);
-                }
-                if let Some(wakeup) = drift_wakeup_id {
-                    body["driftWakeupId"] = Value::String(wakeup);
-                }
-                (
-                    Method::POST,
-                    project,
-                    format!("lanes/{}/sequence/authorizations", segment(&key)?),
-                    Some(body),
-                )
-            }
-            Self::SequenceRevoke {
-                args,
-                reason,
-                relayed,
-                authorization_id,
-            } => {
-                let (project, [key, revision]) = project_and_args(args)?;
-                let id = authorization_id.ok_or("active authorization was not resolved")?;
-                (
-                    Method::POST,
-                    project,
-                    format!(
-                        "lanes/{}/sequence/authorizations/{}/revoke",
-                        segment(&key)?,
-                        segment(&id)?
-                    ),
-                    Some(
-                        json!({"revision": revision.parse::<u64>()?, "reason": reason, "relayed": relayed}),
-                    ),
                 )
             }
             Self::Status { args, note } => {
@@ -1651,12 +1406,12 @@ impl ItemAction {
                 args,
                 complexity,
                 repository,
-                sequence,
+                lane,
             } => {
                 let (project, [id]) = project_and_args(args)?;
                 let mut body = json!({ "complexity": complexity, "repository": repository });
-                if sequence {
-                    body["sequence"] = serde_json::from_str(&stdin_text()?)?;
+                if let Some(lane) = lane {
+                    body["lane"] = json!(lane);
                 }
                 (
                     Method::POST,
@@ -1765,38 +1520,6 @@ pub(super) fn milestone_path(project: Option<&str>, path: &str) -> Result<String
     url.query_pairs_mut().append_pair("project", project);
     let query = url.query().ok_or("missing project selector")?;
     Ok(format!("{}?{query}", url.path()))
-}
-
-fn sequence_step_request(
-    args: Vec<String>,
-    reason: &str,
-    operation: &str,
-) -> Result<(Method, Option<String>, String, Option<Value>)> {
-    let (project, key, revision, target) = if operation == "append" {
-        let (project, [key, revision]) = project_and_args(args)?;
-        (project, key, revision, None)
-    } else {
-        let (project, [key, revision, target]) = project_and_args(args)?;
-        (project, key, revision, Some(target))
-    };
-    let mut body =
-        json!({"revision": revision.parse::<u64>()?, "operation": operation, "reason": reason});
-    if operation != "remove" {
-        body["step"] = serde_json::from_str(&stdin_text()?)?;
-    }
-    if let Some(target) = target {
-        body[if operation == "insert" {
-            "beforeStepId"
-        } else {
-            "stepId"
-        }] = json!(target);
-    }
-    Ok((
-        Method::POST,
-        project,
-        format!("lanes/{}/sequence/steps", segment(&key)?),
-        Some(body),
-    ))
 }
 
 fn milestone_add_request(
@@ -3294,97 +3017,9 @@ mod tests {
             true,
         ),
         (
-            "lane.sequence.get",
-            &["lane.sequence.get", "project", "delivery"],
-            true,
-        ),
-        (
-            "lane.sequence.set",
-            &["lane.sequence.set", "project", "delivery", "1"],
-            false,
-        ),
-        (
-            "lane.sequence.step.append",
-            &["lane.sequence.step.append", "project", "delivery", "1"],
-            false,
-        ),
-        (
-            "lane.sequence.step.insert",
-            &[
-                "lane.sequence.step.insert",
-                "project",
-                "delivery",
-                "1",
-                "step-1",
-            ],
-            false,
-        ),
-        (
-            "lane.sequence.step.remove",
-            &[
-                "lane.sequence.step.remove",
-                "project",
-                "delivery",
-                "1",
-                "step-1",
-            ],
-            true,
-        ),
-        (
-            "lane.sequence.assess",
-            &["lane.sequence.assess", "project", "delivery", "lead-1"],
-            false,
-        ),
-        (
-            "lane.sequence.promote-stage",
-            &["lane.sequence.promote-stage", "project", "delivery"],
-            false,
-        ),
-        (
-            "lane.sequence.handoff",
-            &["lane.sequence.handoff", "project", "delivery"],
-            false,
-        ),
-        (
-            "lane.checkin.answer",
-            &[
-                "lane.checkin.answer",
-                "project",
-                "chk-1",
-                "continue",
-                "--reason",
-                "go",
-            ],
-            true,
-        ),
-        (
             "lane.wakeup.acknowledge",
             &["lane.wakeup.acknowledge", "project", "wu-1"],
             true,
-        ),
-        (
-            "lane.sequence.authorize",
-            &[
-                "lane.sequence.authorize",
-                "project",
-                "delivery",
-                "1",
-                "--reason",
-                "go",
-            ],
-            true,
-        ),
-        (
-            "lane.sequence.revoke",
-            &[
-                "lane.sequence.revoke",
-                "project",
-                "delivery",
-                "1",
-                "--reason",
-                "stop",
-            ],
-            false,
         ),
         (
             "lane.status",
@@ -3566,68 +3201,5 @@ mod tests {
             .expect("spawn small-stack CLI parser thread")
             .join()
             .expect("small-stack CLI parser thread panicked or overflowed");
-    }
-}
-
-#[cfg(test)]
-mod sequence_tests {
-    use super::Action;
-    use clap::Parser;
-    use serde_json::json;
-    #[derive(Parser)]
-    struct Cli {
-        #[command(subcommand)]
-        action: Action,
-    }
-    #[test]
-    fn sequence_commands_form_revision_fenced_requests() {
-        let cli =
-            Cli::try_parse_from(["nucleus", "lane.sequence.get", "project", "delivery"]).unwrap();
-        let (method, path, _) = cli.action.request().unwrap();
-        assert_eq!(method, reqwest::Method::GET);
-        assert_eq!(path, "/v1/planning/project/lanes/delivery/sequence");
-        let cli = Cli::try_parse_from([
-            "nucleus",
-            "lane.sequence.authorize",
-            "project",
-            "delivery",
-            "3",
-            "--reason",
-            "go",
-            "--relayed",
-            "Please proceed",
-        ])
-        .unwrap();
-        let (_, path, body) = cli.action.request().unwrap();
-        assert!(path.ends_with("/sequence/authorizations"));
-        assert_eq!(
-            body.unwrap(),
-            json!({"revision":3,"reason":"go","relayed":"Please proceed"})
-        );
-    }
-    #[test]
-    fn checkin_answer_uses_the_bound_project_and_records_the_relay() {
-        let cli = Cli::try_parse_from([
-            "nucleus",
-            "lane.checkin.answer",
-            "checkin-123",
-            "redirect",
-            "--reason",
-            "Start with verification",
-            "--relayed",
-            "Redirect this to start with verification.",
-        ])
-        .unwrap();
-        let (method, path, body) = cli.action.request().unwrap();
-        assert_eq!(method, reqwest::Method::POST);
-        assert_eq!(path, "/v1/planning-current/checkins/checkin-123/answer");
-        assert_eq!(
-            body.unwrap(),
-            json!({
-                "optionId": "redirect",
-                "reason": "Start with verification",
-                "relayed": "Redirect this to start with verification.",
-            })
-        );
     }
 }

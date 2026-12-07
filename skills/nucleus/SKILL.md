@@ -18,100 +18,29 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   has `key`, `horizon` (`now`, `next` or `later`), `doneWhen` and `statusNote`.
   Use the current version and keep unrelated entries. `lane.put` reads Markdown
   on stdin. `lane.status` records the disposition.
-- A lane sequence orders **Stages** (groups of leads eligible for joint
-  promotion) and **Checkpoints** (`operator_review`, `ui_check`, `decision`,
-  `replan`, `peer_work`). A Stage is a coherent group of tasks that can run autonomously
-  together, not a single task. Avoid one-task Stages and Checkpoints between
-  individual tasks; let consecutive Stages chain under one authorization.
-  Use operator checkpoints for real operator gates, including visual sign-off
-  (`ui_check`). A go-ahead covers the segment up to the next operator
-  checkpoint, exclusive, or lane end. It covers any `peer_work` checkpoints
-  in that segment. The engine advances a stage after every mapped lead has a linked task and
-  every linked task is `done`; a failed, cancelled or unrecoverably blocked
-  task, or an unpromotable lead, halts it.
-- Read a sequence with `lane.sequence.get [PROJECT] LANE`, including each linked
-  task's current reference, state and recorded PR, and each peer target's state.
-  Replace upcoming
-  steps with `lane.sequence.set [PROJECT] LANE REVISION [--reason TEXT]` and a
-  JSON array on stdin. For one step, use `lane.sequence.step.append [PROJECT]
-  LANE REVISION` or `lane.sequence.step.insert [PROJECT] LANE REVISION BEFORE`
-  with a step as JSON on stdin, or `lane.sequence.step.remove [PROJECT] LANE
-  REVISION STEP`. MCP exposes `lane_sequence_step_append`,
-  `lane_sequence_step_insert` and `lane_sequence_step_remove`.
-  Replacement or an edit touching the authorized segment ends the go-ahead.
-  An edit after its end keeps the original grant, which never covers new steps.
-  Assess the leads against live `main` and the queue. Run
-  `lane.sequence.promote-stage [PROJECT] LANE` with JSON on stdin containing
-  `fence: {revision, stepId, authorizationId}`, the full `head`, and an
-  `assessments` entry for each `leadId` with its `outcome` and `reason`.
-  Use `itemVersion` from `leadVersions` for every unlinked lead. Set
-  `repository` in the payload to select the repository for that head.
-  Use `ready` when unchanged, `repaired` with a complete
-  `repairedBrief` for mundane staleness such as paths, small refactors or queue
-  dependencies, and `material_drift` for scope, behavior, risk or uncertainty;
-  material drift stops further promotion for operator input. Use
-  `unpromotable` when a lead cannot be promoted. If every remaining lead is
-  eligible, the command promotes them and reports their task references.
-  Assessments apply to unlinked leads. The command reports an existing task
-  reference for each linked lead, including on retry. MCP uses
-  `lane_sequence_promote_stage` with the payload in `stage`. For individual
-  promotion, record any missing assessments with
-  `lane.sequence.assess [PROJECT] LANE LEAD` using the same fence and head plus
-  the lead's item version and assessment. Then run
-  `item.promote [PROJECT] ID`, which uses the saved sequence and assessment.
-  MCP uses `lane_sequence_assess` and `item_promote`.
-- Sequencing patterns:
-  - `item.promote [PROJECT] ID` links a sequenced lead's task to its stage.
-    A direct `task.add` admits a standalone task and leaves the stage waiting
-    for its lead. Read the stage's linked tasks with `lane.sequence.get`.
-  - Stages take leads. Turn a papercut into a lead before sequencing it.
-  - `lane.sequence.set` replaces every upcoming step and ends the current
-    go-ahead. Atomic edits outside the authorized segment retain it.
-  - Not every run needs a sequence. When the next brief depends on what the
-    current task finds, dispatch it alone and write the next brief when its
-    completion notice arrives.
-  - For lane order across repositories, use a `peer_work` checkpoint. Its
-    `targets` can include `{"type":"task_ref","reference":"project#42"}` and
-    `{"type":"lead","projectId":"registry-id","leadId":"lead-id"}` for a lead
-    in another project. The checkpoint passes when all target tasks are
-    `done`, including tasks linked when their leads are promoted. A failed or
-    cancelled task or a parked or dropped lead halts the checkpoint with
-    evidence. Resolve the blocker or revise the sequence. For a standalone
-    task dependency, use `dependsOn: ['other-project#N']`.
-  - No command moves a lane or sequence to another project. When a repository
-    is replaced, `lane.put` the lane text on the successor project and set its
-    sequence again there. If `project.update` refuses the move, file a papercut
-    with the exact refusal.
-- Lane wakeups are combined per lane and delivered to the project's planner
-  thread after the state settles for about 60 seconds. Nucleus rechecks whether
-  action is still needed before sending and skips notices caused by that planner
-  thread's own commands. Read the evidence and ID with `lane.sequence.get`
-  (`wakeup`) or MCP `attention_list` (`laneWakeups`), then acknowledge handling with
+- A lane runway is the lane's ordered **phases** (work) and **gates** (operator
+  checkpoints such as `ui_check` or `decision`). Write it with `lane.runway.set
+  [PROJECT] LANE` and a JSON array on stdin, and read it with `lane.runway.get`.
+  Keep phases coherent: one phase is a group of tasks that can run together.
+- Dispatch each phase's work with `task.add [PROJECT] --lane LANE`. The task
+  joins the lane's current phase. A gate at the front of the runway refuses
+  admission until it passes. A task without `--lane` stays a standalone task,
+  and a lane-less task remains a valid way to work.
+- Act on lane wakeups when they arrive in this planner thread. Read them in
+  `attention_list` (`laneWakeups`) or the lane's runway, then acknowledge with
   `lane.wakeup.acknowledge [PROJECT] ID` or `lane_wakeup_acknowledge`.
   Superseded wakeups need no acknowledgement.
-- A reached operator checkpoint or material-drift wakeup is a conversation for this
-  planner thread (Tom, 2026-12-05). Discuss it directly with the operator here,
-  with the evidence, consequences and your recommendation. Do not publish Inbox
-  decision cards for check-ins. If the plan needs to change, revise it first with
-  `lane.sequence.set`. Once the operator gives go-ahead, call
-  `lane.sequence.authorize [PROJECT] LANE REVISION --relayed QUOTE --start-step-id
-  STEP [--reason TEXT]` with their exact words. `STEP` is the step the wakeup
-  reports. For material drift, also add `--drift-wakeup-id ID` from the wakeup.
-  The grant passes the checkpoint or resumes the stage, then authorizes the next
-  segment. A go-ahead that names another step is refused, so a retry cannot pass a
-  later checkpoint.
-- Only on the operator's instruction, grant or revoke a go-ahead with
-  `lane.sequence.authorize` or `lane.sequence.revoke [PROJECT] LANE REVISION
-  --reason TEXT [--relayed QUOTE]`. A planner relay must quote the operator's
-  exact instruction to pass an operator checkpoint.
-- `lane.sequence.handoff` and MCP `lane_checkpoint_prepare` are retired and
-  refuse. `lane.checkin.answer [PROJECT] ID OPTION --reason TEXT` answers only
-  older Inbox check-in decisions, whose `checkin.id` appears on a pending
-  decision. MCP exposes no authorization, revocation or check-in-answer tool.
-  The Project Plan and Roadmap show a lane waiting at a checkpoint or halted for
-  drift. See
-  [Spec 074](../../docs/knowledge/specs/074-lane-sequencing.md#check-in-and-re-authorization)
-  for the fences and recovery rules.
+- Mark a finished phase with `lane.phase.done [PROJECT] LANE`. `lane.pause`
+  stops the runway at its current position.
+- Operator gates are a conversation here, with the evidence and your
+  recommendation. Do not publish Inbox decision cards for them. Once the
+  operator approves, pass the gate with `lane.resume [PROJECT] LANE --relayed
+  "EXACT WORDS"`. A planner must quote the operator's words.
+- Promote a lead onto a lane with `item.promote [PROJECT] ID --lane LANE`.
+  Leads stay a backlog until then.
+- For order across repositories, use `dependsOn: ['other-project#N']` on the
+  task. No command moves a lane to another project. `lane.put` the text on the
+  successor and build its runway there.
 - Group parallel lanes under a scope-bound milestone (`milestone_qa`, `release`,
   or `checkpoint`) using `milestone.list`, `milestone.get`, `milestone.add`
   (JSON on stdin with `--request-id`), `milestone.edit`, `milestone.lane.add`,
@@ -119,7 +48,7 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   `milestone.cancel`, `milestone.close`, `milestone.wakeups`, and
   `milestone.wakeup.acknowledge` (or MCP `milestone_*` and `attention_list`).
   Assemble and edit scope in `draft`, then `milestone.activate`. Once all
-  member lanes reach `done` (and any lane sequence finishes), the barrier
+  member lanes reach `done` (and any lane runway finishes), the barrier
   starts automatically: `milestone_qa` and `release` pin `origin/main` and run
   report-only Milestone QA (`milestone-qa.md`), while `checkpoint` (and
   `release` after green QA) enter `check_in` and wake the project's planner

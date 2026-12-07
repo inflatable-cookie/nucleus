@@ -1,7 +1,7 @@
 # Spec 076 — Lane runways
 
 Status: approved (Tom, 2026-12-07: "Yeah this sounds great. Let's get it
-going."); replaces [Spec 074](074-lane-sequencing.md) once built
+going."); replaces [Spec 074](retired/074-lane-sequencing.md) once built
 Audience: planners, Board and engine maintainers
 
 ## Problem
@@ -158,7 +158,7 @@ path. It changes only after the Board shows runways.
 
 ## Migration and retirement
 
-The four live Spec 074 sequences convert in place:
+Batch 1 converted the four live Spec 074 sequences in place:
 - done steps become done phases;
 - pending stages become phases with their titles and instructions as intent.
   Lead links are dropped from the runway and the leads stay in the backlog;
@@ -168,12 +168,11 @@ The four live Spec 074 sequences convert in place:
   including when the grant belongs to an older revision;
 - a reached checkpoint lands the lane at that gate even after its grant ends.
 
-The following retire, together with their CLI, HTTP and MCP surfaces and tables:
-- stages and lead-to-stage mapping;
-- `lane.sequence.assess` and `lane.sequence.promote-stage`;
-- revision fences and segment authorizations (`lane.sequence.authorize` and
-  `revoke`);
-- check-in records and `lane.checkin.answer`;
+The following retired, together with their CLI, HTTP and MCP surfaces and tables:
+- stages and the lead-to-stage mapping;
+- sequence assessment and stage promotion;
+- revision fences and segment authorizations;
+- check-in records and their answer command;
 - the retired handoff.
 
 Leads remain a plain backlog promoted with `item.promote`. A promoted lead
@@ -190,7 +189,7 @@ using real stored shapes.
 
 1. **Store.** Runway items, lane runway state, history, task lane and phase
    links, and the migration that converts the four live sequences. Spec 074
-   tables stay readable until batch 5.
+   tables stay readable until batch 5 drops them.
 2. **Commands.** Service, HTTP, CLI and MCP for `lane.runway.get` and `set`,
    `lane.phase.done`, `lane.resume`, `lane.pause` and `task.add --lane`,
    including activation and gate refusal.

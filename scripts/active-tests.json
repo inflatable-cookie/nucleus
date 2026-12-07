@@ -32,7 +32,7 @@
   "test/lane-finder-ui.test.ts",
   "test/lane-finder.test.ts",
   "test/lane-screen-ui.test.ts",
-  "test/lane-sequence-board.test.ts",
+  "test/lane-runway-board.test.ts",
   "test/lead-park-screen-1543.test.ts",
   "test/lead-screen-ui.test.ts",
   "test/markdown.test.ts",

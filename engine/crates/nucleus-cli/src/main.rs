@@ -146,7 +146,7 @@ enum TaskQueryAction {
         #[arg(long)]
         ticket: Option<PathBuf>,
     },
-    /// Read the delivered report of an earlier stage in this run's lane sequence.
+    /// Read the delivered report of an earlier phase in this run's lane runway.
     StageReport {
         id: String,
         /// Authenticate with this run's report ticket. Required.
@@ -898,69 +898,6 @@ async fn resolve_mcp_token_action(
     Ok(action)
 }
 
-async fn resolve_sequence_revoke(
-    endpoint: SocketAddr,
-    action: Action,
-    key: &[u8; 32],
-    actor: Option<&str>,
-) -> Result<Action> {
-    let action = if let Action::Planning(planning::Action::SequenceControl(
-        planning::SequenceControlAction::SequenceRevoke {
-            args,
-            reason,
-            relayed,
-            ..
-        },
-    )) = action
-    {
-        let (project, [lane, revision]) = planning::project_and_args::<2>(args.clone())?;
-        let path = planning::planning_path(
-            project.as_deref(),
-            &format!("lanes/{}/sequence", planning::segment(&lane)?),
-        )?;
-        let response = request(endpoint, Method::GET, &path, key, None, actor)?
-            .send()
-            .await?;
-        let status = response.status();
-        let value: Value = response.json().await?;
-        if !status.is_success() {
-            return Err(value["error"]
-                .as_str()
-                .unwrap_or("could not read sequence")
-                .to_owned()
-                .into());
-        }
-        if value["revision"].as_u64() != Some(revision.parse::<u64>()?) {
-            return Err(format!(
-                "sequence changed; current revision is {}",
-                value["revision"]
-            )
-            .into());
-        }
-        let auth = &value["authorization"];
-        if auth["state"] != "active" {
-            return Err("no active authorization".into());
-        }
-        let authorization_id = Some(
-            auth["id"]
-                .as_str()
-                .ok_or("invalid authorization")?
-                .to_owned(),
-        );
-        Action::Planning(planning::Action::SequenceControl(
-            planning::SequenceControlAction::SequenceRevoke {
-                args,
-                reason,
-                relayed,
-                authorization_id,
-            },
-        ))
-    } else {
-        action
-    };
-    Ok(action)
-}
-
 impl TaskQueryAction {
     /// Whether a run ticket can authenticate this read.
     fn uses_ticket(&self) -> bool {
@@ -1081,7 +1018,6 @@ async fn control(endpoint: SocketAddr, action: Action) -> Result<()> {
     loopback(endpoint)?;
     let (key, actor) = control_caller()?;
     let action = resolve_mcp_token_action(endpoint, action, &key, actor.as_deref()).await?;
-    let action = resolve_sequence_revoke(endpoint, action, &key, actor.as_deref()).await?;
     let board_link = matches!(action, A::TaskQuery(TaskQueryAction::Ui { revoke: false }));
     let (method, path, body) = match action {
         A::Planning(action) => action.request()?,

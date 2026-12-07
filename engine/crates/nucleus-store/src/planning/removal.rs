@@ -348,12 +348,6 @@ fn clear_removed_project(
         "milestone_write_receipts",
         "milestone_lanes",
         "milestones",
-        "lane_step_wakeups",
-        "checkpoint_checkins",
-        "lane_authorizations",
-        "lane_step_leads",
-        "lane_steps",
-        "lane_sequence_revisions",
     ] {
         connection.execute(
             &format!("DELETE FROM {table} WHERE project_id = ?1"),

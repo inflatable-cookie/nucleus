@@ -298,9 +298,7 @@ function collectPipelineCards(input: PipelineScope): PipelineCard[] {
       ]),
     );
     for (const decision of input.decisions) {
-      // Lane check-ins and drift pauses are discussed in the planner thread
-      // (Tom, 2026-12-05), so they never occupy the Board's decisions column.
-      if (decision.status !== "open" || decision.checkin) continue;
+      if (decision.status !== "open") continue;
       const lanes = new Set<string>();
       let linked = false,
         linkedInScope = false;

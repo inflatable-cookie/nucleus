@@ -9,11 +9,9 @@ use nucleus_core::{
 use nucleus_store::{
     StoreError,
     planning::{
-        CheckpointHandoffInput, CloseMilestoneInput, CreateMilestoneInput, DecisionInput,
-        ItemContent, ItemDisposition, ItemKind, ItemState, LaneDisposition, LaneDocument,
-        MilestoneCloseOutcome, MilestoneTargetKind, Plan, RunwayItemInput, SequenceAssessmentInput,
-        SequencePromotion, SequenceStep, SequenceStepEdit, StagePromotionInput,
-        UpdateMilestoneInput,
+        CloseMilestoneInput, CreateMilestoneInput, DecisionInput, ItemContent, ItemDisposition,
+        ItemKind, ItemState, LaneDisposition, LaneDocument, MilestoneCloseOutcome,
+        MilestoneTargetKind, Plan, RunwayItemInput, UpdateMilestoneInput,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -52,7 +50,6 @@ pub(super) async fn dispatch(
         "task_get" => task_get(service, actor, arguments).await,
         "task_next" => task_next(service, actor, arguments).await,
         "task_history" => task_history(service, arguments).await,
-        "lane_sequence_get" => lane_sequence_get(service, arguments).await,
         "lane_runway_get" | "lane_pause" | "lane_phase_done" => {
             lane_runway_action(service, actor, name, arguments).await
         }
@@ -71,16 +68,7 @@ pub(super) async fn dispatch(
         "milestone_wakeup_acknowledge" => {
             milestone_wakeup_acknowledge(service, actor, arguments).await
         }
-        "lane_sequence_set" => lane_sequence_set(service, actor, arguments).await,
         "lane_runway_set" => lane_runway_set(service, actor, arguments).await,
-        "lane_sequence_step_append" | "lane_sequence_step_insert" | "lane_sequence_step_remove" => {
-            lane_sequence_step_edit(service, actor, name, arguments).await
-        }
-        "lane_checkpoint_prepare" => lane_checkpoint_prepare(service, actor, arguments).await,
-        "lane_sequence_assess" => lane_sequence_assess(service, actor, arguments).await,
-        "lane_sequence_promote_stage" => {
-            Box::pin(lane_sequence_promote_stage(service, actor, arguments)).await
-        }
         "lane_wakeup_acknowledge" => lane_wakeup_acknowledge(service, actor, arguments).await,
         "plan_set" => plan_set(service, actor, arguments).await,
         "lane_put" => lane_put(service, actor, arguments).await,
@@ -542,14 +530,6 @@ struct LaneArgs {
     lane: String,
 }
 
-async fn lane_sequence_get(service: &Service, arguments: Value) -> ToolResult {
-    let args: LaneArgs = parse_args(arguments)?;
-    let (state, project) = service
-        .planning_read_in_scope(Some(&args.project), &ControllerScope::default())
-        .await?;
-    to_json(&state.store.lane_sequence(&project, &args.lane)?)
-}
-
 async fn lane_runway_action(
     service: &Service,
     actor: &McpActor,
@@ -599,158 +579,6 @@ async fn lane_runway_set(service: &Service, actor: &McpActor, arguments: Value) 
             )
             .await?,
     )
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LaneSequenceSetArgs {
-    project: String,
-    lane: String,
-    revision: i64,
-    reason: String,
-    steps: Vec<SequenceStep>,
-}
-
-async fn lane_sequence_set(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
-    let mut args: LaneSequenceSetArgs = parse_args(arguments)?;
-    let (mut state, project) = service
-        .planning_state_in_scope(Some(&args.project), &ControllerScope::default())
-        .await?;
-    service.resolve_peer_targets(&state, &mut args.steps)?;
-    let saved = state.store.set_lane_sequence(
-        &project,
-        &args.lane,
-        args.revision,
-        args.steps,
-        &args.reason,
-        stamp(&actor.authority()),
-    )?;
-    service.checkin_changed();
-    to_json(&saved)
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct LaneSequenceStepEditArgs {
-    project: String,
-    lane: String,
-    revision: i64,
-    reason: String,
-    step: Option<SequenceStep>,
-    before_step_id: Option<String>,
-    step_id: Option<String>,
-}
-
-async fn lane_sequence_step_edit(
-    service: &Service,
-    actor: &McpActor,
-    name: &str,
-    arguments: Value,
-) -> ToolResult {
-    let args: LaneSequenceStepEditArgs = parse_args(arguments)?;
-    let mut edit = match (name, args.step, args.before_step_id, args.step_id) {
-        ("lane_sequence_step_append", Some(step), None, None) => SequenceStepEdit::Append { step },
-        ("lane_sequence_step_insert", Some(step), Some(before_step_id), None) => {
-            SequenceStepEdit::Insert {
-                before_step_id,
-                step,
-            }
-        }
-        ("lane_sequence_step_remove", None, None, Some(step_id)) => {
-            SequenceStepEdit::Remove { step_id }
-        }
-        _ => return Err(StoreError::PlanningInput.into()),
-    };
-    let (mut state, project) = service
-        .planning_state_in_scope(Some(&args.project), &ControllerScope::default())
-        .await?;
-    service.resolve_peer_step_edit(&state, &mut edit)?;
-    let saved = state.store.edit_lane_sequence_step(
-        &project,
-        &args.lane,
-        args.revision,
-        edit,
-        &args.reason,
-        stamp(&actor.authority()),
-    )?;
-    service.checkin_changed();
-    to_json(&saved)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LaneSequenceAssessArgs {
-    project: String,
-    lane: String,
-    lead: String,
-    assessment: SequenceAssessmentInput,
-}
-
-async fn lane_sequence_assess(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
-    let args: LaneSequenceAssessArgs = parse_args(arguments)?;
-    let assessment = service
-        .assess_sequence_lead(
-            Some(&args.project),
-            &args.lane,
-            &args.lead,
-            args.assessment,
-            &actor.authority(),
-            &ControllerScope::default(),
-        )
-        .await?;
-    to_json(&assessment)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LaneSequencePromoteStageArgs {
-    project: String,
-    lane: String,
-    stage: StagePromotionInput,
-}
-
-async fn lane_sequence_promote_stage(
-    service: &Service,
-    actor: &McpActor,
-    arguments: Value,
-) -> ToolResult {
-    let args: LaneSequencePromoteStageArgs = parse_args(arguments)?;
-    let result = service
-        .promote_sequence_stage(
-            Some(&args.project),
-            &args.lane,
-            args.stage,
-            &actor.authority(),
-            &ControllerScope::default(),
-        )
-        .await?;
-    to_json(&result)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LaneCheckpointPrepareArgs {
-    project: String,
-    lane: String,
-    handoff: CheckpointHandoffInput,
-}
-
-async fn lane_checkpoint_prepare(
-    service: &Service,
-    actor: &McpActor,
-    arguments: Value,
-) -> ToolResult {
-    let args: LaneCheckpointPrepareArgs = parse_args(arguments)?;
-    let saved = service
-        .prepare_checkpoint_handoff(
-            Some(&args.project),
-            &args.lane,
-            args.handoff,
-            &actor.authority(),
-            &ControllerScope::default(),
-        )
-        .await?;
-    to_json(&saved)
 }
 
 #[derive(Deserialize)]
@@ -1261,7 +1089,7 @@ async fn item_edit(service: &Service, actor: &McpActor, arguments: Value) -> Too
         &project,
         &saved.item,
     );
-    service.sequence_changed();
+    service.lane_changed();
     to_json(&LabeledItem {
         item: saved,
         author_label,
@@ -1383,7 +1211,7 @@ struct ItemPromoteArgs {
     repository: Option<String>,
     complexity: Option<Complexity>,
     version: Option<i64>,
-    sequence: Option<SequencePromotion>,
+    lane: Option<String>,
 }
 
 async fn item_promote(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
@@ -1398,7 +1226,7 @@ async fn item_promote(service: &Service, actor: &McpActor, arguments: Value) -> 
                 repository: args.repository.as_deref(),
                 complexity: args.complexity,
                 version: args.version,
-                sequence: args.sequence.as_ref(),
+                lane: args.lane.as_deref(),
             },
             &authority,
             &scope,

@@ -3,7 +3,7 @@ use serde::Serialize;
 
 use crate::{Service, ServiceError, State};
 
-/// The delivered report of an earlier stage in the caller's lane sequence.
+/// The delivered report of an earlier phase in the caller's lane runway.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StageReport {
@@ -60,20 +60,25 @@ fn delivered(state: &State, task: &Task) -> Result<Option<StageDelivery>, Servic
 }
 
 impl Service {
-    /// References of the stages just before this task's stage that delivered a
-    /// report, nearest group first. The role prompt names these for `stage-report`.
+    /// References of the tasks in the nearest earlier phase of this task's lane
+    /// runway that delivered a report. The role prompt names these for `stage-report`.
     pub(crate) fn predecessor_references(
         &self,
         state: &State,
         task: &Task,
     ) -> Result<Vec<String>, ServiceError> {
-        let earlier = state.store.earlier_stage_tasks(&task.identity().id)?;
-        let Some(nearest) = earlier.first().map(|stage| stage.position) else {
-            return Ok(Vec::new());
-        };
+        let earlier = state.store.earlier_phase_tasks(&task.identity().id)?;
         let mut references = Vec::new();
-        for stage in earlier.iter().take_while(|stage| stage.position == nearest) {
-            let predecessor = self.lookup(state, &stage.task_id)?;
+        let mut group = None;
+        for phase_task in &earlier {
+            if group != Some(phase_task.position) {
+                // Stop at the first phase with a delivered report.
+                if !references.is_empty() {
+                    break;
+                }
+                group = Some(phase_task.position);
+            }
+            let predecessor = self.lookup(state, &phase_task.task_id)?;
             if delivered(state, &predecessor.task)?.is_some() {
                 references.push(predecessor.reference().into_owned());
             }
@@ -81,9 +86,9 @@ impl Service {
         Ok(references)
     }
 
-    /// Read an earlier stage's delivered report for a run bound to a later stage
-    /// of the same lane sequence. The read is authenticated by the run ticket and
-    /// grants nothing else. Tasks outside that sequence, later stages and stages
+    /// Read an earlier phase's delivered report for a run bound to a later phase
+    /// of the same lane runway. The read is authenticated by the run ticket and
+    /// grants nothing else. Tasks outside that runway, later phases and phases
     /// without a delivered report are refused.
     pub(crate) async fn stage_report_with_ticket(
         &self,
@@ -101,8 +106,8 @@ impl Service {
         let id = self
             .resolve_watch_reference(&state, selector, Some(default_repo))
             .map_err(|_| ServiceError::StageReportScope)?;
-        let earlier = state.store.earlier_stage_tasks(task_id)?;
-        if !earlier.iter().any(|stage| stage.task_id == id) {
+        let earlier = state.store.earlier_phase_tasks(task_id)?;
+        if !earlier.iter().any(|phase_task| phase_task.task_id == id) {
             return Err(ServiceError::StageReportScope);
         }
         let row = self.lookup(&state, &id)?;

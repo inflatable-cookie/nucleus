@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { checkinDecisionSchema } from "./lane-sequences";
 import { papercutRepositorySchema, repositoryIdentityInputSchema } from "./repository-identity";
 
 /**
@@ -105,7 +104,6 @@ export const decisionViewSchema = storedDecisionSchema.extend({
     decisionAnswerSchema,
   ]).nullable().default(null),
   gate: z.boolean().optional(),
-  checkin: checkinDecisionSchema.optional(),
   projectName: z.string().optional(),
   stale: z.boolean(), projectKey: z.string().nullable().default(null),
   askerLabel: z.string().min(1).max(240),

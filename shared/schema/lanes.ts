@@ -2,7 +2,6 @@ import { z } from "zod";
 import { laneKeySchema } from "../schema/task-primitives";
 import { normalizeRepositoryOrigin } from "../lanes";
 import { briefDigestSchema } from "./briefs";
-import { laneSequenceSchema } from "./lane-sequences";
 
 export const laneRunwaySchema = z
   .object({
@@ -133,7 +132,6 @@ export const laneOutcomeSummarySchema = z
 export const laneViewSchema = laneSchema
   .extend({
     project: z.string().min(1).optional(),
-    sequence: laneSequenceSchema.optional(),
     runway: laneRunwaySchema.optional(),
     liveByPhase: z.record(z.string(), z.number()),
     attentionCount: z.number().int().nonnegative().optional(),

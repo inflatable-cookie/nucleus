@@ -1,6 +1,6 @@
 # Spec 074 — Autonomous lane sequences and checkpoints
 
-Status: superseded by [Spec 076](076-lane-runways.md) (Tom, 2026-12-07). This
+Status: superseded by [Spec 076](../076-lane-runways.md) (Tom, 2026-12-07). This
 spec describes the live engine until the runway build lands; then it retires.
 Audience: planners, Board and engine maintainers
 
@@ -15,9 +15,9 @@ work just before promotion against live `main`.
 A plan never authorizes itself. An operator go-ahead authorizes only the next
 segment, ending at the next operator checkpoint or the end of the lane. A
 segment may include one or more peer-work checkpoints. Existing task admission, dispatch, review and
-merge gates remain in force. [Spec 026](026-planning-records.md) owns planning
-records, [Spec 032](032-operator-decisions.md) owns operator decisions and
-[Spec 070](070-small-engine.md) owns engine transitions and authority. This
+merge gates remain in force. [Spec 026](../026-planning-records.md) owns planning
+records, [Spec 032](../032-operator-decisions.md) owns operator decisions and
+[Spec 070](../070-small-engine.md) owns engine transitions and authority. This
 spec adds sequence mechanics to those contracts, not a new task lifecycle.
 The engine makes deterministic transitions from stored evidence and records
 side-effect intent before delivery; planner judgment assesses work and prepares
@@ -97,7 +97,7 @@ outcomes. Commit the transition and unique wakeup intent together. Reconciliatio
 on task changes and restart derives missing intents from durable state, and
 reuses the same key. Delivery follows Spec 070's planner routing and uncertain
 send rules: deliver to the responsible T3 planner when routable; expose pending
-attention for a compatible MCP planner under [Spec 072](072-mcp-server.md).
+attention for a compatible MCP planner under [Spec 072](../072-mcp-server.md).
 An unavailable route keeps attention discoverable. Redelivery after a crash
 uses the same identity; an uncertain native send is not blindly repeated.
 Each lane has at most one pending planner-thread notice. A new transition

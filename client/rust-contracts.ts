@@ -3,10 +3,6 @@ import { z } from "zod";
 import { defineRpc } from "../shared/rpc";
 import { uiStateSchema } from "../shared/schema/state";
 import { decisionViewSchema } from "../shared/schema/decisions";
-import {
-  checkinChoiceSchema,
-  sequenceAuthorizationActionSchema,
-} from "../shared/schema/lane-sequences";
 
 /**
  * Board contracts only the Rust engine answers (Spec 070 ruling 8).
@@ -48,18 +44,6 @@ export const RUST_PROFILE_USAGE_KEY = [
   "nucleus",
   "rust-profile-usage",
 ] as const;
-
-export const rustLaneSequenceAuthorization = defineRpc({
-  name: "rust.lane-sequence.authorization",
-  input: z
-    .object({
-      project: z.string(),
-      key: z.string(),
-      action: sequenceAuthorizationActionSchema,
-    })
-    .strict(),
-  output: z.object({ revision: z.number().int().positive() }).strict(),
-});
 
 export const rustLaneRunwayResume = defineRpc({
   name: "rust.lane-runway.resume",

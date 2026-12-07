@@ -1,28 +1,27 @@
 //! Project-scoped planning records and their append-only history.
 
 pub(super) mod decisions;
+mod lane_tells;
+mod legacy;
 mod milestone;
 mod milestone_barrier;
 mod model;
 mod runway;
 pub(crate) mod runway_loop;
-mod sequence;
-mod sequence_execution;
-mod sequence_handoff;
+mod wait;
+pub(crate) use legacy::upgrade_sequence_steps_v25;
+pub(super) use legacy::{
+    RETIRE_SCHEMA, SEQUENCE_EXECUTION_SCHEMA, SEQUENCE_SCHEMA, SEQUENCE_STEPS_SCHEMA,
+};
 pub use milestone::*;
 pub use milestone_barrier::*;
 pub use runway::*;
-pub use runway_loop::{RUNWAY_WAKEUP_PREFIX, RunwayWakeup};
-pub use sequence::*;
-pub use sequence_execution::*;
-pub use sequence_handoff::*;
+pub use runway_loop::{PendingLaneWake, RUNWAY_WAKEUP_PREFIX, RunwayWakeup};
+pub use wait::{PeerTargetProgress, WaitObservation};
 pub(super) const MILESTONE_SCHEMA: &str = include_str!("milestone.sql");
 pub(super) const RUNWAY_LOOP_SCHEMA: &str = include_str!("runway_loop.sql");
 pub(super) const RUNWAY_SCHEMA: &str = include_str!("runway.sql");
 pub(super) const RUNWAY_MIGRATION: &str = include_str!("runway_v26.sql");
-pub(super) const SEQUENCE_EXECUTION_SCHEMA: &str = include_str!("sequence_execution.sql");
-pub(super) const SEQUENCE_SCHEMA: &str = include_str!("sequence.sql");
-pub(super) const SEQUENCE_STEPS_SCHEMA: &str = include_str!("sequence_steps.sql");
 mod removal;
 mod retention;
 
@@ -273,7 +272,7 @@ impl Store {
             project,
             key,
             stamp.actor,
-            sequence_execution::timestamp(stamp.at_ms)?,
+            wait::timestamp(stamp.at_ms)?,
         )?;
         tx.commit()?;
         Ok(lane)
@@ -308,7 +307,7 @@ impl Store {
             project,
             key,
             stamp.actor,
-            sequence_execution::timestamp(stamp.at_ms)?,
+            wait::timestamp(stamp.at_ms)?,
         )?;
         tx.commit()?;
         Ok(lane)
@@ -397,16 +396,6 @@ impl Store {
         // save inserts the planning history row last, within this transaction.
         saved.version = tx.last_insert_rowid();
         saved.updated_at_ms = i64::try_from(stamp.at_ms).ok();
-        if saved.item.kind == ItemKind::Lead {
-            sequence_execution::reconcile_item_edit(
-                &tx,
-                &ItemSource {
-                    project_id: project.into(),
-                    item_id: id.into(),
-                },
-                stamp,
-            )?;
-        }
         tx.commit()?;
         Ok(saved)
     }
@@ -624,17 +613,13 @@ impl Store {
         stamp: WriteAt<'_>,
         facts: TaskAdmissionFacts<'_>,
     ) -> Result<(Item, i64), StoreError> {
-        self.promote_planning_item(source, check, task, event, stamp, facts, None)
+        self.promote_planning_item(source, check, task, event, stamp, facts)
     }
 
-    /// Atomically admit an item and link it to its assessed stage, if sequenced.
+    /// Atomically admit an item and record its promotion.
     ///
     /// # Errors
-    /// Returns an error if any item, sequence, authorization or assessment fence changed.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "share ordinary admission and stage promotion"
-    )]
+    /// Returns an error if the item changed or admission fails.
     pub fn promote_planning_item(
         &mut self,
         source: &ItemSource,
@@ -643,7 +628,6 @@ impl Store {
         event: &EventDraft,
         stamp: WriteAt<'_>,
         facts: TaskAdmissionFacts<'_>,
-        sequence: Option<SequencePromotionProof<'_>>,
     ) -> Result<(Item, i64), StoreError> {
         let tx = self.write_transaction()?;
         let ItemSource {
@@ -660,18 +644,6 @@ impl Store {
         {
             return Err(StoreError::PlanningConflict);
         }
-        let stage = sequence_execution::check_promotion(
-            &tx,
-            source,
-            &item,
-            sequence,
-            &task.identity().repository,
-        )?;
-        if stage.is_some() && check.source_body.is_some() {
-            return Err(StoreError::SequenceFence(
-                "Assess the updated brief before promoting it.",
-            ));
-        }
         if let Some(body) = check.source_body {
             item.content.body = body.into();
         }
@@ -681,16 +653,6 @@ impl Store {
             task_id: task.identity().id.clone(),
         };
         save(&tx, ItemRecord, project, id, "promote", &item, stamp)?;
-        if let Some(stage) = stage {
-            sequence_execution::link_promotion(
-                &tx,
-                stage,
-                project,
-                id,
-                &task.identity().id,
-                stamp,
-            )?;
-        }
         tx.commit()?;
         Ok((item, number))
     }

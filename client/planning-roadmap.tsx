@@ -38,7 +38,7 @@ import {
 } from "./controls";
 import { ReopenHelp } from "./lane-mark-done";
 import { MilestoneGroup } from "./milestone-group";
-import { LaneRunwayProgress } from "./lane-sequence";
+import { LaneRunwayProgress } from "./lane-runway";
 import {
   cardRow,
   planningRead,
