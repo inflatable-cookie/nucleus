@@ -53,7 +53,9 @@ impl CheckoutIo {
 
 impl Drop for Permit {
     fn drop(&mut self) {
-        let mut state = self.io.0.lock().expect("checkout I/O lock poisoned");
+        let Ok(mut state) = self.io.0.lock() else {
+            return;
+        };
         if let Some(repository) = &self.repository {
             state.repositories.remove(repository);
         } else {
@@ -111,5 +113,19 @@ mod tests {
             assert_eq!(admitted.len(), 2);
             assert_ne!(admitted[0].0, admitted[1].0);
         });
+    }
+
+    #[test]
+    fn dropping_a_permit_does_not_panic_when_the_lock_is_poisoned() {
+        let io = Arc::new(CheckoutIo::default());
+        let permit = io.allocation("one".into()).unwrap();
+        let poisoned = Arc::clone(&io);
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoned.0.lock().unwrap();
+            panic!("poison checkout I/O mutex");
+        })
+        .join();
+        assert!(io.0.is_poisoned());
+        drop(permit);
     }
 }

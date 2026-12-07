@@ -451,24 +451,44 @@ pub fn prune_quarantines(scratch: &StorageDirectory, now_ms: u64) -> Result<(), 
     if !root_info.is_dir() || root_info.dev() != device {
         return Err(WorkError::WrongCheckout);
     }
-    for entry in fs::read_dir(root)? {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let root_dir = fs::File::from(open(&root, flags, Mode::empty()).map_err(std::io::Error::from)?);
+    let opened_root = root_dir.metadata()?;
+    if opened_root.dev() != device || opened_root.ino() != root_info.ino() {
+        return Err(WorkError::WrongCheckout);
+    }
+    for entry in fs::read_dir(&root)? {
         let entry = entry?;
         let name = entry.file_name();
-        if let Some(name) = name.to_str()
-            && let Some((_, at)) = name.rsplit_once('-')
+        let entry_path = entry.path();
+        if let Some(name_str) = name.to_str()
+            && let Some((_, at)) = name_str.rsplit_once('-')
             && let Ok(at) = at.parse::<u64>()
             && now_ms.saturating_sub(at) > QUARANTINE_RETENTION_MS
-            && let Ok(info) = entry.metadata()
+            && let Ok(info) = entry_path.symlink_metadata()
             && info.is_dir()
             && info.dev() == device
             && read_directory_stamp(
-                &entry.path().join(QUARANTINE_MARKER),
-                &format!("nucleus checkout quarantine {name} "),
+                &entry_path.join(QUARANTINE_MARKER),
+                &format!("nucleus checkout quarantine {name_str} "),
                 &[Some(info.ino())],
             )
             .is_some()
         {
-            fs::remove_dir_all(entry.path())?;
+            let directory = match openat(&root_dir, &name, flags, Mode::empty()) {
+                Ok(fd) => fs::File::from(fd),
+                Err(
+                    rustix::io::Errno::NOENT | rustix::io::Errno::NOTDIR | rustix::io::Errno::LOOP,
+                ) => continue,
+                Err(error) => return Err(std::io::Error::from(error).into()),
+            };
+            let opened = directory.metadata()?;
+            if opened.dev() != info.dev() || opened.ino() != info.ino() {
+                continue;
+            }
+            let mut reclaimed_bytes = 0;
+            remove_trash_tree(&directory, device, None, &mut reclaimed_bytes)?;
+            unlinkat(&root_dir, &name, AtFlags::REMOVEDIR).map_err(std::io::Error::from)?;
         }
     }
     Ok(())
@@ -672,7 +692,7 @@ fn prune_trash_entry(
         if opened.dev() != expected.dev() || opened.ino() != expected.ino() {
             return Ok(TrashEntry::Unverified);
         }
-        if !remove_trash_tree(&directory, device, deadline, reclaimed_bytes)? {
+        if !remove_trash_tree(&directory, device, Some(deadline), reclaimed_bytes)? {
             return Ok(TrashEntry::Yielded);
         }
         fs::remove_dir(&checkout)?;
@@ -705,11 +725,11 @@ fn prune_trash_entry(
 fn remove_trash_tree(
     directory: &fs::File,
     device: u64,
-    deadline: Instant,
+    deadline: Option<Instant>,
     reclaimed_bytes: &mut u64,
 ) -> std::io::Result<bool> {
     for child in Dir::read_from(directory)? {
-        if Instant::now() >= deadline {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Ok(false);
         }
         let child = child?;
@@ -1655,7 +1675,7 @@ impl Checkout<'_> {
         }
         let identity = self.owned_identity()?;
         let admin = self.admin_directory(identity.common_dir())?;
-        let backlink = fs::read_to_string(admin.join("gitdir"))?;
+        let backlink = read_small_regular_file(&admin.join("gitdir"))?;
         if !initializing(&admin)?
             || !missing(&admin.join("index"))?
             || admin.join(backlink.trim_end_matches('\n')).canonicalize()? != self.path.join(".git")
@@ -2504,7 +2524,7 @@ impl Checkout<'_> {
     }
 
     fn admin_directory(&self, common: &Path) -> Result<PathBuf, WorkError> {
-        let link = fs::read_to_string(self.path.join(".git"))?;
+        let link = read_small_regular_file(&self.path.join(".git"))?;
         let directory = link
             .trim_end_matches('\n')
             .strip_prefix("gitdir: ")
@@ -2609,21 +2629,34 @@ fn wait_for_removal(
         .ok_or_else(|| std::io::Error::other("missing Git stderr"))?;
     fcntl_setfl(&stderr, OFlags::NONBLOCK)?;
     let deadline = Instant::now() + timeout;
-    let mut buf = [0; 4096];
     loop {
-        match stderr.read(&mut buf) {
-            Ok(len) => detail.extend_from_slice(&buf[..len.min(8192 - detail.len())]),
-            Err(error)
-                if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
-            Err(error) => return Err(error),
-        }
+        drain_stderr(&mut stderr, detail)?;
         if let Some(status) = child.try_wait()? {
+            drain_stderr(&mut stderr, detail)?;
             return Ok(status);
         }
         if Instant::now() >= deadline {
             return Err(ErrorKind::TimedOut.into());
         }
         std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn drain_stderr(
+    stderr: &mut std::process::ChildStderr,
+    detail: &mut Vec<u8>,
+) -> std::io::Result<()> {
+    let mut buf = [0; 4096];
+    loop {
+        match stderr.read(&mut buf) {
+            Ok(0) => return Ok(()),
+            Ok(len) => {
+                detail.extend_from_slice(&buf[..len.min(8192usize.saturating_sub(detail.len()))]);
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) if error.kind() == ErrorKind::WouldBlock => return Ok(()),
+            Err(error) => return Err(error),
+        }
     }
 }
 
@@ -2638,16 +2671,20 @@ fn missing(path: &Path) -> Result<bool, WorkError> {
 
 fn initializing(admin: &Path) -> Result<bool, WorkError> {
     let lock = admin.join("locked");
-    if missing(&lock)? {
-        return Ok(false);
-    }
-    let meta = lock.symlink_metadata()?;
-    Ok(meta.is_file()
-        && meta.len() <= 13
-        && matches!(
-            fs::read(&lock)?.as_slice(),
+    match read_regular_file(&lock, 13) {
+        Ok(Some(bytes)) => Ok(matches!(
+            bytes.as_slice(),
             b"initializing" | b"initializing\n"
-        ))
+        )),
+        Ok(None) => Ok(false),
+        Err(error)
+            if error.kind() == ErrorKind::NotFound
+                || error.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error()) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 #[cfg(test)]
@@ -2664,7 +2701,13 @@ mod trash_batch_tests {
         let device = directory.metadata().unwrap().dev();
         let mut reclaimed_bytes = 0;
         assert!(
-            !remove_trash_tree(&directory, device, Instant::now(), &mut reclaimed_bytes).unwrap()
+            !remove_trash_tree(
+                &directory,
+                device,
+                Some(Instant::now()),
+                &mut reclaimed_bytes,
+            )
+            .unwrap()
         );
         assert!(nested.join("file").exists());
         assert_eq!(reclaimed_bytes, 0);
@@ -2672,7 +2715,7 @@ mod trash_batch_tests {
             remove_trash_tree(
                 &directory,
                 device,
-                Instant::now() + Duration::from_secs(10),
+                Some(Instant::now() + Duration::from_secs(10)),
                 &mut reclaimed_bytes,
             )
             .unwrap()
@@ -2754,5 +2797,24 @@ mod trash_batch_tests {
             !retry.more,
             "a persistent error must back off after scanning the queue"
         );
+    }
+
+    #[test]
+    fn wait_for_removal_drains_remaining_stderr_after_exit() {
+        let mut child = Command::new("/bin/sh")
+            .args([
+                "-c",
+                "head -c 5000 /dev/zero | tr '\\0' 'x' >&2; printf 'END_MARKER' >&2; exit 1",
+            ])
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Give the child a moment to write and exit before wait_for_removal polls.
+        std::thread::sleep(Duration::from_millis(50));
+        let mut detail = Vec::new();
+        let status = wait_for_removal(&mut child, &mut detail, Duration::from_secs(5)).unwrap();
+        assert!(!status.success());
+        assert_eq!(detail.len(), 5010);
+        assert!(detail.ends_with(b"END_MARKER"));
     }
 }

@@ -718,6 +718,61 @@ fn quarantine_retention_expires_only_old_owned_directories() {
 }
 
 #[test]
+fn quarantine_and_admin_reads_reject_planted_symlinks() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    let home = tempfile::tempdir().unwrap();
+    let head = repository(&repo);
+    let worktrees = worktrees(home.path());
+
+    // Plant a symlink at checkout/.git pointing to a regular file with the gitdir content.
+    let checkout = worktrees
+        .checkout(&repo, "example/fixture", "sym-dotgit")
+        .unwrap();
+    checkout.allocate(&head).unwrap();
+    let dotgit = checkout.path().join(".git");
+    let relocated_dotgit = temp.path().join("relocated-dotgit");
+    fs::rename(&dotgit, &relocated_dotgit).unwrap();
+    std::os::unix::fs::symlink(&relocated_dotgit, &dotgit).unwrap();
+    assert!(
+        checkout.observe().is_err(),
+        "admin_directory must not follow a symlinked .git file"
+    );
+
+    // Plant a symlink at admin/gitdir pointing to a regular file with the backlink content.
+    let checkout = worktrees
+        .checkout(&repo, "example/fixture", "sym-gitdir")
+        .unwrap();
+    checkout.allocate(&head).unwrap();
+    let admin = git(checkout.path(), &["rev-parse", "--absolute-git-dir"]);
+    let admin = Path::new(admin.trim_end_matches('\n'));
+    fs::remove_file(admin.join("index")).unwrap();
+    fs::write(admin.join("locked"), "initializing").unwrap();
+    let gitdir = admin.join("gitdir");
+    let relocated_gitdir = temp.path().join("relocated-gitdir");
+    fs::rename(&gitdir, &relocated_gitdir).unwrap();
+    std::os::unix::fs::symlink(&relocated_gitdir, &gitdir).unwrap();
+    assert!(
+        checkout.quarantine_initialization(1).is_err(),
+        "quarantine_initialization must not follow a symlinked admin/gitdir"
+    );
+    assert!(checkout.path().is_dir());
+
+    // Restore admin/gitdir and plant a symlink at admin/locked pointing to "initializing".
+    fs::remove_file(&gitdir).unwrap();
+    fs::rename(&relocated_gitdir, &gitdir).unwrap();
+    let locked = admin.join("locked");
+    let relocated_locked = temp.path().join("relocated-locked");
+    fs::rename(&locked, &relocated_locked).unwrap();
+    std::os::unix::fs::symlink(&relocated_locked, &locked).unwrap();
+    assert!(
+        checkout.quarantine_initialization(1).is_err(),
+        "initializing must not follow a symlinked locked file"
+    );
+    assert!(checkout.path().is_dir());
+}
+
+#[test]
 fn retirement_preserves_a_head_changed_during_preparation() {
     struct AdvanceHead(std::sync::atomic::AtomicBool);
     impl GitPolicy for AdvanceHead {

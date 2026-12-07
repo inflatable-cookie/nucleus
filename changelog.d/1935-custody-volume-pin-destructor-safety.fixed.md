@@ -1,0 +1,1 @@
+Fixed stderr truncation during Git worktree removal, inconsistent `O_NOFOLLOW` hardening in quarantine pruning and worktree metadata reads, pin re-walk TOCTOU in pinned storage directory walks, and a panicking `Drop` implementation on `CheckoutIo` permits when the mutex is poisoned.
