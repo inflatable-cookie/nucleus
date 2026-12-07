@@ -25,12 +25,12 @@ futures-util = { version = "0.3", features = ["sink"] }
 getrandom = "0.4"
 hex = "0.4"
 log = { version = "0.4", features = ["max_level_debug"] }
-longhorn-config = { git = "https://github.com/inflatable-cookie/longhorn.git", tag = "v0.7.0" }
-longhorn-credential-keyring = { git = "https://github.com/inflatable-cookie/longhorn.git", tag = "v0.7.0" }
-longhorn-core = { git = "https://github.com/inflatable-cookie/longhorn.git", tag = "v0.7.0" }
-longhorn-git-workspace = { git = "https://github.com/inflatable-cookie/longhorn.git", tag = "v0.7.0" }
-longhorn-redact = { git = "https://github.com/inflatable-cookie/longhorn.git", tag = "v0.7.0" }
-longhorn-storage-layout = { git = "https://github.com/inflatable-cookie/longhorn.git", tag = "v0.7.0" }
+longhorn-config = { git = "https://github.com/inflatable-cookie/longhorn.git", tag = "v0.8.0" }
+longhorn-credential-keyring = { git = "https://github.com/inflatable-cookie/longhorn.git", tag = "v0.8.0" }
+longhorn-core = { git = "https://github.com/inflatable-cookie/longhorn.git", tag = "v0.8.0" }
+longhorn-git-workspace = { git = "https://github.com/inflatable-cookie/longhorn.git", tag = "v0.8.0" }
+longhorn-redact = { git = "https://github.com/inflatable-cookie/longhorn.git", tag = "v0.8.0" }
+longhorn-storage-layout = { git = "https://github.com/inflatable-cookie/longhorn.git", tag = "v0.8.0" }
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
 rusqlite = { version = "0.43", features = ["backup", "bundled"] }
 rustix = { version = "1.1", features = ["fs", "process"] }
