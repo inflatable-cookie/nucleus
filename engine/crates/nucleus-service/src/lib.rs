@@ -1462,6 +1462,20 @@ impl Service {
     #[cfg(not(test))]
     async fn sweep_released_test_temp(&self) {
         let runtime = tokio::runtime::Handle::current();
+        self.sweep_released_test_temp_with(None, move |root| {
+            runtime.block_on(nucleus_hosts::TrashCensus::capture(root.path()))
+        })
+        .await;
+    }
+
+    async fn sweep_released_test_temp_with(
+        &self,
+        barge: Option<barge::Barge>,
+        capture: impl FnOnce(&StorageDirectory) -> Result<nucleus_hosts::TrashCensus, HostError>
+        + Send
+        + 'static,
+    ) {
+        let runtime = tokio::runtime::Handle::current();
         let root = self.storage.scratch().clone();
         let state = Arc::clone(&self.state);
         let result = self
@@ -1473,6 +1487,7 @@ impl Service {
                 move |custody| {
                     root.verify().map_err(WorkError::from)?;
                     let mut census = None;
+                    let mut capture = Some(capture);
                     scratch::collect_released_test_temp(
                         &root,
                         &custody,
@@ -1482,23 +1497,29 @@ impl Service {
                             };
                             runtime.block_on(async {
                                 state.lock().await.store.row(task).is_ok_and(|row| {
-                                    row.and_then(|row| {
-                                        row.task.run().map(|run| run.launch().instance.clone())
+                                    row.is_none_or(|row| {
+                                        let active = row
+                                            .task
+                                            .run()
+                                            .is_some_and(|run| run.launch().instance == instance);
+                                        let launching = !row.task.phase().is_terminal()
+                                            && row.task.next_launch_instance().ok().as_deref()
+                                                == Some(instance);
+                                        !active && !launching
                                     })
-                                    .as_deref()
-                                        != Some(instance)
                                 })
                             })
                         },
                         |path| {
-                            let evidence = census.get_or_insert_with(|| {
-                                runtime.block_on(nucleus_hosts::TrashCensus::capture(root.path()))
-                            });
-                            evidence
-                                .as_ref()
-                                .is_ok_and(|evidence| runtime.block_on(evidence.can_remove(path)))
+                            if let Some(capture) = capture.take() {
+                                census = Some(capture(&root));
+                            }
+                            matches!(
+                                &census,
+                                Some(Ok(evidence)) if runtime.block_on(evidence.can_remove(path))
+                            )
                         },
-                        |lease| scratch::release_test_temp(&root, lease),
+                        |lease| scratch::release_test_temp_with(&root, lease, barge.as_ref()),
                     )
                 },
             )

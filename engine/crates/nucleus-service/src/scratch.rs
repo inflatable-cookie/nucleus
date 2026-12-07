@@ -19,14 +19,14 @@ use nucleus_store::planning::Lane;
 mod barge_cli;
 mod run_root;
 mod test_temp;
-#[cfg(not(test))]
 pub(super) use run_root::task_id_from_instance;
 pub(super) use run_root::{
     ReclaimReport, RunScratch, RunScratchCursor, prepare_run_scratch, sweep_run_scratch,
 };
-pub(super) use test_temp::{TestTemp, prepare_test_temp, ready_test_temp_area, recover_test_temp};
-#[cfg(not(test))]
-pub(super) use test_temp::{collect_released_test_temp, release_test_temp};
+pub(super) use test_temp::{
+    TestTemp, collect_released_test_temp, prepare_test_temp, ready_test_temp_area,
+    recover_test_temp, release_test_temp_with,
+};
 
 pub(super) const RUN_CLAIM_MARKER: &str = ".nucleus-run";
 

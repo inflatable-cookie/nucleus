@@ -255,11 +255,16 @@ logs and prompt files stay on configured scratch.
 A receipt beside the run's scratch claim freezes the selection across retries.
 `<run scratch>/tmp` stays a symlink to the Barge root for the engine's recovery,
 and is never the directory the assignment names.
-Nucleus journals Barge allocations and pins the root it assigns.
-Unpinned allocations can expire. Housekeeping retries lease release after
-run scratch is removed, the run is inactive and the Barge root has no writers.
-When eviction leaves trash or its outcome is unknown, the lease stays until
-Barge confirms its area trash is clear on the registered volume. If the root
+Nucleus journals Barge allocations and pins the root it assigns with reason
+`Nucleus test temp`. Unpinned allocations can expire. In the minute
+housekeeping sweep, once a run is inactive and the Barge root has no writers,
+Nucleus unpins (if pinned) and evicts the test temp root through Barge without
+waiting for run scratch reclaim; run scratch keeps its 7-day retention. A root
+already gone from Barge (its area or entry is not listed, or its path is missing
+on disk) counts as released and drops its lease once no trash for that root
+remains; an already-unpinned root is evicted normally. When eviction leaves
+trash for that root or its outcome is unknown, the lease stays until Barge
+confirms its area trash is clear on the registered volume. If the root
 disappears during a run, the recorded binding stays: while the volume is
 present Nucleus records the restored identity in the receipt and lease before
 it recreates the assigned path in place, and while the volume or Barge's state
