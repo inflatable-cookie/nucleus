@@ -2,7 +2,10 @@ import { z } from "zod";
 import { defineRpc } from "../shared/rpc";
 import { uiStateSchema } from "../shared/schema/state";
 import { decisionViewSchema } from "../shared/schema/decisions";
-import { checkinChoiceSchema, sequenceAuthorizationActionSchema } from "../shared/schema/lane-sequences";
+import {
+  checkinChoiceSchema,
+  sequenceAuthorizationActionSchema,
+} from "../shared/schema/lane-sequences";
 
 /**
  * Board contracts only the Rust engine answers (Spec 070 ruling 8).
@@ -13,16 +16,21 @@ import { checkinChoiceSchema, sequenceAuthorizationActionSchema } from "../share
 export const rustPlanningProjects = defineRpc({
   name: "rust.planning-projects",
   input: z.object({}).strict(),
-  output: uiStateSchema.pick({ projects: true, canEditSettings: true, repositoryBadges: true }),
+  output: uiStateSchema.pick({
+    projects: true,
+    canEditSettings: true,
+    repositoryBadges: true,
+  }),
 });
 
 /** Ruling 8: an archived project takes no new work. */
 export const rustProjectArchive = defineRpc({
   name: "rust.project.archive",
-  input: z.object({ project: z.string().min(1), archived: z.boolean() }).strict(),
+  input: z
+    .object({ project: z.string().min(1), archived: z.boolean() })
+    .strict(),
   output: z.object({ ok: z.literal(true) }).strict(),
 });
-
 
 export const rustProfileUsage = defineRpc({
   name: "rust.profile-usage",
@@ -35,12 +43,25 @@ export const rustProfileUsage = defineRpc({
     recentAssignmentRoles: true,
   }),
 });
-export const RUST_PROFILE_USAGE_KEY = ["nucleus", "rust-profile-usage"] as const;
+export const RUST_PROFILE_USAGE_KEY = [
+  "nucleus",
+  "rust-profile-usage",
+] as const;
 
 export const rustLaneSequenceAuthorization = defineRpc({
   name: "rust.lane-sequence.authorization",
-  input: z.object({
-    project: z.string(), key: z.string(), action: sequenceAuthorizationActionSchema,
-  }).strict(),
+  input: z
+    .object({
+      project: z.string(),
+      key: z.string(),
+      action: sequenceAuthorizationActionSchema,
+    })
+    .strict(),
   output: z.object({ revision: z.number().int().positive() }).strict(),
+});
+
+export const rustLaneRunwayResume = defineRpc({
+  name: "rust.lane-runway.resume",
+  input: z.object({ project: z.string(), key: z.string() }).strict(),
+  output: z.object({ ok: z.literal(true) }).strict(),
 });

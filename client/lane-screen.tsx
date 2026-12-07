@@ -26,14 +26,7 @@ import {
   type Colors,
 } from "./controls";
 import { MarkDoneConfirm, ReopenHelp } from "./lane-mark-done";
-import {
-  planningRead,
-  radius,
-  roles,
-  space,
-  toneWash,
-  type,
-} from "./design";
+import { planningRead, radius, roles, space, toneWash, type } from "./design";
 import {
   BoardCard,
   BoardCardVariantContext,
@@ -42,8 +35,7 @@ import {
 import { Pill } from "./planning-roadmap";
 import { PageSentinel } from "./board/page-sentinel";
 import { Markdown } from "./markdown";
-import { LaneSequenceControls, LaneSequenceProgress } from "./lane-sequence";
-import type { SequenceAuthorizationAction } from "../shared/schema/lane-sequences";
+import { LaneRunwayProgress } from "./lane-sequence";
 
 /** The latest document as read. `null` is a lane with no document yet; `undefined` is not loaded. */
 export type LaneDocumentRead = {
@@ -259,7 +251,7 @@ export function LaneScreen({
   onSelectProject,
   onSetStatus,
   onOpenTask,
-  onSequenceAuthorization,
+  onRunwayResume,
   c,
 }: {
   lane: LaneView;
@@ -289,8 +281,11 @@ export function LaneScreen({
   onRetryLeads?: () => void;
   onSelectProject?: (key: string) => void;
   onOpenTask?: (id: string) => void;
-  onSequenceAuthorization?: (action: SequenceAuthorizationAction) => Promise<unknown>;
-  onSetStatus?: (status: "active" | "done" | "abandoned", note?: string) => void;
+  onRunwayResume?: () => Promise<unknown>;
+  onSetStatus?: (
+    status: "active" | "done" | "abandoned",
+    note?: string,
+  ) => void;
   c: Colors;
 }) {
   const r = roles(c);
@@ -647,7 +642,8 @@ export function LaneScreen({
             </Text>
             <Text style={meta}>
               Version {current.version}
-              {current.createdAt && Number.isFinite(Date.parse(current.createdAt))
+              {current.createdAt &&
+              Number.isFinite(Date.parse(current.createdAt))
                 ? ` · edited ${decisionAge(current.createdAt)}`
                 : ""}
             </Text>
@@ -792,9 +788,11 @@ export function LaneScreen({
         <Text style={meta}>
           Version {past.version}
           {past.document.author ? ` · ${past.document.author}` : ""}
-          {past.document.createdAt && Number.isFinite(Date.parse(past.document.createdAt))
+          {past.document.createdAt &&
+          Number.isFinite(Date.parse(past.document.createdAt))
             ? ` · ${formatLocalDateTime(past.document.createdAt)}`
-            : ""} · not the latest
+            : ""}{" "}
+          · not the latest
         </Text>
         <Markdown text={past.document.text} c={c} />
       </View>
@@ -1086,9 +1084,7 @@ export function LaneScreen({
             {context?.doneWhen || "Not set"}
           </Text>
           {lane.keep && (
-            <View
-              style={{ paddingTop: space.xxs }}
-            >
+            <View style={{ paddingTop: space.xxs }}>
               <Text selectable style={{ ...text, color: r.muted }}>
                 <Text style={{ color: r.foreground, fontWeight: "500" }}>
                   Why it’s still open:{" "}
@@ -1119,16 +1115,16 @@ export function LaneScreen({
           </View>
         </View>
       )}
-      {lane.sequence && (
+      {lane.runway && (
         <View style={box}>
-          {sectionTitle("Sequence")}
-          <LaneSequenceProgress sequence={lane.sequence} onOpenTask={onOpenTask} c={c} />
-          {open && onSequenceAuthorization && (
-            <LaneSequenceControls
-              key={JSON.stringify([lane.sequence.revision, lane.sequence.authorization?.id, lane.sequence.authorization?.state, lane.sequence.barrier])}
-              sequence={lane.sequence} onChange={onSequenceAuthorization} c={c}
-            />
-          )}
+          {sectionTitle("Runway")}
+          <LaneRunwayProgress
+            runway={lane.runway}
+            onOpenTask={onOpenTask}
+            c={c}
+            detail
+            onResume={open ? onRunwayResume : undefined}
+          />
         </View>
       )}
       {inFlight}
@@ -1281,7 +1277,11 @@ export function LaneScreen({
                       text={statusWord[status]}
                       label={`Set lane ${lane.key} ${status}`}
                       disabled={busy}
-                      onPress={() => status === "active" ? onSetStatus(status) : setClosing(status)}
+                      onPress={() =>
+                        status === "active"
+                          ? onSetStatus(status)
+                          : setClosing(status)
+                      }
                     />
                   ))}
               </View>

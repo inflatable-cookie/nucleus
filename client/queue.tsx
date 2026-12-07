@@ -16,7 +16,7 @@ import {
   useProjectScope,
 } from "./project-scope-controls";
 import { useProjectSelectorActions } from "./project-selector-actions";
-import { rustLaneSequenceAuthorization, rustPlanningProjects } from "./rust-contracts";
+import { rustLaneRunwayResume, rustPlanningProjects } from "./rust-contracts";
 import { ProjectManagementView } from "./project-management-view";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as api from "../shared/contracts";
@@ -172,19 +172,27 @@ export function MainSurface({
   // The revisioned board read (Contract 007) lives in the shared board-state
   // hook, so every surface hydrates from one projection and panel mounts never
   // wait for their own poll.
-  const { stateQuery, state } = useBoardState(!(rustBoard && view === "planning"));
+  const { stateQuery, state } = useBoardState(
+    !(rustBoard && view === "planning"),
+  );
   const fetchProjects = useRpc(rustPlanningProjects);
-  const setSequenceAuthorization = useRpc(rustLaneSequenceAuthorization);
+  const resumeRunway = useRpc(rustLaneRunwayResume);
   const planningProjectQuery = useQuery({
     queryKey: ["nucleus", "planning-projects"],
     queryFn: () => fetchProjects({}),
     enabled: Boolean(rustBoard && view === "planning"),
     staleTime: Infinity,
   });
-  const planningProjectRows = rustBoard ? planningProjectQuery.data?.projects : state?.projects;
+  const planningProjectRows = rustBoard
+    ? planningProjectQuery.data?.projects
+    : state?.projects;
   const planningActive = Boolean(rustBoard && view === "planning");
-  const projectPermissions = planningActive ? planningProjectQuery.data?.canEditSettings : state?.canEditSettings;
-  const repositoryBadges = planningActive ? planningProjectQuery.data?.repositoryBadges : state?.repositoryBadges;
+  const projectPermissions = planningActive
+    ? planningProjectQuery.data?.canEditSettings
+    : state?.canEditSettings;
+  const repositoryBadges = planningActive
+    ? planningProjectQuery.data?.repositoryBadges
+    : state?.repositoryBadges;
   const { surfaceScope, saveSurfaceScope, unresolvedScope } =
     useSavedScope(!workspaceBoard);
   const [panelScope, setPanelScope] = usePanelScope(
@@ -217,7 +225,9 @@ export function MainSurface({
   const planWrites = useRef(new Set<string>());
   const [savingPlans, setSavingPlans] = useState<Set<string>>(new Set());
   const [planEdits, setPlanEdits] = useState<Record<string, PlanEdit>>({});
-  const [planSavedVersions, setPlanSavedVersions] = useState<Record<string, number>>({});
+  const [planSavedVersions, setPlanSavedVersions] = useState<
+    Record<string, number>
+  >({});
   // The last failed save per project. The draft stays; the section says why it was not saved.
   const [planSaveErrors, setPlanSaveErrors] = useState<Record<string, string>>(
     {},
@@ -251,13 +261,23 @@ export function MainSurface({
   const selectorCounts = useMemo(
     () =>
       rustTasks.data
-        ? rustSelectorCounts((planningActive ? planningProjectRows : state?.projects) ?? [], rustTasks.data)
+        ? rustSelectorCounts(
+            (planningActive ? planningProjectRows : state?.projects) ?? [],
+            rustTasks.data,
+          )
         : (state?.queuedCounts ?? []),
-    [rustTasks.data, state?.projects, state?.queuedCounts, planningActive, planningProjectRows],
+    [
+      rustTasks.data,
+      state?.projects,
+      state?.queuedCounts,
+      planningActive,
+      planningProjectRows,
+    ],
   );
   // The selector's row actions (nucleus#1430) refresh the board after each save; Remove opens the shared removal dialog below.
   const projectSelector = useProjectSelectorActions(
-    () => planningActive ? planningProjectQuery.refetch() : stateQuery.refetch(),
+    () =>
+      planningActive ? planningProjectQuery.refetch() : stateQuery.refetch(),
     projectPermissions === true,
   );
   const [removingProject, setRemovingProject] = useState<api.Project | null>(
@@ -274,7 +294,8 @@ export function MainSurface({
   } = records;
   const projectActivity = useMemo(
     () =>
-      (view === "planning" ? planningProjectRows : state?.projects) && rustTasks.data
+      (view === "planning" ? planningProjectRows : state?.projects) &&
+      rustTasks.data
         ? rustProjectActivity(
             (view === "planning" ? planningProjectRows : state?.projects) ?? [],
             rustTasks.data,
@@ -330,8 +351,12 @@ export function MainSurface({
             tasks: rustTasks.data,
             plans: planQuery.data?.map((plan) => ({
               ...plan,
-              laneViews: plan.laneViews?.map((lane) =>
-                lanes.find((item) => item.key === lane.key && item.project === plan.project) ?? lane,
+              laneViews: plan.laneViews?.map(
+                (lane) =>
+                  lanes.find(
+                    (item) =>
+                      item.key === lane.key && item.project === plan.project,
+                  ) ?? lane,
               ),
             })),
           })
@@ -370,7 +395,8 @@ export function MainSurface({
   // Stale saved keys (a removed project) drop out, so every view treats them alike.
   // The selection is the only filter state (nucleus#1476): an empty selection shows
   // all projects in every scoped view, and clearing the last project restores them.
-  const scopeProjects = (planningActive ? planningProjectRows : state?.projects) ?? [];
+  const scopeProjects =
+    (planningActive ? planningProjectRows : state?.projects) ?? [];
   const selection = effectiveSelection(scopeProjects, scope.projects);
   const projectForRepository = (repoPath: string, origin?: string | null) =>
     (planningActive ? planningProjectRows : state?.projects)?.find((project) =>
@@ -465,11 +491,15 @@ export function MainSurface({
     lanes.find(
       (lane) =>
         lane.key === key &&
-        laneProjects(lane, scopeProjects).some((owner) => owner.key === project),
+        laneProjects(lane, scopeProjects).some(
+          (owner) => owner.key === project,
+        ),
     )?.title ?? key;
   /** A project's T3 badge, from its first repository with one. */
   const itemBadge = (key: string) => {
-    const project = (planningActive ? planningProjectRows : state?.projects)?.find((candidate) => candidate.key === key);
+    const project = (
+      planningActive ? planningProjectRows : state?.projects
+    )?.find((candidate) => candidate.key === key);
     const path = project?.repositories.find(
       (repo) => repo.path && repositoryBadges?.[repo.path],
     )?.path;
@@ -480,8 +510,14 @@ export function MainSurface({
   // A raw schema dump never reaches the header (nucleus#1141).
   const failedRead = (
     [
-      ["Board state", rustBoard && view === "planning" ? null : stateQuery.error],
-      ["Projects", rustBoard && view === "planning" ? planningProjectQuery.error : null],
+      [
+        "Board state",
+        rustBoard && view === "planning" ? null : stateQuery.error,
+      ],
+      [
+        "Projects",
+        rustBoard && view === "planning" ? planningProjectQuery.error : null,
+      ],
       ["Leads", leadsQuery.error],
       ["Decisions", decisionsQuery.error],
       ["Plans", planQuery.error],
@@ -501,120 +537,116 @@ export function MainSurface({
     rustTaskId || selectedLeadId || openPapercutId || openDecisionId,
   );
   const lanePanel = (showProject: (project: string) => boolean) =>
-  planningLaneRecord && planningLaneRef ? (
-    <LaneScreen
-      key={JSON.stringify([
-        planningLaneRef.project,
-        planningLaneRef.key,
-      ])}
-      lane={planningLaneRecord}
-      project={planningLaneRef.project}
-      compact={compact}
-      projects={(planningActive ? planningProjectRows : state?.projects) ?? []}
-      plans={(planQuery.data ?? []).filter(
-        ({ project }) =>
-          !planningLaneRecord.project ||
-          project === planningLaneRef.project,
-      )}
-      busy={busy}
-      canEdit
-      doc={{
-        data: documentQuery.data,
-        error: documentQuery.error
-          ? planMessage(documentQuery.error)
-          : undefined,
-      }}
-      draft={laneDraft}
-      onDraft={setLaneDraft}
-      onSaveDocument={async ({ version, text }) => {
-        // The save is for the lane that was open when it was submitted.
-        await saveLaneDocument({
-          ...planningLaneRef,
-          version,
-          text,
-          author: "operator (board)",
-        });
-        void queryClient.invalidateQueries({
-          queryKey: ["nucleus", "lane-document"],
-        });
-      }}
-      onSaved={(saved) =>
-        setLaneDraft((current) => draftAfterSave(current, saved))
-      }
-      onOpenTask={selectRustTask}
-      onSequenceAuthorization={async (action) => {
-        try {
-          await setSequenceAuthorization({ ...planningLaneRef, action });
-        } finally {
-          void queryClient.invalidateQueries({ queryKey: ["nucleus", "plans"] });
+    planningLaneRecord && planningLaneRef ? (
+      <LaneScreen
+        key={JSON.stringify([planningLaneRef.project, planningLaneRef.key])}
+        lane={planningLaneRecord}
+        project={planningLaneRef.project}
+        compact={compact}
+        projects={
+          (planningActive ? planningProjectRows : state?.projects) ?? []
         }
-      }}
-      onRetryDocument={() => void documentQuery.refetch()}
-      readVersion={(version) =>
-        fetchLaneDocument({
-          ...planningLaneRef,
-          version,
-        })
-      }
-      tasks={{
-        total: rustLaneTasks?.length,
-        error: Boolean(rustTasks.error),
-        rows: rustBoard ? (
-          <RustListRows
-            c={c}
-            view="working"
-            rust={{ ...rustListProps, tasks: rustLaneTasks }}
-          />
-        ) : undefined,
-      }}
-      leads={{
-        items: leadsQuery.data
-          ? boardLeads.filter((lead) => laneCards.has(lead))
-          : undefined,
-        error: leadsQuery.error
-          ? planMessage(leadsQuery.error)
-          : undefined,
-      }}
-      onRetryLeads={() => void leadsQuery.refetch()}
-      onOpenLead={(lead) => {
-        if (isPapercut(lead))
-          selectPapercut(lead.id, lead.projectKey);
-        else
-          selectLead(
-            lead.id,
-            {
-              key: planningLaneRecord.key,
-              title: planningLaneRecord.title,
-            },
-            lead.projectKey,
-          );
-      }}
-      onSelectProject={(project) => {
-        if (!showProject(project))
-          showLanePlan(project);
-      }}
-      onSetStatus={(status, note) =>
-        void act(() =>
-          changeLaneStatus({
+        plans={(planQuery.data ?? []).filter(
+          ({ project }) =>
+            !planningLaneRecord.project || project === planningLaneRef.project,
+        )}
+        busy={busy}
+        canEdit
+        doc={{
+          data: documentQuery.data,
+          error: documentQuery.error
+            ? planMessage(documentQuery.error)
+            : undefined,
+        }}
+        draft={laneDraft}
+        onDraft={setLaneDraft}
+        onSaveDocument={async ({ version, text }) => {
+          // The save is for the lane that was open when it was submitted.
+          await saveLaneDocument({
             ...planningLaneRef,
-            status,
-            note,
-          }),
-        )
-      }
-      c={c}
-    />
-  ) : (
-    <View
-      style={{
-        alignItems: "center",
-        justifyContent: "center",
-        padding: space.lg,
-      }}
-    >
-      <Text style={muted(c)}>Select a lane from the plan.</Text>
-    </View>
-  );
+            version,
+            text,
+            author: "operator (board)",
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ["nucleus", "lane-document"],
+          });
+        }}
+        onSaved={(saved) =>
+          setLaneDraft((current) => draftAfterSave(current, saved))
+        }
+        onOpenTask={selectRustTask}
+        onRunwayResume={async () => {
+          try {
+            await resumeRunway({ ...planningLaneRef });
+          } finally {
+            void queryClient.invalidateQueries({
+              queryKey: ["nucleus", "plans"],
+            });
+          }
+        }}
+        onRetryDocument={() => void documentQuery.refetch()}
+        readVersion={(version) =>
+          fetchLaneDocument({
+            ...planningLaneRef,
+            version,
+          })
+        }
+        tasks={{
+          total: rustLaneTasks?.length,
+          error: Boolean(rustTasks.error),
+          rows: rustBoard ? (
+            <RustListRows
+              c={c}
+              view="working"
+              rust={{ ...rustListProps, tasks: rustLaneTasks }}
+            />
+          ) : undefined,
+        }}
+        leads={{
+          items: leadsQuery.data
+            ? boardLeads.filter((lead) => laneCards.has(lead))
+            : undefined,
+          error: leadsQuery.error ? planMessage(leadsQuery.error) : undefined,
+        }}
+        onRetryLeads={() => void leadsQuery.refetch()}
+        onOpenLead={(lead) => {
+          if (isPapercut(lead)) selectPapercut(lead.id, lead.projectKey);
+          else
+            selectLead(
+              lead.id,
+              {
+                key: planningLaneRecord.key,
+                title: planningLaneRecord.title,
+              },
+              lead.projectKey,
+            );
+        }}
+        onSelectProject={(project) => {
+          if (!showProject(project)) showLanePlan(project);
+        }}
+        onSetStatus={(status, note) =>
+          void act(() =>
+            changeLaneStatus({
+              ...planningLaneRef,
+              status,
+              note,
+            }),
+          )
+        }
+        c={c}
+      />
+    ) : (
+      <View
+        style={{
+          alignItems: "center",
+          justifyContent: "center",
+          padding: space.lg,
+        }}
+      >
+        <Text style={muted(c)}>Select a lane from the plan.</Text>
+      </View>
+    );
   const detail =
     rustTaskId && rustBoard ? (
       <RustTaskDialog
@@ -739,7 +771,9 @@ export function MainSurface({
   );
   const filter = (
     <ProjectSelector
-      projects={(view === "planning" ? planningProjectRows : state?.projects) ?? []}
+      projects={
+        (view === "planning" ? planningProjectRows : state?.projects) ?? []
+      }
       {...selectorInputs}
       value={scope.projects}
       // The picker commits the selection it reports, and an empty pick
@@ -750,9 +784,7 @@ export function MainSurface({
       }
       projectActions={{
         ...projectSelector.actions,
-        ...(projectPermissions === true
-          ? { remove: setRemovingProject }
-          : {}),
+        ...(projectPermissions === true ? { remove: setRemovingProject } : {}),
       }}
       onOpenChange={setScopeOpen}
       compact={narrow}
@@ -857,7 +889,9 @@ export function MainSurface({
                 plansError={planMessage(planQuery.error ?? planQuery.stale)}
                 lanesLoading={
                   planQuery.isLoading ||
-                  (rustBoard ? planningProjectQuery.isLoading : !state && !stateQuery.error) ||
+                  (rustBoard
+                    ? planningProjectQuery.isLoading
+                    : !state && !stateQuery.error) ||
                   Boolean(rustBoard && rustTasks.isLoading)
                 }
                 lanesError={planMessage(
@@ -883,7 +917,9 @@ export function MainSurface({
                       : undefined,
                     // A failed refresh marks only the projects it failed for; a whole-list
                     // failure marks every project, and each keeps its last version.
-                    error: failedPlans?.[project.key] ?? planMessage(planQuery.error ?? planQuery.stale),
+                    error:
+                      failedPlans?.[project.key] ??
+                      planMessage(planQuery.error ?? planQuery.stale),
                   };
                 })}
                 edits={planEdits}
@@ -904,8 +940,13 @@ export function MainSurface({
                   setSavingPlans(new Set(planWrites.current));
                   void (async () => {
                     try {
-                      const saved = await savePlan(planSaveInput(project, edit, "operator (board)"));
-                      setPlanSavedVersions((versions) => ({ ...versions, [project]: saved.version }));
+                      const saved = await savePlan(
+                        planSaveInput(project, edit, "operator (board)"),
+                      );
+                      setPlanSavedVersions((versions) => ({
+                        ...versions,
+                        [project]: saved.version,
+                      }));
                       dropPlanEdit(project);
                     } catch (error) {
                       setPlanSaveErrors((errors) => ({
@@ -915,7 +956,10 @@ export function MainSurface({
                     } finally {
                       planWrites.current.delete(project);
                       setSavingPlans(new Set(planWrites.current));
-                      void queryClient.invalidateQueries({ queryKey: ["nucleus", "plans"], exact: true });
+                      void queryClient.invalidateQueries({
+                        queryKey: ["nucleus", "plans"],
+                        exact: true,
+                      });
                     }
                   })();
                 }}
@@ -935,9 +979,18 @@ export function MainSurface({
                 columns={overviewColumns}
                 narrowWidth={narrow && panelWidth > 0 ? panelWidth : null}
                 badge={itemBadge}
-                rust={{ ...rustListProps, onSelect: (id) => { setPlanningStep("plan"); selectRustTask(id); } }}
+                rust={{
+                  ...rustListProps,
+                  onSelect: (id) => {
+                    setPlanningStep("plan");
+                    selectRustTask(id);
+                  },
+                }}
                 lanes={{
-                  selected: planningStep === "lane" && planningLaneProject ? { key: planningLane, project: planningLaneProject } : null,
+                  selected:
+                    planningStep === "lane" && planningLaneProject
+                      ? { key: planningLane, project: planningLaneProject }
+                      : null,
                   onSelect: (key, project) => {
                     setRustTaskId(null);
                     setSelectedLeadId(null);
@@ -955,8 +1008,14 @@ export function MainSurface({
                         }
                       : null,
                   repositoryBadges: state?.repositoryBadges,
-                  onSelectLead: (id, project) => { setPlanningStep("plan"); selectLead(id, null, project); },
-                  onSelectPapercut: (id, project) => { setPlanningStep("plan"); selectPapercut(id, project); },
+                  onSelectLead: (id, project) => {
+                    setPlanningStep("plan");
+                    selectLead(id, null, project);
+                  },
+                  onSelectPapercut: (id, project) => {
+                    setPlanningStep("plan");
+                    selectPapercut(id, project);
+                  },
                 }}
               />
             ) : (
@@ -1013,11 +1072,23 @@ export function MainSurface({
             )}
           </View>
           {!inlineDetail && detail}
-          {view === "projects" && planningStep === "lane" && planningLaneRef && !detail && (
-            <Dialog c={c} title="Lane" label="Lane detail" closeLabel="Close" bodyLabel="Planning lane" backdropLabel="Close detail" wide onClose={() => setPlanningStep("plan")}>
-              {lanePanel(() => false)}
-            </Dialog>
-          )}
+          {view === "projects" &&
+            planningStep === "lane" &&
+            planningLaneRef &&
+            !detail && (
+              <Dialog
+                c={c}
+                title="Lane"
+                label="Lane detail"
+                closeLabel="Close"
+                bodyLabel="Planning lane"
+                backdropLabel="Close detail"
+                wide
+                onClose={() => setPlanningStep("plan")}
+              >
+                {lanePanel(() => false)}
+              </Dialog>
+            )}
         </BoardHeader>
         {narrow && menuOpen && (
           <Modal

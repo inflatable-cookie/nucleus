@@ -326,6 +326,23 @@ pub(crate) struct PlanView {
     pub(crate) stalled_runways: u32,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) sequences: BTreeMap<String, BoardLaneSequence>,
+    pub(crate) runways: BTreeMap<String, BoardRunway>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct BoardRunway {
+    #[serde(flatten)]
+    runway: LaneRunway,
+    tasks: Vec<BoardRunwayTask>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BoardRunwayTask {
+    id: String,
+    phase_id: Option<String>,
+    reference: String,
+    phase: nucleus_core::Phase,
 }
 
 #[derive(Serialize)]
@@ -413,6 +430,36 @@ pub(crate) fn build_plan_view(
             Ok::<_, nucleus_store::StoreError>((key, BoardLaneSequence { sequence, tasks }))
         })
         .collect::<Result<_, _>>()?;
+    let mut runways = BTreeMap::new();
+    let mut links: BTreeMap<String, Vec<BoardRunwayTask>> = BTreeMap::new();
+    for row in state.store.list()?.readable {
+        let id = &row.task.identity().id;
+        if let Some(link) = state.store.task_runway_link(id)?
+            && link.project_id == project
+        {
+            links
+                .entry(link.lane_key)
+                .or_default()
+                .push(BoardRunwayTask {
+                    id: id.clone(),
+                    phase_id: link.phase_id,
+                    reference: row.task.identity().reference.clone(),
+                    phase: row.task.phase(),
+                });
+        }
+    }
+    for lane in &documents {
+        let runway = state.store.lane_runway(project, &lane.key)?;
+        if runway.state != nucleus_store::planning::RunwayState::None {
+            runways.insert(
+                lane.key.clone(),
+                BoardRunway {
+                    runway,
+                    tasks: links.remove(&lane.key).unwrap_or_default(),
+                },
+            );
+        }
+    }
     Ok(PlanView {
         plan,
         documents,
@@ -421,6 +468,7 @@ pub(crate) fn build_plan_view(
         idle,
         stalled_runways: state.store.stalled_runway_count(project)?,
         sequences,
+        runways,
     })
 }
 

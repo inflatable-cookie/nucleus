@@ -1,174 +1,141 @@
 import React, { useState } from "react";
 import { Text, View } from "react-native";
-import { sequenceProgress } from "../shared/lane-sequence";
-import type {
-  LaneSequence,
-  PeerTarget,
-  SequenceAuthorizationAction,
-} from "../shared/schema/lane-sequences";
-import { Button, TextLink, muted, type Colors } from "./controls";
+import { Button, LabelHelp, TextLink, muted, type Colors } from "./controls";
 import { roles, space } from "./design";
 import { errorText } from "./error-text";
-import { rustPhaseLabels } from "./web/rust-board";
-
-const stepLabels: Record<LaneSequence["steps"][number]["status"], string> = {
-  pending: "Upcoming",
-  active: "In progress",
-  halted: "Halted",
-  reached: "Reached",
-  done: "Done",
+const runwayStates: Record<
+  import("../shared/schema/lanes").LaneRunway["state"],
+  string
+> = {
+  ready: "Ready",
+  running: "Running",
+  waiting_at_gate: "Waiting at gate",
+  paused: "Paused",
+  drained: "Drained",
 };
 
-export function PeerTargets({ targets, c }: { targets: PeerTarget[]; c: Colors }) {
-  return targets.map((target) => {
-    const { taskReference, state, reason } = target.progress;
-    const id = target.type === "lead" ? target.leadId : target.taskId;
-    const label =
-      target.type === "lead"
-        ? `${target.projectId} lead ${target.leadId}${taskReference ? ` → ${taskReference}` : ""}`
-        : taskReference ?? `${target.projectId} task ${target.taskId}`;
-    return (
-      <Text key={`${target.type}/${target.projectId}/${id}`} style={muted(c)}>
-        {label} · {state.replaceAll("_", " ")}{reason ? ` · ${reason}` : ""}
-      </Text>
-    );
-  });
-}
-
-export function LaneSequenceProgress({
-  sequence,
+export function LaneRunwayProgress({
+  runway,
   c,
   onOpenTask,
+  detail = false,
+  onResume,
 }: {
-  sequence: LaneSequence;
+  runway: import("../shared/schema/lanes").LaneRunway;
   c: Colors;
   onOpenTask?: (id: string) => void;
-}) {
-  const { wait, boundary, active } = sequenceProgress(sequence);
-  const r = roles(c);
-  return (
-    <View accessibilityLabel="Lane sequence" style={{ gap: space.xs }}>
-      <View style={{ gap: space.xxs }}>
-        <Text
-          style={{
-            color:
-              wait === "Halted" || sequence.status === "reached"
-                ? r.warning
-                : r.foreground,
-            fontWeight: "600",
-          }}
-        >
-          {wait}
-        </Text>
-        {active && <Text style={muted(c)}>Authorized up to {boundary}</Text>}
-        {sequence.handoff && (
-          <Text style={muted(c)}>Discuss in the planner thread</Text>
-        )}
-      </View>
-      {sequence.steps.map((step) => {
-        const waiting = step.leads.filter((lead) => !lead.taskId).length;
-        const status =
-          step.id === sequence.barrier &&
-          (wait === "Paused" || wait === "Waiting for peer work")
-            ? wait
-            : stepLabels[step.status];
-        return (
-          <View
-            key={step.id}
-            style={{
-              gap: space.xxs,
-              paddingTop: space.xs,
-              borderTopWidth: 1,
-              borderColor: r.hairline,
-            }}
-          >
-            <Text style={{ color: r.foreground }}>
-              {step.type === "checkpoint" ? "Checkpoint" : "Stage"} ·{" "}
-              {step.title}
-            </Text>
-            <Text style={muted(c)}>{status}</Text>
-            {step.id === sequence.barrier &&
-              (sequence.status === "reached" || sequence.status === "halted") &&
-              step.instructions.trim() !== "" && (
-                <Text style={{ color: r.foreground }}>
-                  {step.instructions}
-                </Text>
-              )}
-            {step.targets && <PeerTargets targets={step.targets} c={c} />}
-            {step.leads.map(({ taskId }) => {
-              if (!taskId) return null;
-              const task = sequence.tasks[taskId];
-              const text = task
-                ? `${task.reference} · ${rustPhaseLabels[task.phase]}`
-                : "Linked task · status unavailable";
-              return onOpenTask ? (
-                <TextLink
-                  key={taskId}
-                  c={c}
-                  text={text}
-                  onPress={() => onOpenTask(taskId)}
-                />
-              ) : (
-                <Text key={taskId} style={muted(c)}>
-                  {text}
-                </Text>
-              );
-            })}
-            {waiting > 0 && (
-              <Text style={muted(c)}>
-                {waiting} {waiting === 1 ? "lead" : "leads"} awaiting promotion
-              </Text>
-            )}
-          </View>
-        );
-      })}
-    </View>
-  );
-}
-
-export function LaneSequenceControls({
-  sequence,
-  onChange,
-  c,
-}: {
-  sequence: LaneSequence;
-  onChange: (action: SequenceAuthorizationAction) => Promise<unknown>;
-  c: Colors;
+  detail?: boolean;
+  onResume?: () => Promise<unknown>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [submitted, setSubmitted] = useState("");
-  const { action, boundary } = sequenceProgress(sequence);
-  if (!action) return null;
-  const key = JSON.stringify(action);
-  const change = async () => {
+  const [submitted, setSubmitted] = useState<string | null>(null);
+  const current = runway.items.find((item) => item.status === "current");
+  const wave = runway.tasks.filter((task) =>
+    ["queued", "working", "reviewing", "merging"].includes(task.phase),
+  );
+  const items = detail
+    ? runway.items
+    : runway.items.filter((item) => item.status === "pending").slice(0, 3);
+  const resume = async () => {
+    if (!onResume) return;
     setBusy(true);
+    setSubmitted(current?.id ?? null);
     setError("");
     try {
-      await onChange(action);
-      setSubmitted(key);
+      await onResume();
     } catch (failure) {
-      setError(errorText(failure));
+      setError(`${errorText(failure)} Refresh the lane before trying again.`);
     } finally {
       setBusy(false);
     }
   };
-  return (
-    <View style={{ alignItems: "flex-start", gap: space.xxs }}>
-      <Button
+  const taskLink = (task: (typeof runway.tasks)[number]) =>
+    onOpenTask ? (
+      <TextLink
+        key={task.id}
         c={c}
-        text={action.kind === "revoke" ? "Revoke" : "Go ahead"}
-        label={
-          action.kind === "revoke"
-            ? "Revoke sequence authorization"
-            : `Go ahead up to ${boundary}`
-        }
-        disabled={busy || submitted === key}
-        onPress={() => void change()}
+        text={task.reference}
+        onPress={() => onOpenTask(task.id)}
       />
-      {action.kind === "authorize" && (
-        <Text style={muted(c)}>Authorize up to {boundary}</Text>
+    ) : (
+      <Text key={task.id} style={muted(c)}>
+        {task.reference}
+      </Text>
+    );
+  return (
+    <View accessibilityLabel="Lane runway" style={{ gap: space.xs }}>
+      <Text style={{ color: roles(c).foreground, fontWeight: "600" }}>
+        {runwayStates[runway.state]}
+      </Text>
+      {current && (
+        <Text style={muted(c)}>
+          {current.type === "phase" ? "Current phase" : "Current gate"} ·{" "}
+          {current.title}
+        </Text>
       )}
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
+        {current?.type === "gate" && (
+          <LabelHelp c={c} label="Gate" text="This lane is at a gate." />
+        )}
+        {runway.stalled && (
+          <LabelHelp
+            c={c}
+            label="Stalled"
+            text="The planner has not acted on the lane wake."
+          />
+        )}
+        {runway.churn && (
+          <LabelHelp
+            c={c}
+            label="Churn"
+            text="This phase has used at least eight tasks or four waves."
+          />
+        )}
+      </View>
+      <Text style={muted(c)}>Wave in flight · {wave.length}</Text>
+      {wave.map(taskLink)}
+      {items.map((item) => (
+        <View key={item.id} style={{ gap: space.xxs }}>
+          <Text style={{ color: roles(c).foreground }}>
+            {detail
+              ? `${item.status === "done" ? "Done" : item.status === "current" ? "Current" : "Pending"} · `
+              : "Next · "}
+            {item.title}
+          </Text>
+          {detail && item.intent && <Text style={muted(c)}>{item.intent}</Text>}
+          {detail &&
+            runway.tasks
+              .filter((task) => task.phaseId === item.id)
+              .map(taskLink)}
+        </View>
+      ))}
+      {detail && runway.history.length > 0 && (
+        <View style={{ gap: space.xxs }}>
+          <Text style={{ color: roles(c).foreground, fontWeight: "600" }}>
+            Edit history
+          </Text>
+          {runway.history.map((edit, index) => (
+            <Text key={`${edit.atMs}-${index}`} style={muted(c)}>
+              {edit.actor} · {new Date(edit.atMs).toLocaleString()} ·{" "}
+              {edit.summary}
+            </Text>
+          ))}
+        </View>
+      )}
+      {detail &&
+        onResume &&
+        runway.state === "waiting_at_gate" &&
+        current?.type === "gate" &&
+        (current.kind === "ui_check" || current.kind === "decision") && (
+          <Button
+            c={c}
+            text="Resume"
+            label="Resume lane at gate"
+            disabled={busy || submitted === current?.id}
+            onPress={() => void resume()}
+          />
+        )}
       {error && (
         <Text accessibilityRole="alert" style={{ color: roles(c).danger }}>
           {error}
