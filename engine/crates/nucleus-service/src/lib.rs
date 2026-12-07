@@ -204,9 +204,11 @@ pub enum ServiceError {
     TellReply,
     #[error("watching a task requires a verified planner thread or active run ticket")]
     WatchAgentRequired,
-    #[error("the task is not an earlier phase in this run's lane runway")]
+    #[error(
+        "the task is not an earlier phase in this run's lane runway or a recorded prerequisite"
+    )]
     StageReportScope,
-    #[error("the earlier phase has no delivered report")]
+    #[error("the task has no delivered report")]
     StageReportUndelivered,
     #[error("no project named {0}. Use a registered project ID, name or repository.")]
     TellUnknownProject(String),

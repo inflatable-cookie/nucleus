@@ -3,7 +3,7 @@ use serde::Serialize;
 
 use crate::{Service, ServiceError, State};
 
-/// The delivered report of an earlier phase in the caller's lane runway.
+/// The delivered report of an earlier phase or prerequisite of the caller.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StageReport {
@@ -60,8 +60,8 @@ fn delivered(state: &State, task: &Task) -> Result<Option<StageDelivery>, Servic
 }
 
 impl Service {
-    /// References of the tasks in the nearest earlier phase of this task's lane
-    /// runway that delivered a report. The role prompt names these for `stage-report`.
+    /// Delivered tasks in the nearest earlier phase and delivered prerequisites.
+    /// The role prompt names these for `stage-report`.
     pub(crate) fn predecessor_references(
         &self,
         state: &State,
@@ -83,13 +83,22 @@ impl Service {
                 references.push(predecessor.reference().into_owned());
             }
         }
+        for id in state
+            .store
+            .dependencies(&task.identity().id)?
+            .before_dispatch
+        {
+            let prerequisite = self.lookup(state, &id)?;
+            let reference = prerequisite.reference().into_owned();
+            if !references.contains(&reference) && delivered(state, &prerequisite.task)?.is_some() {
+                references.push(reference);
+            }
+        }
         Ok(references)
     }
 
-    /// Read an earlier phase's delivered report for a run bound to a later phase
-    /// of the same lane runway. The read is authenticated by the run ticket and
-    /// grants nothing else. Tasks outside that runway, later phases and phases
-    /// without a delivered report are refused.
+    /// Read a delivered report from an earlier phase or a recorded prerequisite.
+    /// The run ticket authenticates the read and grants nothing else.
     pub(crate) async fn stage_report_with_ticket(
         &self,
         task_id: &str,
@@ -107,7 +116,10 @@ impl Service {
             .resolve_watch_reference(&state, selector, Some(default_repo))
             .map_err(|_| ServiceError::StageReportScope)?;
         let earlier = state.store.earlier_phase_tasks(task_id)?;
-        if !earlier.iter().any(|phase_task| phase_task.task_id == id) {
+        let dependencies = state.store.dependencies(task_id)?;
+        if !earlier.iter().any(|phase_task| phase_task.task_id == id)
+            && !dependencies.before_dispatch.contains(&id)
+        {
             return Err(ServiceError::StageReportScope);
         }
         let row = self.lookup(&state, &id)?;
