@@ -37,7 +37,7 @@ const fn enabled_by_default() -> bool {
     true
 }
 
-#[allow(
+#[expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "Serde passes fields by reference"
 )]

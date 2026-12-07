@@ -16,6 +16,7 @@ pub struct AuthenticatedGitHubUser {
 }
 
 /// The authenticated reviewer and exact verdict this request may operate on.
+#[derive(Debug)]
 pub struct ReviewBinding<'a> {
     pub author: NonZeroU64,
     pub pull_author: NonZeroU64,

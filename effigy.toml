@@ -170,6 +170,11 @@ visibility = "public"
 description = "Runs Rust engine tests"
 group = "engine"
 
+[tasks."engine:doc-test"]
+run = "oxide test --manifest-path engine/Cargo.toml --workspace --locked --doc {args}"
+description = "Runs Rust engine documentation tests"
+group = "engine"
+
 [tasks."engine:stage"]
 run = "node scripts/stage-engine-release.mjs {args}"
 description = "Stages a local engine release"
@@ -197,12 +202,14 @@ run = [
   { task = "engine:fmt" },
   { task = "release:test" },
   { task = "engine:deny" },
+  { task = "engine:machete" },
   { task = "engine:check" },
   { task = "engine:clippy" },
   { task = "check" },
   { task = "qa:docs" },
   { task = "qa:northstar" },
   { task = "engine:nextest" },
+  { task = "engine:doc-test" },
   { task = "qa:engine-scripts" },
   { task = "test" },
 ]

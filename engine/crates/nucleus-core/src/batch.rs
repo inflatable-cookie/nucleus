@@ -25,20 +25,31 @@ fn deserialize_payload<'de, D: serde::Deserializer<'de>>(
     serde_json::Value::deserialize(deserializer)
 }
 
+/// A manifest cannot be partitioned as requested.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ManifestError(&'static str);
+
+impl std::fmt::Display for ManifestError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for ManifestError {}
+
 impl Manifest {
     /// Validate input and return shard indices in manifest order.
     ///
     /// # Errors
     /// Returns an error when the manifest or shard count is invalid.
-    pub fn partition(&self, shards: u32) -> Result<Vec<usize>, &'static str> {
+    pub fn partition(&self, shards: u32) -> Result<Vec<usize>, ManifestError> {
         if self.version != 1 {
-            return Err("unsupported manifest version");
+            return Err(ManifestError("unsupported manifest version"));
         }
         if self.items.is_empty() {
-            return Err("manifest items must not be empty");
+            return Err(ManifestError("manifest items must not be empty"));
         }
         if !(1..=32).contains(&shards) {
-            return Err("invalid shard count");
+            return Err(ManifestError("invalid shard count"));
         }
         let mut ids = HashSet::new();
         let mut groups: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
@@ -47,19 +58,19 @@ impl Manifest {
                 || item.id.len() > 256
                 || item.id.chars().any(char::is_control)
             {
-                return Err(
+                return Err(ManifestError(
                     "manifest item id must be non-blank, at most 256 bytes and contain no control characters",
-                );
+                ));
             }
             if !ids.insert(&item.id) {
-                return Err("duplicate manifest item id");
+                return Err(ManifestError("duplicate manifest item id"));
             }
             if serde_json::to_vec(&item.payload)
-                .map_err(|_| "invalid payload")?
+                .map_err(|_| ManifestError("invalid payload"))?
                 .len()
                 > 65536
             {
-                return Err("manifest item payload exceeds 64 KiB");
+                return Err(ManifestError("manifest item payload exceeds 64 KiB"));
             }
             groups
                 .entry(item.shard_key.as_deref().unwrap_or(&item.id))
@@ -81,7 +92,7 @@ impl Manifest {
                 .enumerate()
                 .min_by_key(|&(i, count)| (*count, i))
                 .map(|(i, _)| i)
-                .ok_or("manifest items must not be empty")?;
+                .ok_or(ManifestError("manifest items must not be empty"))?;
             counts[index] += ordinals.len();
             for ordinal in ordinals {
                 assignment[ordinal] = index;

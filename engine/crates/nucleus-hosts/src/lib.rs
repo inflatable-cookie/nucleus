@@ -109,6 +109,15 @@ pub struct LaunchRequest<'a> {
     pub text: String,
 }
 
+impl std::fmt::Debug for LaunchRequest<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LaunchRequest")
+            .field("title", &self.title)
+            .field("instance", &self.instance)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum HostError {
     #[error("the host endpoint, credential or role profile is invalid")]
@@ -405,6 +414,22 @@ pub struct T3Pass<'a> {
     scratch: Option<&'a Path>,
     run_roots: [Option<PathBuf>; 2],
     role_threads: [Option<String>; 2],
+}
+
+impl std::fmt::Debug for T3 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("T3")
+            .field("runtime_descriptor", &self.runtime_descriptor)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for T3Pass<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("T3Pass")
+            .field("host", &self.host)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Default)]

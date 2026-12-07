@@ -16,8 +16,8 @@ pub use decision::{
     RunState, WaitReason, Workspace, decide,
 };
 pub use milestone_qa::{
-    MilestoneQaEvaluation, MilestoneQaRecord, MilestoneQaSlice, MilestoneQaVerdict,
-    evaluate_milestone_qa_record, parse_milestone_qa_record,
+    MilestoneQaEvaluation, MilestoneQaParseError, MilestoneQaRecord, MilestoneQaSlice,
+    MilestoneQaVerdict, evaluate_milestone_qa_record, parse_milestone_qa_record,
 };
 pub use model::{
     Acceptance, AuthorDeclaration, Authority, Brief, CallbackCredential, Entry, Head, Hold, HoldBy,

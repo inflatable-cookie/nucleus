@@ -62,7 +62,7 @@ impl SessionBinding {
 }
 
 /// A transient Inbox projection. The planning store owns the actual decision.
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InboxSnapshot {
     pub pending: Vec<InboxForm>,
@@ -72,7 +72,7 @@ pub struct InboxSnapshot {
     pub reply_run: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InboxForm {
     pub field: String,
@@ -81,13 +81,13 @@ pub struct InboxForm {
     pub offer: bool,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct InboxChoice {
     pub id: String,
     pub label: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InboxAnswer {
     pub field: String,

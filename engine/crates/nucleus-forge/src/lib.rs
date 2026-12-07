@@ -315,6 +315,14 @@ pub struct GitHub {
     write_pacing: Duration,
 }
 
+impl std::fmt::Debug for GitHub {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitHub")
+            .field("origin", &self.origin)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The gap this client keeps between writes on one account.
 const WRITE_PACING: Duration = Duration::from_secs(1);
 
