@@ -23,6 +23,7 @@
   "test/engine-release-install.test.ts",
   "test/focus-modality.test.ts",
   "test/hold-prompt-ui.test.ts",
+  "test/lane-milestone-list.test.ts",
   "test/inbox-board.test.ts",
   "test/inbox-row-sidebar.test.ts",
   "test/lane-drain-ui.test.ts",

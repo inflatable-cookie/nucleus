@@ -37,7 +37,7 @@ import {
   type Colors,
 } from "./controls";
 import { ReopenHelp } from "./lane-mark-done";
-import { MilestoneGroup } from "./milestone-group";
+import { LaneMilestoneList } from "./lane-milestone-list";
 import { LaneRunwayProgress } from "./lane-runway";
 import {
   cardRow,
@@ -860,17 +860,10 @@ export function ProjectRoadmapView({
   const milestones = (latest?.milestones ?? []).filter(
     (item) => item.status !== "settled" && item.status !== "cancelled",
   );
-  const grouped = new Set(
-    milestones.flatMap((item) =>
-      item.members
-        .filter((member) => member.state === "active")
-        .map((member) => member.laneKey),
-    ),
-  );
   const sideBySide = roadmapSideBySide(width, forceStacked);
   const stacked = !sideBySide;
-  const column = (horizon: PlanHorizon) => {
-    const steps = roadmap[horizon].filter((step) => !grouped.has(step.lane));
+  const column = (horizon: PlanHorizon, list: typeof roadmap) => {
+    const steps = list[horizon];
     const cards = (
       <>
         {steps.map((step) => (
@@ -969,331 +962,316 @@ export function ProjectRoadmapView({
     );
   };
   return (
-    <View
-      accessibilityLabel={`Plan for ${name}`}
-      style={{
-        gap: space.lg,
-        // Side by side, the plan fills the pane so the columns can scroll inside it.
-        ...(sideBySide ? { flex: 1, minHeight: 0 } : {}),
+    <LaneMilestoneList
+      roadmap={roadmap}
+      milestones={milestones}
+      c={c}
+      renderMember={(member, step) => {
+        const lane = laneFor(member.laneKey);
+        return step ? (
+          <LaneCard
+            step={step}
+            lane={lane}
+            onOpen={() => onOpenLane(member.laneKey)}
+            onOpenTask={onOpenTask}
+            c={c}
+          />
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Open lane ${lane?.title ?? member.laneKey}`}
+            onPress={() => onOpenLane(member.laneKey)}
+            style={{
+              padding: space.sm,
+              borderRadius: radius.panel,
+              backgroundColor: r.raised,
+            }}
+          >
+            <Text style={body(c)}>
+              {lane?.title ?? member.laneKey} ·{" "}
+              {member.laneStatus === "done"
+                ? "Done"
+                : member.laneStatus === "dropped"
+                  ? "Abandoned"
+                  : member.laneStatus === "open"
+                    ? "Open"
+                    : "Status unavailable"}
+            </Text>
+          </Pressable>
+        );
       }}
     >
-      <View
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          alignItems: "flex-start",
-          justifyContent: "space-between",
-          gap: space.md,
-        }}
-      >
-        <View style={{ gap: space.xxs, flexShrink: 1, minWidth: 0 }}>
+      {({ milestones: milestoneGroups, roadmap: list }) => (
+        <View
+          accessibilityLabel={`Plan for ${name}`}
+          style={{
+            gap: space.lg,
+            // Side by side, the plan fills the pane so the columns can scroll inside it.
+            ...(sideBySide ? { flex: 1, minHeight: 0 } : {}),
+          }}
+        >
           <View
             style={{
               flexDirection: "row",
-              alignItems: "center",
-              gap: space.xs,
+              flexWrap: "wrap",
+              alignItems: "flex-start",
+              justifyContent: "space-between",
+              gap: space.md,
             }}
           >
-            <ProjectMark badge={badge} c={c} />
-            <Text
-              accessibilityRole="header"
-              style={{
-                color: r.foreground,
-                fontSize: type.page.fontSize,
-                lineHeight: type.page.lineHeight,
-                fontWeight: "600",
-              }}
-            >
-              {name}
-            </Text>
-          </View>
-          <Text style={{ ...body(c), color: r.muted }}>
-            {savedVersion !== undefined
-              ? `Saved version ${savedVersion}. `
-              : ""}
-            {planUpdatedLine(latest, (at) => decisionAge(at))}
-          </Text>
-        </View>
-        {latest && (
-          <View style={row}>
-            <Button
-              small
-              c={c}
-              text="History"
-              label={`${history ? "Hide" : "Show"} ${name} plan history`}
-              selected={history}
-              onPress={() => setHistory(!history)}
-            />
-            {onEditPlan && (
-              // Edit is a common action, so it is the edit icon with its name as the tooltip.
-              <ActionButton
-                c={c}
-                action="edit"
-                label={`Edit ${name} plan`}
-                disabled={busy || stale}
-                onPress={onEditPlan}
-              />
-            )}
-          </View>
-        )}
-      </View>
-      {!latest &&
-        (error ? (
-          <View
-            accessibilityRole="alert"
-            style={{
-              gap: space.xs,
-              padding: space.sm,
-              borderRadius: radius.control,
-              backgroundColor: toneWash(r.danger, r.section),
-            }}
-          >
-            <Text style={body(c)}>Couldn’t load this plan: {error}</Text>
-            {onRetry && (
+            <View style={{ gap: space.xxs, flexShrink: 1, minWidth: 0 }}>
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: space.xs,
+                }}
+              >
+                <ProjectMark badge={badge} c={c} />
+                <Text
+                  accessibilityRole="header"
+                  style={{
+                    color: r.foreground,
+                    fontSize: type.page.fontSize,
+                    lineHeight: type.page.lineHeight,
+                    fontWeight: "600",
+                  }}
+                >
+                  {name}
+                </Text>
+              </View>
+              <Text style={{ ...body(c), color: r.muted }}>
+                {savedVersion !== undefined
+                  ? `Saved version ${savedVersion}. `
+                  : ""}
+                {planUpdatedLine(latest, (at) => decisionAge(at))}
+              </Text>
+            </View>
+            {latest && (
               <View style={row}>
                 <Button
                   small
                   c={c}
-                  text="Retry plan"
-                  label={`Retry ${name} plan`}
-                  disabled={busy}
-                  onPress={onRetry}
+                  text="History"
+                  label={`${history ? "Hide" : "Show"} ${name} plan history`}
+                  selected={history}
+                  onPress={() => setHistory(!history)}
                 />
+                {onEditPlan && (
+                  // Edit is a common action, so it is the edit icon with its name as the tooltip.
+                  <ActionButton
+                    c={c}
+                    action="edit"
+                    label={`Edit ${name} plan`}
+                    disabled={busy || stale}
+                    onPress={onEditPlan}
+                  />
+                )}
               </View>
             )}
           </View>
-        ) : (
-          <Text style={{ ...body(c), color: r.muted }}>Loading plan…</Text>
-        ))}
-      {latest && error && (
-        <View
-          accessibilityRole="alert"
-          style={{
-            gap: space.xs,
-            padding: space.sm,
-            borderRadius: radius.control,
-            backgroundColor: toneWash(r.warning, r.section),
-          }}
-        >
-          <Text style={{ ...meta(c), color: r.warning }}>
-            The latest plan could not be refreshed: {error}. This may be out of
-            date. Edit and Reopen wait until it reads again. Showing version{" "}
-            {latest.version}.
-          </Text>
-          {onRetry && (
-            <View style={row}>
-              <Button
-                small
-                c={c}
-                text="Retry refresh"
-                label={`Retry refreshing ${name} plan`}
-                disabled={busy}
-                onPress={onRetry}
-              />
+          {!latest &&
+            (error ? (
+              <View
+                accessibilityRole="alert"
+                style={{
+                  gap: space.xs,
+                  padding: space.sm,
+                  borderRadius: radius.control,
+                  backgroundColor: toneWash(r.danger, r.section),
+                }}
+              >
+                <Text style={body(c)}>Couldn’t load this plan: {error}</Text>
+                {onRetry && (
+                  <View style={row}>
+                    <Button
+                      small
+                      c={c}
+                      text="Retry plan"
+                      label={`Retry ${name} plan`}
+                      disabled={busy}
+                      onPress={onRetry}
+                    />
+                  </View>
+                )}
+              </View>
+            ) : (
+              <Text style={{ ...body(c), color: r.muted }}>Loading plan…</Text>
+            ))}
+          {latest && error && (
+            <View
+              accessibilityRole="alert"
+              style={{
+                gap: space.xs,
+                padding: space.sm,
+                borderRadius: radius.control,
+                backgroundColor: toneWash(r.warning, r.section),
+              }}
+            >
+              <Text style={{ ...meta(c), color: r.warning }}>
+                The latest plan could not be refreshed: {error}. This may be out
+                of date. Edit and Reopen wait until it reads again. Showing
+                version {latest.version}.
+              </Text>
+              {onRetry && (
+                <View style={row}>
+                  <Button
+                    small
+                    c={c}
+                    text="Retry refresh"
+                    label={`Retry refreshing ${name} plan`}
+                    disabled={busy}
+                    onPress={onRetry}
+                  />
+                </View>
+              )}
             </View>
           )}
-        </View>
-      )}
-      {latest && history && (
-        <CappedScroll active={sideBySide}>
-          <PlanHistory
-            key={project.key}
-            project={project}
-            latest={latest}
-            saved={section.saved}
-            lanes={scopedLanes}
-            unplanned={unplanned}
-            readPlanVersion={readPlanVersion}
-            c={c}
-          />
-        </CappedScroll>
-      )}
-      <CappedScroll active={sideBySide}>
-        {milestones.map((milestone) => {
-          const members = milestone.members.filter(
-            (member) => member.state === "active",
-          );
-          return (
-            <MilestoneGroup key={milestone.id} milestone={milestone} c={c}>
-              {members.map((member) => {
-                const lane = laneFor(member.laneKey);
-                const step = [
-                  ...roadmap.now,
-                  ...roadmap.next,
-                  ...roadmap.later,
-                  ...roadmap.unplanned,
-                ].find((entry) => entry.lane === member.laneKey);
-                return step ? (
+          {latest && history && (
+            <CappedScroll active={sideBySide}>
+              <PlanHistory
+                key={project.key}
+                project={project}
+                latest={latest}
+                saved={section.saved}
+                lanes={scopedLanes}
+                unplanned={unplanned}
+                readPlanVersion={readPlanVersion}
+                c={c}
+              />
+            </CappedScroll>
+          )}
+          <CappedScroll active={sideBySide}>{milestoneGroups}</CappedScroll>
+          {latest && (
+            <Banner plan={latest} lanes={scopedLanes} group={group} c={c} />
+          )}
+          {!latest && group === "dormant" && (
+            <Banner lanes={scopedLanes} group={group} c={c} />
+          )}
+          {latest && Boolean(latest.entries.length) && (
+            <View
+              accessibilityLabel="Roadmap"
+              style={{
+                flexDirection: stacked ? "column" : "row",
+                // Columns stretch to the row's height, so each one's own scroll fills it side by side.
+                alignItems: "stretch",
+                gap: space.md,
+                ...(sideBySide ? { flex: 1, minHeight: 0 } : {}),
+              }}
+            >
+              {PLAN_HORIZONS.map((horizon) => column(horizon, list))}
+            </View>
+          )}
+          {latest &&
+            !latest.entries.length &&
+            !milestones.length &&
+            group !== "dormant" && (
+              <Text style={{ ...body(c), color: r.muted }}>
+                {unplanned.length
+                  ? "No lanes in the plan yet. Edit plan to start one."
+                  : "No lanes for this project yet."}
+              </Text>
+            )}
+          <CappedScroll active={sideBySide}>
+            {list.unplanned.length > 0 && (
+              <View style={{ gap: space.xs, paddingBottom: space.sm }}>
+                <GroupHeader title="Other lanes with runways" c={c} />
+                {list.unplanned.map((step) => (
                   <LaneCard
-                    key={member.laneKey}
+                    key={step.lane}
                     step={step}
-                    lane={lane}
-                    onOpen={() => onOpenLane(member.laneKey)}
+                    lane={laneFor(step.lane)}
+                    onOpen={() => onOpenLane(step.lane)}
                     onOpenTask={onOpenTask}
                     c={c}
                   />
-                ) : (
-                  <Pressable
-                    key={member.laneKey}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Open lane ${lane?.title ?? member.laneKey}`}
-                    onPress={() => onOpenLane(member.laneKey)}
-                    style={{
-                      padding: space.sm,
-                      borderRadius: radius.panel,
-                      backgroundColor: r.raised,
-                    }}
-                  >
-                    <Text style={body(c)}>
-                      {lane?.title ?? member.laneKey} ·{" "}
-                      {member.laneStatus === "done"
-                        ? "Done"
-                        : member.laneStatus === "dropped"
-                          ? "Abandoned"
-                          : member.laneStatus === "open"
-                            ? "Open"
-                            : "Status unavailable"}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </MilestoneGroup>
-          );
-        })}
-      </CappedScroll>
-      {latest && (
-        <Banner plan={latest} lanes={scopedLanes} group={group} c={c} />
-      )}
-      {!latest && group === "dormant" && (
-        <Banner lanes={scopedLanes} group={group} c={c} />
-      )}
-      {latest && Boolean(latest.entries.length) && (
-        <View
-          accessibilityLabel="Roadmap"
-          style={{
-            flexDirection: stacked ? "column" : "row",
-            // Columns stretch to the row's height, so each one's own scroll fills it side by side.
-            alignItems: "stretch",
-            gap: space.md,
-            ...(sideBySide ? { flex: 1, minHeight: 0 } : {}),
-          }}
-        >
-          {PLAN_HORIZONS.map(column)}
-        </View>
-      )}
-      {latest &&
-        !latest.entries.length &&
-        !milestones.length &&
-        group !== "dormant" && (
-          <Text style={{ ...body(c), color: r.muted }}>
-            {unplanned.length
-              ? "No lanes in the plan yet. Edit plan to start one."
-              : "No lanes for this project yet."}
-          </Text>
-        )}
-      <CappedScroll active={sideBySide}>
-        {roadmap.unplanned.some((step) => !grouped.has(step.lane)) && (
-          <View style={{ gap: space.xs, paddingBottom: space.sm }}>
-            <GroupHeader title="Other lanes with runways" c={c} />
-            {roadmap.unplanned
-              .filter((step) => !grouped.has(step.lane))
-              .map((step) => (
-                <LaneCard
-                  key={step.lane}
-                  step={step}
-                  lane={laneFor(step.lane)}
-                  onOpen={() => onOpenLane(step.lane)}
-                  onOpenTask={onOpenTask}
-                  c={c}
-                />
-              ))}
-          </View>
-        )}
-        {roadmap.done.some((item) => !grouped.has(item.lane)) && (
-          <View
-            accessibilityLabel="Finished lanes"
-            style={{
-              gap: space.xs,
-              paddingTop: space.sm,
-            }}
-          >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Finished lanes, ${roadmap.done.filter((item) => !grouped.has(item.lane)).length}`}
-              accessibilityState={{ expanded: finished }}
-              onPress={() => setFinished(!finished)}
-            >
-              <Text style={{ ...body(c), color: r.muted }}>
-                {finished ? "▾" : "▸"} Finished lanes ·{" "}
-                {roadmap.done.filter((item) => !grouped.has(item.lane)).length}
-              </Text>
-            </Pressable>
-            {finished && (
-              <View
-                style={{
-                  flexDirection: "row",
-                  flexWrap: "wrap",
-                  columnGap: space.md,
-                  rowGap: space.xxs,
-                }}
-              >
-                {roadmap.done
-                  .filter((item) => !grouped.has(item.lane))
-                  .map((item) => {
-                    const runway = laneFor(item.lane)?.runway;
-                    return (
-                      <View
-                        key={item.lane}
-                        style={{
-                          minWidth: planningRead.finishedMin,
-                          gap: space.xxs,
-                        }}
-                      >
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={`Open lane ${item.title}, ${item.status === "done" ? "finished" : "abandoned"}`}
-                          onPress={() => onOpenLane(item.lane)}
-                        >
-                          <Text style={{ ...body(c), color: r.muted }}>
-                            {item.status === "done" ? "✓" : "✕"} {item.title}
-                            {item.closedAt
-                              ? ` · ${item.closedAt.slice(0, 10)}`
-                              : ""}
-                          </Text>
-                        </Pressable>
-                        {item.note ? (
-                          <Text style={{ ...body(c), color: r.muted }}>
-                            {item.note}
-                          </Text>
-                        ) : null}
-                        {runway && (
-                          <LaneRunwayProgress
-                            runway={runway}
-                            onOpenTask={onOpenTask}
-                            c={c}
-                          />
-                        )}
-                        {onReopenLane && (
-                          <View style={row}>
-                            <Button
-                              small
-                              c={c}
-                              text="Reopen"
-                              label={`Reopen lane ${item.title}`}
-                              disabled={busy || stale}
-                              onPress={() => onReopenLane(item.lane)}
-                            />
-                            <ReopenHelp c={c} laneTitle={item.title} />
-                          </View>
-                        )}
-                      </View>
-                    );
-                  })}
+                ))}
               </View>
             )}
-          </View>
-        )}
-      </CappedScroll>
-    </View>
+            {list.done.length > 0 && (
+              <View
+                accessibilityLabel="Finished lanes"
+                style={{
+                  gap: space.xs,
+                  paddingTop: space.sm,
+                }}
+              >
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Finished lanes, ${list.done.length}`}
+                  accessibilityState={{ expanded: finished }}
+                  onPress={() => setFinished(!finished)}
+                >
+                  <Text style={{ ...body(c), color: r.muted }}>
+                    {finished ? "▾" : "▸"} Finished lanes · {list.done.length}
+                  </Text>
+                </Pressable>
+                {finished && (
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      flexWrap: "wrap",
+                      columnGap: space.md,
+                      rowGap: space.xxs,
+                    }}
+                  >
+                    {list.done.map((item) => {
+                      const runway = laneFor(item.lane)?.runway;
+                      return (
+                        <View
+                          key={item.lane}
+                          style={{
+                            minWidth: planningRead.finishedMin,
+                            gap: space.xxs,
+                          }}
+                        >
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`Open lane ${item.title}, ${item.status === "done" ? "finished" : "abandoned"}`}
+                            onPress={() => onOpenLane(item.lane)}
+                          >
+                            <Text style={{ ...body(c), color: r.muted }}>
+                              {item.status === "done" ? "✓" : "✕"} {item.title}
+                              {item.closedAt
+                                ? ` · ${item.closedAt.slice(0, 10)}`
+                                : ""}
+                            </Text>
+                          </Pressable>
+                          {item.note ? (
+                            <Text style={{ ...body(c), color: r.muted }}>
+                              {item.note}
+                            </Text>
+                          ) : null}
+                          {runway && (
+                            <LaneRunwayProgress
+                              runway={runway}
+                              onOpenTask={onOpenTask}
+                              c={c}
+                            />
+                          )}
+                          {onReopenLane && (
+                            <View style={row}>
+                              <Button
+                                small
+                                c={c}
+                                text="Reopen"
+                                label={`Reopen lane ${item.title}`}
+                                disabled={busy || stale}
+                                onPress={() => onReopenLane(item.lane)}
+                              />
+                              <ReopenHelp c={c} laneTitle={item.title} />
+                            </View>
+                          )}
+                        </View>
+                      );
+                    })}
+                  </View>
+                )}
+              </View>
+            )}
+          </CappedScroll>
+        </View>
+      )}
+    </LaneMilestoneList>
   );
 }
