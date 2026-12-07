@@ -411,6 +411,7 @@ struct State {
     fences: BTreeMap<String, Arc<Mutex<()>>>,
     waits: BTreeMap<String, TaskWait>,
     role_observations: BTreeMap<String, (String, nucleus_core::RunState)>,
+    quiet_roles: BTreeMap<String, String>,
     capacity_waiters: schedule::CapacityWaiters,
     group_waits: BTreeMap<String, profiles::GroupPause>,
     observed_forge: BTreeMap<String, (i64, Forge)>,
@@ -573,6 +574,7 @@ impl Service {
                 fences: BTreeMap::new(),
                 waits: BTreeMap::new(),
                 role_observations: BTreeMap::new(),
+                quiet_roles: BTreeMap::new(),
                 capacity_waiters: BTreeSet::new(),
                 group_waits: BTreeMap::new(),
                 observed_forge: BTreeMap::new(),
@@ -2725,6 +2727,7 @@ impl Service {
                 != prior.task.run().map(|run| &run.launch().instance)
         {
             state.role_observations.remove(id);
+            state.quiet_roles.remove(id);
         }
         let shard = self.publish_batch_progress(state, id).unwrap_or(false);
         if shard

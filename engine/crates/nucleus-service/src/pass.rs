@@ -934,7 +934,7 @@ impl Service {
         let _step = Step::enter("observing the T3 run");
         let mut limited = None;
         let mut limit_fact = None;
-        let (state, activity, error) = match host.observe_run(run, now_ms()).await {
+        let (state, activity, progress, error) = match host.observe_run(run, now_ms()).await {
             Ok(seen) => {
                 if run.launch().role == Role::Worker
                     && let Some(routing) = &seen.routing
@@ -958,7 +958,12 @@ impl Service {
                         }));
                     }
                 }
-                (Observed::Known(seen.host), seen.activity, None)
+                (
+                    Observed::Known(seen.host),
+                    seen.activity,
+                    seen.progress_at_ms,
+                    None,
+                )
             }
             Err(error) => {
                 if run.last_send_at_ms().is_none() {
@@ -968,10 +973,12 @@ impl Service {
                         launch_diagnostic(run)
                     );
                 }
-                (Observed::Unknown, None, Some(error))
+                (Observed::Unknown, None, None, Some(error))
             }
         };
         self.observe_role_state(row, &state).await?;
+        self.observe_role_progress(row, run, &state, progress)
+            .await?;
         self.observe_activity(row, activity).await?;
         Ok((limited.unwrap_or(state), error, limit_fact))
     }

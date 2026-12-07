@@ -1,3 +1,5 @@
+use std::os::unix::fs::PermissionsExt;
+
 use super::*;
 
 #[tokio::test]
@@ -304,6 +306,11 @@ async fn conflict_continues_the_bound_worker_once_across_a_lost_reply_and_restar
     published.store(true, Ordering::Relaxed);
     returns.store(true, Ordering::Relaxed);
     let file = ticket::path(service.storage.scratch(), &launch.instance);
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o400
+    );
+    assert_eq!(file.file_name().unwrap(), "ticket.json");
     let binding: ticket::ReportTicket =
         serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
     let new_pr = PullRequest {
