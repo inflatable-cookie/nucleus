@@ -1,8 +1,9 @@
 //! Barge-backed run scratch roots and 7-day post-close housekeeping.
 
 use std::{
+    ffi::OsString,
     fs,
-    io::ErrorKind,
+    io::{self, ErrorKind},
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -12,7 +13,7 @@ use nucleus_store::{StorageDirectory, StoreError};
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, openat, statat, unlinkat};
 use serde::{Deserialize, Serialize};
 
-use super::{RUN_CLAIM_MARKER, allocate, claim, relative_path, write_owned};
+use super::{RUN_CLAIM_MARKER, TestTemp, claim, relative_path, write_owned};
 use crate::ServiceError;
 
 pub(super) const LEASES: &str = "run-scratch-leases";
@@ -45,6 +46,12 @@ struct RunLease {
 pub(crate) struct ReclaimReport {
     pub(crate) removed_directories: usize,
     pub(crate) reclaimed_bytes: u64,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct RunScratchCursor {
+    barge_after: Option<OsString>,
+    legacy_after: Option<OsString>,
 }
 
 pub(crate) fn task_id_from_instance(instance: &str) -> Option<&str> {
@@ -115,12 +122,6 @@ fn record_lease(path: &Path, lease: &RunLease) -> Result<(), ServiceError> {
     Ok(())
 }
 
-fn log_fallback(instance: &str, reason: &str) {
-    crate::diagnostics::line(format_args!(
-        "run scratch fallback for {instance}: {reason}"
-    ));
-}
-
 pub(super) fn read_lease(
     root: &StorageDirectory,
     instance: &str,
@@ -144,6 +145,7 @@ pub(super) fn read_lease(
     }
 }
 
+#[cfg(not(test))]
 pub(crate) fn prepare_run_scratch(
     root: &StorageDirectory,
     instance: &str,
@@ -152,9 +154,6 @@ pub(crate) fn prepare_run_scratch(
         root,
         instance,
         |scratch_root, label| {
-            if cfg!(test) {
-                return Err("Barge disabled in service fixtures".into());
-            }
             let barge = barge::Barge::open().map_err(|error| error.to_string())?;
             allocate_barge_root(&barge, scratch_root, label)
         },
@@ -163,6 +162,19 @@ pub(crate) fn prepare_run_scratch(
             pin_barge_root(&barge, barge_root)
         },
     )
+}
+
+#[cfg(test)]
+pub(crate) fn prepare_run_scratch(
+    root: &StorageDirectory,
+    instance: &str,
+) -> Result<RunScratch, ServiceError> {
+    let legacy = root.path().join(relative_path(instance));
+    super::allocate(root, instance, &legacy)?;
+    Ok(RunScratch {
+        path: legacy,
+        barge_root_id: None,
+    })
 }
 
 #[cfg(test)]
@@ -193,6 +205,11 @@ fn prepare_run_scratch_with(
     let lease_path = root.path().join(LEASES).join(label);
     if let Some(existing) = read_lease(root, instance)? {
         if existing.path.is_dir() {
+            // A prior attempt may have crashed after writing the lease and
+            // before pinning completed; re-pin idempotently before reuse.
+            pin(&existing).map_err(|reason| {
+                io::Error::other(format!("Barge run scratch pin failed: {reason}"))
+            })?;
             claim(&existing.path, instance)?;
             return Ok(RunScratch {
                 path: existing.path,
@@ -203,41 +220,25 @@ fn prepare_run_scratch_with(
         // stale lease so this run can allocate cleanly.
         let _ = fs::remove_file(&lease_path);
     }
-    match select(root.path(), label) {
-        Ok(barge_root) => {
-            root.ensure_child(Path::new(LEASES))?;
-            let lease = RunLease {
-                instance: instance.to_owned(),
-                root: barge_root.clone(),
-            };
-            record_lease(&lease_path, &lease)?;
-            nucleus_core::durability::sync_all(&fs::File::open(root.path())?)?;
-            if let Err(reason) = pin(&barge_root) {
-                let _ = fs::remove_file(&lease_path);
-                log_fallback(instance, &format!("Barge pin failed: {reason}"));
-                let legacy = root.path().join(&relative);
-                allocate(root, instance, &legacy)?;
-                return Ok(RunScratch {
-                    path: legacy,
-                    barge_root_id: None,
-                });
-            }
-            claim(&barge_root.path, instance)?;
-            Ok(RunScratch {
-                path: barge_root.path,
-                barge_root_id: Some(barge_root.id),
-            })
-        }
-        Err(reason) => {
-            log_fallback(instance, &reason);
-            let legacy = root.path().join(&relative);
-            allocate(root, instance, &legacy)?;
-            Ok(RunScratch {
-                path: legacy,
-                barge_root_id: None,
-            })
-        }
-    }
+    let barge_root = select(root.path(), label).map_err(|reason| {
+        io::Error::other(format!("Barge run scratch allocation failed: {reason}"))
+    })?;
+    root.ensure_child(Path::new(LEASES))?;
+    let lease = RunLease {
+        instance: instance.to_owned(),
+        root: barge_root.clone(),
+    };
+    record_lease(&lease_path, &lease)?;
+    nucleus_core::durability::sync_all(&fs::File::open(root.path())?)?;
+    // Keep the recorded lease on pin failure so retry re-pins the same root
+    // instead of leaking a second Barge allocation.
+    pin(&barge_root)
+        .map_err(|reason| io::Error::other(format!("Barge run scratch pin failed: {reason}")))?;
+    claim(&barge_root.path, instance)?;
+    Ok(RunScratch {
+        path: barge_root.path,
+        barge_root_id: Some(barge_root.id),
+    })
 }
 
 enum EvictionOutcome {
@@ -286,6 +287,62 @@ fn evict_barge_run_root(barge: &barge::Barge, root: &BargeRunRoot) -> EvictionOu
     }
 }
 
+fn run_dir_clear(
+    dir_path: &Path,
+    can_remove: &mut impl FnMut(&Path) -> bool,
+) -> Result<bool, ServiceError> {
+    if !can_remove(dir_path) {
+        return Ok(false);
+    }
+    let external = TestTemp::read(dir_path)?.and_then(TestTemp::external_path);
+    if let Some(target) = external.as_deref()
+        && !matches!(target.try_exists(), Ok(false))
+        && !can_remove(target)
+    {
+        return Ok(false);
+    }
+    if let Ok(link_target) = fs::read_link(dir_path.join("tmp")) {
+        let resolved = if link_target.is_absolute() {
+            link_target
+        } else {
+            dir_path.join(link_target)
+        };
+        if !matches!(resolved.try_exists(), Ok(false)) {
+            let Ok(canonical) = fs::canonicalize(&resolved) else {
+                return Ok(false);
+            };
+            if external.as_deref() != Some(canonical.as_path()) && !can_remove(&canonical) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn sorted_run_keys(directory: &Path, want_dir: bool) -> Result<Vec<OsString>, ServiceError> {
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut keys = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let key = entry.file_name();
+        let file_type = entry.file_type()?;
+        let kind_ok = if want_dir {
+            file_type.is_dir()
+        } else {
+            file_type.is_file()
+        };
+        if kind_ok && is_run_key(&key) {
+            keys.push(key);
+        }
+    }
+    keys.sort();
+    Ok(keys)
+}
+
 /// Reclaim Barge-managed run roots and legacy `r/<digest>` run directories whose
 /// tasks have been Done or Cancelled for at least 7 days with no open cleanup
 /// obligation and no active processes.
@@ -293,17 +350,44 @@ pub(crate) fn sweep_run_scratch(
     root: &StorageDirectory,
     custody: &nucleus_work::Custody,
     now_ms: u64,
+    cursor: &mut RunScratchCursor,
+    barge: Option<&barge::Barge>,
+    reclaimable_since: impl FnMut(&str) -> Option<u64>,
+    can_remove: impl FnMut(&Path) -> bool,
+) -> Result<ReclaimReport, ServiceError> {
+    sweep_run_scratch_with_budget(
+        root,
+        custody,
+        now_ms,
+        cursor,
+        SWEEP_BATCH_TIME,
+        barge,
+        reclaimable_since,
+        can_remove,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "budget and cursor seams let tests exercise bounded backlog rotation deterministically"
+)]
+fn sweep_run_scratch_with_budget(
+    root: &StorageDirectory,
+    custody: &nucleus_work::Custody,
+    now_ms: u64,
+    cursor: &mut RunScratchCursor,
+    budget: Duration,
     barge: Option<&barge::Barge>,
     mut reclaimable_since: impl FnMut(&str) -> Option<u64>,
     mut can_remove: impl FnMut(&Path) -> bool,
 ) -> Result<ReclaimReport, ServiceError> {
-    let deadline = Instant::now() + SWEEP_BATCH_TIME;
     let mut report = ReclaimReport::default();
     sweep_barge_leases(
         root,
         custody,
         now_ms,
-        deadline,
+        &mut cursor.barge_after,
+        budget,
         barge,
         &mut reclaimable_since,
         &mut can_remove,
@@ -313,7 +397,8 @@ pub(crate) fn sweep_run_scratch(
         root,
         custody,
         now_ms,
-        deadline,
+        &mut cursor.legacy_after,
+        budget,
         &mut reclaimable_since,
         &mut can_remove,
         &mut report,
@@ -329,7 +414,8 @@ fn sweep_barge_leases(
     root: &StorageDirectory,
     custody: &nucleus_work::Custody,
     now_ms: u64,
-    deadline: Instant,
+    after: &mut Option<OsString>,
+    budget: Duration,
     barge: Option<&barge::Barge>,
     reclaimable_since: &mut impl FnMut(&str) -> Option<u64>,
     can_remove: &mut impl FnMut(&Path) -> bool,
@@ -339,25 +425,25 @@ fn sweep_barge_leases(
     match leases.symlink_metadata() {
         Ok(metadata) if metadata.is_dir() => {}
         Ok(_) => return Err(ServiceError::Ticket),
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            *after = None;
+            return Ok(());
+        }
         Err(error) => return Err(error.into()),
     }
-    let entries = match fs::read_dir(&leases) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
-    };
+    let keys = sorted_run_keys(&leases, false)?;
+    let start = after
+        .as_ref()
+        .map_or(0, |last| keys.partition_point(|key| key <= last));
+    let deadline = Instant::now() + budget;
     let mut opened_barge: Option<barge::Barge> = None;
-    for entry in entries {
-        if Instant::now() >= deadline {
-            break;
+    for (inspected, key) in keys[start..].iter().enumerate() {
+        if inspected > 0 && Instant::now() >= deadline {
+            return Ok(());
         }
-        let entry = entry?;
-        let key = entry.file_name();
-        if !entry.file_type()?.is_file() || !is_run_key(&key) {
-            continue;
-        }
-        let Ok(bytes) = fs::read(entry.path()) else {
+        *after = Some(key.clone());
+        let entry_path = leases.join(key);
+        let Ok(bytes) = fs::read(&entry_path) else {
             continue;
         };
         let Ok(lease) = serde_json::from_slice::<RunLease>(&bytes) else {
@@ -375,7 +461,7 @@ fn sweep_barge_leases(
         if now_ms.saturating_sub(closed_at) < RETENTION_MS {
             continue;
         }
-        if lease.root.path.try_exists()? && !can_remove(&lease.root.path) {
+        if lease.root.path.try_exists()? && !run_dir_clear(&lease.root.path, can_remove)? {
             continue;
         }
         let active_barge = if let Some(barge) = barge {
@@ -386,7 +472,7 @@ fn sweep_barge_leases(
             }
             if opened_barge.is_none() {
                 let Ok(opened) = barge::Barge::open() else {
-                    break;
+                    return Ok(());
                 };
                 opened_barge = Some(opened);
             }
@@ -402,20 +488,26 @@ fn sweep_barge_leases(
                 report.reclaimed_bytes = report.reclaimed_bytes.saturating_add(bytes);
             }
         }
-        match fs::remove_file(entry.path()) {
+        match fs::remove_file(&entry_path) {
             Ok(()) => nucleus_core::durability::sync_all(&fs::File::open(&leases)?)?,
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
     }
+    *after = None;
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "shared sweep guards and budget keep Barge and legacy passes aligned"
+)]
 fn sweep_legacy_directories(
     root: &StorageDirectory,
     custody: &nucleus_work::Custody,
     now_ms: u64,
-    deadline: Instant,
+    after: &mut Option<OsString>,
+    budget: Duration,
     reclaimable_since: &mut impl FnMut(&str) -> Option<u64>,
     can_remove: &mut impl FnMut(&Path) -> bool,
     report: &mut ReclaimReport,
@@ -424,55 +516,68 @@ fn sweep_legacy_directories(
     match legacy_root.symlink_metadata() {
         Ok(metadata) if metadata.is_dir() => {}
         Ok(_) => return Err(ServiceError::Ticket),
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            *after = None;
+            return Ok(());
+        }
         Err(error) => return Err(error.into()),
     }
     let root_device = legacy_root.symlink_metadata()?.dev();
-    let entries = match fs::read_dir(&legacy_root) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
-    };
-    for entry in entries {
-        if Instant::now() >= deadline {
-            break;
+    let keys = sorted_run_keys(&legacy_root, true)?;
+    let start = after
+        .as_ref()
+        .map_or(0, |last| keys.partition_point(|key| key <= last));
+    let deadline = Instant::now() + budget;
+    for (inspected, key) in keys[start..].iter().enumerate() {
+        if inspected > 0 && Instant::now() >= deadline {
+            return Ok(());
         }
-        let entry = entry?;
-        let key = entry.file_name();
-        if !entry.file_type()?.is_dir() || !is_run_key(&key) {
-            continue;
-        }
-        let dir_path = entry.path();
+        let dir_path = legacy_root.join(key);
         let Ok(claim_bytes) = fs::read(dir_path.join(RUN_CLAIM_MARKER)) else {
+            *after = Some(key.clone());
             continue;
         };
         let Ok(instance) = std::str::from_utf8(&claim_bytes) else {
+            *after = Some(key.clone());
             continue;
         };
         if relative_path(instance).file_name() != Some(key.as_os_str()) {
+            *after = Some(key.clone());
             continue;
         }
         let Some(task_id) = task_id_from_instance(instance) else {
+            *after = Some(key.clone());
             continue;
         };
         let Some(closed_at) = reclaimable_since(task_id) else {
+            *after = Some(key.clone());
             continue;
         };
         if now_ms.saturating_sub(closed_at) < RETENTION_MS {
+            *after = Some(key.clone());
             continue;
         }
-        if !can_remove(&dir_path) {
+        if !run_dir_clear(&dir_path, can_remove)? {
+            *after = Some(key.clone());
             continue;
         }
         root.verify().map_err(nucleus_work::WorkError::from)?;
         let _step = custody.mutate().map_err(nucleus_work::WorkError::from)?;
+        // A slow census capture must not prevent removal of the selected entry.
+        let remove_deadline = deadline.max(Instant::now() + Duration::from_millis(50));
         let mut reclaimed = 0;
-        let completed = remove_legacy_directory(&dir_path, root_device, deadline, &mut reclaimed)?;
+        let completed =
+            remove_legacy_directory(&dir_path, root_device, remove_deadline, &mut reclaimed)?;
         report.reclaimed_bytes = report.reclaimed_bytes.saturating_add(reclaimed);
         if completed {
             report.removed_directories += 1;
+            *after = Some(key.clone());
+        } else {
+            // Stop with cursor before this entry so the next pass finishes it.
+            return Ok(());
         }
     }
+    *after = None;
     Ok(())
 }
 
@@ -681,7 +786,7 @@ mod tests {
         // Resume / retry must reuse the recorded Barge root without allocating again.
         let reused1 = prepare_run_scratch_with_barge(root, &run1, &barge).unwrap();
         assert_eq!(reused1, allocated1);
-        allocate(root, &run1, &allocated1.path).unwrap();
+        super::super::allocate(root, &run1, &allocated1.path).unwrap();
         let test_temp = crate::scratch::prepare_test_temp(root, &run1, &allocated1.path).unwrap();
         assert_eq!(test_temp, allocated1.path.join("tmp"));
         assert!(test_temp.is_dir());
@@ -709,12 +814,14 @@ mod tests {
         fs::write(allocated2.path.join("evidence-2.log"), vec![b'b'; 4096]).unwrap();
 
         let custody = nucleus_work::Custody::default();
+        let mut cursor = RunScratchCursor::default();
 
         // While the task is open (not in Done/Cancelled), sweep keeps both roots.
         let report = sweep_run_scratch(
             root,
             &custody,
             closed_at + RETENTION_MS + 1,
+            &mut cursor,
             Some(&barge),
             |_| None,
             |_| true,
@@ -728,6 +835,7 @@ mod tests {
             root,
             &custody,
             closed_at + RETENTION_MS - 1,
+            &mut cursor,
             Some(&barge),
             |id| (id == task_id).then_some(closed_at),
             |_| true,
@@ -741,6 +849,7 @@ mod tests {
             root,
             &custody,
             closed_at + RETENTION_MS,
+            &mut cursor,
             Some(&barge),
             |id| (id == task_id).then_some(closed_at),
             |_| false,
@@ -754,6 +863,7 @@ mod tests {
             root,
             &custody,
             closed_at + RETENTION_MS,
+            &mut cursor,
             Some(&barge),
             |id| (id == task_id).then_some(closed_at),
             |_| true,
@@ -771,9 +881,19 @@ mod tests {
     fn seed_legacy_run(root: &StorageDirectory, task_id: &str, payload: &[u8]) -> PathBuf {
         let instance = format!("task-{task_id}-run-1");
         let dir = root.path().join(relative_path(&instance));
-        allocate(root, &instance, &dir).unwrap();
+        super::super::allocate(root, &instance, &dir).unwrap();
         fs::write(dir.join("output.log"), payload).unwrap();
         dir
+    }
+
+    fn real_census()
+    -> impl FnOnce(&StorageDirectory) -> Result<nucleus_hosts::TrashCensus, nucleus_hosts::HostError>
+    + Send
+    + 'static {
+        let runtime = tokio::runtime::Handle::current();
+        move |scratch: &StorageDirectory| {
+            runtime.block_on(nucleus_hosts::TrashCensus::capture(scratch.path()))
+        }
     }
 
     #[tokio::test]
@@ -808,18 +928,14 @@ mod tests {
             prepare_run_scratch_with_barge(&root, &format!("task-{cancelled_id}-run-1"), &barge)
                 .unwrap();
         fs::write(cancelled_barge.path.join("trace.log"), vec![b'z'; 512]).unwrap();
-        let clear_census = || {
-            let runtime = tokio::runtime::Handle::current();
-            move |scratch: &StorageDirectory| {
-                runtime.block_on(nucleus_hosts::TrashCensus::capture(scratch.path()))
-            }
-        };
+        let cursor = Arc::new(std::sync::Mutex::new(RunScratchCursor::default()));
 
         let report = service
             .sweep_run_scratch_with(
                 closed_at + RETENTION_MS - 1,
+                Arc::clone(&cursor),
                 Some(barge.clone()),
-                clear_census(),
+                real_census(),
             )
             .await
             .unwrap();
@@ -829,17 +945,14 @@ mod tests {
         let report = service
             .sweep_run_scratch_with(
                 closed_at + RETENTION_MS,
+                Arc::clone(&cursor),
                 Some(barge.clone()),
-                clear_census(),
+                real_census(),
             )
             .await
             .unwrap();
         assert_eq!(report.removed_directories, 1);
-        assert!(report.reclaimed_bytes >= 512);
-        assert!(
-            done_dir.is_dir(),
-            "open cleanup obligation protects legacy dir"
-        );
+        assert!(report.reclaimed_bytes >= 512 && done_dir.is_dir());
         assert!(!cancelled_barge.path.exists() && open_dir.is_dir());
 
         {
@@ -856,21 +969,23 @@ mod tests {
                 .unwrap();
         }
         let blocked = service
-            .sweep_run_scratch_with(closed_at + RETENTION_MS, Some(barge.clone()), |_| {
-                Err(nucleus_hosts::HostError::Unavailable)
-            })
+            .sweep_run_scratch_with(
+                closed_at + RETENTION_MS,
+                Arc::clone(&cursor),
+                Some(barge.clone()),
+                |_| Err(nucleus_hosts::HostError::Unavailable),
+            )
             .await
             .unwrap();
         assert_eq!(blocked, ReclaimReport::default());
         assert!(done_dir.is_dir());
 
         let report = service
-            .sweep_run_scratch_with(closed_at + RETENTION_MS, Some(barge), clear_census())
+            .sweep_run_scratch_with(closed_at + RETENTION_MS, cursor, Some(barge), real_census())
             .await
             .unwrap();
         assert_eq!(report.removed_directories, 1);
-        assert!(report.reclaimed_bytes >= 1024);
-        assert!(!done_dir.exists() && open_dir.is_dir());
+        assert!(report.reclaimed_bytes >= 1024 && !done_dir.exists() && open_dir.is_dir());
         let lines = crate::diagnostics::TEST_LINES.lock().unwrap();
         assert!(
             lines.iter().any(|line| {
@@ -878,5 +993,207 @@ mod tests {
             }),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn allocation_and_pin_failures_fail_closed_and_retry_repins_recovered_lease() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_state, barge) = barge_for_root(root.path(), 1_000_000);
+
+        // Allocation failure must fail closed without creating a legacy directory.
+        let alloc_fail_instance = "task-t-alloc-fail-run-1";
+        let empty_state = tempfile::tempdir().unwrap();
+        let empty_barge = barge::Barge::open_with(
+            empty_state.path().join("barge"),
+            Arc::new(barge::FakeOs::new()),
+            Arc::new(barge::ManualClock::new(1_000_000)),
+        )
+        .unwrap();
+        fs::write(
+            empty_barge.state_dir().join("volumes.json"),
+            json!({"schema": "barge.volumes/1", "volumes": []}).to_string(),
+        )
+        .unwrap();
+        assert!(prepare_run_scratch_with_barge(root, alloc_fail_instance, &empty_barge).is_err());
+        assert!(
+            !root
+                .path()
+                .join(relative_path(alloc_fail_instance))
+                .exists()
+        );
+        assert!(read_lease(root, alloc_fail_instance).unwrap().is_none());
+
+        // Pin failure after durable lease recording must fail closed, keep the
+        // lease, and leave no legacy directory.
+        let instance = "task-t-pin-interrupted-run-1";
+        let failed = prepare_run_scratch_with(
+            root,
+            instance,
+            |scratch_root, label| allocate_barge_root(&barge, scratch_root, label),
+            |_| Err("simulated crash before pin".into()),
+        );
+        assert!(failed.is_err());
+        assert!(!root.path().join(relative_path(instance)).exists());
+        let lease = read_lease(root, instance)
+            .unwrap()
+            .expect("lease preserved for retry");
+        let area = barge.find_area(&lease.area_key).unwrap();
+        assert!(
+            !area
+                .list_without_bytes()
+                .unwrap()
+                .get(&lease.id)
+                .unwrap()
+                .pinned
+        );
+
+        // Retrying recovers the recorded lease, restores the pin, and does not
+        // allocate a second Barge root.
+        let recovered = prepare_run_scratch_with_barge(root, instance, &barge).unwrap();
+        assert_eq!(recovered.path, lease.path);
+        assert_eq!(recovered.barge_root_id.as_deref(), Some(lease.id.as_str()));
+        let listing = area.list_without_bytes().unwrap();
+        assert_eq!(listing.roots.len(), 1);
+        assert!(listing.get(&lease.id).unwrap().pinned);
+    }
+
+    struct ChildGuard(std::process::Child);
+
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[tokio::test]
+    async fn real_process_in_symlinked_test_temp_protects_barge_and_legacy_run_roots() {
+        use std::os::unix::fs::symlink;
+
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch().clone();
+        let closed_at = 3_000_000_u64;
+        let (_state, barge) = barge_for_root(root.path(), closed_at);
+        let (barge_id, legacy_id) = ("t-symlink-barge", "t-symlink-legacy");
+        {
+            let mut state = service.state.lock().await;
+            insert_closed_task(&mut state.store, barge_id, Phase::Done, closed_at);
+            insert_closed_task(&mut state.store, legacy_id, Phase::Done, closed_at);
+        }
+
+        let barge_run =
+            prepare_run_scratch_with_barge(&root, &format!("task-{barge_id}-run-1"), &barge)
+                .unwrap();
+        let legacy_dir = seed_legacy_run(&root, legacy_id, b"legacy-evidence");
+        let ext_barge_tmp = tempfile::tempdir().unwrap();
+        let ext_legacy_tmp = tempfile::tempdir().unwrap();
+        let ext_barge_path = ext_barge_tmp.path().canonicalize().unwrap();
+        let ext_legacy_path = ext_legacy_tmp.path().canonicalize().unwrap();
+        symlink(&ext_barge_path, barge_run.path.join("tmp")).unwrap();
+        symlink(&ext_legacy_path, legacy_dir.join("tmp")).unwrap();
+
+        let barge_proc = ChildGuard(
+            std::process::Command::new("/bin/sleep")
+                .arg("60")
+                .current_dir(&ext_barge_path)
+                .spawn()
+                .unwrap(),
+        );
+        let legacy_proc = ChildGuard(
+            std::process::Command::new("/bin/sleep")
+                .arg("60")
+                .current_dir(&ext_legacy_path)
+                .spawn()
+                .unwrap(),
+        );
+        let cursor = Arc::new(std::sync::Mutex::new(RunScratchCursor::default()));
+
+        let held = service
+            .sweep_run_scratch_with(
+                closed_at + RETENTION_MS,
+                Arc::clone(&cursor),
+                Some(barge.clone()),
+                real_census(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(held, ReclaimReport::default());
+        assert!(barge_run.path.is_dir());
+        assert!(legacy_dir.is_dir());
+
+        drop(barge_proc);
+        drop(legacy_proc);
+
+        let reclaimed = service
+            .sweep_run_scratch_with(closed_at + RETENTION_MS, cursor, Some(barge), real_census())
+            .await
+            .unwrap();
+        assert_eq!(reclaimed.removed_directories, 2);
+        assert!(!barge_run.path.exists());
+        assert!(!legacy_dir.exists());
+    }
+
+    #[test]
+    fn bounded_sweep_rotates_past_retained_backlog_for_both_barge_and_legacy() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let closed_at = 4_000_000_u64;
+        let (_state, barge) = barge_for_root(root.path(), closed_at);
+
+        let mut barge_runs = Vec::new();
+        let mut legacy_runs = Vec::new();
+        for index in 0..3 {
+            let b_task = format!("t-barge-backlog-{index}");
+            let b_inst = format!("task-{b_task}-run-1");
+            let allocated = prepare_run_scratch_with_barge(root, &b_inst, &barge).unwrap();
+            let key = relative_path(&b_inst).file_name().unwrap().to_owned();
+            barge_runs.push((key, b_task, allocated.path));
+
+            let l_task = format!("t-legacy-backlog-{index}");
+            let l_inst = format!("task-{l_task}-run-1");
+            let dir = seed_legacy_run(root, &l_task, b"payload");
+            let key = relative_path(&l_inst).file_name().unwrap().to_owned();
+            legacy_runs.push((key, l_task, dir));
+        }
+        // Mark only the lexicographically LAST entry in each backlog eligible,
+        // so the first two retained entries sit ahead of it.
+        barge_runs.sort_by(|left, right| left.0.cmp(&right.0));
+        legacy_runs.sort_by(|left, right| left.0.cmp(&right.0));
+        let eligible_barge = barge_runs[2].1.clone();
+        let eligible_legacy = legacy_runs[2].1.clone();
+
+        let custody = nucleus_work::Custody::default();
+        let mut cursor = RunScratchCursor::default();
+        let mut total_removed = 0;
+
+        // With Duration::ZERO each pass inspects 1 Barge entry and 1 legacy
+        // entry independently. Passes 1 and 2 advance past the retained heads;
+        // pass 3 reclaims both eligible tails without starvation.
+        for pass in 0..3 {
+            let report = sweep_run_scratch_with_budget(
+                root,
+                &custody,
+                closed_at + RETENTION_MS,
+                &mut cursor,
+                Duration::ZERO,
+                Some(&barge),
+                |id| (id == eligible_barge || id == eligible_legacy).then_some(closed_at),
+                |_| true,
+            )
+            .unwrap();
+            total_removed += report.removed_directories;
+            if pass < 2 {
+                assert_eq!(
+                    report.removed_directories, 0,
+                    "pass {pass} hits retained head"
+                );
+            }
+        }
+        assert_eq!(total_removed, 2);
+        assert!(barge_runs[0].2.is_dir() && barge_runs[1].2.is_dir());
+        assert!(!barge_runs[2].2.exists());
+        assert!(legacy_runs[0].2.is_dir() && legacy_runs[1].2.is_dir());
+        assert!(!legacy_runs[2].2.exists());
     }
 }

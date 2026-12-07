@@ -1319,6 +1319,7 @@ impl Service {
         let cursor = Arc::new(std::sync::Mutex::new(
             nucleus_work::TrashPruneCursor::default(),
         ));
+        let scratch_cursor = Arc::new(std::sync::Mutex::new(scratch::RunScratchCursor::default()));
         loop {
             let retry = self.trash_sweep(Arc::clone(&cursor)).await;
             #[cfg(test)]
@@ -1331,7 +1332,7 @@ impl Service {
                         nucleus_work::prune_quarantines,
                     )
                     .await;
-                self.sweep_run_scratch().await;
+                self.sweep_run_scratch(Arc::clone(&scratch_cursor)).await;
                 #[cfg(not(test))]
                 self.sweep_released_test_temp().await;
                 quarantine_due = Instant::now() + Duration::from_mins(1);
@@ -1355,12 +1356,12 @@ impl Service {
         }
     }
 
-    async fn sweep_run_scratch(&self) {
+    async fn sweep_run_scratch(&self, cursor: Arc<std::sync::Mutex<scratch::RunScratchCursor>>) {
         let runtime = tokio::runtime::Handle::current();
         #[cfg(test)]
         let fixture_census = self.host.fixture_trash_census();
         let _ = self
-            .sweep_run_scratch_with(now_ms(), None, move |root| {
+            .sweep_run_scratch_with(now_ms(), cursor, None, move |root| {
                 root.verify().map_err(|_| HostError::Unavailable)?;
                 #[cfg(test)]
                 if let Some(census) = fixture_census {
@@ -1374,6 +1375,7 @@ impl Service {
     async fn sweep_run_scratch_with(
         &self,
         now_ms: u64,
+        cursor: Arc<std::sync::Mutex<scratch::RunScratchCursor>>,
         barge: Option<barge::Barge>,
         capture: impl FnOnce(&StorageDirectory) -> Result<nucleus_hosts::TrashCensus, HostError>
         + Send
@@ -1392,10 +1394,12 @@ impl Service {
                     root.verify().map_err(WorkError::from)?;
                     let mut census = None;
                     let mut capture = Some(capture);
+                    let mut cursor = cursor.lock().expect("run scratch cursor lock poisoned");
                     scratch::sweep_run_scratch(
                         &root,
                         &custody,
                         now_ms,
+                        &mut cursor,
                         barge.as_ref(),
                         |task_id| {
                             runtime.block_on(async {
