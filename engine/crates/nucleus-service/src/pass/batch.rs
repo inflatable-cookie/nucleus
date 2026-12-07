@@ -545,7 +545,8 @@ impl Service {
         let rotate = matches!(
             state,
             RunState::Gone | RunState::AssignmentRejected | RunState::ContextPressure
-        ) || (run.revoked() && !attributed && results.is_empty())
+        ) || run.preparing_stalled()
+            || (run.revoked() && !attributed && results.is_empty())
             || receipt.is_some_and(|wave| wave.context_pressure)
             || (complete
                 && config
@@ -558,9 +559,16 @@ impl Service {
                 return Ok(action);
             }
             action
-        } else if run.preparing_stalled() && !attributed && results.is_empty() {
+        } else if run.preparing_stalled() {
             let action = updated.settle_stalled_wave_worker(&observation);
             if matches!(action, Action::Nothing) {
+                return Err(StoreError::StaleTask.into());
+            }
+            if complete
+                && config.review_mode == "wave"
+                && Some(latest) != shard.review_base()
+                && !updated.begin_wave_review(latest.clone())
+            {
                 return Err(StoreError::StaleTask.into());
             }
             action
