@@ -256,6 +256,39 @@ fn add_removal_milestone(store: &mut Store, project: &str) {
         .unwrap();
 }
 
+fn add_removal_runway(store: &mut Store, project: &str) {
+    use nucleus_store::planning::{RunwayItemDefinition, RunwayItemInput, RunwayItemKind};
+
+    let id = format!("{project}-runway-task");
+    store
+        .create_with_facts(
+            &task(&id, &id),
+            &event("admitted"),
+            TaskAdmissionFacts::default(),
+        )
+        .unwrap();
+    store
+        .replace_lane_runway(
+            project,
+            "delivery",
+            &[RunwayItemInput {
+                id: None,
+                definition: RunwayItemDefinition {
+                    title: "Initial phase".into(),
+                    kind: RunwayItemKind::Phase {
+                        intent: "Ship".into(),
+                    },
+                },
+            }],
+            STAMP,
+        )
+        .unwrap();
+    store.activate_lane_runway(project, "delivery").unwrap();
+    store
+        .link_task_to_runway_phase(project, "delivery", &id)
+        .unwrap();
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "exercise each project-removal path and verify isolation"
@@ -290,10 +323,12 @@ fn assert_removal_evicts_finished_steps(path: RemovalPath) {
         .unwrap();
     add_removal_sequence(&mut store, "other", "delivery");
     add_removal_milestone(&mut store, "other");
+    add_removal_runway(&mut store, "other");
     // Writes for the surviving project must precede the cached plan's clock.
     let old_clock = save_finished_step(&mut store, "Old");
     add_removal_sequence(&mut store, "project", "delivery");
     add_removal_milestone(&mut store, "project");
+    add_removal_runway(&mut store, "project");
     let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
     db.pragma_update(None, "foreign_keys", true).unwrap();
     for project in ["project", "other"] {
@@ -305,6 +340,10 @@ fn assert_removal_evicts_finished_steps(path: RemovalPath) {
         db.execute("INSERT INTO checkpoint_checkins (id, project_id, lane_key, revision, step_id, cause_key, decision_id, created_at, updated_at) VALUES (?1, ?2, 'delivery', 1, ?3, 'reached', 'decision', 10, 10)", rusqlite::params![format!("{project}-checkin"), project, format!("{project}-check")]).unwrap();
     }
     let tables = [
+        "task_runway_links",
+        "lane_runway_history",
+        "lane_runway_items",
+        "lane_runways",
         "milestone_wakeups",
         "milestone_barriers",
         "milestone_write_receipts",
