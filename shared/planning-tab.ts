@@ -117,12 +117,10 @@ export function rebaseDraft(
 ): PlanEntry[] {
   const baseByLane = new Map(base.map((entry) => [entry.lane, entry]));
   const named = new Set(draft.map((entry) => entry.lane));
-  const kept = draft
-    .filter((entry) => baseByLane.has(entry.lane))
-    .map((entry) => ({
-      ...baseByLane.get(entry.lane)!,
-      horizon: entry.horizon,
-    }));
+  const kept = draft.flatMap((entry) => {
+    const original = baseByLane.get(entry.lane);
+    return original ? [{ ...original, horizon: entry.horizon }] : [];
+  });
   return [...kept, ...base.filter((entry) => !named.has(entry.lane))];
 }
 

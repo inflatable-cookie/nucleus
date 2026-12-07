@@ -386,12 +386,13 @@ export function profileCompatibility(
       : null;
   const carried =
     optionProblem && entry ? optionCarriedBy(entry, optionProblem[1]) : null;
+  const carriedOption = carried && entry ? entry.options?.[carried] : undefined;
   const optionReason =
-    carried && entry && optionProblem
+    carried && carriedOption && optionProblem
       ? `${vocabulary.label}'s ${launch.model} has no ${CANONICAL_OPTION_DEFINITIONS[carried].label.toLowerCase()} ${canonicalOptionValueLabel(
           carried,
           canonicalOptionValue(
-            entry.options![carried]!,
+            carriedOption,
             carried,
             launch.featureValues?.[optionProblem[1]],
           ) ?? launch.featureValues?.[optionProblem[1]],
