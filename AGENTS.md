@@ -26,6 +26,7 @@ next with `nucleus plan.get` (see the Nucleus skill, `nucleus`).
   `effigy engine:nextest` — the Rust engine's format, check, lint and test selectors.
 - Agents use the installed `nucleus` command from any directory (Tom, 2026-11-16); repository CLI files are internal.
 - `effigy tasks` — task inventory; `effigy test --plan` shows the test shape.
+- `effigy fmt:check` — check changed TypeScript formatting without writing.
 - `effigy check` — TypeScript typecheck and publication gate.
 - `effigy qa:docs` — docs checks.
 - `effigy test:affected [base] [--run]` — active TypeScript tests near the change

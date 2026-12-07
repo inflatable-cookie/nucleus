@@ -527,6 +527,8 @@ code change. Required proof must be sufficient for approval. Treat live-store co
 evidence and name any remaining planner check.
 
 Keep the pinned checkout clean and leave tracked files, branch and PR unchanged.
+Use check-only formatting selectors when reviewing; formatting commands must not
+write to the checkout.
 PR review target: 8. Approve a sound PR with no bugs and list minor gaps as
 non-blocking suggestions. Request changes for a bug, a missing failure-path
 test, a misleading description or an unmet brief requirement. A brief can set
