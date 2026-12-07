@@ -1,3 +1,6 @@
+import { z } from "zod";
+import { isRecord } from "./record";
+
 /** One-line schema refusals: name the field and the expected shape. */
 
 type SchemaIssue = {
@@ -10,10 +13,19 @@ type SchemaIssue = {
   errors?: SchemaIssue[][];
 };
 
+const schemaIssue: z.ZodType<SchemaIssue> = z.object({
+  message: z.string(),
+  code: z.string().optional(),
+  path: z.array(z.union([z.string(), z.number()])).optional(),
+  keys: z.array(z.string()).optional(),
+  expected: z.unknown().optional(),
+  values: z.array(z.unknown()).optional(),
+  errors: z.lazy(() => z.array(z.array(schemaIssue))).optional(),
+});
+
 export function formatSchemaRefusal(error: unknown): string {
-  const issues = Array.isArray((error as { issues?: unknown })?.issues)
-    ? (error as { issues: SchemaIssue[] }).issues
-    : null;
+  const parsed = z.array(schemaIssue).safeParse(isRecord(error) ? error.issues : undefined);
+  const issues = parsed.success ? parsed.data : null;
   if (!issues?.length) return error instanceof Error ? error.message : String(error);
   return issues.map(formatSchemaIssue).join("; ");
 }
