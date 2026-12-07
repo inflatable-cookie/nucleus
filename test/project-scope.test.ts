@@ -1,8 +1,6 @@
 import type { Project } from "../shared/schema/projects";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { boardSource } from "./support/board-source";
 import {
   defaultProjectScope,
   effectiveSelection,
@@ -19,7 +17,6 @@ import {
   toggleProject,
   writeProjectScope,
 } from "../shared/project-scope";
-
 
 const repo = (name: string) => ({ origin: `owner/${name}`, path: `/${name}` });
 const project = (
@@ -485,88 +482,7 @@ test("1546 Planning menu counts the open lanes in scope, once per lane", () => {
   );
 });
 
-test("026-14b one header selector scopes every view through the selection alone", () => {
-  const ui = boardSource();
-  const controls = readFileSync(
-    new URL("../client/project-scope-controls.tsx", import.meta.url),
-    "utf8",
-  );
-  // Cutover 7 (PR 850) reformatted the board and routed papercut/lead cards
-  // through the shared BoardCard; the selector stays one instance in the header
-  // guard across the four views.
-  assert.equal(
-    ui.match(/<ProjectSelector\b/g)?.length,
-    1,
-    "one selector in the header",
-  );
-  // The inbox header shows the selector for every view (Tom, 2026-11-21).
-  assert.match(ui, /const filter = \(\s*<ProjectSelector/);
-  assert.match(ui, /filter=\{filter\}/);
-  assert.match(
-    ui,
-    /const selection = effectiveSelection\(scopeProjects, scope\.projects\)/,
-    "stale keys drop out for every view",
-  );
-  assert.match(
-    ui,
-    /const selection = effectiveSelection\(scopeProjects, scope\.projects\);/,
-    "the selection scopes every view",
-  );
-  assert.match(
-    ui,
-    /useInboxBoard\(\{\s*state,\s*projects:.*?\s*selection,/,
-    "the inbox projection receives the selection",
-  );
-  assert.match(
-    ui,
-    /pipelineBoard\(\{[\s\S]{0,200}selection,/,
-    "the one projection reads it",
-  );
-  assert.match(
-    ui,
-    /lanes=\{lanes\}/,
-    "Planning receives the lanes the finder searches",
-  );
-  assert.match(
-    ui,
-    /selection=\{scope\.projects\}/,
-    "Planning reads the one project scope",
-  );
-  assert.match(
-    ui,
-    /const kind = triageKind\(lead\)/,
-    "Pipeline Triage classifies each lead through the shared helper",
-  );
-  assert.match(
-    ui,
-    /kind === "papercut" \? onSelectPapercut\(lead\.id\)/,
-    "the classified kind routes papercuts to their detail modal",
-  );
-  assert.match(ui, /const planningProjects = effectiveSelection/, "Planning");
-  assert.match(
-    ui,
-    /planningLaneLeads\(\s*boardLeads,\s*planningLane,\s*projects \?\? \[\],/,
-    "Planning lane leads",
-  );
-  assert.match(ui, /usePlanningLane\(\s*scope.projects,/);
-  assert.match(
-    ui,
-    /<ProjectSelector\s+projects=\{\s*\(view === "planning" \? planningProjectRows : state\?\.projects\) \?\? \[\]\s*\}/,
-    "the selector holds the selection, with no second filter switch",
-  );
-  assert.doesNotMatch(
-    ui,
-    /<ProjectFilterSwitch|statusFilter/,
-    "no switch on the board and no retired flag",
-  );
-  assert.doesNotMatch(
-    controls,
-    /ProjectFilterSwitch|accessibilityLabel="Enabled"|statusFilter/,
-    "the switch and its stored flag are retired (nucleus#1476)",
-  );
-  assert.match(controls, /writeProjectScope\(storage\(\), scope\)/);
-  assert.doesNotMatch(ui, /projectFilter/);
-});
+// The header selector and its scope are rendered in board-project-lanes and project-scope-ui.
 
 test("repository matching prefers origin and falls back to path only when needed", () => {
   assert.equal(

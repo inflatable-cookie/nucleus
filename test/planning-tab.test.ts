@@ -4,8 +4,6 @@ import type { Project } from "../shared/schema/projects";
 import type { ProjectPlan } from "../shared/schema/plans";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { boardSource } from "./support/board-source";
 import {
   planningPlan,
   reorderPlan,
@@ -13,7 +11,6 @@ import {
   projectPlanningCounts,
   roadmapView,
 } from "../shared/planning-tab";
-
 
 const entry = (lane: string, horizon: "now" | "next" | "later" = "now") => ({
   lane,
@@ -76,58 +73,7 @@ test("026-14 Planning tab reorders and moves lanes with their horizon", () => {
   ]);
 });
 
-test("026-14a Planning has a plan pane and a lane pane wide, and opens the lane in a modal without a detail pane", () => {
-  const ui = boardSource();
-  // The inbox (Tom, 2026-11-21): the plan fills the list pane and the lane the detail pane on a
-  // wide board; a narrower board keeps the plan and opens the lane in a modal.
-  assert.match(
-    ui,
-    /inbox=\{\{\s*listWidth: wide \? inboxListWidth : null,\s*laneModal: !wide,/,
-  );
-  // The card list never carries planning: Planning is its own view.
-  const list = readFileSync(
-    new URL("../client/board/inbox-list.tsx", import.meta.url),
-    "utf8",
-  );
-  assert.doesNotMatch(list, /Planning|Lane document|Save plan|planningLane/);
-  assert.doesNotMatch(ui, /accessibilityLabel="Planning projects"/);
-  assert.doesNotMatch(ui, /Back to projects/);
-  const panel = readFileSync(
-    new URL("../client/planning-panel.tsx", import.meta.url),
-    "utf8",
-  );
-  assert.match(
-    panel,
-    /accessibilityLabel=\{\s*searching \? "Lane search results" : "Planning plan",?\s*\}/,
-  );
-  assert.match(
-    panel,
-    /accessibilityLabel=\{laneOpen \? "Planning lane" : "Planning project"\}/,
-    "the detail pane holds the lane page, or the project's roadmap",
-  );
-  assert.match(
-    panel,
-    /bodyLabel="Planning lane"/,
-    "the lane modal keeps the pane's name",
-  );
-  assert.match(
-    panel,
-    /onClose=\{\(\)\s*=>\s*onStep\(["']plan["']\)\}/,
-    "closing the lane modal returns to the plan",
-  );
-  assert.match(panel, /Back to plan/);
-  assert.doesNotMatch(panel, /picker/i);
-  assert.match(
-    panel,
-    /action="add"\s+label=\{`Add \$\{item.lane\} to \$\{name\} plan`\}/,
-  );
-  assert.match(ui, /<PlanningTab\b/);
-  assert.match(
-    ui,
-    /savePlan\(\s*planSaveInput\(project,\s*edit,\s*"operator \(board\)"\),?\s*\)/,
-  );
-
-});
+// The plan, lane pane and lane modal are rendered in lane-finder-ui and lane-drain-ui.
 
 test("026-14 Planning projects show live tasks and open leads", () => {
   const repo = { origin: "owner/app", path: "/app" };
@@ -259,7 +205,6 @@ test("041-3 moves between Next and Now change the horizon", () => {
     ["y", "x"],
   );
 });
-
 
 test("865 a draft is stale once the plan moves past its version; reapply keeps its horizons and drops lanes the plan no longer has", async () => {
   const { planDraftStale, rebaseDraft, sameOrder } = await import(
