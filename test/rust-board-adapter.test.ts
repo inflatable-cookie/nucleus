@@ -28,6 +28,7 @@ import {
 import { readProjectScope, writeProjectScope } from "../shared/project-scope";
 import { listenForPlanningIssues, listenForPlanningProgress } from "../client/web/rust-planning";
 import { rustPlanningProjects, rustProfileUsage, rustProjectArchive } from "../client/rust-contracts";
+import { defineRpc } from "../shared/rpc";
 import { profileUsage } from "../client/settings-profile-helpers";
 import { nightlyProviders } from "./support/pool-shapes";
 import { z } from "zod";
@@ -663,6 +664,39 @@ test("the board snapshot carries the engine's settings and its dispatch mode", a
     issues: 1,
   });
   assert.ok(board.repositoryBadges?.["/work/orbit"]);
+});
+
+test("project settings retain Rust per-project dispatch slot overrides", async () => {
+  const fake = engine();
+  const adapter = createRustAdapter(createRustApi(fake.fetcher));
+  const orbit = await adapter.rpc(api.projectSettings, {
+    project: projectKey("Orbit_Main"),
+  });
+  const lantern = await adapter.rpc(api.projectSettings, { project: "lantern" });
+
+  assert.deepEqual(orbit.projects[0]?.slots, { value: 2, override: 3 });
+  assert.deepEqual(lantern.projects[0]?.slots, { value: 2, override: 1 });
+});
+
+test("queue usage refuses timestamps Date.parse cannot represent", async () => {
+  const fake = engine();
+  const adapter = createRustAdapter(createRustApi(fake.fetcher));
+  const permissiveUsageContract = defineRpc({
+    name: api.configureUsage.name,
+    input: api.configureUsage.input.extend({
+      until: z.string().nullable().optional(),
+    }),
+    output: api.configureUsage.output,
+  });
+
+  await assert.rejects(
+    adapter.rpc(permissiveUsageContract, {
+      level: "high",
+      until: "not-a-timestamp",
+    }),
+    /Usage expiry must be a valid date\./,
+  );
+  assert.deepEqual(fake.writes, []);
 });
 
 test("board and Planning reads finish without Storage, even when its inventory is slow or down", async () => {

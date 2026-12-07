@@ -45,8 +45,7 @@ export function WebApp() {
   const [themeRevision, setThemeRevision] = useState(0);
   const readRustTheme = useCallback(
     async (signal: AbortSignal) => {
-      const inputs = await adapter.rust.theme();
-      void signal;
+      const inputs = await adapter.rust.theme(signal);
       return inputs.theme ? boardThemeFromT3(inputs.theme) : null;
     },
     [adapter],

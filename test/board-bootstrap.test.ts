@@ -52,6 +52,7 @@ test("built board gates an existing session on a new link", async (t) => {
       window.document.cookie = "nucleus_board=synthetic-old-session; Path=/";
       const calls: string[] = [];
       let pairSignal: AbortSignal | null | undefined;
+      let themeSignal: AbortSignal | null | undefined;
       const realSetTimeout = window.setTimeout.bind(window);
       window.setTimeout = ((
         handler: TimerHandler,
@@ -66,6 +67,13 @@ test("built board gates an existing session on a new link", async (t) => {
       window.fetch = async (input, init) => {
         const url = String(input);
         calls.push(url);
+        if (url === "/api/engine/theme") {
+          themeSignal = init?.signal;
+          return new Response(JSON.stringify({ theme: null }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
         if (url.endsWith("/pair")) {
           assert.equal(init?.method, "POST");
           assert.equal(
@@ -99,6 +107,13 @@ test("built board gates an existing session on a new link", async (t) => {
       if (scenario === "success" || scenario === "tokenless") {
         await waitFor(() => calls.some((url) => !url.endsWith("/pair")));
         assert.equal(calls[0].endsWith("/pair"), scenario === "success");
+        if (scenario === "success") {
+          await waitFor(() => calls.includes("/api/engine/theme"));
+          assert.ok(
+            themeSignal,
+            "the theme request receives its cancellation signal",
+          );
+        }
       } else {
         await waitFor(() =>
           Boolean(window.document.querySelector('[role="alert"]')),

@@ -383,6 +383,12 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
           ? all.projects.archives?.[id]
           : undefined;
         const archive = rawArchive?.project === id ? rawArchive : undefined;
+        const override = Object.hasOwn(
+          all.dispatch.value.projectSlotOverrides,
+          id,
+        )
+          ? (all.dispatch.value.projectSlotOverrides[id] ?? null)
+          : null;
         return {
           project: {
             ...board,
@@ -403,7 +409,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
           })),
           slots: {
             value: all.dispatch.value.projectDefaultSlots,
-            override: null,
+            override,
           },
           plannerLive: planner
             ? (all.projects.verifiedPlanners?.[id]?.includes(planner) ?? null)
@@ -507,10 +513,13 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       level: RustDispatch["usage"];
       until?: string | null;
     }) => {
+      const usageUntilMs = input.until == null ? null : Date.parse(input.until);
+      if (usageUntilMs !== null && Number.isNaN(usageUntilMs))
+        throw new Error("Usage expiry must be a valid date.");
       const saved = await editDispatch((value) => ({
         ...value,
         usage: input.level,
-        usageUntilMs: input.until ? Date.parse(input.until) : null,
+        usageUntilMs,
       }));
       return usageView(saved.value);
     },
