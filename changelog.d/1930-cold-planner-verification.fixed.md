@@ -1,1 +1,1 @@
-The first planner command after an engine roll no longer fails with `T3 planner and repository verification exceeded the request deadline`. A request now waits for the T3 thread and checkout verification it started, instead of only for the scheduler to start it.
+The first planner command after an engine roll no longer fails with `T3 planner and repository verification exceeded the request deadline`. A request now waits for every T3 thread and checkout verification it started, including each candidate proof a broadcast queues, instead of only for the scheduler to start one.

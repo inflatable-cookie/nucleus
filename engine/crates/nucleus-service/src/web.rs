@@ -39,8 +39,8 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::{
-    DependencyCommand, DependencyEdits, DependencyStatus, MAX_BRIEF_BYTES, Preflight, Service,
-    ServiceError, State as EngineState,
+    DependencyCommand, DependencyEdits, DependencyStatus, MAX_BRIEF_BYTES, PlannerEnrollmentWait,
+    Preflight, Service, ServiceError, State as EngineState,
     acp::{MintedSession, SessionAccess, WriteAccess},
     now_ms,
     presentation::{HistoryEvent, RunView},
@@ -115,6 +115,8 @@ impl ControllerScope {
     }
 
     /// Recheck admission after the exact proof finishes. Each check releases its locks before waiting.
+    /// A request may queue several proofs, such as a broadcast's recipients, and the
+    /// enrollment worker settles them one at a time in actor order.
     pub(super) async fn with_enrollment<T, F: Future<Output = Result<T, ServiceError>>>(
         &self,
         mut check: impl FnMut() -> F,
@@ -123,20 +125,27 @@ impl ControllerScope {
             return check().await;
         };
         loop {
-            let (mut finished, started) = match check().await {
-                Err(ServiceError::PlannerEnrollmentPending { finished, started }) => {
-                    (finished, started)
-                }
+            let waits = match check().await {
+                Err(ServiceError::PlannerEnrollmentPending { waits }) => waits,
                 result => return result,
             };
-            if started {
+            if waits.iter().any(PlannerEnrollmentWait::started) {
                 deadline = deadline.max(tokio::time::Instant::now() + VERIFICATION_WAIT);
             }
-            // The last sender drops when the worker publishes the result or the binding is invalidated.
+            let changed: Vec<_> = waits
+                .into_iter()
+                .map(|wait| Box::pin(wait.changed()))
+                .collect();
+            // A sender drops when the worker publishes its proof or the binding is invalidated.
+            // The empty case can only happen if a request queues nothing, and waits out its deadline.
+            let progressed = async move {
+                if changed.is_empty() {
+                    return std::future::pending().await;
+                }
+                futures_util::future::select_all(changed).await;
+            };
             if tokio::time::Instant::now() >= deadline
-                || tokio::time::timeout_at(deadline, finished.changed())
-                    .await
-                    .is_err()
+                || tokio::time::timeout_at(deadline, progressed).await.is_err()
             {
                 return Err(ServiceError::PlannerEnrollmentUnavailable(
                     "T3 planner and repository verification exceeded the request deadline. Retry the request.",

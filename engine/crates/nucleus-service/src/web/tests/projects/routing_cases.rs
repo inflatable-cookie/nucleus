@@ -707,6 +707,68 @@ async fn project_tell_routes_to_verified_same_and_cross_project_planners() {
     );
 }
 
+/// #1930: a broadcast queues each cold candidate's proof, and the enrollment
+/// worker settles them one at a time in actor order. A slow first proof outlasts
+/// the admission wait, so the request must wait for the proof it started rather
+/// than one that has not begun.
+#[tokio::test]
+async fn a_broadcast_waits_for_a_slow_first_cold_proof() {
+    let registry = registry().await;
+    let actor = "alpha-planner";
+    registry.enroll(actor).await;
+    registry.enroll("beta-planner").await;
+    registry.enroll("beta-successor").await;
+    let beta = {
+        let state = registry.service.state.lock().await;
+        state
+            .settings
+            .registered_planner_route("beta-planner")
+            .expect("beta route")
+            .0
+            .to_owned()
+    };
+    {
+        // A restart or a lost host observation drops every process-local proof.
+        let mut state = registry.service.state.lock().await;
+        state.enrolled_planners.remove("beta-planner");
+        state.enrolled_planners.remove("beta-successor");
+    }
+    let note = "Synthetic slow broadcast";
+    let mut request = Box::pin(registry.tell(actor, json!("all"), note));
+    let mut cold = true;
+    let response = loop {
+        tokio::select! {
+            response = &mut request => break response,
+            () = registry.service.enrollment_wake.notified() => {
+                let Some(next) = registry.service.take_enrollment().await else {
+                    continue;
+                };
+                if cold {
+                    cold = false;
+                    // The first candidate's proof outlasts the ordinary admission wait.
+                    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                }
+                registry.service.complete_enrollment(&next).await;
+            }
+        }
+    };
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_body(response).await;
+    let deliveries = body["deliveries"].as_array().expect("receipts");
+    let beta_receipts: Vec<_> = deliveries
+        .iter()
+        .filter(|receipt| receipt["to"] == beta.as_str())
+        .collect();
+    assert_eq!(
+        beta_receipts.len(),
+        1,
+        "one receipt for the verified project"
+    );
+    assert_eq!(beta_receipts[0]["status"], "queued");
+    let repeated = json_body(registry.tell(actor, json!("all"), note).await).await;
+    assert_eq!(repeated, body, "the recorded receipts answer a repeat");
+}
+
 #[tokio::test]
 async fn project_tell_verifies_callers_and_refuses_ambiguous_requests_without_host_reads() {
     let registry = registry().await;

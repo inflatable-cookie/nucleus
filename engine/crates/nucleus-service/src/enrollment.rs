@@ -5,10 +5,20 @@ use nucleus_store::{ProjectSettings, Projects, RepositorySettings, StorageError}
 use sha2::{Digest, Sha256};
 use tokio::{sync::watch, time::Instant};
 
-use crate::{ControllerScope, Service, ServiceError, State, project::discover_repository};
+use crate::{
+    ControllerScope, PlannerEnrollmentWait, Service, ServiceError, State,
+    project::discover_repository,
+};
 
 const MAX_PENDING: usize = 128;
 const RETRY_DELAY: Duration = Duration::from_secs(5);
+
+/// A request waits on this actor's queued proof of the exact thread and checkout.
+fn pending(finished: &watch::Sender<()>, started: bool) -> ServiceError {
+    ServiceError::PlannerEnrollmentPending {
+        waits: vec![PlannerEnrollmentWait::new(finished.subscribe(), started)],
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Enrollments(BTreeMap<String, Contact>);
@@ -453,18 +463,8 @@ impl Service {
         let now = Instant::now();
         match state.enrollments.0.get(actor) {
             Some(Contact::Refused { until, failure }) if now < *until => return (*failure).into(),
-            Some(Contact::Requested { finished, .. }) => {
-                return ServiceError::PlannerEnrollmentPending {
-                    finished: finished.subscribe(),
-                    started: false,
-                };
-            }
-            Some(Contact::Checking { finished, .. }) => {
-                return ServiceError::PlannerEnrollmentPending {
-                    finished: finished.subscribe(),
-                    started: true,
-                };
-            }
+            Some(Contact::Requested { finished, .. }) => return pending(finished, false),
+            Some(Contact::Checking { finished, .. }) => return pending(finished, true),
             _ => {}
         }
         let binding = state.active_planner_binding(actor).map(Box::new);
@@ -480,6 +480,7 @@ impl Service {
             }
         }
         let (finished, wait) = watch::channel(());
+        let queued = PlannerEnrollmentWait::new(wait, false);
         contacts.insert(
             actor.into(),
             Contact::Requested {
@@ -490,8 +491,7 @@ impl Service {
         );
         self.enrollment_wake.notify_one();
         ServiceError::PlannerEnrollmentPending {
-            finished: wait,
-            started: false,
+            waits: vec![queued],
         }
     }
 

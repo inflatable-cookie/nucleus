@@ -309,6 +309,62 @@ async fn cold_task_reads_request_one_check_then_return_the_saved_tasks() {
     assert_eq!(json_body(tasks).await[0]["identity"]["id"], "first");
 }
 
+/// #1930: a started proof that outlasts its budget refuses the request without
+/// queueing its message, and the late proof still leaves the retry safe.
+#[tokio::test]
+async fn a_started_verification_that_outlasts_its_budget_refuses_without_queueing() {
+    let registry = registry().await;
+    let actor = "alpha-planner";
+    registry.enroll(actor).await;
+    registry.enroll("beta-planner").await;
+    {
+        let mut state = registry.service.state.lock().await;
+        state.enrolled_planners.remove(actor);
+    }
+    let note = "Synthetic late proof";
+    let request = registry.tell(actor, json!("all"), note);
+    let proof = async {
+        registry.service.enrollment_wake.notified().await;
+        let queued = registry
+            .service
+            .take_enrollment()
+            .await
+            .expect("queued proof");
+        assert_eq!(queued, actor);
+        // Longer than the fifteen second budget for a started proof.
+        tokio::time::sleep(std::time::Duration::from_secs(16)).await;
+        registry.service.complete_enrollment(actor).await;
+    };
+    let (response, ()) = tokio::join!(request, proof);
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        json_body(response).await["error"],
+        "T3 planner and repository verification exceeded the request deadline. Retry the request."
+    );
+    assert!(
+        registry
+            .service
+            .state
+            .lock()
+            .await
+            .store
+            .next_tell()
+            .expect("tell queue")
+            .is_none(),
+        "a refused request queues no message"
+    );
+    let retried = registry.tell(actor, json!("all"), note).await;
+    assert_eq!(retried.status(), StatusCode::OK);
+    assert_eq!(
+        json_body(retried).await["deliveries"]
+            .as_array()
+            .expect("receipts")
+            .len(),
+        1,
+        "the late proof leaves one queued message"
+    );
+}
+
 /// #1930: the first planner request after a restart rechecks the exact thread
 /// and checkout, and a cold checkout inspection outlasts the ordinary wait.
 #[tokio::test]

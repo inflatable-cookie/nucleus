@@ -147,9 +147,8 @@ pub enum ServiceError {
     ProjectRequired,
     #[error("Nucleus is verifying this T3 planner and repository. Retry shortly.")]
     PlannerEnrollmentPending {
-        finished: watch::Receiver<()>,
-        /// Whether the enrollment worker has started the exact thread and checkout proofs.
-        started: bool,
+        /// Every queued proof this request waits for, its caller's and any recipients'.
+        waits: Vec<PlannerEnrollmentWait>,
     },
     #[error("{0}")]
     PlannerEnrollmentRefused(&'static str),
@@ -313,6 +312,30 @@ pub enum ServiceError {
     ReviewPublication(#[from] PublicationError),
     #[error("review transition deferred")]
     ReviewTransitionDeferred { until: SystemTime },
+}
+
+/// One queued T3 planner proof an admission request may have to wait for.
+#[derive(Debug)]
+pub struct PlannerEnrollmentWait {
+    finished: watch::Receiver<()>,
+    started: bool,
+}
+
+impl PlannerEnrollmentWait {
+    pub(crate) const fn new(finished: watch::Receiver<()>, started: bool) -> Self {
+        Self { finished, started }
+    }
+
+    /// Whether the enrollment worker has started the exact thread and checkout proofs.
+    pub(crate) const fn started(&self) -> bool {
+        self.started
+    }
+
+    /// Wake on this proof's next change: its start, or its result.
+    pub(crate) async fn changed(self) {
+        let mut finished = self.finished;
+        let _ = finished.changed().await;
+    }
 }
 
 pub struct Service {

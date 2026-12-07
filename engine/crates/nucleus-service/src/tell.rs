@@ -339,14 +339,20 @@ impl Service {
             .flat_map(|id| state.planner_candidates_for(id))
             .filter(|candidate| candidate != actor)
             .collect();
-        let mut pending = None;
+        // The worker settles queued proofs one at a time in actor order. Wait for
+        // all of them: a slow first candidate must not expire the whole broadcast.
+        let mut waits = Vec::new();
         for candidate in candidates {
-            if let Some(wait) = self.request_tell_enrollment(state, &candidate) {
-                pending = Some(wait);
+            match self.request_tell_enrollment(state, &candidate) {
+                None => {}
+                Some(ServiceError::PlannerEnrollmentPending { waits: queued }) => {
+                    waits.extend(queued);
+                }
+                Some(failure) => return Err(failure),
             }
         }
-        if let Some(wait) = pending {
-            return Err(wait);
+        if !waits.is_empty() {
+            return Err(ServiceError::PlannerEnrollmentPending { waits });
         }
         Ok((routed, unrouted))
     }
