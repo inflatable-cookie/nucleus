@@ -1,5 +1,8 @@
 pub(crate) mod orphans;
 
+#[cfg(target_os = "linux")]
+mod linux;
+
 #[cfg(target_os = "macos")]
 mod macos;
 
@@ -7,11 +10,13 @@ use std::{
     collections::{HashMap, HashSet},
     ffi::OsStr,
     io,
-    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
 };
+
+#[cfg(any(not(target_os = "linux"), test))]
+use std::os::unix::ffi::OsStrExt;
 
 use futures_util::future::try_join3;
 use rustix::{
@@ -144,7 +149,9 @@ impl Inventory {
     ) -> Result<Self, HostError> {
         #[cfg(target_os = "macos")]
         let mut inventory = macos::inventory(scratch).await?;
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
+        let mut inventory = linux::inventory().await?;
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let mut inventory = Self::lsof_inventory(scratch).await?;
         inventory.complete_missing(scratch).await;
         if let Some(server) = server
@@ -169,7 +176,7 @@ impl Inventory {
         Ok(inventory)
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     async fn lsof_inventory(scratch: &Path) -> Result<Self, HostError> {
         let user = geteuid().as_raw();
         let (listing, _) = read_listing(
@@ -195,6 +202,16 @@ impl Inventory {
         Self::from_listings(&listing, &processes, user, probe_pid)
     }
 
+    #[cfg(target_os = "linux")]
+    async fn complete_missing(&mut self, _scratch: &Path) {
+        // Refresh after the first pass so a process that started during the
+        // scan, or whose cwd was briefly unreadable, gets one bounded retry.
+        if let Ok(processes) = linux::processes().await {
+            self.processes = processes;
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
     async fn complete_missing(&mut self, scratch: &Path) {
         // Read PIDs that started during the listing or whose cwd the first probe
         // could not decode. One bounded follow-up covers the entire pass.
@@ -225,7 +242,7 @@ impl Inventory {
         self.processes.retain(|&pid, _| !gone(pid));
     }
 
-    #[cfg(any(not(target_os = "macos"), test))]
+    #[cfg(any(not(any(target_os = "macos", target_os = "linux")), test))]
     pub(crate) fn from_listings(
         listing: &[u8],
         processes: &[u8],
@@ -235,6 +252,7 @@ impl Inventory {
         Self::from_processes(process_paths(listing)?, processes, user, probe_pid)
     }
 
+    #[cfg(any(not(target_os = "linux"), test))]
     fn from_processes(
         mut by_pid: HashMap<u32, ProcessPaths>,
         processes: &[u8],
@@ -335,6 +353,7 @@ impl Inventory {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 async fn live_processes(scratch: &Path) -> Result<(Vec<u8>, u32), HostError> {
     read_listing(
         "/bin/ps",
@@ -405,6 +424,7 @@ fn parse_uid(text: &str) -> Result<u32, HostError> {
     u32::try_from(unsigned).map_err(|_| HostError::Protocol)
 }
 
+#[cfg(any(not(target_os = "linux"), test))]
 fn process_paths(stdout: &[u8]) -> Result<HashMap<u32, ProcessPaths>, HostError> {
     let mut pid = None;
     let mut is_cwd = false;
@@ -438,6 +458,7 @@ fn process_paths(stdout: &[u8]) -> Result<HashMap<u32, ProcessPaths>, HostError>
     Ok(rows)
 }
 
+#[cfg(any(not(target_os = "linux"), test))]
 fn decode_lsof_path(path: &[u8]) -> Option<PathBuf> {
     if !path.iter().any(|&byte| matches!(byte, b'\\' | b'^')) {
         return Some(PathBuf::from(OsStr::from_bytes(path)));
@@ -469,6 +490,7 @@ fn decode_lsof_path(path: &[u8]) -> Option<PathBuf> {
     Some(PathBuf::from(OsStr::from_bytes(&decoded)))
 }
 
+#[cfg(any(not(target_os = "linux"), test))]
 fn hex_digit(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),
@@ -485,6 +507,7 @@ struct Listing {
 }
 
 impl Listing {
+    #[cfg(any(not(target_os = "linux"), test))]
     fn cwd_followup(&self) -> Option<HashMap<u32, ProcessPaths>> {
         // Darwin returns 1 if a selected PID exited, even when it reports
         // the other PIDs. Only the returned cwd rows count as evidence.
