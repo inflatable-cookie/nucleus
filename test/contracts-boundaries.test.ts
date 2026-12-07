@@ -36,6 +36,15 @@ function imports(path: string) {
     );
 }
 
+test("domain modules do not import the board contract surface", () => {
+  for (const path of [...files(resolve(root, "schema")), ...files(resolve(root, "rpc"))]) {
+    for (const node of imports(path)) {
+      const target = resolve(dirname(path), (node.moduleSpecifier as ts.StringLiteral).text).replace(/\.(?:ts|js)$/, "");
+      assert.notEqual(target, resolve(root, "board-contracts"), `${path} imports board contracts`);
+    }
+  }
+});
+
 test("domain modules form an acyclic graph with schemas below RPC definitions", () => {
   const paths = [
     ...files(resolve(root, "schema")),

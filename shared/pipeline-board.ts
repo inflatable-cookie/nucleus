@@ -1,11 +1,8 @@
-import type {
-  BoardLead,
-  BoardLeadLink,
-  DecisionView,
-  PendingSubmission,
-  Project,
-  TaskSummary,
-} from "./board-contracts";
+import type { BoardLead, BoardLeadLink } from "./schema/leads";
+import type { DecisionView } from "./schema/decisions";
+import type { PendingSubmission } from "./schema/state";
+import type { Project } from "./schema/projects";
+import type { TaskSummary } from "./schema/task-view";
 import { effectiveSelection } from "./project-scope";
 import { taskAttention } from "./task-attention";
 

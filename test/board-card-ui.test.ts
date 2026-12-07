@@ -1,3 +1,12 @@
+import { LEAD_PREVIEW_MAX } from "../shared/schema/leads";
+import { projectSchema } from "../shared/schema/projects";
+import type { Project } from "../shared/schema/projects";
+import { summarizeTask, visibleTaskSummaries } from "../shared/task-view";
+import { syncHoldProjection } from "../shared/holds";
+import type { LaneView } from "../shared/schema/lanes";
+import type { ProjectPlan } from "../shared/schema/plans";
+import type { Task } from "../shared/schema/tasks";
+import type { TaskSummary } from "../shared/schema/task-view";
 import { boardTasks } from "./support/board-tasks";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -14,18 +23,7 @@ import {
   openView,
   planningEntry,
 } from "./support/inbox";
-import {
-  LEAD_PREVIEW_MAX,
-  projectSchema,
-  summarizeTask,
-  syncHoldProjection,
-  visibleTaskSummaries,
-  type LaneView,
-  type Project,
-  type ProjectPlan,
-  type Task,
-  type TaskSummary,
-} from "../shared/board-contracts";
+
 import { taskStopReasons } from "../shared/task-stop";
 import { waitStates } from "../shared/wait-state";
 

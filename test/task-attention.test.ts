@@ -1,9 +1,11 @@
+import type { TaskSummary } from "../shared/schema/task-view";
+import type { Task } from "../shared/schema/tasks";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { taskAttention } from "../shared/task-attention";
 import { pipelineColumn } from "../shared/pipeline-board";
 import { attention } from "../client/board/text";
-import type { TaskSummary, Task } from "../shared/board-contracts";
+
 import { taskStopKind } from "../shared/task-view";
 
 /**

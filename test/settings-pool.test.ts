@@ -1,3 +1,6 @@
+import { capacitySchema } from "../shared/schema/settings/capacity";
+import { poolSchema } from "../shared/schema/settings/pool";
+import type { PoolEntry, Profile } from "../shared/schema/settings/pool";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
@@ -6,12 +9,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { build } from "esbuild";
 import { PluginRpcProvider } from "./support/board-shell";
 import { boardShellPlugin, mount, useNativeStubs } from "./support/render";
-import {
-  capacitySchema,
-  poolSchema,
-  type PoolEntry,
-  type Profile,
-} from "../shared/board-contracts";
+
 
 useNativeStubs();
 

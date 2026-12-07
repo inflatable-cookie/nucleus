@@ -1,3 +1,4 @@
+import type { CapacityAuthorityState, CapacityAuthorityValues, CapacityChange, CapacityInput } from "../shared/schema/settings/capacity";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
@@ -6,12 +7,7 @@ import { PluginRpcProvider } from "./support/board-shell";
 import { mount, useNativeStubs } from "./support/render";
 import { waitFor } from "./support/budgets";
 import { formatLocalDateTime } from "../shared/date-time";
-import type {
-  CapacityAuthorityState,
-  CapacityAuthorityValues,
-  CapacityChange,
-  CapacityInput,
-} from "../shared/board-contracts";
+
 
 useNativeStubs();
 const h = React.createElement;

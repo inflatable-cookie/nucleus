@@ -1,208 +1,43 @@
-// Board and shared consumers use these contracts directly from their owning modules.
-export { blockingHoldKind, holdsOf, syncHoldProjection } from "./holds";
-export { HOST_KIND_LABELS, HostKind, hostKindOf } from "./host-kind";
-export {
-  RETAINED_WORKER_PROFILE_REASON,
-  isRetainedProfileReason,
-  retainedProfileReason,
-} from "./retained-profile";
+// Contracts used by the board, owned by the shared domain modules.
+export type { HostKind } from "./host-kind";
+export { HOST_KIND_LABELS, hostKindOf } from "./host-kind";
 export { decisionAnswer, decisionGet, decisionList } from "./rpc/decisions";
 export { hostList, hostRemove } from "./rpc/hosts";
-export {
-  ClosedItem,
-  ItemAck,
-  ItemDetail,
-  ItemHistoryEntry,
-  itemAssess,
-  itemClosed,
-  itemDrop,
-  itemEdit,
-  itemGet,
-  itemPark,
-  itemReopen,
-} from "./rpc/items";
+export type { ClosedItem, ItemAck, ItemDetail, ItemHistoryEntry } from "./rpc/items";
+export { itemAssess, itemClosed, itemDrop, itemEdit, itemGet, itemPark, itemReopen } from "./rpc/items";
 export { laneDocumentEdit, laneDocumentGet, laneStatus } from "./rpc/lanes";
 export { leadBoard } from "./rpc/leads";
 export { planGet, planSet, plans } from "./rpc/plans";
-export {
-  projectManage,
-  projectManagementPreview,
-  projectMerge,
-  projectMergeCheck,
-} from "./rpc/project-management";
+export { projectManage, projectManagementPreview, projectMerge } from "./rpc/project-management";
 export { projectSettings } from "./rpc/project-settings";
-export {
-  projectGet,
-  projectSetPlanner,
-  projectUpsert,
-  projects,
-  repositories,
-  repositorySet,
-} from "./rpc/projects";
-export {
-  ProfileCompatibilityHost,
-  ProfileCompatibilityRow,
-  availabilityControl,
-  capacityState,
-  configureCapacity,
-  configurePool,
-  configureProfile,
-  configureProjectDispatchLimit,
-  configureUsage,
-  createNucleusProfile,
-  listNucleusProfiles,
-  queueControl,
-  readProfileCompatibility,
-  readProfileVocabulary,
-  refreshCatalog,
-  removeNucleusProfile,
-  stopThreads,
-  updateNucleusProfile,
-} from "./rpc/settings";
+export { projectGet, projectSetPlanner, projectUpsert, repositories } from "./rpc/projects";
+export type { ProfileCompatibilityHost, ProfileCompatibilityRow } from "./rpc/settings";
+export { availabilityControl, capacityState, configureCapacity, configurePool, configureProfile, configureProjectDispatchLimit, configureUsage, createNucleusProfile, listNucleusProfiles, queueControl, readProfileCompatibility, readProfileVocabulary, removeNucleusProfile, stopThreads, updateNucleusProfile } from "./rpc/settings";
 export { uiSnapshot } from "./rpc/state";
 export { saveWorkStorage, workStorage } from "./rpc/work-storage";
 export { BACKUP_STALE_AFTER_MS } from "./schema/backup";
-export {
-  DECISION_QUESTION_CLIP_MARKER,
-  DecisionView,
-  clipDecisionQuestion,
-  decisionViewSchema,
-} from "./schema/decisions";
-export { Disposition, WorkDisposition } from "./schema/disposition";
-export { hostRunRecordSchema } from "./schema/host-runs";
-export {
-  LaneDocumentVersion,
-  LaneUpsertInput,
-  LaneView,
-  laneViewSchema,
-} from "./schema/lanes";
-export {
-  BoardLead,
-  BoardLeadLink,
-  LEAD_PREVIEW_MAX,
-  Lead,
-  LeadDetail,
-  LeadListFacts,
-  RESERVED_LEAD_TAGS,
-  boardLeadSchema,
-  leadActionsSchema,
-} from "./schema/leads";
-export { AgentMessageRecord } from "./schema/messages";
-export { Milestone, milestoneSchema } from "./schema/milestones";
-export {
-  PlanningPlanSnapshot,
-  ProjectPlan,
-  ProjectPlanWithMilestones,
-  planEntriesSchema,
-  planEntrySchema,
-  planningPlanSnapshotSchema,
-} from "./schema/plans";
-export {
-  ProjectManageInput,
-  ProjectManagementPreview,
-  ProjectMergeInput,
-  ProjectMergeResult,
-} from "./schema/project-management";
-export {
-  ProjectArchiveAudit,
-  ProjectSettings,
-  ProjectSettingsRow,
-} from "./schema/project-settings";
-export {
-  Project,
-  ProjectTestTemp,
-  ProjectTombstone,
-  ProjectUpsertInput,
-  RepositorySettings,
-  projectSchema,
-} from "./schema/projects";
-export { ProjectQaRun } from "./schema/qa";
-export {
-  OwnerAcceptanceRecord,
-  authorDeclarationSchema,
-} from "./schema/review/acceptance";
-export {
-  AwaitingProof,
-  Completion,
-  ProofRoute,
-  completionSchema,
-} from "./schema/review/completion";
-export { reviewEntryInputSchema } from "./schema/review/entry";
-export { retiredSubmissionRefusals } from "./schema/review/retired-submission";
-export { submissionSchema } from "./schema/review/submission";
-export { Run } from "./schema/runs";
-export {
-  CapabilityLevel,
-  DEFAULT_PROFILE_WEIGHT,
-  DemandLevel,
-  ProfileCapability,
-  ProfileWeight,
-  UsageLevel,
-  capabilityLevelSchema,
-  profileCapabilityLevels,
-  profileWeightLevels,
-  profileWeightSchema,
-  usageLevels,
-} from "./schema/settings/capability";
-export {
-  CapacityAuthorityState,
-  CapacityAuthorityValues,
-  CapacityChange,
-  CapacityInput,
-  DEFAULT_HOST_CALL_LIMIT,
-  MAX_GLOBAL_SLOTS,
-  MAX_HOST_CALL_LIMIT,
-  PlannerModel,
-  capacityAuthorityValuesSchema,
-  capacityBounds,
-  capacitySchema,
-  capacityStateFields,
-} from "./schema/settings/capacity";
-export { poolRecordFromLegacy } from "./schema/settings/legacy";
-export {
-  CompletionMembership,
-  PoolEntry,
-  Profile,
-  poolSchema,
-  profileSchema,
-} from "./schema/settings/pool";
-export { RoutePolicy } from "./schema/settings/routing";
-export { UsageView } from "./schema/settings/usage";
-export {
-  AssignmentRole,
-  PendingSubmission,
-  PlanningRevisions,
-  UiBoard,
-  UiQueueState,
-  UnchangedBoard,
-  availabilitySchema,
-  eventSchema,
-} from "./schema/state";
-export {
-  HoldFence,
-  TaskHolds,
-  WorkerExclusion,
-  legacyHoldProjectionFields,
-} from "./schema/task-holds";
-export {
-  TaskNext,
-  TaskNextExplicitCommand,
-  TaskNextVerb,
-  taskNextSchema,
-  taskNextVerbSchema,
-} from "./schema/task-next";
-export { HoldKind } from "./schema/task-primitives";
-export {
-  HeavyRunView,
-  TaskSummary,
-  taskSummarySchema,
-} from "./schema/task-view";
-export { CompletionPolicy, Task, TaskDetail, taskSchema } from "./schema/tasks";
-export {
-  isUnchangedBoard,
-  summarizeTask,
-  taskDetailView,
-  taskNumberLabel,
-  visibleTaskSummaries,
-} from "./task-view";
-export { WaitStateContext } from "./wait-state";
+export type { DecisionView } from "./schema/decisions";
+export { decisionViewSchema } from "./schema/decisions";
+export type { LaneDocumentVersion, LaneView } from "./schema/lanes";
+export { laneViewSchema } from "./schema/lanes";
+export type { BoardLead, BoardLeadLink, LeadListFacts } from "./schema/leads";
+export { RESERVED_LEAD_TAGS, boardLeadSchema } from "./schema/leads";
+export type { Milestone } from "./schema/milestones";
+export { milestoneSchema } from "./schema/milestones";
+export type { PlanningPlanSnapshot, ProjectPlan, ProjectPlanWithMilestones } from "./schema/plans";
+export { planEntrySchema, planningPlanSnapshotSchema } from "./schema/plans";
+export type { ProjectManageInput, ProjectManagementPreview, ProjectMergeInput, ProjectMergeResult } from "./schema/project-management";
+export type { ProjectArchiveAudit, ProjectSettings, ProjectSettingsRow } from "./schema/project-settings";
+export type { Project, ProjectTestTemp, ProjectTombstone, ProjectUpsertInput, RepositorySettings } from "./schema/projects";
+export { projectSchema } from "./schema/projects";
+export type { ProfileWeight, UsageLevel } from "./schema/settings/capability";
+export { DEFAULT_PROFILE_WEIGHT, profileCapabilityLevels, profileWeightLevels, usageLevels } from "./schema/settings/capability";
+export type { CapacityAuthorityState, CapacityAuthorityValues, CapacityInput, PlannerModel } from "./schema/settings/capacity";
+export { MAX_GLOBAL_SLOTS } from "./schema/settings/capacity";
+export type { PoolEntry, Profile } from "./schema/settings/pool";
+export { poolSchema, profileSchema } from "./schema/settings/pool";
+export type { AssignmentRole, PlanningRevisions, UiBoard, UiQueueState, UnchangedBoard } from "./schema/state";
+export type { HoldKind } from "./schema/task-primitives";
+export type { HeavyRunView, TaskSummary } from "./schema/task-view";
+export type { Task, TaskDetail } from "./schema/tasks";
+export { isUnchangedBoard, taskNumberLabel } from "./task-view";

@@ -1,34 +1,23 @@
+import { RETAINED_WORKER_PROFILE_REASON, isRetainedProfileReason, retainedProfileReason } from "../shared/retained-profile";
+import { authorDeclarationSchema } from "../shared/schema/review/acceptance";
+import { availabilitySchema, eventSchema } from "../shared/schema/state";
+import { capacityAuthorityValuesSchema, capacityBounds, capacitySchema, capacityStateFields, DEFAULT_HOST_CALL_LIMIT, MAX_HOST_CALL_LIMIT } from "../shared/schema/settings/capacity";
+import { capabilityLevelSchema, profileWeightSchema } from "../shared/schema/settings/capability";
+import { legacyHoldProjectionFields } from "../shared/schema/task-holds";
+import { reviewEntryInputSchema } from "../shared/schema/review/entry";
+import { submissionSchema } from "../shared/schema/review/submission";
+import { taskSchema } from "../shared/schema/tasks";
+import type { Task } from "../shared/schema/tasks";
+import { retiredSubmissionRefusals } from "../shared/schema/review/retired-submission";
+import { syncHoldProjection } from "../shared/holds";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  authorDeclarationSchema,
-  availabilitySchema,
-  capacityAuthorityValuesSchema,
-  capacityBounds,
-  capacitySchema,
-  capacityStateFields,
-  capabilityLevelSchema,
-  profileWeightSchema,
-  eventSchema,
-  legacyHoldProjectionFields,
-  reviewEntryInputSchema,
-  submissionSchema,
-  taskSchema,
-  DEFAULT_HOST_CALL_LIMIT,
-  MAX_HOST_CALL_LIMIT,
-  RETAINED_WORKER_PROFILE_REASON,
-  isRetainedProfileReason,
-  retainedProfileReason,
-  retiredSubmissionRefusals,
-  syncHoldProjection,
-  type Task,
-} from "../shared/board-contracts";
-import { RETAINED_WORKER_PROFILE_REASON as OWNED_REASON } from "../shared/retained-profile";
+
 
 /**
  * Boundaries of the floor-7 `shared/schema` owners: the retired-submission
  * refusal rule, the derived cost scale, the one capacity-limit catalogue, the
- * legacy hold projection and the typed retained-profile fact. Each assertion is
+ * legacy hold projection. Each assertion is
  * about the owner's answer, not about its source text.
  */
 
@@ -230,7 +219,6 @@ test("the task row carries the legacy hold projection from one owner", () => {
 });
 
 test("the retained-profile fact is one text with one reader", () => {
-  assert.equal(RETAINED_WORKER_PROFILE_REASON, OWNED_REASON);
   assert.equal(isRetainedProfileReason(RETAINED_WORKER_PROFILE_REASON), true);
   assert.equal(
     isRetainedProfileReason(retainedProfileReason("profile is gone")),

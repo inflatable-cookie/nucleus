@@ -1,5 +1,10 @@
+import type { CapabilityLevel } from "./schema/settings/capability";
+import type { HoldFence } from "./schema/task-holds";
+import type { RepositorySettings } from "./schema/projects";
+import type { Run } from "./schema/runs";
+import type { Task } from "./schema/tasks";
 import { z } from "zod";
-import type { CapabilityLevel, HoldFence, RepositorySettings, Run, Task } from "./board-contracts";
+
 import type { TaskStopReason } from "./task-stop";
 
 /**

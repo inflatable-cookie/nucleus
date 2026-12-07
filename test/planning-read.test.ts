@@ -1,10 +1,9 @@
+import { laneViewSchema } from "../shared/schema/lanes";
+import { projectSchema } from "../shared/schema/projects";
+import type { TaskSummary } from "../shared/schema/task-view";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  laneViewSchema,
-  projectSchema,
-  type TaskSummary,
-} from "../shared/board-contracts";
+
 import {
   projectLastActivity,
   projectStatus,

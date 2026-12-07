@@ -196,7 +196,7 @@ interface Fixture {
     cwd?: string;
     refresh?: boolean;
   }) => Promise<unknown>;
-  profileSave?: (entry: import("../shared/board-contracts").PoolEntry) => Promise<unknown>;
+  profileSave?: (entry: import("../shared/schema/settings/pool").PoolEntry) => Promise<unknown>;
 }
 
 function screenTree(fixture: Fixture, compact = false) {
@@ -205,7 +205,7 @@ function screenTree(fixture: Fixture, compact = false) {
     if (method === "queue.ui-snapshot") return board();
     if (method === "rust.profile-usage") return profileUsage;
     if (method === "queue.profile" && fixture.profileSave)
-      return fixture.profileSave(input as import("../shared/board-contracts").PoolEntry);
+      return fixture.profileSave(input as import("../shared/schema/settings/pool").PoolEntry);
     if (method === "backup.list") return { snapshots: [], localError: null };
     if (method === "repositories")
       return [

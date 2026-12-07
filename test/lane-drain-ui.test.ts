@@ -1,3 +1,8 @@
+import { laneViewSchema } from "../shared/schema/lanes";
+import type { LaneView } from "../shared/schema/lanes";
+import { projectSchema } from "../shared/schema/projects";
+import type { Project } from "../shared/schema/projects";
+import type { ProjectPlan } from "../shared/schema/plans";
 import { test } from "node:test";
 import { recentProjectActivity } from "./support/project-activity";
 import assert from "node:assert/strict";
@@ -6,8 +11,8 @@ import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
 import { mount, useNativeStubs } from "./support/render";
-import { laneViewSchema, projectSchema } from "../shared/board-contracts";
-import type { LaneView, Project, ProjectPlan } from "../shared/board-contracts";
+
+
 import type { PlanEdit } from "../client/planning-panel";
 
 useNativeStubs();

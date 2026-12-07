@@ -118,7 +118,7 @@ export const taskSchema = submissionSchema
     // when that run releases, before the next dispatch.
     prerequisiteWait: retainedPrerequisiteWaitSchema.nullable().default(null),
     phase: taskPhaseSchema,
-    /** Free text by contract: the retained-profile fact among it is read by `shared/retained-profile.ts`, never matched here. */
+    /** Free text by contract. */
     reason: z.string(),
     reasonFact: taskDecisionFactSchema.nullable().optional(),
     held: z.boolean(),

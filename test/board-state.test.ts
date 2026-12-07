@@ -1,3 +1,6 @@
+import { taskSummarySchema } from "../shared/schema/task-view";
+import { uiSnapshot } from "../shared/rpc/state";
+import type { UiBoard } from "../shared/schema/state";
 import { test } from "node:test";
 import { recentProjectActivity } from "./support/project-activity";
 import assert from "node:assert/strict";
@@ -13,7 +16,7 @@ import { acrossViews, openView, planningEntry } from "./support/inbox";
 const mountInbox = (element: React.ReactElement) => acrossViews(mount(element));
 import { build } from "esbuild";
 import { createRequire } from "node:module";
-import { taskSummarySchema, uiSnapshot, type UiBoard } from "../shared/board-contracts";
+
 import { BOARD_STATE_KEY, nextBoardState } from "../client/board-state";
 
 useNativeStubs();

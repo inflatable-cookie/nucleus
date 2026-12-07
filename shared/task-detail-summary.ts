@@ -1,4 +1,6 @@
-import type { Run, Task, TaskNext, TaskNextVerb } from "./board-contracts";
+import type { Run } from "./schema/runs";
+import type { Task } from "./schema/tasks";
+import type { TaskNext, TaskNextVerb } from "./schema/task-next";
 import { TASK_PROGRESSING_REASON } from "./task-stop";
 import type { TaskBudgetView } from "./task-budget";
 import { waitStateLabels, type WaitStateView } from "./wait-state";

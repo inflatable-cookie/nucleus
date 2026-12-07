@@ -1,3 +1,4 @@
+import type { Project } from "../shared/schema/projects";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -18,7 +19,7 @@ import {
   toggleProject,
   writeProjectScope,
 } from "../shared/project-scope";
-import type { Project } from "../shared/board-contracts";
+
 
 const repo = (name: string) => ({ origin: `owner/${name}`, path: `/${name}` });
 const project = (

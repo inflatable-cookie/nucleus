@@ -1,13 +1,17 @@
+import { taskNextSchema, taskNextVerbSchema } from "../shared/schema/task-next";
+import type { TaskNext } from "../shared/schema/task-next";
+import type { Run } from "../shared/schema/runs";
+import type { Task } from "../shared/schema/tasks";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { taskNextSchema, taskNextVerbSchema, type TaskNext } from '../shared/board-contracts';
+
 import {
   budgetBars, budgetNeedsAttention, checkTicks, firstSentence, formatSpan, formatTokenCount,
   latestTaskReport, PRIMARY_ACTION_LIMIT, reportHeadline, REPORT_HEADLINE_MAX, suggestedVerbRefusals, taskActionPlan, taskElapsed,
   taskHoldRows, taskOverviewWait, taskReviewProgress, taskWaitCardLabel,
 } from '../shared/task-detail-summary';
 import { taskBudgetViewSchema } from '../shared/task-budget';
-import type { Run, Task } from '../shared/board-contracts';
+
 
 const head = 'a'.repeat(40), at = '2026-11-01T00:00:00.000Z';
 const verb = (name: string, available = true, args: Record<string, unknown> = { action: name }) =>

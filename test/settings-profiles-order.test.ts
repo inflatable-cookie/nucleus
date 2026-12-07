@@ -1,3 +1,7 @@
+import { poolSchema } from "../shared/schema/settings/pool";
+import type { PoolEntry } from "../shared/schema/settings/pool";
+import { profileCapabilityLevels } from "../shared/schema/settings/capability";
+import type { UiQueueState } from "../shared/schema/state";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
@@ -5,12 +9,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
 import { mount, useNativeStubs } from "./support/render";
 import { nucleusProfileSchema, type NucleusProfile } from "../shared/profiles";
-import {
-  poolSchema,
-  profileCapabilityLevels,
-  type PoolEntry,
-  type UiQueueState,
-} from "../shared/board-contracts";
+
 
 /**
  * nucleus#1398: the Profiles list in Settings displays profiles in

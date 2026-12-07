@@ -1,5 +1,9 @@
-import { taskDetailView, taskNextSchema, taskSchema, type TaskDetail, type TaskNext, type Task, type WaitStateContext } from "../../shared/board-contracts";
-
+import { taskDetailView } from "../../shared/task-view";
+import { taskNextSchema } from "../../shared/schema/task-next";
+import type { TaskNext } from "../../shared/schema/task-next";
+import { taskSchema } from "../../shared/schema/tasks";
+import type { TaskDetail, Task } from "../../shared/schema/tasks";
+import type { WaitStateContext } from "../../shared/wait-state";
 /** Numbered board rows, in admission order within each test. */
 export function boardTasks() {
   let number = 0;

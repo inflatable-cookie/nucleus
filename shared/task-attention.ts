@@ -1,4 +1,5 @@
-import type { HoldKind, Task } from "./board-contracts";
+import type { HoldKind } from "./schema/task-primitives";
+import type { Task } from "./schema/tasks";
 import { isTerminalPhase } from "./task-state";
 import { blockingHoldKind } from "./holds";
 import { isSettledWaitProse } from "./task-stop";

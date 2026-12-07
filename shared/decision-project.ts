@@ -1,5 +1,4 @@
-import type { DecisionView } from './board-contracts';
-
+import type { DecisionView } from "./schema/decisions";
 /** A machine identity Nucleus could not place; the board shows this instead of the raw ID. */
 export const UNKNOWN_ASKER_LABEL = 'an earlier thread';
 

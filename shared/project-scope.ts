@@ -1,11 +1,10 @@
+import type { LeadListFacts } from "./schema/leads";
+import type { Project } from "./schema/projects";
+import type { TaskSummary } from "./schema/task-view";
 import { normalizeRepositoryOrigin } from "./lanes";
 import { projectNameSchema } from "./schema/projects";
 import { readMigratedValue, type KeyValueStorage } from "./storage-migration";
-import {
-  type LeadListFacts,
-  type Project,
-  type TaskSummary,
-} from "./board-contracts";
+
 import { projectPlanningCounts } from "./planning-tab";
 import { hiddenQueuedByProject } from "./queued-more";
 import {

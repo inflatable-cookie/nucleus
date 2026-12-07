@@ -1,23 +1,17 @@
+import type { Task, TaskDetail, CompletionPolicy } from "./schema/tasks";
+import type { Run } from "./schema/runs";
+import type { Project, RepositorySettings } from "./schema/projects";
+import type { TaskSummary } from "./schema/task-view";
+import type { Completion, AwaitingProof, ProofRoute } from "./schema/review/completion";
+import type { CompletionMembership } from "./schema/settings/pool";
+import type { WorkerExclusion } from "./schema/task-holds";
+import type { OwnerAcceptanceRecord } from "./schema/review/acceptance";
+import type { HoldKind } from "./schema/task-primitives";
+import type { UnchangedBoard } from "./schema/state";
 import { taskActivity, type ActivityReadContext } from "./task-activity";
 import { taskAttention } from "./task-attention";
 import { legacyIdentityObservedOn, sameCallerIdentity } from "./agent-identity";
-import type {
-  Task,
-  Run,
-  Project,
-  RepositorySettings,
-  TaskDetail,
-  TaskSummary,
-  Completion,
-  CompletionPolicy,
-  CompletionMembership,
-  WorkerExclusion,
-  OwnerAcceptanceRecord,
-  HoldKind,
-  UnchangedBoard,
-  AwaitingProof,
-  ProofRoute,
-} from "./board-contracts";
+
 import type { Incident } from "./incident";
 import { isDispositionComplete } from "./disposition";
 import {
