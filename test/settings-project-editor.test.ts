@@ -694,7 +694,15 @@ test("a project keeps test temp on RAM or the scratch drive and says which it sa
 test("Settings → Projects drives the Rust adapter for premerge edits, planner clear, rejection feedback and repository move without merge-check", async () => {
   const { createRustAdapter } = await import("../client/web/rust-adapter");
   const { createRustApi } = await import("../client/web/rust-api");
-  const contracts = await import("../shared/rpc/project-settings");
+  const contracts = {
+    ...await import("../shared/rpc/project-settings"),
+    ...await import("../shared/rpc/settings"),
+    ...await import("../shared/rpc/projects"),
+    ...await import("../shared/rpc/project-management"),
+    ...await import("../shared/rpc/state"),
+    ...await import("../shared/rpc/work-storage"),
+    ...await import("../shared/rpc/hosts"),
+  };
   const requests: Array<{ method: string; path: string }> = [];
   let revision = 1;
   let storedProjects: Record<
