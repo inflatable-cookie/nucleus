@@ -63,7 +63,7 @@ fn write_prompt_artifacts(
     let launch = run.launch();
     let directory = launch.scratch.as_deref().ok_or(ServiceError::Ticket)?;
     scratch::allocate(root, &launch.instance, directory)?;
-    scratch::materialize_lane_documents(root, &launch.instance, &lanes.pins)?;
+    scratch::materialize_lane_documents(directory, &lanes.pins)?;
     let role = match launch.role {
         Role::Reviewer => "reviewer",
         Role::Worker if task.threads().get(Role::Worker).is_some() => "revision",
@@ -1525,8 +1525,10 @@ impl Service {
             Observed::Known(Workspace::Clean(head)) => Some(head),
             _ => None,
         };
-        let (ticket_path, scratch) = self.launch_paths(checkout, &instance)?;
-        let test_temp = self.reserve_test_temp(&identity.id, &instance).await?;
+        let (ticket_path, run_scratch, test_temp) = self
+            .reserve_run_scratch(&identity.id, checkout, &instance)
+            .await?;
+        let scratch = run_scratch.path;
         let profile = &selected.native;
         let discovered_skill = host
             .profile_catalog()
@@ -1645,6 +1647,9 @@ impl Service {
         })?;
         inputs.scratch = Some(scratch);
         let (mut updated, credential) = freeze_launch(task, &observation, inputs, &selected)?;
+        if let Some(root_id) = run_scratch.barge_root_id {
+            updated.set_run_scratch_root_id(root_id);
+        }
         if shard.is_some() {
             updated.retain_replaced_batch_role();
         }
@@ -1734,10 +1739,10 @@ impl Service {
         }
         let prior = task.run().ok_or(ServiceError::Input)?;
         let instance = task.next_launch_instance()?;
-        let (ticket_path, scratch) = self.launch_paths(checkout, &instance)?;
-        let test_temp = self
-            .reserve_test_temp(&task.identity().id, &instance)
+        let (ticket_path, run_scratch, test_temp) = self
+            .reserve_run_scratch(&task.identity().id, checkout, &instance)
             .await?;
+        let scratch = run_scratch.path;
         let assignment = if let Some(shard) = self.batch_execution(&task.identity().id).await?
             && shard.phase.wave_worker()
         {
@@ -1767,6 +1772,9 @@ impl Service {
         getrandom::fill(&mut seed).map_err(|_| ServiceError::Ticket)?;
         let mut updated = task.clone();
         let credential = updated.reserve_report_reminder(observation, inputs, &seed)?;
+        if let Some(root_id) = run_scratch.barge_root_id {
+            updated.set_run_scratch_root_id(root_id);
+        }
         let run = updated.run().ok_or(ServiceError::Input)?;
         self.storage.database().verify()?;
         let prompt = (LaneContext::default(), assignment.size);
@@ -1787,6 +1795,7 @@ impl Service {
         Ok(Action::RemindReport)
     }
 
+    #[cfg(test)]
     fn launch_paths(
         &self,
         checkout: &Checkout<'_>,
@@ -1801,14 +1810,31 @@ impl Service {
         Ok((ticket, scratch))
     }
 
-    async fn reserve_test_temp(&self, task: &str, instance: &str) -> Result<PathBuf, ServiceError> {
+    async fn reserve_run_scratch(
+        &self,
+        task: &str,
+        checkout: &Checkout<'_>,
+        instance: &str,
+    ) -> Result<(PathBuf, scratch::RunScratch, PathBuf), ServiceError> {
+        let ticket = ticket::path(self.storage.scratch(), instance);
+        if ticket.starts_with(checkout.path()) {
+            return Err(ServiceError::Ticket);
+        }
+        let checkout_path = checkout.path().to_path_buf();
         let instance = instance.to_owned();
-        self.scratch_job(task, "preparing test temp", move |root, custody| {
-            root.verify().map_err(WorkError::from)?;
-            let _step = custody.mutate().map_err(WorkError::from)?;
-            scratch::prepare_test_temp(root, &instance)
-        })
-        .await
+        let (run_scratch, test_temp) = self
+            .scratch_job(task, "preparing run scratch", move |root, custody| {
+                root.verify().map_err(WorkError::from)?;
+                let _step = custody.mutate().map_err(WorkError::from)?;
+                let run_scratch = scratch::prepare_run_scratch(root, &instance)?;
+                if run_scratch.path.starts_with(&checkout_path) {
+                    return Err(ServiceError::Ticket);
+                }
+                let test_temp = scratch::prepare_test_temp(root, &instance, &run_scratch.path)?;
+                Ok((run_scratch, test_temp))
+            })
+            .await?;
+        Ok((ticket, run_scratch, test_temp))
     }
 
     async fn assignment_blocked(
@@ -2093,6 +2119,7 @@ impl Service {
                 context.missing.push(key);
             }
         }
+        context.predecessors = self.predecessor_references(&state, task)?;
         Ok((context, dependencies))
     }
 
