@@ -74,7 +74,7 @@ pub use usage::{ProfileUsage, SubscriptionPause, UsageWindow};
 pub use volume::StorageDirectory;
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
-const SCHEMA_VERSION: i32 = 30;
+const SCHEMA_VERSION: i32 = 31;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
@@ -647,8 +647,8 @@ impl Store {
             tx.execute_batch(planning::RETIRE_SCHEMA)?;
             tx.execute_batch(planning::RUNWAY_LOOP_SCHEMA)?;
         }
-        if (23..30).contains(&version) {
-            planning::upgrade_milestone_schema_v30(tx)?;
+        if (23..31).contains(&version) {
+            planning::upgrade_milestone_schema_v31(tx)?;
         }
         if !tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('acp_sessions') WHERE name='controller_thread')",

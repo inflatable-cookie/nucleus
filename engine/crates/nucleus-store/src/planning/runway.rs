@@ -173,6 +173,7 @@ impl Store {
         let tx = self.write_transaction()?;
         replace_runway(&tx, project, lane, upcoming, stamp)?;
         lane_acted(&tx, project, lane, stamp.actor, timestamp(stamp.at_ms)?)?;
+        super::milestone_barrier::on_member_runway_changed(&tx, project, lane, stamp)?;
         let runway = read_runway(&tx, project, lane)?;
         tx.commit()?;
         Ok(runway)
@@ -200,6 +201,7 @@ impl Store {
         }
         start_next(&tx, project, lane)?;
         lane_acted(&tx, project, lane, stamp.actor, timestamp(stamp.at_ms)?)?;
+        super::milestone_barrier::on_member_runway_changed(&tx, project, lane, stamp)?;
         let runway = read_runway(&tx, project, lane)?;
         tx.commit()?;
         Ok(runway)
@@ -347,6 +349,7 @@ impl Store {
             }
         }
         lane_acted(&tx, project, lane, stamp.actor, timestamp(stamp.at_ms)?)?;
+        super::milestone_barrier::on_member_runway_changed(&tx, project, lane, stamp)?;
         let runway = read_runway(&tx, project, lane)?;
         tx.commit()?;
         Ok(runway)

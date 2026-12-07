@@ -1018,9 +1018,9 @@ test("project Plan groups milestone members alongside ungrouped lanes", async ()
         projectId: "acowtancy",
         id: "m",
         revision: 1,
-        title: "Checkpoint",
+        title: "Release",
         scope: "",
-        targetKind: "checkpoint" as const,
+        targetKind: "release" as const,
         status: "check_in" as const,
         waitingState: "operator_conversation" as const,
         members: [
@@ -1037,7 +1037,7 @@ test("project Plan groups milestone members alongside ungrouped lanes", async ()
   const { ui, render } = await mountOverview(inputs);
   ui.update(render({ columns }));
   ui.press("Plan in Acowtancy");
-  const milestone = textOf(ui.get("Milestone Checkpoint"));
+  const milestone = textOf(ui.get("Milestone Release"));
   assert.match(milestone, /1 of 1 lanes done/);
   assert.match(milestone, /Waiting for planner conversation/);
   assert.match(milestone, /member/);
@@ -1075,7 +1075,7 @@ test("project Plan groups milestone members alongside ungrouped lanes", async ()
       }),
     }),
   );
-  const failure = textOf(ui.get("Milestone Checkpoint"));
+  const failure = textOf(ui.get("Milestone Release"));
   assert.match(
     failure,
     /QA needs attention.*Barrier 2.*fail.*123456789abc.*Broken test/,

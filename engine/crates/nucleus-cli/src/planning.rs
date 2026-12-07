@@ -441,17 +441,17 @@ pub(super) enum MilestoneLifecycleAction {
         #[arg(long)]
         request_id: Option<String>,
     },
-    /// Close or redirect a milestone waiting in `check_in` after operator conversation.
+    /// Close or redirect a release milestone waiting in `check_in` after operator conversation.
     #[command(
         name = "milestone.close",
-        override_usage = "nucleus milestone.close [OPTIONS] [PROJECT] <ID> <REVISION> --reason TEXT"
+        override_usage = "nucleus milestone.close [OPTIONS] [PROJECT] <ID> <REVISION> --outcome OUTCOME --reason TEXT"
     )]
     Close {
         #[arg(required = true, num_args = 2..=3, hide = true)]
         args: Vec<String>,
-        /// Required for `release` (`release_approved`, `held`, `redirected`); defaults to `checked` for `checkpoint`.
+        /// Required outcome (`release_approved`, `held`, or `redirected`).
         #[arg(long)]
-        outcome: Option<String>,
+        outcome: String,
         #[arg(long)]
         reason: String,
         #[arg(long)]
@@ -1138,28 +1138,20 @@ impl MilestoneLifecycleAction {
             } => {
                 let (project, [id, revision]) = project_and_args(args)?;
                 let revision = revision.parse::<i64>()?;
-                if let Some(outcome) = outcome.as_deref()
-                    && !matches!(
-                        outcome,
-                        "release_approved"
-                            | "approve"
-                            | "approve_release"
-                            | "checked"
-                            | "continue"
-                            | "held"
-                            | "hold"
-                            | "redirected"
-                            | "redirect"
-                    )
-                {
-                    return Err(
-                        "outcome must be release_approved, checked, held, or redirected".into(),
-                    );
+                if !matches!(
+                    outcome.as_str(),
+                    "release_approved"
+                        | "approve"
+                        | "approve_release"
+                        | "held"
+                        | "hold"
+                        | "redirected"
+                        | "redirect"
+                ) {
+                    return Err("outcome must be release_approved, held, or redirected".into());
                 }
-                let mut payload = json!({ "revision": revision, "reason": reason });
-                if let Some(outcome) = outcome {
-                    payload["outcome"] = Value::String(outcome);
-                }
+                let mut payload =
+                    json!({ "revision": revision, "outcome": outcome, "reason": reason });
                 if let Some(relayed) = relayed {
                     payload["relayed"] = Value::String(relayed);
                 }
@@ -2454,7 +2446,7 @@ mod tests {
                 "ms-1",
                 "7",
                 "--outcome",
-                "checked",
+                "release_approved",
                 "--reason",
                 "Approved in planner thread",
                 "--relayed",
@@ -2466,7 +2458,7 @@ mod tests {
             "/v1/projects/product/milestones/ms-1/close",
             Some(json!({
                 "revision": 7,
-                "outcome": "checked",
+                "outcome": "release_approved",
                 "reason": "Approved in planner thread",
                 "relayed": "Proceed",
                 "requestId": "req-close-7",
@@ -2489,7 +2481,7 @@ mod tests {
             project.as_deref(),
             request_id,
             &lanes,
-            r#"{"title":"No Key","targetKind":"checkpoint"}"#.as_bytes(),
+            r#"{"title":"No Key","targetKind":"milestone_qa","reportLaneKey":"qa"}"#.as_bytes(),
         )
         .unwrap_err()
         .to_string();
@@ -2517,14 +2509,14 @@ mod tests {
             project.as_deref(),
             request_id,
             &lanes,
-            r#"{"title":"Keyed","targetKind":"checkpoint"}"#.as_bytes(),
+            r#"{"title":"Keyed","targetKind":"milestone_qa","reportLaneKey":"qa"}"#.as_bytes(),
         )
         .unwrap();
         assert_eq!(method, Method::POST);
         assert_eq!(path, "/v1/projects/product/milestones");
         assert_eq!(
             body.unwrap(),
-            json!({"title":"Keyed","targetKind":"checkpoint","requestId":"cli-req-1","lanes":["core","board"]})
+            json!({"title":"Keyed","targetKind":"milestone_qa","reportLaneKey":"qa","requestId":"cli-req-1","lanes":["core","board"]})
         );
     }
 
@@ -2755,7 +2747,7 @@ mod tests {
                 "ms-1",
                 "1",
                 "--outcome",
-                "checked",
+                "release_approved",
                 "--reason",
                 "ok",
             ],

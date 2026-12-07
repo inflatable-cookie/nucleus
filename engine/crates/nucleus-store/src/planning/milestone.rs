@@ -16,7 +16,6 @@ use crate::{Store, StoreError};
 pub enum MilestoneTargetKind {
     MilestoneQa,
     Release,
-    Checkpoint,
 }
 
 impl MilestoneTargetKind {
@@ -24,7 +23,6 @@ impl MilestoneTargetKind {
         match self {
             Self::MilestoneQa => "milestone_qa",
             Self::Release => "release",
-            Self::Checkpoint => "checkpoint",
         }
     }
 
@@ -32,7 +30,6 @@ impl MilestoneTargetKind {
         match raw {
             "milestone_qa" => Ok(Self::MilestoneQa),
             "release" => Ok(Self::Release),
-            "checkpoint" => Ok(Self::Checkpoint),
             _ => Err(StoreError::PlanningInput),
         }
     }
@@ -81,7 +78,6 @@ impl MilestoneStatus {
 pub enum MilestoneOutcome {
     Passed,
     ReleaseApproved,
-    Checked,
     Held,
     Cancelled,
 }
@@ -91,7 +87,6 @@ impl MilestoneOutcome {
         match raw {
             "passed" => Ok(Self::Passed),
             "release_approved" => Ok(Self::ReleaseApproved),
-            "checked" => Ok(Self::Checked),
             "held" => Ok(Self::Held),
             "cancelled" => Ok(Self::Cancelled),
             _ => Err(StoreError::PlanningInput),
@@ -259,7 +254,6 @@ pub(super) struct MilestoneRow {
     pub(super) created_at: i64,
     pub(super) updated_at: i64,
     pub(super) settled_at: Option<i64>,
-    pub(super) barrier_after: Option<i64>,
 }
 
 pub(super) fn read_milestone_row(
@@ -269,7 +263,7 @@ pub(super) fn read_milestone_row(
 ) -> Result<Option<MilestoneRow>, StoreError> {
     db.query_row(
         "SELECT project_id, id, revision, title, scope, target_kind, report_lane_key,
-                status, outcome, actor, created_at, updated_at, settled_at, barrier_after
+                status, outcome, actor, created_at, updated_at, settled_at
          FROM milestones WHERE project_id = ?1 AND id = ?2",
         params![project, id],
         decode_milestone_row,
@@ -302,7 +296,6 @@ fn decode_milestone_row(
             created_at: row.get(10)?,
             updated_at: row.get(11)?,
             settled_at: row.get(12)?,
-            barrier_after: row.get(13)?,
         })
     })())
 }
@@ -415,22 +408,18 @@ fn validate_milestone_fields(
     project: &str,
     title: &str,
     scope: &str,
-    target_kind: MilestoneTargetKind,
     report_lane_key: Option<&str>,
 ) -> Result<(), StoreError> {
     if title.trim().is_empty() || title.len() > MAX_TEXT_BYTES || scope.len() > MAX_TEXT_BYTES {
         return Err(StoreError::PlanningInput);
     }
-    match (target_kind, report_lane_key) {
-        (MilestoneTargetKind::Checkpoint, None) => Ok(()),
-        (MilestoneTargetKind::MilestoneQa | MilestoneTargetKind::Release, Some(lane_key))
-            if valid_key(lane_key)
-                && read::<Lane>(tx, LaneRecord, project, lane_key)?.is_some() =>
-        {
-            Ok(())
-        }
-        _ => Err(StoreError::PlanningInput),
+    let Some(lane_key) = report_lane_key else {
+        return Err(StoreError::PlanningInput);
+    };
+    if !valid_key(lane_key) || read::<Lane>(tx, LaneRecord, project, lane_key)?.is_none() {
+        return Err(StoreError::PlanningInput);
     }
+    Ok(())
 }
 
 fn check_lane_joinable(
@@ -751,21 +740,18 @@ pub(super) fn prepare_revision_write(
     })
 }
 
-const MEMBERSHIP_SETTLE_MS: i64 = 60_000;
-
-pub(crate) fn upgrade_milestone_schema_v30(tx: &Transaction<'_>) -> Result<(), StoreError> {
+pub(crate) fn upgrade_milestone_schema_v31(tx: &Transaction<'_>) -> Result<(), StoreError> {
     // Store::open disables foreign keys while upgrading. Child tables keep their
     // references to milestones, along with memberships, attempts and receipts.
-    tx.execute_batch(&super::MILESTONE_ROW_SCHEMA.replace("milestones (", "milestones_v30 ("))?;
+    tx.execute_batch(&super::MILESTONE_ROW_SCHEMA.replace("milestones (", "milestones_v31 ("))?;
     tx.execute_batch(
-        "INSERT INTO milestones_v30
+        "INSERT INTO milestones_v31
          SELECT project_id, id, revision, title, scope, target_kind, report_lane_key,
                 CASE status WHEN 'draft' THEN 'open' ELSE status END,
-                outcome, actor, created_at, updated_at, settled_at,
-                CASE WHEN status = 'open' THEN updated_at ELSE NULL END
+                outcome, actor, created_at, updated_at, settled_at
          FROM milestones;
          DROP TABLE milestones;
-         ALTER TABLE milestones_v30 RENAME TO milestones;
+         ALTER TABLE milestones_v31 RENAME TO milestones;
          UPDATE milestone_write_receipts
          SET response_json = json_set(response_json, '$.status', 'open', '$.waitingState', 'open_members')
          WHERE json_extract(response_json, '$.status') = 'draft';",
@@ -781,16 +767,9 @@ fn record_membership_change(
     at_ms: i64,
 ) -> Result<(), StoreError> {
     tx.execute(
-        "UPDATE milestones SET revision = ?1, actor = ?2, updated_at = ?3, barrier_after = ?4
-         WHERE project_id = ?5 AND id = ?6",
-        params![
-            revision,
-            actor,
-            at_ms,
-            at_ms.saturating_add(MEMBERSHIP_SETTLE_MS),
-            row.project_id,
-            row.id
-        ],
+        "UPDATE milestones SET revision = ?1, actor = ?2, updated_at = ?3
+         WHERE project_id = ?4 AND id = ?5",
+        params![revision, actor, at_ms, row.project_id, row.id],
     )?;
     super::milestone_barrier::settle_milestone_wakeups(tx, &row.project_id, &row.id, at_ms)
 }
@@ -980,7 +959,6 @@ impl Store {
             project,
             &input.title,
             &input.scope,
-            input.target_kind,
             input.report_lane_key.as_deref(),
         )?;
         if input.lanes.is_empty() {
@@ -996,8 +974,8 @@ impl Store {
         let inserted = tx.execute(
             "INSERT INTO milestones (
                 project_id, id, revision, title, scope, target_kind, report_lane_key,
-                status, outcome, actor, created_at, updated_at, settled_at, barrier_after
-             ) VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6, 'open', NULL, ?7, ?8, ?8, NULL, ?9)
+                status, outcome, actor, created_at, updated_at, settled_at
+             ) VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6, 'open', NULL, ?7, ?8, ?8, NULL)
              ON CONFLICT(project_id, id) DO NOTHING",
             params![
                 project,
@@ -1008,13 +986,13 @@ impl Store {
                 input.report_lane_key,
                 stamp.actor,
                 at_ms,
-                at_ms.saturating_add(MEMBERSHIP_SETTLE_MS),
             ],
         )?;
         if inserted == 0 {
             return Err(StoreError::PlanningConflict);
         }
         insert_initial_lanes(&tx, project, &id, &input.lanes, stamp.actor, at_ms)?;
+        super::milestone_barrier::maybe_start_barrier_in_tx(&tx, project, &id, None, stamp)?;
         let result = finish_milestone_write(
             &tx,
             &ReceiptInsert {
@@ -1082,6 +1060,13 @@ impl Store {
             params![project, id, lane_key, next_revision, stamp.actor, at_ms],
         )?;
         record_membership_change(&tx, &row, next_revision, stamp.actor, at_ms)?;
+        super::milestone_barrier::maybe_start_barrier_in_tx(
+            &tx,
+            project,
+            id,
+            Some(lane_key),
+            stamp,
+        )?;
         let result = finish_milestone_write(
             &tx,
             &ReceiptInsert {
@@ -1161,6 +1146,13 @@ impl Store {
             ));
         }
         record_membership_change(&tx, &row, next_revision, stamp.actor, at_ms)?;
+        super::milestone_barrier::maybe_start_barrier_in_tx(
+            &tx,
+            project,
+            id,
+            Some(lane_key),
+            stamp,
+        )?;
         let result = finish_milestone_write(
             &tx,
             &ReceiptInsert {
@@ -1237,7 +1229,7 @@ impl Store {
         )?;
         tx.execute(
             "UPDATE milestones
-             SET status = 'cancelled', outcome = 'cancelled', settled_at = ?1, barrier_after = NULL,
+             SET status = 'cancelled', outcome = 'cancelled', settled_at = ?1,
                  revision = ?2, actor = ?3, updated_at = ?1
              WHERE project_id = ?4 AND id = ?5",
             params![at_ms, next_revision, stamp.actor, project, id],

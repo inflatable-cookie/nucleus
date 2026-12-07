@@ -63,7 +63,6 @@ export function MilestoneGroup({
           {
             milestone_qa: "Milestone QA",
             release: "Release",
-            checkpoint: "Checkpoint",
           }[milestone.targetKind]
         }{" "}
         · {complete} of {members.length} lanes done · {wait}

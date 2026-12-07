@@ -54,13 +54,6 @@ pub enum MilestoneBarrierPhase {
 }
 
 impl MilestoneBarrierPhase {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Qa => "qa",
-            Self::CheckIn => "check_in",
-        }
-    }
-
     fn parse(raw: &str) -> Result<Self, StoreError> {
         match raw {
             "qa" => Ok(Self::Qa),
@@ -101,8 +94,6 @@ impl MilestoneRetiredCause {
 pub enum MilestoneCloseOutcome {
     #[serde(alias = "approve", alias = "approve_release")]
     ReleaseApproved,
-    #[serde(alias = "continue")]
-    Checked,
     #[serde(alias = "hold")]
     Held,
     #[serde(alias = "redirect")]
@@ -114,7 +105,6 @@ impl MilestoneCloseOutcome {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::ReleaseApproved => "release_approved",
-            Self::Checked => "checked",
             Self::Held => "held",
             Self::Redirected => "redirected",
         }
@@ -228,8 +218,7 @@ pub struct MilestoneWakeup {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloseMilestoneInput {
-    #[serde(default)]
-    pub outcome: Option<MilestoneCloseOutcome>,
+    pub outcome: MilestoneCloseOutcome,
     pub reason: String,
     #[serde(default)]
     pub relayed: Option<String>,
@@ -610,17 +599,17 @@ pub(super) fn drained_member_line(
     project: &str,
     lane: &str,
 ) -> Result<Option<String>, StoreError> {
-    let milestone: Option<(String, String, String, String)> = db
+    let milestone: Option<(String, String, String)> = db
         .query_row(
-            "SELECT m.id, m.title, m.target_kind, m.status
+            "SELECT m.id, m.title, m.status
              FROM milestone_lanes ml JOIN milestones m
                ON m.project_id = ml.project_id AND m.id = ml.milestone_id
              WHERE ml.project_id = ?1 AND ml.lane_key = ?2 AND ml.state = 'active'",
             params![project, lane],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
-    let Some((id, title, target, status)) = milestone else {
+    let Some((id, title, status)) = milestone else {
         return Ok(None);
     };
     let title = super::runway::one_line(&title);
@@ -633,13 +622,8 @@ pub(super) fn drained_member_line(
             }
         }
         if last {
-            let action = if target == "checkpoint" {
-                "the milestone check-in"
-            } else {
-                "Milestone QA"
-            };
             return Ok(Some(format!(
-                "Last open lane in milestone {title}. `lane.status done` starts {action}."
+                "Last open lane in milestone {title}. `lane.status done` starts Milestone QA."
             )));
         }
     }
@@ -792,6 +776,46 @@ pub(super) fn settle_milestone_wakeups(
     Ok(())
 }
 
+pub(super) fn maybe_start_barrier_in_tx(
+    tx: &Transaction<'_>,
+    project: &str,
+    milestone_id: &str,
+    lane_key: Option<&str>,
+    stamp: WriteAt<'_>,
+) -> Result<(), StoreError> {
+    let Some(row) = read_milestone_row(tx, project, milestone_id)? else {
+        return Ok(());
+    };
+    if row.status == MilestoneStatus::Open
+        && all_active_members_complete(tx, project, milestone_id)?
+    {
+        start_barrier_in_tx(tx, &row, lane_key, stamp)?;
+    }
+    Ok(())
+}
+
+pub(super) fn on_member_runway_changed(
+    tx: &Transaction<'_>,
+    project: &str,
+    lane_key: &str,
+    stamp: WriteAt<'_>,
+) -> Result<(), StoreError> {
+    let milestone_id: Option<String> = tx
+        .query_row(
+            "SELECT m.id FROM milestone_lanes ml
+             JOIN milestones m ON m.project_id = ml.project_id AND m.id = ml.milestone_id
+             WHERE ml.project_id = ?1 AND ml.lane_key = ?2 AND ml.state = 'active'
+               AND m.status = 'open'",
+            params![project, lane_key],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(milestone_id) = milestone_id else {
+        return Ok(());
+    };
+    maybe_start_barrier_in_tx(tx, project, &milestone_id, Some(lane_key), stamp)
+}
+
 fn start_barrier_in_tx(
     tx: &Transaction<'_>,
     row: &MilestoneRow,
@@ -802,34 +826,19 @@ fn start_barrier_in_tx(
     let new_revision = row.revision + 1;
     settle_milestone_wakeups(tx, &row.project_id, &row.id, now)?;
     let attempt = next_attempt_number(tx, &row.project_id, &row.id)?;
-    let (phase, next_status) = match row.target_kind {
-        MilestoneTargetKind::MilestoneQa | MilestoneTargetKind::Release => {
-            (MilestoneBarrierPhase::Qa, MilestoneStatus::Qa)
-        }
-        MilestoneTargetKind::Checkpoint => {
-            (MilestoneBarrierPhase::CheckIn, MilestoneStatus::CheckIn)
-        }
-    };
     tx.execute(
         "INSERT INTO milestone_barriers (
             project_id, milestone_id, attempt, state, phase, created_at, updated_at
-         ) VALUES (?1, ?2, ?3, 'running', ?4, ?5, ?5)",
-        params![row.project_id, row.id, attempt, phase.as_str(), now],
+         ) VALUES (?1, ?2, ?3, 'running', 'qa', ?4, ?4)",
+        params![row.project_id, row.id, attempt, now],
     )?;
     tx.execute(
         "UPDATE milestones
-         SET status = ?1, revision = ?2, actor = ?3, updated_at = ?4, barrier_after = NULL
-         WHERE project_id = ?5 AND id = ?6",
-        params![
-            next_status.as_str(),
-            new_revision,
-            stamp.actor,
-            now,
-            row.project_id,
-            row.id
-        ],
+         SET status = 'qa', revision = ?1, actor = ?2, updated_at = ?3
+         WHERE project_id = ?4 AND id = ?5",
+        params![new_revision, stamp.actor, now, row.project_id, row.id],
     )?;
-    emit_barrier_ready_wakeup(tx, row, attempt, phase, new_revision, now)?;
+    emit_barrier_ready_wakeup(tx, row, attempt, now)?;
     record_milestone_history(
         tx,
         &super::milestone::MilestoneHistoryMeta {
@@ -850,98 +859,45 @@ fn emit_barrier_ready_wakeup(
     tx: &Transaction<'_>,
     row: &MilestoneRow,
     attempt: i64,
-    phase: MilestoneBarrierPhase,
-    revision: i64,
     now: i64,
 ) -> Result<bool, StoreError> {
     let members = member_summaries(tx, &row.project_id, &row.id)?;
-    match phase {
-        MilestoneBarrierPhase::Qa => {
-            let payload = json!({
-                "milestoneId": row.id,
-                "milestoneTitle": row.title,
-                "targetKind": row.target_kind,
-                "attempt": attempt,
-                "phase": "qa",
-                "reportLaneKey": row.report_lane_key,
-                "members": members,
-                "action": "Milestone barrier opened for QA. Nucleus will pin origin/main and admit the report-only Milestone QA task.",
-            });
-            let text = format!(
-                "Milestone {} ({}) in project {} reached its completion barrier (attempt {}).\n\
-                 Target: {:?}; QA phase started (report lane: {}). Nucleus is pinning origin/main and admitting the Milestone QA task.\n\n\
-                 Inspect with `nucleus milestone.get {} {}`.",
-                row.title,
-                row.id,
-                row.project_id,
-                attempt,
-                row.target_kind,
-                row.report_lane_key.as_deref().unwrap_or("-"),
-                row.project_id,
-                row.id,
-            );
-            record_milestone_wakeup(
-                tx,
-                &MilestoneWakeupDraft {
-                    project: &row.project_id,
-                    milestone_id: &row.id,
-                    attempt,
-                    transition: MilestoneWakeupTransition::MilestoneBarrierReady,
-                    cause_key: "barrier",
-                    payload: &payload,
-                    notice_text: &text,
-                    now,
-                },
-            )
-        }
-        MilestoneBarrierPhase::CheckIn => {
-            let open_papercuts = open_papercuts_summary(tx, &row.project_id)?;
-            let next_lanes = next_horizon_lanes_summary(tx, &row.project_id)?;
-            let payload = json!({
-                "milestoneId": row.id,
-                "milestoneTitle": row.title,
-                "targetKind": row.target_kind,
-                "attempt": attempt,
-                "phase": "check_in",
-                "waitingFor": "operator_conversation",
-                "revision": revision,
-                "members": members,
-                "openPapercuts": open_papercuts,
-                "nextLanes": next_lanes,
-                "action": "Discuss this checkpoint milestone with the operator in this planner thread (no Inbox decision card is created), then record their decision with `milestone.close`.",
-            });
-            let text = format!(
-                "Milestone check-in ready for {} ({}) in project {} (attempt {}, revision {}).\n\
-                 All member lanes are complete. Hold this check-in conversation directly with the operator in this planner thread (no Inbox decision card was created).\n\
-                 Members: {}\nOpen papercuts: {}\nNext-horizon lanes: {}\n\n\
-                 After explicit operator confirmation, run `nucleus milestone.close {} {} {} --outcome checked|held|redirected --reason \"...\"`.",
-                row.title,
-                row.id,
-                row.project_id,
-                attempt,
-                revision,
-                payload["members"],
-                payload["openPapercuts"],
-                payload["nextLanes"],
-                row.project_id,
-                row.id,
-                revision,
-            );
-            record_milestone_wakeup(
-                tx,
-                &MilestoneWakeupDraft {
-                    project: &row.project_id,
-                    milestone_id: &row.id,
-                    attempt,
-                    transition: MilestoneWakeupTransition::MilestoneBarrierReady,
-                    cause_key: "barrier",
-                    payload: &payload,
-                    notice_text: &text,
-                    now,
-                },
-            )
-        }
-    }
+    let payload = json!({
+        "milestoneId": row.id,
+        "milestoneTitle": row.title,
+        "targetKind": row.target_kind,
+        "attempt": attempt,
+        "phase": "qa",
+        "reportLaneKey": row.report_lane_key,
+        "members": members,
+        "action": "Milestone barrier opened for QA. Nucleus will pin origin/main and admit the report-only Milestone QA task.",
+    });
+    let text = format!(
+        "Milestone {} ({}) in project {} reached its completion barrier (attempt {}).\n\
+         Target: {:?}; QA phase started (report lane: {}). Nucleus is pinning origin/main and admitting the Milestone QA task.\n\n\
+         Inspect with `nucleus milestone.get {} {}`.",
+        row.title,
+        row.id,
+        row.project_id,
+        attempt,
+        row.target_kind,
+        row.report_lane_key.as_deref().unwrap_or("-"),
+        row.project_id,
+        row.id,
+    );
+    record_milestone_wakeup(
+        tx,
+        &MilestoneWakeupDraft {
+            project: &row.project_id,
+            milestone_id: &row.id,
+            attempt,
+            transition: MilestoneWakeupTransition::MilestoneBarrierReady,
+            cause_key: "barrier",
+            payload: &payload,
+            notice_text: &text,
+            now,
+        },
+    )
 }
 
 pub(super) fn on_lane_status_changed(
@@ -968,17 +924,10 @@ pub(super) fn on_lane_status_changed(
     let row = read_milestone_row(tx, project, &milestone_id)?.ok_or(StoreError::PlanningMissing)?;
     match row.status {
         MilestoneStatus::Open => {
-            if matches!(disposition, LaneDisposition::Done { .. }) {
-                if all_active_members_complete(tx, project, &milestone_id)? {
-                    return start_barrier_in_tx(tx, &row, Some(lane_key), stamp);
-                }
-                // Recheck a completion that may still be waiting on a runway.
-                if row.barrier_after.is_none() {
-                    tx.execute(
-                        "UPDATE milestones SET barrier_after = ?1 WHERE project_id = ?2 AND id = ?3",
-                        params![at_ms, project, milestone_id],
-                    )?;
-                }
+            if matches!(disposition, LaneDisposition::Done { .. })
+                && all_active_members_complete(tx, project, &milestone_id)?
+            {
+                return start_barrier_in_tx(tx, &row, Some(lane_key), stamp);
             }
             settle_milestone_wakeups(tx, project, &milestone_id, at_ms)?;
         }
@@ -986,7 +935,7 @@ pub(super) fn on_lane_status_changed(
             settle_milestone_wakeups(tx, project, &milestone_id, at_ms)?;
             tx.execute(
                 "UPDATE milestones SET status = 'open', revision = revision + 1,
-                        actor = ?1, updated_at = ?2, barrier_after = NULL
+                        actor = ?1, updated_at = ?2
                  WHERE project_id = ?3 AND id = ?4",
                 params![stamp.actor, at_ms, project, milestone_id],
             )?;
@@ -1175,7 +1124,6 @@ fn emit_settled_wakeup(
     let outcome_str = match outcome {
         MilestoneOutcome::Passed => "passed",
         MilestoneOutcome::ReleaseApproved => "release_approved",
-        MilestoneOutcome::Checked => "checked",
         MilestoneOutcome::Held => "held",
         MilestoneOutcome::Cancelled => "cancelled",
     };
@@ -1309,13 +1257,12 @@ impl Store {
             .ok_or(StoreError::MilestoneStaleAttempt {
                 current: row.revision,
             })?;
-        let close_outcome = resolve_close_outcome(row.target_kind, input.outcome)?;
         apply_close_outcome(
             &tx,
             &row,
             attempt,
             next_revision,
-            close_outcome,
+            input.outcome,
             input,
             stamp.actor,
             at_ms,
@@ -1338,32 +1285,6 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(result)
-    }
-}
-
-fn resolve_close_outcome(
-    target_kind: MilestoneTargetKind,
-    requested: Option<MilestoneCloseOutcome>,
-) -> Result<MilestoneCloseOutcome, StoreError> {
-    match (target_kind, requested) {
-        (MilestoneTargetKind::Checkpoint, None) => Ok(MilestoneCloseOutcome::Checked),
-        (
-            MilestoneTargetKind::Release,
-            Some(
-                outcome @ (MilestoneCloseOutcome::ReleaseApproved
-                | MilestoneCloseOutcome::Held
-                | MilestoneCloseOutcome::Redirected),
-            ),
-        )
-        | (
-            MilestoneTargetKind::Checkpoint,
-            Some(
-                outcome @ (MilestoneCloseOutcome::Checked
-                | MilestoneCloseOutcome::Held
-                | MilestoneCloseOutcome::Redirected),
-            ),
-        ) => Ok(outcome),
-        _ => Err(StoreError::PlanningInput),
     }
 }
 
@@ -1394,7 +1315,7 @@ fn apply_close_outcome(
     if close_outcome == MilestoneCloseOutcome::Redirected {
         tx.execute(
             "UPDATE milestones
-             SET status = 'open', revision = ?1, actor = ?2, updated_at = ?3, barrier_after = NULL
+             SET status = 'open', revision = ?1, actor = ?2, updated_at = ?3
              WHERE project_id = ?4 AND id = ?5",
             params![next_revision, actor, at_ms, project, id],
         )?;
@@ -1436,7 +1357,6 @@ fn apply_close_outcome(
         MilestoneCloseOutcome::ReleaseApproved => {
             (MilestoneOutcome::ReleaseApproved, "release_approved")
         }
-        MilestoneCloseOutcome::Checked => (MilestoneOutcome::Checked, "checked"),
         MilestoneCloseOutcome::Held => (MilestoneOutcome::Held, "held"),
         MilestoneCloseOutcome::Redirected => unreachable!(),
     };
@@ -1803,11 +1723,11 @@ impl Store {
         let candidates: Vec<(String, String)> = {
             let mut query = self.connection.prepare_cached(
                 "SELECT project_id, id FROM milestones
-                 WHERE status IN ('qa', 'check_in') OR (status = 'open' AND barrier_after <= ?1)
+                 WHERE status IN ('qa', 'check_in')
                  ORDER BY created_at ASC, id ASC",
             )?;
             query
-                .query_map([now], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<Result<Vec<_>, _>>()?
         };
         let mut changed = false;
@@ -1838,15 +1758,6 @@ fn reconcile_one_milestone(
     stamp: WriteAt<'_>,
 ) -> Result<bool, StoreError> {
     match row.status {
-        MilestoneStatus::Open => {
-            if row.barrier_after.is_some_and(|deadline| deadline <= now)
-                && all_active_members_complete(tx, &row.project_id, &row.id)?
-            {
-                start_barrier_in_tx(tx, row, None, stamp)?;
-                return Ok(true);
-            }
-            Ok(false)
-        }
         MilestoneStatus::Qa | MilestoneStatus::CheckIn => {
             if let Some((lane_key, cause)) = first_incomplete_member(tx, &row.project_id, &row.id)?
             {
@@ -1866,13 +1777,20 @@ fn reconcile_one_milestone(
                 return Ok(false);
             };
             let phase = MilestoneBarrierPhase::parse(&phase_str)?;
-            let mut changed =
-                emit_barrier_ready_wakeup(tx, row, attempt, phase, row.revision, now)?;
-            if phase == MilestoneBarrierPhase::Qa
-                && let Some(task_id) = qa_task_id
-            {
-                changed |=
-                    reconcile_qa_task(tx, row, attempt, pin_sha.as_deref(), &task_id, now, stamp)?;
+            let mut changed = false;
+            if phase == MilestoneBarrierPhase::Qa {
+                changed |= emit_barrier_ready_wakeup(tx, row, attempt, now)?;
+                if let Some(task_id) = qa_task_id {
+                    changed |= reconcile_qa_task(
+                        tx,
+                        row,
+                        attempt,
+                        pin_sha.as_deref(),
+                        &task_id,
+                        now,
+                        stamp,
+                    )?;
+                }
             } else if phase == MilestoneBarrierPhase::CheckIn
                 && row.target_kind == MilestoneTargetKind::Release
             {
@@ -2169,7 +2087,6 @@ fn apply_qa_evaluation(
                 now,
                 stamp,
             )?,
-            MilestoneTargetKind::Checkpoint => {}
         }
     } else {
         record_qa_failed(

@@ -2852,83 +2852,7 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
         "planner thread received next-milestone settlement wakeup summarizing papercuts and next lanes"
     );
 
-    // 4. Checkpoint milestone enters check_in when its member completes, creates ZERO decisions, and admits ZERO QA tasks on reconcile.
-    assert_eq!(
-        post_as(
-            &api,
-            &milestones,
-            &PLANNER_KEY,
-            &json!({
-                "id": "ms-ckpt",
-                "title": "Midpoint Check-in",
-                "scope": "Check direction",
-                "targetKind": "checkpoint",
-                "lanes": ["lane-a"],
-                "requestId": "create-ms-ckpt"
-            }),
-        )
-        .await
-        .status(),
-        StatusCode::CREATED
-    );
-    for status in ["open", "done"] {
-        assert_eq!(
-            post_as(
-                &api,
-                &format!("{PROJECT}/lanes/lane-a/status"),
-                &PLANNER_KEY,
-                &json!({"status": status, "note": "Complete"})
-            )
-            .await
-            .status(),
-            StatusCode::OK
-        );
-    }
-    let ckpt_act =
-        json_body(get_as(&api, &format!("{milestones}/ms-ckpt"), &PLANNER_KEY).await).await;
-    assert_eq!(ckpt_act["status"], "check_in");
-    assert_eq!(ckpt_act["waitingState"], "operator_conversation");
-    service.reconcile_milestones().await.unwrap();
-    assert!(
-        service
-            .state
-            .lock()
-            .await
-            .store
-            .pending_milestone_qa_admissions(|_| true)
-            .unwrap()
-            .is_empty()
-    );
-    assert_eq!(
-        json_body(
-            get_as(
-                &api,
-                &format!("{PROJECT}/decisions?pending=true"),
-                &BOARD_KEY
-            )
-            .await
-        )
-        .await,
-        json!([])
-    );
-    let ckpt_closed = json_body(
-        post_as(
-            &api,
-            &format!("{milestones}/ms-ckpt/close"),
-            &PLANNER_KEY,
-            &json!({
-                "revision": ckpt_act["revision"],
-                "outcome": "checked",
-                "reason": "Operator confirmed continuation in planner thread"
-            }),
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(ckpt_closed["status"], "settled");
-    assert_eq!(ckpt_closed["outcome"], "checked");
-
-    // 5. milestone_qa green QA path settles automatically without milestone.close.
+    // 4. milestone_qa green QA path settles automatically without milestone.close.
     assert_eq!(
         post_as(
             &api,
@@ -2948,19 +2872,6 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
         .status(),
         StatusCode::CREATED
     );
-    for status in ["open", "done"] {
-        assert_eq!(
-            post_as(
-                &api,
-                &format!("{PROJECT}/lanes/lane-a/status"),
-                &PLANNER_KEY,
-                &json!({"status": status, "note": "Complete"})
-            )
-            .await
-            .status(),
-            StatusCode::OK
-        );
-    }
     let pass_act =
         json_body(get_as(&api, &format!("{milestones}/ms-qa-pass"), &PLANNER_KEY).await).await;
     assert_eq!(pass_act["status"], "qa");

@@ -176,8 +176,8 @@ fn add_removal_milestone(store: &mut Store, project: &str) {
                 id: Some("ms-delivery".into()),
                 title: "Delivery milestone".into(),
                 scope: "Scope".into(),
-                target_kind: MilestoneTargetKind::Checkpoint,
-                report_lane_key: None,
+                target_kind: MilestoneTargetKind::MilestoneQa,
+                report_lane_key: Some("milestone-member".into()),
                 lanes: vec!["milestone-member".into()],
             },
             Some("create-milestone"),
@@ -1515,14 +1515,14 @@ fn done_milestone_lane(store: &mut Store, key: &str, stamp: WriteAt<'_>) {
         .unwrap();
 }
 
-fn checkpoint(id: &str, lanes: &[&str]) -> nucleus_store::planning::CreateMilestoneInput {
+fn qa_milestone(id: &str, lanes: &[&str]) -> nucleus_store::planning::CreateMilestoneInput {
     use nucleus_store::planning::{CreateMilestoneInput, MilestoneTargetKind};
     CreateMilestoneInput {
         id: Some(id.into()),
         title: id.into(),
         scope: String::new(),
-        target_kind: MilestoneTargetKind::Checkpoint,
-        report_lane_key: None,
+        target_kind: MilestoneTargetKind::MilestoneQa,
+        report_lane_key: Some("qa".into()),
         lanes: lanes.iter().map(|lane| (*lane).into()).collect(),
     }
 }
@@ -1538,7 +1538,7 @@ fn milestone_membership_writes_are_atomic_and_replay_at_the_original_revision() 
     let scratch = tempfile::tempdir().unwrap();
     let storage = fixture_storage(scratch.path());
     let mut store = Store::open(&storage).unwrap();
-    for lane in ["one", "two", "three", "dropped"] {
+    for lane in ["one", "two", "three", "dropped", "qa"] {
         milestone_lane(&mut store, lane);
     }
     store
@@ -1559,13 +1559,13 @@ fn milestone_membership_writes_are_atomic_and_replay_at_the_original_revision() 
     ] {
         assert!(
             store
-                .create_milestone("project", &checkpoint("ms", lanes), Some("create"), STAMP)
+                .create_milestone("project", &qa_milestone("ms", lanes), Some("create"), STAMP)
                 .is_err()
         );
         assert!(store.milestones("project").unwrap().is_empty());
     }
 
-    let input = checkpoint("ms", &["one", "two"]);
+    let input = qa_milestone("ms", &["one", "two"]);
     assert!(
         store
             .create_milestone("project", &input, None, STAMP)
@@ -1579,7 +1579,7 @@ fn milestone_membership_writes_are_atomic_and_replay_at_the_original_revision() 
     assert_eq!(created.milestone.members.len(), 2);
     assert!(created.milestone.barriers.is_empty());
     assert!(matches!(
-        store.create_milestone("project", &checkpoint("other", &["one"]), Some("other"), STAMP),
+        store.create_milestone("project", &qa_milestone("other", &["one"]), Some("other"), STAMP),
         Err(StoreError::MilestoneMembershipConflict { lane, milestone }) if lane == "one" && milestone == "ms"
     ));
 
@@ -1608,7 +1608,7 @@ fn milestone_membership_writes_are_atomic_and_replay_at_the_original_revision() 
         store
             .create_milestone(
                 "project",
-                &checkpoint("other", &["two"]),
+                &qa_milestone("other", &["two"]),
                 Some("other"),
                 STAMP
             )
@@ -1660,60 +1660,55 @@ fn milestone_membership_writes_are_atomic_and_replay_at_the_original_revision() 
 }
 
 #[test]
-fn membership_changes_restart_the_settle_window_and_lock_when_qa_starts() {
-    use nucleus_store::planning::{MilestoneStatus, MilestoneTargetKind};
+fn membership_changes_start_qa_immediately_and_lock_when_qa_starts() {
+    use nucleus_store::planning::MilestoneStatus;
     let scratch = tempfile::tempdir().unwrap();
     let storage = fixture_storage(scratch.path());
     let mut store = Store::open(&storage).unwrap();
-    for lane in ["one", "two", "open", "qa"] {
+    for lane in ["one", "two", "open", "done_solo", "qa"] {
         milestone_lane(&mut store, lane);
     }
     let stamp = |at_ms| WriteAt { at_ms, ..STAMP };
     done_milestone_lane(&mut store, "one", stamp(1));
     done_milestone_lane(&mut store, "two", stamp(1));
+    done_milestone_lane(&mut store, "done_solo", stamp(1));
 
-    let mut input = checkpoint("ms", &["one"]);
-    input.target_kind = MilestoneTargetKind::MilestoneQa;
-    input.report_lane_key = Some("qa".into());
-    store
-        .create_milestone("project", &input, Some("create"), stamp(10))
+    // Creating a milestone whose initial lanes are all complete starts QA immediately.
+    let immediate = store
+        .create_milestone(
+            "project",
+            &qa_milestone("ms-now", &["done_solo"]),
+            Some("create-now"),
+            stamp(5),
+        )
         .unwrap();
+    assert_eq!(immediate.milestone.status, MilestoneStatus::Qa);
+    assert_eq!(immediate.milestone.barriers.len(), 1);
+
+    // Creating with an incomplete member stays open until membership removes it.
+    let created = store
+        .create_milestone(
+            "project",
+            &qa_milestone("ms", &["one", "open"]),
+            Some("create"),
+            stamp(10),
+        )
+        .unwrap();
+    assert_eq!(created.milestone.status, MilestoneStatus::Open);
     let attached = store
-        .attach_milestone_lane("project", "ms", 1, "two", None, stamp(40_000))
+        .attach_milestone_lane("project", "ms", 1, "two", None, stamp(20))
         .unwrap();
     assert_eq!(attached.milestone.status, MilestoneStatus::Open);
-    assert!(!store.reconcile_milestones_store(60_010, |_| true).unwrap());
-
-    store
-        .attach_milestone_lane("project", "ms", 2, "open", None, stamp(70_000))
-        .unwrap();
-    assert!(!store.reconcile_milestones_store(133_000, |_| true).unwrap());
     let removed = store
-        .detach_milestone_lane("project", "ms", 3, "open", "Deferred", None, stamp(140_000))
+        .detach_milestone_lane("project", "ms", 2, "open", "Deferred", None, stamp(30))
         .unwrap();
-    assert!(removed.milestone.barriers.is_empty());
-    // Rewriting an already-done lane's note is not a member reaching done.
-    done_milestone_lane(&mut store, "one", stamp(141_000));
-
-    drop(store);
-    let mut store = Store::open(&storage).unwrap();
-    assert!(!store.reconcile_milestones_store(199_999, |_| true).unwrap());
-    assert!(store.reconcile_milestones_store(200_000, |_| true).unwrap());
-    assert!(!store.reconcile_milestones_store(200_001, |_| true).unwrap());
+    assert_eq!(removed.milestone.status, MilestoneStatus::Qa);
+    assert_eq!(removed.milestone.barriers.len(), 1);
     let qa = store.milestone("project", "ms").unwrap().unwrap();
     assert_eq!(qa.status, MilestoneStatus::Qa);
-    assert_eq!(qa.barriers.len(), 1);
     for result in [
-        store.attach_milestone_lane("project", "ms", qa.revision, "open", None, stamp(200_002)),
-        store.detach_milestone_lane(
-            "project",
-            "ms",
-            qa.revision,
-            "one",
-            "Late",
-            None,
-            stamp(200_002),
-        ),
+        store.attach_milestone_lane("project", "ms", qa.revision, "open", None, stamp(40)),
+        store.detach_milestone_lane("project", "ms", qa.revision, "one", "Late", None, stamp(40)),
     ] {
         assert!(
             matches!(result, Err(StoreError::MilestoneStateConflict { status, current })
@@ -1723,54 +1718,18 @@ fn membership_changes_restart_the_settle_window_and_lock_when_qa_starts() {
 }
 
 #[test]
-fn redirected_milestone_starts_when_a_done_members_runway_drains() {
+fn milestone_starts_immediately_when_a_done_members_runway_drains() {
     use nucleus_store::planning::{
-        CloseMilestoneInput, MilestoneCloseOutcome, MilestoneStatus, RunwayItemDefinition,
-        RunwayItemInput, RunwayItemKind,
+        MilestoneStatus, RunwayItemDefinition, RunwayItemInput, RunwayItemKind,
     };
 
     let scratch = tempfile::tempdir().unwrap();
     let storage = fixture_storage(scratch.path());
     let mut store = Store::open(&storage).unwrap();
-    milestone_lane(&mut store, "delivery");
-    store
-        .create_milestone(
-            "project",
-            &checkpoint("ms", &["delivery"]),
-            Some("create"),
-            STAMP,
-        )
-        .unwrap();
+    for lane in ["delivery", "qa"] {
+        milestone_lane(&mut store, lane);
+    }
     let stamp = |at_ms| WriteAt { at_ms, ..STAMP };
-    done_milestone_lane(&mut store, "delivery", stamp(20));
-    let milestone = store.milestone("project", "ms").unwrap().unwrap();
-    assert_eq!(milestone.status, MilestoneStatus::CheckIn);
-    let redirected = store
-        .close_milestone(
-            "project",
-            "ms",
-            milestone.revision,
-            &CloseMilestoneInput {
-                outcome: Some(MilestoneCloseOutcome::Redirected),
-                reason: "Follow-up work".into(),
-                relayed: None,
-            },
-            None,
-            stamp(30),
-        )
-        .unwrap();
-    assert_eq!(redirected.milestone.status, MilestoneStatus::Open);
-    let after_redirect = 120_000;
-    assert!(
-        !store
-            .reconcile_milestones_store(after_redirect, |_| true)
-            .unwrap()
-    );
-    let follow_up = |elapsed| stamp(after_redirect + elapsed);
-
-    store
-        .set_lane_status("project", "delivery", LaneDisposition::Open, follow_up(10))
-        .unwrap();
     store
         .replace_lane_runway(
             "project",
@@ -1780,54 +1739,49 @@ fn redirected_milestone_starts_when_a_done_members_runway_drains() {
                 definition: RunwayItemDefinition {
                     title: "Follow-up".into(),
                     kind: RunwayItemKind::Phase {
-                        intent: "Complete the redirected work".into(),
+                        intent: "Complete the remaining runway work".into(),
                     },
                 },
             }],
-            follow_up(20),
+            stamp(10),
         )
         .unwrap();
     store.activate_lane_runway("project", "delivery").unwrap();
-    done_milestone_lane(&mut store, "delivery", follow_up(30));
-    assert!(
-        !store
-            .reconcile_milestones_store(after_redirect + 31, |_| true)
-            .unwrap()
-    );
+    store
+        .create_milestone(
+            "project",
+            &qa_milestone("ms", &["delivery"]),
+            Some("create"),
+            stamp(20),
+        )
+        .unwrap();
+
+    // Marking the lane done while its runway phase is still active keeps the milestone open.
+    done_milestone_lane(&mut store, "delivery", stamp(30));
     let waiting = store.milestone("project", "ms").unwrap().unwrap();
     assert_eq!(waiting.status, MilestoneStatus::Open);
-    assert_eq!(waiting.barriers.len(), 1);
+    assert!(waiting.barriers.is_empty());
 
+    // Finishing the runway phase starts QA immediately in the same transaction.
     store
-        .mark_current_runway_phase_done("project", "delivery", follow_up(40))
+        .mark_current_runway_phase_done("project", "delivery", stamp(40))
         .unwrap();
-    drop(store);
-    let mut store = Store::open(&storage).unwrap();
-    assert!(
-        store
-            .reconcile_milestones_store(after_redirect + 41, |_| true)
-            .unwrap()
-    );
-    assert!(
-        !store
-            .reconcile_milestones_store(after_redirect + 42, |_| true)
-            .unwrap()
-    );
-    let restarted = store.milestone("project", "ms").unwrap().unwrap();
-    assert_eq!(restarted.status, MilestoneStatus::CheckIn);
-    assert_eq!(restarted.barriers.len(), 2);
-    assert_eq!(restarted.current_barrier.unwrap().attempt, 2);
+    let started = store.milestone("project", "ms").unwrap().unwrap();
+    assert_eq!(started.status, MilestoneStatus::Qa);
+    assert_eq!(started.barriers.len(), 1);
+    assert_eq!(started.current_barrier.unwrap().attempt, 1);
 }
 
 #[test]
-fn migrated_draft_with_done_members_waits_for_an_explicit_change() {
+fn schema_30_with_barrier_after_upgrades_cleanly_to_31() {
     use nucleus_store::planning::MilestoneStatus;
     let scratch = tempfile::tempdir().unwrap();
     let storage = fixture_storage(scratch.path());
     let mut store = Store::open(&storage).unwrap();
-    milestone_lane(&mut store, "one");
-    done_milestone_lane(&mut store, "one", STAMP);
-    let input = checkpoint("ms", &["one"]);
+    for lane in ["one", "qa"] {
+        milestone_lane(&mut store, lane);
+    }
+    let input = qa_milestone("ms", &["one"]);
     store
         .create_milestone("project", &input, Some("create"), STAMP)
         .unwrap();
@@ -1835,20 +1789,34 @@ fn migrated_draft_with_done_members_waits_for_an_explicit_change() {
 
     let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
     db.pragma_update(None, "foreign_keys", false).unwrap();
-    let schema = include_str!("../../src/planning/milestone_row.sql")
-        .replace("milestones (", "milestones_v29 (")
-        .replace("status IN ('open',", "status IN ('draft', 'open',")
-        .replace("  barrier_after INTEGER,\n", "");
-    db.execute_batch(&schema).unwrap();
     db.execute_batch(
-        "INSERT INTO milestones_v29
+        "CREATE TABLE milestones_v30 (
+           project_id TEXT NOT NULL,
+           id TEXT NOT NULL,
+           revision INTEGER NOT NULL CHECK(revision > 0),
+           title TEXT NOT NULL CHECK(length(trim(title)) > 0),
+           scope TEXT NOT NULL,
+           target_kind TEXT NOT NULL CHECK(target_kind IN ('milestone_qa', 'release', 'checkpoint')),
+           report_lane_key TEXT,
+           status TEXT NOT NULL CHECK(status IN ('open', 'qa', 'qa_failed', 'check_in', 'settled', 'cancelled')),
+           outcome TEXT CHECK(outcome IS NULL OR outcome IN ('passed', 'release_approved', 'checked', 'held', 'cancelled')),
+           actor TEXT NOT NULL,
+           created_at INTEGER NOT NULL,
+           updated_at INTEGER NOT NULL,
+           settled_at INTEGER,
+           barrier_after INTEGER,
+           PRIMARY KEY (project_id, id),
+           FOREIGN KEY (project_id, report_lane_key) REFERENCES planning_lanes(project, id)
+         ) STRICT;
+         INSERT INTO milestones_v30
          SELECT project_id, id, revision, title, scope, target_kind, report_lane_key,
-                'draft', outcome, actor, created_at, updated_at, settled_at FROM milestones;
+                status, outcome, actor, created_at, updated_at, settled_at, 999999
+         FROM milestones;
          DROP TABLE milestones;
-         ALTER TABLE milestones_v29 RENAME TO milestones;
-         UPDATE milestone_write_receipts SET response_json = json_set(response_json, '$.status', 'draft');
-         PRAGMA user_version = 29;",
-    ).unwrap();
+         ALTER TABLE milestones_v30 RENAME TO milestones;
+         PRAGMA user_version = 30;",
+    )
+    .unwrap();
     drop(db);
 
     let mut store = Store::open(&storage).unwrap();
@@ -1863,6 +1831,14 @@ fn migrated_draft_with_done_members_waits_for_an_explicit_change() {
     assert!(replay.receipt.replayed);
     assert_eq!(replay.milestone.status, MilestoneStatus::Open);
     let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    let has_barrier_after: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('milestones') WHERE name = 'barrier_after')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(!has_barrier_after);
     assert!(
         db.prepare("PRAGMA foreign_key_check")
             .unwrap()
@@ -1871,10 +1847,6 @@ fn migrated_draft_with_done_members_waits_for_an_explicit_change() {
             .next()
             .unwrap()
             .is_none()
-    );
-    assert!(
-        db.execute("UPDATE milestones SET status = 'draft'", [])
-            .is_err()
     );
 }
 
@@ -2033,14 +2005,10 @@ fn milestone_barrier_lifecycle_retirement_sequenced_completion_and_wakeups() {
         MilestoneStatus::Open
     );
 
-    // Finish the phase, then record lane completion to start the barrier.
+    // Finishing the last runway phase on a done member starts the barrier immediately.
     store
         .mark_current_runway_phase_done("project", "lane-seq", STAMP)
         .unwrap();
-    store
-        .set_lane_status("project", "lane-seq", LaneDisposition::Open, STAMP)
-        .unwrap();
-    done_milestone_lane(&mut store, "lane-seq", STAMP);
 
     let ms = store.milestone("project", "ms-qa").unwrap().unwrap();
     assert_eq!(ms.status, MilestoneStatus::Qa);
@@ -2415,27 +2383,6 @@ fn milestone_barrier_lifecycle_retirement_sequenced_completion_and_wakeups() {
     assert_eq!(rr_wake.payload["openPapercuts"][0]["id"], "pc-open");
     assert_eq!(rr_wake.payload["nextLanes"][0]["key"], "next-lane");
 
-    // Omitting `outcome` on a `release` close refuses rather than granting approval.
-    assert!(matches!(
-        store.close_milestone(
-            "project",
-            "ms-qa",
-            ms.revision,
-            &CloseMilestoneInput {
-                outcome: None,
-                reason: "Hold release pending check".into(),
-                relayed: None,
-            },
-            None,
-            STAMP,
-        ),
-        Err(StoreError::PlanningInput)
-    ));
-    assert_eq!(
-        store.milestone("project", "ms-qa").unwrap().unwrap().status,
-        MilestoneStatus::CheckIn
-    );
-
     // Close release milestone after operator approval -> settled + milestone_settled wakeup.
     let closed = store
         .close_milestone(
@@ -2443,7 +2390,7 @@ fn milestone_barrier_lifecycle_retirement_sequenced_completion_and_wakeups() {
             "ms-qa",
             ms.revision,
             &CloseMilestoneInput {
-                outcome: Some(MilestoneCloseOutcome::ReleaseApproved),
+                outcome: MilestoneCloseOutcome::ReleaseApproved,
                 reason: "Operator confirmed release in planner thread".into(),
                 relayed: Some("Ship it at that SHA".into()),
             },
@@ -2473,7 +2420,7 @@ fn milestone_barrier_lifecycle_retirement_sequenced_completion_and_wakeups() {
             "ms-qa",
             closed.milestone.revision,
             &CloseMilestoneInput {
-                outcome: Some(MilestoneCloseOutcome::Held),
+                outcome: MilestoneCloseOutcome::Held,
                 reason: "Too late".into(),
                 relayed: None,
             },
@@ -2485,15 +2432,8 @@ fn milestone_barrier_lifecycle_retirement_sequenced_completion_and_wakeups() {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "simulate a schema 23 database and verify upgrade to v24 barrier and close receipts"
-)]
 fn schema_23_upgrades_to_24_preserving_milestones_and_enabling_barriers() {
-    use nucleus_store::planning::{
-        CloseMilestoneInput, CreateMilestoneInput, MilestoneCloseOutcome, MilestoneOutcome,
-        MilestoneStatus, MilestoneTargetKind,
-    };
+    use nucleus_store::planning::{CreateMilestoneInput, MilestoneStatus, MilestoneTargetKind};
 
     let scratch = tempfile::tempdir().unwrap();
     let storage = fixture_storage(scratch.path());
@@ -2517,10 +2457,10 @@ fn schema_23_upgrades_to_24_preserving_milestones_and_enabling_barriers() {
                 "project",
                 &CreateMilestoneInput {
                     id: Some("ms-v23".into()),
-                    title: "Pre-upgrade Checkpoint".into(),
+                    title: "Pre-upgrade QA".into(),
                     scope: "Check v23 upgrade".into(),
-                    target_kind: MilestoneTargetKind::Checkpoint,
-                    report_lane_key: None,
+                    target_kind: MilestoneTargetKind::MilestoneQa,
+                    report_lane_key: Some("delivery".into()),
                     lanes: vec!["delivery".into()],
                 },
                 Some("v23-create"),
@@ -2590,25 +2530,9 @@ fn schema_23_upgrades_to_24_preserving_milestones_and_enabling_barriers() {
             STAMP,
         )
         .unwrap();
-    let check_in = upgraded.milestone("project", "ms-v23").unwrap().unwrap();
-    assert_eq!(check_in.status, MilestoneStatus::CheckIn);
-
-    let closed = upgraded
-        .close_milestone(
-            "project",
-            "ms-v23",
-            check_in.revision,
-            &CloseMilestoneInput {
-                outcome: Some(MilestoneCloseOutcome::Checked),
-                reason: "Confirmed after v24 upgrade".into(),
-                relayed: Some("Continue".into()),
-            },
-            Some("v24-close"),
-            STAMP,
-        )
-        .unwrap();
-    assert_eq!(closed.milestone.status, MilestoneStatus::Settled);
-    assert_eq!(closed.milestone.outcome, Some(MilestoneOutcome::Checked));
+    let qa = upgraded.milestone("project", "ms-v23").unwrap().unwrap();
+    assert_eq!(qa.status, MilestoneStatus::Qa);
+    assert_eq!(qa.barriers.len(), 1);
 }
 
 #[test]
