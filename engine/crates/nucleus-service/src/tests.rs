@@ -191,12 +191,37 @@ fn registry_config_template() -> &'static RegistryConfigTemplate {
 
 /// The production registry over one checkout: Projects settings register it, and
 /// the T3 shell reports its project, so the scheduler runs the registry branches.
+/// A canonical, short temp base: `/private/tmp` on Darwin and `/tmp` on Linux.
+/// Fixtures whose paths must hold a Unix socket take their home from here.
+pub(super) fn short_scratch_root() -> PathBuf {
+    Path::new("/tmp").canonicalize().unwrap_or_else(|_| {
+        std::env::temp_dir()
+            .canonicalize()
+            .expect("fixture scratch")
+    })
+}
+
 pub(super) fn registry_fixture(forge: GitHub) -> (tempfile::TempDir, Service) {
-    nucleus_core::enable_test_fsync_elision!();
     let scratch = std::env::temp_dir()
         .canonicalize()
         .expect("canonical fixture scratch");
-    let home = tempfile::tempdir_in(scratch).expect("fixture volume directory");
+    registry_fixture_in(&scratch, forge)
+}
+
+/// A fixture in a short directory, for test temp paths a role must be able to
+/// bind a Unix socket under.
+pub(super) fn short_fixture(forge: GitHub) -> (tempfile::TempDir, Service) {
+    registry_fixture_in(&short_scratch_root(), forge)
+}
+
+pub(super) fn registry_fixture_in(scratch: &Path, forge: GitHub) -> (tempfile::TempDir, Service) {
+    nucleus_core::enable_test_fsync_elision!();
+    // The short name leaves the fixture's scratch paths room for a Unix socket.
+    let home = tempfile::Builder::new()
+        .prefix("n")
+        .rand_bytes(2)
+        .tempdir_in(scratch)
+        .expect("fixture volume directory");
     let root = home.path().to_owned();
     let checkout = fixture_checkout(&root);
     let template = registry_config_template();
