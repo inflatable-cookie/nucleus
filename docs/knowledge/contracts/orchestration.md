@@ -126,6 +126,11 @@ Review-entry tasks start at their recorded head. Nucleus verifies the
 registered checkout against its configured branch. Report-only tasks start
 at their pinned planning commit.
 
+Worker assignments name the published base by its `origin/` ref. Before
+preparing a PR review assignment, Nucleus fetches the PR base into its
+remote-tracking ref. The assignment gives the fetched commit and the exact
+PR head as a three-dot diff, independent of the local base branch.
+
 Reviewers use check-only formatting commands. If a review checkout is dirty,
 Nucleus records a `DirtyReview` planner question with Git's status paths and
 retains the checkout. After preserving or cleaning the changes, the planner

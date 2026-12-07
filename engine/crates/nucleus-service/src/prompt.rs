@@ -58,15 +58,15 @@ notice names the task and run and leaves your report and task state alone.
 Confirm the assigned branch before editing. Keep the held brief unchanged and
 preserve unrelated work. Own implementation and validation within scope. Use
 public review findings and bound instructions for revisions. When resumed
-because the base moved, update the branch with the current base (rebase, or
-merge it when the brief says not to rebase), run the project's named pre-merge
-check when the instruction includes one, report its result in the PR and
-summary, and push the same PR branch for fresh review. Continue on the existing
-task branch and PR. Continue unfinished work in the same checkout. Ask the
-planner about a failure you cannot resolve, missing access or a scope decision.
-For a new PR, give the assigned head and base explicitly and use the supplied
-task-number title. Put material decisions and review evidence in the PR without
-exposing credentials or local paths.
+because the base moved, refresh the assigned `origin/` ref and rebase onto it
+(or merge it when the brief says not to rebase). Run the project's named
+pre-merge check when the instruction includes one, report its result in the PR
+and summary, and push the same PR branch for fresh review. Continue on the
+existing task branch and PR. Continue unfinished work in the same checkout. Ask
+the planner about a failure you cannot resolve, missing access or a scope decision.
+For a new PR, use the assigned head branch and the branch name after `origin/`
+as the PR base. Use the supplied task-number title. Put material decisions and
+review evidence in the PR without exposing credentials or local paths.
 
 Observe the remote branch or PR before retrying an uncertain write. Recheck the
 clean checkout and the real open non-draft PR at the exact pushed head before
@@ -287,6 +287,7 @@ pub(super) struct Prompt<'a> {
     pub(super) scratch: &'a Path,
     pub(super) test_temp: &'a Path,
     pub(super) branch: &'a str,
+    pub(super) review_base: Option<&'a Head>,
     pub(super) checkout_head: Option<&'a Head>,
     pub(super) pr: Option<&'a PullRequest>,
     pub(super) pr_description: Option<&'a str>,
@@ -351,6 +352,10 @@ impl Prompt<'_> {
         let reference = self.row.reference();
         let title = crate::titles::brief_title(task);
         let report_only = task.report_task();
+        let mut base = format!("origin/{}", identity.base);
+        if let Some(head) = self.review_base {
+            let _ = write!(base, " at {head}");
+        }
         let assignment = match (&self.role, self.pr, self.replaced_thread, self.via) {
             (Role::Reviewer, ..) => "Exact-head review",
             (Role::Worker, ..) if report_only.is_some() => "Report-only delivery",
@@ -362,13 +367,12 @@ impl Prompt<'_> {
             (Role::Worker, ..) => "Implementation",
         };
         let mut text = format!(
-            "Nucleus {section} assignment\n\n{reference}: {title}\nAssignment: {assignment}\nTask ID: {}\nRun ID: {}\nRepository: {}\nCheckout: {}\nBranch: {}\nBase: {}\nRun scratch: {}\nKeep all run scratch inside this directory; never create folders elsewhere under the scratch namespace.\n",
+            "Nucleus {section} assignment\n\n{reference}: {title}\nAssignment: {assignment}\nTask ID: {}\nRun ID: {}\nRepository: {}\nCheckout: {}\nBranch: {}\nBase: {base}\nRun scratch: {}\nKeep all run scratch inside this directory; never create folders elsewhere under the scratch namespace.\n",
             identity.id,
             self.instance,
             identity.repository,
             self.checkout.display(),
             self.branch,
-            identity.base,
             self.scratch.display(),
         );
         write_test_temp(&mut text, self.test_temp);
@@ -594,7 +598,14 @@ impl Prompt<'_> {
                 );
             }
             Role::Reviewer => {
-                text.push_str("Review the full PR diff from its base to this exact head. Report the verdict and complete findings here. Nucleus publishes your summary on GitHub. Cite command results and omit local paths.\n");
+                if let (Some(base), Some(pr)) = (self.review_base, self.pr) {
+                    let _ = writeln!(
+                        text,
+                        "Review the full PR diff with `git diff {base}...{}`.",
+                        pr.head
+                    );
+                }
+                text.push_str("Report the verdict and complete findings here. Nucleus publishes your summary on GitHub. Cite command results and omit local paths.\n");
                 text.push_str("Pending checks are not a finding: the merge gate waits for them and handles failures, so judge the code at this head. Set no_code_defect to true only when no finding needs a code change (a PR description or missing evidence, for example); the worker is then told no push is needed.\n");
                 // The launcher already requires an observed open PR for a review.
                 let head = self.pr.map_or("FULL_SHA", |pr| pr.head.as_str());
@@ -677,6 +688,7 @@ mod tests {
     use nucleus_core::{Entry, Identity, Report, Task};
 
     const HEAD: &str = "1111111111111111111111111111111111111111";
+    const BASE: &str = "2222222222222222222222222222222222222222";
     const PR: &str = "https://github.com/fixture/repository/pull/17";
 
     fn fixture() -> TaskRow {
@@ -721,6 +733,7 @@ mod tests {
             scratch: Path::new("/scratch/task-test-run-1"),
             test_temp: Path::new("/fixture/test-temp"),
             branch: "ns-test",
+            review_base: None,
             checkout_head: None,
             pr: None,
             pr_description: None,
@@ -752,7 +765,7 @@ mod tests {
             "repository#42",
             "Run ID: task-test-run-1",
             "Branch: ns-test",
-            "Base: trunk",
+            "Base: origin/trunk\n",
             "Run scratch: /scratch/task-test-run-1",
             "Keep all run scratch inside this directory; never create folders elsewhere under the scratch namespace.",
             "Test temp: /fixture/test-temp",
@@ -793,11 +806,14 @@ mod tests {
         };
         let text = Prompt {
             pr: Some(&pr),
+            review_base: Some(&BASE.parse().unwrap()),
             ..assignment(&row, Role::Reviewer)
         }
         .render()
         .text;
         assert!(text.contains(&format!("PR: {PR}\nPR head: {HEAD}")));
+        assert!(text.contains(&format!("Base: origin/trunk at {BASE}\n")));
+        assert!(text.contains(&format!("`git diff {BASE}...{HEAD}`")));
         assert!(text.contains(FOREGROUND_RULE));
         assert!(text.contains("Never read the worker's private transcript."));
         assert!(!text.contains("### Worker"));

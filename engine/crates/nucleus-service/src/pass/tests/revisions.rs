@@ -149,6 +149,32 @@ async fn new_head_revision_returns_to_review_at_the_new_head() {
         .unwrap();
     checkout.allocate(reviewed_head).unwrap();
     let row = resume_worker(&service, &row, &checkout, &mut observation).await;
+
+    // Publish a base change without updating either base ref in the checkout.
+    git(
+        checkout.path(),
+        &[
+            "update-ref",
+            "refs/remotes/origin/main",
+            reviewed_head.as_str(),
+        ],
+    );
+    std::fs::write(checkout.path().join("unrelated.txt"), "Already on main\n").unwrap();
+    git(checkout.path(), &["add", "unrelated.txt"]);
+    create_fixture_commit(checkout.path(), "published base change");
+    let published_base = git(checkout.path(), &["rev-parse", "HEAD"]);
+    git(
+        checkout.path(),
+        &[
+            "push",
+            project
+                .checkout
+                .with_file_name("remote.git")
+                .to_str()
+                .unwrap(),
+            "HEAD:refs/heads/main",
+        ],
+    );
     std::fs::write(
         checkout.path().join("fix.rs"),
         "const FIXED: bool = true;\n",
@@ -182,7 +208,31 @@ async fn new_head_revision_returns_to_review_at_the_new_head() {
     let row = service.task("revision").await.unwrap();
     assert_eq!(row.task.pull_request(), Some(&pr));
     assert!(row.task.question().is_none());
+    assert_eq!(
+        git(checkout.path(), &["rev-parse", "origin/main"]),
+        reviewed_head.as_str(),
+    );
+    assert_eq!(
+        git(checkout.path(), &["diff", "--name-only", "main...HEAD"]),
+        "fix.rs\nunrelated.txt",
+    );
     assert_reviewer_launch(&service, &row, &checkout, observation, &head).await;
+    assert_eq!(
+        git(checkout.path(), &["rev-parse", "origin/main"]),
+        published_base
+    );
+    assert_eq!(
+        git(checkout.path(), &["rev-parse", "main"]),
+        reviewed_head.as_str()
+    );
+    assert_eq!(git(checkout.path(), &["rev-parse", "HEAD"]), head.as_str());
+    assert_eq!(
+        git(
+            checkout.path(),
+            &["diff", "--name-only", &format!("{published_base}...{head}")]
+        ),
+        "fix.rs",
+    );
     server.abort();
     assert!(server.await.unwrap_err().is_cancelled());
     native.abort();
@@ -389,6 +439,9 @@ async fn assert_reviewer_launch(
         .or_else(|| payload["task"].as_str())
         .expect("reviewer prompt");
     assert!(prompt.contains(&format!("PR head: {head}")));
+    let base = git(checkout.path(), &["rev-parse", "origin/main"]);
+    assert!(prompt.contains(&format!("Base: origin/main at {base}\n")));
+    assert!(prompt.contains(&format!("`git diff {base}...{head}`")));
     assert!(prompt.contains("Read the current PR description from the forge"));
 }
 
