@@ -233,14 +233,10 @@ infer a mechanical gate from prose.
   still stands in for an independent review (`MergeGates.advanceMerging` and
   `verification` in `core/merge/merge-gates.ts`);
   no acceptance supplies a fabricated verdict.
-- **Evidence.** `test/prompts.test.ts` fails if the instruction is missing under
-  a default, an omitting or a contradicting policy, for worker, revision,
-  reviewer, checkpoint and reviewer-continuation prompts in brief mode;
-  `test/review-verdicts.test.ts` covers ordinary verdicts and legacy rows
-  reviewing without a verdict gate, while blocked/error findings stay recordable; `test/briefs.test.ts` compares the re-frozen brief-mode
-  prompt bytes against `test/fixtures/handoff-prompts.json`, whose frozen inputs
-  are unchanged. Existing delivered turns are not silently reprompted: only new
-  dispatch and new continuations render the instruction.
+- **Evidence.** The earlier TypeScript tests for required-proof prompts and
+  reviewer verdicts, including the fixture-backed prompt-byte comparison, were
+  retired with that implementation. Existing delivered turns are not silently
+  reprompted: only new dispatch and new continuations render the instruction.
 
 ## Deterministic examples
 
