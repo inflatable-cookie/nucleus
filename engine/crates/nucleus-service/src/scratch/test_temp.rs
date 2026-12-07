@@ -91,23 +91,24 @@ impl BargeScratch {
         if !self.area_key.starts_with("scratch-") || !self.area_key.ends_with("/nucleus") {
             return false;
         }
-        let path_missing = matches!(
-            self.root.path.symlink_metadata(),
-            Err(error) if error.kind() == ErrorKind::NotFound
-        );
         let area = match barge.find_area(&self.area_key) {
             Ok(area) => area,
-            Err(error) if error.kind() == barge::ErrorKind::NotFound => return path_missing,
+            Err(error) if error.kind() == barge::ErrorKind::NotFound => {
+                return !has_trash_entry(&self.root.path) || sweep_trash();
+            }
             Err(_) => return false,
         };
         let Ok(listing) = area.list_without_bytes() else {
             return false;
         };
         let Some(listed) = listing.get(&self.root.id) else {
-            return path_missing && (!has_trash_entry(&self.root.path) || sweep_trash());
+            return !has_trash_entry(&self.root.path) || sweep_trash();
         };
         if listed.path != self.root.path {
-            return false;
+            return matches!(
+                self.root.path.symlink_metadata(),
+                Err(error) if error.kind() == ErrorKind::NotFound
+            ) && (!has_trash_entry(&self.root.path) || sweep_trash());
         }
         if listed.pinned
             && let Err(error) = area.unpin(&self.root.id)
@@ -123,10 +124,7 @@ impl BargeScratch {
                     && eviction.path == self.root.path
             }
             Err(error) if error.kind() == barge::ErrorKind::NotFound => {
-                matches!(
-                    self.root.path.symlink_metadata(),
-                    Err(io_error) if io_error.kind() == ErrorKind::NotFound
-                ) && (!has_trash_entry(&self.root.path) || sweep_trash())
+                !has_trash_entry(&self.root.path) || sweep_trash()
             }
             Err(_) => false,
         }
@@ -866,6 +864,72 @@ mod tests {
             fs::remove_dir_all(&trash_entry).unwrap();
             true
         }));
+    }
+
+    #[tokio::test]
+    async fn housekeeping_releases_unlisted_and_absent_area_roots_with_present_dirs() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let fixture = open_test_barge(root.path(), 10_000_000);
+        let head: nucleus_core::Head = "0123456789abcdef0123456789abcdef01234567".parse().unwrap();
+        let (unlisted_task, unlisted_instance) = done_reservation("t-unlisted-present", &head);
+        record_tasks(&service, &[&unlisted_task]).await;
+
+        let (unlisted_run, _, unlisted_key, unlisted_barge) =
+            provision_barge_run(root, &fixture.barge, &unlisted_instance);
+        let ram_area = fixture.barge.find_area(&unlisted_barge.area_key).unwrap();
+        // Drop Barge's root marker so the root is unlisted while its directory remains on disk.
+        fs::remove_file(unlisted_barge.root.path.join(".barge-root.json")).unwrap();
+        assert!(
+            ram_area
+                .list_without_bytes()
+                .unwrap()
+                .get(&unlisted_barge.root.id)
+                .is_none()
+        );
+        assert!(unlisted_barge.root.path.is_dir());
+
+        let absent_present_dir = fixture.ram.join("gone-area/present-root");
+        fs::create_dir_all(&absent_present_dir).unwrap();
+        fs::set_permissions(&absent_present_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let absent_key = relative_path("task-t-absent-area-present-run-1")
+            .file_name()
+            .unwrap()
+            .to_owned();
+        let absent_lease = Lease {
+            instance: "task-t-absent-area-present-run-1".into(),
+            allocation: Allocation {
+                scratch: BargeScratch {
+                    area_key: "scratch-00000000000000000000000000000000/nucleus".into(),
+                    volume_name: RAM.into(),
+                    root: BargeRoot {
+                        id: "2233445566778899".into(),
+                        path: absent_present_dir.clone(),
+                    },
+                },
+                local_only: false,
+                fallback_reason: None,
+            },
+        };
+        record(&root.path().join(LEASES).join(&absent_key), &absent_lease).unwrap();
+        assert!(absent_present_dir.is_dir());
+
+        let runtime = tokio::runtime::Handle::current();
+        service
+            .sweep_released_test_temp_with(Some(fixture.barge.clone()), move |scratch_root| {
+                runtime.block_on(nucleus_hosts::TrashCensus::capture(scratch_root.path()))
+            })
+            .await;
+
+        assert!(!root.path().join(LEASES).join(&unlisted_key).exists());
+        assert!(!root.path().join(LEASES).join(&absent_key).exists());
+        assert!(unlisted_run.path.is_dir());
+        assert!(
+            root.path()
+                .join(super::super::run_root::LEASES)
+                .join(&unlisted_key)
+                .is_file()
+        );
     }
 
     async fn record_tasks(service: &crate::Service, tasks: &[&nucleus_core::Task]) {

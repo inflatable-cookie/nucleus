@@ -241,13 +241,14 @@ reason `Nucleus test temp`. Unpinned allocations can expire. In the minute
 housekeeping sweep, once a run is inactive and the Barge root has no writers,
 Nucleus unpins (if pinned) and evicts the test temp root through Barge without
 waiting for run scratch reclaim; run scratch keeps its 7-day retention. A root
-already gone from Barge (not listed, or missing on disk) counts as released and
-drops its lease. When eviction leaves trash for that root or its outcome is
-unknown, the lease stays until Barge confirms its area trash is clear on the
-registered volume. If the RAM root disappears during a run, Nucleus restores the
-assigned path as a disk directory. Nextest keeps the short path in
-`NUCLEUS_TEST_TMPDIR` for sockets in test processes, while Oxide manages build
-temp. See
+already gone from Barge (its area or entry is not listed, or its path is missing
+on disk) counts as released and drops its lease once no trash for that root
+remains; an already-unpinned root is evicted normally. When eviction leaves
+trash for that root or its outcome is unknown, the lease stays until Barge
+confirms its area trash is clear on the registered volume. If the RAM root
+disappears during a run, Nucleus restores the assigned path as a disk
+directory. Nextest keeps the short path in `NUCLEUS_TEST_TMPDIR` for sockets
+in test processes, while Oxide manages build temp. See
 [run test temp](../../../engine/crates/nucleus-service/src/scratch/test_temp.rs)
 and [Nextest setup scripts](https://nexte.st/docs/configuration/setup-scripts/).
 
