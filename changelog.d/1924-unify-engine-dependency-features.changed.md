@@ -1,1 +1,1 @@
-- Unified shared Rust engine dependency features and Effigy engine selector flags so dependencies compile once per build slot.
+- Unified shared direct third-party dependency features in `engine/Cargo.toml` and aligned `engine:check`, `engine:clippy`, and `engine:nextest` with `--all-targets` and without `--all-features`.

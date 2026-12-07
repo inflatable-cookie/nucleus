@@ -122,16 +122,25 @@ effigy engine:nextest -p nucleus-core -p nucleus-store
 ```
 
 All affected crates in one `-p A -p B` invocation share one target directory,
-so their common dependencies build once; a separate `-p` run per crate rebuilds
-shared dependencies because per-package feature resolution differs.
+so their common dependencies build once; a separate `-p` run per crate can
+rebuild transitive or dev-only dependencies when selections differ. Declare
+shared third-party dependencies once in `engine/Cargo.toml`
+`[workspace.dependencies]` with the union of non-test features, and reference
+them with `workspace = true` (keeping test-only features in
+`[dev-dependencies]`).
 
 The nextest run is unfiltered: a test-name filter or a subset of tests is
 not validation evidence. A missing unfiltered run of every affected crate is
 a review finding.
 
-`effigy engine:clippy` runs `--all-targets`, so it checks at
-least the same code as `effigy engine:check` and adds the lint. Run
-`engine:check` only where clippy cannot run.
+`effigy engine:check` and `effigy engine:clippy` both run `--all-targets`
+without `--all-features`, so they resolve the same features as
+`effigy engine:nextest` and `engine:clippy` adds the lint. Run `engine:check`
+only where clippy cannot run. Crates whose fixture or test helpers are gated by
+features (`loopback-fixture` in `nucleus-acp`, `nucleus-forge` and
+`nucleus-hosts`; `test-util` in `nucleus-store`; `test-elide-fsync` in
+`nucleus-core`) only compile those modules when `-p nucleus-service` (or a
+workspace-wide run) pulls in their `[dev-dependencies]`.
 
 Every crate validates on this host. Leave `--platform` unset, or pass
 `--platform local` to be explicit. Do not pass `--platform any`: it asks Barge

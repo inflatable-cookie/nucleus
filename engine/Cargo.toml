@@ -24,7 +24,6 @@ clap = { version = "4.6", features = ["derive"] }
 futures-util = { version = "0.3", features = ["sink"] }
 getrandom = "0.4"
 hex = "0.4"
-hyper = { version = "1", features = ["client", "http1", "server"] }
 log = { version = "0.4", features = ["max_level_debug"] }
 longhorn-config = { git = "https://github.com/inflatable-cookie/longhorn.git", tag = "v0.7.0" }
 longhorn-credential-keyring = { git = "https://github.com/inflatable-cookie/longhorn.git", tag = "v0.7.0" }

@@ -134,7 +134,7 @@ description = "Counts Rust engine lines"
 group = "engine"
 
 [tasks."engine:check"]
-run = "oxide check --manifest-path engine/Cargo.toml --locked {args}"
+run = "oxide check --manifest-path engine/Cargo.toml --all-targets --locked {args}"
 visibility = "public"
 description = "Checks the Rust engine workspace"
 group = "engine"
