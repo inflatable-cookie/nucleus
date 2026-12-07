@@ -407,7 +407,7 @@ async fn replaced_destination_claim_cannot_commit_an_inflight_disposition() {
 }
 
 #[tokio::test]
-async fn multiple_open_obligations_require_an_explicit_identity() {
+async fn other_tasks_obligations_do_not_require_an_explicit_identity() {
     let fixture = CrossProjectCleanup::new().await;
     let response = caller_request(
         &fixture.registry.api,
@@ -418,7 +418,7 @@ async fn multiple_open_obligations_require_an_explicit_identity() {
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
-    let second = {
+    let _second = {
         let mut state = fixture.registry.service.state.lock().await;
         state
             .store
@@ -441,20 +441,8 @@ async fn multiple_open_obligations_require_an_explicit_identity() {
     };
     let mut disposition = fixture.disposition(fixture.obligation);
     disposition.as_object_mut().unwrap().remove("obligationId");
-    let (status, body) = fixture
-        .request(ORIGIN, Method::POST, &fixture.detail, disposition)
-        .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    let error = body["error"].as_str().unwrap();
-    assert!(error.contains(&fixture.obligation.to_string()), "{error}");
-    assert!(error.contains(&second.to_string()), "{error}");
     let (status, settled) = fixture
-        .request(
-            ORIGIN,
-            Method::POST,
-            &fixture.detail,
-            fixture.disposition(fixture.obligation),
-        )
+        .request(ORIGIN, Method::POST, &fixture.detail, disposition)
         .await;
     assert_eq!(status, StatusCode::OK, "{settled}");
     assert_eq!(settled["obligationId"], fixture.obligation);

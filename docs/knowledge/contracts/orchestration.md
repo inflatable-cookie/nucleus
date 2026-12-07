@@ -324,11 +324,13 @@ Ordinary-work `done` uses no report version under
 
 A reviewer independent of the author verifies the assigned exact head against
 the brief using public source, the pinned checkout and required evidence. The
-reviewer returns approving or change-requested findings through its bound
-report route. A different head needs a fresh view and verdict. A changes
-verdict can authorize a worker revision and a profile climb only once for the
-matching review. Retained evidence helps the next review. A missing result or
-incomplete review creates no approval. Pending checks are not a finding,
+assignment uses the same verified PR revision for its checkout head, PR head and
+both verdict examples. The reviewer returns approving or change-requested
+findings through its bound report route. A different head needs a fresh view
+and verdict. A changes verdict can authorize a worker revision and a profile
+climb only once for the matching review. Retained evidence helps the next
+review. A missing result or incomplete review creates no approval. Pending
+checks are not a finding,
 because the merge gate handles them. A changes verdict whose findings all leave
 the code as it is sets `no_code_defect`. See the [reviewer protocol](../../../engine/crates/nucleus-service/src/prompt.rs)
 and [review decisions](../../../engine/crates/nucleus-core/src/decision.rs).
@@ -627,7 +629,7 @@ the grace period. After the resolution is recorded in task history, the
 ordinary trash rules apply.
 The responsible planner can also record the disposition with
 `nucleus checkout.dispose REF --reason TEXT --retained-at LOCATION`.
-If several obligations are open, pass `--obligation-id ID` from the read. Supply the location of retained work
+If several obligations are open for that task, pass `--obligation-id ID` from the read. Supply the location of retained work
 or pass `--removed` in place of `--retained-at LOCATION` once the files are
 removed. The reason explains what happened. The command records the actor and
 evidence in task history, and ends automatic cleanup for that disposition.

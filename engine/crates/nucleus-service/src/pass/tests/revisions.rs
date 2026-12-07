@@ -514,6 +514,7 @@ fn assert_reviewer_assignment(review: &TaskRow, checkout: &Checkout<'_>, head: &
         .or_else(|| payload["initialMessage"]["text"].as_str())
         .or_else(|| payload["task"].as_str())
         .expect("reviewer prompt");
+    assert!(prompt.contains(&format!("Checkout head: {head}")));
     assert!(prompt.contains(&format!("PR head: {head}")));
     let base = git(checkout.path(), &["rev-parse", "origin/main"]);
     assert!(prompt.contains(&format!("Base: origin/main at {base}\n")));
