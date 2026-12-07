@@ -865,6 +865,8 @@ Later decisions carry their own attribution.
 
 88. **A role quiet for an hour needs attention.** Tom, 2026-12-07: a task whose current role shows no progress for an hour appears in Needs you, the project's attention count and MCP `attention_list`. Keep the existing "No role progress for 1 hour" label and "Inspect the role before taking action" detail. The one-hour condition stays unchanged and causes no automatic action; progress or a task transition clears the attention.
 
+89. **Workers and reviewers can file papercuts with their run ticket.** Tom, 2026-12-07: workers should be able to file papercuts, which is the point of papercuts. A current unrevoked worker or reviewer run may use its run ticket via `nucleus papercut --ticket PATH TITLE` (description on stdin, `POST /v1/runs/{task}/{instance}/papercut`) to file an open papercut in its task's own active project. The item records its source task reference and role (`sourceTask` and `sourceRole`, shown on the board and in `item.list`). Retries with the same run, title and description return the existing papercut idempotently. The route grants nothing else: no leads, no edits, no promotion, and no other project. See the [service-boundary contract](../contracts/service-boundary.md#run-papercuts).
+
 ## The model
 
 ### Stored state per task

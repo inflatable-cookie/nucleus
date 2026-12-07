@@ -275,6 +275,8 @@ export const item = z.object({
   author: z.string(),
   authorLabel: z.string().default("Agent thread"),
   authorProjectId: z.string().optional(),
+  sourceTask: z.string().optional(),
+  sourceRole: z.enum(["worker", "reviewer"]).optional(),
   taskLinks: z.array(z.string()).optional(),
   title: z.string(),
   createdAtMs: integer.nullish(),

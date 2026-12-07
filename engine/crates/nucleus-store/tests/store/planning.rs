@@ -3258,3 +3258,97 @@ fn milestone_dropped_retirement_late_verdict_qa_cancelled_and_cancel_wakeup() {
         .unwrap();
     assert_eq!(settled_wake.payload["outcome"], "cancelled");
 }
+
+#[test]
+fn run_papercut_records_source_replays_idempotently_and_cleans_up_on_removal() {
+    use nucleus_store::{ProjectSettings, Projects};
+    let home = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(home.path());
+    let settings = SettingsFile::open(&home.path().canonicalize().unwrap()).unwrap();
+    let project: ProjectSettings =
+        serde_json::from_value(serde_json::json!({"name":"Fixture", "repositories":[]})).unwrap();
+    let revision = settings.read::<Projects>().unwrap().revision;
+    settings
+        .edit::<Projects>(&revision, |registry| {
+            registry.projects.insert("project".into(), project.clone());
+            Ok(())
+        })
+        .unwrap();
+    let mut store = Store::open(&storage).unwrap();
+    let stamp = |actor, at_ms| WriteAt { actor, at_ms };
+    let content = |title: &str, body: &str| ItemContent {
+        title: title.into(),
+        body: body.into(),
+        lanes: Vec::new(),
+    };
+
+    let (first, replayed) = store
+        .add_run_papercut(
+            "project",
+            "pc-run-1".into(),
+            content("Stale cache key", "Observed while updating tests."),
+            "repo#42",
+            nucleus_core::Role::Worker,
+            "req-run-1-first",
+            stamp("worker-thread-1", 100),
+        )
+        .unwrap();
+    assert!(!replayed);
+    assert_eq!(first.kind, ItemKind::Papercut);
+    assert_eq!(first.source_task.as_deref(), Some("repo#42"));
+    assert_eq!(first.source_role, Some(nucleus_core::Role::Worker));
+
+    let (replay, replayed_again) = store
+        .add_run_papercut(
+            "project",
+            "pc-run-duplicate".into(),
+            content("Stale cache key", "Observed while updating tests."),
+            "repo#42",
+            nucleus_core::Role::Worker,
+            "req-run-1-first",
+            stamp("worker-thread-1", 105),
+        )
+        .unwrap();
+    assert!(replayed_again);
+    assert_eq!(replay, first);
+    assert_eq!(
+        store.run_papercut_replay("req-run-1-first").unwrap(),
+        Some(first)
+    );
+    assert_eq!(store.items("project").unwrap().len(), 1);
+
+    let (second, replayed_second) = store
+        .add_run_papercut(
+            "project",
+            "pc-run-2".into(),
+            content("Another friction", "Reviewer noticed a doc typo."),
+            "repo#42",
+            nucleus_core::Role::Reviewer,
+            "req-run-2-second",
+            stamp("reviewer-thread-1", 110),
+        )
+        .unwrap();
+    assert!(!replayed_second);
+    assert_eq!(second.source_role, Some(nucleus_core::Role::Reviewer));
+    assert_eq!(store.items("project").unwrap().len(), 2);
+
+    let digest = store
+        .project_removal_preview(&settings, "project", |_| false)
+        .unwrap()
+        .digest;
+    store
+        .remove_project(
+            &settings,
+            "project",
+            ProjectRemovalConfirmation {
+                digest,
+                reason: "Cleanup".into(),
+                removed_at_ms: 120,
+                confirmed_by: None,
+            },
+            |_| false,
+        )
+        .unwrap();
+    assert!(store.items("project").unwrap().is_empty());
+    assert_eq!(store.run_papercut_replay("req-run-1-first").unwrap(), None);
+}

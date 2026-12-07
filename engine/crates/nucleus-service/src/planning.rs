@@ -9,11 +9,12 @@ use nucleus_store::{
     Projects, StorageError, Store, StoreError, TaskAdmissionFacts, TaskRow, TellSubmission,
     planning::{
         Decision, DecisionAnswerInput, DecisionAnswerOrigin, DecisionInput, DecisionKind, Item,
-        ItemKind, ItemSource, ItemState, ItemWithTimes, PromotionCheck, USAGE_APPROVE,
+        ItemContent, ItemKind, ItemSource, ItemState, ItemWithTimes, PromotionCheck, USAGE_APPROVE,
         UsagePermission, WriteAt, valid_key,
     },
 };
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 use crate::diagnostics::StateGuard;
 use crate::enrollment::{PlanningRepository, host_project_title};
@@ -162,6 +163,75 @@ impl Service {
         let (state, project) = self.planning_read_in_scope(selector, scope).await?;
         state.settings.require_active_project(&project)?;
         Ok((state, project))
+    }
+
+    /// File an open papercut in the task's own active project using an
+    /// authenticated worker or reviewer run ticket. Retries with the same run,
+    /// title and body return the existing item.
+    pub(crate) async fn add_run_papercut(
+        &self,
+        task: &str,
+        instance: &str,
+        credential: &[u8; 32],
+        title: String,
+        body: String,
+    ) -> Result<(Item, String, bool), ServiceError> {
+        self.storage.database().verify()?;
+        let mut state = self.state.lock().await;
+        let row = self.lookup(&state, task)?;
+        let run = row.task.authenticate_run(instance, credential)?;
+        let role = run.launch().role;
+        let reference = row.reference().into_owned();
+        let actor = if run.launch().thread.trim().is_empty() {
+            format!("{reference} {}", crate::web::planning::role_label(role))
+        } else {
+            run.launch().thread.clone()
+        };
+        let identity = row.task.identity();
+        let (project, _, _) = state
+            .settings
+            .project_for_task(identity)
+            .ok_or(ServiceError::Project)?;
+        let project = project.to_owned();
+        let digest = Sha256::digest(
+            serde_json::to_vec(&(instance, &title, &body))
+                .map_err(nucleus_store::StoreError::from)?,
+        );
+        let request_key = hex::encode(digest);
+        let content = ItemContent {
+            title,
+            body,
+            lanes: Vec::new(),
+        };
+        let (item, replayed) =
+            if let Some(existing) = state.store.run_papercut_replay(&request_key)? {
+                (existing, true)
+            } else {
+                state.settings.require_active_project(&project)?;
+                let (item, replayed) = state.store.add_run_papercut(
+                    &project,
+                    new_id("i")?,
+                    content,
+                    &reference,
+                    role,
+                    &request_key,
+                    WriteAt {
+                        actor: &actor,
+                        at_ms: now_ms(),
+                    },
+                )?;
+                if !replayed {
+                    self.lane_changed();
+                }
+                (item, replayed)
+            };
+        let author_label = crate::web::planning::item_author_label_for(
+            self,
+            state.settings.projects.as_ref(),
+            &project,
+            &item,
+        );
+        Ok((item, author_label, replayed))
     }
 
     /// The state for reading a project's planning records, archived or not.

@@ -477,6 +477,15 @@ impl Prompt<'_> {
             text,
             "\nSend actual JSON on stdin to `{command}`. The ticket is a credential, not an output file; never write the report to it. Exit status zero means accepted."
         );
+        let papercut = format!(
+            "{} papercut --ticket {} TITLE",
+            shell_path(self.command),
+            shell_path(self.ticket)
+        );
+        let _ = writeln!(
+            text,
+            "File friction outside this task's scope as a papercut on stdin to `{papercut}`."
+        );
         if self.role == Role::Worker {
             text.push_str("Stop any server or watcher you started before reporting.\n");
         }
@@ -687,6 +696,7 @@ mod tests {
             "PR title: 042: Repair delivery worker",
             "Deliver the exact result.",
             "'/bin/nucleus engine' report --ticket '/scratch/a quote'\\''s ticket'",
+            "'/bin/nucleus engine' papercut --ticket '/scratch/a quote'\\''s ticket' TITLE",
             FOREGROUND_RULE,
             "### Worker",
             "### Reporting and contact",
@@ -698,6 +708,7 @@ mod tests {
             "There is no run or time limit. Keep working until the assignment is done. {WORKER_QUESTION}\n"
         )));
         assert!(!text.contains("### Reviewer"));
+        assert_eq!(text.matches("papercut --ticket").count(), 1);
         assert!(!text.contains("effigy test:affected"));
         assert!(!text.contains("changelog.d/"));
         assert!(matches!(
@@ -728,6 +739,10 @@ mod tests {
         assert!(text.contains("Never read the worker's private transcript."));
         assert!(!text.contains("### Worker"));
         assert!(!text.contains("Ready for review:"));
+        assert_eq!(text.matches("papercut --ticket").count(), 1);
+        assert!(text.contains(
+            "File friction outside this task's scope as a papercut on stdin to `'/bin/nucleus engine' papercut --ticket '/scratch/a quote'\\''s ticket' TITLE`."
+        ));
         for (label, expected) in [
             ("Approve: ", Review::Approve),
             ("Request changes: ", Review::Changes),

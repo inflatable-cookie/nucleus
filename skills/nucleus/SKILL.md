@@ -103,7 +103,10 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   finite retry. Set `queue.batch.exceptionSweep.enabled: false` to skip the
   sweep. Skipped items are recorded and do not block completion.
 - List leads and papercuts with `item.list`. Use `item.add`, `item.edit`,
-  `item.park`, `item.drop` or `item.reopen` to maintain them. Reopen a parked or dropped item with `item.reopen [PROJECT] ID [--note NOTE]`; a due revisit stays parked until reopened. Promote approved work with
+  `item.park`, `item.drop` or `item.reopen` to maintain them. Workers and
+  reviewers can also file papercuts in their task's own project with
+  `nucleus papercut --ticket PATH TITLE` (description on stdin), recording the
+  source task reference and role. Reopen a parked or dropped item with `item.reopen [PROJECT] ID [--note NOTE]`; a due revisit stays parked until reopened. Promote approved work with
   `item.promote [PROJECT] ID`. Use `--repository OWNER/REPO` to select a
   repository explicitly. A lead carries its complexity in the brief.
   Promoted task and thread titles come from the brief’s YAML `title:` or
@@ -405,6 +408,8 @@ for planner delivery. An unavailable planner means no new notice was queued.
 Retry with the same destination and text to read the original receipt. The
 notice names the task and run and leaves your report and task state alone.
 
+For friction outside this task's scope, file a papercut in the task's project on stdin with `nucleus papercut TITLE` (`--ticket PATH` if neither `NUCLEUS_TICKET` nor `NUCLEUS_CONTINUATION_TICKET` is set).
+
 Confirm the assigned branch before editing. Keep the held brief unchanged and
 preserve unrelated work. Own implementation and validation within scope. Use
 public review findings and bound instructions for revisions. When resumed
@@ -465,3 +470,5 @@ line (`8/10, target 8: …`) and label findings `issue (blocking):` or
 `suggestion (non-blocking):`, as the `pr-etiquette` skill describes. An unfinished review earns no
 verdict. If asked to recover a missing callback, report only your own same-head
 findings and the checks you actually performed.
+
+For friction outside this task's scope, file a papercut in the task's project on stdin with `nucleus papercut TITLE` (`--ticket PATH` if neither `NUCLEUS_TICKET` nor `NUCLEUS_CONTINUATION_TICKET` is set).

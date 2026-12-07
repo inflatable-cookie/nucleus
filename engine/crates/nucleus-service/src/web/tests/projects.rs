@@ -16,6 +16,8 @@ mod hosts_storage_cases;
 mod lane_wakeups;
 #[path = "projects/merge_hold_cases.rs"]
 mod merge_hold_cases;
+#[path = "projects/papercuts.rs"]
+mod papercuts;
 #[path = "projects/planning_cases.rs"]
 mod planning_cases;
 #[path = "projects/profile_action_cases.rs"]

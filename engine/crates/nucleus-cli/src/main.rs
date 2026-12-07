@@ -265,6 +265,14 @@ enum RunAction {
         #[arg(long)]
         ticket: Option<PathBuf>,
     },
+    /// File a papercut in this task's project. Read the description from stdin.
+    Papercut {
+        /// Short title for the papercut.
+        title: String,
+        /// Authenticate with this run's report ticket.
+        #[arg(long)]
+        ticket: Option<PathBuf>,
+    },
     /// Send a run report as JSON from stdin.
     Report {
         #[arg(long)]
@@ -434,6 +442,11 @@ async fn main() -> Result<()> {
                 ticket_path(ticket.as_deref()).ok_or("worker-notice requires a run ticket")?;
             let text = planning::message_text(text, io::stdin().lock())?;
             ticket_post(&path, "notice", json!({"to": project, "text": text})).await
+        }
+        Action::Run(RunAction::Papercut { title, ticket }) => {
+            let path = ticket_path(ticket.as_deref()).ok_or("papercut requires a run ticket")?;
+            let body = planning::stdin_text()?;
+            ticket_post(&path, "papercut", json!({"title": title, "body": body})).await
         }
         Action::TaskQuery(query) if query.uses_ticket() => ticket_task_query(endpoint, query).await,
         Action::Planning(action) if action.uses_ticket() => action.run_ticket().await,

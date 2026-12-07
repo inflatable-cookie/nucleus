@@ -1530,7 +1530,7 @@ fn with_optional_request_id(mut body: Value, request_id: Option<String>) -> Valu
     body
 }
 
-fn stdin_text() -> Result<String> {
+pub(super) fn stdin_text() -> Result<String> {
     stdin_text_from(io::stdin().lock())
 }
 

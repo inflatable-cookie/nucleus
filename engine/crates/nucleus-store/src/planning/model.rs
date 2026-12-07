@@ -1,4 +1,4 @@
-use nucleus_core::ReportArtifact;
+use nucleus_core::{ReportArtifact, Role};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -83,6 +83,12 @@ pub struct Item {
     pub repositories: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub task_links: Vec<String>,
+    /// The task reference that filed this item from a role run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_task: Option<String>,
+    /// The role that filed this item from a role run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_role: Option<Role>,
     #[serde(flatten)]
     pub content: ItemContent,
     #[serde(flatten)]
