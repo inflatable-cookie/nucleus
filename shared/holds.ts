@@ -114,14 +114,14 @@ export const OPERATOR_IDENTITIES: ReadonlySet<string> = new Set([
 ]);
 
 export const isOperatorOrigin = (id: string | null | undefined): boolean =>
-  Boolean(id) && OPERATOR_IDENTITIES.has(id!.trim());
+  Boolean(id && OPERATOR_IDENTITIES.has(id.trim()));
 
 /** Display-only owner text may contain one of the operator identities. */
 const OPERATOR_OWNER_IDENTITIES = new Set(
   [...OPERATOR_IDENTITIES, "tom"].map((identity) => identity.toLowerCase()),
 );
 export const isOperatorOwner = (owner: string | null | undefined): boolean =>
-  Boolean(owner) && OPERATOR_OWNER_IDENTITIES.has(owner!.trim().toLowerCase());
+  Boolean(owner && OPERATOR_OWNER_IDENTITIES.has(owner.trim().toLowerCase()));
 
 /** Hold facts accepted by shared task-state presentation, including the old single-kind view. */
 export function taskStateHolds(task: {
@@ -368,8 +368,8 @@ export function holdEscalated(
   return (
     Boolean(merge) &&
     Boolean(b?.escalatedAt) &&
-    b!.head === task.prHead &&
-    b!.generation === generation &&
+    b?.head === task.prHead &&
+    b?.generation === generation &&
     (task.phase === "verifying" || task.phase === "merging") &&
     !isOperatorOrigin(owner)
   );

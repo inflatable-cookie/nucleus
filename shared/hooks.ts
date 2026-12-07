@@ -4,7 +4,7 @@ import { z } from "zod";
 export function utf8Length(value: string): number {
   let bytes = 0;
   for (const character of value) {
-    const code = character.codePointAt(0)!;
+    const code = character.codePointAt(0) ?? 0;
     bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
   }
   return bytes;

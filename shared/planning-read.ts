@@ -85,7 +85,7 @@ export function projectLastActivity(input: {
     ]),
   ].filter(
     (value): value is string =>
-      Boolean(value) && Number.isFinite(Date.parse(value!)),
+      typeof value === "string" && Boolean(value) && Number.isFinite(Date.parse(value)),
   );
   return times.reduce<string | null>(
     (latest, at) =>
@@ -161,7 +161,7 @@ export function lanePhaseGroups(
     counts.set(group, (counts.get(group) ?? 0) + count);
   }
   return PHASE_GROUP_ORDER.filter((group) => counts.has(group)).map(
-    (group) => ({ group, count: counts.get(group)! }),
+    (group) => ({ group, count: counts.get(group) ?? 0 }),
   );
 }
 
