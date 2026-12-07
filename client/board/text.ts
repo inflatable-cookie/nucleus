@@ -2,7 +2,7 @@ import { blockingHold, isTaskPhase, phaseStateLabel } from "../../shared/task-st
 import { taskAttention } from "../../shared/task-attention";
 import { prerequisiteReasonEntries } from "../../shared/wait-state";
 import React from "react";
-import type { HoldKind, Task, TaskDetail, TaskSummary } from "../../shared/contracts";
+import type { HoldKind, Task, TaskDetail, TaskSummary } from "../../shared/board-contracts";
 import { repositoryShortName } from "../../shared/repository-label";
 
 export const projectName = (task: Pick<Task,"repoPath">) => repositoryShortName(task.repoPath);

@@ -1,3 +1,42 @@
+import { uiSnapshot as contract_uiSnapshot } from "../shared/rpc/state";
+import { workStorage as contract_workStorage, saveWorkStorage as contract_saveWorkStorage } from "../shared/rpc/work-storage";
+import { projectSettings as contract_projectSettings } from "../shared/rpc/project-settings";
+import { configureUsage as contract_configureUsage, queueControl as contract_queueControl, stopThreads as contract_stopThreads, configureProfile as contract_configureProfile, capacityState as contract_capacityState, configureCapacity as contract_configureCapacity, configureProjectDispatchLimit as contract_configureProjectDispatchLimit, refreshCatalog as contract_refreshCatalog, createNucleusProfile as contract_createNucleusProfile, updateNucleusProfile as contract_updateNucleusProfile, listNucleusProfiles as contract_listNucleusProfiles, readProfileVocabulary as contract_readProfileVocabulary, readProfileCompatibility as contract_readProfileCompatibility, availabilityControl as contract_availabilityControl, configurePool as contract_configurePool, removeNucleusProfile as contract_removeNucleusProfile } from "../shared/rpc/settings";
+import { plans as contract_plans, planGet as contract_planGet, planSet as contract_planSet } from "../shared/rpc/plans";
+import { projects as contract_projects, projectSetPlanner as contract_projectSetPlanner, projectUpsert as contract_projectUpsert, repositorySet as contract_repositorySet, projectGet as contract_projectGet, repositories as contract_repositories } from "../shared/rpc/projects";
+import { leadBoard as contract_leadBoard } from "../shared/rpc/leads";
+import { decisionList as contract_decisionList, decisionGet as contract_decisionGet, decisionAnswer as contract_decisionAnswer } from "../shared/rpc/decisions";
+import { laneDocumentEdit as contract_laneDocumentEdit, laneDocumentGet as contract_laneDocumentGet, laneStatus as contract_laneStatus } from "../shared/rpc/lanes";
+import { DEFAULT_HOST_CALL_LIMIT as contract_DEFAULT_HOST_CALL_LIMIT, MAX_GLOBAL_SLOTS as contract_MAX_GLOBAL_SLOTS, MAX_HOST_CALL_LIMIT as contract_MAX_HOST_CALL_LIMIT, capacityAuthorityValuesSchema as contract_capacityAuthorityValuesSchema, capacityBounds as contract_capacityBounds, capacitySchema as contract_capacitySchema, capacityStateFields as contract_capacityStateFields } from "../shared/schema/settings/capacity";
+import type { CapacityAuthorityValues as contract_CapacityAuthorityValues } from "../shared/schema/settings/capacity";
+import { hostList as contract_hostList, hostRemove as contract_hostRemove } from "../shared/rpc/hosts";
+import { projectManagementPreview as contract_projectManagementPreview, projectManage as contract_projectManage, projectMergeCheck as contract_projectMergeCheck, projectMerge as contract_projectMerge } from "../shared/rpc/project-management";
+import { planEntriesSchema as contract_planEntriesSchema, planEntrySchema as contract_planEntrySchema, planningPlanSnapshotSchema as contract_planningPlanSnapshotSchema } from "../shared/schema/plans";
+import type { PlanningPlanSnapshot as contract_PlanningPlanSnapshot } from "../shared/schema/plans";
+import { clipDecisionQuestion as contract_clipDecisionQuestion, DECISION_QUESTION_CLIP_MARKER as contract_DECISION_QUESTION_CLIP_MARKER, decisionViewSchema as contract_decisionViewSchema } from "../shared/schema/decisions";
+import { itemGet as contract_itemGet, itemAssess as contract_itemAssess, itemDrop as contract_itemDrop, itemReopen as contract_itemReopen, itemEdit as contract_itemEdit, itemClosed as contract_itemClosed, itemPark as contract_itemPark } from "../shared/rpc/items";
+import { blockingHoldKind as contract_blockingHoldKind, holdsOf as contract_holdsOf, syncHoldProjection as contract_syncHoldProjection } from "../shared/holds";
+import { HOST_KIND_LABELS as contract_HOST_KIND_LABELS, hostKindOf as contract_hostKindOf } from "../shared/host-kind";
+import { BACKUP_STALE_AFTER_MS as contract_BACKUP_STALE_AFTER_MS } from "../shared/schema/backup";
+import { hostRunRecordSchema as contract_hostRunRecordSchema } from "../shared/schema/host-runs";
+import { laneViewSchema as contract_laneViewSchema } from "../shared/schema/lanes";
+import { LEAD_PREVIEW_MAX as contract_LEAD_PREVIEW_MAX, RESERVED_LEAD_TAGS as contract_RESERVED_LEAD_TAGS, boardLeadSchema as contract_boardLeadSchema, leadActionsSchema as contract_leadActionsSchema } from "../shared/schema/leads";
+import { milestoneSchema as contract_milestoneSchema } from "../shared/schema/milestones";
+import { projectSchema as contract_projectSchema } from "../shared/schema/projects";
+import { authorDeclarationSchema as contract_authorDeclarationSchema } from "../shared/schema/review/acceptance";
+import { completionSchema as contract_completionSchema } from "../shared/schema/review/completion";
+import { reviewEntryInputSchema as contract_reviewEntryInputSchema } from "../shared/schema/review/entry";
+import { retiredSubmissionRefusals as contract_retiredSubmissionRefusals } from "../shared/schema/review/retired-submission";
+import { submissionSchema as contract_submissionSchema } from "../shared/schema/review/submission";
+import { DEFAULT_PROFILE_WEIGHT as contract_DEFAULT_PROFILE_WEIGHT, capabilityLevelSchema as contract_capabilityLevelSchema, profileCapabilityLevels as contract_profileCapabilityLevels, profileWeightLevels as contract_profileWeightLevels, profileWeightSchema as contract_profileWeightSchema, usageLevels as contract_usageLevels } from "../shared/schema/settings/capability";
+import { poolRecordFromLegacy as contract_poolRecordFromLegacy } from "../shared/schema/settings/legacy";
+import { poolSchema as contract_poolSchema, profileSchema as contract_profileSchema } from "../shared/schema/settings/pool";
+import { availabilitySchema as contract_availabilitySchema, eventSchema as contract_eventSchema } from "../shared/schema/state";
+import { legacyHoldProjectionFields as contract_legacyHoldProjectionFields } from "../shared/schema/task-holds";
+import { taskNextSchema as contract_taskNextSchema, taskNextVerbSchema as contract_taskNextVerbSchema } from "../shared/schema/task-next";
+import { taskSummarySchema as contract_taskSummarySchema } from "../shared/schema/task-view";
+import { taskSchema as contract_taskSchema } from "../shared/schema/tasks";
+import { isUnchangedBoard as contract_isUnchangedBoard, summarizeTask as contract_summarizeTask, taskDetailView as contract_taskDetailView, taskNumberLabel as contract_taskNumberLabel, visibleTaskSummaries as contract_visibleTaskSummaries } from "../shared/task-view";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -17,7 +56,7 @@ import {
 import { rustTaskCard } from "./support/rust-task-card";
 import { useNativeStubs, mount } from "./support/render";
 import { waitFor, HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS } from "./support/budgets";
-import * as api from "../shared/contracts";
+
 import { createRustApi, namedProfile } from "../client/web/rust-api";
 import {
   createRustAdapter,
@@ -493,7 +532,7 @@ test("Limits refreshes the wire dispatch at expiry and cancels obsolete deadline
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now });
   const read = async () => {
-    const board = await adapter.rpc(api.uiSnapshot, {});
+    const board = await adapter.rpc(contract_uiSnapshot, {});
     assert.ok(!("unchanged" in board));
     return board;
   };
@@ -554,7 +593,7 @@ test("an open usage picker retains its draft across expiry and resolves on Done 
     fake.setDispatch({ usage: "high", usageUntilMs: deadline });
     const adapter = createRustAdapter(createRustApi(fake.fetcher));
     const read = async () => {
-      const result = await adapter.rpc(api.uiSnapshot, {});
+      const result = await adapter.rpc(contract_uiSnapshot, {});
       assert.ok(!("unchanged" in result));
       return result;
     };
@@ -625,7 +664,7 @@ test("an open usage picker retains its draft across expiry and resolves on Done 
 test("the board snapshot carries the engine's settings and its dispatch mode", async () => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  const board = await adapter.rpc(api.uiSnapshot, {});
+  const board = await adapter.rpc(contract_uiSnapshot, {});
   assert.ok(!("unchanged" in board));
   if ("unchanged" in board) return;
   assert.equal(board.paused, false);
@@ -651,7 +690,7 @@ test("the board snapshot carries the engine's settings and its dispatch mode", a
     [["w", "team"]],
   );
   assert.deepEqual(fake.reads, ["GET /settings/profiles", "GET /settings/dispatch", "GET /settings/projects", "GET /settings/hosts", "GET /session"], "the board never reads Storage");
-  const storage = await adapter.rpc(api.workStorage, {});
+  const storage = await adapter.rpc(contract_workStorage, {});
   assert.deepEqual(fake.reads.slice(5), ["GET /settings/storage"], "the Storage screen reads its inventory");
   assert.deepEqual(storage.backups, {
     newestAt: "2026-11-24T08:00:00Z",
@@ -669,10 +708,10 @@ test("the board snapshot carries the engine's settings and its dispatch mode", a
 test("project settings retain Rust per-project dispatch slot overrides", async () => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  const orbit = await adapter.rpc(api.projectSettings, {
+  const orbit = await adapter.rpc(contract_projectSettings, {
     project: projectKey("Orbit_Main"),
   });
-  const lantern = await adapter.rpc(api.projectSettings, { project: "lantern" });
+  const lantern = await adapter.rpc(contract_projectSettings, { project: "lantern" });
 
   assert.deepEqual(orbit.projects[0]?.slots, { value: 2, override: 3 });
   assert.deepEqual(lantern.projects[0]?.slots, { value: 2, override: 1 });
@@ -682,11 +721,11 @@ test("queue usage refuses timestamps Date.parse cannot represent", async () => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
   const permissiveUsageContract = defineRpc({
-    name: api.configureUsage.name,
-    input: api.configureUsage.input.extend({
+    name: contract_configureUsage.name,
+    input: contract_configureUsage.input.extend({
       until: z.string().nullable().optional(),
     }),
-    output: api.configureUsage.output,
+    output: contract_configureUsage.output,
   });
 
   await assert.rejects(
@@ -726,17 +765,17 @@ test("board and Planning reads finish without Storage, even when its inventory i
   try {
     for (const mode of ["slow", "down"] as const) {
       storageMode = mode;
-      const board = await finishes(adapter.rpc(api.uiSnapshot, {}));
+      const board = await finishes(adapter.rpc(contract_uiSnapshot, {}));
       assert.ok(!("unchanged" in board));
       assert.equal(board.projects.length, 2, `board renders with Storage ${mode}`);
-      await finishes(adapter.rpc(api.plans, {}));
-      await finishes(adapter.rpc(api.projectSettings, {}));
+      await finishes(adapter.rpc(contract_plans, {}));
+      await finishes(adapter.rpc(contract_projectSettings, {}));
     }
     assert.equal(storageRequests, 0, "board and Planning never request Storage");
     assert.ok(!fake.reads.includes("GET /settings/storage"));
 
     storageMode = "down";
-    await assert.rejects(adapter.rpc(api.workStorage, {}), "the Storage screen reports its own failure");
+    await assert.rejects(adapter.rpc(contract_workStorage, {}), "the Storage screen reports its own failure");
     assert.equal(storageRequests, 1, "the Storage screen is the only reader");
   } finally {
     releaseSlowStorage?.();
@@ -757,18 +796,18 @@ test("Planning discovers and edits through Projects while other settings fail or
     return fake.fetcher(url, init);
   };
   const adapter = createRustAdapter(createRustApi(fetcher));
-  const projects = await adapter.rpc(api.projects, {});
+  const projects = await adapter.rpc(contract_projects, {});
   assert.deepEqual(projects.map(p => p.name), ["Orbit"]);
-  const plans = await adapter.rpc(api.plans, {});
+  const plans = await adapter.rpc(contract_plans, {});
   assert.deepEqual(plans.map(p => p.project), [projectKey("Orbit_Main")]);
-  assert.equal((await adapter.rpc(api.leadBoard, {})).cards[0]?.title, "An idea");
-  assert.equal((await adapter.rpc(api.decisionList, { status: "open" })).length, 1);
-  await adapter.rpc(api.laneDocumentEdit, { project: projectKey("Orbit_Main"), key: "delivery", version: 1, text: "After", author: "fixture" });
+  assert.equal((await adapter.rpc(contract_leadBoard, {})).cards[0]?.title, "An idea");
+  assert.equal((await adapter.rpc(contract_decisionList, { status: "open" })).length, 1);
+  await adapter.rpc(contract_laneDocumentEdit, { project: projectKey("Orbit_Main"), key: "delivery", version: 1, text: "After", author: "fixture" });
   assert.equal(lane.document, "After");
   assert.equal(blocked.length, 0);
   assert.ok(fake.reads.includes("PUT /planning/Orbit_Main/lanes/delivery"));
   assert.ok(!fake.reads.some(path => path.includes("/planning/lantern/")));
-  await assert.rejects(adapter.rpc(api.uiSnapshot, {}));
+  await assert.rejects(adapter.rpc(contract_uiSnapshot, {}));
   assert.ok(blocked.some(path => path.endsWith("/settings/profiles")));
 });
 
@@ -784,14 +823,14 @@ test("a stalled board snapshot cannot hold Planning reads and writes", async () 
       await new Promise<void>(resolve => pending.push(resolve));
     return fake.fetcher(url, init);
   }));
-  const snapshot = adapter.rpc(api.uiSnapshot, {});
+  const snapshot = adapter.rpc(contract_uiSnapshot, {});
   try {
     await waitFor(() => pending.length === 3, 2000, "stalled Settings requests");
     const before = requests.length;
     const outcome = await Promise.race([
       (async () => {
-        await adapter.rpc(api.plans, {});
-        await adapter.rpc(api.laneDocumentEdit, { project: projectKey("Orbit_Main"), key: "delivery", version: 1, text: "After", author: "fixture" });
+        await adapter.rpc(contract_plans, {});
+        await adapter.rpc(contract_laneDocumentEdit, { project: projectKey("Orbit_Main"), key: "delivery", version: 1, text: "After", author: "fixture" });
         return "complete";
       })(),
       new Promise<string>(resolve => setTimeout(() => resolve("stalled"), 2000)),
@@ -849,8 +888,8 @@ for (const mode of ["failed", "stalled"] as const) test(`Planning selector renam
   ui.press("Archive Orbit renamed");
   await waitFor(() => !ui.query("Project row Orbit renamed"), 4000, "archived project hidden");
   assert.equal(blocked.length, before, "selector writes do not fetch unrelated Settings");
-  assert.deepEqual((await adapter.rpc(api.projects, {})).map(p => p.name), ["Lantern"]);
-  assert.deepEqual((await adapter.rpc(api.plans, {})).map(p => p.project), ["lantern"]);
+  assert.deepEqual((await adapter.rpc(contract_projects, {})).map(p => p.name), ["Lantern"]);
+  assert.deepEqual((await adapter.rpc(contract_plans, {})).map(p => p.project), ["lantern"]);
 });
 
 test("the Rust Hosts panel shows the running T3 endpoint and keeps saved overrides separate", async () => {
@@ -861,7 +900,7 @@ test("the Rust Hosts panel shows the running T3 endpoint and keeps saved overrid
   const h = React.createElement;
   const mountPanel = (
     list: HostList,
-    defaultHostKind: api.CapacityAuthorityValues["operatorDefaultHostKind"],
+    defaultHostKind: contract_CapacityAuthorityValues["operatorDefaultHostKind"],
     saveDefaultHost: () => Promise<void> = async () => {},
   ) => {
     const client = new QueryClient({
@@ -881,7 +920,7 @@ test("the Rust Hosts panel shows the running T3 endpoint and keeps saved overrid
               retry: () => {},
               defaultValues: {
                 operatorDefaultHostKind: defaultHostKind,
-              } as api.CapacityAuthorityValues,
+              } as contract_CapacityAuthorityValues,
               saveDefaultHost,
               remove: async () => {},
             }),
@@ -898,7 +937,7 @@ test("the Rust Hosts panel shows the running T3 endpoint and keeps saved overrid
     };
   };
 
-  const list = await adapter.rpc(api.hostList, {});
+  const list = await adapter.rpc(contract_hostList, {});
   assert.deepEqual(
     list.hosts.map(({ kind }) => kind),
     ["t3code"],
@@ -920,7 +959,7 @@ test("the Rust Hosts panel shows the running T3 endpoint and keeps saved overrid
 
   // The current adapter reports only T3; retain its real row and add a registered
   // future-host fixture to exercise the two-host path the board keeps available.
-  const secondHostList = api.hostList.output.parse({
+  const secondHostList = contract_hostList.output.parse({
     ...list,
     hosts: [
       ...list.hosts,
@@ -970,7 +1009,7 @@ test("the Rust Hosts panel shows the running T3 endpoint and keeps saved overrid
       credentialRef: "T3_SYNTHETIC_KEY",
     }, { endpoint: active, status });
     const readsBefore = fake.reads.length;
-    const current = await adapter.rpc(api.hostList, {});
+    const current = await adapter.rpc(contract_hostList, {});
     assert.deepEqual(fake.reads.slice(readsBefore), ["GET /settings/hosts"]);
     assert.equal(current.hosts.length, 1, "only the running endpoint is a host");
     assert.equal(current.hosts[0]?.endpoint, active);
@@ -1006,7 +1045,7 @@ test("Rust Settings opens an adapter project without requesting owner candidates
       candidateReads++;
       throw new RustUnsupported(method);
     }
-    const contract = Object.values(api).find(
+    const contract = Object.values({ contract_blockingHoldKind, contract_holdsOf, contract_syncHoldProjection, contract_HOST_KIND_LABELS, contract_hostKindOf, contract_decisionAnswer, contract_decisionGet, contract_decisionList, contract_hostList, contract_hostRemove, contract_itemAssess, contract_itemClosed, contract_itemDrop, contract_itemEdit, contract_itemGet, contract_itemPark, contract_itemReopen, contract_laneDocumentEdit, contract_laneDocumentGet, contract_laneStatus, contract_leadBoard, contract_planGet, contract_planSet, contract_plans, contract_projectManage, contract_projectManagementPreview, contract_projectMerge, contract_projectMergeCheck, contract_projectSettings, contract_projectGet, contract_projectSetPlanner, contract_projectUpsert, contract_projects, contract_repositories, contract_repositorySet, contract_availabilityControl, contract_capacityState, contract_configureCapacity, contract_configurePool, contract_configureProfile, contract_configureProjectDispatchLimit, contract_configureUsage, contract_createNucleusProfile, contract_listNucleusProfiles, contract_queueControl, contract_readProfileCompatibility, contract_readProfileVocabulary, contract_refreshCatalog, contract_removeNucleusProfile, contract_stopThreads, contract_updateNucleusProfile, contract_uiSnapshot, contract_saveWorkStorage, contract_workStorage, contract_BACKUP_STALE_AFTER_MS, contract_DECISION_QUESTION_CLIP_MARKER, contract_clipDecisionQuestion, contract_decisionViewSchema, contract_hostRunRecordSchema, contract_laneViewSchema, contract_LEAD_PREVIEW_MAX, contract_RESERVED_LEAD_TAGS, contract_boardLeadSchema, contract_leadActionsSchema, contract_milestoneSchema, contract_planEntriesSchema, contract_planEntrySchema, contract_planningPlanSnapshotSchema, contract_projectSchema, contract_authorDeclarationSchema, contract_completionSchema, contract_reviewEntryInputSchema, contract_retiredSubmissionRefusals, contract_submissionSchema, contract_DEFAULT_PROFILE_WEIGHT, contract_capabilityLevelSchema, contract_profileCapabilityLevels, contract_profileWeightLevels, contract_profileWeightSchema, contract_usageLevels, contract_DEFAULT_HOST_CALL_LIMIT, contract_MAX_GLOBAL_SLOTS, contract_MAX_HOST_CALL_LIMIT, contract_capacityAuthorityValuesSchema, contract_capacityBounds, contract_capacitySchema, contract_capacityStateFields, contract_poolRecordFromLegacy, contract_poolSchema, contract_profileSchema, contract_availabilitySchema, contract_eventSchema, contract_legacyHoldProjectionFields, contract_taskNextSchema, contract_taskNextVerbSchema, contract_taskSummarySchema, contract_taskSchema, contract_isUnchangedBoard, contract_summarizeTask, contract_taskDetailView, contract_taskNumberLabel, contract_visibleTaskSummaries }).find(
       (value) =>
         typeof value === "object" &&
         value !== null &&
@@ -1088,7 +1127,7 @@ test("the board identifies malformed projects and profiles without losing health
   };
   const adapter = createRustAdapter(createRustApi(fetcher));
   const read = async () => {
-    const board = await adapter.rpc(api.uiSnapshot, {});
+    const board = await adapter.rpc(contract_uiSnapshot, {});
     assert.ok(!("unchanged" in board));
     return board;
   };
@@ -1122,15 +1161,15 @@ test("the board identifies malformed projects and profiles without losing health
 test("pause, dispatch hold and stop write the Dispatch mode the scheduler reads", async () => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  await adapter.rpc(api.queueControl, { dispatchHeld: true });
+  await adapter.rpc(contract_queueControl, { dispatchHeld: true });
   assert.equal(fake.mode(), "held");
-  await adapter.rpc(api.queueControl, { paused: true });
+  await adapter.rpc(contract_queueControl, { paused: true });
   assert.equal(fake.mode(), "paused");
-  await adapter.rpc(api.stopThreads, { caller: "operator (board)" });
+  await adapter.rpc(contract_stopThreads, { caller: "operator (board)" });
   assert.equal(fake.mode(), "stopped");
-  const board = await adapter.rpc(api.uiSnapshot, {});
+  const board = await adapter.rpc(contract_uiSnapshot, {});
   assert.ok(!("unchanged" in board) && board.paused);
-  await adapter.rpc(api.queueControl, { paused: false });
+  await adapter.rpc(contract_queueControl, { paused: false });
   assert.equal(fake.mode(), "running");
   assert.ok(fake.writes.every((write) => write.domain === "dispatch"));
   assert.deepEqual(
@@ -1142,7 +1181,7 @@ test("pause, dispatch hold and stop write the Dispatch mode the scheduler reads"
 test("a profile write keeps the engine's fields this client does not know", async () => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  const result = await adapter.rpc(api.configureProfile, {
+  const result = await adapter.rpc(contract_configureProfile, {
     profileId: "w",
     enabled: true,
     group: "team-b",
@@ -1168,11 +1207,11 @@ test("a profile write keeps the engine's fields this client does not know", asyn
 test("shared Limits writes sparse project overrides and the two Dispatch defaults", async () => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  await adapter.rpc(api.uiSnapshot, {});
-  const { effective, revision } = await adapter.rpc(api.capacityState, {});
+  await adapter.rpc(contract_uiSnapshot, {});
+  const { effective, revision } = await adapter.rpc(contract_capacityState, {});
   assert.ok(revision);
   assert.equal(effective.projectLimit, 2);
-  await adapter.rpc(api.configureCapacity, {
+  await adapter.rpc(contract_configureCapacity, {
     revision,
     heavySlots: 6,
     totalSlots: 8,
@@ -1180,11 +1219,11 @@ test("shared Limits writes sparse project overrides and the two Dispatch default
   });
   for (const limit of [5, null, 0]) {
     const key = projectKey("Orbit_Main");
-    await adapter.rpc(api.configureProjectDispatchLimit, {
+    await adapter.rpc(contract_configureProjectDispatchLimit, {
       projectKey: key,
       limit,
     });
-    const board = await adapter.rpc(api.uiSnapshot, {});
+    const board = await adapter.rpc(contract_uiSnapshot, {});
     assert.ok(!("unchanged" in board));
     assert.equal(board.globalLimit, 8);
     assert.equal(board.projectLimit, 4);
@@ -1199,11 +1238,11 @@ test("shared Limits writes sparse project overrides and the two Dispatch default
 test("Limits reads and writes the Dispatch planner model beside the slots", async () => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  const { revision } = await adapter.rpc(api.capacityState, {});
+  const { revision } = await adapter.rpc(contract_capacityState, {});
   assert.ok(revision);
   const plannerModel = { provider: "claude", model: "claude-opus-5-5", effort: null };
-  await adapter.rpc(api.configureCapacity, { revision, plannerModel });
-  const saved = await adapter.rpc(api.capacityState, {});
+  await adapter.rpc(contract_configureCapacity, { revision, plannerModel });
+  const saved = await adapter.rpc(contract_capacityState, {});
   assert.deepEqual(saved.plannerModel, plannerModel);
   assert.equal(saved.effective.projectLimit, 2, "the slots stay as they were");
 });
@@ -1212,41 +1251,41 @@ test("two Limits tabs preserve untouched slots and refuse an edit against an old
   const fake = engine();
   const first = createRustAdapter(createRustApi(fake.fetcher));
   const second = createRustAdapter(createRustApi(fake.fetcher));
-  const before = await second.rpc(api.capacityState, {});
+  const before = await second.rpc(contract_capacityState, {});
   assert.ok(before.revision);
-  const initial = await first.rpc(api.capacityState, {});
+  const initial = await first.rpc(contract_capacityState, {});
   assert.ok(initial.revision);
-  await first.rpc(api.configureCapacity, {
+  await first.rpc(contract_configureCapacity, {
     revision: initial.revision,
     totalSlots: 96,
   });
   await assert.rejects(
-    second.rpc(api.configureCapacity, {
+    second.rpc(contract_configureCapacity, {
       revision: before.revision,
       projectLimit: 3,
     }),
     /limits changed/,
   );
   assert.equal(fake.writes.length, 1);
-  const refreshed = await second.rpc(api.capacityState, {});
+  const refreshed = await second.rpc(contract_capacityState, {});
   assert.equal(refreshed.effective.globalLimit, 96);
   assert.deepEqual(
     [refreshed.effective.heavySlots, refreshed.effective.totalSlots],
     [2, 96],
   );
   assert.ok(refreshed.revision);
-  await second.rpc(api.configureCapacity, {
+  await second.rpc(contract_configureCapacity, {
     revision: refreshed.revision,
     projectLimit: 3,
   });
-  const saved = await first.rpc(api.capacityState, {});
+  const saved = await first.rpc(contract_capacityState, {});
   assert.equal(saved.effective.globalLimit, 96);
   assert.equal(saved.effective.projectLimit, 3);
 });
 
 test("retired machinery is refused by name instead of guessed", async () => {
   const adapter = createRustAdapter(createRustApi(engine().fetcher));
-  await assert.rejects(adapter.rpc(api.refreshCatalog, {}), RustUnsupported);
+  await assert.rejects(adapter.rpc(contract_refreshCatalog, {}), RustUnsupported);
 });
 
 test("project keys round-trip independent of the registry, including the encoding prefix", () => {
@@ -1395,10 +1434,10 @@ test("Projects shows and clears the claimed planner when another thread is most 
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
   const key = projectKey("Orbit_Main");
   const entry = async () =>
-    (await adapter.rpc(api.projectSettings, { project: key })).projects[0]!;
+    (await adapter.rpc(contract_projectSettings, { project: key })).projects[0]!;
   assert.equal((await entry()).project.planner?.agentId, "claimed-thread");
   assert.equal((await entry()).plannerLive, true);
-  await adapter.rpc(api.projectSetPlanner, {
+  await adapter.rpc(contract_projectSetPlanner, {
     key,
     agentId: null,
     setBy: "operator",
@@ -1409,26 +1448,26 @@ test("Projects shows and clears the claimed planner when another thread is most 
 test("a full-length Rust project name round-trips through the board and Settings beside its sibling", async () => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  const entry = (await adapter.rpc(api.projectSettings, { project: "lantern" }))
+  const entry = (await adapter.rpc(contract_projectSettings, { project: "lantern" }))
     .projects[0]!;
   const name = "x".repeat(238) + "é";
-  await adapter.rpc(api.projectUpsert, {
+  await adapter.rpc(contract_projectUpsert, {
     key: entry.project.key,
     repositories: entry.project.repositories,
     name,
   });
-  const board = await adapter.rpc(api.uiSnapshot, {});
+  const board = await adapter.rpc(contract_uiSnapshot, {});
   assert.ok(!("unchanged" in board));
   assert.deepEqual(
     board.projects.map((project) => project.name),
     ["Orbit", name],
   );
-  const settings = await adapter.rpc(api.projectSettings, {
+  const settings = await adapter.rpc(contract_projectSettings, {
     project: "lantern",
   });
   assert.equal(settings.projects[0]?.project.name, name);
   await assert.rejects(
-    adapter.rpc(api.projectUpsert, {
+    adapter.rpc(contract_projectUpsert, {
       key: entry.project.key,
       repositories: entry.project.repositories,
       name: name + "x",
@@ -1441,7 +1480,7 @@ test("a full-length Rust project name round-trips through the board and Settings
 test("the archive control writes the Projects domain and decodes current or unavailable audit", async () => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  await adapter.rpc(api.uiSnapshot, {});
+  await adapter.rpc(contract_uiSnapshot, {});
   const auditAt = 1_796_173_500_000;
   fake.setArchives({
     Orbit_Main: {
@@ -1462,7 +1501,7 @@ test("the archive control writes the Projects domain and decodes current or unav
     projects: Record<string, { archived: boolean }>;
   };
   assert.equal(projects.projects.Orbit_Main!.archived, true);
-  const archivedSettings = await adapter.rpc(api.projectSettings, {
+  const archivedSettings = await adapter.rpc(contract_projectSettings, {
     project: projectKey("Orbit_Main"),
   });
   assert.equal(archivedSettings.projects[0]?.archived, true);
@@ -1472,7 +1511,7 @@ test("the archive control writes the Projects domain and decodes current or unav
     reason: "Paused after release",
     atMs: auditAt,
   });
-  const lanternSettings = await adapter.rpc(api.projectSettings, {
+  const lanternSettings = await adapter.rpc(contract_projectSettings, {
     project: "lantern",
   });
   assert.equal(lanternSettings.projects[0]?.archived, false);
@@ -1480,7 +1519,7 @@ test("the archive control writes the Projects domain and decodes current or unav
 
   // Archived project without a current archive event surfaces null instead of guessing.
   fake.setArchives({});
-  const unavailableSettings = await adapter.rpc(api.projectSettings, {
+  const unavailableSettings = await adapter.rpc(contract_projectSettings, {
     project: projectKey("Orbit_Main"),
   });
   assert.equal(unavailableSettings.projects[0]?.archived, true);
@@ -1496,10 +1535,10 @@ test("the archive control writes the Projects domain and decodes current or unav
       atMs: auditAt,
     },
   });
-  await assert.rejects(adapter.rpc(api.projectSettings, {}));
+  await assert.rejects(adapter.rpc(contract_projectSettings, {}));
   fake.setArchives({});
 
-  const board = await adapter.rpc(api.uiSnapshot, {});
+  const board = await adapter.rpc(contract_uiSnapshot, {});
   assert.ok(
     !("unchanged" in board) && board.projects.length === 1,
     "an archived project leaves the board",
@@ -1509,9 +1548,9 @@ test("the archive control writes the Projects domain and decodes current or unav
 test("the Rust adapter ports project removal through one native resource", async () => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  await adapter.rpc(api.uiSnapshot, {});
+  await adapter.rpc(contract_uiSnapshot, {});
   const key = projectKey("Orbit_Main");
-  const preview = await adapter.rpc(api.projectManagementPreview, { key });
+  const preview = await adapter.rpc(contract_projectManagementPreview, { key });
   assert.equal(preview.project.name, "Orbit");
   assert.deepEqual(preview.tasks, []);
   const confirmation = {
@@ -1522,15 +1561,15 @@ test("the Rust adapter ports project removal through one native resource", async
   };
   fake.loseNextRemovalReply();
   await assert.rejects(
-    adapter.rpc(api.projectManage, confirmation),
+    adapter.rpc(contract_projectManage, confirmation),
     /removal reply lost/,
   );
-  const board = await adapter.rpc(api.uiSnapshot, {});
+  const board = await adapter.rpc(contract_uiSnapshot, {});
   assert.ok(
     !("unchanged" in board) &&
       !board.projects.some((project) => project.key === key),
   );
-  const removed = await adapter.rpc(api.projectManage, confirmation);
+  const removed = await adapter.rpc(contract_projectManage, confirmation);
   assert.deepEqual(removed, {
     key,
     reason: "Retired",
@@ -1739,18 +1778,18 @@ test("built board blocks project removal until checkout cleanup settles and the 
 test("moving a repository in the shared Projects editor reassigns it in the engine", async () => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  await adapter.rpc(api.uiSnapshot, {});
+  await adapter.rpc(contract_uiSnapshot, {});
   await assert.rejects(
-    adapter.rpc(api.projectMergeCheck, {
+    adapter.rpc(contract_projectMergeCheck, {
       source: projectKey("Orbit_Main"),
     }),
     RustUnsupported,
   );
   await assert.rejects(
-    adapter.rpc(api.repositorySet, { repository: "example/orbit" }),
+    adapter.rpc(contract_repositorySet, { repository: "example/orbit" }),
     RustUnsupported,
   );
-  const moved = await adapter.rpc(api.projectMerge, {
+  const moved = await adapter.rpc(contract_projectMerge, {
     source: projectKey("Orbit_Main"),
     target: "lantern",
     versions: { source: 1, target: 1 },
@@ -1772,7 +1811,7 @@ test("moving a repository in the shared Projects editor reassigns it in the engi
     ["example/orbit-docs", "lantern"],
   );
   await assert.rejects(
-    adapter.rpc(api.projectUpsert, {
+    adapter.rpc(contract_projectUpsert, {
       key: "lantern",
       name: "Lantern",
       repositories: [{ origin: "example/new", path: "" }],
@@ -1784,7 +1823,7 @@ test("moving a repository in the shared Projects editor reassigns it in the engi
 test("profile identity and pool saves persist independently through the paired settings revision", async () => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  const created = await adapter.rpc(api.createNucleusProfile, {
+  const created = await adapter.rpc(contract_createNucleusProfile, {
     name: "Codex test",
     provider: "codex",
     model: "gpt-6-luna",
@@ -1799,7 +1838,7 @@ test("profile identity and pool saves persist independently through the paired s
   assert.equal(Object.hasOwn(stored, "roles"), false);
   assert.equal(Object.hasOwn(stored, "scopes"), false);
   const [saved] = await Promise.all([
-    adapter.rpc(api.updateNucleusProfile, {
+    adapter.rpc(contract_updateNucleusProfile, {
       id,
       name: "Claude test",
       provider: "claude",
@@ -1808,7 +1847,7 @@ test("profile identity and pool saves persist independently through the paired s
       thinkingOptionId: "ultra",
       featureValues: { ultracode: "on" },
     }),
-    adapter.rpc(api.configureProfile, {
+    adapter.rpc(contract_configureProfile, {
       profileId: id,
       group: "synthetic team",
       enabled: true,
@@ -1818,10 +1857,10 @@ test("profile identity and pool saves persist independently through the paired s
   ]);
   const reloaded = createRustAdapter(createRustApi(fake.fetcher));
   assert.deepEqual(
-    (await reloaded.rpc(api.listNucleusProfiles, {})).profiles.at(-1),
+    (await reloaded.rpc(contract_listNucleusProfiles, {})).profiles.at(-1),
     saved.profile,
   );
-  const board = await reloaded.rpc(api.uiSnapshot, {});
+  const board = await reloaded.rpc(contract_uiSnapshot, {});
   assert.ok(!("unchanged" in board));
   assert.deepEqual(
     board.pool.find((entry) => entry.profileId === id),
@@ -1844,11 +1883,11 @@ test("Refresh takes the newest held revision and retains usable choices on failu
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
   assert.equal(
-    (await adapter.rpc(api.readProfileVocabulary, {})).cacheStatus,
+    (await adapter.rpc(contract_readProfileVocabulary, {})).cacheStatus,
     "pending",
   );
   await assert.rejects(
-    adapter.rpc(api.readProfileVocabulary, { refresh: true }),
+    adapter.rpc(contract_readProfileVocabulary, { refresh: true }),
     /not published/,
   );
   const current: RustCachedCatalog = {
@@ -1885,7 +1924,7 @@ test("Refresh takes the newest held revision and retains usable choices on failu
     ],
   };
   fake.setCatalog(current);
-  const first = await adapter.rpc(api.readProfileVocabulary, {});
+  const first = await adapter.rpc(contract_readProfileVocabulary, {});
   const legacy = first.providers
     .find((provider) => provider.key === "claude")
     ?.models.find((model) => model.id === "legacy");
@@ -1906,7 +1945,7 @@ test("Refresh takes the newest held revision and retains usable choices on failu
     readAtMs: 1_790_000_001_000,
     providers: validProviders,
   });
-  const changed = await adapter.rpc(api.readProfileVocabulary, {
+  const changed = await adapter.rpc(contract_readProfileVocabulary, {
     refresh: true,
   });
   assert.deepEqual(
@@ -1916,10 +1955,10 @@ test("Refresh takes the newest held revision and retains usable choices on failu
   assert.notEqual(first.readAt, changed.readAt);
   fake.setCatalog({ ...current, status: "stale", providers: validProviders });
   await assert.rejects(
-    adapter.rpc(api.readProfileVocabulary, { refresh: true }),
+    adapter.rpc(contract_readProfileVocabulary, { refresh: true }),
     /temporarily unavailable/,
   );
-  const retained = await adapter.rpc(api.readProfileVocabulary, {});
+  const retained = await adapter.rpc(contract_readProfileVocabulary, {});
   assert.deepEqual(retained.providers, changed.providers);
   assert.equal(retained.cacheStatus, "stale");
   assert.ok(fake.reads.every((path) => path === "GET /profiles/catalog"));
@@ -2022,7 +2061,7 @@ test("paired operator and planner Profiles show stored flags, subscriptions and 
       canEditSettings,
       planningProjects: canEditSettings ? null : ["Orbit_Main"],
     });
-    const board = await adapter.rpc(api.uiSnapshot, {});
+    const board = await adapter.rpc(contract_uiSnapshot, {});
     assert.ok(!("unchanged" in board));
     const usage = await adapter.rpc(rustProfileUsage, {});
     const state = {
@@ -2067,11 +2106,11 @@ test("paired operator and planner Profiles show stored flags, subscriptions and 
           invoke: ((method: string, input: never) => {
             switch (method) {
               case "profile.list":
-                return adapter.rpc(api.listNucleusProfiles, input);
+                return adapter.rpc(contract_listNucleusProfiles, input);
               case "profile.compatibility":
-                return adapter.rpc(api.readProfileCompatibility, input);
+                return adapter.rpc(contract_readProfileCompatibility, input);
               case "profile.vocabulary":
-                return adapter.rpc(api.readProfileVocabulary, input);
+                return adapter.rpc(contract_readProfileVocabulary, input);
               default:
                 throw new Error(`Unexpected profile RPC ${method}`);
             }
@@ -2087,7 +2126,7 @@ test("paired operator and planner Profiles show stored flags, subscriptions and 
               savePool: async () => {},
               savePoolList: async () => true,
               saveAvailability: async (input) => {
-                await adapter.rpc(api.availabilityControl, input);
+                await adapter.rpc(contract_availabilityControl, input);
               },
             }),
           }),
@@ -2121,7 +2160,7 @@ test("paired operator and planner Profiles show stored flags, subscriptions and 
       const reserve = board.pool.find(({ profileId }) => profileId === "r");
       assert.ok(reserve);
       fake.setOfferedGroups({ r: "codex-other" });
-      const updated = await adapter.rpc(api.configureProfile, {
+      const updated = await adapter.rpc(contract_configureProfile, {
         ...reserve,
         weight: "more",
         groupChanged: false,
@@ -2168,13 +2207,13 @@ test("Rust board loads scoped collections on entry and shares them across views"
   const invoke = (method: string, input: never) => {
     switch (method) {
       case "queue.ui-snapshot":
-        return adapter.rpc(api.uiSnapshot, input);
+        return adapter.rpc(contract_uiSnapshot, input);
       case "queue.plans":
-        return adapter.rpc(api.plans, input);
+        return adapter.rpc(contract_plans, input);
       case "lead.board":
-        return adapter.rpc(api.leadBoard, input);
+        return adapter.rpc(contract_leadBoard, input);
       case "decision.list":
-        return adapter.rpc(api.decisionList, input);
+        return adapter.rpc(contract_decisionList, input);
       default:
         throw new Error(`Unexpected board RPC ${method}`);
     }
@@ -2290,7 +2329,7 @@ test("a stored Rust plan note survives the aggregate board read in full", async 
     return Response.json({ ...plan, lanes: [step] });
   };
   const adapter = createRustAdapter(createRustApi(fetcher));
-  const plans = await adapter.rpc(api.plans, {});
+  const plans = await adapter.rpc(contract_plans, {});
   assert.equal(plans.length, 2);
   const plan = plans.find((row) => row.project === "lantern");
   assert.equal(plan?.savedEntries?.[0]?.note, step.statusNote);
@@ -2306,7 +2345,7 @@ test("Rust projections keep saved membership and show finished lane metadata", a
     return Response.json({ ...current, lanes: [step], activeLanes: [], finishedLanes: [{ ...step, status: "abandoned", closedAtMs: 1000 }], documents: [{ ...current.documents[0], status: "dropped", note: "Superseded" }], idle: true });
   };
   const adapter = createRustAdapter(createRustApi(fetcher));
-  const plan = (await adapter.rpc(api.plans, {})).find((row) => row.project === "lantern");
+  const plan = (await adapter.rpc(contract_plans, {})).find((row) => row.project === "lantern");
   assert.deepEqual(plan?.entries, []);
   assert.deepEqual(plan?.savedEntries, [{ lane: "delivery", horizon: "now", doneWhen: "Shipped", note: "Saved note" }]);
   assert.deepEqual(plan?.done, [{ lane: "delivery", horizon: "now", doneWhen: "Shipped", note: "Saved note", status: "abandoned", closedAt: "1970-01-01T00:00:01.000Z" }]);
@@ -2323,14 +2362,14 @@ test("an older completion criterion stays readable and can be corrected", async 
     return Response.json({ ...plan, lanes: [{ ...plan.lanes[0], doneWhen }] });
   };
   const adapter = createRustAdapter(createRustApi(fetcher));
-  const plans = await adapter.rpc(api.plans, {});
+  const plans = await adapter.rpc(contract_plans, {});
   assert.equal(plans.length, 2);
   const entry = plans.find((row) => row.project === "lantern")
     ?.savedEntries?.[0];
   assert.equal(entry?.doneWhen, doneWhen);
-  assert.equal(api.planEntriesSchema.safeParse([entry]).success, false);
+  assert.equal(contract_planEntriesSchema.safeParse([entry]).success, false);
   assert.equal(
-    api.planEntriesSchema.safeParse([{ ...entry, doneWhen: "Shipped" }])
+    contract_planEntriesSchema.safeParse([{ ...entry, doneWhen: "Shipped" }])
       .success,
     true,
   );
@@ -2342,11 +2381,11 @@ test("long Rust decision questions retain their full detail and their healthy si
   for (const length of [4001, 48001]) {
     const question = "Q".repeat(length);
     fake.questions.set("lantern", question);
-    const rows = await adapter.rpc(api.decisionList, { status: "open" });
+    const rows = await adapter.rpc(contract_decisionList, { status: "open" });
     assert.equal(rows.length, 2);
     assert.equal(rows[0]?.question, "Which path should we take?");
-    assert.equal(rows[1]?.question, api.clipDecisionQuestion(question));
-    const detail = await adapter.rpc(api.decisionGet, { id: "d-lantern" });
+    assert.equal(rows[1]?.question, contract_clipDecisionQuestion(question));
+    const detail = await adapter.rpc(contract_decisionGet, { id: "d-lantern" });
     assert.equal(detail?.details, question);
   }
 });
@@ -2367,7 +2406,7 @@ test("an unavailable project leaves the other project readable and clears its di
     notices.set(key, issues),
   );
   assert.deepEqual(
-    (await adapter.rpc(api.plans, {})).map((plan) => plan.project),
+    (await adapter.rpc(contract_plans, {})).map((plan) => plan.project),
     [projectKey("Orbit_Main")],
   );
   assert.match(
@@ -2375,10 +2414,10 @@ test("an unavailable project leaves the other project readable and clears its di
     /lantern Plans:.*could not read plan/,
   );
   status = 0;
-  assert.equal((await adapter.rpc(api.plans, {})).length, 2);
+  assert.equal((await adapter.rpc(contract_plans, {})).length, 2);
   assert.deepEqual(notices.get("Plans"), []);
   status = 401;
-  await assert.rejects(adapter.rpc(api.plans, {}));
+  await assert.rejects(adapter.rpc(contract_plans, {}));
 });
 
 test("older failed plan reads cannot replace recovered project state", async () => {
@@ -2397,9 +2436,9 @@ test("older failed plan reads cannot replace recovered project state", async () 
   listenForPlanningIssues(adapter.rust, (collection, _issues, projects) => {
     if (collection === "Plans") failures = projects;
   });
-  const older = adapter.rpc(api.plans, {});
+  const older = adapter.rpc(contract_plans, {});
   await waitFor(() => Boolean(release), 4000, "first plan read");
-  await adapter.rpc(api.plans, {});
+  await adapter.rpc(contract_plans, {});
   release?.();
   await older;
   assert.deepEqual(failures, {});
@@ -2509,19 +2548,19 @@ test("a failed plan refresh keeps that project's last readable plan, reported as
   const orbit = projectKey("Orbit_Main");
   const plan = <T extends { project: string }>(plans: T[], project: string) =>
     plans.find((entry) => entry.project === project);
-  const healthy = await adapter.rpc(api.plans, {});
+  const healthy = await adapter.rpc(contract_plans, {});
   assert.ok(plan(healthy, "lantern")?.laneViews?.length);
   assert.deepEqual(failures, {});
 
   mode = "failed";
-  const stale = await adapter.rpc(api.plans, {});
+  const stale = await adapter.rpc(contract_plans, {});
   assert.deepEqual(plan(stale, "lantern"), plan(healthy, "lantern"), "the last readable plan is kept as read");
   assert.deepEqual(Object.keys(failures), ["lantern"]);
   assert.match(failures.lantern ?? "", /lantern/);
   assert.deepEqual(plan(stale, orbit), plan(healthy, orbit), "the other project reads fresh");
 
   mode = "healthy";
-  const recovered = await adapter.rpc(api.plans, {});
+  const recovered = await adapter.rpc(contract_plans, {});
   assert.deepEqual(failures, {}, "a fresh read clears the failure");
   assert.deepEqual(plan(recovered, "lantern"), plan(healthy, "lantern"));
 });
@@ -2537,7 +2576,7 @@ test("a project whose first plan read fails has no kept plan to show", async () 
   listenForPlanningIssues(adapter.rust, (collection, _issues, failed) => {
     if (collection === "Plans") failures = failed;
   });
-  const plans = await adapter.rpc(api.plans, {});
+  const plans = await adapter.rpc(contract_plans, {});
   assert.equal(plans.some((plan) => plan.project === "lantern"), false);
   assert.deepEqual(Object.keys(failures), ["lantern"]);
 });
@@ -2553,11 +2592,11 @@ test("authorization loss clears the kept plans, so a later failure shows none of
     return fake.fetcher(url, init);
   }));
   const hasLantern = (plans: { project: string }[]) => plans.some((plan) => plan.project === "lantern");
-  assert.ok(hasLantern(await adapter.rpc(api.plans, {})));
+  assert.ok(hasLantern(await adapter.rpc(contract_plans, {})));
   mode = "expired";
-  await assert.rejects(adapter.rpc(api.plans, {}));
+  await assert.rejects(adapter.rpc(contract_plans, {}));
   mode = "failed";
-  assert.equal(hasLantern(await adapter.rpc(api.plans, {})), false);
+  assert.equal(hasLantern(await adapter.rpc(contract_plans, {})), false);
 });
 
 test("an archived project leaves the plans, and its kept plan does not return when it fails", async () => {
@@ -2576,12 +2615,12 @@ test("an archived project leaves the plans, and its kept plan does not return wh
     return fake.fetcher(url, init);
   }));
   const hasLantern = (plans: { project: string }[]) => plans.some((plan) => plan.project === "lantern");
-  assert.ok(hasLantern(await adapter.rpc(api.plans, {})));
+  assert.ok(hasLantern(await adapter.rpc(contract_plans, {})));
   archived = true;
-  assert.equal(hasLantern(await adapter.rpc(api.plans, {})), false);
+  assert.equal(hasLantern(await adapter.rpc(contract_plans, {})), false);
   archived = false;
   failing = true;
-  assert.equal(hasLantern(await adapter.rpc(api.plans, {})), false, "the archived project's kept plan was dropped");
+  assert.equal(hasLantern(await adapter.rpc(contract_plans, {})), false, "the archived project's kept plan was dropped");
 });
 
 test("a late plan read cannot replace a newer result for the same project", async () => {
@@ -2605,12 +2644,12 @@ test("a late plan read cannot replace a newer result for the same project", asyn
   listenForPlanningIssues(adapter.rust, (collection, _issues, failed) => {
     if (collection === "Plans") failures = failed;
   });
-  await adapter.rpc(api.plans, {});
+  await adapter.rpc(contract_plans, {});
   holdNext = true;
-  const late = adapter.rpc(api.plans, {});
+  const late = adapter.rpc(contract_plans, {});
   await waitFor(() => Boolean(release), 4000, "held plan read");
   mode = "failed";
-  const newer = await adapter.rpc(api.plans, {});
+  const newer = await adapter.rpc(contract_plans, {});
   assert.ok(newer.some((plan) => plan.project === "lantern"));
   assert.deepEqual(Object.keys(failures), ["lantern"]);
   release?.();
@@ -2730,7 +2769,7 @@ test("a stalled project's plan read does not hold a healthy project back: each p
   });
   const orbit = projectKey("Orbit_Main");
   hold = true;
-  const pending = adapter.rpc(api.plans, {});
+  const pending = adapter.rpc(contract_plans, {});
   await waitFor(() => settled.includes(`${orbit}:plan`), 4000, "healthy project settles first");
   assert.equal(settled.includes("lantern:plan"), false, "the stalled project has not settled");
   await waitFor(() => Boolean(release), 4000, "stalled read held");
@@ -2801,13 +2840,13 @@ test("Needs you uses the pending inventory and history retains older task decisi
     ]);
   };
   const adapter = createRustAdapter(createRustApi(fetcher));
-  const pending = await adapter.rpc(api.decisionList, { status: "open" });
+  const pending = await adapter.rpc(contract_decisionList, { status: "open" });
   assert.deepEqual(
     pending.map((row) => row.id),
     ["d-Orbit_Main", "d-lantern"],
   );
   assert.ok(
-    (await adapter.rpc(api.decisionList, {})).some(
+    (await adapter.rpc(contract_decisionList, {})).some(
       (row) => row.id === "obsolete",
     ),
   );
@@ -2850,17 +2889,17 @@ test("project-scoped decisions address the selected copy and ambiguous bare IDs 
     version: 1,
   };
   await assert.rejects(
-    adapter.rpc(api.decisionGet, { id: "shared" }),
+    adapter.rpc(contract_decisionGet, { id: "shared" }),
     /ambiguous/,
   );
-  await assert.rejects(adapter.rpc(api.decisionAnswer, answer), /ambiguous/);
+  await assert.rejects(adapter.rpc(contract_decisionAnswer, answer), /ambiguous/);
   assert.equal(writes.length, 0);
   assert.equal(
-    (await adapter.rpc(api.decisionGet, { id: "shared", project: "lantern" }))
+    (await adapter.rpc(contract_decisionGet, { id: "shared", project: "lantern" }))
       ?.question,
     "lantern question",
   );
-  await adapter.rpc(api.decisionAnswer, { ...answer, project: "lantern" });
+  await adapter.rpc(contract_decisionAnswer, { ...answer, project: "lantern" });
   assert.deepEqual(writes, [
     "/api/engine/planning/lantern/decisions/shared/answer",
   ]);
@@ -2882,16 +2921,16 @@ test("lane detail reads the full stored Markdown and edits use the native byte l
     },
   });
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  const saved = await adapter.rpc(api.laneDocumentGet, address);
+  const saved = await adapter.rpc(contract_laneDocumentGet, address);
   assert.equal(saved?.text.length, text.length);
   assert.equal(
     saved?.digest,
     "sha256:" + createHash("sha256").update(text).digest("hex"),
   );
   const edit = { ...address, version: 1, text, author: "planner" };
-  assert.doesNotThrow(() => api.laneDocumentEdit.input.parse(edit));
+  assert.doesNotThrow(() => contract_laneDocumentEdit.input.parse(edit));
   assert.throws(
-    () => api.laneDocumentEdit.input.parse({ ...edit, text: text + "x" }),
+    () => contract_laneDocumentEdit.input.parse({ ...edit, text: text + "x" }),
     /4,000,000 UTF-8 bytes/,
   );
 });
@@ -2951,7 +2990,7 @@ test("planning detail reads the requested revision from the scoped store history
     return fake.fetcher(url, init);
   };
   const adapter = createRustAdapter(createRustApi(fetcher));
-  const plan = await adapter.rpc(api.planGet, { project, version: 1 });
+  const plan = await adapter.rpc(contract_planGet, { project, version: 1 });
   assert.deepEqual(plan, {
     project,
     version: 1,
@@ -2967,10 +3006,10 @@ test("planning detail reads the requested revision from the scoped store history
     createdAt: new Date(8000).toISOString(),
   });
   assert.deepEqual(
-    await adapter.rpc(api.planGet, { project, version: 3 }),
+    await adapter.rpc(contract_planGet, { project, version: 3 }),
     previous,
   );
-  const doc = await adapter.rpc(api.laneDocumentGet, {
+  const doc = await adapter.rpc(contract_laneDocumentGet, {
     project,
     key,
     version: 1,
@@ -2985,11 +3024,11 @@ test("planning detail reads the requested revision from the scoped store history
       "sha256:" + createHash("sha256").update(lane.document).digest("hex"),
   });
   await assert.rejects(
-    adapter.rpc(api.planGet, { project, version: 4 }),
+    adapter.rpc(contract_planGet, { project, version: 4 }),
     /Version 4.*unavailable/,
   );
   await assert.rejects(
-    adapter.rpc(api.laneDocumentGet, { project, key, version: 4 }),
+    adapter.rpc(contract_laneDocumentGet, { project, key, version: 4 }),
     /Version 4.*unavailable/,
   );
 });
@@ -3016,19 +3055,19 @@ test("current lane metadata follows the matching stored revision on read and sav
     return fake.fetcher(url, init);
   }));
   const address = { project, key };
-  const first = await adapter.rpc(api.laneDocumentGet, address);
+  const first = await adapter.rpc(contract_laneDocumentGet, address);
   assert.equal(first?.author, "planner");
   assert.equal(first?.createdAt, new Date(1000).toISOString());
-  const saved = await adapter.rpc(api.laneDocumentEdit, { ...address, version: 1, text: "Second", author: "ignored" });
+  const saved = await adapter.rpc(contract_laneDocumentEdit, { ...address, version: 1, text: "Second", author: "ignored" });
   assert.equal(saved.author, "editor");
   assert.equal(saved.createdAt, new Date(2000).toISOString());
-  assert.deepEqual(await adapter.rpc(api.laneDocumentGet, address), saved);
+  assert.deepEqual(await adapter.rpc(contract_laneDocumentGet, address), saved);
   legacy = true;
-  const imported = await adapter.rpc(api.laneDocumentGet, address);
+  const imported = await adapter.rpc(contract_laneDocumentGet, address);
   assert.equal(imported?.author, "original");
   assert.equal(imported?.createdAt, undefined);
   unavailable = true;
-  const withoutHistory = await adapter.rpc(api.laneDocumentGet, address);
+  const withoutHistory = await adapter.rpc(contract_laneDocumentGet, address);
   assert.equal(withoutHistory?.text, "Second");
   assert.equal(withoutHistory?.author, undefined);
   assert.equal(withoutHistory?.createdAt, undefined);
@@ -3058,7 +3097,7 @@ test("unreadable planning records leave healthy siblings readable in lists and d
   listenForPlanningIssues(adapter.rust, (collection, issues) =>
     notices.set(collection, issues),
   );
-  const plans = await adapter.rpc(api.plans, {});
+  const plans = await adapter.rpc(contract_plans, {});
   assert.equal(plans.length, 2);
   assert.deepEqual(
     plans
@@ -3066,24 +3105,24 @@ test("unreadable planning records leave healthy siblings readable in lists and d
       ?.laneViews?.map((l) => l.key),
     ["delivery"],
   );
-  const doc = await adapter.rpc(api.laneDocumentGet, {
+  const doc = await adapter.rpc(contract_laneDocumentGet, {
     project: "lantern",
     key: "delivery",
   });
   assert.equal(doc?.text, "Fixture Markdown");
-  const leads = await adapter.rpc(api.leadBoard, {});
+  const leads = await adapter.rpc(contract_leadBoard, {});
   assert.deepEqual(
     leads.cards.map((card) => card.projectKey),
     [projectKey("Orbit_Main"), "lantern"],
   );
   assert.ok(leads.activity?.every((activity) => activity.id !== "bad-item"));
   assert.equal(
-    (await adapter.rpc(api.itemGet, { id: "i-lantern" }))?.title,
+    (await adapter.rpc(contract_itemGet, { id: "i-lantern" }))?.title,
     "An idea",
   );
-  assert.equal((await adapter.rpc(api.decisionList, {})).length, 2);
+  assert.equal((await adapter.rpc(contract_decisionList, {})).length, 2);
   assert.equal(
-    (await adapter.rpc(api.decisionGet, { id: "d-lantern" }))?.id,
+    (await adapter.rpc(contract_decisionGet, { id: "d-lantern" }))?.id,
     "d-lantern",
   );
   assert.match(notices.get("Plans")?.join() ?? "", /lantern lane bad-lane/);
@@ -3093,7 +3132,7 @@ test("unreadable planning records leave healthy siblings readable in lists and d
     /lantern decision bad-decision/,
   );
   badStep = true;
-  const intact = await adapter.rpc(api.plans, {});
+  const intact = await adapter.rpc(contract_plans, {});
   // The unreadable step withholds this read; the last readable plan stays, and the failure is reported.
   assert.deepEqual(
     intact.map((plan) => plan.project).sort(),
@@ -3274,7 +3313,7 @@ test("a board click and action address the selected project's colliding decision
     [...dropped],
     [["lantern", { reason: null, disposition: "completed", version: 1 }]],
   );
-  const saved = await adapter.rpc(api.itemGet, {
+  const saved = await adapter.rpc(contract_itemGet, {
     id: "cut",
     project: "lantern",
   });
@@ -3541,11 +3580,11 @@ test("the board reads, edits, and closes the selected project's lane when keys c
   const logStart = fake.reads.length;
   const missing = { key: "Delivery_Q4" };
   await assert.rejects(
-    adapter.rpc(api.laneDocumentGet, missing as never),
+    adapter.rpc(contract_laneDocumentGet, missing as never),
     /project/,
   );
   await assert.rejects(
-    adapter.rpc(api.laneDocumentEdit, {
+    adapter.rpc(contract_laneDocumentEdit, {
       ...missing,
       version: 1,
       text: "Wrong lane",
@@ -3554,12 +3593,12 @@ test("the board reads, edits, and closes the selected project's lane when keys c
     /project/,
   );
   await assert.rejects(
-    adapter.rpc(api.laneStatus, { ...missing, status: "done" } as never),
+    adapter.rpc(contract_laneStatus, { ...missing, status: "done" } as never),
     /project/,
   );
   assert.deepEqual(fake.reads.slice(logStart), []);
   await assert.rejects(
-    adapter.rpc(api.laneDocumentGet, {
+    adapter.rpc(contract_laneDocumentGet, {
       ...missing,
       project: "missing",
     }),
@@ -3695,7 +3734,7 @@ test("the board reads, edits, and closes the selected project's lane when keys c
   assert.equal(lanes.lantern.version, 2);
 
   await assert.rejects(
-    adapter.rpc(api.laneDocumentEdit, {
+    adapter.rpc(contract_laneDocumentEdit, {
       ...missing,
       project: "lantern",
       version: 1,
@@ -3714,7 +3753,7 @@ test("the board reads, edits, and closes the selected project's lane when keys c
     "Lantern lane closes",
   );
   await assert.rejects(
-    adapter.rpc(api.laneStatus, {
+    adapter.rpc(contract_laneStatus, {
       ...missing,
       project: "lantern",
       status: "paused",
@@ -3777,7 +3816,7 @@ test("item assessment sends the version seen to the selected project", async () 
     });
   };
   const adapter = createRustAdapter(createRustApi(fetcher));
-  const detail = await adapter.rpc(api.itemAssess, {
+  const detail = await adapter.rpc(contract_itemAssess, {
     id: "i-Orbit_Main",
     project: projectKey("Orbit_Main"),
     version: 1,
@@ -3790,7 +3829,7 @@ test("a project refusal settles lists until the paired session changes", async (
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
   fake.denied.add("lantern");
-  const decisions = () => adapter.rpc(api.decisionList, { status: "open" });
+  const decisions = () => adapter.rpc(contract_decisionList, { status: "open" });
   assert.deepEqual(
     (await decisions()).map(({ id }) => id),
     ["d-Orbit_Main"],
@@ -3805,8 +3844,8 @@ test("a project refusal settles lists until the paired session changes", async (
     false,
     "the same session reconnects",
   );
-  await adapter.rpc(api.plans, {});
-  const leads = await adapter.rpc(api.leadBoard, {});
+  await adapter.rpc(contract_plans, {});
+  const leads = await adapter.rpc(contract_leadBoard, {});
   assert.deepEqual(
     leads.cards.map((card) => card.id),
     ["i-Orbit_Main"],
@@ -3870,23 +3909,23 @@ test("the selected item's project scopes detail, drop, reopen and assessment", a
   const adapter = createRustAdapter(createRustApi(fetcher));
   const id = "shared",
     project = "lantern";
-  await assert.rejects(adapter.rpc(api.itemGet, { id }), /ambiguous/);
+  await assert.rejects(adapter.rpc(contract_itemGet, { id }), /ambiguous/);
   assert.equal(writes.length, 0);
-  const detail = await adapter.rpc(api.itemGet, { project, id });
+  const detail = await adapter.rpc(contract_itemGet, { project, id });
   assert.equal(detail.title, "lantern item");
   assert.equal(detail.projectKey, "lantern");
   assert.deepEqual(detail.repositories, [
     { origin: "example/lantern", bound: false },
   ]);
-  await adapter.rpc(api.itemDrop, {
+  await adapter.rpc(contract_itemDrop, {
     project,
     id,
     disposition: "completed",
     note: "Resolved",
     version: 1,
   });
-  await adapter.rpc(api.itemReopen, { project, id, version: 1 });
-  await adapter.rpc(api.itemAssess, { project, id, version: 1 });
+  await adapter.rpc(contract_itemReopen, { project, id, version: 1 });
+  await adapter.rpc(contract_itemAssess, { project, id, version: 1 });
   assert.deepEqual(writes, [
     {
       path: "/api/engine/planning/lantern/items/shared/drop",
@@ -3907,7 +3946,7 @@ test("item editing refuses ambiguous and out-of-scope records before a write", a
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
   await assert.rejects(
-    adapter.rpc(api.itemGet, { id: "promoted" }),
+    adapter.rpc(contract_itemGet, { id: "promoted" }),
     /ambiguous/,
   );
   fake.setSession({
@@ -3916,10 +3955,10 @@ test("item editing refuses ambiguous and out-of-scope records before a write", a
     planningProjects: ["Orbit_Main"],
   });
   await adapter.refreshSession();
-  const scoped = await adapter.rpc(api.itemGet, { id: "promoted" });
+  const scoped = await adapter.rpc(contract_itemGet, { id: "promoted" });
   assert.equal(scoped.projectKey, projectKey("Orbit_Main"));
   await assert.rejects(
-    adapter.rpc(api.itemEdit, {
+    adapter.rpc(contract_itemEdit, {
       id: scoped.id,
       project: "lantern",
       version: scoped.version,
@@ -3943,7 +3982,7 @@ test("the paired Profiles panel adds, edits, and duplicates using the shared con
   };
   fake.setCatalog(catalog);
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  const state = await adapter.rpc(api.uiSnapshot, {});
+  const state = await adapter.rpc(contract_uiSnapshot, {});
   assert.ok(!("unchanged" in state));
   useNativeStubs();
   const h = React.createElement;
@@ -3955,24 +3994,24 @@ test("the paired Profiles panel adds, edits, and duplicates using the shared con
   const vocabulary = ["nucleus", "profile-vocabulary", ""];
   client.setQueryData(
     vocabulary,
-    await adapter.rpc(api.readProfileVocabulary, {}),
+    await adapter.rpc(contract_readProfileVocabulary, {}),
   );
   client.setQueryData(
     ["nucleus", "profiles"],
-    await adapter.rpc(api.listNucleusProfiles, {}),
+    await adapter.rpc(contract_listNucleusProfiles, {}),
   );
   const invoke = (method: string, input: never): Promise<unknown> => {
     switch (method) {
       case "profile.vocabulary":
-        return adapter.rpc(api.readProfileVocabulary, input);
+        return adapter.rpc(contract_readProfileVocabulary, input);
       case "profile.compatibility":
-        return adapter.rpc(api.readProfileCompatibility, input);
+        return adapter.rpc(contract_readProfileCompatibility, input);
       case "profile.list":
-        return adapter.rpc(api.listNucleusProfiles, input);
+        return adapter.rpc(contract_listNucleusProfiles, input);
       case "profile.create":
-        return adapter.rpc(api.createNucleusProfile, input);
+        return adapter.rpc(contract_createNucleusProfile, input);
       case "profile.update":
-        return adapter.rpc(api.updateNucleusProfile, input);
+        return adapter.rpc(contract_updateNucleusProfile, input);
       default:
         throw new Error(`Unexpected profile RPC ${method}`);
     }
@@ -4019,7 +4058,7 @@ test("the paired Profiles panel adds, edits, and duplicates using the shared con
   ui.press("Model: Haiku, claude-haiku-5-5");
   await wait(() => fake.writes.length === 2, "the provider and model edit");
   const list = () =>
-    adapter.rpc(api.listNucleusProfiles, {}).then((value) => value.profiles);
+    adapter.rpc(contract_listNucleusProfiles, {}).then((value) => value.profiles);
   const initial = (await list()).find(({ name }) => name === "Shared profile");
   assert.ok(initial);
   assert.deepEqual(
@@ -4043,7 +4082,7 @@ test("the paired Profiles panel adds, edits, and duplicates using the shared con
   assert.ok(copy);
   assert.notEqual(copy.id, initial.id);
   assert.deepEqual(copy, { ...initial, id: copy.id, name: copy.name });
-  await adapter.rpc(api.updateNucleusProfile, {
+  await adapter.rpc(contract_updateNucleusProfile, {
     id: copy.id,
     thinkingOptionId: "ultra",
   });
@@ -4082,7 +4121,7 @@ test("Planning preserves native lane titles, aims and closing notes", async () =
   const adapter = createRustAdapter(
     createRustApi(engine({ lantern: lane }).fetcher),
   );
-  const plans = await adapter.rpc(api.plans, {});
+  const plans = await adapter.rpc(contract_plans, {});
   const view = plans.find((plan) => plan.project === "lantern")?.laneViews?.[0];
   assert.deepEqual([view?.title, view?.aim, view?.note], [title, aim, note]);
 });
@@ -4099,7 +4138,7 @@ test("retained items preserve all valid native lane keys", async () => {
       return Response.json(items);
     }),
   );
-  const leads = await adapter.rpc(api.leadBoard, {});
+  const leads = await adapter.rpc(contract_leadBoard, {});
   assert.deepEqual(
     leads.cards.find((card) => card.projectKey === "lantern")?.lanes,
     lanes,
@@ -4117,8 +4156,8 @@ test("reassigning the final repository leaves its source project and lanes reada
   };
   const fake = engine({ lantern: lane });
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  await adapter.rpc(api.uiSnapshot, {});
-  await adapter.rpc(api.projectMerge, {
+  await adapter.rpc(contract_uiSnapshot, {});
+  await adapter.rpc(contract_projectMerge, {
     source: "lantern",
     target: projectKey("Orbit_Main"),
     versions: { source: 1, target: 1 },
@@ -4126,18 +4165,18 @@ test("reassigning the final repository leaves its source project and lanes reada
     reason: "Move the last repository",
   });
   const fresh = createRustAdapter(createRustApi(fake.fetcher));
-  const board = await fresh.rpc(api.uiSnapshot, {});
+  const board = await fresh.rpc(contract_uiSnapshot, {});
   assert.ok(!("unchanged" in board));
   const project = board.projects.find((item) => item.key === "lantern");
   assert.deepEqual(project?.repositories, []);
   assert.equal(project?.primary, null);
-  const plans = await fresh.rpc(api.plans, {});
+  const plans = await fresh.rpc(contract_plans, {});
   const saved = plans.find((plan) => plan.project === "lantern")
     ?.laneViews?.[0];
   assert.deepEqual([saved?.key, saved?.repositories], ["retained", []]);
   assert.equal(
     (
-      await fresh.rpc(api.laneDocumentGet, {
+      await fresh.rpc(contract_laneDocumentGet, {
         project: "lantern",
         key: "retained",
       })
@@ -4257,11 +4296,11 @@ test("plan settlement keeps canonical membership separate from finished projecti
     }
     return fake.fetcher(url, init);
   }));
-  await adapter.rpc(api.plans, {});
-  const events: Array<{ project?: string; plan?: api.PlanningPlanSnapshot }> = [];
+  await adapter.rpc(contract_plans, {});
+  const events: Array<{ project?: string; plan?: contract_PlanningPlanSnapshot }> = [];
   const stop = listenForPlanningProgress(adapter.rust, (event) => { if (event.kind === "settle") events.push(event); });
   const entries = [{ lane: "closed", horizon: "later" as const, note: "Saved", doneWhen: "Done" }, { lane: "active", horizon: "now" as const, note: "Active" }];
-  const result = await adapter.rpc(api.planSet, { project: "lantern", version: 1, entries, author: "operator" });
+  const result = await adapter.rpc(contract_planSet, { project: "lantern", version: 1, entries, author: "operator" });
   await waitFor(() => events.some((event) => event.project === "lantern"), 4000, "saved plan published");
   const snapshot = events.find((event) => event.project === "lantern")?.plan;
   assert.equal(result.version, 2);
@@ -4291,13 +4330,13 @@ test("a newer read during a plan write stays displayed while the write acknowled
     }
     return fake.fetcher(url, init);
   }));
-  await adapter.rpc(api.plans, {});
-  const events: Array<{ project?: string; plan?: api.PlanningPlanSnapshot }> = [];
+  await adapter.rpc(contract_plans, {});
+  const events: Array<{ project?: string; plan?: contract_PlanningPlanSnapshot }> = [];
   const stop = listenForPlanningProgress(adapter.rust, (event) => { if (event.kind === "settle") events.push(event); });
-  const write = adapter.rpc(api.planSet, { project: "lantern", version: 1, entries: [{ lane: "delivery", horizon: "later", note: "In progress" }], author: "operator" });
+  const write = adapter.rpc(contract_planSet, { project: "lantern", version: 1, entries: [{ lane: "delivery", horizon: "later", note: "In progress" }], author: "operator" });
   await waitFor(() => writes === 1, 4000, "write held");
   version = 3;
-  await adapter.rpc(api.plans, {});
+  await adapter.rpc(contract_plans, {});
   release();
   const result = await write;
   assert.equal(result.version, 2);
@@ -4493,9 +4532,9 @@ test("a committed plan wins over an overlapping read without suppressing another
   }));
   const events: Array<{ kind: string; project?: string; plan?: { version: number } }> = [];
   const stop = listenForPlanningProgress(adapter.rust, (event) => events.push(event));
-  const reading = adapter.rpc(api.plans, {});
+  const reading = adapter.rpc(contract_plans, {});
   await waitFor(() => lanternRead && events.some((event) => event.project === projectKey("Orbit_Main")), 4000, "overlapping read");
-  await adapter.rpc(api.planSet, { project: projectKey("Orbit_Main"), version: 1, entries: [{ lane: "delivery", note: "In progress", horizon: "later", doneWhen: "" }], author: "operator" });
+  await adapter.rpc(contract_planSet, { project: projectKey("Orbit_Main"), version: 1, entries: [{ lane: "delivery", note: "In progress", horizon: "later", doneWhen: "" }], author: "operator" });
   await waitFor(() => events.some((event) => event.project === projectKey("Orbit_Main") && event.plan?.version === 2), 4000, "saved plan published");
   release();
   const plans = await reading;
@@ -4529,10 +4568,10 @@ test("plan acknowledgment does not wait for scope verification or publish into c
       }
       return fake.fetcher(url, init);
     }));
-    await adapter.rpc(api.plans, {});
-    const events: Array<{ project?: string; plan?: api.PlanningPlanSnapshot }> = [];
+    await adapter.rpc(contract_plans, {});
+    const events: Array<{ project?: string; plan?: contract_PlanningPlanSnapshot }> = [];
     const stop = listenForPlanningProgress(adapter.rust, (event) => { if (event.kind === "settle") events.push(event); });
-    const saved = await adapter.rpc(api.planSet, { project: "lantern", version: 1, entries: [{ lane: "delivery", horizon: "later", note: "Saved" }], author: "operator" });
+    const saved = await adapter.rpc(contract_planSet, { project: "lantern", version: 1, entries: [{ lane: "delivery", horizon: "later", note: "Saved" }], author: "operator" });
     assert.equal(saved.version, 2);
     await waitFor(() => registryStarted, 4000, "scope verification held");
     assert.equal(events.length, 0);
@@ -4573,13 +4612,13 @@ test("a newer plan read held across save publication is retained", async () => {
     }
     return fake.fetcher(url, init);
   }));
-  await adapter.rpc(api.plans, {});
-  const events: Array<{ project?: string; plan?: api.PlanningPlanSnapshot }> = [];
+  await adapter.rpc(contract_plans, {});
+  const events: Array<{ project?: string; plan?: contract_PlanningPlanSnapshot }> = [];
   const stop = listenForPlanningProgress(adapter.rust, (event) => { if (event.kind === "settle") events.push(event); });
   holdRead = true;
-  const reading = adapter.rpc(api.plans, {});
+  const reading = adapter.rpc(contract_plans, {});
   await waitFor(() => readStarted, 4000, "newer read held");
-  await adapter.rpc(api.planSet, { project: "lantern", version: 1, entries: [{ lane: "delivery", horizon: "later", note: "Newer" }], author: "operator" });
+  await adapter.rpc(contract_planSet, { project: "lantern", version: 1, entries: [{ lane: "delivery", horizon: "later", note: "Newer" }], author: "operator" });
   await waitFor(() => events.some((event) => event.project === "lantern" && event.plan?.version === 2), 4000, "save published");
   release();
   const plans = await reading;
@@ -4619,16 +4658,16 @@ test("plan reads retain the newest version across a same-pairing session refresh
       }
       return fake.fetcher(url, init);
     }));
-    const initial = await adapter.rpc(api.plans, {});
+    const initial = await adapter.rpc(contract_plans, {});
     assert.equal(initial.find((p) => p.project === "lantern")?.version, 1);
     const versions: Array<number | undefined> = [];
     const stop = listenForPlanningProgress(adapter.rust, (event) => {
       if (event.kind === "settle" && event.project === "lantern") versions.push(event.plan?.version);
     });
     holdPlan = true;
-    const read = adapter.rpc(api.plans, {});
+    const read = adapter.rpc(contract_plans, {});
     await waitFor(() => planStarted, 4000, "older project read pending");
-    const saved = await adapter.rpc(api.planSet, { project: "lantern", version: 2, entries: [{ lane: "delivery", horizon: "now", note: "Plan" }], author: "operator" });
+    const saved = await adapter.rpc(contract_planSet, { project: "lantern", version: 2, entries: [{ lane: "delivery", horizon: "now", note: "Plan" }], author: "operator" });
     assert.equal(saved.version, 3);
     await waitFor(() => registryStarted, 4000, "publication registry pending");
     holdSession = true;
@@ -4660,13 +4699,13 @@ test("plan projection reads milestone status and keeps the plan on refresh failu
     return fake.fetcher(url, init);
   };
   const adapter = createRustAdapter(createRustApi(fetcher));
-  const result = await adapter.rpc(api.plans, {});
+  const result = await adapter.rpc(contract_plans, {});
   const milestone = result.find((plan) => plan.milestones?.length)?.milestones?.[0];
   assert.equal(milestone?.waitingState, "qa_running");
   assert.equal(milestone?.members[0]?.laneStatus, "done");
   assert.equal(milestone?.currentBarrier?.pinSha, "abc");
   fail = true;
-  const retained = await adapter.rpc(api.plans, {});
+  const retained = await adapter.rpc(contract_plans, {});
   assert.deepEqual(retained.find((plan) => plan.project === result.find((item) => item.milestones?.length)?.project)?.milestones, []);
 });
 
@@ -4684,7 +4723,7 @@ test("a failed or malformed milestone read leaves a cold plan visible and report
     const stop = listenForPlanningIssues(adapter.rust, (collection, found) => {
       if (collection === "Plans") issues = found;
     });
-    const plans = await adapter.rpc(api.plans, {});
+    const plans = await adapter.rpc(contract_plans, {});
     const plan = plans.find((entry) => entry.project === projectKey("Orbit_Main"));
     assert.ok(plan?.entries.length);
     assert.deepEqual(plan.milestones, []);

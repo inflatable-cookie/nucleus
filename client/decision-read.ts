@@ -1,4 +1,4 @@
-import type { DecisionView } from "../shared/contracts";
+import type { DecisionView } from "../shared/board-contracts";
 
 // The board and composer contributions live outside the same React tree. Share
 // their read here, including an in-flight request, rather than a second query.

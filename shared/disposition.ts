@@ -1,5 +1,4 @@
-import type { Disposition, WorkDisposition } from "./contracts";
-
+import type { Disposition, WorkDisposition } from "./schema/disposition";
 /**
  * The proof policy a disposition applies now: the policy its original request
  * named, or the latest attributed owner transition. Losing a replacement never

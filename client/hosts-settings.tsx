@@ -17,7 +17,7 @@ import {
 import { radius, roles, space, type } from "./design";
 import { formatLocalDateTime } from "./date-time-field";
 import { errorText } from "./error-text";
-import type * as api from "../shared/contracts";
+import type * as api from "../shared/board-contracts";
 import type { HostDependency, HostView } from "../shared/rpc/hosts";
 
 /*

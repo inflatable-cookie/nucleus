@@ -1,3 +1,4 @@
+import { taskSchema } from "../shared/schema/tasks";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -12,7 +13,7 @@ import {
   triagePageSize,
   triageStatus,
 } from "../shared/pipeline-board";
-import { taskSchema } from "../shared/contracts";
+
 
 type Input = Parameters<typeof pipelineBoard>[0];
 const repo = { origin: "owner/app", path: "/app" };

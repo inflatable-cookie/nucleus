@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View, type ViewInstance } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRpc } from "./shell";
-import * as api from "../shared/contracts";
+import * as api from "../shared/board-contracts";
 import {
   ActionButton,
   Button,
@@ -50,7 +50,7 @@ import type {
   PoolEntry,
   Profile,
   UiQueueState,
-} from "../shared/contracts";
+} from "../shared/board-contracts";
 import {
   WEIGHT_STOP_LABELS,
   WEIGHT_STOP_SPEECH,

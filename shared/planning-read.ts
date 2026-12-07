@@ -1,4 +1,7 @@
-import type { LaneView, Project, ProjectPlan, TaskSummary } from "./contracts";
+import type { LaneView } from "./schema/lanes";
+import type { Project } from "./schema/projects";
+import type { ProjectPlan } from "./schema/plans";
+import type { TaskSummary } from "./schema/task-view";
 import { projectLanes, projectPlanningCounts } from "./planning-tab";
 import { hiddenQueuedByProject } from "./queued-more";
 import {

@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Text, View, type ViewInstance } from "react-native";
-import type { LaneView, Project, ProjectPlan } from "../shared/contracts";
+import type { LaneView, Project, ProjectPlan } from "../shared/board-contracts";
 import { lanePlaces } from "../shared/lane-finder";
 import { horizonTitle } from "../shared/planning-read";
 import {

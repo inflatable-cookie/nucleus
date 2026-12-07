@@ -1,4 +1,5 @@
-import type { Run, Task } from "./contracts";
+import type { Run } from "./schema/runs";
+import type { Task } from "./schema/tasks";
 import { z } from "zod";
 import type {
   ParticipantActivity,

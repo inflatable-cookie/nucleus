@@ -1,3 +1,4 @@
+import type { CapacityAuthorityValues } from "../shared/schema/settings/capacity";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
@@ -5,7 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
 import { mount, useNativeStubs, type HostNode } from "./support/render";
 import { hostList } from "../shared/rpc/hosts";
-import type { CapacityAuthorityValues } from "../shared/contracts";
+
 
 useNativeStubs();
 const h = React.createElement;

@@ -9,13 +9,13 @@ import type {
   PoolEntry,
   Profile,
   UiQueueState,
-} from "../shared/contracts";
+} from "../shared/board-contracts";
 import type {
   HostCatalog,
   HostFeature,
   HostProvider,
 } from "../shared/host";
-import * as api from "../shared/contracts";
+import * as api from "../shared/board-contracts";
 import {
   isCanonicalOption,
   isCanonicalProvider,

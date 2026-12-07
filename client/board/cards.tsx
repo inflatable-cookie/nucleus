@@ -27,7 +27,7 @@ import {
   type Project,
   type Task,
   type TaskSummary,
-} from "../../shared/contracts";
+} from "../../shared/board-contracts";
 import { waitStateLabels } from "../../shared/wait-state";
 import { recordedStopIsHeld, recordedStopIsWait } from "../../shared/task-stop";
 import { decisionAge, phaseNeedsAttention } from "../../shared/pipeline-board";

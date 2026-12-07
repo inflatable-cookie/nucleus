@@ -10,7 +10,7 @@ import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PluginRpcProvider } from './support/board-shell';
 import { mount, useNativeStubs, type HostNode } from './support/render';
-import { type ProjectSettings, type ProjectSettingsRow } from '../shared/contracts';
+import { type ProjectSettings, type ProjectSettingsRow } from '../shared/schema/project-settings';
 
 useNativeStubs();
 const h = React.createElement;
@@ -315,7 +315,7 @@ test('archived project rows show current actor, reason and time, or unavailable 
   }) as typeof fetch;
 
   const adapter = createRustAdapter(createRustApi(fetcher));
-  const { projectSettings } = await import('../shared/contracts');
+  const { projectSettings } = await import('../shared/rpc/project-settings');
   const invoke = async (method: string, input: unknown) => {
     if (method === 'queue.ui-snapshot') return board;
     if (method === 'project.settings') return adapter.rpc(projectSettings, input as never);
@@ -374,7 +374,7 @@ test('archived project rows show current actor, reason and time, or unavailable 
 test('pre-binding archived project shows unavailable audit state in mounted Settings -> Projects', async () => {
   const { createRustAdapter } = await import('../client/web/rust-adapter');
   const { createRustApi } = await import('../client/web/rust-api');
-  const { projectSettings } = await import('../shared/contracts');
+  const { projectSettings } = await import('../shared/rpc/project-settings');
   const view = () => ({
     settings: {
       value: {

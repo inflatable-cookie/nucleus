@@ -1,3 +1,6 @@
+import type { Lead } from "../shared/schema/leads";
+import type { Project } from "../shared/schema/projects";
+import type { TaskSummary } from "../shared/schema/task-view";
 import { test } from "node:test";
 import { recentProjectActivity } from "./support/project-activity";
 import assert from "node:assert/strict";
@@ -6,7 +9,7 @@ import { boardSource } from "./support/board-source";
 import React from "react";
 import { mount, useNativeStubs } from "./support/render";
 import { planningLaneLeads, type ProjectScope } from "../shared/project-scope";
-import type { Lead, Project, TaskSummary } from "../shared/contracts";
+
 
 useNativeStubs();
 const load = () => import("../client/project-scope-controls");

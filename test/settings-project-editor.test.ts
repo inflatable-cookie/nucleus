@@ -1,3 +1,5 @@
+import type { Project, RepositorySettings } from "../shared/schema/projects";
+import type { ProjectSettings, ProjectSettingsRow } from "../shared/schema/project-settings";
 import { test } from "node:test";
 
 const iconOf = (node: {
@@ -18,12 +20,7 @@ import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
 import { mount, useNativeStubs, type HostNode } from "./support/render";
-import {
-  type Project,
-  type ProjectSettings,
-  type ProjectSettingsRow,
-  type RepositorySettings,
-} from "../shared/contracts";
+
 
 useNativeStubs();
 const h = React.createElement;
@@ -697,7 +694,15 @@ test("a project keeps test temp on RAM or the scratch drive and says which it sa
 test("Settings → Projects drives the Rust adapter for premerge edits, planner clear, rejection feedback and repository move without merge-check", async () => {
   const { createRustAdapter } = await import("../client/web/rust-adapter");
   const { createRustApi } = await import("../client/web/rust-api");
-  const contracts = await import("../shared/contracts");
+  const contracts = {
+    ...await import("../shared/rpc/project-settings"),
+    ...await import("../shared/rpc/settings"),
+    ...await import("../shared/rpc/projects"),
+    ...await import("../shared/rpc/project-management"),
+    ...await import("../shared/rpc/state"),
+    ...await import("../shared/rpc/work-storage"),
+    ...await import("../shared/rpc/hosts"),
+  };
   const requests: Array<{ method: string; path: string }> = [];
   let revision = 1;
   let storedProjects: Record<

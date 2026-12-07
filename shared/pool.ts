@@ -1,13 +1,8 @@
-import type {
-  CapabilityLevel,
-  DemandLevel,
-  PoolEntry,
-  ProfileCapability,
-  RoutePolicy,
-  UsageLevel,
-  UsageView,
-} from "./contracts";
-import { profileCapabilityLevels } from "./contracts";
+import { profileCapabilityLevels } from "./schema/settings/capability";
+import type { CapabilityLevel, DemandLevel, ProfileCapability, UsageLevel } from "./schema/settings/capability";
+import type { PoolEntry } from "./schema/settings/pool";
+import type { RoutePolicy } from "./schema/settings/routing";
+import type { UsageView } from "./schema/settings/usage";
 export type ProfileSettings = PoolEntry;
 /** Ordinal rank of the five task-complexity levels, lowest first (a profile's capability is a bracket). */
 export const CAPABILITY_LEVELS: readonly CapabilityLevel[] = [

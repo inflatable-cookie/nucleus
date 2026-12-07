@@ -1,5 +1,4 @@
-import type { PoolEntry } from '../../shared/contracts';
-
+import type { PoolEntry } from "../../shared/schema/settings/pool";
 /**
  * The installed nightly's provider snapshot as `server.getConfig` reports it
  * (0.1.10-nightly.20261111.4529): the option descriptors each model carries, and

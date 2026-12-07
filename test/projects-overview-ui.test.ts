@@ -1,3 +1,7 @@
+import { uiSnapshot as contract_uiSnapshot } from "../shared/rpc/state";
+import { leadBoard as contract_leadBoard } from "../shared/rpc/leads";
+import type { BoardLead as contract_BoardLead } from "../shared/schema/leads";
+import { laneViewSchema as contract_laneViewSchema } from "../shared/schema/lanes";
 /**
  * nucleus#1666: the Projects overview, one column per project. The projects and
  * lead board come from the board's real Rust adapter over the planning engine
@@ -18,7 +22,7 @@ import {
 } from "./support/rust-planning-engine";
 import { planningFixture } from "./support/planning-fixture";
 import { planningEntry } from "./support/inbox";
-import * as api from "../shared/contracts";
+
 import { projectSelectorRows } from "../shared/project-scope";
 import {
   createRustBoardTransport,
@@ -127,9 +131,9 @@ async function boardInputs() {
   const { createRustAdapter } = await import("../client/web/rust-adapter");
   const { createRustApi } = await import("../client/web/rust-api");
   const adapter = createRustAdapter(createRustApi(engine.fetcher));
-  const board = await adapter.rpc(api.uiSnapshot, {});
+  const board = await adapter.rpc(contract_uiSnapshot, {});
   assert.ok(!("unchanged" in board));
-  const leadBoard = await adapter.rpc(api.leadBoard, {});
+  const leadBoard = await adapter.rpc(contract_leadBoard, {});
   const rows = await capturedRows();
   const into = (repository: string, id: string) => {
     const row = rows.find(({ identity }) => identity.id === `captured-${id}`)!;
@@ -546,7 +550,7 @@ test("each tab shows its type's cards in its list's order and marks the selectio
       leads: inputs.leads,
       tasks: [],
     }),
-  ).map((card) => (card.value as api.BoardLead).title);
+  ).map((card) => (card.value as contract_BoardLead).title);
   assert.equal(leadOrder.length, 2);
   ui.press("2 Leads in Orchard");
   assert.equal(
@@ -735,7 +739,7 @@ test("plan cards summarize runways and open lane detail", async () => {
       { id: "b", phaseId: "build", reference: "example#2", phase: "working" },
     ],
   };
-  const lane = api.laneViewSchema.parse({
+  const lane = contract_laneViewSchema.parse({
     id: "delivery",
     key: "delivery",
     title: "Delivery",
@@ -751,7 +755,7 @@ test("plan cards summarize runways and open lane detail", async () => {
     lastActivityAt: null,
     runway,
   });
-  const plain = api.laneViewSchema.parse({
+  const plain = contract_laneViewSchema.parse({
     ...lane,
     id: "plain",
     key: "plain",

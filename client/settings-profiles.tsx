@@ -15,7 +15,7 @@ import {
   type Colors,
 } from "./controls";
 import { space, type as typeScale, radius } from "./design";
-import * as api from "../shared/contracts";
+import * as api from "../shared/board-contracts";
 import { errorText as failureText } from "./error-text";
 import {
   activeGroupLimit,
@@ -28,7 +28,7 @@ import {
   type Profile,
   type RepositorySettings,
   type UiQueueState,
-} from "../shared/contracts";
+} from "../shared/board-contracts";
 import { hostModelFor, type NucleusProfile } from "../shared/profiles";
 import type { HostCatalog } from "../shared/host";
 import {

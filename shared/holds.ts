@@ -1,5 +1,8 @@
+import type { Task } from "./schema/tasks";
+import type { TaskHolds, HoldFence } from "./schema/task-holds";
+import type { HoldKind } from "./schema/task-primitives";
 import { sameCallerIdentity } from "./agent-identity";
-import type { Task, TaskHolds, HoldFence, HoldKind } from "./contracts";
+
 import type { PlannerHoldAnswer } from "./schema/task-holds";
 
 /** Fields `holdsOf` reads, including the legacy single-hold projection. */

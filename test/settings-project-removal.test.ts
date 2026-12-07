@@ -1,10 +1,13 @@
+import type { Project } from "../shared/schema/projects";
+import type { ProjectManagementPreview } from "../shared/schema/project-management";
+import type { ProjectSettings, ProjectSettingsRow } from "../shared/schema/project-settings";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PluginRpcProvider } from './support/board-shell';
 import { mount, useNativeStubs, type HostNode } from './support/render';
-import { type Project, type ProjectManagementPreview, type ProjectSettings, type ProjectSettingsRow } from '../shared/contracts';
+
 
 /*
  * Settings → Projects → Remove (lane `nucleus-ui`, "Projects in Settings", build

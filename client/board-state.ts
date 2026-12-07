@@ -5,14 +5,14 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import { useRpc } from "./shell";
-import * as api from "../shared/contracts";
+import * as api from "../shared/board-contracts";
 import {
   isUnchangedBoard,
   type PlanningRevisions,
   type UiBoard,
   type UiQueueState,
   type UnchangedBoard,
-} from "../shared/contracts";
+} from "../shared/board-contracts";
 
 /** The board projection shared by all observable surfaces. */
 export const BOARD_STATE_KEY = ["nucleus", "state"] as const;

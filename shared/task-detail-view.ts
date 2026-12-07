@@ -1,13 +1,10 @@
-import type {
-  AgentMessageRecord,
-  DecisionView,
-  Run,
-  TaskDetail,
-  TaskNext,
-  TaskNextExplicitCommand,
-  UiQueueState,
-} from "./contracts";
-import { holdsOf } from "./contracts";
+import type { AgentMessageRecord } from "./schema/messages";
+import type { DecisionView } from "./schema/decisions";
+import type { Run } from "./schema/runs";
+import type { TaskDetail } from "./schema/tasks";
+import type { TaskNext, TaskNextExplicitCommand } from "./schema/task-next";
+import type { UiQueueState } from "./schema/state";
+import { holdsOf } from "./holds";
 import { projectHasRepository } from "./project-scope";
 import { hostDisplayLabel } from "./host-outage";
 import { decisionAge } from "./pipeline-board";

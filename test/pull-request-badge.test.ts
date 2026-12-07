@@ -1,3 +1,4 @@
+import type { TaskSummary } from "../shared/schema/task-view";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
@@ -8,7 +9,7 @@ import {
   pullRequestNumberLabel,
 } from '../shared/pull-request-badge';
 import { repositoryLabel, repositoryShortName } from '../shared/repository-label';
-import type { TaskSummary } from '../shared/contracts';
+
 
 /**
  * nucleus#1313 (Tom, 2026-11-17, live trial poodle-lab#029): the container's PR is the

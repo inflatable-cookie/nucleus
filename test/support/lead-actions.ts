@@ -1,5 +1,5 @@
-import { leadActionsSchema, type LeadDetail } from "../../shared/contracts";
-
+import { leadActionsSchema } from "../../shared/schema/leads";
+import type { LeadDetail } from "../../shared/schema/leads";
 type ActionHints = LeadDetail["actions"];
 
 /** Action hints returned by the lead detail fixture. A case supplies its own refusals. */

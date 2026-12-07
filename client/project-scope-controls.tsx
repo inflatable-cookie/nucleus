@@ -11,7 +11,7 @@ import {
 import { Icon } from "./shell";
 import { Popover } from "./popover";
 import { errorText } from "./error-text";
-import type { LeadListFacts, Project, TaskSummary } from "../shared/contracts";
+import type { LeadListFacts, Project, TaskSummary } from "../shared/board-contracts";
 import type { ProjectActivity } from "../shared/project-activity";
 import type { PlanningStep } from "../shared/planning-tab";
 import {

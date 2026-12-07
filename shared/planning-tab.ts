@@ -1,11 +1,8 @@
-import type {
-  LaneView,
-  Project,
-  ProjectPlan,
-  TaskSummary,
-  LeadListFacts,
-} from "./contracts";
-
+import type { LaneView } from "./schema/lanes";
+import type { Project } from "./schema/projects";
+import type { ProjectPlan } from "./schema/plans";
+import type { TaskSummary } from "./schema/task-view";
+import type { LeadListFacts } from "./schema/leads";
 export type PlanEntry = ProjectPlan["entries"][number];
 /** Whether the open lane shows: on a board without a detail pane, 'lane' opens it in a modal. */
 export type PlanningStep = "plan" | "lane";

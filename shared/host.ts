@@ -1,7 +1,9 @@
+import type { Profile } from "./schema/settings/pool";
+import type { Task } from "./schema/tasks";
 import { z } from "zod";
 import type { NucleusProfile } from "./profiles";
 import type { HostVocabulary } from "./profile-vocabulary";
-import type { Profile, Task } from "./contracts";
+
 
 /**
  * One agent application Nucleus drives (Paseo today, others later). The host

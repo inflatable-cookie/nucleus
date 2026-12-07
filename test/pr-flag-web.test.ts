@@ -145,7 +145,7 @@ async function webRow() {
 
 test("in a complete web row, the PR link and the task button are separate controls, never nested", async () => {
   const { TaskCard, BoardCardVariantContext } = await webRow();
-  const { taskSummarySchema } = await import("../shared/contracts");
+  const { taskSummarySchema } = await import("../shared/schema/task-view");
   const { JSDOM } = await import("jsdom");
   const url = "https://github.com/owner/app/pull/41";
   const task = taskSummarySchema.parse({

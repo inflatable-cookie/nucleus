@@ -1,5 +1,6 @@
-import { blockingHoldKind, type Task } from './contracts';
-import type { HoldKind } from './contracts';
+import { blockingHoldKind } from "./holds";
+import type { Task } from "./schema/tasks";
+import type { HoldKind } from "./schema/task-primitives";
 import { isOperatorOwner, taskStateHolds } from './holds';
 
 const labels:Record<Task['phase'],string>={

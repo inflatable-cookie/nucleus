@@ -1,3 +1,6 @@
+import type { LaneView } from "./schema/lanes";
+import type { Project } from "./schema/projects";
+import type { ProjectPlan } from "./schema/plans";
 /**
  * Folding the Lanes destination into Planning (nucleus#866, lane `nucleus-ui`;
  * Tom, 2026-11-07: Planning is where an operator reads direction and finds a
@@ -11,7 +14,7 @@
  * single global order, and nothing here reads or changes planning authority —
  * it is a view of the same lane records the agent CLI uses.
  */
-import type { LaneView, Project, ProjectPlan } from "./contracts";
+
 import { effectiveSelection } from "./project-scope";
 
 export type LaneHorizon = "now" | "next" | "later";

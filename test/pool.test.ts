@@ -1,6 +1,9 @@
+import { poolRecordFromLegacy } from "../shared/schema/settings/legacy";
+import { poolSchema } from "../shared/schema/settings/pool";
+import type { ProfileWeight } from "../shared/schema/settings/capability";
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {poolRecordFromLegacy,poolSchema,type ProfileWeight} from '../shared/contracts';
+
 import {checkPoolEntries, removePoolEntry, saveProfileSettings, stalePoolEntries} from '../shared/pool';
 const entry=(profileId:string,group='subscription',weight:ProfileWeight='default')=>poolSchema.parse({profileId,group,weight,enabled:true});
 test('profiles in one subscription may carry different weights and a save preserves its own',()=>{

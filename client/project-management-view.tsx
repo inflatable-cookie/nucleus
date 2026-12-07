@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
-import * as api from '../shared/contracts';
+import * as api from '../shared/board-contracts';
 import { errorText } from './error-text';
 import { ActionButton, Button, Dialog, Field, InlineConfirm, muted, row, type Colors } from './controls';
 import { roles, space, touchTarget, type } from './design';

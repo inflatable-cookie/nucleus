@@ -1,5 +1,5 @@
 import { z } from "zod";
-import * as api from "../../shared/contracts";
+import * as api from "../../shared/board-contracts";
 import { DEFAULT_HOST_KIND } from "../../shared/host-kind";
 import type { RpcContract } from "../../shared/rpc";
 import { capacityBounds } from "../../shared/schema/settings/capacity";

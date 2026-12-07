@@ -1,15 +1,14 @@
+import type { LaneView } from "../shared/schema/lanes";
+import type { LeadListFacts } from "../shared/schema/leads";
+import type { Project } from "../shared/schema/projects";
+import type { ProjectPlan } from "../shared/schema/plans";
+import type { TaskSummary } from "../shared/schema/task-view";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React, { useState } from "react";
 import { mount, useNativeStubs, type HostNode } from "./support/render";
 import { recentProjectActivity } from "./support/project-activity";
-import {
-  type LaneView,
-  type LeadListFacts,
-  type Project,
-  type ProjectPlan,
-  type TaskSummary,
-} from "../shared/contracts";
+
 import type { ProjectActivity } from "../shared/project-activity";
 import type { PlanEdit, PlanSection } from "../client/planning-panel";
 

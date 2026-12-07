@@ -4,7 +4,7 @@ import type {
   ProjectMergeResult,
   ProjectSettingsRow,
   ProjectUpsertInput,
-} from "../../shared/contracts";
+} from "../../shared/board-contracts";
 
 export type ProjectEditActions = {
   saveProject: (input: ProjectUpsertInput) => Promise<Project>;

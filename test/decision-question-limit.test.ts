@@ -1,7 +1,8 @@
+import { DECISION_QUESTION_CLIP_MARKER, clipDecisionQuestion } from "../shared/schema/decisions";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
-import { DECISION_QUESTION_CLIP_MARKER, clipDecisionQuestion } from "../shared/contracts";
+
 import { errorText, readErrorText, storedBoardErrorText } from "../client/error-text";
 
 test("1141-3 the header's read error renders as plain text naming the read", () => {

@@ -1,14 +1,12 @@
+import type { BoardLead } from "../shared/schema/leads";
+import type { LaneDocumentVersion, LaneView } from "../shared/schema/lanes";
+import type { Project } from "../shared/schema/projects";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React, { useState } from "react";
 import { mount, useNativeStubs, type HostNode } from "./support/render";
 import { observeIntersections } from "./support/intersection";
-import type {
-  BoardLead,
-  LaneDocumentVersion,
-  LaneView,
-  Project,
-} from "../shared/contracts";
+
 import type {
   LaneDocumentRead,
   LaneDraft,

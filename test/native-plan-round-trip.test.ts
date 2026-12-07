@@ -1,6 +1,8 @@
+import { plans as contract_plans, planSet as contract_planSet } from "../shared/rpc/plans";
+import { planEntriesSchema as contract_planEntriesSchema } from "../shared/schema/plans";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import * as api from "../shared/contracts";
+
 import { createRustApi } from "../client/web/rust-api";
 import { createRustAdapter } from "../client/web/rust-adapter";
 
@@ -141,7 +143,7 @@ test("the board plan read preserves the native stalled runway count", async () =
   const native = nativeFake(seededPlan(2), 2);
   const adapter = createRustAdapter(createRustApi(native.fetcher));
 
-  const [loaded] = await adapter.rpc(api.plans, {});
+  const [loaded] = await adapter.rpc(contract_plans, {});
   assert.equal(loaded?.stalledRunways, 2);
 });
 
@@ -149,7 +151,7 @@ test("a native plan of 205 steps keeps its exact order, count, version and field
   const native = nativeFake(seededPlan(LANE_COUNT));
   const adapter = createRustAdapter(createRustApi(native.fetcher));
 
-  const [loaded] = await adapter.rpc(api.plans, {});
+  const [loaded] = await adapter.rpc(contract_plans, {});
   assert.equal(loaded?.project, "lantern");
   assert.equal(loaded?.version, 1);
   assert.equal(loaded?.savedEntries?.length, LANE_COUNT);
@@ -167,7 +169,7 @@ test("a native plan of 205 steps keeps its exact order, count, version and field
   edited[201]!.doneWhen = "Edited across the cutoff";
   edited[202]!.horizon = "now";
 
-  const saved = await adapter.rpc(api.planSet, {
+  const saved = await adapter.rpc(contract_planSet, {
     project: "lantern",
     version: loaded!.version,
     entries: edited,
@@ -201,7 +203,7 @@ test("a native plan of 205 steps keeps its exact order, count, version and field
   assert.equal(stored[202]!.key, laneKey(10));
   assert.equal(stored[202]!.horizon, "now");
 
-  const reread = await adapter.rpc(api.plans, {});
+  const reread = await adapter.rpc(contract_plans, {});
   assert.equal(reread[0]?.savedEntries?.length, LANE_COUNT);
   assert.deepEqual(
     reread[0]?.savedEntries?.map((entry) => entry.lane),
@@ -215,19 +217,19 @@ test("the board refuses what the native store refuses, and no 205-step save is p
   const base = boardEntries(seededPlan(LANE_COUNT));
 
   const duplicate = [...base, { ...base[0]! }];
-  assert.equal(api.planEntriesSchema.safeParse(duplicate).success, false);
-  await assert.rejects(adapter.rpc(api.planSet, { project: "lantern", version: 1, entries: duplicate, author: "operator" }));
+  assert.equal(contract_planEntriesSchema.safeParse(duplicate).success, false);
+  await assert.rejects(adapter.rpc(contract_planSet, { project: "lantern", version: 1, entries: duplicate, author: "operator" }));
 
   const unknown = [...base.slice(0, -1), { ...base.at(-1)!, lane: "no_such_lane" }];
-  await assert.rejects(adapter.rpc(api.planSet, { project: "lantern", version: 1, entries: unknown, author: "operator" }));
+  await assert.rejects(adapter.rpc(contract_planSet, { project: "lantern", version: 1, entries: unknown, author: "operator" }));
 
   const newline = base.map((entry, index) => (index === 150 ? { ...entry, doneWhen: "a\nb" } : entry));
-  assert.equal(api.planEntriesSchema.safeParse(newline).success, false);
+  assert.equal(contract_planEntriesSchema.safeParse(newline).success, false);
 
   const tooLong = base.map((entry, index) => (index === 150 ? { ...entry, doneWhen: "x".repeat(301) } : entry));
-  assert.equal(api.planEntriesSchema.safeParse(tooLong).success, false);
+  assert.equal(contract_planEntriesSchema.safeParse(tooLong).success, false);
 
-  await assert.rejects(adapter.rpc(api.planSet, { project: "lantern", version: 0, entries: base, author: "operator" }));
+  await assert.rejects(adapter.rpc(contract_planSet, { project: "lantern", version: 0, entries: base, author: "operator" }));
 
   assert.equal(native.version, 1, "no refused save changed the native plan");
   assert.equal(native.lanes.length, LANE_COUNT);

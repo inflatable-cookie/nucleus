@@ -4,7 +4,7 @@ import { Icon } from "../shell";
 import { ActionButton, Button, DropdownSelect, Field, row, type Colors } from "../controls";
 import { radius, roles, space, touchTarget, type } from "../design";
 import { OWNER_NAME, identityOf, implicitRepositories, repositoryLabel, type ProjectRepository } from "../project-helpers";
-import type { Project, ProjectSettingsRow, RepositorySettings } from "../../shared/contracts";
+import type { Project, ProjectSettingsRow, RepositorySettings } from "../../shared/board-contracts";
 import { RepositoryFields } from "./repository-fields";
 
 const OTHER = "__other__";

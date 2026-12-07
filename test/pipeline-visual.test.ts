@@ -1,3 +1,6 @@
+import { hostRunRecordSchema } from "../shared/schema/host-runs";
+import { summarizeTask } from "../shared/task-view";
+import type { ProjectQaRun } from "../shared/schema/qa";
 import { test } from "node:test";
 import { recentProjectActivity } from "./support/project-activity";
 import { boardTasks } from "./support/board-tasks";
@@ -25,11 +28,7 @@ import {
   useNativeStubs,
   type HostNode,
 } from "./support/render";
-import {
-  hostRunRecordSchema,
-  summarizeTask,
-  type ProjectQaRun,
-} from "../shared/contracts";
+
 import { CAPACITY_WAIT_PREFIX } from "../shared/wait-state";
 import { pillWash, planningRead, space, toneSurface, wash } from "../client/design";
 

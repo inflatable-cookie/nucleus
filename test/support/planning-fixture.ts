@@ -1,15 +1,11 @@
-import {
-  laneViewSchema,
-  leadBoard,
-  planGet,
-  plans,
-  taskSummarySchema,
-  uiSnapshot,
-  type LaneUpsertInput,
-  type LaneView,
-  type ProjectPlan,
-  type TaskSummary,
-} from "../../shared/contracts";
+import { laneViewSchema } from "../../shared/schema/lanes";
+import type { LaneUpsertInput, LaneView } from "../../shared/schema/lanes";
+import { leadBoard } from "../../shared/rpc/leads";
+import { planGet, plans } from "../../shared/rpc/plans";
+import { taskSummarySchema } from "../../shared/schema/task-view";
+import type { TaskSummary } from "../../shared/schema/task-view";
+import { uiSnapshot } from "../../shared/rpc/state";
+import type { ProjectPlan } from "../../shared/schema/plans";
 import { recentProjectActivity } from "./project-activity";
 
 const projectNames = { roadmap: "roadmap", idle: "idle", dormant: "dormant" };

@@ -1,5 +1,5 @@
 import type { LaneRunway } from "../../shared/schema/lanes";
-import * as api from "../../shared/contracts";
+import * as api from "../../shared/board-contracts";
 import { z, type output } from "zod";
 import { laneDocumentVersionSchema } from "../../shared/schema/lanes";
 import { projectPlanSchema } from "../../shared/schema/plans";

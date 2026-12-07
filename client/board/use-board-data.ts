@@ -5,7 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import * as api from "../../shared/contracts";
+import * as api from "../../shared/board-contracts";
 import {
   effectiveSelection,
   planningLaneLeads,

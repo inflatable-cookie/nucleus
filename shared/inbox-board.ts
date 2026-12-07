@@ -1,10 +1,12 @@
+import type { BoardLead } from "./schema/leads";
+import type { Project } from "./schema/projects";
 import type {
   PipelineBoard,
   PipelineCard,
   PipelineColumn,
 } from "./pipeline-board";
 import { pipelineBoard, triageKind } from "./pipeline-board";
-import type { BoardLead, Project } from "./contracts";
+
 
 /**
  * The inbox board (Tom, 2026-11-21): a menu, a list and a detail pane replace the

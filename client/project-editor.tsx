@@ -23,7 +23,7 @@ import {
   type ProjectSettingsRow,
   type ProjectTestTemp,
   type ProjectUpsertInput,
-} from "../shared/contracts";
+} from "../shared/board-contracts";
 import {
   AddRepository,
   MoveRepositoryConfirm,

@@ -4,7 +4,7 @@ import {
   EXECUTING_TASK_PHASES,
   projectActivityRows,
 } from "../../shared/project-activity";
-import type { Project, leadBoard } from "../../shared/contracts";
+import type { Project, leadBoard } from "../../shared/board-contracts";
 import {
   batchShardViewSchema,
   batchSummarySchema,
