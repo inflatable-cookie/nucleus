@@ -36,10 +36,12 @@ pub(super) struct BargeRunRoot {
     pub(super) path: PathBuf,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct RunLease {
     instance: String,
     root: BargeRunRoot,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    evicting: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -228,6 +230,7 @@ fn prepare_run_scratch_with(
     let lease = RunLease {
         instance: instance.to_owned(),
         root: barge_root.clone(),
+        evicting: false,
     };
     record_lease(&lease_path, &lease)?;
     nucleus_core::durability::sync_all(&fs::File::open(root.path())?)?;
@@ -243,20 +246,73 @@ fn prepare_run_scratch_with(
 }
 
 enum EvictionOutcome {
-    Pending,
+    Pending {
+        pin_restored: bool,
+        failure: Option<String>,
+    },
     AlreadyRemoved,
     Evicted(u64),
 }
 
-fn evict_barge_run_root(barge: &barge::Barge, root: &BargeRunRoot) -> EvictionOutcome {
+enum RestoreOutcome {
+    Restored,
+    AlreadyRemoved,
+    Failed(String),
+}
+
+fn restore_barge_pin(
+    barge: &barge::Barge,
+    root: &BargeRunRoot,
+    pin: &mut impl FnMut(&barge::Area, &str) -> Result<(), String>,
+) -> RestoreOutcome {
     if !root.area_key.starts_with("scratch-") || !root.area_key.ends_with("/nucleus") {
-        return EvictionOutcome::Pending;
+        return RestoreOutcome::Failed("invalid Barge area key".into());
+    }
+    let area = match barge.find_area(&root.area_key) {
+        Ok(area) => area,
+        Err(error) => return RestoreOutcome::Failed(error.to_string()),
+    };
+    match pin(&area, &root.id) {
+        Ok(()) => RestoreOutcome::Restored,
+        Err(error) => {
+            let missing_in_barge = area
+                .list_without_bytes()
+                .is_ok_and(|listing| listing.get(&root.id).is_none());
+            let missing_on_disk = matches!(
+                root.path.symlink_metadata(),
+                Err(io_error) if io_error.kind() == ErrorKind::NotFound
+            );
+            if missing_in_barge && missing_on_disk {
+                RestoreOutcome::AlreadyRemoved
+            } else {
+                RestoreOutcome::Failed(error)
+            }
+        }
+    }
+}
+
+fn evict_barge_run_root(
+    barge: &barge::Barge,
+    root: &BargeRunRoot,
+    pin: &mut impl FnMut(&barge::Area, &str) -> Result<(), String>,
+) -> EvictionOutcome {
+    if !root.area_key.starts_with("scratch-") || !root.area_key.ends_with("/nucleus") {
+        return EvictionOutcome::Pending {
+            pin_restored: false,
+            failure: None,
+        };
     }
     let Ok(area) = barge.find_area(&root.area_key) else {
-        return EvictionOutcome::Pending;
+        return EvictionOutcome::Pending {
+            pin_restored: false,
+            failure: None,
+        };
     };
     let Ok(listing) = area.list_without_bytes() else {
-        return EvictionOutcome::Pending;
+        return EvictionOutcome::Pending {
+            pin_restored: false,
+            failure: None,
+        };
     };
     let Some(listed) = listing.get(&root.id) else {
         return if matches!(
@@ -265,15 +321,23 @@ fn evict_barge_run_root(barge: &barge::Barge, root: &BargeRunRoot) -> EvictionOu
         ) {
             EvictionOutcome::AlreadyRemoved
         } else {
-            EvictionOutcome::Pending
+            EvictionOutcome::Pending {
+                pin_restored: false,
+                failure: None,
+            }
         };
     };
     if listed.path != root.path {
-        return EvictionOutcome::Pending;
+        return EvictionOutcome::Pending {
+            pin_restored: false,
+            failure: None,
+        };
     }
-    let was_pinned = listed.pinned;
-    if was_pinned && area.unpin(&root.id).is_err() {
-        return EvictionOutcome::Pending;
+    if listed.pinned && area.unpin(&root.id).is_err() {
+        return EvictionOutcome::Pending {
+            pin_restored: true,
+            failure: None,
+        };
     }
     match area.evict(&root.id) {
         Ok(eviction)
@@ -284,16 +348,16 @@ fn evict_barge_run_root(barge: &barge::Barge, root: &BargeRunRoot) -> EvictionOu
         {
             EvictionOutcome::Evicted(eviction.bytes)
         }
-        _ => {
-            if was_pinned
-                && area
-                    .list_without_bytes()
-                    .is_ok_and(|listing| listing.get(&root.id).is_some())
-            {
-                let _ = area.pin(&root.id, "Nucleus run scratch");
-            }
-            EvictionOutcome::Pending
-        }
+        _ => match pin(&area, &root.id) {
+            Ok(()) => EvictionOutcome::Pending {
+                pin_restored: true,
+                failure: None,
+            },
+            Err(error) => EvictionOutcome::Pending {
+                pin_restored: false,
+                failure: Some(format!("failed to restore pin: {error}")),
+            },
+        },
     }
 }
 
@@ -377,6 +441,11 @@ pub(crate) fn sweep_run_scratch(
     )
 }
 
+fn default_restore_pin(area: &barge::Area, id: &str) -> Result<(), String> {
+    area.pin(id, "Nucleus run scratch")
+        .map_err(|error| error.to_string())
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "budget and cursor seams let tests exercise bounded backlog rotation deterministically"
@@ -388,8 +457,36 @@ fn sweep_run_scratch_with_budget(
     cursor: &mut RunScratchCursor,
     budget: Duration,
     barge: Option<&barge::Barge>,
+    reclaimable_since: impl FnMut(&str) -> Option<u64>,
+    can_remove: impl FnMut(&Path) -> bool,
+) -> Result<ReclaimReport, ServiceError> {
+    sweep_run_scratch_with_hooks(
+        root,
+        custody,
+        now_ms,
+        cursor,
+        budget,
+        barge,
+        reclaimable_since,
+        can_remove,
+        default_restore_pin,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "hooks let tests inject restore-pin failures without mocking Barge types"
+)]
+fn sweep_run_scratch_with_hooks(
+    root: &StorageDirectory,
+    custody: &nucleus_work::Custody,
+    now_ms: u64,
+    cursor: &mut RunScratchCursor,
+    budget: Duration,
+    barge: Option<&barge::Barge>,
     mut reclaimable_since: impl FnMut(&str) -> Option<u64>,
     mut can_remove: impl FnMut(&Path) -> bool,
+    mut restore_pin: impl FnMut(&barge::Area, &str) -> Result<(), String>,
 ) -> Result<ReclaimReport, ServiceError> {
     let mut report = ReclaimReport::default();
     sweep_barge_leases(
@@ -401,6 +498,7 @@ fn sweep_run_scratch_with_budget(
         barge,
         &mut reclaimable_since,
         &mut can_remove,
+        &mut restore_pin,
         &mut report,
     )?;
     sweep_legacy_directories(
@@ -416,6 +514,96 @@ fn sweep_run_scratch_with_budget(
     Ok(report)
 }
 
+fn open_barge_for_sweep<'a>(
+    barge: Option<&'a barge::Barge>,
+    opened: &'a mut Option<barge::Barge>,
+) -> Option<&'a barge::Barge> {
+    if let Some(barge) = barge {
+        return Some(barge);
+    }
+    if cfg!(test) {
+        return None;
+    }
+    if opened.is_none() {
+        *opened = barge::Barge::open().ok();
+    }
+    opened.as_ref()
+}
+
+fn remove_lease_file(leases: &Path, entry_path: &Path) -> Result<(), ServiceError> {
+    match fs::remove_file(entry_path) {
+        Ok(()) => nucleus_core::durability::sync_all(&fs::File::open(leases)?)?,
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "re-pinning an interrupted eviction shares the sweep's lease and custody state"
+)]
+fn recover_evicting_lease(
+    root: &StorageDirectory,
+    custody: &nucleus_work::Custody,
+    leases: &Path,
+    entry_path: &Path,
+    key: &std::ffi::OsStr,
+    lease: &mut RunLease,
+    active_barge: &barge::Barge,
+    restore_pin: &mut impl FnMut(&barge::Area, &str) -> Result<(), String>,
+    report: &mut ReclaimReport,
+) -> Result<(), ServiceError> {
+    root.verify().map_err(nucleus_work::WorkError::from)?;
+    let _step = custody.mutate().map_err(nucleus_work::WorkError::from)?;
+    match restore_barge_pin(active_barge, &lease.root, restore_pin) {
+        RestoreOutcome::Restored => {
+            lease.evicting = false;
+            record_lease(entry_path, lease)?;
+        }
+        RestoreOutcome::AlreadyRemoved => remove_lease_file(leases, entry_path)?,
+        RestoreOutcome::Failed(error) => report.failures.push(format!(
+            "{}: failed to restore pin: {error}",
+            key.to_string_lossy()
+        )),
+    }
+    Ok(())
+}
+
+fn lease_clear_for_eviction(
+    lease: &RunLease,
+    key: &std::ffi::OsStr,
+    now_ms: u64,
+    reclaimable_since: &mut impl FnMut(&str) -> Option<u64>,
+    can_remove: &mut impl FnMut(&Path) -> bool,
+    report: &mut ReclaimReport,
+) -> bool {
+    let eligible = task_id_from_instance(&lease.instance)
+        .and_then(reclaimable_since)
+        .is_some_and(|closed_at| now_ms.saturating_sub(closed_at) >= RETENTION_MS);
+    if !eligible {
+        return false;
+    }
+    match lease.root.path.try_exists() {
+        Ok(true) => match run_dir_clear(&lease.root.path, can_remove) {
+            Ok(clear) => clear,
+            Err(error) => {
+                report
+                    .failures
+                    .push(format!("{}: {error}", key.to_string_lossy()));
+                false
+            }
+        },
+        Ok(false) => true,
+        Err(error) => {
+            report
+                .failures
+                .push(format!("{}: {error}", key.to_string_lossy()));
+            false
+        }
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "shared sweep guards and budget keep Barge and legacy passes aligned"
@@ -429,6 +617,7 @@ fn sweep_barge_leases(
     barge: Option<&barge::Barge>,
     reclaimable_since: &mut impl FnMut(&str) -> Option<u64>,
     can_remove: &mut impl FnMut(&Path) -> bool,
+    restore_pin: &mut impl FnMut(&barge::Area, &str) -> Result<(), String>,
     report: &mut ReclaimReport,
 ) -> Result<(), ServiceError> {
     let leases = root.path().join(LEASES);
@@ -456,69 +645,65 @@ fn sweep_barge_leases(
         let Ok(bytes) = fs::read(&entry_path) else {
             continue;
         };
-        let Ok(lease) = serde_json::from_slice::<RunLease>(&bytes) else {
+        let Ok(mut lease) = serde_json::from_slice::<RunLease>(&bytes) else {
             continue;
         };
         if relative_path(&lease.instance).file_name() != Some(key.as_os_str()) {
             continue;
         }
-        let Some(task_id) = task_id_from_instance(&lease.instance) else {
-            continue;
-        };
-        let Some(closed_at) = reclaimable_since(task_id) else {
-            continue;
-        };
-        if now_ms.saturating_sub(closed_at) < RETENTION_MS {
+        if !lease_clear_for_eviction(&lease, key, now_ms, reclaimable_since, can_remove, report) {
+            if lease.evicting
+                && let Some(active_barge) = open_barge_for_sweep(barge, &mut opened_barge)
+            {
+                recover_evicting_lease(
+                    root,
+                    custody,
+                    &leases,
+                    &entry_path,
+                    key,
+                    &mut lease,
+                    active_barge,
+                    restore_pin,
+                    report,
+                )?;
+            }
             continue;
         }
-        match lease.root.path.try_exists() {
-            Ok(true) => match run_dir_clear(&lease.root.path, can_remove) {
-                Ok(true) => {}
-                Ok(false) => continue,
-                Err(error) => {
-                    report
-                        .failures
-                        .push(format!("{}: {error}", key.to_string_lossy()));
-                    continue;
-                }
-            },
-            Ok(false) => {}
-            Err(error) => {
-                report
-                    .failures
-                    .push(format!("{}: {error}", key.to_string_lossy()));
-                continue;
+        let Some(active_barge) = open_barge_for_sweep(barge, &mut opened_barge) else {
+            if barge.is_none() && !cfg!(test) {
+                return Ok(());
             }
-        }
-        let active_barge = if let Some(barge) = barge {
-            barge
-        } else {
-            if cfg!(test) {
-                continue;
-            }
-            if opened_barge.is_none() {
-                let Ok(opened) = barge::Barge::open() else {
-                    return Ok(());
-                };
-                opened_barge = Some(opened);
-            }
-            opened_barge.as_ref().expect("barge opened above")
+            continue;
         };
         root.verify().map_err(nucleus_work::WorkError::from)?;
         let _step = custody.mutate().map_err(nucleus_work::WorkError::from)?;
-        match evict_barge_run_root(active_barge, &lease.root) {
-            EvictionOutcome::Pending => continue,
+        if !lease.evicting {
+            lease.evicting = true;
+            record_lease(&entry_path, &lease)?;
+        }
+        match evict_barge_run_root(active_barge, &lease.root, restore_pin) {
+            EvictionOutcome::Pending {
+                pin_restored,
+                failure,
+            } => {
+                if pin_restored {
+                    lease.evicting = false;
+                    record_lease(&entry_path, &lease)?;
+                }
+                if let Some(error) = failure {
+                    report
+                        .failures
+                        .push(format!("{}: {error}", key.to_string_lossy()));
+                }
+                continue;
+            }
             EvictionOutcome::AlreadyRemoved => {}
             EvictionOutcome::Evicted(bytes) => {
                 report.removed_directories += 1;
                 report.reclaimed_bytes = report.reclaimed_bytes.saturating_add(bytes);
             }
         }
-        match fs::remove_file(&entry_path) {
-            Ok(()) => nucleus_core::durability::sync_all(&fs::File::open(&leases)?)?,
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
+        remove_lease_file(&leases, &entry_path)?;
     }
     *after = None;
     Ok(())
@@ -730,14 +915,18 @@ mod tests {
 
     use super::*;
 
-    fn barge_for_root(scratch_root: &Path, now_ms: u64) -> (tempfile::TempDir, barge::Barge) {
+    fn barge_with_clock(
+        scratch_root: &Path,
+        now_ms: u64,
+    ) -> (tempfile::TempDir, Arc<barge::ManualClock>, barge::Barge) {
         let state = tempfile::tempdir().unwrap();
         let uuid = "a74e237f-a070-417c-b83e-ab5f4cfaf15d";
+        let clock = Arc::new(barge::ManualClock::new(now_ms));
         let os = Arc::new(barge::FakeOs::with_volume(scratch_root, uuid, 10_000_000));
         let barge = barge::Barge::open_with(
             state.path().join("barge"),
             os,
-            Arc::new(barge::ManualClock::new(now_ms)),
+            Arc::clone(&clock) as Arc<dyn barge::Clock>,
         )
         .unwrap();
         fs::write(
@@ -758,6 +947,11 @@ mod tests {
             .to_string(),
         )
         .unwrap();
+        (state, clock, barge)
+    }
+
+    fn barge_for_root(scratch_root: &Path, now_ms: u64) -> (tempfile::TempDir, barge::Barge) {
+        let (state, _clock, barge) = barge_with_clock(scratch_root, now_ms);
         (state, barge)
     }
 
@@ -1405,5 +1599,110 @@ mod tests {
                 .any(|line| line.contains(&bad_key.to_string_lossy().into_owned())),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn failed_repin_and_interrupted_eviction_restore_pin_before_guarded_skip() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let closed_at = 7_000_000_u64;
+        let (_state, clock, barge) = barge_with_clock(root.path(), closed_at);
+
+        let task_id = "t-repin-recover";
+        let instance = format!("task-{task_id}-run-1");
+        let allocated = prepare_run_scratch_with_barge(root, &instance, &barge).unwrap();
+        let root_id = allocated.barge_root_id.clone().unwrap();
+        let lease_info = read_lease(root, &instance).unwrap().unwrap();
+        let area = barge.find_area(&lease_info.area_key).unwrap();
+        let lease_path = root
+            .path()
+            .join(LEASES)
+            .join(relative_path(&instance).file_name().unwrap());
+        let now_ms = closed_at + RETENTION_MS + 1_000;
+        clock.set(now_ms);
+        let hold = area.hold(&root_id, barge::Mode::Shared).unwrap();
+        let custody = nucleus_work::Custody::default();
+        let is_pinned = || {
+            area.list_without_bytes()
+                .unwrap()
+                .get(&root_id)
+                .unwrap()
+                .pinned
+        };
+        let is_evicting = || {
+            serde_json::from_slice::<RunLease>(&fs::read(&lease_path).unwrap())
+                .unwrap()
+                .evicting
+        };
+
+        // Eviction is refused AND immediate re-pin fails: lease stays marked
+        // `evicting` on disk and failure is recorded.
+        let mut cursor = RunScratchCursor::default();
+        let failed = sweep_run_scratch_with_hooks(
+            root,
+            &custody,
+            now_ms,
+            &mut cursor,
+            SWEEP_BATCH_TIME,
+            Some(&barge),
+            |id| (id == task_id).then_some(closed_at),
+            |_| true,
+            |_, _| Err("simulated pin I/O error".into()),
+        )
+        .unwrap();
+        assert_eq!(failed.removed_directories, 0);
+        assert_eq!(failed.failures.len(), 1);
+        assert!(!is_pinned() && is_evicting());
+
+        // Simulate restart + a guarded pass (process active -> can_remove=false):
+        // sweep must restore the pin before skipping the blocked root.
+        drop(hold);
+        let mut restarted_cursor = RunScratchCursor::default();
+        let guarded = sweep_run_scratch(
+            root,
+            &custody,
+            now_ms,
+            &mut restarted_cursor,
+            Some(&barge),
+            |id| (id == task_id).then_some(closed_at),
+            |_| false,
+        )
+        .unwrap();
+        assert_eq!(guarded.removed_directories, 0);
+        assert!(guarded.failures.is_empty() && is_pinned() && !is_evicting());
+        assert!(area.sweep_expired().unwrap().deleted.is_empty() && allocated.path.is_dir());
+
+        // Simulate crash directly after unpin, followed by an obligation-guarded pass.
+        let mut interrupted: RunLease =
+            serde_json::from_slice(&fs::read(&lease_path).unwrap()).unwrap();
+        interrupted.evicting = true;
+        record_lease(&lease_path, &interrupted).unwrap();
+        area.unpin(&root_id).unwrap();
+        let obligation_guarded = sweep_run_scratch(
+            root,
+            &custody,
+            now_ms,
+            &mut restarted_cursor,
+            Some(&barge),
+            |_| None,
+            |_| true,
+        )
+        .unwrap();
+        assert_eq!(obligation_guarded.removed_directories, 0);
+        assert!(is_pinned() && !is_evicting() && area.sweep_expired().unwrap().deleted.is_empty());
+
+        // Once guards pass, Nucleus unpins and evicts the root cleanly.
+        let reclaimed = sweep_run_scratch(
+            root,
+            &custody,
+            now_ms,
+            &mut restarted_cursor,
+            Some(&barge),
+            |id| (id == task_id).then_some(closed_at),
+            |_| true,
+        )
+        .unwrap();
+        assert_eq!(reclaimed.removed_directories, 1);
+        assert!(!allocated.path.exists() && read_lease(root, &instance).unwrap().is_none());
     }
 }
