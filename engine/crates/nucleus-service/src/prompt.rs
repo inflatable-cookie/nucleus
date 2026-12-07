@@ -39,7 +39,10 @@ pub(super) struct Assignment {
 impl Assignment {
     /// Add scratch bindings to assignments rendered outside the ordinary prompt.
     pub(super) fn with_scratch(mut self, scratch: &Path, test_temp: &Path) -> Self {
-        let mut text = format!("Run scratch: {}\n", scratch.display());
+        let mut text = format!(
+            "Run scratch: {}\nKeep all run scratch inside this directory; never create folders elsewhere under the scratch namespace.\n",
+            scratch.display()
+        );
         write_test_temp(&mut text, test_temp);
         text.push('\n');
         let size = text.encode_utf16().count();
@@ -252,7 +255,7 @@ impl Prompt<'_> {
             (Role::Worker, ..) => "Implementation",
         };
         let mut text = format!(
-            "Nucleus {section} assignment\n\n{reference}: {title}\nAssignment: {assignment}\nTask ID: {}\nRun ID: {}\nRepository: {}\nCheckout: {}\nBranch: {}\nBase: {}\nRun scratch: {}\n",
+            "Nucleus {section} assignment\n\n{reference}: {title}\nAssignment: {assignment}\nTask ID: {}\nRun ID: {}\nRepository: {}\nCheckout: {}\nBranch: {}\nBase: {}\nRun scratch: {}\nKeep all run scratch inside this directory; never create folders elsewhere under the scratch namespace.\n",
             identity.id,
             self.instance,
             identity.repository,
@@ -657,6 +660,7 @@ mod tests {
             "Branch: ns-test",
             "Base: trunk",
             "Run scratch: /scratch/task-test-run-1",
+            "Keep all run scratch inside this directory; never create folders elsewhere under the scratch namespace.",
             "Test temp: /fixture/test-temp",
             "PR title: 042: Repair delivery worker",
             "Deliver the exact result.",
