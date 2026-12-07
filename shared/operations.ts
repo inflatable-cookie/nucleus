@@ -235,7 +235,7 @@ export function operationStateLabel(
     operation.inputHash &&
     operation.attempts !== undefined &&
     operation.effect !== undefined
-      ? operationOccurrenceSettlement({ id: operation.id, inputHash: operation.inputHash, attempts: operation.attempts, effect: operation.effect, settlement: operation.settlement ?? null, state: operation.state })
+      ? operationOccurrenceSettlement({ id: operation.id, inputHash: operation.inputHash, attempts: operation.attempts, effect: operation.effect, settlement: operation.settlement, state: operation.state })
       : null;
   if (settlement) return `${kind} ${settlement}`;
   if (operation.state === "pending") return `${kind} queued`;
