@@ -853,7 +853,7 @@ export function LaneScreen({
             disabled={pastVersion === null}
             onPress={() =>
               setPastVersion(
-                pastVersion! + 1 >= latestVersion ? null : pastVersion! + 1,
+                pastVersion === null || pastVersion + 1 >= latestVersion ? null : pastVersion + 1,
               )
             }
           />

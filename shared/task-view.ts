@@ -1066,7 +1066,7 @@ export function compactTaskVerdicts(task: Task): Task {
       })),
       reviewSupersessions: resolution.reviewSupersessions.map((record) => ({
         ...record,
-        review: compactCompletion(record.review)!,
+        review: record.review.verdicts?.length ? { ...record.review, verdicts: [] } : record.review,
         verification: compactCompletion(record.verification),
       })),
     },

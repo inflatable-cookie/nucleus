@@ -694,10 +694,10 @@ export function ProfileEditor({
                       value: option.id,
                       label: plainWords(option.label, option.id),
                     })),
-                    ...(unlistedThinking
+                    ...(unlistedThinking && draft.thinkingOptionId
                       ? [
                           {
-                            value: draft.thinkingOptionId!,
+                            value: draft.thinkingOptionId,
                             label: `${draft.thinkingOptionId} · unavailable`,
                           },
                         ]

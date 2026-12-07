@@ -1,3 +1,4 @@
+import { isRecord } from "../shared/record";
 import { formatSchemaRefusal } from "../shared/schema-refusal";
 
 /**
@@ -37,7 +38,7 @@ function readErrorDetail(error: unknown): string {
       try {
         const parsed = JSON.parse(trimmed) as unknown;
         // The serialised shape is the issues array itself.
-        const issues = Array.isArray(parsed) ? parsed : (parsed as { issues?: unknown }).issues;
+        const issues = Array.isArray(parsed) ? parsed : isRecord(parsed) ? parsed.issues : undefined;
         if (Array.isArray(issues)) return formatSchemaRefusal({ issues });
       } catch { /* not a refusal dump; show the string itself */ }
     }

@@ -345,7 +345,8 @@ export function blockingHoldFence(
     Boolean(holds.dispatch),
     Boolean(holds.merge),
   );
-  return kind ? { kind, fence: holds[kind]! } : null;
+  const fence = kind ? holds[kind] : undefined;
+  return kind && fence ? { kind, fence } : null;
 }
 
 /** Spec 040: a merge hold that is still the last blocker at the reviewed head and has waited past the escalation time. */
