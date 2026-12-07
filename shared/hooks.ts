@@ -450,7 +450,7 @@ export interface NormalizedControlManifest {
 }
 export function normalizeControlManifest(manifest: ControlManifest | NormalizedControlManifest): NormalizedControlManifest {
   return {
-    schema: canonicalWireName(manifest.schema) as NormalizedControlManifest["schema"],
+    schema: z.enum([CONTROL_SCHEMA, CONTROL_SCHEMA_V2, CONTROL_SCHEMA_V3, CONTROL_SCHEMA_V4, CONTROL_SCHEMA_V5, CONTROL_SCHEMA_V6, CONTROL_SCHEMA_V7]).parse(canonicalWireName(manifest.schema)),
     closeout: "closeout" in manifest && manifest.closeout === "queue" ? "queue" : "hooks",
     hooks: manifest.hooks.map(hook => {
       const target: AnyHookTarget = "target" in hook && hook.target ? hook.target : "integration_base";
