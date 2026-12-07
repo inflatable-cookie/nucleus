@@ -425,7 +425,8 @@ intent. Dispatch, scope changes and outward actions require their own authority.
   record the exact option he chose. Ordinary decisions also accept
   `--answer TEXT` in place of `OPTION`.
   Any verified thread can send an informational notice with `tell PROJECT TEXT`
-  or `tell all TEXT`. Run `nucleus planner.claim` from the project's checkout
+  or `tell all TEXT`. Use `nucleus tell PROJECT -` to read the text from stdin.
+  Run `nucleus planner.claim` from the project's checkout
   to receive its messages. Replacing a claim notifies the previous planner.
   A delivered message names the sender's project (or “no project”) and thread. It ends with a `Reply:` line such as
   `nucleus reply r6e39f1a 'your message'`. Run that command with your text, or
