@@ -66,13 +66,14 @@ all fragments into the changelog and removes the folded files.
   Never test light mode on the operator's display.
 - Never leave uncommitted work in the registered checkout; it fences every
   agent's Nucleus CLI. Work in a separate worktree.
-- Load `NUCLEUS_SCRATCH_ROOT` from the ignored `.agents.local.env` for new
-  scratch, including test temporary directories and command output. Managed runs
-  use their recorded scratch root for evidence and their assigned test temp for
-  `TMPDIR`, `TMP`, `TEMP` and `NUCLEUS_TEST_TMPDIR` before tests. Older runs use
-  their recorded scratch root for both. If the configured volume is absent,
-  stop without an internal-drive fallback.
-  Service scratch follows the configured storage placement. Developer scripts may require it.
+- Managed runs use their recorded scratch root for evidence and their assigned
+  test temp for `TMPDIR`, `TMP`, `TEMP` and `NUCLEUS_TEST_TMPDIR` before tests.
+  Older runs use their recorded scratch root for both. Outside a managed run,
+  allocate scratch with `barge scratch new --label <what>` and release it with
+  `barge scratch done <path>`; never create loose folders in a scratch area. If
+  no scratch volume is available, stop without an internal-drive fallback.
+  Service scratch follows the configured storage placement. Developer scripts
+  that need `NUCLEUS_SCRATCH_ROOT` read it from the ignored `.agents.local.env`.
 - Examples and fixtures are synthetic. Keep evidence in scratch and link it
   from PRs; never commit it. PR bodies must contain no local paths or private
   project names because they will be public.
