@@ -27,8 +27,12 @@ function reader(repo: string, ref: string) {
   const files = git('ls-tree', '-r', '--name-only', ref, '--', ...sourceRoots).split('\n').filter(file => /\.tsx?$/.test(file));
   const texts = new Map<string, string>();
   const read = (file: string) => {
-    if (!texts.has(file)) texts.set(file, git('show', `${ref}:${file}`));
-    return texts.get(file)!;
+    let text = texts.get(file);
+    if (text === undefined) {
+      text = git('show', `${ref}:${file}`);
+      texts.set(file, text);
+    }
+    return text;
   };
   return { files, read, commit: git('rev-parse', ref).trim() };
 }
@@ -157,7 +161,7 @@ function bindingDifference(before: Declaration, after: Declaration, moved: Set<s
 
 export function checkMoves(input: MoveCheck): { before: string; after: string; results: MoveResult[] } {
   const before = reader(input.repo, input.before), after = reader(input.repo, input.after);
-  const moved = new Set(input.moves.map(move => move.split('=').at(-1)!.split(':').at(-1)!));
+  const moved = new Set(input.moves.map(move => (move.split('=').at(-1) ?? '').split(':').at(-1) ?? ''));
   const results = input.moves.map((move): MoveResult => {
     const [oldSpec, newSpec = oldSpec] = move.split('=') as [string, string?];
     const fail = (detail: string) => ({ move, ok: false, detail });

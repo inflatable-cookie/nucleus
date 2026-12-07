@@ -310,8 +310,8 @@ export function latestTaskReport(task: Pick<Task, "completion" | "profile" | "ag
     .filter(entry => Number.isFinite(entry.at))
     .sort((a, b) => b.at - a.at);
   const newest = completed[0];
-  if (newest) {
-    const run = newest.run, completion = run.completion!;
+  if (newest?.run.completion) {
+    const run = newest.run, completion = newest.run.completion;
     return {
       role: run.role,
       author: [run.agentId, run.profile?.model, run.profile?.name].filter(Boolean).join(" · "),

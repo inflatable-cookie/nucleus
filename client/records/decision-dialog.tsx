@@ -448,7 +448,7 @@ export function DecisionDialog({
               >
                 Probably overtaken
               </Text>
-              {decisionDetail.overtakenBy!.map((ref) => (
+              {decisionDetail.overtakenBy?.map((ref) => (
                 <Pressable
                   key={`${ref.kind}:${ref.id}:${ref.sourceId ?? ""}`}
                   accessibilityRole="link"

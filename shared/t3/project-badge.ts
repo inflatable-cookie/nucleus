@@ -297,10 +297,9 @@ export function matchProjectBadges(input: {
     repos.set(task.hostId, set);
   }
   for (const [hostId, repoPaths] of repos) {
-    const active = activeObservedProjects(
-      observed.get(hostId)!.projects,
-      canonical,
-    );
+    const observation = observed.get(hostId);
+    if (!observation) continue;
+    const active = activeObservedProjects(observation.projects, canonical);
     for (const repoPath of repoPaths) {
       const badge = unambiguousBadgeForRoot(active, canonical(repoPath));
       if (!badge) continue;
