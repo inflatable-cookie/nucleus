@@ -76,7 +76,7 @@ export function NativeQuestionAnswer({ agentId, request, onAnswered, c }: { agen
     {request.questions.map(question => <View key={question.header} style={{ gap: space.xs }}>
       <Text accessibilityLabel={`Question ${question.header}: ${question.question}`} style={{ color: c.foreground, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight, fontWeight: "600" }}>{question.question}</Text>
       {question.options.length > 0 && <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.xs }}>{question.options.map(option =>
-        <Button key={option} small wrap c={c} text={option} label={`Answer ${question.header}: ${option}`} selected={answers[key(question.header)] === option} disabled={busy}
+        <Button key={option} small softPill wrap c={c} text={option} label={`Answer ${question.header}: ${option}`} selected={answers[key(question.header)] === option} disabled={busy}
           onPress={() => setAnswers(current => ({ ...current, [key(question.header)]: option }))} />)}</View>}
       <TextInput accessibilityLabel={`Answer ${question.header}`} value={answers[key(question.header)] ?? ""} editable={!busy}
         onChangeText={value => setAnswers(current => ({ ...current, [key(question.header)]: value }))}

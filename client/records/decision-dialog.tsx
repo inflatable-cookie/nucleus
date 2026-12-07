@@ -29,7 +29,7 @@ import {
   type RecordNoticeValue,
 } from "../task/parts";
 import { RecordModal } from "./record-modal";
-import { type as typeScale, pillWash, space, radius, roles, toneWash } from "../design";
+import { type as typeScale, pillSurface, space, radius, roles, toneWash } from "../design";
 
 /**
  * The decision dialog (Spec 032). It owns its answer, withdraw reason, pending option and
@@ -316,10 +316,9 @@ export function DecisionDialog({
                         flexWrap: "nowrap",
                         gap: space.xs,
                         padding: space.sm,
-                        backgroundColor: roles(c).raised,
                         opacity: dimmed ? 0.55 : 1,
                       }}
-                      washAlphas={pillWash}
+                      stateFill={(state) => pillSurface(c, state)}
                     >
                       <View>
                         <Icon

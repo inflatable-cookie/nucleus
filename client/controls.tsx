@@ -19,7 +19,6 @@ import {
   radius,
   roles,
   space,
-  toneSurface,
   touchSlop,
   touchTarget,
   type,
@@ -123,25 +122,13 @@ export function StateWash({
   hovered,
   selected = false,
   corners,
-  washAlphas,
 }: {
   c: Colors;
   hovered: boolean;
   selected?: boolean;
   corners?: ViewStyle;
-  /** Override the wash strength. A soft pill passes `pillWash` (nucleus#1909). */
-  washAlphas?: { hover: number; selected: number };
 }) {
   if (!hovered && !selected) return null;
-  const washColor = washAlphas
-    ? toneSurface(
-        c.foreground,
-        selected ? roles(c).selected : roles(c).hover,
-        selected ? washAlphas.selected : washAlphas.hover,
-      )
-    : selected
-      ? roles(c).selected
-      : roles(c).hover;
   return (
     <View
       pointerEvents="none"
@@ -153,7 +140,7 @@ export function StateWash({
         right: 0,
         borderRadius: radius.control,
         ...corners,
-        backgroundColor: washColor,
+        backgroundColor: selected ? roles(c).selected : roles(c).hover,
       }}
     />
   );
@@ -192,7 +179,7 @@ export function SurfacePress({
   children,
   onKeyDown,
   selectionWash = true,
-  washAlphas,
+  stateFill,
 }: {
   label: string;
   onPress: () => void;
@@ -201,8 +188,9 @@ export function SurfacePress({
   role?: "button" | "menuitem" | "tab" | "radio";
   onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
   selectionWash?: boolean;
-  /** The wash strength: a soft pill passes `pillWash` (nucleus#1909). */
-  washAlphas?: { hover: number; selected: number };
+  /** A control that paints its own rest, hover or selected fill, such as a soft
+   * pill, instead of layering the role washes over its `style` (nucleus#1909). */
+  stateFill?: (state: "rest" | "hover" | "selected") => string;
   hitSlop?: ReturnType<typeof touchSlop>;
   style?: ViewStyle;
   c: Colors;
@@ -211,6 +199,11 @@ export function SurfacePress({
 }) {
   const [hovered, setHovered] = useState(false);
   const focus = useFocusVisible();
+  const state = selected
+    ? "selected"
+    : !disabled && (hovered || focus.visible)
+      ? "hover"
+      : "rest";
   return (
     <Pressable
       accessibilityRole={role}
@@ -231,19 +224,25 @@ export function SurfacePress({
       onHoverOut={() => setHovered(false)}
       onFocus={focus.onFocus}
       onBlur={focus.onBlur}
-      style={{ borderRadius: corner, ...style, ...noOutline() }}
+      style={{
+        borderRadius: corner,
+        ...style,
+        ...(stateFill ? { backgroundColor: stateFill(state) } : {}),
+        ...noOutline(),
+      }}
     >
-      <StateWash
-        c={c}
-        hovered={
-          !disabled &&
-          (hovered || focus.visible) &&
-          (selectionWash || !selected)
-        }
-        selected={selectionWash && selected}
-        corners={{ borderRadius: corner }}
-        washAlphas={washAlphas}
-      />
+      {!stateFill && (
+        <StateWash
+          c={c}
+          hovered={
+            !disabled &&
+            (hovered || focus.visible) &&
+            (selectionWash || !selected)
+          }
+          selected={selectionWash && selected}
+          corners={{ borderRadius: corner }}
+        />
+      )}
       {children}
       <FocusRing c={c} visible={focus.visible} corner={corner} />
     </Pressable>

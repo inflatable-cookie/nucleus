@@ -132,7 +132,11 @@ test('soft-pill tabs rest, hover and select with the pill wash, with no border (
   selected().props.onHoverIn();
   assert.equal(selected().props.style.backgroundColor, surface(pillWash.selected), 'hovering the selected tab keeps it selected');
   selected().props.onHoverOut();
-  assert.equal(other().props.style.backgroundColor, surface(pillWash.rest));
+  assert.equal(selected().props.style.backgroundColor, surface(pillWash.selected));
+  selected().props.onFocus();
+  assert.ok(focusRing(ui), 'keyboard focus draws the tab ring');
+  selected().props.onBlur();
+  assert.equal(focusRing(ui), undefined, 'the ring goes on blur');
 });
 
 test('a limits section with no status shows no save element, and a failed save reads in the warning role', async () => {

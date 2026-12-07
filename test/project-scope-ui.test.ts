@@ -969,6 +969,18 @@ test("1909 the project filter is a borderless soft pill at rest, on hover and wh
   );
   trigger().props.onHoverOut();
   assert.equal(trigger().props.style.backgroundColor, pill(0.045));
+  trigger().props.onFocus();
+  assert.ok(
+    ui
+      .ofType("View")
+      .find(
+        (node) =>
+          node.props.pointerEvents === "none" &&
+          node.props.style?.borderWidth === 2,
+      ),
+    "keyboard focus draws the trigger ring",
+  );
+  trigger().props.onBlur();
   ui.update(h(ProjectSelector, props(["consumer-b-v2"])));
   assert.equal(
     trigger().props.style.backgroundColor,

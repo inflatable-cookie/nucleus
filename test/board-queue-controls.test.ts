@@ -52,6 +52,12 @@ test('queue actions lead a viewport-constrained scrolling menu', async () => {
   chevron().props.onHoverIn();
   assert.equal(chevron().props.style.backgroundColor, pill(0.08), 'the chevron hovers as the same pill');
   chevron().props.onHoverOut();
+  chevron().props.onFocus();
+  assert.ok(
+    ui.ofType('View').find(node => node.props.pointerEvents === 'none' && node.props.style?.borderWidth === 2),
+    'keyboard focus draws the chevron ring',
+  );
+  chevron().props.onBlur();
   ui.press('Queue controls menu');
   assert.equal(chevron().props.style.backgroundColor, pill(0.145), 'an open menu keeps the selected pill');
   const menu = ui.get('Queue controls');

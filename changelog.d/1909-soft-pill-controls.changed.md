@@ -1,1 +1,1 @@
-Board controls use borderless soft-pill surfaces for rest, hover and selection: the header's project filter, the queue pause split control, decision choices, and the Board and Settings tab rows.
+Board and Settings controls use borderless soft-pill surfaces for rest, hover and selection: the header's project filter, the queue pause split control, decision choices, Planning's lane-search scope, the profile feature On/Off toggle, native question options, date-time minute segments, and the Board and Settings tab rows.

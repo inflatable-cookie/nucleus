@@ -101,7 +101,7 @@ function DateTimePickerModal({ c, label, value, now, onCancel, onDone }: { c: Co
             <Text accessibilityLabel={`Hour ${pad(draft.getHours())}`} style={{ color: c.foreground, fontSize: type.section.fontSize, minWidth: 28, textAlign: "center" }}>{pad(draft.getHours())}</Text>
             <Button small c={c} text="+" label="Later hour" onPress={() => shift(60 * 60_000)} />
           </View>
-          <View style={row}>{MINUTES.map(m => <Button key={m} small c={c} text={`:${pad(m)}`} label={`Minute ${pad(m)}`} selected={draft.getMinutes() === m} onPress={() => setMinute(m)} />)}</View>
+          <View style={row}>{MINUTES.map(m => <Button key={m} small softPill c={c} text={`:${pad(m)}`} label={`Minute ${pad(m)}`} selected={draft.getMinutes() === m} onPress={() => setMinute(m)} />)}</View>
         </View>
         <Text style={{ color: inPast ? c.statusWarning : c.foreground }}>{formatLocalDateTime(draft.toISOString())}{inPast ? " is in the past" : ""}</Text>
         <View style={{ ...row, justifyContent: "flex-end" }}>
