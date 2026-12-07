@@ -1905,6 +1905,7 @@ export function useSectionAutoSave<T>(save: (value: T) => Promise<void>) {
     invalid = useRef(false),
     saveRef = useRef(save);
   useLayoutEffect(() => { saveRef.current = save; }, [save]);
+  // oxlint-disable-next-line react/refs -- Autosave invokes these callbacks only after enqueue.
   const [saver] = useState(() => createAutoSave<T>(
       (value) => saveRef.current(value),
       (next) => {

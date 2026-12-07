@@ -226,6 +226,7 @@ export function ProfileRow({
     entryRef = useRef(entry),
     savedGroup = useRef(original?.group);
   useLayoutEffect(() => { saveRef.current = poolSave; }, [poolSave]);
+  // oxlint-disable-next-line react/refs -- Autosave invokes these callbacks only after enqueue.
   const [saver] = useState(() => createAutoSave<PoolEntry>(
       async (value) => {
         const group = value.group.trim();
@@ -441,6 +442,7 @@ export function ProfileEditor({
     updateRef.current = updateProfile;
     createdRef.current = onCreated;
   }, [createProfile, updateProfile, onCreated]);
+  // oxlint-disable-next-line react/refs -- Autosave invokes these callbacks only after enqueue.
   const [identitySaver] = useState(() => createAutoSave<ProfileDraft>(
       async (value) => {
         if (idRef.current) {
