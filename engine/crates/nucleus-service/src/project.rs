@@ -9,7 +9,7 @@ use longhorn_redact::{RedactionRules, Redactor};
 use nucleus_core::{Head, Identity};
 use nucleus_forge::Branches;
 use nucleus_hosts::{Binding, HostError};
-use nucleus_store::{RepositorySettings, StorageError};
+use nucleus_store::{RepositorySettings, StorageError, TestTempPlacement};
 use nucleus_work::{Checkout, WorkError};
 
 use crate::{Service, ServiceError, State, volume::Limit};
@@ -24,6 +24,7 @@ pub(super) struct ProjectRoute {
     pub(super) repositories: Vec<String>,
     pub(super) require_up_to_date_base: bool,
     pub(super) pre_merge_check: Option<String>,
+    pub(super) test_temp: TestTempPlacement,
 }
 
 impl ProjectRoute {
@@ -106,6 +107,7 @@ impl Service {
                 .collect(),
             require_up_to_date_base: project.require_up_to_date_base,
             pre_merge_check: project.pre_merge_check.clone(),
+            test_temp: project.test_temp,
         })
     }
 

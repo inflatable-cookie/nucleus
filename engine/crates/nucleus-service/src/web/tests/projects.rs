@@ -513,6 +513,7 @@ fn seed_imported_container(settings: &nucleus_store::SettingsFile) {
                     .collect(),
                 require_up_to_date_base: false,
                 pre_merge_check: None,
+                test_temp: nucleus_store::TestTempPlacement::Ram,
             },
         )]),
         ..Default::default()

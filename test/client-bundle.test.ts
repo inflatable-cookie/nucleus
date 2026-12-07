@@ -39,6 +39,8 @@ test(
     skip: process.platform !== "darwin" || process.arch !== "arm64",
   },
   async (t) => {
+    // The stage refuses a scratch root reached through a symlink, and the assigned
+    // temp can be one, so hand it the real directory.
     const directory = await realpath(
       await mkdtemp(join(tmpdir(), "nucleus-stage-")),
     );

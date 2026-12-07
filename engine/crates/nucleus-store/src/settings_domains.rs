@@ -281,6 +281,27 @@ pub struct RepositorySettings {
     pub planner_threads: Vec<String>,
 }
 
+/// Where a project's run test temp is allocated (nucleus#1910). `ram` asks
+/// Barge for the RAM volume first; `scratch` allocates from the scratch drive
+/// alone, for a suite whose temp does not fit or run in RAM.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TestTempPlacement {
+    #[default]
+    Ram,
+    Scratch,
+}
+
+impl TestTempPlacement {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde's skip_serializing_if takes the value by reference"
+    )]
+    fn is_ram(&self) -> bool {
+        *self == Self::Ram
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectSettings {
@@ -301,6 +322,9 @@ pub struct ProjectSettings {
     pub require_up_to_date_base: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_merge_check: Option<String>,
+    /// RAM is the default, so a row written before the setting stays unchanged.
+    #[serde(default, skip_serializing_if = "TestTempPlacement::is_ram")]
+    pub test_temp: TestTempPlacement,
 }
 
 /// A project message preference. The occurrence lets a restart finish its replacement notice.

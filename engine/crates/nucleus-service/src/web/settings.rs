@@ -713,6 +713,7 @@ pub(crate) fn edit_registered_project(
         project.archived = edits.archived;
         project.require_up_to_date_base = edits.require_up_to_date_base;
         project.pre_merge_check = edits.pre_merge_check;
+        project.test_temp = edits.test_temp;
         for (repo, edit) in project
             .repositories
             .iter_mut()
@@ -1226,5 +1227,25 @@ mod project_detail_tests {
         let saved = &current.projects["example"];
         assert!(!saved.require_up_to_date_base);
         assert_eq!(saved.pre_merge_check, None);
+    }
+
+    #[test]
+    fn a_project_edit_saves_the_test_temp_placement() {
+        let mut current = projects(&json!({}));
+        assert_eq!(
+            current.projects["example"].test_temp,
+            nucleus_store::TestTempPlacement::Ram
+        );
+        edit_project_details(&mut current, projects(&json!({"testTemp": "scratch"}))).unwrap();
+        assert_eq!(
+            current.projects["example"].test_temp,
+            nucleus_store::TestTempPlacement::Scratch
+        );
+
+        edit_project_details(&mut current, projects(&json!({}))).unwrap();
+        assert_eq!(
+            current.projects["example"].test_temp,
+            nucleus_store::TestTempPlacement::Ram
+        );
     }
 }

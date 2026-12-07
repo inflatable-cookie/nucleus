@@ -884,6 +884,9 @@ impl ProjectEdit {
                 if prior.is_none_or(|old| old.pre_merge_check != value.pre_merge_check) {
                     fields.push("preMergeCheck");
                 }
+                if prior.is_none_or(|old| old.test_temp != value.test_temp) {
+                    fields.push("testTemp");
+                }
                 let origins: Vec<_> = value
                     .repositories
                     .iter()

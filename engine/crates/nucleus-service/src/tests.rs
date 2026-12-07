@@ -152,6 +152,7 @@ fn registry_config_template() -> &'static RegistryConfigTemplate {
                             }],
                             require_up_to_date_base: false,
                             pre_merge_check: None,
+                            test_temp: nucleus_store::TestTempPlacement::Ram,
                         },
                     )]);
                     Ok(())
@@ -192,6 +193,8 @@ fn registry_config_template() -> &'static RegistryConfigTemplate {
 /// the T3 shell reports its project, so the scheduler runs the registry branches.
 pub(super) fn registry_fixture(forge: GitHub) -> (tempfile::TempDir, Service) {
     nucleus_core::enable_test_fsync_elision!();
+    // The assigned managed test temp keeps fixture data on the configured
+    // scratch volume; every fixture path is derived from it.
     let scratch = std::env::temp_dir()
         .canonicalize()
         .expect("canonical fixture scratch");

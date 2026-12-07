@@ -1082,7 +1082,13 @@ mod tests {
         let reused1 = prepare_run_scratch_with_barge(root, &run1, &barge).unwrap();
         assert_eq!(reused1, allocated1);
         super::super::allocate(root, &run1, &allocated1.path).unwrap();
-        let test_temp = crate::scratch::prepare_test_temp(root, &run1, &allocated1.path).unwrap();
+        let test_temp = crate::scratch::prepare_test_temp(
+            root,
+            &run1,
+            &allocated1.path,
+            nucleus_store::TestTempPlacement::Ram,
+        )
+        .unwrap();
         assert_eq!(test_temp, allocated1.path.join("tmp"));
         assert!(test_temp.is_dir());
 

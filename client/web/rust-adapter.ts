@@ -58,16 +58,25 @@ const PROJECT_KEY = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const ENCODED_PROJECT = "rust-id-";
 export function projectKey(id: string) {
   if (PROJECT_KEY.test(id) && !id.startsWith(ENCODED_PROJECT)) return id;
-  return ENCODED_PROJECT + Array.from(id, char => char.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+  return (
+    ENCODED_PROJECT +
+    Array.from(id, (char) =>
+      char.charCodeAt(0).toString(16).padStart(2, "0"),
+    ).join("")
+  );
 }
 
 export function projectId(key: string) {
   if (!PROJECT_KEY.test(key)) throw new Error("Invalid project key.");
   if (!key.startsWith(ENCODED_PROJECT)) return key;
   const hex = key.slice(ENCODED_PROJECT.length);
-  if (!/^(?:[0-9a-f]{2}){1,240}$/.test(hex)) throw new Error("Invalid encoded project key.");
-  const id = String.fromCharCode(...(hex.match(/../g) ?? []).map(pair => parseInt(pair, 16)));
-  if (!/^(?!\.{1,2}$)[a-zA-Z0-9._-]+$/.test(id) || projectKey(id) !== key) throw new Error("Invalid encoded project key.");
+  if (!/^(?:[0-9a-f]{2}){1,240}$/.test(hex))
+    throw new Error("Invalid encoded project key.");
+  const id = String.fromCharCode(
+    ...(hex.match(/../g) ?? []).map((pair) => parseInt(pair, 16)),
+  );
+  if (!/^(?!\.{1,2}$)[a-zA-Z0-9._-]+$/.test(id) || projectKey(id) !== key)
+    throw new Error("Invalid encoded project key.");
   return id;
 }
 
@@ -110,9 +119,7 @@ const modeFlags = (mode: RustDispatchMode) => ({
 });
 
 /** The values the shared Limits section edits, from the Dispatch domain. */
-function capacityValues(
-  dispatch: RustDispatch,
-): api.CapacityAuthorityValues {
+function capacityValues(dispatch: RustDispatch): api.CapacityAuthorityValues {
   const fallback = Object.fromEntries(
     Object.entries(capacityBounds).map(([field, bound]) => [
       field,
@@ -136,22 +143,30 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
   const planning = createRustPlanning(rust, readProjects, () => keys, session);
 
   function loadSession() {
-    sessionRead ??= rust.session()
+    sessionRead ??= rust
+      .session()
       .then((next) => {
         if (
           currentSession?.id === next.id &&
           currentSession.canEditSettings === next.canEditSettings &&
-          JSON.stringify(currentSession.planningProjects) === JSON.stringify(next.planningProjects)
-        ) return currentSession;
+          JSON.stringify(currentSession.planningProjects) ===
+            JSON.stringify(next.planningProjects)
+        )
+          return currentSession;
         currentSession = next;
         return next;
       })
-      .finally(() => { sessionRead = undefined; });
+      .finally(() => {
+        sessionRead = undefined;
+      });
     return sessionRead;
   }
 
   function session() {
-    return sessionRead ?? (currentSession ? Promise.resolve(currentSession) : loadSession());
+    return (
+      sessionRead ??
+      (currentSession ? Promise.resolve(currentSession) : loadSession())
+    );
   }
 
   async function refreshSession() {
@@ -164,18 +179,26 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
   function parseProjects(view: Awaited<ReturnType<RustApi["projects"]>>) {
     const registry = view.settings;
     const projectIssues = new Map<string, string>();
-    const projects = Object.fromEntries(Object.entries(registry.value.projects).flatMap(([id, raw]) => {
-      try {
-        const project = rustProject.parse(raw);
-        const board = boardProject(keys.key(id), project);
-        if (board) api.projectSchema.parse(board);
-        return [[id, project] as const];
-      } catch (error) {
-        projectIssues.set(id, `Project ${id}: ${errorText(error)}`);
-        return [];
-      }
-    }));
-    return { projects: { ...view, settings: { ...registry, value: { ...registry.value, projects } } }, projectIssues };
+    const projects = Object.fromEntries(
+      Object.entries(registry.value.projects).flatMap(([id, raw]) => {
+        try {
+          const project = rustProject.parse(raw);
+          const board = boardProject(keys.key(id), project);
+          if (board) api.projectSchema.parse(board);
+          return [[id, project] as const];
+        } catch (error) {
+          projectIssues.set(id, `Project ${id}: ${errorText(error)}`);
+          return [];
+        }
+      }),
+    );
+    return {
+      projects: {
+        ...view,
+        settings: { ...registry, value: { ...registry.value, projects } },
+      },
+      projectIssues,
+    };
   }
 
   async function readProjects() {
@@ -189,18 +212,26 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
     const profiles = all.profiles.value.profiles.flatMap((raw, index) => {
       try {
         const profile = namedProfile.parse(raw);
-        const { view, pool } = boardProfile(profile, all.profiles.effectiveGroups);
+        const { view, pool } = boardProfile(
+          profile,
+          all.profiles.effectiveGroups,
+        );
         api.profileSchema.parse(view);
         api.poolSchema.parse(pool);
         return [profile];
       } catch (error) {
-        const label = z.object({ name: z.string().min(1) }).safeParse(raw).data?.name;
-        profileIssues.push(`Profile ${label ?? `#${index + 1}`}: ${errorText(error)}`);
+        const label = z.object({ name: z.string().min(1) }).safeParse(raw)
+          .data?.name;
+        profileIssues.push(
+          `Profile ${label ?? `#${index + 1}`}: ${errorText(error)}`,
+        );
         return [];
       }
     });
     return {
-      ...all, projectIssues, profileIssues,
+      ...all,
+      projectIssues,
+      profileIssues,
       projects,
       profiles: { ...all.profiles, value: { ...all.profiles.value, profiles } },
     };
@@ -208,7 +239,9 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
 
   let settingsRead: ReturnType<typeof readSettings> | undefined;
   function settings() {
-    settingsRead ??= readSettings().finally(() => { settingsRead = undefined; });
+    settingsRead ??= readSettings().finally(() => {
+      settingsRead = undefined;
+    });
     return settingsRead;
   }
 
@@ -248,8 +281,10 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
     const profiles = all.profiles.value.profiles.map((entry) =>
       boardProfile(entry, effectiveProfileGroups),
     );
-    const rows = projectRows(all).filter(({ id }) =>
-      caller.planningProjects === null || caller.planningProjects.includes(id),
+    const rows = projectRows(all).filter(
+      ({ id }) =>
+        caller.planningProjects === null ||
+        caller.planningProjects.includes(id),
     );
     revision += 1;
     return {
@@ -264,7 +299,11 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       error: [
         ...all.profileIssues,
         ...Array.from(all.projectIssues).flatMap(([id, issue]) =>
-          caller.planningProjects === null || caller.planningProjects.includes(id) ? [issue] : []),
+          caller.planningProjects === null ||
+          caller.planningProjects.includes(id)
+            ? [issue]
+            : [],
+        ),
       ].join("\n"),
       quiet: false,
       activeWorkers: 0,
@@ -275,7 +314,11 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       usage: usageView(dispatch),
       projectLimitOverrides: Object.fromEntries(
         rows.flatMap(({ id, board, project }) => {
-          if (project.archived || !Object.hasOwn(dispatch.projectSlotOverrides, id)) return [];
+          if (
+            project.archived ||
+            !Object.hasOwn(dispatch.projectSlotOverrides, id)
+          )
+            return [];
           return [[board.key, dispatch.projectSlotOverrides[id]]];
         }),
       ),
@@ -311,10 +354,14 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       // A saved T3 title refines the generated Nucleus project badge once bound.
       repositoryBadges: Object.fromEntries(
         rows.flatMap(({ project, board }) => {
-          const fallback = generatedProjectBadge(board.name.trim() || board.key);
+          const fallback = generatedProjectBadge(
+            board.name.trim() || board.key,
+          );
           return project.repositories.map((repo) => [
             repo.path,
-            repo.hostProjectTitle?.trim() ? generatedProjectBadge(repo.hostProjectTitle) : fallback,
+            repo.hostProjectTitle?.trim()
+              ? generatedProjectBadge(repo.hostProjectTitle)
+              : fallback,
           ]);
         }),
       ),
@@ -332,7 +379,9 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       projects: rows.map(({ id, project, board }) => {
         plannerRevisions.set(id, all.projects.settings.revision);
         const planner = project.plannerClaim?.thread;
-        const rawArchive = project.archived ? all.projects.archives?.[id] : undefined;
+        const rawArchive = project.archived
+          ? all.projects.archives?.[id]
+          : undefined;
         const archive = rawArchive?.project === id ? rawArchive : undefined;
         return {
           project: {
@@ -356,7 +405,9 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
             value: all.dispatch.value.projectDefaultSlots,
             override: null,
           },
-          plannerLive: planner ? all.projects.verifiedPlanners?.[id]?.includes(planner) ?? null : null,
+          plannerLive: planner
+            ? (all.projects.verifiedPlanners?.[id]?.includes(planner) ?? null)
+            : null,
           plannerTicket: null,
           problems: [],
           archived: project.archived,
@@ -365,7 +416,9 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
                 archive: archive
                   ? {
                       actor: archive.actor,
-                      ...(archive.actorLabel ? { actorLabel: archive.actorLabel } : {}),
+                      ...(archive.actorLabel
+                        ? { actorLabel: archive.actorLabel }
+                        : {}),
                       reason: archive.reason,
                       atMs: archive.atMs,
                     }
@@ -379,16 +432,27 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
 
   async function planningProjects() {
     const [view, caller] = await Promise.all([readProjects(), session()]);
-    const rows = Object.entries(view.settings.value.projects).flatMap(([id, project]) =>
-      !project.archived && (caller.planningProjects === null || caller.planningProjects.includes(id))
-        ? [{ project, board: boardProject(keys.key(id), project) }] : [],
+    const rows = Object.entries(view.settings.value.projects).flatMap(
+      ([id, project]) =>
+        !project.archived &&
+        (caller.planningProjects === null ||
+          caller.planningProjects.includes(id))
+          ? [{ project, board: boardProject(keys.key(id), project) }]
+          : [],
     );
     return {
       projects: rows.map(({ board }) => board),
       canEditSettings: caller.canEditSettings,
-      repositoryBadges: Object.fromEntries(rows.flatMap(({ project, board }) =>
-        project.repositories.map(repo => [repo.path, generatedProjectBadge(repo.hostProjectTitle?.trim() || board.name.trim() || board.key)]),
-      )),
+      repositoryBadges: Object.fromEntries(
+        rows.flatMap(({ project, board }) =>
+          project.repositories.map((repo) => [
+            repo.path,
+            generatedProjectBadge(
+              repo.hostProjectTitle?.trim() || board.name.trim() || board.key,
+            ),
+          ]),
+        ),
+      ),
     };
   }
 
@@ -400,7 +464,11 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       const usage = await rust.profileUsage();
       return {
         ...boardProfileUsage(usage),
-        availability: boardSubscriptionAvailability([], usage.limitedGroups ?? {}, usage.fallbackGroups),
+        availability: boardSubscriptionAvailability(
+          [],
+          usage.limitedGroups ?? {},
+          usage.fallbackGroups,
+        ),
       };
     },
     "queue.capacity-state": async () => {
@@ -408,21 +476,29 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       const { heavySlots, totalSlots, plannerModel } = dispatch.value;
       return {
         revision: dispatch.revision,
-        effective: { ...capacityValues(dispatch.value), heavySlots, totalSlots },
+        effective: {
+          ...capacityValues(dispatch.value),
+          heavySlots,
+          totalSlots,
+        },
         plannerModel,
         changes: [],
       };
     },
     "queue.capacity": async (input: api.CapacityInput) => {
-      if (!("revision" in input)) throw new Error("Refresh Limits before saving.");
+      if (!("revision" in input))
+        throw new Error("Refresh Limits before saving.");
       const current = await rust.domain(dispatchSnapshot, "dispatch");
       if (current.revision !== input.revision)
-        throw new Error("Dispatch limits changed. Review the current values and edit again.");
+        throw new Error(
+          "Dispatch limits changed. Review the current values and edit again.",
+        );
       await rust.saveDomain(dispatchSnapshot, "dispatch", input.revision, {
         ...current.value,
         heavySlots: input.heavySlots ?? current.value.heavySlots,
         totalSlots: input.totalSlots ?? current.value.totalSlots,
-        projectDefaultSlots: input.projectLimit ?? current.value.projectDefaultSlots,
+        projectDefaultSlots:
+          input.projectLimit ?? current.value.projectDefaultSlots,
         plannerModel: input.plannerModel ?? current.value.plannerModel,
       });
       return { ok: true };
@@ -450,7 +526,11 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
               ? "stopped"
               : "paused"
             : "running";
-        if (input.dispatchHeld !== undefined && mode !== "paused" && mode !== "stopped")
+        if (
+          input.dispatchHeld !== undefined &&
+          mode !== "paused" &&
+          mode !== "stopped"
+        )
           mode = input.dispatchHeld ? "held" : "running";
         return { ...value, mode };
       });
@@ -470,9 +550,10 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       if (!Object.hasOwn(all.projects.settings.value.projects, id))
         throw new Error(`Project ${input.projectKey} is not registered.`);
       await editDispatch((value) => {
-        const projectSlotOverrides = input.limit === null
-          ? { ...value.projectSlotOverrides }
-          : { ...value.projectSlotOverrides, [id]: input.limit };
+        const projectSlotOverrides =
+          input.limit === null
+            ? { ...value.projectSlotOverrides }
+            : { ...value.projectSlotOverrides, [id]: input.limit };
         if (input.limit === null) delete projectSlotOverrides[id];
         return { ...value, projectSlotOverrides };
       });
@@ -493,6 +574,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       create?: boolean;
       requireUpToDateBase?: boolean;
       preMergeCheck?: string | null;
+      testTemp?: "ram" | "scratch";
     }) => {
       const id = keys.id(input.key);
       const saved = await editProjects((value) => {
@@ -504,7 +586,9 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
         const known = new Set(existing.repositories.map((repo) => repo.origin));
         if (
           input.repositories.length !== known.size ||
-          input.repositories.some((repo) => !repo.origin || !known.has(repo.origin))
+          input.repositories.some(
+            (repo) => !repo.origin || !known.has(repo.origin),
+          )
         )
           throw new Error(
             "Repositories register on a planner's first dispatch. Move one here from another project instead.",
@@ -515,6 +599,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
           ...(input.requireUpToDateBase !== undefined
             ? { requireUpToDateBase: input.requireUpToDateBase }
             : {}),
+          ...(input.testTemp !== undefined ? { testTemp: input.testTemp } : {}),
         };
         if (input.preMergeCheck !== undefined) {
           if (input.preMergeCheck === null) {
@@ -535,43 +620,74 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       if (!board) throw new Error("The engine did not keep that project.");
       return board;
     },
-    "project.management-preview": async (input: { key: string; target?: string }) => {
-      if (input.target) throw new RustUnsupported("Project reassignment preview");
+    "project.management-preview": async (input: {
+      key: string;
+      target?: string;
+    }) => {
+      if (input.target)
+        throw new RustUnsupported("Project reassignment preview");
       const id = keys.id(input.key);
-      const { project, digest, tasks, checkoutCleanups } = await rust.previewProjectRemoval(id);
+      const { project, digest, tasks, checkoutCleanups } =
+        await rust.previewProjectRemoval(id);
       const current = boardProject(input.key, project);
-      if (!current) throw new Error("The project has no repository for this board.");
+      if (!current)
+        throw new Error("The project has no repository for this board.");
       return {
-        project: current, target: null, digest, checkoutCleanups,
+        project: current,
+        target: null,
+        digest,
+        checkoutCleanups,
         tasks: tasks.map(({ taskId, version }) => ({ taskId, version })),
-        items: tasks.map(({ taskId, label }) => ({ kind: "task", id: taskId, label, shared: false })),
+        items: tasks.map(({ taskId, label }) => ({
+          kind: "task",
+          id: taskId,
+          label,
+          shared: false,
+        })),
       } satisfies api.ProjectManagementPreview;
     },
     "project.manage-remove": async (input: api.ProjectManageInput) => {
-      if (input.target || input.cancellationOperationId) throw new RustUnsupported("Project cancellation or reassignment");
+      if (input.target || input.cancellationOperationId)
+        throw new RustUnsupported("Project cancellation or reassignment");
       const id = keys.id(input.key);
-      const result = await rust.removeProject(id, { digest: input.digest, reason: input.reason });
+      const result = await rust.removeProject(id, {
+        digest: input.digest,
+        reason: input.reason,
+      });
       return {
-        key: input.key, reason: input.reason, removedAt: new Date(result.removedAtMs).toISOString(),
+        key: input.key,
+        reason: input.reason,
+        removedAt: new Date(result.removedAtMs).toISOString(),
         repositories: result.repositories,
       } satisfies api.ProjectTombstone;
     },
-    "project.set-planner": async (input: { key: string; agentId: string | null }) => {
-      if (input.agentId !== null) throw new RustUnsupported("Use nucleus planner.claim in the planner thread");
+    "project.set-planner": async (input: {
+      key: string;
+      agentId: string | null;
+    }) => {
+      if (input.agentId !== null)
+        throw new RustUnsupported(
+          "Use nucleus planner.claim in the planner thread",
+        );
       const id = keys.id(input.key);
       const revision = plannerRevisions.get(id);
-      if (!revision) throw new Error("Reopen the project to clear its planner.");
+      if (!revision)
+        throw new Error("Reopen the project to clear its planner.");
       const saved = await rust.clearPlanner(id, revision);
       const row = saved.settings.value.projects[id];
       const project = row && boardProject(input.key, row);
       if (!project) throw new Error("Project is no longer registered.");
       return project;
     },
-    "rust.project.archive": async (input: { project: string; archived: boolean }) => {
+    "rust.project.archive": async (input: {
+      project: string;
+      archived: boolean;
+    }) => {
       const id = keys.id(input.project);
       await editProjects((value) => {
         const project = value.projects[id];
-        if (!project) throw new Error(`Project ${input.project} is not registered.`);
+        if (!project)
+          throw new Error(`Project ${input.project} is not registered.`);
         return {
           projects: {
             ...value.projects,
@@ -587,26 +703,41 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       target: string;
       repository?: string;
     }) => {
-      if (!input.repository) throw new RustUnsupported("Moving a whole project");
+      if (!input.repository)
+        throw new RustUnsupported("Moving a whole project");
       const current = await rust.domain(projectsView, "projects");
       const sourceId = keys.id(input.source);
       const targetId = keys.id(input.target);
       const source = current.settings.value.projects[sourceId];
-      if (!source) throw new Error(`Project ${input.source} is not registered.`);
+      if (!source)
+        throw new Error(`Project ${input.source} is not registered.`);
       const repository = source.repositories.find(
-        (repo) => repo.origin === input.repository || repo.path === input.repository,
+        (repo) =>
+          repo.origin === input.repository || repo.path === input.repository,
       );
-      if (!repository) throw new Error(`${input.repository} is not in ${source.name}.`);
-      const saved = await rust.reassign(current.settings.revision, repository.origin, targetId);
+      if (!repository)
+        throw new Error(`${input.repository} is not in ${source.name}.`);
+      const saved = await rust.reassign(
+        current.settings.revision,
+        repository.origin,
+        targetId,
+      );
       const after = saved.settings.value.projects;
-      const target = after[targetId] && boardProject(keys.key(targetId), after[targetId]);
-      if (!target) throw new Error("The engine did not keep the destination project.");
-      const remaining = after[sourceId] && boardProject(keys.key(sourceId), after[sourceId]);
+      const target =
+        after[targetId] && boardProject(keys.key(targetId), after[targetId]);
+      if (!target)
+        throw new Error("The engine did not keep the destination project.");
+      const remaining =
+        after[sourceId] && boardProject(keys.key(sourceId), after[sourceId]);
       return { project: target, source: remaining ?? null, tombstone: null };
     },
     "project.reassign": async (input: { origin: string; project: string }) => {
       const current = await rust.domain(projectsView, "projects");
-      await rust.reassign(current.settings.revision, input.origin, keys.id(input.project));
+      await rust.reassign(
+        current.settings.revision,
+        input.origin,
+        keys.id(input.project),
+      );
       return { ok: true };
     },
     "host.list": async () => {
@@ -629,7 +760,9 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
             isDefault: true,
             versions: [],
             dependents: [],
-            removalBlockers: ["T3 is the engine's only host (Spec 070 ruling 5)."],
+            removalBlockers: [
+              "T3 is the engine's only host (Spec 070 ruling 5).",
+            ],
           },
         ],
         defaultHostKind: "t3code",
@@ -648,9 +781,13 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       await rust.saveDomain(storageView, "storage", current.settings.revision, {
         ...current.settings.value,
         ...(input.workRoot !== undefined ? { workRoot: input.workRoot } : {}),
-        ...(input.scratchRoot !== undefined ? { scratchRoot: input.scratchRoot } : {}),
+        ...(input.scratchRoot !== undefined
+          ? { scratchRoot: input.scratchRoot }
+          : {}),
         ...(input.logRoot !== undefined ? { logRoot: input.logRoot } : {}),
-        ...(input.buildsRoot !== undefined ? { buildsRoot: input.buildsRoot } : {}),
+        ...(input.buildsRoot !== undefined
+          ? { buildsRoot: input.buildsRoot }
+          : {}),
         ...(input.placement ? { placement: input.placement } : {}),
       });
       return storageState();
@@ -661,16 +798,21 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
   async function storageState() {
     const storage = await rust.storage();
     const { active, settings: stored } = storage;
-    const summarize = (copies: typeof storage.backups) => copies && ({
-      verified: copies.verified.length,
-      newestAt: copies.verified.map(copy => copy.createdAt).sort().at(-1) ?? null,
-      issues: copies.issues,
-    });
+    const summarize = (copies: typeof storage.backups) =>
+      copies && {
+        verified: copies.verified.length,
+        newestAt:
+          copies.verified
+            .map((copy) => copy.createdAt)
+            .sort()
+            .at(-1) ?? null,
+        issues: copies.issues,
+      };
     return {
       workRoot: active.workRoot,
       worktreesRoot: active.bargePaths?.worktrees ?? active.workRoot,
       ...(active.buildsRoot ? { buildsRoot: active.buildsRoot } : {}),
-      ...(stored.value.placement ?? active.placement
+      ...((stored.value.placement ?? active.placement)
         ? { placement: stored.value.placement ?? active.placement }
         : {}),
       ...(active.placement ? { activePlacement: active.placement } : {}),

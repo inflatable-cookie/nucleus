@@ -92,7 +92,7 @@ function row(
       key,
       name,
       version: 3,
-      
+
       repositories: repos,
       primary: repos[0]!,
       drain: null,
@@ -213,7 +213,11 @@ function harness(
       render = () =>
         h(
           QueryClientProvider,
-          { client: new QueryClient({ defaultOptions: { queries: { retry: false } } }) },
+          {
+            client: new QueryClient({
+              defaultOptions: { queries: { retry: false } },
+            }),
+          },
           h(PluginRpcProvider, {
             invoke: async () => assert.fail("the board reads nothing here"),
             children: h(
@@ -360,17 +364,26 @@ test("the empty name is held back with its reason and never sent; a repository c
 });
 
 test("the Rust board can move a project's first repository on its own", async () => {
-  const { MoveRepositoryConfirm } = await import("../client/project-editor/management");
+  const { MoveRepositoryConfirm } = await import(
+    "../client/project-editor/management"
+  );
   const primary = repo("acme/tools");
   const source = row("tools", "Tools", [primary, repo("acme/kit")]).project;
   let moves = 0;
-  const ui = mount(h((props) => props.children, {
-    children: h(MoveRepositoryConfirm, {
-      c: dark, repo: primary, source, target: "Site",
-      onMoveRepository: () => { moves += 1; },
-      onCancel: () => {},
+  const ui = mount(
+    h((props) => props.children, {
+      children: h(MoveRepositoryConfirm, {
+        c: dark,
+        repo: primary,
+        source,
+        target: "Site",
+        onMoveRepository: () => {
+          moves += 1;
+        },
+        onCancel: () => {},
+      }),
     }),
-  }));
+  );
   assert.equal(ui.query("Move all of Tools into Site"), undefined);
   ui.press("Move acme/tools into Site");
   assert.equal(moves, 1);
@@ -393,7 +406,12 @@ test("parking is retired: Settings → Projects has no Park or Unpark", async ()
       assert.doesNotMatch(ui.text(), /Parked/);
       ui.press(`Back to Projects`);
     }
-    assert.deepEqual(app.calls.filter(([method]) => method === "project.park" || method === "project.unpark"), []);
+    assert.deepEqual(
+      app.calls.filter(
+        ([method]) => method === "project.park" || method === "project.unpark",
+      ),
+      [],
+    );
   } finally {
     done(ui);
   }
@@ -484,7 +502,10 @@ test("Rust Settings opens a project without requesting owner candidates or showi
       "list renders with the Paseo host offline",
     );
     ui.press("Suite");
-    await settle(() => Boolean(ui.query("Project name")), "opened project is visible");
+    await settle(
+      () => Boolean(ui.query("Project name")),
+      "opened project is visible",
+    );
     assert.equal(candidateReads, 0);
     assert.doesNotMatch(ui.text(), /Couldn't load threads/);
     // The planner is shown by its saved id and is not reported gone; saved fields stay enabled.
@@ -539,7 +560,10 @@ test("Settings → Projects edits the up-to-date base toggle and pre-merge check
         },
       ]),
     });
-    assert.equal(ui.get("Up-to-date base").props.accessibilityState?.checked, true);
+    assert.equal(
+      ui.get("Up-to-date base").props.accessibilityState?.checked,
+      true,
+    );
     assert.equal(textOf(ui.get("Up-to-date base")), "On");
     assert.deepEqual(app.calls[0], [
       "project.upsert",
@@ -611,8 +635,60 @@ test("Settings → Projects edits the up-to-date base toggle and pre-merge check
     app.set({
       data: settingsOf([baseRow]),
     });
-    assert.equal(ui.get("Up-to-date base").props.accessibilityState?.checked, false);
+    assert.equal(
+      ui.get("Up-to-date base").props.accessibilityState?.checked,
+      false,
+    );
     assert.equal(app.calls[3]![1].requireUpToDateBase, false);
+  } finally {
+    done(ui);
+  }
+});
+
+test("a project keeps test temp on RAM or the scratch drive and says which it saved", async () => {
+  const baseRow = row("acowtancy", "Acowtancy", [repo("acme/acowtancy-v2")]);
+  const app = harness(settingsOf([baseRow]));
+  const ui = await app.mount(false);
+  try {
+    ui.press("Acowtancy");
+    // RAM is the default, so the placement is shown and nothing is written yet.
+    assert.equal(textOf(ui.get("Test temp, RAM")), "RAM");
+    assert.equal(ui.get("Test temp, RAM").props.accessibilityRole, "button");
+    assert.ok(ui.query("Test temp help"), "the explanation lives in (?)");
+    assert.equal(app.calls.length, 0);
+
+    ui.press("Test temp, RAM");
+    ui.press("Test temp: Scratch drive");
+    await settle(() => app.calls.length === 1, "scratch drive saved");
+    assert.deepEqual(app.calls[0], [
+      "project.upsert",
+      {
+        key: "acowtancy",
+        name: "Acowtancy",
+        repositories: [repo("acme/acowtancy-v2")],
+        testTemp: "scratch",
+      },
+    ]);
+    app.set({
+      data: settingsOf([
+        { ...baseRow, project: { ...baseRow.project, testTemp: "scratch" } },
+      ]),
+    });
+    assert.equal(textOf(ui.get("Test temp, Scratch drive")), "Scratch drive");
+
+    // Returning to RAM is sent too, because the stored placement is not the default.
+    ui.press("Test temp, Scratch drive");
+    ui.press("Test temp: RAM");
+    await settle(() => app.calls.length === 2, "ram saved");
+    assert.deepEqual(app.calls[1], [
+      "project.upsert",
+      {
+        key: "acowtancy",
+        name: "Acowtancy",
+        repositories: [repo("acme/acowtancy-v2")],
+        testTemp: "ram",
+      },
+    ]);
   } finally {
     done(ui);
   }
@@ -624,20 +700,27 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
   const contracts = await import("../shared/contracts");
   const requests: Array<{ method: string; path: string }> = [];
   let revision = 1;
-  let storedProjects: Record<string, {
-    name: string;
-    archived: boolean;
-    plannerClaim?: { thread: string; occurrence: string };
-    repositories: Array<{ origin: string; path: string; base: string }>;
-    requireUpToDateBase?: boolean;
-    preMergeCheck?: string;
-  }> = {
+  let storedProjects: Record<
+    string,
+    {
+      name: string;
+      archived: boolean;
+      plannerClaim?: { thread: string; occurrence: string };
+      repositories: Array<{ origin: string; path: string; base: string }>;
+      requireUpToDateBase?: boolean;
+      preMergeCheck?: string;
+    }
+  > = {
     alpha: {
       name: "Alpha",
       archived: false,
       plannerClaim: { thread: "planner-thread-1", occurrence: "claim-1" },
       repositories: [
-        { origin: "acme/alpha", path: "/workspace/user/Dev/alpha", base: "main" },
+        {
+          origin: "acme/alpha",
+          path: "/workspace/user/Dev/alpha",
+          base: "main",
+        },
       ],
     },
     beta: {
@@ -645,7 +728,11 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
       archived: false,
       repositories: [
         { origin: "acme/beta", path: "/workspace/user/Dev/beta", base: "main" },
-        { origin: "acme/beta-docs", path: "/workspace/user/Dev/beta-docs", base: "trunk" },
+        {
+          origin: "acme/beta-docs",
+          path: "/workspace/user/Dev/beta-docs",
+          base: "trunk",
+        },
       ],
     },
   };
@@ -671,9 +758,17 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
     if (path === "/session") {
       return json({ id: "op", canEditSettings: true, planningProjects: null });
     }
-    if (method === "GET" && /^\/settings\/(profiles|dispatch|hosts|storage)$/.test(path)) {
+    if (
+      method === "GET" &&
+      /^\/settings\/(profiles|dispatch|hosts|storage)$/.test(path)
+    ) {
       const domains = {
-        profiles: { value: { profiles: [] }, revision: "1", configured: true, effectiveGroups: {} },
+        profiles: {
+          value: { profiles: [] },
+          revision: "1",
+          configured: true,
+          effectiveGroups: {},
+        },
         dispatch: {
           value: {
             usage: "normal",
@@ -713,7 +808,11 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
           },
         },
       };
-      return json(Object.entries(domains).find(([key]) => path === `/settings/${key}`)?.[1]);
+      return json(
+        Object.entries(domains).find(
+          ([key]) => path === `/settings/${key}`,
+        )?.[1],
+      );
     }
     if (path === "/settings/projects" && method === "GET") {
       return json(projectsPayload());
@@ -728,7 +827,10 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
       revision++;
       return json(projectsPayload());
     }
-    if (path === "/settings/projects/alpha/clear-planner" && method === "POST") {
+    if (
+      path === "/settings/projects/alpha/clear-planner" &&
+      method === "POST"
+    ) {
       delete storedProjects.alpha!.plannerClaim;
       revision++;
       return json(projectsPayload());
@@ -741,7 +843,9 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
       };
       assert.equal(body.revision, String(revision));
       const from = Object.values(storedProjects).find((entry) =>
-        entry.repositories.some((candidate) => candidate.origin === body.origin),
+        entry.repositories.some(
+          (candidate) => candidate.origin === body.origin,
+        ),
       )!;
       const movedRepo = from.repositories.find(
         (candidate) => candidate.origin === body.origin,
@@ -817,10 +921,7 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
 
     // Clear claimed planner works and stays unclaimed after refresh.
     ui.press("Clear claimed planner");
-    await settle(
-      () => ui.text().includes("Unclaimed"),
-      "planner cleared",
-    );
+    await settle(() => ui.text().includes("Unclaimed"), "planner cleared");
 
     // Adding an unregistered repository shows the server rejection feedback.
     ui.press("Add repository, +");
@@ -833,7 +934,8 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
     );
     ui.press("Not saved help");
     await settle(
-      () => /Repositories register on a planner's first dispatch/.test(ui.text()),
+      () =>
+        /Repositories register on a planner's first dispatch/.test(ui.text()),
       "rejection detail shown in help popover",
     );
 

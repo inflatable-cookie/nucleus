@@ -21,7 +21,7 @@ use nucleus_hosts::{
 };
 use nucleus_store::{
     CheckoutObject, CriticalReviewFallback, DispatchMode, MergeAnswer, MergeBinding, MergeBlock,
-    MergeClaim, ParentDelivery, ParentResult, StoreError, TaskRow,
+    MergeClaim, ParentDelivery, ParentResult, StoreError, TaskRow, TestTempPlacement,
 };
 use nucleus_work::{
     Checkout, CheckoutEntry, CommitGraph, Retirement, RetirementStep, TerminalWorkspace, WorkError,
@@ -304,7 +304,14 @@ impl Service {
             if let Some(run) = task.run()
                 && let Some(directory) = found.as_deref()
             {
-                scratch::recover_test_temp(root, &run.launch().instance, directory, custody)?;
+                scratch::recover_test_temp(
+                    root,
+                    &run.launch().instance,
+                    directory,
+                    custody,
+                    scratch::ready_test_temp_area,
+                    |scratch| scratch::release_test_temp_with(root, scratch, None),
+                )?;
             }
             let test_temp = found
                 .as_deref()
@@ -1526,7 +1533,7 @@ impl Service {
             _ => None,
         };
         let (ticket_path, run_scratch, test_temp) = self
-            .reserve_run_scratch(&identity.id, checkout, &instance)
+            .reserve_run_scratch(&identity.id, checkout, &instance, route.test_temp)
             .await?;
         let scratch = run_scratch.path;
         let profile = &selected.native;
@@ -1739,8 +1746,9 @@ impl Service {
         }
         let prior = task.run().ok_or(ServiceError::Input)?;
         let instance = task.next_launch_instance()?;
+        let route = self.project_for(task.identity()).await?;
         let (ticket_path, run_scratch, test_temp) = self
-            .reserve_run_scratch(&task.identity().id, checkout, &instance)
+            .reserve_run_scratch(&task.identity().id, checkout, &instance, route.test_temp)
             .await?;
         let scratch = run_scratch.path;
         let assignment = if let Some(shard) = self.batch_execution(&task.identity().id).await?
@@ -1763,7 +1771,6 @@ impl Service {
             report_reminder(task, prior, &self.report_command, &ticket_path)
         }
         .with_scratch(&scratch, &test_temp);
-        let route = self.project_for(task.identity()).await?;
         let binding = self.checkout_binding(task.identity(), &route, checkout)?;
         let mut inputs =
             T3::prepare_report_reminder(prior, &binding, &instance, now_ms(), &assignment.text)?;
@@ -1815,6 +1822,7 @@ impl Service {
         task: &str,
         checkout: &Checkout<'_>,
         instance: &str,
+        placement: TestTempPlacement,
     ) -> Result<(PathBuf, scratch::RunScratch, PathBuf), ServiceError> {
         let ticket = ticket::path(self.storage.scratch(), instance);
         if ticket.starts_with(checkout.path()) {
@@ -1830,7 +1838,8 @@ impl Service {
                 if run_scratch.path.starts_with(&checkout_path) {
                     return Err(ServiceError::Ticket);
                 }
-                let test_temp = scratch::prepare_test_temp(root, &instance, &run_scratch.path)?;
+                let test_temp =
+                    scratch::prepare_test_temp(root, &instance, &run_scratch.path, placement)?;
                 Ok((run_scratch, test_temp))
             })
             .await?;

@@ -177,9 +177,9 @@ function PlanEditor({
       ? "The plan could not be refreshed. Save when it reads again."
       : stale
         ? "The plan changed. Reapply or reload before saving."
-      : !changed
-        ? "No changes to save."
-        : "";
+        : !changed
+          ? "No changes to save."
+          : "";
   const change = (patch: Partial<PlanEdit>) => {
     if (edit) onEdit(project.key, { ...edit, ...patch });
   };
@@ -444,7 +444,10 @@ function PlanEditor({
             <View
               accessibilityRole="alert"
               accessibilityLabel={`Plan changed for ${name}`}
-              style={{ ...panelBox, backgroundColor: toneWash(r.warning, r.section) }}
+              style={{
+                ...panelBox,
+                backgroundColor: toneWash(r.warning, r.section),
+              }}
             >
               <Text style={{ color: r.foreground, fontWeight: "600" }}>
                 The plan changed while you were editing
@@ -486,7 +489,10 @@ function PlanEditor({
           {edit ? (
             <View
               accessibilityLabel={`Draft plan for ${name}`}
-              style={{ ...panelBox, backgroundColor: toneWash(r.accent, r.section) }}
+              style={{
+                ...panelBox,
+                backgroundColor: toneWash(r.accent, r.section),
+              }}
             >
               <Text style={{ color: r.foreground, fontWeight: "600" }}>
                 Draft · based on version {edit.version}
@@ -1177,7 +1183,11 @@ export function PlanningTab({
         kind: "ready",
         ...parts,
         ...(kept
-          ? { attention: ["Plan may be out of date", parts.attention].filter(Boolean).join(" · ") }
+          ? {
+              attention: ["Plan may be out of date", parts.attention]
+                .filter(Boolean)
+                .join(" · "),
+            }
           : {}),
       },
     };
@@ -1208,13 +1218,18 @@ export function PlanningTab({
   const roadmapFor = (section: PlanSection) => {
     const project = section.project.key;
     const openLane = (lane: string) => onOpenLane(lane, project);
-    const closeLane = onCloseLane && ((lane: string, note: string) => onCloseLane(lane, project, note));
-    const reopenLane = onReopenLane && ((lane: string) => onReopenLane(lane, project));
+    const closeLane =
+      onCloseLane &&
+      ((lane: string, note: string) => onCloseLane(lane, project, note));
+    const reopenLane =
+      onReopenLane && ((lane: string) => onReopenLane(lane, project));
     return edits[project] ? (
       <PlanEditor
         section={section}
         leads={leads}
-        lanes={lanes.filter((lane) => !lane.project || lane.project === project)}
+        lanes={lanes.filter(
+          (lane) => !lane.project || lane.project === project,
+        )}
         edits={edits}
         saveErrors={saveErrors}
         selectedLane={selectedLaneProject === project ? selectedLane : ""}
@@ -1259,10 +1274,12 @@ export function PlanningTab({
     setChosen(null);
     onStep("plan");
   };
-  const laneTitle = lanes.find((lane) =>
-    lane.key === selectedLane &&
-    (!lane.project || lane.project === selectedLaneProject),
-  )?.title ?? selectedLane;
+  const laneTitle =
+    lanes.find(
+      (lane) =>
+        lane.key === selectedLane &&
+        (!lane.project || lane.project === selectedLaneProject),
+    )?.title ?? selectedLane;
   const laneCrumb = (
     <Breadcrumb
       c={c}
@@ -1384,144 +1401,144 @@ export function PlanningTab({
   return (
     <View style={{ flex: 1, minHeight: 0, flexDirection: "row" }}>
       <PaneSurfaceContext.Provider value={inbox.listSurface ?? "canvas"}>
-      <View
-        style={listStyle}
-        onLayout={
-          twoPane
-            ? undefined
-            : (event) => setDetailWidth(event.nativeEvent.layout.width)
-        }
-      >
         <View
-          accessibilityLabel="Planning header"
-          style={{
-            gap: space.sm,
-            paddingHorizontal: space.md,
-            paddingTop: space.md,
-            paddingBottom: space.sm,
-          }}
+          style={listStyle}
+          onLayout={
+            twoPane
+              ? undefined
+              : (event) => setDetailWidth(event.nativeEvent.layout.width)
+          }
         >
           <View
+            accessibilityLabel="Planning header"
             style={{
-              flexDirection: "row",
-              alignItems: "baseline",
-              justifyContent: "space-between",
-              gap: space.xs,
+              gap: space.sm,
+              paddingHorizontal: space.md,
+              paddingTop: space.md,
+              paddingBottom: space.sm,
             }}
           >
-            <Text
-              accessibilityRole="header"
+            <View
               style={{
-                color: c.foreground,
-                fontSize: type.section.fontSize,
-                lineHeight: type.section.lineHeight,
-                fontWeight: "600",
+                flexDirection: "row",
+                alignItems: "baseline",
+                justifyContent: "space-between",
+                gap: space.xs,
               }}
             >
-              Planning
-            </Text>
-            {sections.length > 0 && (
               <Text
+                accessibilityRole="header"
+                style={{
+                  color: c.foreground,
+                  fontSize: type.section.fontSize,
+                  lineHeight: type.section.lineHeight,
+                  fontWeight: "600",
+                }}
+              >
+                Planning
+              </Text>
+              {sections.length > 0 && (
+                <Text
+                  style={{
+                    ...muted(c),
+                    fontSize: type.metadata.fontSize,
+                    lineHeight: type.metadata.lineHeight,
+                  }}
+                >
+                  {sections.length}{" "}
+                  {sections.length === 1 ? "project" : "projects"}
+                </Text>
+              )}
+            </View>
+            <View style={{ ...row, flexWrap: "nowrap" }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <TextInput
+                  accessibilityLabel="Find lanes"
+                  value={query}
+                  onChangeText={setQuery}
+                  placeholder="Find lanes"
+                  placeholderTextColor={roles(c).muted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={{ ...controlFrame(c), ...controlText(c) }}
+                />
+              </View>
+              {searching ? (
+                <Button
+                  small
+                  c={c}
+                  text="Back to plan"
+                  label="Close lane search"
+                  onPress={clearSearch}
+                />
+              ) : (
+                <Button
+                  small
+                  c={c}
+                  text="Browse"
+                  label="Browse all lanes"
+                  onPress={() => setBrowse(true)}
+                />
+              )}
+            </View>
+            {searching && (
+              <View style={row}>
+                {Boolean(chosenScope.length) && (
+                  <Button
+                    small
+                    softPill
+                    c={c}
+                    text={laneFinderScopeLabel(projects, chosenScope)}
+                    label={`Search lanes in ${laneFinderScopeLabel(projects, chosenScope)}`}
+                    selected={!allScopeOn}
+                    onPress={() => setAllScope(false)}
+                  />
+                )}
+                <Button
+                  small
+                  softPill
+                  c={c}
+                  text="All projects"
+                  label="Search lanes in all projects"
+                  selected={allScopeOn}
+                  onPress={() => setAllScope(true)}
+                />
+              </View>
+            )}
+            {searching && (
+              <Text
+                accessibilityLabel="Lane search scope"
                 style={{
                   ...muted(c),
                   fontSize: type.metadata.fontSize,
                   lineHeight: type.metadata.lineHeight,
                 }}
               >
-                {sections.length}{" "}
-                {sections.length === 1 ? "project" : "projects"}
+                Searching{" "}
+                {scopeLabel === "All projects" ? "all projects" : scopeLabel}.{" "}
+                {query.trim()
+                  ? "Results match the title, aim or project."
+                  : "Every lane in scope is listed."}
               </Text>
             )}
           </View>
-          <View style={{ ...row, flexWrap: "nowrap" }}>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <TextInput
-                accessibilityLabel="Find lanes"
-                value={query}
-                onChangeText={setQuery}
-                placeholder="Find lanes"
-                placeholderTextColor={roles(c).muted}
-                autoCapitalize="none"
-                autoCorrect={false}
-                style={{ ...controlFrame(c), ...controlText(c) }}
-              />
-            </View>
-            {searching ? (
-              <Button
-                small
-                c={c}
-                text="Back to plan"
-                label="Close lane search"
-                onPress={clearSearch}
-              />
-            ) : (
-              <Button
-                small
-                c={c}
-                text="Browse"
-                label="Browse all lanes"
-                onPress={() => setBrowse(true)}
-              />
-            )}
-          </View>
-          {searching && (
-            <View style={row}>
-              {Boolean(chosenScope.length) && (
-                <Button
-                  small
-                  softPill
-                  c={c}
-                  text={laneFinderScopeLabel(projects, chosenScope)}
-                  label={`Search lanes in ${laneFinderScopeLabel(projects, chosenScope)}`}
-                  selected={!allScopeOn}
-                  onPress={() => setAllScope(false)}
-                />
-              )}
-              <Button
-                small
-                softPill
-                c={c}
-                text="All projects"
-                label="Search lanes in all projects"
-                selected={allScopeOn}
-                onPress={() => setAllScope(true)}
-              />
-            </View>
-          )}
-          {searching && (
-            <Text
-              accessibilityLabel="Lane search scope"
-              style={{
-                ...muted(c),
-                fontSize: type.metadata.fontSize,
-                lineHeight: type.metadata.lineHeight,
-              }}
-            >
-              Searching{" "}
-              {scopeLabel === "All projects" ? "all projects" : scopeLabel}.{" "}
-              {query.trim()
-                ? "Results match the title, aim or project."
-                : "Every lane in scope is listed."}
-            </Text>
-          )}
+          <ScrollView
+            accessibilityLabel={
+              searching ? "Lane search results" : "Planning plan"
+            }
+            style={{
+              flex: 1,
+              minHeight: 0,
+            }}
+            contentContainerStyle={
+              searching || drilled
+                ? { padding: space.md, gap: space.md }
+                : { paddingBottom: space.md }
+            }
+          >
+            {listBody}
+          </ScrollView>
         </View>
-        <ScrollView
-          accessibilityLabel={
-            searching ? "Lane search results" : "Planning plan"
-          }
-          style={{
-            flex: 1,
-            minHeight: 0,
-          }}
-          contentContainerStyle={
-            searching || drilled
-              ? { padding: space.md, gap: space.md }
-              : { paddingBottom: space.md }
-          }
-        >
-          {listBody}
-        </ScrollView>
-      </View>
       </PaneSurfaceContext.Provider>
       {twoPane && (
         <DetailScroll
