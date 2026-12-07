@@ -40,14 +40,6 @@ pub(super) fn routes() -> Router<Api> {
             "/v1/planner/board/revoke",
             get(board_revision).post(revoke_board),
         )
-        .route(
-            "/v1/planner/tasks/{id}/merge-hold/release",
-            post(retired_release_merge_hold),
-        )
-        .route(
-            "/v1/planner/tasks/{id}/merge-hold/amend",
-            post(retired_amend_merge_hold),
-        )
 }
 
 pub(super) fn cleanup_routes() -> Router<Api> {
@@ -269,11 +261,4 @@ fn removal_api_error(error: ServiceError) -> ApiError {
         ServiceError::Store(StoreError::Storage(error)) => error.into(),
         error => error.into(),
     }
-}
-
-async fn retired_release_merge_hold() -> ApiError {
-    ApiError::Retired("Use release.")
-}
-async fn retired_amend_merge_hold() -> ApiError {
-    ApiError::Retired("Use amend.")
 }

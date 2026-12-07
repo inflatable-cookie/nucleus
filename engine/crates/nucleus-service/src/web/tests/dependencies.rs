@@ -517,18 +517,8 @@ async fn retired_http_commands_refuse_with_replacement_pointers() {
         ),
         (
             "/v1/tasks/fixture/commands",
-            json!({"set_prerequisite_wait": {}}),
+            json!({"set_prerequisite_wait": {"version": 1, "waits_for": ["other#1"], "reason": "operator"}}),
             "Use set_dependencies.",
-        ),
-        (
-            "/v1/planner/tasks/fixture/merge-hold/release",
-            json!({}),
-            "Use release.",
-        ),
-        (
-            "/v1/planner/tasks/fixture/merge-hold/amend",
-            json!({}),
-            "Use amend.",
         ),
     ] {
         let response = post_as(&api, path, &BOARD_KEY, &body).await;

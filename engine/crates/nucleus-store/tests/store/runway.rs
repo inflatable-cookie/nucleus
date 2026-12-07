@@ -1008,36 +1008,6 @@ mod wave_loop {
             assert_eq!(store.lane_runway(PROJECT, LANE).unwrap().churn, task == 7);
         }
     }
-
-    #[test]
-    fn an_acknowledged_or_superseded_wake_cannot_send_after_settle() {
-        let scratch = tempfile::tempdir().unwrap();
-        let mut store = Store::open(&fixture_storage(scratch.path())).unwrap();
-        runway(&mut store, &[phase("Build")]);
-        store
-            .resume_lane_runway(
-                PROJECT,
-                LANE,
-                RunwayResumeAuthority::Operator {
-                    relayed: None,
-                    expected_gate_id: None,
-                },
-                OPERATOR,
-            )
-            .unwrap();
-        assert!(tick(&mut store, 300));
-        let idle = wake(&store).id;
-        linked(&mut store, "new-work", false);
-        assert_eq!(prepare(&mut store, &idle, 300 + SETTLE), None);
-        done(&mut store, "new-work");
-        assert!(tick(&mut store, 400 + SETTLE));
-        let end = wake(&store).id;
-        assert_ne!(idle, end);
-        store.acknowledge_lane_wakeup(PROJECT, &end, STAMP).unwrap();
-        assert_eq!(prepare(&mut store, &end, 400 + 2 * SETTLE), None);
-        assert!(!tick(&mut store, 400 + 2 * SETTLE + RESPONSE));
-        assert!(store.next_tell().unwrap().is_none());
-    }
 }
 
 #[test]

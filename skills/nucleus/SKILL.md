@@ -32,9 +32,9 @@ Dispatch, scope changes and outward actions need their own authority.
   valid way to work.
 - Wakes arrive in this planner thread. Read lane wakeups in `attention_list`
   (`laneWakeups`) or the running lane's runway, and milestone wakeups in
-  `milestone.get` or `attention_list`. Acknowledge a handled lane wakeup with
-  `lane.wakeup.acknowledge [PROJECT] ID`; a superseded one needs no
-  acknowledgement.
+  `milestone.get` or `attention_list`. A lane wake settles when you act on its
+  lane, through any lane command or a lane-tagged `task.add`. There is no
+  acknowledgement command.
 - Order work across repositories with `dependsOn: ['other-project#N']` on the
   task. No command moves a lane to another project: `lane.put` the text on the
   successor and build its runway there.

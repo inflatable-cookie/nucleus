@@ -1406,6 +1406,9 @@ fn parse_shard_command(
         return Err(ApiError::Invalid);
     }
     if let Some(object) = input.as_object_mut() {
+        // `complete` is the engine's internal name for done, and
+        // `set_prerequisite_wait` is still a live dependency variant. Refuse
+        // both body keys so a retired caller cannot reach those commands.
         if object.contains_key("complete") {
             return Err(ApiError::Retired("Use done."));
         }

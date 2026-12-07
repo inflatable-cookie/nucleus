@@ -1,0 +1,1 @@
+Operator administration commands (`projects.*`, `project.update`, `project.reassign`, `project.clear-planner`, `project.remove*`, `dispatch.*`, `hosts.*`, `storage.*`, `board.revoke*`, `profiles.*`, `mcp.token.*`) are hidden from `nucleus --help`. They still run, and `nucleus help --all` lists them.

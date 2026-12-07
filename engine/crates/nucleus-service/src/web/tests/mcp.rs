@@ -262,7 +262,6 @@ async fn mcp_protocol_handshake_catalog_auth_and_http_boundary() {
         "lane_runway_set",
         "lane_phase_done",
         "lane_pause",
-        "lane_wakeup_acknowledge",
         "milestone_list",
         "milestone_get",
         "milestone_add",
@@ -1740,30 +1739,22 @@ async fn http_and_mcp_milestone_parity_and_token_standing() {
     let replay = call_tool(&api, &token, "milestone_lanes", add).await;
     assert_eq!(replay["structuredContent"]["receipt"]["replayed"], true);
 
-    for (name, replacement) in [
-        ("milestone_edit", "milestone_lanes"),
-        ("milestone_activate", "milestone_add"),
-        ("milestone_reopen", "lane_status"),
-        ("milestone_lane_add", "milestone_lanes"),
-        ("milestone_lane_remove", "milestone_lanes"),
-        ("milestone_wakeups", "attention_list"),
-        ("milestone_wakeup_acknowledge", "attention_list"),
-    ] {
-        let response = post_mcp(
-            &api,
-            Some(&token),
-            &json!({
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name}
-            }),
-        )
-        .await;
-        let refused = json_body(response).await;
-        let message = refused["error"]["message"].as_str().unwrap();
-        assert!(
-            message.contains(replacement) && message.lines().count() == 1,
-            "{refused}"
-        );
-    }
+    // Removed tools now fail as unknown; one representative proves the path.
+    let response = post_mcp(
+        &api,
+        Some(&token),
+        &json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "milestone_edit"}
+        }),
+    )
+    .await;
+    let refused = json_body(response).await;
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("unknown tool")),
+        "{refused}"
+    );
 
     let cancelled = call_tool(
         &api,
@@ -2022,29 +2013,6 @@ async fn mcp_milestone_cut2_exposes_wakeups_attention_and_close() {
             .unwrap()
             .contains("stale_attempt")
     );
-}
-
-#[tokio::test]
-async fn retired_mcp_tools_refuse_with_replacement_pointers() {
-    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
-    let api = router(
-        Arc::new(service),
-        [Controller {
-            credential: BOARD_KEY,
-            authority: Authority::Operator {
-                actor: "fixture".into(),
-            },
-        }],
-    );
-    let (_, token) = create_mcp_token(&api, "retired-test").await;
-    for (name, pointer) in [
-        ("task_complete", "Use task_done."),
-        ("task_set_prerequisite_wait", "Use task_set_dependencies."),
-    ] {
-        let result = call_tool(&api, &token, name, json!({})).await;
-        assert_eq!(result["isError"], true);
-        assert_eq!(result["content"][0]["text"], pointer);
-    }
 }
 
 #[tokio::test]

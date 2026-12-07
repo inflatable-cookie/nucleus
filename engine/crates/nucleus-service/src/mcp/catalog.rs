@@ -24,7 +24,6 @@ const KNOWN_TOOLS: &[&str] = &[
     "lane_runway_set",
     "lane_phase_done",
     "lane_pause",
-    "lane_wakeup_acknowledge",
     "milestone_list",
     "milestone_get",
     "milestone_add",
@@ -54,33 +53,12 @@ const KNOWN_TOOLS: &[&str] = &[
     "task_demote",
     "task_recheck",
     "task_done",
-    "task_complete",
     "task_set_dependencies",
-    "task_set_prerequisite_wait",
 ];
 
 #[must_use]
 pub(super) fn is_known_tool(name: &str) -> bool {
     KNOWN_TOOLS.contains(&name)
-}
-
-pub(super) fn retired_milestone_tool(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "milestone_edit" => {
-            "Use milestone_lanes for membership or milestone_cancel and milestone_add for a new scope."
-        }
-        "milestone_lane_add" | "milestone_lane_remove" => {
-            "Use milestone_lanes with action add or remove."
-        }
-        "milestone_activate" => "milestone_add opens the milestone automatically.",
-        "milestone_reopen" => {
-            "Use lane_status open on a member to resume work, or milestone_lanes to edit an open milestone."
-        }
-        "milestone_wakeups" | "milestone_wakeup_acknowledge" => {
-            "Use attention_list to read milestone wakeups. Milestone actions settle them."
-        }
-        _ => return None,
-    })
 }
 
 fn tool(name: &str, description: &str, input_schema: Value, read_only: bool) -> Value {
@@ -147,20 +125,6 @@ fn runway_items_schema() -> Value {
             "additionalProperties": false
         }
     })
-}
-
-fn lane_wake_tools() -> Vec<Value> {
-    vec![tool(
-        "lane_wakeup_acknowledge",
-        "Acknowledge a lane wakeup from attention_list after handling it. This records handling only.",
-        json!({
-            "type": "object",
-            "properties": { "project": project_prop(), "id": { "type": "string" } },
-            "required": ["project", "id"],
-            "additionalProperties": false
-        }),
-        false,
-    )]
 }
 
 fn runway_tools() -> impl Iterator<Item = Value> {
@@ -305,7 +269,6 @@ pub(super) fn definitions() -> Vec<Value> {
     let mut tools = discovery_tools();
     tools.extend(planning_write_tools());
     tools.extend(runway_tools());
-    tools.extend(lane_wake_tools());
     tools.extend(milestone_tools());
     tools.extend(task_control_tools());
     tools

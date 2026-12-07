@@ -79,8 +79,9 @@ a drained runway never closes the lane by itself.
 
    Wakes use the existing lane-wakeup delivery: one pending notice per lane, a
    60-second settle, a recheck before sending, and no wake for a change caused
-   by that planner thread's own command. Acknowledgement and uncertain-send
-   rules are unchanged.
+   by that planner thread's own command. There is no acknowledgement command:
+   a wake settles when the planner acts on its lane, as rule 6 describes.
+   Uncertain-send rules are unchanged.
 5. **The digest.** A wake carries a compact digest:
    - the lane, its `doneWhen`, and the current phase with its intent;
    - each task finished since the last wake, with its reference, state, PR and
