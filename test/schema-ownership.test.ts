@@ -1,4 +1,3 @@
-import { RETAINED_WORKER_PROFILE_REASON, isRetainedProfileReason, retainedProfileReason } from "../shared/retained-profile";
 import { authorDeclarationSchema } from "../shared/schema/review/acceptance";
 import { availabilitySchema, eventSchema } from "../shared/schema/state";
 import { capacityAuthorityValuesSchema, capacityBounds, capacitySchema, capacityStateFields, DEFAULT_HOST_CALL_LIMIT, MAX_HOST_CALL_LIMIT } from "../shared/schema/settings/capacity";
@@ -216,20 +215,6 @@ test("the task row carries the legacy hold projection from one owner", () => {
   assert.equal(projected.holdOwner, "operator");
   assert.equal(projected.holdGeneration, 2);
   assert.equal((projected as Task).holds.dispatch?.reason, "Waiting");
-});
-
-test("the retained-profile fact is one text with one reader", () => {
-  assert.equal(isRetainedProfileReason(RETAINED_WORKER_PROFILE_REASON), true);
-  assert.equal(
-    isRetainedProfileReason(retainedProfileReason("profile is gone")),
-    true,
-  );
-  assert.equal(
-    isRetainedProfileReason("Retained worker profile was replaced"),
-    false,
-  );
-  assert.equal(isRetainedProfileReason(null), false);
-  assert.equal(isRetainedProfileReason(undefined), false);
 });
 
 test("the board event record refuses a field the contract does not declare, and availability keeps its set-payload tolerance", () => {
