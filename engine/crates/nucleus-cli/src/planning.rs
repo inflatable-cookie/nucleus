@@ -3,7 +3,9 @@ use std::{io, path::PathBuf};
 use clap::{Args, Subcommand};
 use nucleus_core::{AuthorDeclaration, Head, profiles::Complexity};
 use nucleus_store::Projects;
-use nucleus_store::planning::{DecisionInput, DecisionOption, MAX_TEXT_BYTES, PlanLane, valid_key};
+use nucleus_store::planning::{
+    DecisionInput, DecisionOption, Horizon, MAX_TEXT_BYTES, PlanLane, valid_key,
+};
 use reqwest::{Method, Url};
 use serde_json::{Map, Value, json};
 
@@ -289,10 +291,10 @@ pub(super) enum PlanLaneAction {
         #[arg(long)]
         ticket: PathBuf,
     },
-    /// Create or edit a lane. Read its Markdown from stdin. Use version 0 to create.
+    /// Create or edit a lane, its plan fields and optional runway. Read Markdown from stdin. Use version 0 to create.
     #[command(
         name = "lane.put",
-        override_usage = "nucleus lane.put [PROJECT] <KEY> <VERSION> <TITLE> <AIM> [--runway <PATH>]\n       nucleus lane.put <PROJECT> <KEY> <VERSION> --ticket <PATH>"
+        override_usage = "nucleus lane.put [OPTIONS] [PROJECT] <KEY> <VERSION> <TITLE> <AIM>\n       nucleus lane.put <PROJECT> <KEY> <VERSION> --ticket <PATH>"
     )]
     LanePut {
         #[arg(required = true, num_args = 1..=5, hide = true)]
@@ -302,6 +304,15 @@ pub(super) enum PlanLaneAction {
         /// Read the upcoming runway from a JSON array file.
         #[arg(long, conflicts_with = "ticket", value_name = "PATH")]
         runway: Option<PathBuf>,
+        /// Plan horizon for this lane (`now`, `next` or `later`).
+        #[arg(long, conflicts_with = "ticket", value_parser = parse_horizon)]
+        horizon: Option<Horizon>,
+        /// Concrete completion criterion for this lane.
+        #[arg(long, conflicts_with = "ticket", value_name = "TEXT")]
+        done_when: Option<String>,
+        /// Short current status note for this lane.
+        #[arg(long, conflicts_with = "ticket", value_name = "TEXT")]
+        status_note: Option<String>,
     },
 }
 
@@ -528,7 +539,7 @@ pub(super) enum ItemAction {
     ItemPromote {
         #[arg(required = true, num_args = 1..=2, hide = true)]
         args: Vec<String>,
-        /// Complexity for a papercut. Leads name it in the brief.
+        /// Task complexity level (sets or overrides complexity for leads and papercuts).
         #[arg(long, value_parser = parse_complexity)]
         complexity: Option<Complexity>,
         /// Registered owner/repo to use for the task.
@@ -952,7 +963,14 @@ impl PlanLaneAction {
                 )
             }
             Self::LaneGet { .. } => return Err("use an authenticated report ticket".into()),
-            Self::LanePut { args, runway, .. } => {
+            Self::LanePut {
+                args,
+                runway,
+                horizon,
+                done_when,
+                status_note,
+                ..
+            } => {
                 let (project, [key, version, title, aim]) = project_and_args(args)?;
                 let version = version.parse::<u64>()?;
                 let mut body = json!({
@@ -961,6 +979,15 @@ impl PlanLaneAction {
                 if let Some(path) = runway {
                     let text = stdin_text_from(std::fs::File::open(path)?)?;
                     body["runway"] = json!(serde_json::from_str::<Vec<Value>>(&text)?);
+                }
+                if let Some(horizon) = horizon {
+                    body["horizon"] = json!(horizon);
+                }
+                if let Some(done_when) = done_when {
+                    body["doneWhen"] = json!(done_when);
+                }
+                if let Some(status_note) = status_note {
+                    body["statusNote"] = json!(status_note);
                 }
                 (
                     Method::PUT,
@@ -1571,6 +1598,10 @@ pub(super) fn segment(value: &str) -> Result<&str> {
     valid_key(value)
         .then_some(value)
         .ok_or_else(|| "invalid planning key or record ID".into())
+}
+
+fn parse_horizon(value: &str) -> std::result::Result<Horizon, String> {
+    serde_json::from_value(Value::String(value.into())).map_err(|_| "use now, next or later".into())
 }
 
 fn parse_complexity(value: &str) -> std::result::Result<Complexity, String> {

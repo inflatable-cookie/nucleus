@@ -1,0 +1,1 @@
+Allow one-call `lane.put` plan metadata, combined `item.promote` lane and complexity flags, leaner `reportLane` and `profileRequests` brief front matter, and `--author-model` flags on `declare-author-models`.

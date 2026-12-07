@@ -115,7 +115,11 @@ async fn report_only_admits_an_attached_lane_and_proves_the_planning_pin() {
         (BRIEF.replace("  reportLane: qa\n", ""), "multiple lanes"),
         (
             BRIEF.replace("  reportLane: qa", "  reportLane: elsewhere"),
-            "must also be attached",
+            "not in the task's project",
+        ),
+        (
+            BRIEF.replace("  reportOnly: true\n", "  reportOnly: false\n"),
+            "requires queue.reportOnly: true",
         ),
         (
             BRIEF.replace("  reportLane: qa", "  reportLane: qa\n  interactive: true"),
@@ -1687,4 +1691,24 @@ async fn report_lane_routes_accept_240_byte_registry_project_id_and_enforce_cred
         .unwrap();
     assert_eq!(stored.version, 2);
     assert_eq!(stored.document.document, "worker edit at 240");
+}
+
+#[tokio::test]
+async fn report_lane_alone_admits_report_only_task_with_delivery_lane() {
+    let fixture = ReportFixture::new().await;
+    let tasks = format!("/v1/planning/{PROJECT}/tasks");
+    let brief = "---\ntitle: Implied report\nqueue:\n  complexity: low\n  reportLane: qa\n---\nDeliver to qa.";
+    let response = post_as(&fixture.api, &tasks, &BOARD_KEY, &json!({"brief": brief})).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let body = json_body(response).await;
+    let id = body["identity"]["id"].as_str().unwrap();
+    let row = fixture.service.task(id).await.unwrap();
+    let report = row.task.report_task().expect("reportOnly implied");
+    assert_eq!(report.lane.as_deref(), Some("qa"));
+    assert_eq!(
+        nucleus_core::profiles::BriefPolicy::parse(&row.task.brief().text)
+            .unwrap()
+            .lanes(),
+        ["qa"]
+    );
 }

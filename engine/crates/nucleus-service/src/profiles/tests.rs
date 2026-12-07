@@ -166,7 +166,7 @@ async fn configured_profiles_participate_in_work_review_and_groups() {
             entry: Entry::Brief,
             origin_thread: None,
         },
-        "---\nqueue:\n  complexity: very_high\n  profileRequests:\n    worker: {profileId: sol, reason: build, required: true}\n    reviewer: {profileId: sol-alternate, reason: review}\n---\nFixture brief".into(),
+        "---\nqueue:\n  complexity: very_high\n  profileRequests:\n    worker: {profileId: sol, reason: build, required: true}\n    reviewer: {profileId: sol-alternate, reason: review, required: false}\n---\nFixture brief".into(),
         None,
     );
     assert_eq!(
@@ -1930,4 +1930,99 @@ async fn paused_reserved_reminders_reselect_from_stored_rows_unless_required() {
         native.abort();
         forge.abort();
     }
+}
+
+#[tokio::test]
+async fn profile_request_without_required_flag_is_required_by_default() {
+    let (forge, forge_server) = serve_forge(Router::new()).await;
+    let (_home, mut service) = fixture(forge);
+    let (host, native_server) = crate::tests::native_fixture(|request| {
+        native_response(
+            request,
+            std::path::Path::new("/fixture"),
+            &mut NativeRuns::default(),
+        )
+    })
+    .await;
+    service.host = host;
+    service.state.lock().await.settings.profiles = Some(configured_profiles());
+    let host = service.host.fixture_pass();
+    let mut observation = Observation {
+        host: Observed::Unknown,
+        forge: Observed::Known(Forge::Absent),
+        workspace: Observed::Known(Workspace::Absent),
+    };
+    let mut task = Task::new(
+        Identity {
+            id: "default-required".into(),
+            reference: "default-required".into(),
+            repository: REPOSITORY.into(),
+            base: "main".into(),
+            entry: Entry::Brief,
+            origin_thread: None,
+        },
+        "---\nqueue:\n  complexity: very_high\n  profileRequests:\n    worker: {profileId: sol, reason: build}\n    reviewer: {profileId: sol-alternate, reason: review}\n---\nFixture brief".into(),
+        None,
+    );
+    assert_eq!(
+        task.reconcile(&observation),
+        Action::Advance(Phase::Working)
+    );
+    let LaunchSelection::Profile(worker) = service
+        .select_launch(&task, &observation, Role::Worker, &host)
+        .await
+        .unwrap()
+    else {
+        panic!("expected a worker");
+    };
+    assert_eq!(worker.intent.profile().id, "sol");
+    let instance = worker.intent.instance().to_owned();
+    let bearer = task
+        .reserve_grouped_launch(
+            &observation,
+            LaunchInputs {
+                scratch: None,
+                thread: "worker-default-required".into(),
+                input: "fixture wire".into(),
+                started_at: 1,
+            },
+            &[7; 32],
+            Some(worker.intent),
+            "fixture-group".into(),
+        )
+        .unwrap();
+    task.record_send(&instance, 2).unwrap();
+    let pr = PullRequest {
+        url: format!("https://github.com/{REPOSITORY}/pull/1"),
+        head: service.fixture().start.clone(),
+    };
+    task.record_report(
+        &instance,
+        bearer.as_bytes(),
+        Report::Work(pr.clone().into()),
+    )
+    .unwrap();
+    observation.host = Observed::Known(Host::Current {
+        instance,
+        state: RunState::Ended,
+    });
+    observation.workspace = Observed::Known(Workspace::Clean(pr.head.clone()));
+    observation.forge = Observed::Known(Forge::Open {
+        pr,
+        checks: CheckState::Ready,
+    });
+    assert_eq!(
+        task.reconcile(&observation),
+        Action::Advance(Phase::Reviewing)
+    );
+    let LaunchSelection::Profile(reviewer) = service
+        .select_launch(&task, &observation, Role::Reviewer, &host)
+        .await
+        .unwrap()
+    else {
+        panic!("expected required reviewer");
+    };
+    assert_eq!(reviewer.intent.profile().id, "sol-alternate");
+    native_server.abort();
+    forge_server.abort();
 }

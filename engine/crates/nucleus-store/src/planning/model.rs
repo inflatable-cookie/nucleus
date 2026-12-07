@@ -57,6 +57,22 @@ pub struct LaneDocument {
     pub document: String,
 }
 
+/// Optional plan fields updated per field alongside a single-lane write.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LanePlanFields {
+    pub horizon: Option<Horizon>,
+    pub done_when: Option<String>,
+    pub status_note: Option<String>,
+}
+
+impl LanePlanFields {
+    /// Whether no plan fields were supplied for this write.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.horizon.is_none() && self.done_when.is_none() && self.status_note.is_none()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum LaneDisposition {

@@ -231,7 +231,11 @@ enum TaskUpdateAction {
     /// Record the author models for an unlaunched review entry.
     DeclareAuthorModels {
         id: String,
-        file: PathBuf,
+        /// Concrete provider/model used by the PR author. Repeat for multiple models.
+        #[arg(long = "author-model", value_name = "PROVIDER/MODEL")]
+        author_models: Vec<String>,
+        #[arg(hide = true)]
+        legacy_file: Option<PathBuf>,
         /// The operator's exact words, when relaying them.
         #[arg(long)]
         relayed: Option<String>,
@@ -1033,10 +1037,23 @@ impl TaskControlAction {
 impl TaskUpdateAction {
     fn request(self) -> Result<(Method, String, Option<Value>)> {
         match self {
-            Self::DeclareAuthorModels { id, file, relayed } => command_path(
-                &id,
-                json!({ "declareAuthorModels": planning::read_author_declaration(file)?, "relayed": relayed }),
-            ),
+            Self::DeclareAuthorModels {
+                id,
+                author_models,
+                legacy_file,
+                relayed,
+            } => {
+                if legacy_file.is_some() {
+                    return Err("Use --author-model provider/model instead of a JSON file.".into());
+                }
+                if author_models.is_empty() {
+                    return Err("Pass at least one --author-model provider/model flag.".into());
+                }
+                command_path(
+                    &id,
+                    json!({ "declareAuthorModels": author_models, "relayed": relayed }),
+                )
+            }
             Self::Amend {
                 id,
                 relayed,

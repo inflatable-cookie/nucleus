@@ -150,9 +150,7 @@ impl Store {
         input.version = next_version(current.version, input.version)?;
         let mut keys = BTreeSet::new();
         for entry in &input.lanes {
-            // Match the board's 300 UTF-16 code unit limit (Spec 041).
-            if entry.done_when.contains(['\r', '\n'])
-                || entry.done_when.encode_utf16().nth(300).is_some()
+            if !valid_done_when(&entry.done_when)
                 || !keys.insert(&entry.key)
                 || read::<Lane>(&tx, LaneRecord, project, &entry.key)?.is_none()
             {
@@ -256,10 +254,39 @@ impl Store {
         runway: Option<&[RunwayItemInput]>,
         stamp: WriteAt<'_>,
     ) -> Result<Lane, StoreError> {
+        self.put_lane_with_options(
+            project,
+            key,
+            version,
+            document,
+            &LanePlanFields::default(),
+            runway,
+            stamp,
+        )
+    }
+
+    /// Save the lane document, update any supplied plan fields (last write wins
+    /// per field, without a plan version), and replace its upcoming runway in
+    /// one transaction.
+    ///
+    /// # Errors
+    /// Returns an error if any edit is invalid, stale, or fails to commit.
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_lane_with_options(
+        &mut self,
+        project: &str,
+        key: &str,
+        version: u64,
+        document: LaneDocument,
+        plan_fields: &LanePlanFields,
+        runway: Option<&[RunwayItemInput]>,
+        stamp: WriteAt<'_>,
+    ) -> Result<Lane, StoreError> {
         if !valid_key(key)
             || document.title.trim().is_empty()
             || document.aim.trim().is_empty()
             || document.document.len() > MAX_TEXT_BYTES
+            || !plan_fields.done_when.as_deref().is_none_or(valid_done_when)
         {
             return Err(StoreError::PlanningInput);
         }
@@ -272,6 +299,32 @@ impl Store {
             disposition: current.map_or_else(LaneDisposition::default, |lane| lane.disposition),
         };
         save(&tx, LaneRecord, project, key, "put", &lane, stamp)?;
+        if !plan_fields.is_empty() {
+            let mut plan: Plan = read(&tx, PlanRecord, project, project)?.unwrap_or_default();
+            plan.version = plan
+                .version
+                .checked_add(1)
+                .ok_or(StoreError::PlanningConflict)?;
+            if let Some(existing) = plan.lanes.iter_mut().find(|entry| entry.key == key) {
+                if let Some(horizon) = plan_fields.horizon {
+                    existing.horizon = horizon;
+                }
+                if let Some(done_when) = &plan_fields.done_when {
+                    existing.done_when.clone_from(done_when);
+                }
+                if let Some(status_note) = &plan_fields.status_note {
+                    existing.status_note.clone_from(status_note);
+                }
+            } else {
+                plan.lanes.push(PlanLane {
+                    key: key.into(),
+                    horizon: plan_fields.horizon.unwrap_or(Horizon::Now),
+                    done_when: plan_fields.done_when.clone().unwrap_or_default(),
+                    status_note: plan_fields.status_note.clone().unwrap_or_default(),
+                });
+            }
+            save(&tx, PlanRecord, project, project, "set", &plan, stamp)?;
+        }
         if let Some(upcoming) = runway {
             replace_runway(&tx, project, key, upcoming, stamp)?;
         }
@@ -1006,6 +1059,11 @@ fn validate_item(content: &ItemContent) -> Result<(), StoreError> {
         return Err(StoreError::PlanningInput);
     }
     Ok(())
+}
+
+fn valid_done_when(done_when: &str) -> bool {
+    // Match the board's 300 UTF-16 code unit limit (Spec 041).
+    !done_when.contains(['\r', '\n']) && done_when.encode_utf16().nth(300).is_none()
 }
 
 #[must_use]

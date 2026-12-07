@@ -1549,3 +1549,244 @@ async fn consolidated_cli_sends_commands_and_requires_relay_for_operator_hold() 
     server.abort();
     let _ = server.await;
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end CLI coverage for one-call lane authoring, promotion, reportLane and author-model flags"
+)]
+async fn cleanup_c3_cli_covers_lane_put_item_promote_report_lane_and_author_models() {
+    let (home, server, address, key) = planning_cli_server().await;
+    let run = |args: &[&str], input: Option<&str>| {
+        planning_cli(
+            address,
+            key,
+            args.iter().map(|arg| (*arg).to_owned()).collect(),
+            input.map(str::to_owned),
+        )
+    };
+    let ok = |out: std::process::Output| -> serde_json::Value {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+
+    // 1. One-call lane creation with horizon, done-when, status-note, runway, and no plan version.
+    let runway_file = home.path().join("c3-runway.json");
+    fs::write(
+        &runway_file,
+        r#"[{"type":"phase","title":"Wave 1","intent":"Ship C3"}]"#,
+    )
+    .unwrap();
+    let created = ok(run(
+        &[
+            "lane.put",
+            "fixture",
+            "c3",
+            "0",
+            "Cleanup C3",
+            "Streamline authoring",
+            "--horizon",
+            "next",
+            "--done-when",
+            "CLI and admission pass",
+            "--status-note",
+            "Initial",
+            "--runway",
+            runway_file.to_str().unwrap(),
+        ],
+        Some("# Cleanup C3"),
+    )
+    .await);
+    assert_eq!(created["version"], 1);
+
+    // Partial update preserves horizon and doneWhen while updating statusNote.
+    let updated = ok(run(
+        &[
+            "lane.put",
+            "fixture",
+            "c3",
+            "1",
+            "Cleanup C3",
+            "Streamline authoring",
+            "--status-note",
+            "In progress",
+        ],
+        Some("# Cleanup C3 v2"),
+    )
+    .await);
+    assert_eq!(updated["version"], 2);
+    let plan = ok(run(&["plan.get", "fixture"], None).await);
+    assert_eq!(plan["version"], 2);
+    assert_eq!(
+        plan["lanes"][0],
+        json!({
+            "key": "c3",
+            "horizon": "next",
+            "doneWhen": "CLI and admission pass",
+            "statusNote": "In progress"
+        })
+    );
+    assert_eq!(
+        ok(run(&["lane.runway.get", "fixture", "c3"], None).await)["state"],
+        "ready"
+    );
+
+    // 2. One-call item.promote --lane X --complexity C for both leads and papercuts.
+    let lead = ok(run(
+        &["item.add", "fixture", "lead", "Lead work"],
+        Some("Implement lead via CLI."),
+    )
+    .await);
+    let lead_id = lead["id"].as_str().unwrap();
+    let promoted_lead = ok(run(
+        &[
+            "item.promote",
+            "fixture",
+            lead_id,
+            "--lane",
+            "c3",
+            "--complexity",
+            "medium",
+        ],
+        None,
+    )
+    .await);
+    let lead_task_id = promoted_lead["identity"]["id"].as_str().unwrap();
+    let lead_task = ok(run(&["task", lead_task_id], None).await);
+    assert!(
+        lead_task["brief"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("complexity: medium")
+    );
+    assert_eq!(
+        ok(run(&["lane.runway.get", "fixture", "c3"], None).await)["state"],
+        "running"
+    );
+
+    let papercut = ok(run(
+        &["item.add", "fixture", "papercut", "Papercut work"],
+        Some("Fix papercut via CLI."),
+    )
+    .await);
+    let papercut_id = papercut["id"].as_str().unwrap();
+    let promoted_cut = ok(run(
+        &[
+            "item.promote",
+            "fixture",
+            papercut_id,
+            "--lane",
+            "c3",
+            "--complexity",
+            "low",
+        ],
+        None,
+    )
+    .await);
+    let cut_task_id = promoted_cut["identity"]["id"].as_str().unwrap();
+    let cut_task = ok(run(&["task", cut_task_id], None).await);
+    assert!(
+        cut_task["brief"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("complexity: low")
+    );
+
+    // 3. reportLane implies reportOnly (refusing explicit reportOnly: false and requiring the named lane).
+    let explicit_false = run(
+        &["task.add", "fixture"],
+        Some("---\nqueue:\n  complexity: low\n  reportOnly: false\n  reportLane: qa\n---\nVerify."),
+    )
+    .await;
+    assert!(!explicit_false.status.success());
+    assert!(
+        String::from_utf8_lossy(&explicit_false.stderr).contains("requires queue.reportOnly: true")
+    );
+    let missing_lane = run(
+        &["task.add", "fixture"],
+        Some("---\nqueue:\n  complexity: low\n  reportLane: missing-qa\n---\nVerify."),
+    )
+    .await;
+    assert!(!missing_lane.status.success());
+    assert!(String::from_utf8_lossy(&missing_lane.stderr).contains("missing-qa"));
+
+    server.abort();
+    let _ = server.await;
+}
+
+#[tokio::test]
+async fn declare_author_models_cli_uses_repeated_flags_and_refuses_json_file() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let endpoint = listener.local_addr().unwrap().to_string();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let app = Router::new().route(
+        "/v1/tasks/{task}/commands",
+        post(move |Json(body): Json<serde_json::Value>| {
+            let tx = tx.clone();
+            async move {
+                tx.send(body).unwrap();
+                Json(json!({"ok":true}))
+            }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+
+    for args in [
+        vec![
+            "declare-author-models",
+            "fixture#1",
+            "--author-model",
+            "anthropic/claude-sonnet-4",
+            "--author-model",
+            "openai/gpt-5",
+        ],
+        vec![
+            "declare-author-models",
+            "fixture#1",
+            "--author-model",
+            "google/gemini-2.5-pro",
+            "--relayed",
+            "Used Gemini 2.5 Pro",
+        ],
+    ] {
+        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_nucleus"))
+            .args(["--endpoint", &endpoint])
+            .args(args)
+            .env("NUCLEUS_ENGINE_CONTROL_KEY", hex::encode([1; 32]))
+            .env_remove("NUCLEUS_ENGINE_T3_CALLER_KEY")
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    assert_eq!(
+        rx.recv().await.unwrap(),
+        json!({"declareAuthorModels":["anthropic/claude-sonnet-4","openai/gpt-5"],"relayed":null})
+    );
+    assert_eq!(
+        rx.recv().await.unwrap(),
+        json!({"declareAuthorModels":["google/gemini-2.5-pro"],"relayed":"Used Gemini 2.5 Pro"})
+    );
+
+    let legacy = tokio::process::Command::new(env!("CARGO_BIN_EXE_nucleus"))
+        .args(["declare-author-models", "fixture#1", "author.json"])
+        .env("NUCLEUS_ENGINE_CONTROL_KEY", hex::encode([1; 32]))
+        .env_remove("NUCLEUS_ENGINE_T3_CALLER_KEY")
+        .output()
+        .await
+        .unwrap();
+    assert!(!legacy.status.success());
+    let stderr = String::from_utf8(legacy.stderr).unwrap();
+    assert!(stderr.contains("--author-model"), "{stderr}");
+
+    server.abort();
+    let _ = server.await;
+}

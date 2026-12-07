@@ -1504,7 +1504,7 @@ async fn a_planner_declares_author_models_at_admission_and_later() {
     let unbound = service
         .declare_author_models(
             "declared-later",
-            declaration.clone(),
+            declaration.models.clone(),
             None,
             &Authority::Planner {
                 actor: "planner".into(),
@@ -1519,7 +1519,21 @@ async fn a_planner_declares_author_models_at_admission_and_later() {
     ));
     service.state.lock().await.schedule.park("declared-later");
     let path = "/v1/tasks/declared-later/commands";
-    let command = json!({"declareAuthorModels": declaration});
+    let retired = post_as(
+        &api,
+        path,
+        &PLANNER_KEY,
+        &json!({"declareAuthorModels": declaration}),
+    )
+    .await;
+    assert_eq!(retired.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        json_body(retired).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("provider/model")
+    );
+    let command = json!({"declareAuthorModels": declaration.models});
     let accepted = post_as(&api, path, &PLANNER_KEY, &command).await;
     assert_eq!(accepted.status(), StatusCode::OK);
     assert_planner_attested(&service, "declared-later").await;
@@ -1558,11 +1572,11 @@ async fn planner_relays_author_models_for_a_stored_review_entry() {
     assert_eq!(admitted.status(), StatusCode::CREATED);
     let declaration = crate::tests::author_declaration();
     let path = "/v1/tasks/relay-review/commands";
-    let blank = json!({"declareAuthorModels": declaration, "relayed": "  "});
+    let blank = json!({"declareAuthorModels": declaration.models, "relayed": "  "});
     let refused = post_as(&api, path, &PLANNER_KEY, &blank).await;
     assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
     let quote = "Used fixture/FIRST.\n  Confirmed in chat. ";
-    let relayed = json!({"declareAuthorModels": declaration, "relayed": quote});
+    let relayed = json!({"declareAuthorModels": declaration.models, "relayed": quote});
     let accepted = post_as(&api, path, &PLANNER_KEY, &relayed).await;
     assert_eq!(accepted.status(), StatusCode::OK);
     let updated = service.task("relay-review").await.unwrap();

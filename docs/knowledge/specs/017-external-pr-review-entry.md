@@ -404,8 +404,10 @@ Nucleus takes them from the first of these sources:
    `authorDeclaration` in the planning API. Nucleus stores it as that planner
    thread's attestation. An operator may supply one the same way.
 2. While the entry is unlaunched, a planner that can see it, or the operator,
-   runs `nucleus declare-author-models REF FILE`. A planner may add
-   `--relayed "EXACT QUOTE"` to record the operator's words instead.
+   runs `nucleus declare-author-models REF --author-model provider/model`
+   (repeated for multiple models). A planner may add
+   `--relayed "EXACT QUOTE"` to record the operator's words instead. Nucleus
+   reads the PR author from GitHub and records the caller as attester.
 3. At the first reviewer launch of an entry with no declaration, Nucleus reads
    `Co-Authored-By:` trailers from the PR's commits up to the recorded head.
    Only names that identify one versioned Claude, GPT or Gemini model count.

@@ -1,7 +1,7 @@
 use nucleus_core::Authority;
 use nucleus_store::planning::{
-    Lane, LaneDocument, LaneRunway, RunwayGate, RunwayItemInput, RunwayItemKind,
-    RunwayResumeAuthority, WaitTarget,
+    Horizon, Lane, LaneDocument, LanePlanFields, LaneRunway, RunwayGate, RunwayItemInput,
+    RunwayItemKind, RunwayResumeAuthority, WaitTarget,
 };
 use serde::Deserialize;
 
@@ -9,11 +9,15 @@ use super::stamp;
 use crate::{ControllerScope, Service, ServiceError, State};
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct LaneWrite {
     pub version: u64,
     #[serde(flatten)]
     pub document: LaneDocument,
     pub runway: Option<Vec<RunwayItemInput>>,
+    pub horizon: Option<Horizon>,
+    pub done_when: Option<String>,
+    pub status_note: Option<String>,
 }
 
 pub(crate) enum RunwayAction {
@@ -48,11 +52,17 @@ impl Service {
         if let Some(upcoming) = &mut edit.runway {
             self.bind_runway_targets(&state, upcoming)?;
         }
-        let saved = state.store.put_lane_with_runway(
+        let plan_fields = LanePlanFields {
+            horizon: edit.horizon,
+            done_when: edit.done_when,
+            status_note: edit.status_note,
+        };
+        let saved = state.store.put_lane_with_options(
             &project,
             lane,
             edit.version,
             edit.document,
+            &plan_fields,
             edit.runway.as_deref(),
             stamp(caller),
         )?;
