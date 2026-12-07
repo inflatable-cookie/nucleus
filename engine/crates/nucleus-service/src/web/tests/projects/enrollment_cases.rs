@@ -365,6 +365,124 @@ async fn a_started_verification_that_outlasts_its_budget_refuses_without_queuein
     );
 }
 
+/// #1930: a finished proof's allowance does not carry to a proof the enrollment
+/// worker has not reached. The queued proof gets its own admission wait, so a
+/// stalled queue answers the caller instead of holding the request.
+#[tokio::test]
+async fn a_later_queued_proof_gets_its_own_admission_wait() {
+    let registry = registry().await;
+    let actor = "alpha-planner";
+    registry.enroll(actor).await;
+    registry.enroll("beta-planner").await;
+    {
+        let mut state = registry.service.state.lock().await;
+        state.enrolled_planners.remove(actor);
+        state.enrolled_planners.remove("beta-planner");
+    }
+    let note = "Synthetic stalled queue";
+    let started = tokio::time::Instant::now();
+    let request = registry.tell(actor, json!("all"), note);
+    let proofs = async {
+        registry.service.enrollment_wake.notified().await;
+        let caller = registry
+            .service
+            .take_enrollment()
+            .await
+            .expect("caller proof");
+        assert_eq!(caller, actor);
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        registry.service.complete_enrollment(&caller).await;
+        // The recipient's proof stays queued: the enrollment worker is not progressing.
+    };
+    let (response, ()) = tokio::join!(request, proofs);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(8),
+        "a queued proof does not inherit the finished proof's budget"
+    );
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        json_body(response).await["error"],
+        "T3 planner and repository verification exceeded the request deadline. Retry the request."
+    );
+    assert!(
+        registry
+            .service
+            .state
+            .lock()
+            .await
+            .store
+            .next_tell()
+            .expect("tell queue")
+            .is_none(),
+        "a refused request queues no message"
+    );
+}
+
+/// #1930: another proof starting and settling does not extend a started proof's
+/// own budget, so its checks cannot run past fifteen seconds.
+#[tokio::test]
+async fn a_started_proof_keeps_its_own_budget_across_other_progress() {
+    let registry = registry().await;
+    let actor = "alpha-planner";
+    registry.enroll(actor).await;
+    registry.enroll("beta-planner").await;
+    registry.enroll("gamma-planner").await;
+    {
+        let mut state = registry.service.state.lock().await;
+        state.enrolled_planners.remove("beta-planner");
+        state.enrolled_planners.remove("gamma-planner");
+    }
+    let note = "Synthetic two proofs";
+    let request = registry.tell(actor, json!("all"), note);
+    let proofs = async {
+        registry.service.enrollment_wake.notified().await;
+        let first = registry
+            .service
+            .take_enrollment()
+            .await
+            .expect("first proof");
+        // The second project's proof starts and settles while the first runs.
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        let second = registry
+            .service
+            .take_enrollment()
+            .await
+            .expect("second proof");
+        registry.service.complete_enrollment(&second).await;
+        // The first proof runs past its own fifteen second budget.
+        tokio::time::sleep(std::time::Duration::from_secs(11)).await;
+        registry.service.complete_enrollment(&first).await;
+    };
+    let (response, ()) = tokio::join!(request, proofs);
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        json_body(response).await["error"],
+        "T3 planner and repository verification exceeded the request deadline. Retry the request."
+    );
+    assert!(
+        registry
+            .service
+            .state
+            .lock()
+            .await
+            .store
+            .next_tell()
+            .expect("tell queue")
+            .is_none(),
+        "a refused request queues no message"
+    );
+    let retried = registry.tell(actor, json!("all"), note).await;
+    assert_eq!(retried.status(), StatusCode::OK);
+    assert_eq!(
+        json_body(retried).await["deliveries"]
+            .as_array()
+            .expect("receipts")
+            .len(),
+        2,
+        "the late proof leaves one queued message per project"
+    );
+}
+
 /// #1930: the first planner request after a restart rechecks the exact thread
 /// and checkout, and a cold checkout inspection outlasts the ordinary wait.
 #[tokio::test]

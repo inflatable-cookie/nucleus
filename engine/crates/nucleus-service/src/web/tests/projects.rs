@@ -49,6 +49,7 @@ use crate::{
 
 const ALPHA_REPO: &str = REPOSITORY;
 const BETA_REPO: &str = "example/second";
+const GAMMA_REPO: &str = "example/third";
 const PROJECTS: &str = "/v1/settings/projects";
 const T3_KEY: [u8; 32] = [8; 32];
 const TELL: &str = "/v1/planning/tell";
@@ -92,6 +93,7 @@ impl NoticeFixture {
             .and_then(|launch| launch["projectId"].as_str())
             .unwrap_or(match id {
                 "beta-planner" | "beta-successor" => "beta-native",
+                "gamma-planner" => "gamma-native",
                 "missing-root" => "missing-native",
                 "standalone-agent" => "external-native",
                 SCRATCH_AGENT => "scratch-native",
@@ -328,9 +330,12 @@ async fn registry_with_forge(beta_repo: &str, imported: bool, forge: GitHub) -> 
     let (home, legacy) = fixture(GitHub::new("fixture").expect("client"));
     let alpha_path = legacy.fixture().checkout.clone();
     let beta_path = alpha_path.with_file_name("second");
+    let gamma_path = alpha_path.with_file_name("third");
     create_repository(&beta_path, "trunk", beta_repo);
+    create_repository(&gamma_path, "trunk", GAMMA_REPO);
     set_default(&alpha_path, "main");
     set_default(&beta_path, "trunk");
+    set_default(&gamma_path, "trunk");
     let settings = legacy.settings.clone();
     drop(legacy);
     crate::tests::clear_fixture_projects(&settings);
@@ -351,6 +356,7 @@ async fn registry_with_forge(beta_repo: &str, imported: bool, forge: GitHub) -> 
     let snapshot = json!({"projects": [
         {"id": "alpha-native", "workspaceRoot": alpha_path, "title": "Exact T3 Alpha", "defaultModelSelection": default_model},
         {"id": "beta-native", "workspaceRoot": beta_path, "defaultModelSelection": default_model},
+        {"id": "gamma-native", "workspaceRoot": gamma_path, "defaultModelSelection": default_model},
         {"id": "missing-native", "workspaceRoot": missing},
         {"id": "scratch-native", "workspaceRoot": scratch},
     ], "threads": []});
@@ -404,6 +410,7 @@ async fn registry_with_forge(beta_repo: &str, imported: bool, forge: GitHub) -> 
                 json!({"kind": "snapshot", "snapshot": {"projects": [
                     {"id": "alpha-native", "workspaceRoot": alpha, "title": "Exact T3 Alpha", "defaultModelSelection": {"instanceId": "codex", "model": "gpt-5"}},
                     {"id": "beta-native", "workspaceRoot": beta_path, "defaultModelSelection": {"instanceId": "codex", "model": "gpt-5"}},
+                    {"id": "gamma-native", "workspaceRoot": gamma_path, "defaultModelSelection": {"instanceId": "codex", "model": "gpt-5"}},
                     {"id": "missing-native", "workspaceRoot": missing},
                     {"id": "scratch-native", "workspaceRoot": scratch},
                 ]}})

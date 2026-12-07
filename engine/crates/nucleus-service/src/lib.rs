@@ -318,17 +318,24 @@ pub enum ServiceError {
 #[derive(Debug)]
 pub struct PlannerEnrollmentWait {
     finished: watch::Receiver<()>,
-    started: bool,
+    /// When the enrollment worker started this proof's exact checks, if it has.
+    started_at: Option<tokio::time::Instant>,
 }
 
 impl PlannerEnrollmentWait {
-    pub(crate) const fn new(finished: watch::Receiver<()>, started: bool) -> Self {
-        Self { finished, started }
+    pub(crate) const fn new(
+        finished: watch::Receiver<()>,
+        started_at: Option<tokio::time::Instant>,
+    ) -> Self {
+        Self {
+            finished,
+            started_at,
+        }
     }
 
-    /// Whether the enrollment worker has started the exact thread and checkout proofs.
-    pub(crate) const fn started(&self) -> bool {
-        self.started
+    /// When the worker started this proof, so each proof keeps its own budget.
+    pub(crate) const fn started_at(&self) -> Option<tokio::time::Instant> {
+        self.started_at
     }
 
     /// Wake on this proof's next change: its start, or its result.

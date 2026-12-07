@@ -14,9 +14,9 @@ const MAX_PENDING: usize = 128;
 const RETRY_DELAY: Duration = Duration::from_secs(5);
 
 /// A request waits on this actor's queued proof of the exact thread and checkout.
-fn pending(finished: &watch::Sender<()>, started: bool) -> ServiceError {
+fn pending(finished: &watch::Sender<()>, started_at: Option<Instant>) -> ServiceError {
     ServiceError::PlannerEnrollmentPending {
-        waits: vec![PlannerEnrollmentWait::new(finished.subscribe(), started)],
+        waits: vec![PlannerEnrollmentWait::new(finished.subscribe(), started_at)],
     }
 }
 
@@ -48,6 +48,8 @@ enum Contact {
     },
     Checking {
         finished: watch::Sender<()>,
+        /// When the worker began the exact checks, so each proof keeps its own budget.
+        started_at: Instant,
         requested_ms: u64,
         binding: Option<Box<PlannerBinding>>,
         observed: Option<Box<ThreadHint>>,
@@ -463,8 +465,12 @@ impl Service {
         let now = Instant::now();
         match state.enrollments.0.get(actor) {
             Some(Contact::Refused { until, failure }) if now < *until => return (*failure).into(),
-            Some(Contact::Requested { finished, .. }) => return pending(finished, false),
-            Some(Contact::Checking { finished, .. }) => return pending(finished, true),
+            Some(Contact::Requested { finished, .. }) => return pending(finished, None),
+            Some(Contact::Checking {
+                finished,
+                started_at,
+                ..
+            }) => return pending(finished, Some(*started_at)),
             _ => {}
         }
         let binding = state.active_planner_binding(actor).map(Box::new);
@@ -480,7 +486,7 @@ impl Service {
             }
         }
         let (finished, wait) = watch::channel(());
-        let queued = PlannerEnrollmentWait::new(wait, false);
+        let queued = PlannerEnrollmentWait::new(wait, None);
         contacts.insert(
             actor.into(),
             Contact::Requested {
@@ -524,8 +530,10 @@ impl Service {
             return None;
         };
         let started = finished.clone();
+        let started_at = Instant::now();
         *contact = Contact::Checking {
             finished: started.clone(),
+            started_at,
             requested_ms: *requested_ms,
             binding: binding.take(),
             observed: None,
@@ -624,6 +632,7 @@ impl Service {
                 actor.into(),
                 Contact::Checking {
                     finished: watch::channel(()).0,
+                    started_at: Instant::now(),
                     requested_ms,
                     binding: None,
                     observed: None,

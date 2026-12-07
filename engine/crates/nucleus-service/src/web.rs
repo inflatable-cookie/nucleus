@@ -103,25 +103,29 @@ pub(crate) struct ControllerScope {
     enrollment_deadline: Option<tokio::time::Instant>,
 }
 
-/// A verification whose thread and checkout proofs are already running. A cold
-/// checkout inspection reads Git and can outlast the wait for the worker to start.
+/// How long a queued proof may wait for the enrollment worker to reach it. Each
+/// settlement gives the next proof this window again.
+const ADMISSION_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+/// How long a proof may run once the worker has started its thread and checkout
+/// checks. A cold checkout inspection reads Git and can outlast the admission wait.
 const VERIFICATION_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
 impl ControllerScope {
     fn for_request(mut self) -> Self {
-        self.enrollment_deadline =
-            Some(tokio::time::Instant::now() + std::time::Duration::from_secs(3));
+        self.enrollment_deadline = Some(tokio::time::Instant::now() + ADMISSION_WAIT);
         self
     }
 
     /// Recheck admission after the exact proof finishes. Each check releases its locks before waiting.
     /// A request may queue several proofs, such as a broadcast's recipients, and the
-    /// enrollment worker settles them one at a time in actor order.
+    /// enrollment worker settles them one at a time in actor order. Each proof keeps
+    /// its own clock: a started proof gets its own budget from its own start, and the
+    /// queued proofs behind it get a fresh admission wait after every settlement.
     pub(super) async fn with_enrollment<T, F: Future<Output = Result<T, ServiceError>>>(
         &self,
         mut check: impl FnMut() -> F,
     ) -> Result<T, ServiceError> {
-        let Some(mut deadline) = self.enrollment_deadline else {
+        let Some(mut next_start) = self.enrollment_deadline else {
             return check().await;
         };
         loop {
@@ -129,9 +133,12 @@ impl ControllerScope {
                 Err(ServiceError::PlannerEnrollmentPending { waits }) => waits,
                 result => return result,
             };
-            if waits.iter().any(PlannerEnrollmentWait::started) {
-                deadline = deadline.max(tokio::time::Instant::now() + VERIFICATION_WAIT);
-            }
+            let started = waits
+                .iter()
+                .filter_map(PlannerEnrollmentWait::started_at)
+                .map(|at| at + VERIFICATION_WAIT)
+                .max();
+            let deadline = started.map_or(next_start, |at| at.max(next_start));
             let changed: Vec<_> = waits
                 .into_iter()
                 .map(|wait| Box::pin(wait.changed()))
@@ -151,6 +158,8 @@ impl ControllerScope {
                     "T3 planner and repository verification exceeded the request deadline. Retry the request.",
                 ));
             }
+            // The worker settled or started a proof, so the next one gets its own window.
+            next_start = tokio::time::Instant::now() + ADMISSION_WAIT;
         }
     }
 
