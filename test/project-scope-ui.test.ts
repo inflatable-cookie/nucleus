@@ -938,3 +938,47 @@ test("1544 rendered: the picker shows active / total counts, sorts by total and 
     }
   }
 });
+
+test("1909 the project filter is a borderless soft pill at rest, on hover and while filtering", async () => {
+  const { ProjectSelector } = await load();
+  const pill = (alpha: number) => `rgba(0, 0, 0, ${alpha})`;
+  const props = (value: string[]) => ({
+    projects,
+    tasks: [],
+    leads: [],
+    value,
+    onChange: () => {},
+    onOpenChange: () => {},
+    compact: false,
+    c,
+  });
+  const ui = mount(h(ProjectSelector, props([])));
+  const trigger = () => ui.get(/^Projects, /);
+  assert.equal(trigger().props.style.borderWidth, undefined, "no border at rest");
+  assert.equal(trigger().props.style.borderRadius, 8);
+  assert.equal(
+    trigger().props.style.backgroundColor,
+    pill(0.045),
+    "the trigger rests as a soft pill",
+  );
+  trigger().props.onHoverIn();
+  assert.equal(
+    trigger().props.style.backgroundColor,
+    pill(0.08),
+    "hover steps the pill up",
+  );
+  trigger().props.onHoverOut();
+  assert.equal(trigger().props.style.backgroundColor, pill(0.045));
+  ui.update(h(ProjectSelector, props(["consumer-b-v2"])));
+  assert.equal(
+    trigger().props.style.backgroundColor,
+    pill(0.145),
+    "a selected project takes the selected pill",
+  );
+  ui.press(/^Projects, /);
+  assert.equal(
+    trigger().props.style.backgroundColor,
+    pill(0.145),
+    "an open filter keeps the selected pill",
+  );
+});

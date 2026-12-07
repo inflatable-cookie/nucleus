@@ -4,12 +4,13 @@ import * as api from "../../shared/contracts";
 import type { UiQueueState } from "../../shared/contracts";
 import { headerControls, type SettingsTarget } from "../../shared/queue-navigation";
 import { useRpc, Icon } from "../shell";
-import { ActionButton, Button, SurfacePress, muted, row, type Colors } from "../controls";
+import { ActionButton, Button, FocusRing, SurfacePress, muted, noOutline, row, type Colors } from "../controls";
 import { errorText } from "../error-text";
 import { Popover } from "../popover";
 import { Badge } from "./badges";
 import type { BoardAct } from "./use-board-data";
-import { control as controlSize, space, type as typeScale, radius, overlay, roles } from "../design";
+import { useFocusVisible } from "../focus-modality";
+import { control as controlSize, pillSurface, space, type as typeScale, radius, overlay, roles } from "../design";
 
 /**
  * The run state the header shows (Tom, 2026-11-21: the status line left the
@@ -80,6 +81,10 @@ export function BoardHeader({ c, workspaceName, state, activeWorkers, refetchSta
   const setQueue = useRpc(api.queueControl);
   const stopThreadsRpc = useRpc(api.stopThreads);
   const [queueMenuOpen, setQueueMenuOpen] = useState(false);
+  // The chevron takes the pill treatment: the same resting fill as its joined
+  // button, a hover wash, and the selected wash while its menu is open.
+  const [queueMenuHovered, setQueueMenuHovered] = useState(false);
+  const queueMenuFocus = useFocusVisible();
   // Queue #1391: the queue menu's anchor. Its panel renders in the shell's
   // popover layer, positioned from the anchor's window coordinates.
   const queueAnchor = useRef<View | null>(null), queueMenu = useRef<View | null>(null);
@@ -134,14 +139,20 @@ export function BoardHeader({ c, workspaceName, state, activeWorkers, refetchSta
               ).filter((control) => control.id !== "refresh").map((control) => control.id === "pause" ? (
                 <View key={control.id} style={{ position: "relative", zIndex: queueMenuOpen ? 50 : 0 }}>
                   <View style={{ flexDirection: "row", alignItems: "center" }}>
-                    <Button small iconOnly joined="start" c={c} icon={control.icon} text={control.label} disabled={control.disabled}
+                    <Button small iconOnly joined="start" softPill c={c} icon={control.icon} text={control.label} disabled={control.disabled}
                       onPress={() => { setQueueMenuOpen(false); if (state) void act(() => setQueue({ paused: !state.paused })); }} />
                     <Pressable ref={queueAnchor} accessibilityRole="button" accessibilityLabel="Queue controls menu" accessibilityState={{ expanded: queueMenuOpen, disabled: control.disabled }} disabled={control.disabled}
                       onPress={() => setQueueMenuOpen(!queueMenuOpen)}
-                      style={{ minHeight: 36, minWidth: 28, alignItems: "center", justifyContent: "center", paddingHorizontal: space.xxs, backgroundColor: c.surface2,
+                      onHoverIn={() => setQueueMenuHovered(true)}
+                      onHoverOut={() => setQueueMenuHovered(false)}
+                      onFocus={queueMenuFocus.onFocus}
+                      onBlur={queueMenuFocus.onBlur}
+                      style={{ minHeight: 36, minWidth: 28, alignItems: "center", justifyContent: "center", paddingHorizontal: space.xxs,
+                        backgroundColor: pillSurface(c, queueMenuOpen ? "selected" : queueMenuHovered || queueMenuFocus.visible ? "hover" : "rest"),
                         borderTopRightRadius: radius.control, borderBottomRightRadius: radius.control, borderTopLeftRadius: 0, borderBottomLeftRadius: 0,
-                        borderLeftWidth: 1, borderLeftColor: roles(c).hairline, opacity: control.disabled ? 0.45 : 1 }}>
+                        opacity: control.disabled ? 0.45 : 1, ...noOutline() }}>
                       <Icon name={queueMenuOpen ? "ChevronUp" : "ChevronDown"} size={16} color={c.foreground} />
+                      <FocusRing c={c} visible={queueMenuFocus.visible} corners={{ borderTopRightRadius: radius.control, borderBottomRightRadius: radius.control, borderTopLeftRadius: 0, borderBottomLeftRadius: 0 }} />
                     </Pressable>
                   </View>
                   {/* The open menu renders in the shell's popover layer, above the panes. Outside a host it renders in place. */}

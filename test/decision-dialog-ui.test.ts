@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, useNativeStubs, type HostNode } from "./support/render";
 import { waitFor } from "./support/budgets";
 import type { DecisionView } from "../shared/contracts";
 
@@ -116,6 +116,40 @@ test("decision choice, editable answer and replacement", async () => {
     await waitFor(() => answers.length === 2, 4000, "custom answer");
     assert.equal(answers[1].answer, "First with changes");
     assert.equal(answers[1].basedOnOptionId, "one");
+  } finally {
+    close();
+  }
+});
+
+test("choice cards are borderless soft pills with rest, hover and selected surfaces", async () => {
+  const { ui, close } = await setup(base);
+  try {
+    const pill = (alpha: number) => `rgba(18, 52, 86, ${alpha})`;
+    const washOf = (label: string) => {
+      const card = ui.get(label);
+      const wash = card.children.find(
+        (child): child is HostNode =>
+          typeof child !== "string" &&
+          child.props.pointerEvents === "none" &&
+          child.props.style?.position === "absolute" &&
+          child.props.style?.borderWidth === undefined,
+      );
+      return wash?.props.style.backgroundColor;
+    };
+    const first = () => ui.get("Use option: First, recommended");
+    assert.equal(first().props.style.borderWidth, undefined, "no border at rest");
+    assert.equal(first().props.style.backgroundColor, "#123456", "the raised step behind the pill");
+    assert.equal(washOf("Use option: First, recommended"), undefined, "no wash at rest");
+    first().props.onHoverIn();
+    assert.equal(washOf("Use option: First, recommended"), pill(0.08), "hover steps the pill up");
+    first().props.onHoverOut();
+    assert.equal(washOf("Use option: First, recommended"), undefined, "leaving removes the hover");
+    ui.press("Use option: Second");
+    assert.equal(washOf("Use option: Second"), pill(0.145), "the chosen card takes the selected pill");
+    assert.equal(ui.get("Use option: Second").props.accessibilityState.checked, true);
+    ui.get("Use option: Second").props.onHoverIn();
+    assert.equal(washOf("Use option: Second"), pill(0.145), "hovering the chosen card keeps it selected");
+    assert.equal(washOf("Use option: First, recommended"), undefined, "the other card stays at rest");
   } finally {
     close();
   }

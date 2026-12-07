@@ -12,11 +12,14 @@ import {
 import { Icon } from "./shell";
 import {
   caption,
+  cardTitleColor,
   control,
   overlay,
+  pillSurface,
   radius,
   roles,
   space,
+  toneSurface,
   touchSlop,
   touchTarget,
   type,
@@ -120,13 +123,25 @@ export function StateWash({
   hovered,
   selected = false,
   corners,
+  washAlphas,
 }: {
   c: Colors;
   hovered: boolean;
   selected?: boolean;
   corners?: ViewStyle;
+  /** Override the wash strength. A soft pill passes `pillWash` (nucleus#1909). */
+  washAlphas?: { hover: number; selected: number };
 }) {
   if (!hovered && !selected) return null;
+  const washColor = washAlphas
+    ? toneSurface(
+        c.foreground,
+        selected ? roles(c).selected : roles(c).hover,
+        selected ? washAlphas.selected : washAlphas.hover,
+      )
+    : selected
+      ? roles(c).selected
+      : roles(c).hover;
   return (
     <View
       pointerEvents="none"
@@ -138,7 +153,7 @@ export function StateWash({
         right: 0,
         borderRadius: radius.control,
         ...corners,
-        backgroundColor: selected ? roles(c).selected : roles(c).hover,
+        backgroundColor: washColor,
       }}
     />
   );
@@ -177,6 +192,7 @@ export function SurfacePress({
   children,
   onKeyDown,
   selectionWash = true,
+  washAlphas,
 }: {
   label: string;
   onPress: () => void;
@@ -185,6 +201,8 @@ export function SurfacePress({
   role?: "button" | "menuitem" | "tab" | "radio";
   onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
   selectionWash?: boolean;
+  /** The wash strength: a soft pill passes `pillWash` (nucleus#1909). */
+  washAlphas?: { hover: number; selected: number };
   hitSlop?: ReturnType<typeof touchSlop>;
   style?: ViewStyle;
   c: Colors;
@@ -224,6 +242,7 @@ export function SurfacePress({
         }
         selected={selectionWash && selected}
         corners={{ borderRadius: corner }}
+        washAlphas={washAlphas}
       />
       {children}
       <FocusRing c={c} visible={focus.visible} corner={corner} />
@@ -301,6 +320,7 @@ export function Button({
   hint,
   wrap = false,
   joined,
+  softPill = false,
 }: {
   text: string;
   label?: string;
@@ -319,6 +339,8 @@ export function Button({
   /** Square the inner corners so this button can share a border with a chevron. */ joined?:
     | "start"
     | "end";
+  /** A soft pill (nucleus#1909): the resting, hover and selected `pillWash` fills
+   * instead of the accent and raised ones, for tabs and segmented controls. */ softPill?: boolean;
 }) {
   const [hovered, setShowHint] = useState(false);
   const focus = useFocusVisible();
@@ -327,8 +349,23 @@ export function Button({
   const anchor = useRef<View | null>(null);
   const r = roles(c);
   const on = checked ?? selected;
-  const backgroundColor = danger ? r.danger : on ? r.accent : r.raised;
-  const foregroundColor = danger ? r.onDanger : on ? r.onAccent : r.foreground;
+  const highlighted = showHint && !disabled;
+  const backgroundColor = danger
+    ? r.danger
+    : softPill
+      ? pillSurface(c, on ? "selected" : highlighted ? "hover" : "rest")
+      : on
+        ? r.accent
+        : r.raised;
+  const foregroundColor = danger
+    ? r.onDanger
+    : softPill
+      ? on || highlighted
+        ? r.foreground
+        : cardTitleColor(c, false)
+      : on
+        ? r.onAccent
+        : r.foreground;
   // The visual stays compact; hitSlop lifts the responder to the 44-point target.
   const height =
     matchField || iconOnly ? control.height : small ? 30 : touchTarget;
@@ -385,7 +422,11 @@ export function Button({
         ...(wrap ? { maxWidth: "100%", flexShrink: 1 } : {}),
       }}
     >
-      <StateWash c={c} hovered={hovered && !disabled && !on && !danger} corners={corners} />
+      <StateWash
+        c={c}
+        hovered={!softPill && hovered && !disabled && !on && !danger}
+        corners={corners}
+      />
       <FocusRing c={c} visible={focus.visible} corners={corners} />
       <View
         style={{
@@ -556,6 +597,7 @@ export function TabRow<Id extends string>({
         <Button
           key={tab.id}
           small
+          softPill
           c={c}
           text={tab.text}
           label={tab.label}
