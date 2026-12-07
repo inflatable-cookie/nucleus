@@ -569,7 +569,7 @@ impl Prompt<'_> {
                 .collect();
             let _ = writeln!(
                 text,
-                "Earlier stage tasks: {}. Read each delivered report, read-only, with {}.",
+                "Readable stage and prerequisite reports: {}. Read each delivered report, read-only, with {}.",
                 self.lanes.predecessors.join(", "),
                 commands.join(", ")
             );
@@ -999,11 +999,13 @@ mod tests {
         .text;
         let matching: Vec<&str> = text
             .lines()
-            .filter(|line| line.starts_with("Earlier stage tasks: "))
+            .filter(|line| line.starts_with("Readable stage and prerequisite reports: "))
             .collect();
         assert_eq!(matching.len(), 1);
         let line = matching[0];
-        assert!(line.starts_with("Earlier stage tasks: nucleus#635, nucleus#636. "));
+        assert!(
+            line.starts_with("Readable stage and prerequisite reports: nucleus#635, nucleus#636. ")
+        );
         assert_eq!(line.matches("stage-report").count(), 2);
         assert!(line.contains(&format!("stage-report {}", shell_quote("nucleus#635"))));
         assert_eq!(line.matches("--ticket").count(), 2);
@@ -1016,12 +1018,12 @@ mod tests {
         .text;
         let worker_lines: Vec<&str> = worker
             .lines()
-            .filter(|line| line.starts_with("Earlier stage tasks: "))
+            .filter(|line| line.starts_with("Readable stage and prerequisite reports: "))
             .collect();
         assert_eq!(worker_lines, matching);
 
         let none = assignment(&row, Role::Reviewer).render().text;
-        assert!(!none.contains("Earlier stage tasks"));
+        assert!(!none.contains("Readable stage and prerequisite reports"));
     }
 
     #[test]

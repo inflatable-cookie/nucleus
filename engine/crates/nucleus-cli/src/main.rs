@@ -152,7 +152,7 @@ enum TaskQueryAction {
         #[arg(long)]
         ticket: Option<PathBuf>,
     },
-    /// Read the delivered report of an earlier phase in this run's lane runway.
+    /// Read the delivered report of an earlier phase or a recorded prerequisite.
     StageReport {
         id: String,
         /// Authenticate with this run's report ticket. Required.

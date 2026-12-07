@@ -405,6 +405,77 @@ async fn finish_phase(registry: &Registry, project: &str, lane: &str) {
     registry.service.reconcile_lane_runways().await.unwrap();
 }
 
+async fn assert_prerequisite_reports(
+    registry: &Registry,
+    second: &str,
+    second_key: &[u8; 32],
+    first: &str,
+    side: &str,
+    side_key: &[u8; 32],
+) {
+    // Recorded prerequisites may be outside the runway. An undelivered one is
+    // eligible but has no report, and overlap with an earlier phase is listed once.
+    {
+        let mut state = registry.service.state.lock().await;
+        let row = state.store.row(second).unwrap().unwrap();
+        state
+            .store
+            .edit_dependencies(
+                second,
+                row.version,
+                nucleus_store::DependencyEdit::BeforeDispatch(&[first.to_owned(), side.to_owned()]),
+                &event("dependencies_changed"),
+                &mut |_| false,
+            )
+            .unwrap();
+    }
+    let instance = instance_of(registry, second).await;
+    let missing = post_as(
+        &registry.api,
+        &format!("/v1/runs/{second}/{instance}/stage-report"),
+        second_key,
+        &json!({"task": side}),
+    )
+    .await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    deliver_stage_report(registry, side, "side", "Prerequisite findings", side_key).await;
+    accept_stage_report(registry, side, "side").await;
+    let read = post_as(
+        &registry.api,
+        &format!("/v1/runs/{second}/{instance}/stage-report"),
+        second_key,
+        &json!({"task": side}),
+    )
+    .await;
+    assert_eq!(read.status(), StatusCode::OK);
+    assert_eq!(
+        json_body(read).await["delivery"]["summary"],
+        "Prerequisite findings"
+    );
+    {
+        let state = registry.service.state.lock().await;
+        let row = state.store.row(second).unwrap().unwrap();
+        let references = registry
+            .service
+            .predecessor_references(&state, &row.task)
+            .unwrap();
+        let first_ref = registry
+            .service
+            .lookup(&state, first)
+            .unwrap()
+            .reference()
+            .into_owned();
+        let side_ref = registry
+            .service
+            .lookup(&state, side)
+            .unwrap()
+            .reference()
+            .into_owned();
+        assert_eq!(references.iter().filter(|r| **r == first_ref).count(), 1);
+        assert!(references.contains(&side_ref));
+    }
+}
+
 #[tokio::test]
 async fn stage_report_reads_only_an_earlier_delivered_stage_in_its_own_lane() {
     let (forge, forge_server) = serve_forge(Router::new().route(
@@ -476,6 +547,8 @@ async fn stage_report_reads_only_an_earlier_delivered_stage_in_its_own_lane() {
                 .contains("not an earlier phase")
         );
     }
+
+    assert_prerequisite_reports(&registry, &second, &second_key, &first, &side, &side_key).await;
 
     let instance = instance_of(&registry, &second).await;
     let unauthorized = post_as(
