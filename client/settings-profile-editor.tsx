@@ -639,7 +639,6 @@ export function ProfileEditor({
   const narrow = editorWidth > 0 && editorWidth < PAIRED_MIN_WIDTH;
   const half = { flex: 1, minWidth: narrow ? ("100%" as const) : 0 };
   const pair = { ...row, columnGap: 16, rowGap: 12 };
-  const name = initial?.name ?? "profile";
   // Every model option the host offers, in a stable order: Mode, Thinking, then features.
   // They flow two to a row; an odd last one spans the row (Tom, 2026-11-08).
   // Mode and Thinking are one control each, in canonical values (nucleus#1365): the

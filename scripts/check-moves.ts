@@ -12,7 +12,6 @@
  */
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 export interface MoveCheck { repo: string; before: string; after: string; moves: string[]; from?: string; rewrites?: string[] }

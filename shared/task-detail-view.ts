@@ -674,7 +674,7 @@ export function taskHappeningView(input: {
   state?: CapacityBoard | undefined;
   decisions?: readonly DecisionView[] | undefined;
 }): TaskHappening {
-  const { task, next, runs, state, decisions } = input;
+  const { task, next, runs, decisions } = input;
   const proj = repositoryShortName(task.repoPath);
   const hostLabel = task.resolution.hostWait
     ? hostDisplayLabel(task.resolution.hostWait.hostId)
@@ -1594,7 +1594,7 @@ export function taskStatTiles(input: {
   state?: CapacityBoard | undefined;
   now?: number;
 }): StatTile[] {
-  const { task, next, runs, telemetry, state, now = Date.now() } = input;
+  const { task, next, runs, telemetry, now = Date.now() } = input;
   const createdMs = Date.parse(task.createdAt);
   const queuedMs = Number.isFinite(createdMs)
     ? Math.max(0, now - createdMs)

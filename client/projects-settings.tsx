@@ -72,8 +72,6 @@ export function filterProjectRows(
   );
 }
 
-const OTHER = "__other__";
-
 /**
  * A row's problem icon: one icon however many problems, its tooltip listing them
  * worst first in the popover layer. Hover, focus and press open it.

@@ -42,7 +42,6 @@ export type LaneFinderRow = {
   lastActivityAt: string | null;
 };
 
-const HORIZONS: LaneHorizon[] = ["now", "next", "later"];
 const statusOrder: Record<LaneView["status"], number> = {
   active: 0,
   paused: 1,

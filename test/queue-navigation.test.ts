@@ -87,7 +87,7 @@ test("Settings keeps shared sections and the operator GitHub section behind the 
 });
 
 test("Backups and Telemetry are not Settings sections", () => {
-  const sectionIds: readonly string[] = new Set(settingsViews.map((view) => view.id));
+  const sectionIds: ReadonlySet<string> = new Set(settingsViews.map((view) => view.id));
   assert.equal(sectionIds.has("backups"), false);
   assert.equal(sectionIds.has("telemetry"), false);
 });

@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, readlinkSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { checkHostEnvironment } from './check-host-environment.mjs';
 
 // Exact synthetic fixture files may retain deliberate artifact samples. This

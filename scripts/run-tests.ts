@@ -1,7 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { runnerFlags } from './test-runner-flags.mjs';
 import activeTests from './active-tests.json';
 import durations from './test-durations.json';

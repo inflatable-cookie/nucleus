@@ -78,7 +78,7 @@ export const projectColumnTabs = [
 export type ProjectColumnTab = (typeof projectColumnTabs)[number] | "plan";
 
 /** Active stages, in the order a column lists them: queued and finished tasks stay out. */
-const activeStages: readonly RustBoardView[] = new Set([
+const activeStages: ReadonlySet<RustBoardView> = new Set([
   "needs",
   "working",
   "review",

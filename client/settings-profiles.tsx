@@ -38,7 +38,6 @@ import {
 import {
   USAGE_ROLE_TABS,
   catalogAge,
-  profileRowStatus,
   usageWindow,
   type UsageRole,
 } from "./settings-profile-helpers";

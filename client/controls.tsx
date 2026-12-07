@@ -910,10 +910,6 @@ export function FieldCaption({
     </View>
   );
 }
-// The bundled React types declare HTMLInputElement without `value`, so the change
-// event's target is read through a narrow type.
-const inputValue = (event: { target: unknown }) =>
-  (event.target as { value: string }).value;
 /** A text input's box: the shared control frame and value font. Focus shows on the border, so the field keeps its size. */
 const fieldBox = (
   c: Colors,

@@ -712,7 +712,6 @@ export const TaskCard = React.memo(function TaskCard({
     hostId ? task.questionAgentIds?.map((id) => formatAgentId(hostId, id)) : [],
   );
   const archiveRetry = task.resolution.archiveRetry;
-  const blocking = blockingHold(task);
   const allHoldKinds = presentHoldKinds(task);
   const a11yHoldKinds = allHoldKinds.filter(
     (kind) => !(task.waitState?.state === "merge_hold" && kind === "merge"),
