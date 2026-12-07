@@ -1,5 +1,5 @@
 import { errorText as failureText } from "./error-text";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import {
   ActionButton,
@@ -374,7 +374,7 @@ function PlannerModelSetting({
   const [draft, setDraft] = useState<api.PlannerModel | null>(null);
   // A queued save writes against the revision read after the one before it.
   const latest = useRef(revision);
-  latest.current = revision;
+  useLayoutEffect(() => { latest.current = revision; }, [revision]);
   const auto = useSectionAutoSave<api.PlannerModel>(async (plannerModel) => {
     try {
       await save({ revision: latest.current, plannerModel });
@@ -714,7 +714,7 @@ export function DispatchLimits(props: DispatchLimitsProps) {
   const { c, state, authority } = props;
   const values = authority?.effective ?? null;
   const refreshBoard = useRef(props.refreshBoard);
-  refreshBoard.current = props.refreshBoard;
+  useLayoutEffect(() => { refreshBoard.current = props.refreshBoard; }, [props.refreshBoard]);
   const { until, expired } = state.usage;
   useEffect(() => {
     if (!until || expired) return;

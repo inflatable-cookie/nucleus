@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { Pressable, View } from "react-native";
 import { Button, row, type Colors } from "../controls";
 
@@ -29,7 +29,7 @@ export function PageSentinel({
   const target = useRef<HTMLElement | null>(null);
   // The observer keeps the newest callback without being recreated for each render.
   const latest = useRef(onMore);
-  latest.current = onMore;
+  useLayoutEffect(() => { latest.current = onMore; }, [onMore]);
   const observable = typeof IntersectionObserver !== "undefined";
   // Where a keyboard reader's focus stood when it loaded the page, to resume from there.
   const pending = useRef<KeyboardPosition | null>(null);
