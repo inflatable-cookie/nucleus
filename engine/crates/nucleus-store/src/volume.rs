@@ -146,7 +146,7 @@ impl StorageDirectory {
         volume_identity: &VolumeIdentityLookup<'_>,
     ) -> Result<Self, StorageError> {
         self.ensure()?;
-        let directory = self.walk_from(self.open_root()?, &self.path, false)?;
+        let directory = self.walk_from(self.open_root()?, self.root(), &self.path, false)?;
         self.pin = Some(Anchor::hold_with_identity(
             &self.path,
             directory,
@@ -211,11 +211,12 @@ impl StorageDirectory {
         // Checked before anything is created, so a substitute stays untouched.
         if let Some(pin) = &self.pin {
             let found = self
-                .walk_from(root.try_clone()?, &self.path, false)
+                .walk_from(root, self.root(), &self.path, false)
                 .map_err(|_| StorageError::VolumeUnavailable)?;
-            Anchor::admit_with_identity(pin, &self.path, found, volume_identity)?;
+            let pinned = Anchor::admit_with_identity(pin, &self.path, found, volume_identity)?;
+            return self.walk_from(pinned, &self.path, path, create).map(drop);
         }
-        self.walk_from(root, path, create).map(drop)
+        self.walk_from(root, self.root(), path, create).map(drop)
     }
 
     fn open_root(&self) -> Result<OwnedFd, StorageError> {
@@ -251,11 +252,12 @@ impl StorageDirectory {
     fn walk_from(
         &self,
         mut directory: OwnedFd,
+        base: &Path,
         path: &Path,
         create: bool,
     ) -> Result<OwnedFd, StorageError> {
         let device = fstat(&directory)?.st_dev;
-        for component in relative(self.root(), path)?.components() {
+        for component in relative(base, path)?.components() {
             let Component::Normal(name) = component else {
                 return Err(StorageError::OutsideRoot);
             };
@@ -482,5 +484,44 @@ mod tests {
         std::fs::remove_dir(&path).unwrap();
         std::fs::rename(&away, &path).unwrap();
         directory.verify().unwrap();
+    }
+
+    #[test]
+    fn a_pinned_directory_walks_from_the_verified_descriptor_without_rewalking_the_path() {
+        use std::cell::Cell;
+
+        let volume = tempfile::tempdir().unwrap();
+        let root = volume.path().canonicalize().unwrap();
+        let path = root.join("work");
+        let away = root.join("away");
+        let swap_on_lookup = Cell::new(false);
+        let volume_identity = |_: &Path| {
+            if swap_on_lookup.replace(false) {
+                std::fs::rename(&path, &away).unwrap();
+                std::fs::create_dir(&path).unwrap();
+            }
+            Ok("simulated-writable-volume".to_owned())
+        };
+        let directory = StorageDirectory::native(path.clone())
+            .unwrap()
+            .pinned_with_identity(&volume_identity)
+            .unwrap();
+        // Simulate a remount so admit_with_identity invokes volume_identity after opening `found`.
+        let pin = directory.pin.as_ref().unwrap();
+        pin.lock().unwrap().device += 1;
+        swap_on_lookup.set(true);
+
+        directory
+            .walk_with_identity(&path.join("bucket"), true, &volume_identity)
+            .unwrap();
+
+        assert!(
+            away.join("bucket").is_dir(),
+            "child must be created inside the verified pinned descriptor"
+        );
+        assert!(
+            !path.join("bucket").exists(),
+            "substitute directory at the old path must stay untouched"
+        );
     }
 }
