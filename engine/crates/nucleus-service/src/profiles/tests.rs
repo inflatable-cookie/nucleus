@@ -377,10 +377,14 @@ async fn launch_undeclared_review(message: Option<&str>, profiles: Value) -> Und
 
 async fn assert_review_entry_launches_on(base: &str) {
     let (_home, mut service) = fixture(nucleus_forge::GitHub::new("fixture").unwrap());
+    let project = service.fixture();
     let pr = PullRequest {
         url: format!("https://github.com/{REPOSITORY}/pull/1"),
-        head: service.fixture().start.clone(),
+        head: project.start,
     };
+    let remote = project.checkout.with_file_name("remote.git");
+    let base_ref = format!("refs/heads/{base}");
+    git(&remote, &["update-ref", &base_ref, pr.head.as_str()]);
     let mut pull = forge_pull(&pr.head);
     pull["base"]["ref"] = json!(base);
     let mut checks = forge_checks(&pr.head);
@@ -396,7 +400,7 @@ async fn assert_review_entry_launches_on(base: &str) {
     .await;
     service.forge = forge;
     let native = Arc::new(Mutex::new(NativeRuns::default()));
-    let root = service.fixture().checkout.clone();
+    let root = project.checkout;
     let (host, native_server) = crate::tests::native_fixture({
         let native = Arc::clone(&native);
         move |request| native_response(request, &root, &mut native.lock().unwrap())
@@ -437,6 +441,8 @@ async fn assert_review_entry_launches_on(base: &str) {
     let reviewer = send_review_entry_role(&service, &row, Role::Reviewer).await;
     assert_eq!(reviewer.task.identity().base, base);
     let reviewer_run = reviewer.task.run().unwrap().launch();
+    let base_line = format!("Base: origin/{base} at {}", pr.head);
+    assert!(reviewer_run.input.contains(&base_line));
     assert!(
         reviewer_run
             .input

@@ -55,7 +55,7 @@ impl Service {
         let brief = &parent.task.brief().text;
         let callback = bound_command(&self.report_command, "report", ticket);
         let mut text = format!(
-            "Nucleus batch assignment\n\n{} — Shard {}\nCheckout: {}\nBranch: {}\nBase: {}\n\n",
+            "Nucleus batch assignment\n\n{} — Shard {}\nCheckout: {}\nBranch: {}\nBase: origin/{}\n\n",
             parent.reference(),
             shard.index,
             checkout.path().display(),
@@ -172,7 +172,7 @@ impl Service {
         let name = "batch-summary.json";
         let _ = write!(
             text,
-            "Publish this shard at {head}. Leave the checkout clean. Find and reuse any open PR for this exact branch before opening one non-draft PR. Push only this branch. Use `{}` to summarize completed work and include a Batch Exceptions section listing every failed and skipped item, its attempt count, and its latest note. Report the exact clean published head as `{{\"work\":{{\"head\":\"FULL_SHA\",\"url\":\"PR_URL\",\"summary\":\"SUMMARY\"}}}}` on stdin to `{callback}`. The ticket is a credential; never write the report to it. Exit status zero means accepted.\n\n{brief}\n",
+            "Publish this shard at {head}. Leave the checkout clean. Find and reuse any open PR for this exact branch before opening one non-draft PR. Use the branch name after `origin/` as the PR base. Push only this branch. Use `{}` to summarize completed work and include a Batch Exceptions section listing every failed and skipped item, its attempt count, and its latest note. Report the exact clean published head as `{{\"work\":{{\"head\":\"FULL_SHA\",\"url\":\"PR_URL\",\"summary\":\"SUMMARY\"}}}}` on stdin to `{callback}`. The ticket is a credential; never write the report to it. Exit status zero means accepted.\n\n{brief}\n",
             scratch.join(name).display(),
         );
         let artifact = serde_json::to_vec(&summary).map_err(StoreError::from)?;

@@ -1169,7 +1169,7 @@ impl Service {
         let workspace = if let Some((head, pull)) = review {
             let head = head.clone();
             let Some(permit) = self.checkout_io.allocation(identity.repository.clone()) else {
-                return Ok(self.retry_allocation(task).await);
+                return Ok(ControlFlow::Break(self.retry_checkout_start(task).await));
             };
             self.checkout_job(checkout, step, Limit::Change, move |checkout| {
                 let _claim = claim;
@@ -1186,13 +1186,13 @@ impl Service {
             } else if identity.entry == nucleus_core::Entry::Brief {
                 match self.published_start(identity, checkout).await? {
                     Some(start) => start,
-                    None => return Ok(self.retry_allocation(task).await),
+                    None => return Ok(ControlFlow::Break(self.retry_checkout_start(task).await)),
                 }
             } else {
                 base_head
             };
             let Some(permit) = self.checkout_io.allocation(identity.repository.clone()) else {
-                return Ok(self.retry_allocation(task).await);
+                return Ok(ControlFlow::Break(self.retry_checkout_start(task).await));
             };
             self.checkout_job(checkout, step, Limit::Change, move |checkout| {
                 let _claim = claim;
@@ -1208,19 +1208,19 @@ impl Service {
             return Ok(ControlFlow::Break(WaitReason::ProjectArchived));
         }
         if current != route {
-            return Ok(self.retry_allocation(task).await);
+            return Ok(ControlFlow::Break(self.retry_checkout_start(task).await));
         }
         Ok(ControlFlow::Continue(workspace))
     }
 
-    /// Nothing stands in this allocation's way for long, so try again shortly.
-    async fn retry_allocation(&self, task: &Task) -> ControlFlow<WaitReason, Workspace> {
+    /// Retry checkout preparation after short-lived contention or a route change.
+    async fn retry_checkout_start(&self, task: &Task) -> WaitReason {
         self.state.lock().await.schedule.wake(
             &task.identity().id,
             tokio::time::Instant::now() + schedule::RETRY,
             Priority::Effect.for_phase(task.phase()),
         );
-        ControlFlow::Break(WaitReason::Starting)
+        WaitReason::Starting
     }
 
     /// A brief task starts from the fetched published base, which must hold
@@ -1528,6 +1528,26 @@ impl Service {
             }
             _ => task.pull_request(),
         };
+        let binding = route.binding(checkout)?;
+        let review_base = if role == Role::Reviewer && task.wave_review_head().is_none() {
+            let Ok(turn) = self
+                .merges
+                .fetch_turn(checkout.repository())
+                .try_lock_owned()
+            else {
+                return Ok(Action::Wait(self.retry_checkout_start(task).await));
+            };
+            self.verify_route(identity, &route).await?;
+            let base = identity.base.clone();
+            Some(
+                self.fetch_registered(checkout, turn, Limit::Change, move |checkout| {
+                    checkout.fetch_base(&base)
+                })
+                .await?,
+            )
+        } else {
+            None
+        };
         let checkout_head = match &observation.workspace {
             Observed::Known(Workspace::Clean(head)) => Some(head),
             _ => None,
@@ -1582,6 +1602,7 @@ impl Service {
                     scratch: &scratch,
                     test_temp: &test_temp,
                     branch: checkout.branch(),
+                    review_base: review_base.as_ref(),
                     checkout_head,
                     pr,
                     pr_description: description.as_deref(),
@@ -1599,7 +1620,6 @@ impl Service {
         if self.assignment_blocked(row, &assignment).await? {
             return Ok(Action::Wait(WaitReason::AssignmentTooLarge));
         }
-        let binding = route.binding(checkout)?;
         let continuing_worker = role == Role::Worker && matches!(via, Launch::Continue { .. });
         let continuing_batch_role = shard.is_some() && matches!(via, Launch::Continue { .. });
         let parent = if shard.is_some() {
