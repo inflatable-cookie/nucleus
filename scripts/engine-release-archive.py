@@ -18,7 +18,8 @@ TARGET = "aarch64-apple-darwin"
 DIRECTORIES = ("board-assets", "skills", "skills/nucleus")
 FILES = (
     "nucleus", "nucleus.sha256", "board-assets/app.js", "board-assets/index.html",
-    "skills/nucleus/SKILL.md", "release.json",
+    "skills/nucleus/SKILL.md", "skills/nucleus/batch.md",
+    "skills/nucleus/operator-admin.md", "release.json",
 )
 MEMBERS = (*DIRECTORIES, *FILES)
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[\w.-]+)?(?:\+[\w.-]+)?", re.ASCII)

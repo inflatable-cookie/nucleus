@@ -58,9 +58,8 @@ test(
     const scratchRoot = fileURLToPath(
       new URL("../shared/scratch-root.mjs", import.meta.url),
     );
-    const skill = fileURLToPath(
-      new URL("../skills/nucleus/SKILL.md", import.meta.url),
-    );
+    const skill = fileURLToPath(new URL("../skills/nucleus", import.meta.url));
+    const skillFiles = ["SKILL.md", "batch.md", "operator-admin.md"];
     const artifact = join(directory, "fixture-nucleus");
     const fingerprint = "0123456789ABCDEF0123456789ABCDEF01234567";
     const run = promisify(execFile);
@@ -85,7 +84,9 @@ test(
         ),
       ),
       copyFile(scratchRoot, join(source, "shared", "scratch-root.mjs")),
-      copyFile(skill, join(source, "skills", "nucleus", "SKILL.md")),
+      ...skillFiles.map((name) =>
+        copyFile(join(skill, name), join(source, "skills", "nucleus", name)),
+      ),
       writeFile(
         join(source, "client", "web", "engine-index.tsx"),
         'document.title = "Stage fixture";\n',
@@ -310,7 +311,7 @@ console.log(JSON.stringify({
         await access(join(release, "board-assets", "index.html"));
         assert.deepEqual(
           await readFile(join(release, "skills", "nucleus", "SKILL.md")),
-          await readFile(skill),
+          await readFile(join(skill, "SKILL.md")),
         );
       },
     );

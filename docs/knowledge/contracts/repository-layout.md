@@ -5,7 +5,7 @@
 | `engine/crates/` | The Rust service, engine and CLI. The [architecture map](../architecture.md) gives each crate’s responsibility. |
 | `client/` | The TypeScript browser board, task and planning views, and Settings. `client/web/engine-index.tsx` is the shipped entrypoint. |
 | `shared/` and `hosts/` | Types, pure view logic, theme conversion and host vocabulary used by the board or tooling. Native host operations live in Rust. |
-| `skills/nucleus/` | Instructions for planners, workers and reviewers. Keep the role protocol aligned with the service's prompt builder. |
+| `skills/nucleus/` | Instructions for planners, workers and reviewers. `SKILL.md` covers planning; `operator-admin.md` and `batch.md` hold the rare material. The run protocol lives in the service's prompt builder. |
 | `test/` | TypeScript fixtures and tests. `scripts/active-tests.json` lists the active suite. Rust tests live alongside their crates. |
 | `scripts/` and `effigy.toml` | Board builds, repository checks and test selectors. |
 | `docs/knowledge/` | Contracts, specs and operations. The plan and task state live in Nucleus. |

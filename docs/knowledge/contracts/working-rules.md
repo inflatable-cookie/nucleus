@@ -51,7 +51,7 @@ completion or hold is not the thing's role or status.
 Small spec or contract wording edits may go straight to `main` after
 `effigy qa:docs` passes. Code and changes needing review go through a Nucleus
 task and its PR. The planner can admit an approved brief directly or promote
-a lead or papercut. The [Nucleus skill](../../../skills/nucleus/SKILL.md#planning-and-tasks)
+a lead or papercut. The [Nucleus skill](../../../skills/nucleus/SKILL.md#planning)
 shows both routes. Keep a submitted brief intact. Clarify in the owning spec,
 or resubmit and supersede the task.
 

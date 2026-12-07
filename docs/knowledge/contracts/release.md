@@ -26,8 +26,9 @@ Reuse the same certificate across releases so Keychain can recognize the engine.
 After signature verification, the packager writes
 `nucleus-v<version>-aarch64-apple-darwin.tar.gz` and its `.tar.gz.sha256`
 sidecar. The archive holds `nucleus`, `nucleus.sha256`, the browser bundle
-under `board-assets/`, `skills/nucleus/SKILL.md` and `release.json` at its
-root. The metadata records the CLI crate version, source commit and platform.
+under `board-assets/`, the planner skill and its reference files under
+`skills/nucleus/`, and `release.json` at its root. The metadata records the CLI
+crate version, source commit and platform.
 
 Staging and installation share the same unpacker. It checks the archive and
 binary digests, complete contents and platform before publishing the release
