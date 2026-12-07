@@ -1,6 +1,7 @@
 use nucleus_core::Authority;
 use nucleus_store::planning::{
-    Lane, LaneDocument, LaneRunway, RunwayGate, RunwayItemInput, RunwayItemKind, WaitTarget,
+    Lane, LaneDocument, LaneRunway, RunwayGate, RunwayItemInput, RunwayItemKind,
+    RunwayResumeAuthority, WaitTarget,
 };
 use serde::Deserialize;
 
@@ -18,7 +19,10 @@ pub(crate) struct LaneWrite {
 pub(crate) enum RunwayAction {
     PhaseDone,
     Pause,
-    Resume { relayed: Option<String> },
+    Resume {
+        relayed: Option<String>,
+        expected_gate_id: Option<String>,
+    },
 }
 
 impl Service {
@@ -129,16 +133,31 @@ impl Service {
             RunwayAction::Pause => state
                 .store
                 .pause_lane_runway(&project, lane, stamp(caller))?,
-            RunwayAction::Resume { relayed } => {
+            RunwayAction::Resume {
+                relayed,
+                expected_gate_id,
+            } => {
                 if let Authority::Planner { actor } = caller
                     && relayed.is_some()
                     && scope.actor() != Some(actor)
                 {
                     return Err(ServiceError::DecisionOperator);
                 }
+                if expected_gate_id.is_some() && !matches!(caller, Authority::Operator { .. }) {
+                    return Err(ServiceError::DecisionOperator);
+                }
+                let authority = match caller {
+                    Authority::Operator { .. } => RunwayResumeAuthority::Operator {
+                        relayed: relayed.as_deref(),
+                        expected_gate_id: expected_gate_id.as_deref(),
+                    },
+                    Authority::Planner { .. } => RunwayResumeAuthority::Planner {
+                        relayed: relayed.as_deref(),
+                    },
+                };
                 state
                     .store
-                    .resume_lane_runway(&project, lane, relayed.as_deref(), stamp(caller))?
+                    .resume_lane_runway(&project, lane, authority, stamp(caller))?
             }
         };
         self.planning_changes.send_replace(());

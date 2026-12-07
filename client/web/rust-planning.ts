@@ -1,3 +1,4 @@
+import type { LaneRunway } from "../../shared/schema/lanes";
 import {
   checkinChoiceLabels,
   type CheckinChoice,
@@ -79,7 +80,7 @@ export function boardLane(
   lane: RustLane,
   project: RustProject,
   projectKey: string,
-  sequence?: LaneSequence,
+  runway?: LaneRunway,
 ): api.LaneView | null {
   const repos = repositories(project);
   if (!lane.title.trim() || !lane.aim.trim()) return null;
@@ -102,7 +103,7 @@ export function boardLane(
     terminalCount: 0,
     lastActivityAt: null,
     recentOutcomes: [],
-    ...(sequence && { sequence }),
+    ...(runway && { runway }),
   };
 }
 
@@ -793,7 +794,7 @@ export function createRustPlanning(
                     record,
                     row.project,
                     row.board.key,
-                    plan.sequences?.[record.key],
+                    plan.runways?.[record.key],
                   ),
                 );
               },
@@ -974,6 +975,30 @@ export function createRustPlanning(
         document: input.text,
       });
       return currentLaneRevision(row, saved);
+    },
+    "rust.lane-runway.read": async (input: {
+      project: string;
+      key: string;
+    }) => {
+      const row = (await projects()).find(
+        ({ board }) => board.key === input.project,
+      );
+      if (!row)
+        throw new Error(`Project ${input.project} has no accessible plan.`);
+      return rust.readRunway(row.id, input.key);
+    },
+    "rust.lane-runway.resume": async (input: {
+      project: string;
+      key: string;
+      gateId: string;
+    }) => {
+      const row = (await projects()).find(
+        ({ board }) => board.key === input.project,
+      );
+      if (!row)
+        throw new Error(`Project ${input.project} has no accessible plan.`);
+      await rust.resumeRunway(row.id, input.key, input.gateId);
+      return { ok: true as const };
     },
     "rust.lane-sequence.authorization": async (input: {
       project: string;

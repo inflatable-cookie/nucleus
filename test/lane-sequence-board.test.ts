@@ -43,7 +43,8 @@ const fixtureSequence = (
         id: checkpoint,
         type: "checkpoint",
         title: "Verify rollout",
-        instructions: "Check the rollout dashboard, then tell the planner the result.",
+        instructions:
+          "Check the rollout dashboard, then tell the planner the result.",
         status: status === "reached" ? "reached" : "pending",
         leads: [],
       },
@@ -125,17 +126,19 @@ const peerCheckpoint: LaneSequence["steps"][number] = {
   instructions: "",
   status: "pending",
   leads: [],
-  targets: [{
-    type: "task",
-    projectId: "peer",
-    taskId: "peer-task",
-    progress: {
-      state: "queued",
+  targets: [
+    {
+      type: "task",
+      projectId: "peer",
       taskId: "peer-task",
-      taskReference: "peer#42",
-      reason: null,
+      progress: {
+        state: "queued",
+        taskId: "peer-task",
+        taskReference: "peer#42",
+        reason: null,
+      },
     },
-  }],
+  ],
 };
 
 test("peer work waits inside the grant and skips to the operator boundary", () => {
@@ -151,7 +154,7 @@ test("peer work waits inside the grant and skips to the operator boundary", () =
   assert.equal(sequenceProgress(paused).boundary, "Verify rollout");
 });
 
-test("the built dark Board shows sequence waits and keeps check-ins out of the Inbox", async () => {
+test("the built dark Board shows runways and resumes operator gates", async () => {
   const assets = await mkdtemp(join(tmpdir(), "lane-sequence-board-"));
   const dom = new JSDOM("<!doctype html><div id='root'></div>", {
     url: "http://127.0.0.1",
@@ -161,22 +164,61 @@ test("the built dark Board shows sequence waits and keeps check-ins out of the I
   const engine = planningEngine();
   engine.setProjectSettings("acowtancy", { archived: true });
   engine.setProjectSettings("orchard", { archived: true });
-  const sequences = {
-    paused: fixtureSequence("paused", "pending"),
-    halted: fixtureSequence("halted", "halted"),
-    running: fixtureSequence("running", "active"),
-    checkpoint: {
-      ...fixtureSequence("checkpoint", "reached"),
-      handoff: { id: "checkpoint-checkin", recommendation: null },
-    },
-  };
-  sequences.running.steps.splice(1, 0, peerCheckpoint);
   const titles = {
-    paused: "Parked rollout",
-    halted: "Drift review",
-    running: "Current rollout",
-    checkpoint: "Operator review",
+    ready: "Ready lane",
+    running: "Running lane",
+    gate: "Gate lane",
+    paused: "Paused lane",
+    drained: "Drained lane",
   };
+  const runways = Object.fromEntries(
+    Object.keys(titles).map((key) => [
+      key,
+      {
+        state: key === "gate" ? "waiting_at_gate" : key,
+        items: [
+          {
+            id: "done",
+            position: 0,
+            status: "done",
+            type: "phase",
+            title: "Earlier",
+            intent: "Finished work",
+          },
+          {
+            id: "current",
+            position: 1,
+            status: "current",
+            type: key === "gate" ? "gate" : "phase",
+            kind: key === "gate" ? "ui_check" : undefined,
+            title: "Current work",
+            intent: "Deliver",
+          },
+          ...[1, 2, 3, 4].map((n) => ({
+            id: `next-${n}`,
+            position: n + 1,
+            status: "pending",
+            type: "phase",
+            title: `Next ${n}`,
+            intent: "Later",
+          })),
+        ],
+        history: [
+          { actor: "Planner", atMs: 1000, summary: "Changed the plan" },
+        ],
+        stalled: key === "gate",
+        churn: key === "gate",
+        tasks: [
+          {
+            id: "task-1",
+            phaseId: "current",
+            reference: "fixture#1",
+            phase: "working",
+          },
+        ],
+      },
+    ]),
+  );
   const options = [
     { id: "continue", label: "Continue" },
     { id: "redirect", label: "Redirect" },
@@ -220,24 +262,40 @@ test("the built dark Board shows sequence waits and keeps check-ins out of the I
   );
   const writes: { path: string; body: unknown }[] = [];
   let decisionReads = 0;
+  let runwayReads = 0;
   const encoder = new TextEncoder();
   let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
   const fetcher: typeof fetch = async (input, options) => {
     const path = String(input).replace(/^\/api\/engine/, "");
     if (path === "/theme") return Response.json({ theme: null });
     if (path === "/tasks") {
-      return Response.json([{
-        identity: {
-          id: "peer-task", reference: "peer#42", repository: "example/peer", base: "main",
+      return Response.json([
+        {
+          identity: {
+            id: "peer-task",
+            reference: "peer#42",
+            repository: "example/peer",
+            base: "main",
+          },
+          phase: "working",
+          version: 2,
+          wait: null,
+          attention: "active",
+          nextCheckAt: null,
+          question: null,
+          stateLabel: "Working",
+          stateSinceMs: null,
+          hold: null,
+          lifecycle: {
+            steps: [],
+            admittedAtMs: null,
+            finishedAtMs: null,
+            reviewRound: null,
+            worker: null,
+            reviewer: null,
+          },
         },
-        phase: "working", version: 2, wait: null, attention: "active",
-        nextCheckAt: null, question: null, stateLabel: "Working",
-        stateSinceMs: null, hold: null,
-        lifecycle: {
-          steps: [], admittedAtMs: null, finishedAtMs: null,
-          reviewRound: null, worker: null, reviewer: null,
-        },
-      }]);
+      ]);
     }
     if (path === "/events") {
       return new Response(
@@ -270,7 +328,7 @@ test("the built dark Board shows sequence waits and keeps check-ins out of the I
           document: "Review the rollout",
           status: "open",
         })),
-        sequences,
+        runways,
       });
     }
     if (path.startsWith("/planning/nucleus/history/lane/"))
@@ -279,21 +337,18 @@ test("the built dark Board shows sequence waits and keeps check-ins out of the I
       decisionReads += 1;
       return Response.json([...decisions.values()]);
     }
-    if (
-      path.endsWith("/authorizations") ||
-      path.endsWith("/synthetic-grant/revoke")
-    ) {
+    if (path === "/planning/nucleus/lanes/gate/runway") {
+      assert.equal(options?.cache, "no-store");
+      runwayReads += 1;
+      if (runwayReads === 1)
+        return Response.json({ error: "Read unavailable" }, { status: 503 });
+      return Response.json(runways.gate);
+    }
+    if (path.endsWith("/runway/resume")) {
       writes.push({ path, body: JSON.parse(String(options?.body)) });
-      sequences.paused.authorization = path.endsWith("/revoke")
-        ? null
-        : {
-            revision: 7,
-            id: "synthetic-grant",
-            state: "active",
-            startStepId: "paused-stage",
-            endStepId: "paused-checkpoint",
-          };
-      return Response.json({ revision: 7 });
+      if (writes.length === 1)
+        return Response.json({ error: "Temporary refusal" }, { status: 503 });
+      return Response.json(runways.gate);
     }
     if (path.endsWith("/answer")) {
       const entry = [...decisions.values()].find(({ checkin }) =>
@@ -304,13 +359,6 @@ test("the built dark Board shows sequence waits and keeps check-ins out of the I
       const body: unknown = JSON.parse(String(options?.body));
       writes.push({ path, body });
       decisions.delete(entry.checkin.id);
-      if (entry.checkin.id === "continue") {
-        sequences.checkpoint.status = "complete";
-        sequences.checkpoint.barrier = null;
-        sequences.checkpoint.steps.forEach((step) => {
-          step.status = "done";
-        });
-      }
       return Response.json({
         ...entry,
         answer: {
@@ -362,70 +410,54 @@ test("the built dark Board shows sequence waits and keeps check-ins out of the I
     await click("Projects");
     await click("Plan in Nucleus");
     const plan = () => control("Nucleus plan")?.textContent ?? "";
+    await eventually(() => plan().includes("Waiting at gate"), "runway states");
+    for (const state of [
+      "Ready",
+      "Running",
+      "Waiting at gate",
+      "Paused",
+      "Drained",
+    ])
+      assert.ok(plan().includes(state), state);
+    for (const badge of ["Gate", "Stalled", "Churn"])
+      assert.ok(plan().includes(badge), badge);
+    assert.ok(plan().includes("fixture#1"));
+    assert.ok(plan().includes("Next 3"));
+    assert.ok(!plan().includes("Next 4"));
+    await click("Planning, 5 open lanes");
+    await click("Open lane Gate lane");
     await eventually(
-      () => plan().includes("Waiting at checkpoint"),
-      "plan sequence waits",
+      () => control("Lane runway")?.textContent?.includes("Changed the plan"),
+      "history",
     );
     assert.match(
-      plan(),
-      /Paused · Ship the change.*Halted · Ship the change.*Ship the change · 0\/1 done.*Waiting at checkpoint · Verify rollout/,
+      control("Lane runway")?.textContent ?? "",
+      /Planner.*Changed the plan/,
     );
-    assert.ok(
-      plan().includes("Check the rollout dashboard, then tell the planner the result."),
-      "plan shows the checkpoint instructions",
-    );
-
-    await eventually(() => plan().includes("peer#42 · working"), "plan shows live peer progress");
-    await click("Planning, 4 open lanes");
-    await click("Open lane Current rollout");
+    assert.ok(control("Lane runway")?.textContent?.includes("Next 4"));
+    await click("Resume lane at gate");
+    await eventually(() => runwayReads === 1, "failed direct runway read");
     await eventually(
-      () => control("Lane sequence")?.textContent?.includes("peer#42 · working"),
-      "roadmap lane shows peer target progress",
-    );
-    await click("Back to Planning");
-    await click("Open lane Parked rollout");
-    await click("Go ahead up to Verify rollout");
-    await click("Revoke sequence authorization");
-    await eventually(() => writes.length === 2, "revocation submitted");
-    assert.deepEqual(writes.splice(0), [
-      {
-        path: "/planning/nucleus/lanes/paused/sequence/authorizations",
-        body: { revision: 7, startStepId: "paused-stage", driftWakeupId: null },
-      },
-      {
-        path: "/planning/nucleus/lanes/paused/sequence/authorizations/synthetic-grant/revoke",
-        body: { revision: 7, reason: "Revoked in Board" },
-      },
-    ]);
-
-    // The checkpoint lane points at the planner thread. Its check-in never
-    // becomes a Board or Inbox card, even when a legacy decision still exists.
-    await click("Back to Planning");
-    await click("Open lane Operator review");
-    await eventually(
-      () =>
-        control("Lane sequence")?.textContent?.includes(
-          "Discuss in the planner thread",
-        ),
-      "checkpoint lane points at the planner thread",
-    );
-    assert.ok(
-      control("Lane sequence")?.textContent?.includes(
-        "Check the rollout dashboard, then tell the planner the result.",
-      ),
-      "lane detail shows the checkpoint instructions",
-    );
-    await eventually(() => decisionReads > 0, "decisions read");
-    assert.equal(
-      dom.window.document.querySelectorAll('[aria-label^="Check-in for"]')
-        .length,
-      0,
+      () => Boolean(control("Refresh lane after resume")),
+      "refresh offered after failed read",
     );
     assert.equal(
-      dom.window.document.body.textContent?.includes("Check-in in Inbox"),
-      false,
+      control("Resume lane at gate")?.getAttribute("aria-disabled"),
+      "true",
     );
-    assert.deepEqual(writes.splice(0), []);
+    assert.equal(writes.length, 1, "retained plan cannot rearm the gate");
+    await click("Refresh lane after resume");
+    await eventually(() => runwayReads === 2, "fresh runway read");
+    await click("Resume lane at gate");
+    await eventually(
+      () => writes.length === 2,
+      "resume rearmed after direct read",
+    );
+    assert.deepEqual(writes[0], {
+      path: "/planning/nucleus/lanes/gate/runway/resume",
+      body: { expectedGateId: "current" },
+    });
+    assert.deepEqual(writes[1], writes[0]);
   } finally {
     stream?.close();
     dom.window.close();

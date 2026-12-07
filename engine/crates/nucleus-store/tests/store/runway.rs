@@ -2,8 +2,8 @@ use std::{sync::Barrier, thread};
 
 use nucleus_store::planning::{
     ItemContent, ItemKind, ItemState, LaneDocument, PeerTarget, RunwayGate, RunwayItem,
-    RunwayItemDefinition, RunwayItemInput, RunwayItemKind, RunwayItemStatus, RunwayState,
-    SequenceLead, SequenceStep, SequenceStepEdit, WaitTarget, WriteAt,
+    RunwayItemDefinition, RunwayItemInput, RunwayItemKind, RunwayItemStatus, RunwayResumeAuthority,
+    RunwayState, SequenceLead, SequenceStep, SequenceStepEdit, WaitTarget, WriteAt,
 };
 
 use super::*;
@@ -857,7 +857,12 @@ mod wave_loop {
         let mut store = Store::open(&fixture_storage(scratch.path())).unwrap();
         runway(&mut store, &[phase("Build")]);
         store
-            .resume_lane_runway(PROJECT, LANE, None, STAMP)
+            .resume_lane_runway(
+                PROJECT,
+                LANE,
+                RunwayResumeAuthority::Planner { relayed: None },
+                STAMP,
+            )
             .unwrap();
         tick(&mut store, 500);
         let own = wake(&store).id;
@@ -871,7 +876,12 @@ mod wave_loop {
         assert!(!tick(&mut store, 700 + SETTLE));
         assert!(store.next_tell().unwrap().is_none());
         store
-            .resume_lane_runway(PROJECT, LANE, None, STAMP)
+            .resume_lane_runway(
+                PROJECT,
+                LANE,
+                RunwayResumeAuthority::Planner { relayed: None },
+                STAMP,
+            )
             .unwrap();
         store
             .mark_current_runway_phase_done(PROJECT, LANE, OPERATOR)
@@ -920,7 +930,12 @@ mod wave_loop {
             ],
         );
         store
-            .resume_lane_runway(PROJECT, LANE, None, STAMP)
+            .resume_lane_runway(
+                PROJECT,
+                LANE,
+                RunwayResumeAuthority::Planner { relayed: None },
+                STAMP,
+            )
             .unwrap();
         assert!(!tick(&mut store, 200));
         command(&mut store, "peer", Command::Cancel);
@@ -1056,11 +1071,23 @@ mod wave_loop {
             };
             runway(&mut store, &[gate("Proceed", kind), phase("Build")]);
             store
-                .resume_lane_runway(PROJECT, LANE, None, STAMP)
+                .resume_lane_runway(
+                    PROJECT,
+                    LANE,
+                    RunwayResumeAuthority::Planner { relayed: None },
+                    STAMP,
+                )
                 .unwrap();
             if gate_passed_by_planner {
                 store
-                    .resume_lane_runway(PROJECT, LANE, Some("Proceed"), STAMP)
+                    .resume_lane_runway(
+                        PROJECT,
+                        LANE,
+                        RunwayResumeAuthority::Planner {
+                            relayed: Some("Proceed"),
+                        },
+                        STAMP,
+                    )
                     .unwrap();
             }
             assert!(tick(&mut store, 300));
@@ -1087,7 +1114,15 @@ mod wave_loop {
 
             store.pause_lane_runway(PROJECT, LANE, STAMP).unwrap();
             store
-                .resume_lane_runway(PROJECT, LANE, None, OPERATOR)
+                .resume_lane_runway(
+                    PROJECT,
+                    LANE,
+                    RunwayResumeAuthority::Operator {
+                        relayed: None,
+                        expected_gate_id: None,
+                    },
+                    OPERATOR,
+                )
                 .unwrap();
             assert!(tick(&mut store, 600 + 2 * SETTLE));
             let resumed = wake(&store).id;
@@ -1104,7 +1139,15 @@ mod wave_loop {
         let mut store = Store::open(&storage).unwrap();
         runway(&mut store, &[phase("Build")]);
         store
-            .resume_lane_runway(PROJECT, LANE, None, OPERATOR)
+            .resume_lane_runway(
+                PROJECT,
+                LANE,
+                RunwayResumeAuthority::Operator {
+                    relayed: None,
+                    expected_gate_id: None,
+                },
+                OPERATOR,
+            )
             .unwrap();
         assert!(tick(&mut store, 300));
         let initial = wake(&store).id;
@@ -1192,7 +1235,15 @@ mod wave_loop {
         let mut store = Store::open(&fixture_storage(scratch.path())).unwrap();
         runway(&mut store, &[phase("Build")]);
         store
-            .resume_lane_runway(PROJECT, LANE, None, OPERATOR)
+            .resume_lane_runway(
+                PROJECT,
+                LANE,
+                RunwayResumeAuthority::Operator {
+                    relayed: None,
+                    expected_gate_id: None,
+                },
+                OPERATOR,
+            )
             .unwrap();
         assert!(tick(&mut store, 300));
         let idle = wake(&store).id;

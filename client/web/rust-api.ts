@@ -1,3 +1,4 @@
+import { laneRunwaySchema } from "../../shared/schema/lanes";
 import {
   checkinDecisionSchema,
   laneSequenceSchema,
@@ -272,6 +273,7 @@ export const planView = plan.extend({
     .optional(),
   idle: z.boolean(),
   sequences: z.record(z.string(), laneSequenceSchema).optional(),
+  runways: z.record(z.string(), laneRunwaySchema).optional(),
   stalledRunways: z.number().int().nonnegative().optional(),
 });
 export const item = z.object({
@@ -527,6 +529,27 @@ export function createRustApi(fetcher: typeof fetch = fetch) {
         item.extend({ version: z.number().int().positive() }),
         planning(project, `/items/${encodeURIComponent(id)}/assess`),
         json("POST", value),
+      ),
+    readRunway: (project: string, lane: string) =>
+      board.read(
+        laneRunwaySchema.omit({ tasks: true }).extend({
+          state: z.enum([
+            "none",
+            "ready",
+            "running",
+            "waiting_at_gate",
+            "paused",
+            "drained",
+          ]),
+        }),
+        planning(project, `/lanes/${encodeURIComponent(lane)}/runway`),
+        { cache: "no-store" },
+      ),
+    resumeRunway: (project: string, lane: string, gateId: string) =>
+      board.read(
+        laneRunwaySchema.omit({ tasks: true }).passthrough(),
+        planning(project, `/lanes/${encodeURIComponent(lane)}/runway/resume`),
+        json("POST", { expectedGateId: gateId }),
       ),
     setSequenceAuthorization: (
       project: string,
