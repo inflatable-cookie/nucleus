@@ -2119,6 +2119,7 @@ impl Service {
                 context.missing.push(key);
             }
         }
+        context.predecessors = self.predecessor_references(&state, task)?;
         Ok((context, dependencies))
     }
 

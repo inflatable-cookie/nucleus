@@ -21,6 +21,8 @@ const FOREGROUND_RULE: &str = "Run checks and long commands in the foreground an
 #[derive(Default)]
 pub(super) struct LaneContext {
     pub(super) memberships: Vec<(String, String)>,
+    /// References of the report-only stage tasks just before this task's stage.
+    pub(super) predecessors: Vec<String>,
     pub(super) pins: Vec<Lane>,
     pub(super) missing: Vec<String>,
 }
@@ -376,6 +378,25 @@ impl Prompt<'_> {
         for (title, aim) in &self.lanes.memberships {
             let _ = writeln!(text, "Lane context — not scope authority: {title}\n{aim}");
         }
+        if !self.lanes.predecessors.is_empty() {
+            let commands: Vec<String> = self
+                .lanes
+                .predecessors
+                .iter()
+                .map(|reference| {
+                    format!(
+                        "`{}`",
+                        self.bound_command(&format!("stage-report {}", shell_quote(reference)))
+                    )
+                })
+                .collect();
+            let _ = writeln!(
+                text,
+                "Earlier stage tasks: {}. Read each delivered report, read-only, with {}.",
+                self.lanes.predecessors.join(", "),
+                commands.join(", ")
+            );
+        }
     }
 
     fn write_lane_documents(&self, text: &mut String) {
@@ -611,6 +632,7 @@ mod tests {
     };
     static EMPTY_LANES: LaneContext = LaneContext {
         memberships: Vec::new(),
+        predecessors: Vec::new(),
         pins: Vec::new(),
         missing: Vec::new(),
     };
@@ -786,6 +808,46 @@ mod tests {
         assert!(text.contains("sections of the Nucleus skill at"));
         assert!(!text.contains("### Worker"));
         assert!(!text.contains("### Reporting and contact"));
+    }
+
+    #[test]
+    fn earlier_stage_tasks_get_one_read_line_per_assignment() {
+        let row = fixture();
+        let lanes = LaneContext {
+            predecessors: vec!["nucleus#635".into(), "nucleus#636".into()],
+            ..LaneContext::default()
+        };
+        let text = Prompt {
+            lanes: &lanes,
+            ..assignment(&row, Role::Reviewer)
+        }
+        .render()
+        .text;
+        let matching: Vec<&str> = text
+            .lines()
+            .filter(|line| line.starts_with("Earlier stage tasks: "))
+            .collect();
+        assert_eq!(matching.len(), 1);
+        let line = matching[0];
+        assert!(line.starts_with("Earlier stage tasks: nucleus#635, nucleus#636. "));
+        assert_eq!(line.matches("stage-report").count(), 2);
+        assert!(line.contains(&format!("stage-report {}", shell_quote("nucleus#635"))));
+        assert_eq!(line.matches("--ticket").count(), 2);
+
+        let worker = Prompt {
+            lanes: &lanes,
+            ..assignment(&row, Role::Worker)
+        }
+        .render()
+        .text;
+        let worker_lines: Vec<&str> = worker
+            .lines()
+            .filter(|line| line.starts_with("Earlier stage tasks: "))
+            .collect();
+        assert_eq!(worker_lines, matching);
+
+        let none = assignment(&row, Role::Reviewer).render().text;
+        assert!(!none.contains("Earlier stage tasks"));
     }
 
     #[test]

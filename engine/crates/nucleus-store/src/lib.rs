@@ -1928,6 +1928,58 @@ impl Store {
         ).optional()?.flatten())
     }
 
+    /// The latest work report a worker delivered, as recorded in task history.
+    ///
+    /// # Errors
+    /// Returns an error if the task history cannot be read.
+    pub fn last_work_report(&self, id: &str) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT workReport FROM (
+                     SELECT CASE WHEN json_valid(detail) THEN json_extract(detail, '$.workReport') END AS workReport,
+                            sequence
+                     FROM events WHERE task_id = ?1 AND kind = 'reported'
+                 ) WHERE workReport IS NOT NULL
+                 ORDER BY sequence DESC LIMIT 1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// The latest work outcome in task history, from before whole work reports were
+    /// kept: its reported pull request URL and summary. It records no head.
+    ///
+    /// # Errors
+    /// Returns an error if the task history cannot be read.
+    pub fn last_work_outcome(
+        &self,
+        id: &str,
+    ) -> Result<Option<(String, Option<String>)>, StoreError> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT json_extract(record.value, '$.outcome.url'),
+                        coalesce(json_extract(e.detail, '$.workerSummary'),
+                                 json_extract(record.value, '$.outcome.summary'))
+                 FROM events e, json_each(CASE WHEN json_valid(e.detail) THEN e.detail END, '$.presentation') record
+                 WHERE e.task_id = ?1 AND e.kind = 'reported'
+                 AND json_extract(record.value, '$.kind') = 'run_reported'
+                 AND json_extract(record.value, '$.outcome.kind') = 'work'
+                 ORDER BY e.sequence DESC LIMIT 1",
+                [id],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                    ))
+                },
+            )
+            .optional()?
+            .and_then(|(url, summary)| url.map(|url| (url, summary))))
+    }
+
     fn last_event_text(
         &self,
         id: &str,
