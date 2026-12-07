@@ -19,7 +19,7 @@ publish = false
 
 [workspace.dependencies]
 axum = "0.8.9"
-barge = { git = "https://github.com/inflatable-cookie/barge", rev = "ef4af12d" }
+barge = { git = "https://github.com/inflatable-cookie/barge", rev = "7aa7fe4c23e6cc4244bcacc1464ad01ff6ad2e77" }
 clap = { version = "4.6", features = ["derive"] }
 futures-util = { version = "0.3", features = ["sink"] }
 getrandom = "0.4"
