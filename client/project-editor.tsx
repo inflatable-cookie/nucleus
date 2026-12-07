@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import {
   Button,
+  DropdownSelect,
   Field,
   FieldCaption,
   muted,
@@ -20,6 +21,7 @@ import {
   type Project,
   type ProjectSettings,
   type ProjectSettingsRow,
+  type ProjectTestTemp,
   type ProjectUpsertInput,
 } from "../shared/contracts";
 import {
@@ -215,6 +217,9 @@ function OpenedProject({
   const [preMergeCheck, setPreMergeCheck] = useState(
     project.preMergeCheck ?? "",
   );
+  const [testTemp, setTestTemp] = useState<ProjectTestTemp>(
+    project.testTemp ?? "ram",
+  );
   const [planner, setPlanner] = useState<string | null>(
     project.planner?.agentId ?? null,
   );
@@ -230,8 +235,15 @@ function OpenedProject({
     members,
     requireUpToDateBase,
     preMergeCheck,
+    testTemp,
   });
-  draft.current = { name, members, requireUpToDateBase, preMergeCheck };
+  draft.current = {
+    name,
+    members,
+    requireUpToDateBase,
+    preMergeCheck,
+    testTemp,
+  };
   const version = useRef(project.version);
   version.current = Math.max(version.current, project.version);
   const storedName = useRef(project.name);
@@ -240,10 +252,13 @@ function OpenedProject({
   storedUpToDate.current = Boolean(project.requireUpToDateBase);
   const storedPreMergeCheck = useRef<string | null>(project.preMergeCheck ?? null);
   storedPreMergeCheck.current = project.preMergeCheck ?? null;
+  const storedTestTemp = useRef<ProjectTestTemp>(project.testTemp ?? "ram");
+  storedTestTemp.current = project.testTemp ?? "ram";
   const took = (result: Project) => {
     version.current = Math.max(version.current, result.version);
     storedUpToDate.current = Boolean(result.requireUpToDateBase);
     storedPreMergeCheck.current = result.preMergeCheck ?? null;
+    storedTestTemp.current = result.testTemp ?? "ram";
     return result;
   };
   // The server's values come back only when nothing is waiting, so a re-read after one save never replaces a newer draft.
@@ -254,6 +269,7 @@ function OpenedProject({
     setMembers(project.repositories);
     setRequireUpToDateBase(Boolean(project.requireUpToDateBase));
     setPreMergeCheck(project.preMergeCheck ?? "");
+    setTestTemp(project.testTemp ?? "ram");
     setPlanner(project.planner?.agentId ?? null);
   }, [
     saves.landed,
@@ -261,6 +277,7 @@ function OpenedProject({
     serverMembers,
     project.requireUpToDateBase,
     project.preMergeCheck,
+    project.testTemp,
     project.planner?.agentId,
   ]);
 
@@ -271,6 +288,7 @@ function OpenedProject({
       members: list,
       requireUpToDateBase: nextUpToDate,
       preMergeCheck: nextCheck,
+      testTemp: nextTestTemp,
     } = draft.current;
     const trimmed = nextName.trim();
     const trimmedCheck = nextCheck.trim();
@@ -287,6 +305,10 @@ function OpenedProject({
         : {}),
       ...(validCheck !== null || storedPreMergeCheck.current !== null
         ? { preMergeCheck: validCheck }
+        : {}),
+      // RAM is the default, so it is only sent to undo a stored Scratch drive.
+      ...(nextTestTemp !== "ram" || storedTestTemp.current === "scratch"
+        ? { testTemp: nextTestTemp }
         : {}),
     };
   };
@@ -323,6 +345,12 @@ function OpenedProject({
     }
     saves.release("preMergeCheck");
     saveProject(600);
+  };
+  const changeTestTemp = (value: string) => {
+    const next: ProjectTestTemp = value === "scratch" ? "scratch" : "ram";
+    setTestTemp(next);
+    draft.current = { ...draft.current, testTemp: next };
+    saveProject();
   };
   const changeMembers = (list: ProjectRepository[]) => {
     setMembers(list);
@@ -450,6 +478,25 @@ function OpenedProject({
           onChange={changePreMergeCheck}
           onBlur={saves.flush}
         />
+        <View style={{ gap: space.xxs }}>
+          <FieldCaption
+            c={c}
+            text="Test temp"
+            help="Where a run's test temp is allocated. RAM is faster; Scratch drive keeps it on the configured scratch volume for a suite whose temp does not fit in RAM. A run that already started keeps the placement it recorded."
+          />
+          <DropdownSelect
+            c={c}
+            label="Test temp"
+            hideLabel
+            value={testTemp}
+            disabled={disabled}
+            options={[
+              { value: "ram", label: "RAM" },
+              { value: "scratch", label: "Scratch drive" },
+            ]}
+            onChange={changeTestTemp}
+          />
+        </View>
       </Pair>
       {Boolean(actions.focus?.error) && (
         <Text

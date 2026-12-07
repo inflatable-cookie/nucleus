@@ -21,7 +21,7 @@ use nucleus_hosts::{
 };
 use nucleus_store::{
     CheckoutObject, CriticalReviewFallback, DispatchMode, MergeAnswer, MergeBinding, MergeBlock,
-    MergeClaim, ParentDelivery, ParentResult, StoreError, TaskRow,
+    MergeClaim, ParentDelivery, ParentResult, StoreError, TaskRow, TestTempPlacement,
 };
 use nucleus_work::{
     Checkout, CheckoutEntry, CommitGraph, Retirement, RetirementStep, TerminalWorkspace, WorkError,
@@ -1477,7 +1477,9 @@ impl Service {
             _ => None,
         };
         let (ticket_path, scratch) = self.launch_paths(checkout, &instance)?;
-        let test_temp = self.reserve_test_temp(&identity.id, &instance).await?;
+        let test_temp = self
+            .reserve_test_temp(&identity.id, &instance, route.test_temp)
+            .await?;
         let profile = &selected.native;
         let discovered_skill = host
             .profile_catalog()
@@ -1686,8 +1688,9 @@ impl Service {
         let prior = task.run().ok_or(ServiceError::Input)?;
         let instance = task.next_launch_instance()?;
         let (ticket_path, scratch) = self.launch_paths(checkout, &instance)?;
+        let route = self.project_for(task.identity()).await?;
         let test_temp = self
-            .reserve_test_temp(&task.identity().id, &instance)
+            .reserve_test_temp(&task.identity().id, &instance, route.test_temp)
             .await?;
         let assignment = if let Some(shard) = self.batch_execution(&task.identity().id).await?
             && shard.phase.wave_worker()
@@ -1709,7 +1712,6 @@ impl Service {
             report_reminder(task, prior, &self.report_command, &ticket_path)
         }
         .with_scratch(&scratch, &test_temp);
-        let route = self.project_for(task.identity()).await?;
         let binding = self.checkout_binding(task.identity(), &route, checkout)?;
         let mut inputs =
             T3::prepare_report_reminder(prior, &binding, &instance, now_ms(), &assignment.text)?;
@@ -1752,12 +1754,17 @@ impl Service {
         Ok((ticket, scratch))
     }
 
-    async fn reserve_test_temp(&self, task: &str, instance: &str) -> Result<PathBuf, ServiceError> {
+    async fn reserve_test_temp(
+        &self,
+        task: &str,
+        instance: &str,
+        placement: TestTempPlacement,
+    ) -> Result<PathBuf, ServiceError> {
         let instance = instance.to_owned();
         self.scratch_job(task, "preparing test temp", move |root, custody| {
             root.verify().map_err(WorkError::from)?;
             let _step = custody.mutate().map_err(WorkError::from)?;
-            scratch::prepare_test_temp(root, &instance)
+            scratch::prepare_test_temp(root, &instance, placement)
         })
         .await
     }

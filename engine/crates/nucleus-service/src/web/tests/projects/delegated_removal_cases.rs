@@ -825,6 +825,7 @@ async fn delegated_removal_accepts_240_byte_registry_project_id_and_rejects_inva
                             repositories: Vec::new(),
                             require_up_to_date_base: false,
                             pre_merge_check: None,
+                            test_temp: nucleus_store::TestTempPlacement::Ram,
                         },
                     );
                 }

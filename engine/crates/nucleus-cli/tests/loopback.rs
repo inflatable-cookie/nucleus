@@ -1944,6 +1944,7 @@ async fn milestone_cli_unkeyed_and_keyed_retries_replay_against_real_service() {
                     }],
                     require_up_to_date_base: false,
                     pre_merge_check: None,
+                    test_temp: nucleus_store::TestTempPlacement::Ram,
                 },
             )]);
             Ok(())

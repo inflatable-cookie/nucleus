@@ -618,6 +618,55 @@ test("Settings → Projects edits the up-to-date base toggle and pre-merge check
   }
 });
 
+test("a project keeps test temp on RAM or the scratch drive and says which it saved", async () => {
+  const baseRow = row("acowtancy", "Acowtancy", [repo("acme/acowtancy-v2")]);
+  const app = harness(settingsOf([baseRow]));
+  const ui = await app.mount(false);
+  try {
+    ui.press("Acowtancy");
+    // RAM is the default, so the placement is shown and nothing is written yet.
+    assert.equal(textOf(ui.get("Test temp, RAM")), "RAM");
+    assert.equal(ui.get("Test temp, RAM").props.accessibilityRole, "button");
+    assert.ok(ui.query("Test temp help"), "the explanation lives in (?)");
+    assert.equal(app.calls.length, 0);
+
+    ui.press("Test temp, RAM");
+    ui.press("Test temp: Scratch drive");
+    await settle(() => app.calls.length === 1, "scratch drive saved");
+    assert.deepEqual(app.calls[0], [
+      "project.upsert",
+      {
+        key: "acowtancy",
+        name: "Acowtancy",
+        repositories: [repo("acme/acowtancy-v2")],
+        testTemp: "scratch",
+      },
+    ]);
+    app.set({
+      data: settingsOf([
+        { ...baseRow, project: { ...baseRow.project, testTemp: "scratch" } },
+      ]),
+    });
+    assert.equal(textOf(ui.get("Test temp, Scratch drive")), "Scratch drive");
+
+    // Returning to RAM is sent too, because the stored placement is not the default.
+    ui.press("Test temp, Scratch drive");
+    ui.press("Test temp: RAM");
+    await settle(() => app.calls.length === 2, "ram saved");
+    assert.deepEqual(app.calls[1], [
+      "project.upsert",
+      {
+        key: "acowtancy",
+        name: "Acowtancy",
+        repositories: [repo("acme/acowtancy-v2")],
+        testTemp: "ram",
+      },
+    ]);
+  } finally {
+    done(ui);
+  }
+});
+
 test("Settings → Projects drives the Rust adapter for premerge edits, planner clear, rejection feedback and repository move without merge-check", async () => {
   const { createRustAdapter } = await import("../client/web/rust-adapter");
   const { createRustApi } = await import("../client/web/rust-api");

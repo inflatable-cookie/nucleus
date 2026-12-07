@@ -124,6 +124,11 @@ export const projectNameSchema = z.string().trim().min(1, "Name is empty")
   .refine(name => !/\p{Cc}/u.test(name), "Name contains a control character")
   .refine(name => new TextEncoder().encode(name).length <= 240, "Name is over 240 UTF-8 bytes");
 
+/** Where a project's run test temp is allocated (nucleus#1910). RAM is the default; `scratch` keeps it on the scratch drive. */
+export const projectTestTempSchema = z.enum(["ram", "scratch"]);
+
+export type ProjectTestTemp = z.infer<typeof projectTestTempSchema>;
+
 export const projectSchema = z.object({
   key: z.string().regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/),
   name: projectNameSchema,
@@ -146,6 +151,8 @@ export const projectSchema = z.object({
   // Spec 070 ruling 70: opt in to requiring the approved head to contain the current base tip before merge.
   requireUpToDateBase: z.boolean().optional(),
   preMergeCheck: z.string().trim().min(1).max(1000).nullable().optional(),
+  /** Absent means RAM, the placement every project had before the setting existed. */
+  testTemp: projectTestTempSchema.optional(),
 }).strict().refine(({ repositories, primary }) => primary === null
   ? repositories.length === 0
   : repositories.some(repo => repo.origin && primary.origin
@@ -213,6 +220,7 @@ export const projectUpsertInputSchema = z.object({
   create: z.literal(true).optional(),
   requireUpToDateBase: z.boolean().optional(),
   preMergeCheck: z.string().trim().min(1).max(1000).nullable().optional(),
+  testTemp: projectTestTempSchema.optional(),
 }).strict()
   .refine(project => project.repositories.length === 1 || Boolean(project.primary),
     "Primary repository is required for a project with several repositories");

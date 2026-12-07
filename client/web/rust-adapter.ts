@@ -493,6 +493,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       create?: boolean;
       requireUpToDateBase?: boolean;
       preMergeCheck?: string | null;
+      testTemp?: "ram" | "scratch";
     }) => {
       const id = keys.id(input.key);
       const saved = await editProjects((value) => {
@@ -515,6 +516,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
           ...(input.requireUpToDateBase !== undefined
             ? { requireUpToDateBase: input.requireUpToDateBase }
             : {}),
+          ...(input.testTemp !== undefined ? { testTemp: input.testTemp } : {}),
         };
         if (input.preMergeCheck !== undefined) {
           if (input.preMergeCheck === null) {

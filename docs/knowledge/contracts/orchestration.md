@@ -207,21 +207,30 @@ lacks the matching installed role sections, the engine includes them. See
 [prompt rendering](../../../engine/crates/nucleus-service/src/prompt.rs) and
 [Spec 070 rulings 29 and 32](../specs/070-small-engine.md#rulings).
 
-The assignment gives workers and reviewers a separate test temp directory.
-Nucleus asks Barge for preferred scratch on the registered `RAM` volume,
-with the volume holding the configured scratch root as the fallback when
-registered. If Barge cannot place test temp in RAM, Nucleus uses a child of
-run scratch and logs the reason once for the run. Barge allocation, pinning and
-release use the library directly. Run evidence, logs and prompt files stay on configured scratch.
+The assignment gives workers and reviewers a separate test temp directory,
+naming the canonical directory and never a path through a symlink.
+**Test temp** in Settings → Projects chooses where it comes from: the registered
+`RAM` volume by default, or the scratch drive for a suite whose temp does not
+fit or run in RAM. The placement applies to runs that start after the change;
+a resumed run keeps the placement it recorded. Nucleus asks Barge for preferred
+scratch on the chosen volume, with the volume holding the configured scratch
+root as the fallback when RAM is registered. A project set to the scratch drive
+skips RAM, and the log line carries the placement reason so it does not read as
+a failed RAM allocation. If Barge cannot place test temp there, Nucleus uses a
+child of run scratch and logs the reason once for the run. Barge allocation,
+pinning and release use the library directly. Run evidence, logs and prompt
+files stay on configured scratch.
 A receipt beside the run's scratch claim freezes the selection across retries.
+`<run scratch>/tmp` stays a symlink to the Barge root for the engine's recovery,
+and is never the directory the assignment names.
 Nucleus journals Barge allocations and pins the RAM root it assigns.
 Unpinned allocations can expire. Housekeeping retries lease release after
 run scratch is removed, the run is inactive and the Barge root has no writers.
 When eviction leaves trash or its outcome is unknown, the lease stays until
 Barge confirms its area trash is clear on the registered volume. If the RAM
 root disappears during a run, Nucleus restores the assigned path as a disk
-directory. Nextest keeps the short path in `NUCLEUS_TEST_TMPDIR` for sockets
-in test processes, while Oxide manages build temp. See
+directory. Nextest names the assigned directory in `NUCLEUS_TEST_TMPDIR` for
+test processes, while Oxide manages build temp. See
 [run test temp](../../../engine/crates/nucleus-service/src/scratch/test_temp.rs)
 and [Nextest setup scripts](https://nexte.st/docs/configuration/setup-scripts/).
 

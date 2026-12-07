@@ -66,6 +66,7 @@ export function boardProject(key: string, project: RustProject): api.Project {
     drain: null,
     ...(project.requireUpToDateBase ? { requireUpToDateBase: true } : {}),
     ...(project.preMergeCheck ? { preMergeCheck: project.preMergeCheck } : {}),
+    ...(project.testTemp ? { testTemp: project.testTemp } : {}),
   };
 }
 

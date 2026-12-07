@@ -1308,6 +1308,7 @@ async fn stored_label_fixture() -> (tempfile::TempDir, Service) {
                         repositories: Vec::new(),
                         require_up_to_date_base: false,
                         pre_merge_check: None,
+                        test_temp: nucleus_store::TestTempPlacement::Ram,
                     },
                 );
                 Ok(())
@@ -1687,6 +1688,7 @@ async fn built_board_fixture(
                         repositories: Vec::new(),
                         require_up_to_date_base: false,
                         pre_merge_check: None,
+                        test_temp: nucleus_store::TestTempPlacement::Ram,
                     },
                 );
                 Ok(())
