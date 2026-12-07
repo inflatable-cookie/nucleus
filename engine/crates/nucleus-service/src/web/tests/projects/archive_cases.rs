@@ -308,12 +308,7 @@ async fn a_planner_that_archives_its_own_project_needs_another_planner_to_restor
     );
 
     // An archived project's thread is no longer a verified planner.
-    let refused = registry
-        .inline_command(
-            "alpha-planner",
-            command(&registry, "alpha-planner", &restore, "Undo"),
-        )
-        .await;
+    let refused = command(&registry, "alpha-planner", &restore, "Undo").await;
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
     assert!(is_archived(&registry, &alpha));
 
@@ -365,11 +360,7 @@ async fn project_archive_refuses_blank_reasons_and_unverified_callers() {
         for actor in ["child", "closed"] {
             let request = command(&registry, actor, &path, "Not mine to do");
             // The first request proves the caller; the refusal then stays cached.
-            let response = if verb == "archive" {
-                registry.inline_command(actor, request).await
-            } else {
-                request.await
-            };
+            let response = request.await;
             assert_eq!(response.status(), StatusCode::FORBIDDEN, "{actor}");
         }
         // The operator key alone is not a planner thread; the board is their route.

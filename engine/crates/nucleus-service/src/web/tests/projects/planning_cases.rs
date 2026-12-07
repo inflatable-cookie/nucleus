@@ -887,18 +887,14 @@ async fn non_planner_t3_thread_watches_inspects_status_and_receives_notice() {
     let watched =
         json_body(watch_via(&registry.api, "standalone-agent", &target_ref, "watch").await).await;
     assert_eq!(watched["watching"], true);
-    let next = registry
-        .inline_command(
-            "standalone-agent",
-            caller_request(
-                &registry.api,
-                Method::GET,
-                "/v1/tasks/alpha-task/next",
-                "standalone-agent",
-                Value::Null,
-            ),
-        )
-        .await;
+    let next = caller_request(
+        &registry.api,
+        Method::GET,
+        "/v1/tasks/alpha-task/next",
+        "standalone-agent",
+        Value::Null,
+    )
+    .await;
     assert_eq!(next.status(), StatusCode::OK);
     let status = json_body(
         caller_request(
@@ -1089,7 +1085,6 @@ async fn planner_paired_board_and_acp_sessions_reauthorize_after_stream_drop_and
     let cookie = pair_planner_board(&board, "alpha-planner").await;
 
     // Stream drop: ACP read, ACP write and board sessions each reauthorize the calling thread.
-    let worker = spawn_enrollments(&registry.service);
     assert_acp_reauthorized(
         &registry.service,
         &registry.api,
@@ -1109,11 +1104,8 @@ async fn planner_paired_board_and_acp_sessions_reauthorize_after_stream_drop_and
     assert_board_reauthorized(&board, &cookie, task_id).await;
 
     // Restart: persisted board cookie and ACP read/write sessions reauthorize the calling thread.
-    worker.abort();
-    let _ = worker.await;
     drop(board);
     let restarted = registry.reopen();
-    let worker = spawn_enrollments(&restarted.service);
     let restarted_board = registry_board_api(&restarted);
     assert_board_reauthorized(&restarted_board, &cookie, task_id).await;
     assert_acp_reauthorized(
@@ -1125,7 +1117,6 @@ async fn planner_paired_board_and_acp_sessions_reauthorize_after_stream_drop_and
         json!("release"),
     )
     .await;
-    worker.abort();
 }
 
 #[tokio::test]
@@ -1138,7 +1129,6 @@ async fn scratch_acp_session_reauthorizes_after_proof_loss_and_restart() {
     registry.task("alpha-planner", id).await;
     let (read_key, write_key) = acp_keys(&registry, id, SCRATCH_AGENT).await;
 
-    let worker = spawn_enrollments(&registry.service);
     assert_acp_reauthorized(
         &registry.service,
         &registry.api,
@@ -1148,8 +1138,6 @@ async fn scratch_acp_session_reauthorizes_after_proof_loss_and_restart() {
         json!({"hold": "Reauthorized scratch controller"}),
     )
     .await;
-    worker.abort();
-    let _ = worker.await;
     assert!(
         registry
             .service
@@ -1162,7 +1150,6 @@ async fn scratch_acp_session_reauthorizes_after_proof_loss_and_restart() {
     );
 
     let registry = registry.reopen();
-    let worker = spawn_enrollments(&registry.service);
     assert_acp_reauthorized(
         &registry.service,
         &registry.api,
@@ -1172,8 +1159,6 @@ async fn scratch_acp_session_reauthorizes_after_proof_loss_and_restart() {
         json!("release"),
     )
     .await;
-    worker.abort();
-    let _ = worker.await;
     assert!(
         registry
             .service
@@ -1196,18 +1181,14 @@ async fn scratch_acp_session_reauthorizes_after_proof_loss_and_restart() {
         .unwrap()
         .missing_threads
         .insert(SCRATCH_AGENT.into());
-    let denied = registry
-        .inline_command(
-            SCRATCH_AGENT,
-            acp_call(
-                &registry.api,
-                Method::POST,
-                "/v1/tasks/scratch-acp/commands",
-                &write_key,
-                Some(json!("cancel")),
-            ),
-        )
-        .await;
+    let denied = acp_call(
+        &registry.api,
+        Method::POST,
+        "/v1/tasks/scratch-acp/commands",
+        &write_key,
+        Some(json!("cancel")),
+    )
+    .await;
     assert_eq!(denied, StatusCode::FORBIDDEN);
     assert_eq!(
         registry.service.task(id).await.unwrap().task.phase(),

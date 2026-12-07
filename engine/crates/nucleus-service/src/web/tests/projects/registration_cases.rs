@@ -179,9 +179,7 @@ async fn reassign_and_clear_preserve_route_binding_and_claim_custody() {
         before.value.projects[&beta].repositories.first()
     );
     assert!(saved.projects[&beta].repositories.is_empty());
-    let retry = registry
-        .inline_command(PLANNER, send(&registry, body))
-        .await;
+    let retry = send(&registry, body).await;
     let status = retry.status();
     let retry = json_body(retry).await;
     assert_eq!(status, StatusCode::OK, "{retry}");
@@ -230,13 +228,7 @@ async fn reregistration_uses_the_removal_fence_and_requires_fresh_t3_binding() {
         "alpha-planner",
         Value::Null,
     );
-    assert_eq!(
-        registry
-            .inline_command("alpha-planner", contact)
-            .await
-            .status(),
-        StatusCode::FORBIDDEN
-    );
+    assert_eq!(contact.await.status(), StatusCode::FORBIDDEN);
     let current = removal_settings(&registry);
     assert!(!current.value.removed[&alpha].cleanup_pending);
 
@@ -317,10 +309,7 @@ async fn registration_mutations_require_a_reason_and_current_project_proof() {
     );
     for actor in ["child", SCRATCH_AGENT] {
         let call = caller_request(&registry.api, Method::POST, EDIT, actor, body.clone());
-        assert_eq!(
-            registry.inline_command(actor, call).await.status(),
-            StatusCode::FORBIDDEN
-        );
+        assert_eq!(call.await.status(), StatusCode::FORBIDDEN);
     }
 
     let blocked = registry.service.project_writes.write().await;
@@ -337,7 +326,7 @@ async fn registration_mutations_require_a_reason_and_current_project_proof() {
         .remove("alpha-planner");
     registry.archived.store(true, Ordering::Relaxed);
     drop(blocked);
-    let response = registry.inline_command("alpha-planner", pending).await;
+    let response = pending.await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     // Enrollment retires the archived caller's binding while refusing the edit.
     let mut expected = before.value;

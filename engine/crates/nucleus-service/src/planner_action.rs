@@ -239,11 +239,11 @@ impl Service {
     /// Prove authority under the same lock that will publish the change.
     fn prove_delegation<'a>(
         &self,
-        mut state: StateGuard<'a>,
+        state: StateGuard<'a>,
         actor: &'a str,
         reason: &'a str,
     ) -> Result<Delegation<'a>, ServiceError> {
-        self.require_controller(&mut state, actor)?;
+        Self::require_controller(&state, actor)?;
         if state.live_planner_project(actor).is_none() {
             return Err(ServiceError::PlannerActionAuthority);
         }
@@ -263,11 +263,8 @@ impl Service {
         reason: &'a str,
     ) -> Result<Delegation<'a>, ServiceError> {
         let (actor, reason) = validate_delegation_input(scope, reason)?;
-        scope
-            .with_enrollment(|| async {
-                self.prove_delegation(self.state.lock().await, actor, reason)
-            })
-            .await
+        self.ensure_enrolled(actor).await?;
+        self.prove_delegation(self.state.lock().await, actor, reason)
     }
 
     /// Change Dispatch settings for a planner. A request the settings already
@@ -958,21 +955,18 @@ impl Service {
         if !Projects::valid_id(project) {
             return Err(ServiceError::Input);
         }
-        scope
-            .with_enrollment(|| async {
-                let mut state = self.state.lock().await;
-                self.require_controller(&mut state, actor)?;
-                if state.live_planner_project(actor).is_none() {
-                    return Err(ServiceError::PlannerActionAuthority);
-                }
-                self.storage.database().verify()?;
-                Ok(state
-                    .store
-                    .project_removal_preview(&self.settings, project, |task| {
-                        self.removal_task_live(task)
-                    })?)
-            })
-            .await
+        self.ensure_enrolled(actor).await?;
+        let state = self.state.lock().await;
+        Self::require_controller(&state, actor)?;
+        if state.live_planner_project(actor).is_none() {
+            return Err(ServiceError::PlannerActionAuthority);
+        }
+        self.storage.database().verify()?;
+        Ok(state
+            .store
+            .project_removal_preview(&self.settings, project, |task| {
+                self.removal_task_live(task)
+            })?)
     }
 
     pub(crate) async fn remove_project_for_planner(
@@ -987,13 +981,9 @@ impl Service {
         if !Projects::valid_id(project) || digest.is_empty() {
             return Err(ServiceError::Input);
         }
-        let (_writes, mut delegation) = scope
-            .with_enrollment(|| async {
-                let writes = self.project_writes.write().await;
-                let delegation = self.prove_delegation(self.state.lock().await, actor, reason)?;
-                Ok((writes, delegation))
-            })
-            .await?;
+        self.ensure_enrolled(actor).await?;
+        let _writes = self.project_writes.write().await;
+        let mut delegation = self.prove_delegation(self.state.lock().await, actor, reason)?;
 
         let before = self.settings.read::<Projects>()?;
         if let Some(removed) = before
@@ -1058,13 +1048,9 @@ impl Service {
             change,
         } = request;
         let (actor, reason) = validate_delegation_input(scope, &reason)?;
-        let (_writes, mut delegation) = scope
-            .with_enrollment(|| async {
-                let writes = self.project_writes.write().await;
-                let delegation = self.prove_delegation(self.state.lock().await, actor, reason)?;
-                Ok((writes, delegation))
-            })
-            .await?;
+        self.ensure_enrolled(actor).await?;
+        let _writes = self.project_writes.write().await;
+        let mut delegation = self.prove_delegation(self.state.lock().await, actor, reason)?;
         let current = self.settings.read::<Projects>()?;
         let (action, target, details) = change.intent(&current.value)?;
         let target = target.to_owned();

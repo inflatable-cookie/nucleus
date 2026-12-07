@@ -135,7 +135,6 @@ async fn instructed_answer_has_one_author_audit_and_notice_under_concurrent_retr
 async fn withdrawn_planner_proof_cannot_record_an_answer() {
     let fixture = DecisionNoticeFixture::open().await;
     let (project, id) = ask(&fixture, PLANNER).await;
-    fixture.service.enrollment_wake.notified().await;
     let path = endpoint(&id);
     let request = fixture.t3_request(PLANNER, &path, answer(&project, "ship"));
     tokio::pin!(request);
@@ -152,16 +151,6 @@ async fn withdrawn_planner_proof_cannot_record_an_answer() {
         fixture.archived.store(true, Ordering::Relaxed);
     }
 
-    tokio::select! {
-        biased;
-        () = fixture.service.enrollment_wake.notified() => {}
-        _ = &mut request => panic!("request completed without reproving its caller"),
-    }
-    assert_eq!(
-        fixture.service.take_enrollment().await.as_deref(),
-        Some(PLANNER)
-    );
-    fixture.service.complete_enrollment(PLANNER).await;
     assert_eq!(request.await.status(), StatusCode::FORBIDDEN);
     assert!(audit(&fixture).await.is_empty());
     assert!(

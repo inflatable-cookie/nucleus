@@ -355,7 +355,7 @@ async fn cleanup_follows_the_claim_of_the_reassigned_repository() {
     assert_eq!(body["changed"], true);
 
     let list = fixture.request(DESTINATION, Method::GET, LIST, Value::Null);
-    let response = fixture.registry.inline_command(DESTINATION, list).await;
+    let response = list.await;
     assert_eq!(response, (StatusCode::OK, json!([])));
     fixture.assert_visibility(DESTINATION, false).await;
     fixture.assert_disposition(DESTINATION, false).await;

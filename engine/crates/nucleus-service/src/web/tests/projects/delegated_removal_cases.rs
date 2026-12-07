@@ -163,13 +163,12 @@ async fn delegated_removal_previews_confirms_binds_receipt_replays_and_audits() 
     assert_eq!(audit_rows(&registry).await, audit);
 
     // First-contact re-enrollment stays blocked by the tombstone.
-    registry.enroll("alpha-planner").await;
-    assert!(
-        !removal_settings(&registry)
-            .value
-            .projects
-            .contains_key(&alpha)
-    );
+    assert!(matches!(
+        registry.service.ensure_enrolled("alpha-planner").await,
+        Err(ServiceError::PlannerEnrollmentRefused(_))
+    ));
+    let projects = removal_settings(&registry).value.projects;
+    assert!(!projects.contains_key(&alpha));
     assert_retirement_history(&registry, task_path).await;
 
     // A different reason or an operator replay against a planner-bound receipt conflicts.
@@ -422,10 +421,7 @@ async fn delegated_removal_requires_reason_and_current_project_proof() {
     );
     for actor in ["child", SCRATCH_AGENT] {
         let get_call = preview(&registry, actor, &alpha);
-        assert_eq!(
-            registry.inline_command(actor, get_call).await.status(),
-            StatusCode::FORBIDDEN
-        );
+        assert_eq!(get_call.await.status(), StatusCode::FORBIDDEN);
         assert_eq!(
             confirm(&registry, actor, &alpha, valid.clone())
                 .await
@@ -448,7 +444,7 @@ async fn delegated_removal_requires_reason_and_current_project_proof() {
         .remove("alpha-planner");
     registry.archived.store(true, Ordering::Relaxed);
     drop(blocked);
-    let response = registry.inline_command("alpha-planner", pending).await;
+    let response = pending.await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert!(
         removal_settings(&registry)

@@ -76,14 +76,10 @@ impl Service {
         if reason.is_empty() || reason.chars().count() > MAX_REASON_CHARS {
             return Err(ServiceError::ProjectArchiveReason);
         }
-        let (_writes, mut state) = scope
-            .with_enrollment(|| async {
-                let writes = self.project_writes.write().await;
-                let mut state = self.state.lock().await;
-                self.require_controller(&mut state, actor)?;
-                Ok((writes, state))
-            })
-            .await?;
+        self.ensure_enrolled(actor).await?;
+        let _writes = self.project_writes.write().await;
+        let mut state = self.state.lock().await;
+        Self::require_controller(&state, actor)?;
         self.storage.database().verify()?;
         let id = state
             .settings

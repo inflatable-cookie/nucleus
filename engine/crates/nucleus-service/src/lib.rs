@@ -145,11 +145,6 @@ pub enum ServiceError {
     BriefConflict,
     #[error("name a project to run this command, using its ID, name or repository")]
     ProjectRequired,
-    #[error("Nucleus is verifying this T3 planner and repository. Retry shortly.")]
-    PlannerEnrollmentPending {
-        /// Every queued proof this request waits for, its caller's and any recipients'.
-        waits: Vec<PlannerEnrollmentWait>,
-    },
     #[error("{0}")]
     PlannerEnrollmentRefused(&'static str),
     #[error("{0}")]
@@ -316,37 +311,6 @@ pub enum ServiceError {
     ReviewTransitionDeferred { until: SystemTime },
 }
 
-/// One queued T3 planner proof an admission request may have to wait for.
-#[derive(Debug)]
-pub struct PlannerEnrollmentWait {
-    finished: watch::Receiver<()>,
-    /// When the enrollment worker started this proof's exact checks, if it has.
-    started_at: Option<tokio::time::Instant>,
-}
-
-impl PlannerEnrollmentWait {
-    pub(crate) const fn new(
-        finished: watch::Receiver<()>,
-        started_at: Option<tokio::time::Instant>,
-    ) -> Self {
-        Self {
-            finished,
-            started_at,
-        }
-    }
-
-    /// When the worker started this proof, so each proof keeps its own budget.
-    pub(crate) const fn started_at(&self) -> Option<tokio::time::Instant> {
-        self.started_at
-    }
-
-    /// Wake on this proof's next change: its start, or its result.
-    pub(crate) async fn changed(self) {
-        let mut finished = self.finished;
-        let _ = finished.changed().await;
-    }
-}
-
 pub struct Service {
     storage: EngineStorage,
     volume: volume::WorkVolume,
@@ -357,14 +321,14 @@ pub struct Service {
     forge: GitHub,
     pub(crate) github_accounts: Arc<github_accounts::GitHubAccounts>,
     _github_account_lifetime: github_accounts::AccountLifetime,
-    native_inbox: Option<native_inbox::NativeInbox>,
+    native_inbox: Option<Arc<native_inbox::NativeInbox>>,
     board: std::sync::OnceLock<web::Board>,
     callback: SocketAddr,
     report_command: PathBuf,
     state: Arc<StateMutex>,
     /// Held shared only from a project check to the write it admits, never
     /// across checkout work: a waiting writer holds back every later reader.
-    project_writes: RwLock<()>,
+    project_writes: Arc<RwLock<()>>,
     /// Tasks whose checkout is being allocated. Each counts toward its
     /// project's workspace budget before its directory exists.
     allocations: schedule::Claims,
@@ -381,8 +345,8 @@ pub struct Service {
     /// The environment's board theme inputs, cached from the host's config stream.
     theme: watch::Sender<Option<serde_json::Value>>,
     wake: Arc<Notify>,
-    title_wake: Notify,
-    enrollment_wake: Notify,
+    title_wake: Arc<Notify>,
+    enrollment_git: Arc<tokio::sync::Semaphore>,
     /// Report saved settings edits as not confirmed durable.
     #[cfg(test)]
     unconfirmed_settings_saves: std::sync::atomic::AtomicBool,
@@ -406,7 +370,7 @@ pub struct Service {
     #[cfg(test)]
     trash_retry_wakes: AtomicU64,
     backup_failed: std::sync::atomic::AtomicBool,
-    tell_wake: Notify,
+    tell_wake: Arc<Notify>,
     #[cfg(test)]
     visibility_time: AtomicU64,
     #[cfg(test)]
@@ -414,7 +378,7 @@ pub struct Service {
     forge_until: AtomicU64,
     forge_retry_secs: AtomicU64,
     // Keep the exclusive OS lock for the service lifetime.
-    _profile: Arc<OwnedFd>,
+    profile_lock: Arc<OwnedFd>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -461,7 +425,7 @@ struct State {
     forge_requested: BTreeSet<String>,
     activity: BTreeMap<String, presentation::ActivityAt>,
     planner_authority_epoch: u64,
-    enrollments: enrollment::Enrollments,
+    enrollment_cache: enrollment::EnrollmentCache,
     enrolled_planners: BTreeMap<String, enrollment::EnrolledPlanner>,
     planner_notice_waiters: BTreeSet<String>,
     thread_tasks: BTreeMap<String, BTreeMap<String, TrackedThread>>,
@@ -624,7 +588,7 @@ impl Service {
                 forge_requested: BTreeSet::new(),
                 activity: BTreeMap::new(),
                 planner_authority_epoch: 0,
-                enrollments: enrollment::Enrollments::default(),
+                enrollment_cache: enrollment::EnrollmentCache::default(),
                 enrolled_planners: BTreeMap::new(),
                 planner_notice_waiters: BTreeSet::new(),
                 thread_tasks: BTreeMap::new(),
@@ -633,7 +597,7 @@ impl Service {
                 last_dispatched: dispatch_seed.repositories,
                 dispatch_seq: dispatch_seed.max_event_sequence,
             })),
-            project_writes: RwLock::new(()),
+            project_writes: Arc::default(),
             allocations: schedule::Claims::default(),
             checkout_io: Arc::default(),
             merges: checkout_update::Merges::default(),
@@ -647,8 +611,10 @@ impl Service {
             planning_changes: watch::channel(()).0,
             theme: watch::channel(None).0,
             wake,
-            title_wake: Notify::new(),
-            enrollment_wake: Notify::new(),
+            title_wake: Arc::default(),
+            enrollment_git: Arc::new(tokio::sync::Semaphore::new(
+                enrollment::DISCOVERY_CONCURRENCY,
+            )),
             #[cfg(test)]
             unconfirmed_settings_saves: std::sync::atomic::AtomicBool::default(),
             #[cfg(test)]
@@ -671,14 +637,14 @@ impl Service {
             #[cfg(test)]
             trash_retry_wakes: AtomicU64::new(0),
             backup_failed: std::sync::atomic::AtomicBool::default(),
-            tell_wake: Notify::new(),
+            tell_wake: Arc::default(),
             #[cfg(test)]
             visibility_time: AtomicU64::new(0),
             #[cfg(test)]
             merge_time: AtomicU64::new(0),
             forge_until: AtomicU64::new(0),
             forge_retry_secs: AtomicU64::new(0),
-            _profile: lock,
+            profile_lock: lock,
         })
     }
 
@@ -1047,7 +1013,6 @@ impl Service {
         tokio::join!(
             self.watch_thread_hints(),
             Box::pin(self.watch_titles()),
-            Box::pin(self.watch_enrollments()),
             Box::pin(self.watch_housekeeping()),
             Box::pin(self.watch_trash()),
             Box::pin(self.watch_merges()),
@@ -1092,7 +1057,7 @@ impl Service {
             {
                 let mut state = self.state.lock().await;
                 self.set_cached_host(&mut state, web::CachedHost::Unavailable);
-                state.planner_authority_epoch += 1;
+                state.invalidate_planner_authority();
                 if !state.enrolled_planners.is_empty() {
                     state.enrolled_planners.clear();
                     self.planner_routes_changed(&mut state);

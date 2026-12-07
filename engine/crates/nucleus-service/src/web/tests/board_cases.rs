@@ -1113,17 +1113,6 @@ async fn board_cookie_survives_a_service_restart_and_operator_revocation() {
     {
         let empty = json!({});
         let request = post_as(&api, "/v1/board/revoke", &PLANNER_KEY, &empty);
-        tokio::pin!(request);
-        tokio::select! {
-            biased;
-            () = restarted.enrollment_wake.notified() => {}
-            _ = &mut request => panic!("restarted planner request finished before enrollment"),
-        }
-        assert_eq!(
-            restarted.take_enrollment().await.as_deref(),
-            Some("planner")
-        );
-        restarted.complete_enrollment("planner").await;
         assert_eq!(request.await.status(), StatusCode::FORBIDDEN);
     }
     let session_path = "/api/engine/session";

@@ -80,10 +80,7 @@ async fn scratch_thread_broadcasts_and_receives_exact_replies_after_restart() {
         claim(&registry, planner).await;
     }
     let sent = registry
-        .inline_command(
-            SCRATCH_AGENT,
-            registry.tell(SCRATCH_AGENT, json!("all"), "Sweep complete"),
-        )
+        .tell(SCRATCH_AGENT, json!("all"), "Sweep complete")
         .await;
     assert_eq!(sent.status(), StatusCode::OK);
     let deliveries = json_body(sent).await["deliveries"]
@@ -122,13 +119,10 @@ async fn scratch_thread_broadcasts_and_receives_exact_replies_after_restart() {
     let registry = registry.reopen();
     for (planner, handle) in routes {
         let response = registry
-            .inline_command(
+            .tell(
                 &planner,
-                registry.tell(
-                    &planner,
-                    json!({"reply": handle}),
-                    &format!("Reply from {planner}"),
-                ),
+                json!({"reply": handle}),
+                &format!("Reply from {planner}"),
             )
             .await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -227,10 +221,7 @@ async fn project_tell_claim_and_reply_keep_distinct_addresses_across_restart() {
             .is_none()
     );
     let follow = registry
-        .inline_command(
-            "beta-planner",
-            registry.tell("beta-planner", json!({"reply": next_handle}), "Follow-up"),
-        )
+        .tell("beta-planner", json!({"reply": next_handle}), "Follow-up")
         .await;
     assert_eq!(follow.status(), StatusCode::OK);
     registry.advance_tell().await.unwrap();

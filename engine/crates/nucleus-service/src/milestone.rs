@@ -132,7 +132,7 @@ impl Service {
                 return Ok(());
             }
             let route = self.planning_repository(
-                &mut state,
+                &state,
                 &ControllerScope::default(),
                 Some(&pending.project_id),
                 None,

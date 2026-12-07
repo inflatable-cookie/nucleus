@@ -168,7 +168,7 @@ async fn an_upgrade_closes_open_author_models_decisions() {
 #[tokio::test]
 async fn an_inbox_ui_attempt_is_claimed_once_and_the_reply_is_consumed() {
     let (_home, mut service) = fixture(GitHub::new("unused").unwrap());
-    service.native_inbox = Some(NativeInbox::open(&service).unwrap());
+    service.native_inbox = Some(std::sync::Arc::new(NativeInbox::open(&service).unwrap()));
     let inbox = service.native_inbox.as_ref().unwrap();
     observe_inbox_turn(&service, inbox, "turn");
     let messages = [nucleus_hosts::InboxOperatorMessage {
@@ -211,7 +211,7 @@ async fn an_inbox_ui_attempt_is_claimed_once_and_the_reply_is_consumed() {
 #[tokio::test]
 async fn cancelled_inbox_turn_cannot_drain_into_the_next_ui() {
     let (_home, mut service) = fixture(GitHub::new("unused").unwrap());
-    service.native_inbox = Some(NativeInbox::open(&service).unwrap());
+    service.native_inbox = Some(std::sync::Arc::new(NativeInbox::open(&service).unwrap()));
     let inbox = service.native_inbox.as_ref().unwrap();
     observe_inbox_turn(&service, inbox, "cancelled");
     let command = |run: &str| nucleus_hosts::InboxOperatorMessage {
@@ -292,7 +292,7 @@ fn observe_pinned_inbox(inbox: &NativeInbox, run: Option<&str>) {
 )]
 async fn preview_opens_once_per_connection_and_each_claimed_ui_has_one_attempt() {
     let (home, mut service) = fixture(GitHub::new("unused").unwrap());
-    service.native_inbox = Some(NativeInbox::open(&service).unwrap());
+    service.native_inbox = Some(std::sync::Arc::new(NativeInbox::open(&service).unwrap()));
     let root = service.native_inbox.as_ref().unwrap().root.clone();
     let board_url = format!("http://{}/", service.callback);
     let message = Arc::new(AtomicUsize::new(0));
@@ -559,7 +559,7 @@ async fn low_usage_permission_survives_task_edits_and_preserves_independent_hold
     use nucleus_core::{Command, profiles::UsageLevel};
 
     let (_home, mut service) = fixture(GitHub::new("unused").unwrap());
-    service.native_inbox = Some(NativeInbox::open(&service).unwrap());
+    service.native_inbox = Some(std::sync::Arc::new(NativeInbox::open(&service).unwrap()));
     let inbox = service.native_inbox.as_ref().unwrap();
     observe_pinned_inbox(inbox, None);
     let planner = Authority::Planner {
@@ -693,7 +693,7 @@ async fn answer_low_usage_permissions(service: &Service, credential: &[u8; 32]) 
 #[tokio::test]
 async fn the_inbox_projects_the_configured_hosts_entire_planning_registry() {
     let (_home, mut service) = fixture(GitHub::new("unused").unwrap());
-    service.native_inbox = Some(NativeInbox::open(&service).unwrap());
+    service.native_inbox = Some(std::sync::Arc::new(NativeInbox::open(&service).unwrap()));
     let inbox = service.native_inbox.as_ref().unwrap();
     let revision = service.settings.read::<Projects>().unwrap().revision;
     service
@@ -760,7 +760,7 @@ async fn the_inbox_projects_the_configured_hosts_entire_planning_registry() {
 async fn native_inbox_installs_and_forms_use_the_shared_answer() {
     let (_home, mut service) = fixture(GitHub::new("unused").unwrap());
     service.set_fixture_acp_provider(PROVIDER);
-    service.native_inbox = Some(NativeInbox::open(&service).unwrap());
+    service.native_inbox = Some(std::sync::Arc::new(NativeInbox::open(&service).unwrap()));
     let inbox = service.native_inbox.as_ref().unwrap();
     let root = inbox.root.clone();
     let stage = Arc::new(AtomicUsize::new(0));
@@ -1161,7 +1161,7 @@ impl DecisionNoticeFixture {
             std::env::current_exe().unwrap(),
         )
         .unwrap();
-        service.native_inbox = Some(NativeInbox::open(&service).unwrap());
+        service.native_inbox = Some(std::sync::Arc::new(NativeInbox::open(&service).unwrap()));
         observe_pinned_inbox(service.native_inbox.as_ref().unwrap(), None);
         let service = Arc::new(service);
         let api = crate::web::router_with_t3_callers(
@@ -1188,15 +1188,7 @@ impl DecisionNoticeFixture {
     }
 
     async fn enroll(&self, actor: &str) {
-        {
-            let mut state = self.service.state.lock().await;
-            assert!(matches!(
-                self.service.request_enrollment(&mut state, actor),
-                ServiceError::PlannerEnrollmentPending { .. }
-            ));
-        }
-        assert_eq!(self.service.take_enrollment().await.as_deref(), Some(actor));
-        self.service.complete_enrollment(actor).await;
+        self.service.ensure_enrolled(actor).await.unwrap();
     }
 
     async fn project_id(&self, actor: &str) -> String {

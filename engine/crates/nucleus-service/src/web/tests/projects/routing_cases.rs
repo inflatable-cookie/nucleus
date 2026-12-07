@@ -707,12 +707,8 @@ async fn project_tell_routes_to_verified_same_and_cross_project_planners() {
     );
 }
 
-/// #1930: a broadcast queues a proof for each cold project, and the enrollment
-/// worker settles them one at a time in actor order. A slow first proof outlasts
-/// the admission wait, so the request must wait for the started proof and then
-/// for the next project's proof, and each project queues one message.
 #[tokio::test]
-async fn a_broadcast_waits_for_a_slow_cold_proof_in_each_project() {
+async fn concurrent_broadcasts_share_one_cold_proof_per_actor() {
     let registry = registry().await;
     let actor = "alpha-planner";
     registry.enroll(actor).await;
@@ -729,33 +725,18 @@ async fn a_broadcast_waits_for_a_slow_cold_proof_in_each_project() {
                 .to_owned()
         })
     };
-    {
-        // A restart or a lost host observation drops every process-local proof.
-        let mut state = registry.service.state.lock().await;
-        state.enrolled_planners.remove("beta-planner");
-        state.enrolled_planners.remove("gamma-planner");
-    }
-    let note = "Synthetic slow broadcast";
-    let mut request = Box::pin(registry.tell(actor, json!("all"), note));
-    let mut cold = true;
-    let response = loop {
-        tokio::select! {
-            response = &mut request => break response,
-            // Drain the queued proofs as the enrollment worker does, without
-            // depending on its wake signal for each one.
-            () = tokio::time::sleep(std::time::Duration::from_millis(10)) => {
-                while let Some(next) = registry.service.take_enrollment().await {
-                    if cold {
-                        cold = false;
-                        // The first project's proof outlasts the ordinary admission wait.
-                        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
-                    }
-                    registry.service.complete_enrollment(&next).await;
-                }
-            }
+    let registry = registry.reopen();
+    let reads = registry.reads.load(Ordering::Relaxed);
+    let requests = (0..8).map(|index| {
+        let registry = &registry;
+        async move {
+            registry
+                .tell(actor, json!("all"), &format!("Synthetic broadcast {index}"))
+                .await
         }
-    };
-    assert_eq!(response.status(), StatusCode::OK);
+    });
+    let responses = futures_util::future::join_all(requests).await;
+    assert_eq!(registry.reads.load(Ordering::Relaxed), reads + 3);
     {
         let state = registry.service.state.lock().await;
         for planner in ["beta-planner", "gamma-planner"] {
@@ -765,18 +746,18 @@ async fn a_broadcast_waits_for_a_slow_cold_proof_in_each_project() {
             );
         }
     }
-    let body = json_body(response).await;
-    let deliveries = body["deliveries"].as_array().expect("receipts");
-    for project in [&beta, &gamma] {
-        let receipts: Vec<_> = deliveries
-            .iter()
-            .filter(|receipt| receipt["to"] == project.as_str())
-            .collect();
-        assert_eq!(receipts.len(), 1, "one receipt for {project}");
-        assert_eq!(receipts[0]["status"], "queued");
+    for response in responses {
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = json_body(response).await;
+        let deliveries = body["deliveries"].as_array().expect("receipts");
+        for project in [&beta, &gamma] {
+            let count = deliveries
+                .iter()
+                .filter(|receipt| receipt["to"] == project.as_str())
+                .count();
+            assert_eq!(count, 1, "one receipt for {project}");
+        }
     }
-    let repeated = json_body(registry.tell(actor, json!("all"), note).await).await;
-    assert_eq!(repeated, body, "the recorded receipts answer a repeat");
 }
 
 #[tokio::test]
@@ -784,12 +765,7 @@ async fn project_tell_verifies_callers_and_refuses_ambiguous_requests_without_ho
     let registry = registry().await;
     let actor = "alpha-planner";
     let unknown_actor = "unknown-caller";
-    let unverified = registry
-        .inline_command(
-            unknown_actor,
-            registry.tell(unknown_actor, json!("all"), "test"),
-        )
-        .await;
+    let unverified = registry.tell(unknown_actor, json!("all"), "test").await;
     assert_eq!(unverified.status(), StatusCode::FORBIDDEN);
     registry.enroll(actor).await;
     registry.enroll("beta-planner").await;
@@ -922,7 +898,7 @@ async fn project_tell_rechecks_only_saved_cold_recipients_before_admitting_a_req
     registry.enroll("beta-planner").await;
     let send = || registry.tell("beta-planner", json!("Exact T3 Alpha"), "After restart");
     let reads = registry.reads.load(Ordering::Relaxed);
-    let response = registry.inline_command("alpha-planner", send()).await;
+    let response = send().await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(registry.reads.load(Ordering::Relaxed), reads + 1);
     let result = json_body(response).await;
@@ -944,18 +920,15 @@ async fn project_tell_routes_the_verified_subset_after_one_uncertain_recipient_c
     registry.enroll("next-planner").await;
     registry.enroll("beta-planner").await;
     let send = || registry.tell("next-planner", json!("all"), "Cold recipient");
-    assert_eq!(send().await.status(), StatusCode::SERVICE_UNAVAILABLE);
-    let actor = registry.service.take_enrollment().await.unwrap();
-    assert_eq!(actor, "alpha-planner");
+    let actor = "alpha-planner";
     registry.notices.lock().unwrap().uncertain_planner = true;
-    registry.service.complete_enrollment(&actor).await;
     let result = json_body(send().await).await;
     assert_eq!(result["deliveries"].as_array().unwrap().len(), 1);
     assert_eq!(result["noLivePlanners"][0]["name"], "Exact T3 Alpha");
     assert_eq!(result, json_body(send().await).await);
     let state = registry.service.state.lock().await;
-    assert!(state.settings.planner_route(&actor).is_some());
-    assert!(state.live_planner_project(&actor).is_none());
+    assert!(state.settings.planner_route(actor).is_some());
+    assert!(state.live_planner_project(actor).is_none());
     assert_eq!(
         result["deliveries"][0]["to"].as_str(),
         state.live_planner_project("beta-planner")
@@ -970,29 +943,26 @@ async fn project_tell_cannot_reenroll_a_removed_recipient_route() {
     let registry = registry.reopen();
     registry.enroll("beta-planner").await;
     let send = || registry.tell("beta-planner", json!("Exact T3 Alpha"), "Cold recipient");
-    assert_eq!(send().await.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert!(
-        registry
-            .service
-            .state
-            .lock()
+    let actor = "alpha-planner";
+    registry.read_started.notified().await;
+    let remove_route = async {
+        let _write = registry.service.project_writes.write().await;
+        tokio::time::timeout(Duration::from_secs(5), registry.read_started.notified())
             .await
-            .store
-            .next_tell()
-            .unwrap()
-            .is_none()
-    );
-    let actor = registry.service.take_enrollment().await.unwrap();
-    // Settings can remove the binding between the request and its scheduled check.
-    {
+            .expect("recipient verification started");
         let mut state = registry.service.state.lock().await;
+        assert!(state.store.next_tell().unwrap().is_none());
         let projects = &mut state.settings.projects.as_mut().unwrap().projects;
-        for repository in projects.values_mut().flat_map(|p| &mut p.repositories) {
-            repository.planner_threads.retain(|thread| thread != &actor);
+        for repository in projects
+            .values_mut()
+            .flat_map(|project| &mut project.repositories)
+        {
+            repository.planner_threads.retain(|thread| thread != actor);
         }
-    }
-    registry.service.complete_enrollment(&actor).await;
-    let result = json_body(send().await).await;
+        registry.service.project_settings_changed(&mut state);
+    };
+    let ((), response) = tokio::join!(remove_route, send());
+    let result = json_body(response).await;
     assert_eq!(result["deliveries"], json!([]));
     assert_eq!(result["noLivePlanners"][0]["name"], "Exact T3 Alpha");
     assert!(
@@ -1002,7 +972,7 @@ async fn project_tell_cannot_reenroll_a_removed_recipient_route() {
             .lock()
             .await
             .settings
-            .planner_route(&actor)
+            .planner_route(actor)
             .is_none()
     );
     assert!(registry.notices.lock().unwrap().sends.is_empty());
@@ -1343,7 +1313,10 @@ async fn project_removal_deletes_planning_and_preserves_finished_repository_hist
         receipt
     );
     assert_retirement_history(&registry, task_path).await;
-    registry.enroll("alpha-planner").await;
+    assert!(matches!(
+        registry.service.ensure_enrolled("alpha-planner").await,
+        Err(ServiceError::PlannerEnrollmentRefused(_))
+    ));
     assert!(
         !registry
             .service

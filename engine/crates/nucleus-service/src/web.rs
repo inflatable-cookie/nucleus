@@ -39,8 +39,8 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::{
-    DependencyCommand, DependencyEdits, DependencyStatus, MAX_BRIEF_BYTES, PlannerEnrollmentWait,
-    Preflight, Service, ServiceError, State as EngineState,
+    DependencyCommand, DependencyEdits, DependencyStatus, MAX_BRIEF_BYTES, Preflight, Service,
+    ServiceError, State as EngineState,
     acp::{MintedSession, SessionAccess, WriteAccess},
     now_ms,
     presentation::{HistoryEvent, RunView},
@@ -99,71 +99,9 @@ pub struct Controller {
 #[serde(transparent)]
 pub(crate) struct ControllerScope {
     actor: Option<String>,
-    #[serde(skip)]
-    enrollment_deadline: Option<tokio::time::Instant>,
 }
 
-/// How long a queued proof may wait for the enrollment worker to reach it. Each
-/// settlement gives the next proof this window again.
-const ADMISSION_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
-/// How long a proof may run once the worker has started its thread and checkout
-/// checks. A cold checkout inspection reads Git and can outlast the admission wait.
-const VERIFICATION_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
-
 impl ControllerScope {
-    fn for_request(mut self) -> Self {
-        self.enrollment_deadline = Some(tokio::time::Instant::now() + ADMISSION_WAIT);
-        self
-    }
-
-    /// Recheck admission after the exact proof finishes. Each check releases its locks before waiting.
-    /// A request may queue several proofs, such as a broadcast's recipients, and the
-    /// enrollment worker settles them one at a time in actor order. Each proof keeps
-    /// its own clock: the earliest running proof bounds the request, and the queued
-    /// proofs behind it get a fresh admission wait after every settlement. A queued
-    /// proof never borrows another proof's remaining time.
-    pub(super) async fn with_enrollment<T, F: Future<Output = Result<T, ServiceError>>>(
-        &self,
-        mut check: impl FnMut() -> F,
-    ) -> Result<T, ServiceError> {
-        let Some(mut next_start) = self.enrollment_deadline else {
-            return check().await;
-        };
-        loop {
-            let waits = match check().await {
-                Err(ServiceError::PlannerEnrollmentPending { waits }) => waits,
-                result => return result,
-            };
-            let deadline = waits
-                .iter()
-                .filter_map(PlannerEnrollmentWait::started_at)
-                .map(|started| started + VERIFICATION_WAIT)
-                .min()
-                .unwrap_or(next_start);
-            let changed: Vec<_> = waits
-                .into_iter()
-                .map(|wait| Box::pin(wait.changed()))
-                .collect();
-            // A sender drops when the worker publishes its proof or the binding is invalidated.
-            // The empty case can only happen if a request queues nothing, and waits out its deadline.
-            let progressed = async move {
-                if changed.is_empty() {
-                    return std::future::pending().await;
-                }
-                futures_util::future::select_all(changed).await;
-            };
-            if tokio::time::Instant::now() >= deadline
-                || tokio::time::timeout_at(deadline, progressed).await.is_err()
-            {
-                return Err(ServiceError::PlannerEnrollmentUnavailable(
-                    "T3 planner and repository verification exceeded the request deadline. Retry the request.",
-                ));
-            }
-            // The worker settled or started a proof, so the next one gets its own window.
-            next_start = tokio::time::Instant::now() + ADMISSION_WAIT;
-        }
-    }
-
     pub(crate) fn actor(&self) -> Option<&str> {
         self.actor.as_deref()
     }
@@ -204,9 +142,7 @@ impl ControllerEntry {
             },
             scope: ControllerScope {
                 actor: Some(actor.into()),
-                ..Default::default()
-            }
-            .for_request(),
+            },
         }
     }
 
@@ -638,12 +574,7 @@ async fn reauthorize_controller(api: &Api, scope: &ControllerScope) -> Result<()
     let Some(actor) = scope.actor() else {
         return Ok(());
     };
-    scope
-        .with_enrollment(|| async {
-            let mut state = api.service.state.lock().await;
-            api.service.require_controller(&mut state, actor)
-        })
-        .await
+    api.service.ensure_enrolled(actor).await
 }
 
 async fn session_controller(
@@ -826,12 +757,8 @@ async fn worker_notice(
     let credential = credential(&headers)?;
     let input = body(input)?;
     Ok(Json(
-        ControllerScope::default()
-            .for_request()
-            .with_enrollment(|| {
-                api.service
-                    .worker_notice(&task, &instance, &credential, &input)
-            })
+        api.service
+            .worker_notice(&task, &instance, &credential, &input)
             .await
             .map_err(run_api_error)?,
     ))

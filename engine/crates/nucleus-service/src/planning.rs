@@ -260,14 +260,9 @@ impl Service {
         caller: &Authority,
     ) -> Result<(StateGuard<'_>, PlanningRepository, Option<String>), ServiceError> {
         let _projects = self.project_writes.read().await;
-        let mut state = self.state.lock().await;
-        let route = self.planning_repository(
-            &mut state,
-            scope,
-            project,
-            repository,
-            is_mcp_authority(caller),
-        )?;
+        let state = self.state.lock().await;
+        let route =
+            self.planning_repository(&state, scope, project, repository, is_mcp_authority(caller))?;
         let registered = state
             .settings
             .repository(&route.project_id, &route.repository)?;
@@ -450,11 +445,8 @@ impl Service {
         scope: &ControllerScope,
     ) -> Result<(bool, TaskRow), ServiceError> {
         self.storage.database().verify()?;
-        {
-            let mut state = self.state.lock().await;
-            if let Some(actor) = scope.actor() {
-                self.require_controller(&mut state, actor)?;
-            }
+        if let Some(actor) = scope.actor() {
+            self.ensure_enrolled(actor).await?;
         }
         self.try_promote_planning_item(project, id, request, caller, scope)
             .await
@@ -593,7 +585,7 @@ impl Service {
         let _projects = self.project_writes.write().await;
         let mut state = self.state.lock().await;
         let mcp = is_mcp_authority(caller);
-        if self.planning_repository(&mut state, scope, project, repository, mcp)? != route {
+        if self.planning_repository(&state, scope, project, repository, mcp)? != route {
             return Err(StorageError::SettingsConflict.into());
         }
         let (attached, runway_lane) = match &source {
@@ -643,7 +635,7 @@ impl Service {
         };
         if let Some(revision) = binding_revision {
             self.bind_admission_checkout(&mut state, &route, &revision, caller)?;
-            if self.planning_repository(&mut state, scope, project, repository, mcp)? != route {
+            if self.planning_repository(&state, scope, project, repository, mcp)? != route {
                 return Err(StorageError::SettingsConflict.into());
             }
         }

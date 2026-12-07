@@ -157,10 +157,6 @@ async fn planner_cleanup(
     disposition: Option<Value>,
 ) -> (MergedCloseout, Value, Value) {
     let service = Arc::new(fixture.service);
-    let enrollments = tokio::spawn({
-        let service = service.clone();
-        async move { service.watch_enrollments().await }
-    });
     let api = crate::router_with_t3_callers(service.clone(), [], Some(KEY));
     let request = |method, path, body| {
         axum::http::Request::builder()
@@ -214,8 +210,6 @@ async fn planner_cleanup(
         read.push(json);
     }
     drop(api);
-    enrollments.abort();
-    assert!(enrollments.await.unwrap_err().is_cancelled());
     fixture.service = Arc::into_inner(service).expect("all planner requests have finished");
     let [list, detail] = <[_; 2]>::try_from(read).unwrap();
     (fixture, list, detail)

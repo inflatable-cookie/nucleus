@@ -226,12 +226,7 @@ impl Service {
             }
             return Ok(());
         }
-        scope
-            .with_enrollment(|| async {
-                let mut state = self.state.lock().await;
-                self.require_controller(&mut state, actor)
-            })
-            .await
+        self.ensure_enrolled(actor).await
     }
 
     pub(crate) async fn planner_checkout_cleanups(

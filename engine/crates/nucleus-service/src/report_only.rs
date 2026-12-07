@@ -507,16 +507,13 @@ impl Service {
             .planner_route(actor)
             .is_some();
         if registered {
-            let default_repo = caller
-                .with_enrollment(|| async {
-                    let mut state = self.state.lock().await;
-                    self.require_controller(&mut state, actor)?;
-                    Ok(state
-                        .live_planner_project(actor)
-                        .and_then(|project| state.settings.only_bound_repository(project))
-                        .map(str::to_owned))
-                })
-                .await?;
+            self.ensure_enrolled(actor).await?;
+            let state = self.state.lock().await;
+            Self::require_controller(&state, actor)?;
+            let default_repo = state
+                .live_planner_project(actor)
+                .and_then(|project| state.settings.only_bound_repository(project))
+                .map(str::to_owned);
             return Ok((actor.to_owned(), default_repo));
         }
         // Any live, unarchived T3 thread in the synchronized shell snapshot may watch/inspect

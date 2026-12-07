@@ -1304,7 +1304,9 @@ mod tests {
         let (_home, mut service) = fixture(GitHub::new("fixture").expect("client"));
         let provider = "fixture-acp";
         service.set_fixture_acp_provider(provider);
-        service.native_inbox = Some(crate::native_inbox::NativeInbox::open(&service).unwrap());
+        service.native_inbox = Some(std::sync::Arc::new(
+            crate::native_inbox::NativeInbox::open(&service).unwrap(),
+        ));
         let root = service.native_inbox.as_ref().unwrap().root.clone();
         let requests = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&requests);
