@@ -139,7 +139,14 @@ impl fmt::Display for ProfileLaunchError {
     }
 }
 
-impl std::error::Error for ProfileLaunchError {}
+impl std::error::Error for ProfileLaunchError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Brief(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// Select a profile only when the lifecycle permits a fresh reservation.
 /// Existing runs, including a ready-to-send replay, keep their frozen inputs.

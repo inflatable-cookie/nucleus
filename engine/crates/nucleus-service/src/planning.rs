@@ -307,7 +307,7 @@ impl Service {
                 let config = policy.batch.clone().unwrap_or_default();
                 let assignment = manifest
                     .partition(config.shards)
-                    .map_err(|error| ServiceError::ReportInput(error.into()))?;
+                    .map_err(|error| ServiceError::ReportInput(error.to_string()))?;
                 Ok::<_, ServiceError>(nucleus_store::batch::Admission {
                     policy: config,
                     manifest,

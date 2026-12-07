@@ -62,6 +62,39 @@ async fn bind_acp_requests_read_only_access_with_or_without_the_legacy_flag() {
 }
 
 #[tokio::test]
+async fn control_errors_include_plain_text_and_redact_credentials() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("loopback");
+    let endpoint = listener.local_addr().unwrap().to_string();
+    let key = hex::encode([1; 32]);
+    let response_key = key.clone();
+    let app = Router::new().route(
+        "/v1/tasks/{task}/acp",
+        post(move || {
+            let key = response_key.clone();
+            async move { (StatusCode::BAD_GATEWAY, format!("upstream refused {key}")) }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let output = timeout(
+        Duration::from_secs(5),
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_nucleus"))
+            .args(["--endpoint", &endpoint, "bind-acp", "fixture"])
+            .env("NUCLEUS_ENGINE_CONTROL_KEY", &key)
+            .env_remove("NUCLEUS_ENGINE_T3_CALLER_KEY")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    server.abort();
+    assert!(!output.status.success());
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("upstream refused [redacted]"));
+    assert!(!error.contains(&key));
+}
+
+#[tokio::test]
 async fn task_add_sends_the_cli_brief_and_options_on_the_planning_route() {
     let directory = tempfile::tempdir().unwrap();
     let manifest_path = directory.path().join("manifest.json");

@@ -90,7 +90,10 @@ enum Response {
     Failure(Value),
 }
 
-#[allow(clippy::result_large_err)] // This is tungstenite's handshake callback signature.
+#[expect(
+    clippy::result_large_err,
+    reason = "Tungstenite requires this handshake callback signature"
+)]
 fn check_upgrade(
     request: &UpgradeRequest,
     response: UpgradeResponse,

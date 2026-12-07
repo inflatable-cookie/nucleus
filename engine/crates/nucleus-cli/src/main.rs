@@ -852,10 +852,11 @@ fn ticket_path(explicit: Option<&Path>) -> Option<PathBuf> {
 }
 
 async fn ticket_post(ticket: &Path, suffix: &str, body: Value) -> Result<()> {
-    let response = run_ticket_request(ticket, Method::POST, suffix, Some(body))?
-        .send()
-        .await?;
-    print_control_response(response, false).await
+    send_control_response(
+        run_ticket_request(ticket, Method::POST, suffix, Some(body))?,
+        false,
+    )
+    .await
 }
 
 async fn next_control(endpoint: SocketAddr, id: &str) -> Result<()> {
@@ -893,9 +894,9 @@ async fn next_control(endpoint: SocketAddr, id: &str) -> Result<()> {
         )?
         .send()
         .await?;
-        return print_control_response(fallback, false).await;
+        return print_control_response(fallback, false, &hex::encode(key)).await;
     }
-    print_control_response(response, false).await
+    print_control_response(response, false, &hex::encode(key)).await
 }
 
 fn run_ticket_request(
@@ -1170,27 +1171,56 @@ async fn control(endpoint: SocketAddr, action: Action) -> Result<()> {
         A::TaskUpdate(update) => update.request()?,
         _ => return Err("this command does not use the control API".into()),
     };
-    let response = request(endpoint, method, &path, &key, body, actor.as_deref())?
-        .send()
-        .await?;
-    print_control_response(response, board_link).await
+    send_control_response(
+        request(endpoint, method, &path, &key, body, actor.as_deref())?,
+        board_link,
+    )
+    .await
 }
 
-async fn print_control_response(response: reqwest::Response, board_link: bool) -> Result<()> {
+async fn send_control_response(builder: RequestBuilder, board_link: bool) -> Result<()> {
+    let (client, request) = builder.build_split();
+    let request = request?;
+    let bearer = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .ok_or("missing authorization")?
+        .to_str()?;
+    let secret = bearer.trim_start_matches("Bearer ").to_owned();
+    let response = client.execute(request).await?;
+    print_control_response(response, board_link, &secret).await
+}
+
+async fn print_control_response(
+    response: reqwest::Response,
+    board_link: bool,
+    secret: &str,
+) -> Result<()> {
     let status = response.status();
     if board_link && status == reqwest::StatusCode::NOT_FOUND {
         return Err("the engine is running without board assets".into());
     }
-    let result: Value = response.json().await?;
+    let body = response.text().await?;
+    let result: std::result::Result<Value, _> = serde_json::from_str(&body);
     if !status.is_success() {
-        let detail = result["error"].as_str().unwrap_or("engine command failed");
-        if let Some(current) = result["currentRevision"].as_i64()
+        let detail = match &result {
+            Ok(value) => value["error"]
+                .as_str()
+                .unwrap_or("engine command failed")
+                .to_owned(),
+            Err(_) if !body.trim().is_empty() => body.trim().to_owned(),
+            Err(_) => format!("engine command failed ({status})"),
+        }
+        .replace(secret, "[redacted]");
+        if let Ok(value) = &result
+            && let Some(current) = value["currentRevision"].as_i64()
             && !detail.contains(&current.to_string())
         {
             return Err(format!("{detail} (current revision: {current})").into());
         }
-        return Err(detail.to_owned().into());
+        return Err(detail.into());
     }
+    let result = result?;
     if board_link {
         println!("{}", result["url"].as_str().ok_or("invalid board link")?);
     } else {

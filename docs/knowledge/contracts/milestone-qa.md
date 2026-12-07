@@ -60,12 +60,14 @@ missing rather than folded into an aggregate:
 ```sh
 effigy --run-id "qa-<sha7>-engine-fmt" engine:fmt
 effigy --run-id "qa-<sha7>-engine-deny" engine:deny
+effigy --run-id "qa-<sha7>-engine-machete" engine:machete
 effigy --run-id "qa-<sha7>-engine-check" engine:check
 effigy --run-id "qa-<sha7>-engine-clippy" engine:clippy
 effigy --run-id "qa-<sha7>-check" check
 effigy --run-id "qa-<sha7>-docs" qa:docs
 effigy --run-id "qa-<sha7>-northstar" qa:northstar
 effigy --run-id "qa-<sha7>-engine-nextest" engine:nextest
+effigy --run-id "qa-<sha7>-engine-doc-test" engine:doc-test
 effigy --run-id "qa-<sha7>-test" test
 ```
 

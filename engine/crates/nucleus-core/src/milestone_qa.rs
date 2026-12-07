@@ -70,6 +70,31 @@ pub struct MilestoneQaEvaluation {
     pub next_action: Option<String>,
 }
 
+/// A missing or invalid machine-readable QA record.
+#[derive(Debug)]
+pub enum MilestoneQaParseError {
+    MissingVerdict,
+    InvalidYaml(yaml_serde::Error),
+}
+impl std::fmt::Display for MilestoneQaParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingVerdict => f.write_str(
+                "QA lane document does not contain a machine-readable `verdict` YAML block",
+            ),
+            Self::InvalidYaml(error) => error.fmt(f),
+        }
+    }
+}
+impl std::error::Error for MilestoneQaParseError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::InvalidYaml(error) => Some(error),
+            Self::MissingVerdict => None,
+        }
+    }
+}
+
 /// Extract and parse the machine-readable YAML QA record from a lane document.
 ///
 /// Accepts either YAML frontmatter (`--- ... ---` at the start) or fenced
@@ -78,12 +103,14 @@ pub struct MilestoneQaEvaluation {
 ///
 /// # Errors
 /// Returns an error if no `verdict` YAML block is present or YAML deserialization fails.
-pub fn parse_milestone_qa_record(document: &str) -> Result<MilestoneQaRecord, String> {
+pub fn parse_milestone_qa_record(
+    document: &str,
+) -> Result<MilestoneQaRecord, MilestoneQaParseError> {
     if let Ok(Some(front)) = crate::Brief::frontmatter(document)
         && let Ok(value) = yaml_serde::from_str::<yaml_serde::Value>(front)
         && value.get("verdict").is_some()
     {
-        return yaml_serde::from_value(value).map_err(|err| err.to_string());
+        return yaml_serde::from_value(value).map_err(MilestoneQaParseError::InvalidYaml);
     }
 
     let mut candidates = Vec::new();
@@ -109,20 +136,18 @@ pub fn parse_milestone_qa_record(document: &str) -> Result<MilestoneQaRecord, St
     for block in candidates.into_iter().rev() {
         match yaml_serde::from_str::<yaml_serde::Value>(&block) {
             Ok(value) if value.get("verdict").is_some() => {
-                return yaml_serde::from_value(value).map_err(|err| err.to_string());
+                return yaml_serde::from_value(value).map_err(MilestoneQaParseError::InvalidYaml);
             }
             Ok(_) => {}
             Err(err) => {
                 if last_error.is_none() {
-                    last_error = Some(err.to_string());
+                    last_error = Some(MilestoneQaParseError::InvalidYaml(err));
                 }
             }
         }
     }
 
-    Err(last_error.unwrap_or_else(|| {
-        "QA lane document does not contain a machine-readable `verdict` YAML block".into()
-    }))
+    Err(last_error.unwrap_or(MilestoneQaParseError::MissingVerdict))
 }
 
 /// Evaluate a Milestone QA lane document against the attempt's pinned SHA.
@@ -148,7 +173,7 @@ pub fn evaluate_milestone_qa_record(
                 Some(record.verdict),
             )
         }
-        Err(err) => (None, Vec::new(), vec![err], None),
+        Err(err) => (None, Vec::new(), vec![err.to_string()], None),
     };
 
     let pin_lower = attempt_pin_sha.trim().to_ascii_lowercase();
