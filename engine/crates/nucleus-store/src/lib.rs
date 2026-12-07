@@ -1908,6 +1908,24 @@ impl Store {
             .optional()?)
     }
 
+    /// Whether task history records a worker work outcome from before work reports
+    /// were kept whole. Those records carry the summary and the observed pull request.
+    ///
+    /// # Errors
+    /// Returns an error if the task history cannot be read.
+    pub fn has_work_outcome(&self, id: &str) -> Result<bool, StoreError> {
+        Ok(self.connection.query_row(
+            "SELECT EXISTS (
+                 SELECT 1 FROM events e, json_each(CASE WHEN json_valid(e.detail) THEN e.detail END, '$.presentation') record
+                 WHERE e.task_id = ?1 AND e.kind = 'reported'
+                 AND json_extract(record.value, '$.kind') = 'run_reported'
+                 AND json_extract(record.value, '$.outcome.kind') = 'work'
+             )",
+            [id],
+            |row| row.get(0),
+        )?)
+    }
+
     fn last_event_text(
         &self,
         id: &str,

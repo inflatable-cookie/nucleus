@@ -92,7 +92,10 @@ earlier stage in the caller's lane sequence. It uses the run ticket at
 report-only stage returns its findings. An ordinary work stage returns the
 worker's latest accepted work report: pull request URL, head and summary. It
 counts as delivered whether or not the forge still shows the pull request, so a
-stage closed with `done` without one stays readable. Another lane's task, a
+stage closed with `done` without one stays readable. A work report recorded
+before whole reports were kept reads from its history summary and the observed
+pull request, which supplies the head. Such a stage with no observed pull request
+stays undelivered. Another lane's task, a
 later stage, the caller's own task and a stage outside the sequence are refused
 with 403. An earlier stage with no delivered report returns 404. Only the latest
 sequence revision counts, so each predecessor is named once. Role prompts name

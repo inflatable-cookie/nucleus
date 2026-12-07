@@ -32,16 +32,30 @@ fn delivered(state: &State, task: &Task) -> Result<Option<StageDelivery>, Servic
     if let Some(report) = task.report_task() {
         return Ok(report.delivery.clone().map(StageDelivery::Report));
     }
-    // A malformed record is treated as undelivered. The events are written by this
-    // engine, so one that does not parse is refused rather than read.
-    let work = state
-        .store
-        .last_work_report(&task.identity().id)?
-        .and_then(|text| serde_json::from_str::<WorkReport>(&text).ok());
-    Ok(work.map(|work| StageDelivery::Work {
-        url: work.pull_request.url,
-        head: work.pull_request.head,
-        summary: work.summary,
+    let id = &task.identity().id;
+    // The latest whole work report wins. A malformed record is treated as
+    // undelivered, because this engine wrote it and a refusal is safer than a guess.
+    if let Some(text) = state.store.last_work_report(id)? {
+        let work = serde_json::from_str::<WorkReport>(&text).ok();
+        return Ok(work.map(|work| StageDelivery::Work {
+            url: work.pull_request.url,
+            head: work.pull_request.head,
+            summary: work.summary,
+        }));
+    }
+    // Reports recorded before whole work reports were kept carry only the summary
+    // and the observed pull request. Without an observed pull request there is no
+    // head to name, so such a stage stays undelivered.
+    if !state.store.has_work_outcome(id)? {
+        return Ok(None);
+    }
+    let Some(pr) = task.pull_request() else {
+        return Ok(None);
+    };
+    Ok(Some(StageDelivery::Work {
+        url: pr.url.clone(),
+        head: pr.head.clone(),
+        summary: state.store.last_worker_summary(id)?,
     }))
 }
 

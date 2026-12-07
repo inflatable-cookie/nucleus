@@ -883,6 +883,37 @@ async fn deliver_work_stage(
         .unwrap();
 }
 
+/// Record a work report the way the engine did before whole reports were kept:
+/// the accepted report, with a history event that carries only its summary.
+async fn deliver_legacy_work_stage(
+    registry: &Registry,
+    task: &str,
+    url: &str,
+    summary: &str,
+    credential: &[u8; 32],
+) {
+    let row = registry.service.task(task).await.unwrap();
+    let mut updated = row.task.clone();
+    let instance = instance_of(registry, task).await;
+    updated
+        .record_report(
+            &instance,
+            credential,
+            Report::Work(nucleus_core::WorkReport {
+                pull_request: nucleus_core::PullRequest {
+                    url: url.into(),
+                    head: "a".repeat(40).parse().unwrap(),
+                },
+                summary: Some(summary.into()),
+                code_changed: None,
+            }),
+        )
+        .unwrap();
+    let mut audit = event("reported");
+    audit.detail = serde_json::json!({ "workerSummary": summary }).to_string();
+    registry.service.save(&row, updated, &audit).await.unwrap();
+}
+
 /// End the run, observing the pull request when one is given, then let the
 /// planner complete the stage with `done`.
 async fn finish_work_stage(registry: &Registry, task: &str, observed_pr: Option<&str>) {
@@ -1148,6 +1179,66 @@ async fn stage_report_reads_a_work_stage_done_without_an_observed_pull_request()
     let (second, second_key) = admit_stage(&registry, &project, lane, "verify", true).await;
 
     // The role prompt names the delivered predecessor, which the store lookup found.
+    let verify = registry.service.task(&second).await.unwrap();
+    let predecessors = {
+        let state = registry.service.state.lock().await;
+        registry
+            .service
+            .predecessor_references(&state, &verify.task)
+            .unwrap()
+    };
+    assert_eq!(predecessors, vec![finished.reference().into_owned()]);
+
+    let read = post_as(
+        &registry.api,
+        &format!(
+            "/v1/runs/{second}/{}/stage-report",
+            instance_of(&registry, &second).await
+        ),
+        &second_key,
+        &json!({"task": first}),
+    )
+    .await;
+    assert_eq!(read.status(), StatusCode::OK);
+    let body = json_body(read).await;
+    assert_eq!(body["phase"], "done");
+    assert_eq!(body["delivery"]["kind"], "work");
+    assert_eq!(body["delivery"]["url"], url);
+    assert_eq!(body["delivery"]["head"], "a".repeat(40));
+    assert_eq!(body["delivery"]["summary"], summary);
+    forge_server.abort();
+    assert!(forge_server.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
+async fn stage_report_reads_a_work_stage_reported_before_whole_reports_were_kept() {
+    let (forge, forge_server) = serve_forge(Router::new().route(
+        &format!("/repos/{ALPHA_REPO}/branches/main"),
+        axum::routing::get(|| async {
+            Json(json!({"name":"main","commit":{"sha":"a".repeat(40)}}))
+        }),
+    ))
+    .await;
+    let registry = registry_with_forge(BETA_REPO, false, forge).await;
+    let project = project(&registry).await;
+    let lane = "build";
+    plan_stages(
+        &registry,
+        &project,
+        lane,
+        &[("compile", false), ("verify", true)],
+    )
+    .await;
+    authorize(&registry, &project, lane, json!({"revision":1}), OPERATOR).await;
+
+    let url = format!("https://github.com/{ALPHA_REPO}/pull/9");
+    let summary = "Stage compile reported before whole reports were kept";
+    let (first, first_key) = admit_stage(&registry, &project, lane, "compile", false).await;
+    deliver_legacy_work_stage(&registry, &first, &url, summary, &first_key).await;
+    finish_work_stage(&registry, &first, Some(&url)).await;
+    let finished = registry.service.task(&first).await.unwrap();
+    let (second, second_key) = admit_stage(&registry, &project, lane, "verify", true).await;
+
     let verify = registry.service.task(&second).await.unwrap();
     let predecessors = {
         let state = registry.service.state.lock().await;
