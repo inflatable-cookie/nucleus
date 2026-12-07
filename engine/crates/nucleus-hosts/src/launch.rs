@@ -87,22 +87,22 @@ impl RunRequest {
         thread: String,
         started_at: u64,
     ) -> Result<LaunchInputs, HostError> {
-        self.inputs_with_parent_binding(instance, thread, started_at, None)
+        self.inputs_for_launch(instance, thread, started_at, false)
     }
 
-    pub(crate) fn inputs_with_parent_binding(
+    pub(crate) fn inputs_for_launch(
         &self,
         instance: &str,
         thread: String,
         started_at: u64,
-        parent_binding: Option<Binding>,
+        batch_shard: bool,
     ) -> Result<LaunchInputs, HostError> {
         let message = message_id(instance);
         let selection = match &self.dispatch {
             Dispatch::Continue { profile } => Some(profile.selection()),
             _ => None,
         };
-        let (method, mut payload) = match &self.dispatch {
+        let (method, payload) = match &self.dispatch {
             Dispatch::Create { title, profile } => (
                 Method::Create,
                 json!({
@@ -129,9 +129,6 @@ impl RunRequest {
                     "modelSelection":profile.selection(),
                     "runtimeMode":profile.runtime_mode,"interactionMode":"default",
                     "completionWake":"settled_only",
-                    "workspaceStrategy": parent_binding.as_ref().map(|_| json!({
-                        "type":"existing_worktree", "worktreePath": self.binding.worktree_path, "branch": self.binding.branch
-                    }))
                 }),
             ),
             Dispatch::Continue { profile } => (
@@ -139,14 +136,9 @@ impl RunRequest {
                 continuation_payload(instance, &thread, &self.text, &profile.selection()),
             ),
         };
-        if parent_binding.is_none()
-            && method == Method::Delegate
-            && let Some(object) = payload.as_object_mut()
-        {
-            object.remove("workspaceStrategy");
-        }
         let wire = Wire {
-            parent_binding,
+            parent_binding: None,
+            batch_shard,
             binding: self.binding.clone(),
             parent: self.parent.clone(),
             method,
@@ -186,6 +178,7 @@ impl T3 {
             selection: Some(selection),
             binding: prior.binding,
             parent_binding: prior.parent_binding,
+            batch_shard: prior.batch_shard,
             parent: prior.parent,
             method: Method::Continue,
             payload: to_raw_value(&payload).map_err(|_| HostError::Configuration)?,
@@ -225,6 +218,14 @@ impl Method {
     }
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if requires a shared reference"
+)]
+const fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Wire {
     pub(crate) binding: Binding,
@@ -232,6 +233,8 @@ pub(crate) struct Wire {
     pub(crate) parent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) parent_binding: Option<Binding>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) batch_shard: bool,
     pub(crate) method: Method,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) selection: Option<Value>,
@@ -241,6 +244,10 @@ pub(crate) struct Wire {
 impl Wire {
     pub(crate) fn parent_binding(&self) -> &Binding {
         self.parent_binding.as_ref().unwrap_or(&self.binding)
+    }
+
+    pub(crate) const fn is_batch_shard(&self) -> bool {
+        self.batch_shard || self.parent_binding.is_some()
     }
 
     pub(crate) fn assignment_too_large(&self) -> bool {
@@ -423,18 +430,13 @@ mod batch_tests {
     use super::*;
 
     #[test]
-    fn shard_turn_keeps_its_parent_and_existing_checkout_in_the_frozen_wire() {
-        let parent = Binding {
+    fn shard_turn_delegates_under_its_own_checkout_parent_without_workspace_strategy() {
+        let shard = Binding {
             project_id: "fixture".into(),
-            branch: "ns-batch".into(),
-            worktree_path: "/fixture/ns-batch".into(),
-        };
-        let child = Binding {
-            project_id: parent.project_id.clone(),
             branch: "ns-batch-s0".into(),
             worktree_path: "/fixture/ns-batch/s0".into(),
         };
-        let parent_id = parent_thread(Path::new(&parent.worktree_path));
+        let parent_id = parent_thread(Path::new(&shard.worktree_path));
         let mut task = Task::new(
             Identity {
                 id: "batch-s0".into(),
@@ -456,7 +458,7 @@ mod batch_tests {
         task.reconcile(&observation);
         let instance = task.next_launch_instance().unwrap();
         let request = RunRequest {
-            binding: child.clone(),
+            binding: shard.clone(),
             dispatch: Dispatch::Delegate {
                 title: "Shard 0 · Wave 1".into(),
                 profile: RoleProfile {
@@ -475,12 +477,7 @@ mod batch_tests {
             text: "Fixture wave".into(),
         };
         let inputs = request
-            .inputs_with_parent_binding(
-                &instance,
-                delegated_child(&instance),
-                1,
-                Some(parent.clone()),
-            )
+            .inputs_for_launch(&instance, delegated_child(&instance), 1, true)
             .unwrap();
         let token = task
             .reserve_grouped_launch(&observation, inputs, &[4; 32], None, "fixture".into())
@@ -504,17 +501,11 @@ mod batch_tests {
         let run = task.run().unwrap();
         assert_eq!(run.launch().role, Role::Worker);
         let wire = Wire::read(run).unwrap();
-        assert_eq!(wire.parent_binding(), &parent);
-        assert_eq!(wire.binding, child);
+        assert!(wire.is_batch_shard());
+        assert_eq!(wire.parent_binding(), &shard);
+        assert_eq!(wire.binding, shard);
         let payload: Value = serde_json::from_str(wire.payload.get()).unwrap();
         assert_eq!(payload["parentThreadId"], parent_id);
-        assert_eq!(
-            payload["workspaceStrategy"],
-            json!({
-                "type":"existing_worktree",
-                "worktreePath":child.worktree_path,
-                "branch":child.branch,
-            })
-        );
+        assert!(payload.get("workspaceStrategy").is_none());
     }
 }

@@ -191,6 +191,7 @@ const WAIT_WORDS: Record<string, string> = {
   host_unknown: "Confirming delivery to T3",
   host_observation_blocked: "Open the task thread to check",
   starting: "Starting the run",
+  preparing_stalled: "Stalled while preparing — recovering",
   idle_without_terminal_run: "Waiting for the run to finish its turn",
   permission: "Waiting for a permission answer",
   usage_permission: "Waiting for a usage decision",

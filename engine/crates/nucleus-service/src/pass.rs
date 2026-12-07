@@ -196,7 +196,7 @@ fn parent_hold_write(
     row: &TaskRow,
     binding: &Binding,
     provider: &str,
-    prompt: &str,
+    (title, prompt): (&str, &str),
     shell: ParentShell,
     prior: Option<&ParentDelivery>,
     preparing_launch: bool,
@@ -232,12 +232,18 @@ fn parent_hold_write(
     Ok(T3::prepare_parent_hold(
         binding,
         provider,
-        &row.task.identity().reference,
+        title,
         prompt,
         shell,
         prior.map(|record| (record.command.as_str(), replace)),
         checkpoint,
     ))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StopCause {
+    Ordinary,
+    PreparingStalled,
 }
 
 enum RetireMode {
@@ -738,7 +744,24 @@ impl Service {
                 seen(workspace.as_ref().cloned())
             },
         };
-        // The operator's global stop settles a live run through stop custody too.
+        // The operator's global stop and stalled preparing runs settle through stop custody too.
+        let preparing_stalled = run_host
+            .as_ref()
+            .and_then(|(seen, _, _)| {
+                task.run().and_then(|run| match seen {
+                    Observed::Known(Host::Current { instance, state })
+                        if *instance == run.launch().instance
+                            && *state == RunState::PreparingStalled =>
+                    {
+                        Some(())
+                    }
+                    _ => None,
+                })
+            })
+            .is_some();
+        if preparing_stalled {
+            return Box::pin(self.stop_stalled_run(row, &checkout, observation, host)).await;
+        }
         if task.run().is_some_and(nucleus_core::Run::revoked)
             || (task.run().is_some() && self.dispatch_mode().await == DispatchMode::Stopped)
         {
@@ -1604,20 +1627,16 @@ impl Service {
         }
         let continuing_worker = role == Role::Worker && matches!(via, Launch::Continue { .. });
         let continuing_batch_role = shard.is_some() && matches!(via, Launch::Continue { .. });
-        let parent = if shard.is_some() {
-            self.batch_parent_for_launch(&identity.id, &binding, continuing_batch_role)
-                .await?
-        } else {
-            match self
-                .prepare_run_parent(row, checkout, &binding, continuing_worker)
-                .await?
-            {
-                ControlFlow::Continue(parent) => ControlFlow::Continue((parent, None)),
-                ControlFlow::Break(reason) => ControlFlow::Break(reason),
-            }
-        };
-        let (parent, parent_binding) = match parent {
-            ControlFlow::Continue(prepared) => prepared,
+        let parent = match self
+            .prepare_run_parent(
+                row,
+                checkout,
+                &binding,
+                continuing_worker || continuing_batch_role,
+            )
+            .await?
+        {
+            ControlFlow::Continue(parent) => parent,
             ControlFlow::Break(reason) => return Ok(Action::Wait(reason)),
         };
         let title = if let Some(shard) = &shard {
@@ -1641,7 +1660,7 @@ impl Service {
             binding,
             parent,
             reuse_parent: continuing_worker || continuing_batch_role,
-            parent_binding,
+            batch_shard: shard.is_some(),
             title,
             profile,
             via: &via,
@@ -1926,7 +1945,7 @@ impl Service {
     pub(super) async fn reconcile_live_parent(&self, row: &TaskRow) -> Result<(), ServiceError> {
         let task = &row.task;
         let identity = task.identity();
-        if self.batch_execution(&identity.id).await?.is_some() {
+        if self.state.lock().await.store.is_batch(&identity.id)? {
             return Ok(());
         }
         let path = nucleus_work::checkout_path(
@@ -1934,16 +1953,12 @@ impl Service {
             &identity.repository,
             &identity.id,
         );
-        let waiting_for_child = {
-            let state = self.state.lock().await;
-            self.batch_has_active_children(&state, task)?
-        };
         if !self.host.projects_synchronized()
             || !crate::acp::wants_parent_hold(
                 row,
                 self.dispatch_mode().await,
                 false,
-                self.active_parent_role(task, &path) || waiting_for_child,
+                self.active_parent_role(task, &path),
                 now_ms(),
             )
         {
@@ -1982,6 +1997,45 @@ impl Service {
         }
     }
 
+    async fn parent_hold_context(
+        &self,
+        row: &TaskRow,
+        checkout: &Checkout<'_>,
+        preparing_launch: bool,
+        now: u64,
+    ) -> Result<Option<(Option<ParentDelivery>, String, String)>, ServiceError> {
+        let task = &row.task;
+        let id = &task.identity().id;
+        let state = self.state.lock().await;
+        if !crate::acp::wants_parent_hold(
+            row,
+            state.dispatch_mode(),
+            preparing_launch
+                && state
+                    .dispatch_mode()
+                    .allows_launch(state.first_launch(task)?),
+            self.active_parent_role(task, checkout.path()),
+            now,
+        ) {
+            return Ok(None);
+        }
+        let title = match state.store.batch_execution(id)? {
+            Some(shard) => {
+                let reference = state.store.row(&shard.task)?.map_or_else(
+                    || task.identity().reference.clone(),
+                    |parent| parent.reference().into_owned(),
+                );
+                format!("{reference} · Shard {}", shard.index)
+            }
+            None => task.identity().reference.clone(),
+        };
+        Ok(Some((
+            state.store.current_parent_hold(id)?,
+            title,
+            crate::presentation::role_start_line(task, &state.store),
+        )))
+    }
+
     pub(super) async fn reconcile_parent_hold(
         &self,
         row: &TaskRow,
@@ -1990,28 +2044,12 @@ impl Service {
         preparing_launch: bool,
     ) -> Result<Option<ParentRun>, ServiceError> {
         let provider = self.acp_provider();
-        let task = &row.task;
-        let id = &task.identity().id;
         let now = now_ms();
-        let (prior, prompt) = {
-            let state = self.state.lock().await;
-            if !crate::acp::wants_parent_hold(
-                row,
-                state.dispatch_mode(),
-                preparing_launch
-                    && state
-                        .dispatch_mode()
-                        .allows_launch(state.first_launch(task)?),
-                self.active_parent_role(task, checkout.path())
-                    || self.batch_has_active_children(&state, task)?,
-                now,
-            ) {
-                return Ok(None);
-            }
-            (
-                state.store.current_parent_hold(id)?,
-                crate::presentation::role_start_line(task, &state.store),
-            )
+        let Some((prior, title, prompt)) = self
+            .parent_hold_context(row, checkout, preparing_launch, now)
+            .await?
+        else {
+            return Ok(None);
         };
         let shell = self.host.parent_shell(binding, provider);
         let live = preparing_launch && matches!(&shell, Ok(ParentShell::Listed(turn)) if turn.busy);
@@ -2075,7 +2113,7 @@ impl Service {
             row,
             binding,
             provider,
-            &prompt,
+            (&title, &prompt),
             shell,
             prior.as_ref(),
             preparing_launch,
@@ -2701,18 +2739,56 @@ impl Service {
         route.binding(checkout)
     }
 
+    pub(super) async fn stop_stalled_run(
+        &self,
+        row: &TaskRow,
+        checkout: &Checkout<'_>,
+        observation: Observation,
+        host: &impl TaskHost,
+    ) -> Result<Action, ServiceError> {
+        self.stop_run_with_cause(
+            row,
+            checkout,
+            observation,
+            host,
+            StopCause::PreparingStalled,
+        )
+        .await
+    }
+
     async fn stop_run(
+        &self,
+        row: &TaskRow,
+        checkout: &Checkout<'_>,
+        observation: Observation,
+        host: &impl TaskHost,
+    ) -> Result<Action, ServiceError> {
+        self.stop_run_with_cause(row, checkout, observation, host, StopCause::Ordinary)
+            .await
+    }
+
+    async fn stop_run_with_cause(
         &self,
         row: &TaskRow,
         checkout: &Checkout<'_>,
         mut observation: Observation,
         host: &impl TaskHost,
+        cause: StopCause,
     ) -> Result<Action, ServiceError> {
         let stopped;
         let row = if row.task.run().is_some_and(|run| !run.revoked()) {
             let mut task = row.task.clone();
-            task.revoke_run();
-            stopped = self.save(row, task, &event("run_stopped")).await?;
+            let audit = match cause {
+                StopCause::Ordinary => {
+                    task.revoke_run();
+                    "run_stopped"
+                }
+                StopCause::PreparingStalled => {
+                    task.revoke_stalled_run();
+                    "run_preparing_stalled"
+                }
+            };
+            stopped = self.save(row, task, &event(audit)).await?;
             &stopped
         } else {
             row
@@ -2741,6 +2817,9 @@ impl Service {
         match progress {
             StopProgress::Waiting => Ok(stopping),
             StopProgress::Write(dispatch) => self.write_stop(row, checkout, host, dispatch).await,
+            StopProgress::PreparingStalled(dispatch) => {
+                self.write_stalled_stop(row, checkout, host, dispatch).await
+            }
             StopProgress::Settled(host) => {
                 if head.is_some()
                     && run.last_send_at_ms().is_some()
@@ -2777,6 +2856,10 @@ impl Service {
                     StopProgress::Write(dispatch) => {
                         self.write_stop(&sent, checkout, host, dispatch).await
                     }
+                    StopProgress::PreparingStalled(dispatch) => {
+                        self.write_stalled_stop(&sent, checkout, host, dispatch)
+                            .await
+                    }
                     StopProgress::Settled(host) => {
                         self.apply_stopped_run(&sent, checkout, observation, host)
                             .await
@@ -2811,6 +2894,26 @@ impl Service {
         observation.host = Observed::Known(host);
         let action = decide(task, &observation);
         self.apply(row, &observation, action).await
+    }
+
+    async fn write_stalled_stop(
+        &self,
+        row: &TaskRow,
+        checkout: &Checkout<'_>,
+        host: &impl TaskHost,
+        dispatch: ControlDispatch,
+    ) -> Result<Action, ServiceError> {
+        self.write_stop(row, checkout, host, dispatch).await?;
+        let id = &row.task.identity().id;
+        let mut state = self.state.lock().await;
+        if self.lookup(&state, id)?.version == row.version
+            && state.observe_wait(&row.task, Some(WaitReason::PreparingStalled))?
+        {
+            self.title_wake.notify_one();
+            self.publish(id, row.version);
+            self.publish_batch_progress(&mut state, id)?;
+        }
+        Ok(Action::Wait(WaitReason::PreparingStalled))
     }
 
     async fn write_stop(

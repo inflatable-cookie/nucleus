@@ -1024,7 +1024,7 @@ async fn a_parent_anchors_the_frozen_role_launch_to_its_exact_root_node() {
             binding,
             parent: Some(parent),
             reuse_parent: false,
-            parent_binding: None,
+            batch_shard: false,
             via: &nucleus_core::Launch::Create,
             profile: &profile,
             instance: "task-fixture-run-1",
@@ -3208,5 +3208,95 @@ async fn pre_send_connection_failure_reports_not_sent_for_notice_and_role_dispat
         SendOutcome::NotSent(HostError::Unavailable)
     );
     assert!(!pass.sent_for_test());
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn preparing_run_stalls_past_bound_and_interrupts_on_stop() {
+    let checkout = checkout_fixture();
+    let binding = binding(checkout.path());
+    let (mut task, _, instance) = reserve(binding.clone());
+    let sent = 1_000;
+    task.record_send(&instance, sent).unwrap();
+    let preparing = snapshot(&binding, &instance, "preparing", false);
+    let interrupted = snapshot(&binding, &instance, "interrupted", false);
+    let (client, server) = server(vec![
+        (
+            "orchestration.subscribeThread",
+            Response::Snapshot(preparing.clone()),
+        ),
+        (
+            "orchestration.subscribeThread",
+            Response::Snapshot(preparing.clone()),
+        ),
+        (
+            "orchestration.subscribeThread",
+            Response::Snapshot(preparing),
+        ),
+        (
+            "orchestration.subscribeThread",
+            Response::Snapshot(interrupted.clone()),
+        ),
+    ])
+    .await;
+
+    let pass = quiet_pass(&client);
+    let before = pass
+        .observe_run(task.run().unwrap(), sent + crate::PREPARING_STALL_MS - 1)
+        .await
+        .unwrap();
+    assert_eq!(
+        before.host,
+        Host::Current {
+            instance: instance.clone(),
+            state: RunState::Starting,
+        }
+    );
+
+    let stalled = pass
+        .observe_run(task.run().unwrap(), sent + crate::PREPARING_STALL_MS)
+        .await
+        .unwrap();
+    assert_eq!(
+        stalled.host,
+        Host::Current {
+            instance: instance.clone(),
+            state: RunState::PreparingStalled,
+        }
+    );
+
+    task.revoke_run();
+    match pass
+        .stop(
+            task.run().unwrap(),
+            &binding,
+            sent + crate::PREPARING_STALL_MS,
+            false,
+        )
+        .await
+        .unwrap()
+    {
+        StopProgress::PreparingStalled(dispatch) => {
+            assert_eq!(dispatch.payload["type"], "run.interrupt");
+            assert_eq!(dispatch.payload["runId"], "fixture-native-turn");
+        }
+        other => panic!("expected PreparingStalled stop dispatch, got {other:?}"),
+    }
+
+    hold_shell(&client, &interrupted);
+    assert_eq!(
+        pass.stop(
+            task.run().unwrap(),
+            &binding,
+            sent + crate::PREPARING_STALL_MS + 1_000,
+            false,
+        )
+        .await
+        .unwrap(),
+        StopProgress::Settled(Host::Current {
+            instance,
+            state: RunState::Ended,
+        })
+    );
     server.await.unwrap();
 }

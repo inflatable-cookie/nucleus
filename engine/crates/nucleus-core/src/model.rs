@@ -635,6 +635,8 @@ pub struct Run {
     pub(crate) report: Option<Report>,
     pub(crate) revoked: bool,
     #[serde(default)]
+    pub(crate) preparing_stalled: bool,
+    #[serde(default)]
     pub(crate) last_send_at_ms: Option<u64>,
     #[serde(default)]
     pub(crate) rejected_awaiting_archive: bool,
@@ -656,6 +658,11 @@ impl Run {
     #[must_use]
     pub const fn revoked(&self) -> bool {
         self.revoked
+    }
+
+    #[must_use]
+    pub const fn preparing_stalled(&self) -> bool {
+        self.preparing_stalled
     }
 
     #[must_use]

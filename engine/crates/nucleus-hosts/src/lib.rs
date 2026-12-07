@@ -94,13 +94,15 @@ use tokio::sync::OnceCell;
 pub use traffic::HostCalls;
 
 pub const LATE_REPLY_MS: u64 = 10 * 60 * 1000;
+/// Maximum time a sent run may remain in T3 `preparing` before it is treated as stalled.
+pub const PREPARING_STALL_MS: u64 = 3 * 60 * 1000;
 pub const T3_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(15);
 
 pub struct LaunchRequest<'a> {
     pub binding: Binding,
     pub parent: Option<ParentRun>,
     pub reuse_parent: bool,
-    pub parent_binding: Option<Binding>,
+    pub batch_shard: bool,
     pub via: &'a Launch,
     pub profile: &'a RoleProfile,
     pub title: String,
@@ -175,6 +177,8 @@ pub enum SendOutcome {
 pub enum StopProgress {
     Waiting,
     Write(ControlDispatch),
+    /// The revoked run is still stuck in `preparing` past the startup bound.
+    PreparingStalled(ControlDispatch),
     /// No matching delivery was visible after the late-reply window. Persist a
     /// new send timestamp before replaying the reserved wire, then stop again.
     ReplayDue,
@@ -1135,15 +1139,9 @@ impl TaskHost for T3Pass<'_> {
             .as_ref()
             .map(|parent| parent.thread.clone())
             .or_else(|| {
-                request.reuse_parent.then(|| {
-                    parent_thread(Path::new(
-                        &request
-                            .parent_binding
-                            .as_ref()
-                            .unwrap_or(&request.binding)
-                            .worktree_path,
-                    ))
-                })
+                request
+                    .reuse_parent
+                    .then(|| parent_thread(Path::new(&request.binding.worktree_path)))
             });
         let (dispatch, thread) = match request.via {
             Launch::Create if let Some(parent) = request.parent => (
@@ -1175,11 +1173,11 @@ impl TaskHost for T3Pass<'_> {
             dispatch,
             text: request.text,
         }
-        .inputs_with_parent_binding(
+        .inputs_for_launch(
             request.instance,
             thread,
             request.started_at,
-            request.parent_binding,
+            request.batch_shard,
         )
     }
     async fn observe_retained_role(
@@ -1209,7 +1207,7 @@ impl TaskHost for T3Pass<'_> {
         let wire = Wire::read(run)?;
         // A batch callback records the outcome while its child is still alive.
         // The shard keeps its slot until this exact turn settles.
-        if run.report().is_some() && wire.parent_binding.is_none() {
+        if run.report().is_some() && !wire.is_batch_shard() {
             return Err(HostError::Binding);
         }
         if run.last_send_at_ms().is_none() && wire.assignment_too_large() {
@@ -1267,8 +1265,12 @@ impl TaskHost for T3Pass<'_> {
             .and_then(|thread| self.terminal_limit(thread, &message, routing.as_ref()));
         let state = if background_pending {
             RunState::Running
+        } else if state == RunState::Starting
+            && is_preparing_stalled(run, thread.as_ref(), &message, now_ms)
+        {
+            RunState::PreparingStalled
         } else if state == RunState::Ended
-            && wire.parent_binding.is_some()
+            && wire.is_batch_shard()
             && thread
                 .as_ref()
                 .is_some_and(|thread| thread.context_pressure(&message))
@@ -1496,18 +1498,24 @@ impl TaskHost for T3Pass<'_> {
             return self.observe_rejected_archive(run, &wire).await;
         }
         let (thread, state) = self.host.delivery(run, &wire, ThreadRead::Exact).await?;
+        let message = wire.message_id(&launch.instance);
         if let Some((command, target)) = thread
             .as_ref()
-            .and_then(|thread| thread.stop_command(&wire.message_id(&launch.instance)))
+            .and_then(|thread| thread.stop_command(&message))
         {
-            return Ok(StopProgress::Write(ControlDispatch {
+            let stalled = is_preparing_stalled(run, thread.as_ref(), &message, now_ms);
+            let dispatch = ControlDispatch {
                 binding: wire.binding,
                 fence: None,
                 payload: json!({
                     "type": command, "commandId": format!("{}-{command}", launch.instance),
                     "threadId": launch.thread, "runId": target,
                 }),
-            }));
+            };
+            if stalled {
+                return Ok(StopProgress::PreparingStalled(dispatch));
+            }
+            return Ok(StopProgress::Write(dispatch));
         }
         if thread.is_none() && self.closed_delegation(run, &wire).await? {
             return Ok(StopProgress::Settled(current(run, RunState::ParentEnded)));
@@ -1651,6 +1659,18 @@ fn missing_receipt(run: &Run, wire: &Wire) -> MissingReceipt {
     }
 }
 
+fn is_preparing_stalled(
+    run: &Run,
+    thread: Option<&Projection>,
+    message_id: &str,
+    now_ms: u64,
+) -> bool {
+    thread.is_some_and(|thread| thread.is_preparing(message_id))
+        && run
+            .last_send_at_ms()
+            .is_some_and(|sent| now_ms.saturating_sub(sent) >= PREPARING_STALL_MS)
+}
+
 fn role_reply_wait(run: &Run, now_ms: u64) -> Option<Duration> {
     let sent = run.last_send_at_ms()?;
     let remaining = LATE_REPLY_MS.saturating_sub(now_ms.saturating_sub(sent));
@@ -1780,6 +1800,7 @@ mod tests {
         let wire = |method| Wire {
             binding: binding.clone(),
             parent_binding: None,
+            batch_shard: false,
             parent: None,
             method,
             selection: None,

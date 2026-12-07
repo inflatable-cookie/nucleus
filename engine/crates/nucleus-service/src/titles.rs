@@ -99,6 +99,14 @@ impl State {
         if self.role_is_quiet(task) {
             return Ok("No role progress for 1 hour".into());
         }
+        let wait = if wait.is_none()
+            && !task.phase().is_terminal()
+            && self.has_preparing_stalled_shard(task)?
+        {
+            Some(WaitReason::PreparingStalled)
+        } else {
+            wait
+        };
         let mut refs = Vec::new();
         if wait == Some(WaitReason::Prerequisite) && task.phase() != Phase::Queued {
             let dependencies = self.store.dependencies(&task.identity().id)?;
@@ -156,6 +164,9 @@ pub(super) fn task_state_label(
 ) -> String {
     if live_role(task) {
         return phase_with_delay(task, None);
+    }
+    if wait == Some(WaitReason::PreparingStalled) && !task.phase().is_terminal() {
+        return "Stalled while preparing".into();
     }
     if let Some(label) = task_label_from_facts(task) {
         return label;
@@ -288,6 +299,7 @@ fn wait_label(task: &Task, wait: Option<WaitReason>) -> Option<&'static str> {
     Some(match wait {
         Some(WaitReason::Starting) if live_role(task) => "starting",
         Some(WaitReason::Starting | WaitReason::HostUnknown) => "T3",
+        Some(WaitReason::PreparingStalled) => "stalled while preparing",
         Some(WaitReason::Question) => "planner",
         Some(WaitReason::RequiredProfileUnavailable | WaitReason::NoEligibleProfile) => {
             "profile unavailable"
@@ -529,7 +541,11 @@ impl Service {
         let timing = if person_needed
             || matches!(
                 wait,
-                Some(WaitReason::HostObservationBlocked | WaitReason::AssignmentTooLarge)
+                Some(
+                    WaitReason::HostObservationBlocked
+                        | WaitReason::PreparingStalled
+                        | WaitReason::AssignmentTooLarge
+                )
             ) {
             TitleTiming::Immediate
         } else {

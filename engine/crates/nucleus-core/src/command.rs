@@ -503,6 +503,7 @@ impl Task {
             },
             report: None,
             revoked: false,
+            preparing_stalled: false,
             last_send_at_ms: None,
             rejected_awaiting_archive: false,
             report_reminder_for: None,
@@ -525,10 +526,46 @@ impl Task {
             return false;
         }
         self.settle_run(observation);
+        self.attempts = 0;
         if rotate {
             self.rotate_wave_worker();
         }
         true
+    }
+
+    /// Settle a quiescent wave worker that stalled while preparing, counting
+    /// the recovery against `attempts` and asking for retry once the bound
+    /// (3 attempts) is exhausted.
+    #[must_use]
+    pub fn settle_stalled_wave_worker(&mut self, observation: &Observation) -> Action {
+        let Some(run) = &self.run else {
+            return Action::Nothing;
+        };
+        if run.launch.role != Role::Worker
+            || !run.preparing_stalled
+            || !observation
+                .current(&run.launch.instance)
+                .is_some_and(RunState::quiescent)
+        {
+            return Action::Nothing;
+        }
+        self.settle_run(observation);
+        self.rotate_wave_worker();
+        if self.attempts < 2 {
+            self.attempts += 1;
+            Action::Relaunch(Role::Worker)
+        } else {
+            let question = Question::Retry { role: Role::Worker };
+            self.attempts = 3;
+            self.question = Some(OpenQuestion {
+                head: self.pr.as_ref().map(|pr| pr.head.clone()),
+                question: question.clone(),
+                delivery: None,
+                operator_decline: None,
+                operator_decline_planner: None,
+            });
+            Action::Ask(question)
+        }
     }
 
     /// Start the next wave in a fresh native child while retaining model history.
@@ -765,6 +802,7 @@ impl Task {
             launch,
             report: None,
             revoked: false,
+            preparing_stalled: false,
             last_send_at_ms: None,
             rejected_awaiting_archive: false,
             report_reminder_for: Some(original),
@@ -1285,6 +1323,15 @@ impl Task {
     pub fn revoke_run(&mut self) {
         if let Some(run) = &mut self.run {
             run.revoked = true;
+        }
+    }
+
+    /// Revoke a run that stayed in `preparing` past the startup bound so
+    /// settlement counts the recovery attempt and asks once the bound is hit.
+    pub fn revoke_stalled_run(&mut self) {
+        if let Some(run) = &mut self.run {
+            run.revoked = true;
+            run.preparing_stalled = true;
         }
     }
 

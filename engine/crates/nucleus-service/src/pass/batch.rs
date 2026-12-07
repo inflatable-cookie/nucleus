@@ -12,7 +12,7 @@ use nucleus_core::{
     Action, Forge, Head, Host, Observation, Observed, Phase, Report, ReportKind, Review, Run,
     RunState, Verdict, WaitReason, Workspace,
 };
-use nucleus_hosts::{Binding, HostError, ParentRun, TaskHost};
+use nucleus_hosts::TaskHost;
 use nucleus_store::{StoreError, TaskRow};
 use nucleus_work::{Checkout, Retirement};
 
@@ -341,41 +341,6 @@ impl Service {
         Ok(Some(Action::Advance(Phase::Closing)))
     }
 
-    pub(super) async fn batch_parent_for_launch(
-        &self,
-        id: &str,
-        role_binding: &Binding,
-        continuing: bool,
-    ) -> Result<ControlFlow<WaitReason, (Option<ParentRun>, Option<Binding>)>, ServiceError> {
-        let parent = self
-            .batch_execution_parent(id)
-            .await?
-            .ok_or(StoreError::StaleTask)?;
-        if parent.task.hold().is_some() || parent.task.phase().is_terminal() {
-            return Ok(ControlFlow::Break(WaitReason::Hold));
-        }
-        let identity = parent.task.identity();
-        let route = self.project_for(identity).await?;
-        let work = self.worktrees();
-        let checkout = work.registered(&route.checkout, &identity.repository, &identity.id)?;
-        let binding = route.binding(&checkout)?;
-        if binding.project_id != role_binding.project_id {
-            return Err(HostError::Binding.into());
-        }
-        if continuing {
-            return Ok(ControlFlow::Continue((None, Some(binding))));
-        }
-        let _fence = self.effect(&parent).await?;
-        self.ensure_batch_parent_directory(&checkout).await?;
-        match self
-            .reconcile_parent_hold(&parent, &checkout, &binding, true)
-            .await?
-        {
-            Some(run) => Ok(ControlFlow::Continue((Some(run), Some(binding)))),
-            None => Ok(ControlFlow::Break(WaitReason::Starting)),
-        }
-    }
-
     pub(super) async fn observe_batch_report_settlement(
         &self,
         row: &TaskRow,
@@ -416,6 +381,9 @@ impl Service {
             workspace: Observed::Unknown,
             forge: Observed::Known(Forge::Absent),
         };
+        if state == RunState::PreparingStalled {
+            return Box::pin(self.stop_stalled_run(row, checkout, observation, host)).await;
+        }
         if !state.quiescent() {
             return Ok(Action::Wait(wait_for_turn(state)));
         }
@@ -577,7 +545,9 @@ impl Service {
         let rotate = matches!(
             state,
             RunState::Gone | RunState::AssignmentRejected | RunState::ContextPressure
-        ) || receipt.is_some_and(|wave| wave.context_pressure)
+        ) || run.preparing_stalled()
+            || (run.revoked() && !attributed && results.is_empty())
+            || receipt.is_some_and(|wave| wave.context_pressure)
             || (complete
                 && config
                     .rotate_every_waves
@@ -587,6 +557,19 @@ impl Service {
             let action = updated.reconcile(&observation);
             if !matches!(action, Action::Ask(_)) {
                 return Ok(action);
+            }
+            action
+        } else if run.preparing_stalled() {
+            let action = updated.settle_stalled_wave_worker(&observation);
+            if matches!(action, Action::Nothing) {
+                return Err(StoreError::StaleTask.into());
+            }
+            if complete
+                && config.review_mode == "wave"
+                && Some(latest) != shard.review_base()
+                && !updated.begin_wave_review(latest.clone())
+            {
+                return Err(StoreError::StaleTask.into());
             }
             action
         } else {
@@ -711,6 +694,7 @@ pub(super) const fn wait_for_turn(state: RunState) -> WaitReason {
         RunState::Input => WaitReason::Input,
         RunState::Permission => WaitReason::Permission,
         RunState::Starting => WaitReason::Starting,
+        RunState::PreparingStalled => WaitReason::PreparingStalled,
         RunState::Running => WaitReason::Running,
         RunState::IdleWithoutTerminalRun => WaitReason::IdleWithoutTerminalRun,
         _ => WaitReason::HostUnknown,

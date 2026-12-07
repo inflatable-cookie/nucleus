@@ -98,7 +98,10 @@ impl State {
             )
             || (task.operator_question().is_some() && task.operator_decline().is_none())
             || waiting_for_operator_input(wait)
-            || wait == Some(WaitReason::HostObservationBlocked)
+            || matches!(
+                wait,
+                Some(WaitReason::HostObservationBlocked | WaitReason::PreparingStalled)
+            )
         {
             return Ok(TaskAttention::Attention);
         }
@@ -107,7 +110,9 @@ impl State {
         }
         let role_state = self.role_observation(task);
         match role_state {
-            Some(RunState::Input | RunState::Permission) => return Ok(TaskAttention::Attention),
+            Some(RunState::Input | RunState::Permission | RunState::PreparingStalled) => {
+                return Ok(TaskAttention::Attention);
+            }
             Some(RunState::Running | RunState::Starting) => return Ok(TaskAttention::Active),
             _ => {}
         }
@@ -136,6 +141,24 @@ impl State {
             Phase::Blocked | Phase::Error => TaskAttention::Attention,
             _ => TaskAttention::Waiting,
         })
+    }
+
+    pub(super) fn has_preparing_stalled_shard(
+        &self,
+        task: &Task,
+    ) -> Result<bool, nucleus_store::StoreError> {
+        for id in self.store.batch_execution_ids(&task.identity().id)? {
+            if self.wait_reason(&id) == Some(WaitReason::PreparingStalled) {
+                return Ok(true);
+            }
+            if let Some(row) = self.store.row(&id)?
+                && !row.task.phase().is_terminal()
+                && self.role_observation(&row.task) == Some(RunState::PreparingStalled)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn role_is_quiet(&self, task: &Task) -> bool {

@@ -64,6 +64,51 @@ const DEFAULT_BODY_LIMIT: usize = 64 * 1024;
 // A JSON escape can use six bytes for one brief byte. The ordinary limit covers metadata.
 pub(crate) const BRIEF_BODY_LIMIT: usize = 6 * MAX_BRIEF_BYTES + DEFAULT_BODY_LIMIT;
 
+fn card_wait(
+    task: &Task,
+    state: &EngineState,
+    wait: Option<WaitReason>,
+    has_archive_detail: bool,
+) -> Result<Option<WaitReason>, ServiceError> {
+    Ok(match wait {
+        _ if has_archive_detail => Some(WaitReason::Stopping),
+        Some(WaitReason::ExternalMergeBlocked) if task.hold().is_none() => wait,
+        Some(WaitReason::WorkspaceUnknown | WaitReason::WorkspaceBlocked) => wait,
+        Some(
+            WaitReason::HostObservationBlocked
+            | WaitReason::ParentBindingBlocked
+            | WaitReason::PreparingStalled,
+        ) if !task.phase().is_terminal() => wait,
+        _ if wait.is_none()
+            && !task.phase().is_terminal()
+            && state.has_preparing_stalled_shard(task)? =>
+        {
+            Some(WaitReason::PreparingStalled)
+        }
+        _ if task.run().is_some_and(nucleus_core::Run::revoked) => Some(WaitReason::Stopping),
+        _ if task.phase() == Phase::Done => None,
+        _ if task.hold().is_some() => Some(WaitReason::Hold),
+        _ if task.operator_decline().is_some() => Some(WaitReason::OperatorDeclined),
+        _ if task.question().is_some() => Some(WaitReason::Question),
+        _ => wait,
+    })
+}
+
+fn preparing_stalled_detail(
+    state: &EngineState,
+    id: &str,
+    wait: Option<WaitReason>,
+) -> Result<Option<&'static str>, ServiceError> {
+    if wait != Some(WaitReason::PreparingStalled) {
+        return Ok(None);
+    }
+    Ok(Some(if state.store.is_batch(id)? {
+        "A shard run stayed in T3 preparing past the startup bound and is recovering."
+    } else {
+        "The run stayed in T3 preparing past the startup bound and is recovering."
+    }))
+}
+
 fn board_wait_detail(detail: &crate::WaitDetail) -> Option<&str> {
     match detail {
         crate::WaitDetail::BeforeSend(message) => *message,
@@ -1759,22 +1804,7 @@ impl Card {
             }
             _ => None,
         };
-        let wait = match wait {
-            _ if archive_detail.is_some() => Some(WaitReason::Stopping),
-            Some(WaitReason::ExternalMergeBlocked) if task.hold().is_none() => wait,
-            Some(WaitReason::WorkspaceUnknown | WaitReason::WorkspaceBlocked) => wait,
-            Some(WaitReason::HostObservationBlocked | WaitReason::ParentBindingBlocked)
-                if !task.phase().is_terminal() =>
-            {
-                wait
-            }
-            _ if task.run().is_some_and(nucleus_core::Run::revoked) => Some(WaitReason::Stopping),
-            _ if task.phase() == Phase::Done => None,
-            _ if task.hold().is_some() => Some(WaitReason::Hold),
-            _ if task.operator_decline().is_some() => Some(WaitReason::OperatorDeclined),
-            _ if task.question().is_some() => Some(WaitReason::Question),
-            _ => wait,
-        };
+        let wait = card_wait(task, state, wait, archive_detail.is_some())?;
         let merge_hold = task
             .merge_hold()
             .filter(|_| wait == Some(WaitReason::MergeHold));
@@ -1792,8 +1822,10 @@ impl Card {
         let quiet_detail = state
             .role_is_quiet(task)
             .then_some("No role progress for 1 hour. Inspect the role before taking action.");
+        let preparing_stalled_detail = preparing_stalled_detail(state, id, wait)?;
         let wait_detail = archive_detail
             .or(quiet_detail)
+            .or(preparing_stalled_detail)
             .or(task.hold().map(|hold| hold.reason.as_str()))
             .or(merge_hold.map(|hold| hold.reason.as_str()))
             .or(prerequisite_detail.as_deref())

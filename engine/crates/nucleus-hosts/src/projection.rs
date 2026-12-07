@@ -467,6 +467,12 @@ impl Projection {
             .any(|run| run.user_message_id.as_deref() == Some(message_id))
     }
 
+    pub(crate) fn is_preparing(&self, message_id: &str) -> bool {
+        self.delivery(message_id)
+            .1
+            .is_some_and(|run| run.status == Status::Preparing)
+    }
+
     pub(crate) fn has_delivery(&self, message: &str) -> bool {
         let (message, run) = self.delivery(message);
         message.is_some() || run.is_some()
