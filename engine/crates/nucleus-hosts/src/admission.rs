@@ -1,6 +1,6 @@
 //! One native request at a time, with due safety and operator work first.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 use tokio::{sync::Notify, time::Instant};
 
@@ -83,7 +83,11 @@ impl State {
 
 impl Drop for Slot<'_> {
     fn drop(&mut self) {
-        let mut state = self.budget.state.lock().expect("host admission");
+        let mut state = self
+            .budget
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if self.acquired {
             state.in_flight = false;
         } else {
@@ -97,6 +101,30 @@ impl Drop for Slot<'_> {
 mod tests {
     use super::*;
     use std::{pin::pin, task::Poll};
+
+    #[tokio::test]
+    async fn dropping_a_slot_cleans_up_even_when_admission_is_poisoned() {
+        let admission = Admission::default();
+        let held = admission.enter(false).await.unwrap();
+        let mut priority = Box::pin(admission.enter(true));
+        assert!(futures_util::poll!(&mut priority).is_pending());
+        let poisoned = std::panic::catch_unwind(|| {
+            let _state = admission.state.lock().unwrap();
+            panic!("poison fixture admission");
+        });
+        assert!(poisoned.is_err());
+
+        let released = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(held)));
+        let cancelled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(priority)));
+        assert!(released.is_ok());
+        assert!(cancelled.is_ok());
+        let state = admission
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        assert!(!state.in_flight);
+        assert_eq!(state.priority_waiters, 0);
+    }
 
     #[tokio::test]
     async fn priority_work_overtakes_background_waiters_and_cancellation_releases_budget() {

@@ -21,7 +21,7 @@ use reqwest::{
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
-use tokio::sync::{Mutex, MutexGuard};
+use tokio::sync::{Mutex, MutexGuard, OnceCell};
 use wire::{GraphReply, Pull, PullState};
 
 const BODY_LIMIT: usize = 2 * 1024 * 1024;
@@ -308,7 +308,7 @@ impl PullTarget {
 pub struct GitHub {
     auth: HeaderValue,
     account: SharedAccount,
-    accounts: Arc<Mutex<BTreeMap<NonZeroU64, SharedAccount>>>,
+    accounts: Arc<OnceCell<Mutex<BTreeMap<NonZeroU64, SharedAccount>>>>,
     ancestors: Mutex<VecDeque<Url>>,
     client: Client,
     origin: String,
@@ -552,16 +552,13 @@ impl GitHub {
         ancestor: &Head,
         tip: &Head,
     ) -> Result<bool, ForgeError> {
-        let mut facts = self.ancestors.lock().await;
-        self.compare(&mut facts, None, branches, ancestor, tip)
-            .await
+        self.compare(None, branches, ancestor, tip).await
     }
 
-    /// [`Self::contains`] for a caller holding the ancestor cache, which it
-    /// locks before any account turn. A cached proof needs no turn.
+    /// A cached proof needs no account turn. A cache miss checks again inside
+    /// the turn, which serializes comparisons and publishes successful proofs.
     async fn compare(
         &self,
-        facts: &mut VecDeque<Url>,
         account: Option<&mut Account>,
         branches: &Branches,
         ancestor: &Head,
@@ -580,15 +577,23 @@ impl GitHub {
             status: Relation,
         }
         let url = self.repository_url(branches, &format!("compare/{ancestor}...{tip}"))?;
-        if facts.contains(&url) {
+        let mut turn;
+        let account = if let Some(account) = account {
+            account
+        } else {
+            if self.ancestors.lock().await.contains(&url) {
+                return Ok(true);
+            }
+            turn = self.account.lock().await;
+            &mut turn
+        };
+        if self.ancestors.lock().await.contains(&url) {
             return Ok(true);
         }
-        let comparison: Comparison = match account {
-            Some(account) => self.get_in(account, url.clone()).await?,
-            None => self.get(url.clone()).await?,
-        };
+        let comparison: Comparison = self.get_in(account, url.clone()).await?;
         let contains = matches!(comparison.status, Relation::Ahead | Relation::Identical);
         if contains {
+            let mut facts = self.ancestors.lock().await;
             if facts.len() == 256 {
                 facts.pop_front();
             }
@@ -974,18 +979,12 @@ impl GitHub {
         // GitHub's PUT compares the supplied head SHA only. Read the target and
         // base once the account wait and write pacing are over, and keep that
         // turn through the PUT. The readback verifies the base again.
-        // Lock order: the ancestor cache, then the account, as in `contains`.
-        let mut ancestors = if require_up_to_date_base {
-            Some(self.ancestors.lock().await)
-        } else {
-            None
-        };
         let mut account = self.turn(true).await?;
         let latest = self.pull_in(&mut account, target).await?;
         let latest_base = latest.base.sha.clone();
         if latest.head.sha != head || latest.merged || latest.state != PullState::Open {
             // The merge commit lookup takes its own turn.
-            drop((account, ancestors));
+            drop(account);
             let observed = self
                 .confirm_merge_commit(target, latest)
                 .await
@@ -993,13 +992,11 @@ impl GitHub {
             return Ok(MergeAttempt::skipped(latest_base, observed));
         }
         let mut current = latest_base == base;
-        if current && let Some(facts) = &mut ancestors {
+        if current && require_up_to_date_base {
             current = self
-                .compare(facts, Some(&mut account), &target.branches, &base, &head)
+                .compare(Some(&mut account), &target.branches, &base, &head)
                 .await?;
         }
-        // The cache is not held across check revalidation, admission or the PUT.
-        drop(ancestors);
         if !current {
             return Ok(MergeAttempt::skipped(
                 latest_base,

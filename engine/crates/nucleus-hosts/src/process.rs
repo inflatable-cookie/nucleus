@@ -293,26 +293,26 @@ impl Inventory {
             && !self.processes.values().any(|process| process.under(root))
     }
 
-    /// The first listed writer under any of the given roots, outside `runtime`.
+    /// The lowest writer PID under any of the given roots, outside `runtime`.
     pub(crate) fn writer(
         &self,
         roots: &[Option<&Path>],
         runtime: &HashSet<u32>,
     ) -> Result<Option<u32>, HostError> {
+        let mut writer: Option<u32> = None;
         let mut missing: Option<u32> = None;
         for (&pid, process) in &self.processes {
             if runtime.contains(&pid) {
                 continue;
             }
             if roots.iter().flatten().any(|root| process.under(root)) {
-                return Ok(Some(pid));
-            }
-            if process.unverified() {
+                writer = Some(writer.map_or(pid, |prior| prior.min(pid)));
+            } else if process.unverified() {
                 missing = Some(missing.map_or(pid, |prior| prior.min(pid)));
             }
         }
-        if missing.is_none() && !self.processes.is_empty() {
-            return Ok(None);
+        if writer.is_some() || (missing.is_none() && !self.processes.is_empty()) {
+            return Ok(writer);
         }
         Err(HostError::ProcessCoverage(
             missing.map_or(ProcessEvidenceFailure::Incomplete, |pid| {
@@ -622,6 +622,29 @@ mod tests {
             ),
             Ok(Some(2))
         ));
+    }
+
+    #[test]
+    fn the_census_reports_the_lowest_non_runtime_writer_pid() {
+        use std::fmt::Write as _;
+
+        let checkout = Path::new("/fixture/checkout");
+        let mut listing = String::new();
+        let mut processes = String::from("1 0 501 S\n");
+        for pid in 2..=33 {
+            write!(listing, "p{pid}\0\nfcwd\0n/fixture/checkout\0\n").unwrap();
+            writeln!(processes, "{pid} 1 501 S").unwrap();
+        }
+        // Exercise independently seeded inventories. PID 1 has no cwd and 2
+        // is allowed runtime, so the first eligible writer is PID 3.
+        for _ in 0..8 {
+            let inventory =
+                Inventory::from_listings(listing.as_bytes(), processes.as_bytes(), 501, 0).unwrap();
+            assert!(matches!(
+                inventory.writer(&[Some(checkout)], &HashSet::from([2])),
+                Ok(Some(3))
+            ));
+        }
     }
 
     #[test]

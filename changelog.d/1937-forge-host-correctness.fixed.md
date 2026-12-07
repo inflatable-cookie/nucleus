@@ -1,0 +1,1 @@
+Keep cached GitHub ancestry checks available while another request is in progress, and treat unreadable or mismatched review receipts as uncertain delivery. Releasing a host request slot remains safe if its admission lock was poisoned.
