@@ -718,8 +718,7 @@ struct MilestoneCloseArgs {
     project: String,
     id: String,
     revision: i64,
-    #[serde(default)]
-    outcome: Option<MilestoneCloseOutcome>,
+    outcome: MilestoneCloseOutcome,
     reason: String,
     #[serde(default)]
     relayed: Option<String>,

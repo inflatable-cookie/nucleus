@@ -1126,8 +1126,7 @@ struct MilestoneReasonRevisionRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct MilestoneCloseRequest {
     revision: i64,
-    #[serde(default)]
-    outcome: Option<MilestoneCloseOutcome>,
+    outcome: MilestoneCloseOutcome,
     reason: String,
     #[serde(default)]
     relayed: Option<String>,

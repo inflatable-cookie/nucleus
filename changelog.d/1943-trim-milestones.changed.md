@@ -1,0 +1,1 @@
+Removed the `checkpoint` milestone target kind and `checked` close outcome (lane `decision` gates cover mid-lane checkpoints), made `--outcome` required on `milestone.close` for `release` milestones, and removed the 60-second `barrier_after` settle timer so open milestones start QA immediately when their inputs become complete (store schema v31).

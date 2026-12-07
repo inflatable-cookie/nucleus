@@ -1237,10 +1237,11 @@ async fn milestone_cli_uses_the_real_planning_api() {
         serde_json::from_slice(&out.stdout).unwrap()
     };
 
-    for lane in ["delivery", "docs", "extra"] {
+    for lane in ["delivery", "docs", "extra", "qa"] {
         ok(run(&["lane.put", "fixture", lane, "0", lane, "Ship"], Some("")).await);
     }
-    let payload = r#"{"id":"ms-1","title":"CLI checkpoint","targetKind":"checkpoint"}"#;
+    let payload =
+        r#"{"id":"ms-1","title":"CLI QA","targetKind":"milestone_qa","reportLaneKey":"qa"}"#;
     let missing_key = run(
         &["milestone.add", "fixture", "--lanes", "delivery,docs"],
         Some(payload),
@@ -1316,21 +1317,8 @@ async fn milestone_cli_uses_the_real_planning_api() {
         )
         .await);
     }
-    let check_in = ok(run(&["milestone.get", "fixture", "ms-1"], None).await);
-    assert_eq!(check_in["status"], "check_in");
-    let closed = ok(run(
-        &[
-            "milestone.close",
-            "fixture",
-            "ms-1",
-            "4",
-            "--reason",
-            "Operator confirmed",
-        ],
-        None,
-    )
-    .await);
-    assert_eq!(closed["status"], "settled");
+    let qa = ok(run(&["milestone.get", "fixture", "ms-1"], None).await);
+    assert_eq!(qa["status"], "qa");
     let replay = ok(run(&create, Some(payload)).await);
     assert_eq!(replay["receipt"]["replayed"], true);
     assert_eq!(
@@ -1339,7 +1327,7 @@ async fn milestone_cli_uses_the_real_planning_api() {
     );
 
     let another = ok(run(&["milestone.add", "fixture"], Some(
-        r#"{"id":"ms-2","title":"Next milestone","targetKind":"checkpoint","lanes":["delivery"],"requestId":"cli-next"}"#
+        r#"{"id":"ms-2","title":"Next milestone","targetKind":"release","reportLaneKey":"qa","lanes":["docs"],"requestId":"cli-next"}"#
     )).await);
     assert_eq!(another["status"], "open");
     let cancelled = ok(run(

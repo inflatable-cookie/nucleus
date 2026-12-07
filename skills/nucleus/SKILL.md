@@ -41,15 +41,15 @@ Dispatch, scope changes and outward actions need their own authority.
 
 ## Milestones
 
-Group parallel lanes under an open milestone (`milestone_qa`, `release` or
-`checkpoint`). `milestone.list` and `milestone.get` read them; `milestone.add`
+Group parallel lanes under an open milestone (`milestone_qa` or `release`).
+`milestone.list` and `milestone.get` read them; `milestone.add`
 takes JSON on stdin with a `--request-id` and `--lanes a,b,c`.
 `milestone.lanes add|remove [PROJECT] ID REVISION LANE` edits membership while
-open, with `--reason` for removal. A last member reaching `done` starts the
-barrier after 60 seconds for further edits. QA pins `origin/main`. After green
-QA, record operator confirmation with `milestone.close [PROJECT] ID REVISION
---reason TEXT --outcome release_approved|checked|held|redirected` (required for
-release, `checked` by default for a checkpoint, and `redirected` reopens).
+open, with `--reason` for removal. The QA barrier starts immediately whenever
+all active members are complete, pinning `origin/main`. After green
+QA on a `release` milestone, record operator confirmation with
+`milestone.close [PROJECT] ID REVISION --outcome release_approved|held|redirected
+--reason TEXT` (`redirected` reopens).
 `milestone.cancel` cancels an open or failed milestone. See
 [Spec 075](../../docs/knowledge/specs/075-milestones.md).
 

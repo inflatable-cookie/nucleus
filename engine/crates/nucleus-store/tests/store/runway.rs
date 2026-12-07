@@ -334,7 +334,7 @@ fn schema_27_preserves_the_existing_runway_and_phase_link() {
     .unwrap();
 
     let upgraded = Store::open(&storage).unwrap();
-    assert_eq!(stored_version(&db), 30);
+    assert_eq!(stored_version(&db), 31);
     assert_eq!(upgraded.lane_runway(PROJECT, LANE).unwrap(), before);
     assert_eq!(upgraded.task_runway_link("linked").unwrap(), Some(link));
 }
@@ -1100,7 +1100,7 @@ fn schema_28_drops_the_sequence_tables_and_keeps_the_runway() {
     let version: i32 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 30);
+    assert_eq!(version, 31);
 }
 
 fn lead(store: &mut Store, id: &str, body: &str) -> Item {

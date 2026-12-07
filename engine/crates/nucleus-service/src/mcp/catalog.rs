@@ -183,7 +183,7 @@ fn milestone_tools() -> Vec<Value> {
         ),
         tool(
             "milestone_add",
-            "Create an open milestone with its initial lanes in one write. `milestone_qa` and `release` require `reportLaneKey`; `checkpoint` forbids it.",
+            "Create an open milestone with its initial lanes in one write. Both `milestone_qa` and `release` require `reportLaneKey`.",
             json!({
                 "type": "object",
                 "properties": {
@@ -191,12 +191,12 @@ fn milestone_tools() -> Vec<Value> {
                     "id": { "type": "string", "description": "Optional milestone ID (auto-generated when omitted)." },
                     "title": { "type": "string", "description": "Nonempty milestone title." },
                     "scope": { "type": "string", "description": "Optional milestone scope summary." },
-                    "targetKind": { "type": "string", "enum": ["milestone_qa", "release", "checkpoint"] },
-                    "reportLaneKey": { "type": ["string", "null"], "description": "Required delivery lane key for milestone_qa and release." },
+                    "targetKind": { "type": "string", "enum": ["milestone_qa", "release"] },
+                    "reportLaneKey": { "type": "string", "description": "Required delivery lane key for milestone_qa and release." },
                     "lanes": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Initial member lane keys." },
                     "requestId": { "type": "string", "description": "Required caller-known request ID for durable replay of a lost response." }
                 },
-                "required": ["project", "title", "targetKind", "lanes", "requestId"],
+                "required": ["project", "title", "targetKind", "reportLaneKey", "lanes", "requestId"],
                 "additionalProperties": false
             }),
             false,
@@ -222,7 +222,7 @@ fn milestone_tools() -> Vec<Value> {
         ),
         tool(
             "milestone_close",
-            "Close or redirect a milestone waiting in check_in after explicit operator confirmation in the planner-thread conversation. Explicit `outcome` is required for `release` (`release_approved`/`approve`, `held`/`hold`, `redirected`/`redirect`); on `checkpoint`, `outcome` defaults to `checked` when omitted (`checked`/`continue`, `held`/`hold`, `redirected`/`redirect`).",
+            "Close or redirect a `release` milestone waiting in check_in after explicit operator confirmation in the planner-thread conversation. Explicit `outcome` is required (`release_approved`/`approve`, `held`/`hold`, `redirected`/`redirect`).",
             json!({
                 "type": "object",
                 "properties": {
@@ -231,14 +231,14 @@ fn milestone_tools() -> Vec<Value> {
                     "revision": { "type": "integer", "minimum": 1 },
                     "outcome": {
                         "type": "string",
-                        "enum": ["release_approved", "checked", "held", "redirected", "approve", "approve_release", "continue", "hold", "redirect"],
-                        "description": "Required for `release` (`release_approved`, `held`, `redirected`); optional for `checkpoint` (defaults to `checked`)."
+                        "enum": ["release_approved", "held", "redirected", "approve", "approve_release", "hold", "redirect"],
+                        "description": "Required outcome (`release_approved`, `held`, `redirected`)."
                     },
                     "reason": { "type": "string" },
                     "relayed": { "type": "string", "description": "Optional exact quote of the operator's approval or direction." },
                     "requestId": request_id_prop()
                 },
-                "required": ["project", "id", "revision", "reason"],
+                "required": ["project", "id", "revision", "outcome", "reason"],
                 "additionalProperties": false
             }),
             false,
