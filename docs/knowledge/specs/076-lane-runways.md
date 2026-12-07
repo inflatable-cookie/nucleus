@@ -73,7 +73,8 @@ a drained runway never closes the lane by itself.
      reviewing or merging);
    - a lane-tagged task fails, is cancelled, or needs its planner; this wake
      doesn't wait for the rest of the wave;
-   - a gate passes and nothing is live;
+   - a gate passes and nothing is live, including when the last live task
+     finishes after the gate passes;
    - the runway drains with the lane still open.
 
    Wakes use the existing lane-wakeup delivery: one pending notice per lane, a
@@ -94,7 +95,8 @@ a drained runway never closes the lane by itself.
    lane. A drained runway asks the planner to extend it or close the lane,
    never to add tasks.
 6. **Unanswered wakes.** A wake that hasn't been acted on after 30 minutes is
-   sent once more. After another 30 minutes, the lane shows **stalled** on its
+   sent once more. Each timer starts when delivery is confirmed. After another
+   30 minutes, the lane shows **stalled** on its
    card in the Project plan and Roadmap, and counts in the project's attention
    total. The stalled mark is not an Inbox decision and doesn't appear in the
    Board header. It clears as soon as the planner acts on the lane (any lane

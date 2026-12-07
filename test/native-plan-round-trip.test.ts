@@ -44,7 +44,10 @@ function seededPlan(count: number) {
   }));
 }
 
-function nativeFake(entries: ReturnType<typeof seededPlan>) {
+function nativeFake(
+  entries: ReturnType<typeof seededPlan>,
+  stalledRunways = 0,
+) {
   let version = 1;
   let lanes = entries;
   const documents = nativeLanes(LANE_COUNT);
@@ -55,17 +58,29 @@ function nativeFake(entries: ReturnType<typeof seededPlan>) {
   }
 
   function planBody() {
-    return { version, lanes, documents, idle: !lanes.some((entry) => entry.horizon === "now") };
+    return {
+      version,
+      lanes,
+      documents,
+      idle: !lanes.some((entry) => entry.horizon === "now"),
+      stalledRunways,
+    };
   }
 
   function validateSave(input: {
     version: number;
-    lanes: Array<{ key: string; horizon: string; doneWhen: string; statusNote: string }>;
+    lanes: Array<{
+      key: string;
+      horizon: string;
+      doneWhen: string;
+      statusNote: string;
+    }>;
   }) {
     if (input.version !== version) return "stale plan version";
     const keys = new Set<string>();
     for (const entry of input.lanes) {
-      if (!documents.some((lane) => lane.key === entry.key)) return "unknown lane";
+      if (!documents.some((lane) => lane.key === entry.key))
+        return "unknown lane";
       if (keys.has(entry.key)) return "repeated lane";
       keys.add(entry.key);
       if (/[\r\n]/.test(entry.doneWhen) || entry.doneWhen.length > 300) {
@@ -80,7 +95,11 @@ function nativeFake(entries: ReturnType<typeof seededPlan>) {
     const method = init?.method ?? "GET";
     const json = (body: unknown) => Response.json(body);
     if (path === "/session") {
-      return json({ id: "operator-session", canEditSettings: true, planningProjects: null });
+      return json({
+        id: "operator-session",
+        canEditSettings: true,
+        planningProjects: null,
+      });
     }
     if (path === "/settings/projects") {
       return json({
@@ -90,7 +109,13 @@ function nativeFake(entries: ReturnType<typeof seededPlan>) {
               lantern: {
                 name: "Lantern",
                 archived: false,
-                repositories: [{ origin: "example/lantern", path: "/work/lantern", base: "main" }],
+                repositories: [
+                  {
+                    origin: "example/lantern",
+                    path: "/work/lantern",
+                    base: "main",
+                  },
+                ],
               },
             },
           },
@@ -101,11 +126,16 @@ function nativeFake(entries: ReturnType<typeof seededPlan>) {
         archives: {},
       });
     }
-    if (path === "/planning/lantern/milestones" && method === "GET") return json([]);
-    if (path === "/planning/lantern/plan" && method === "GET") return json(planBody());
+    if (path === "/planning/lantern/milestones" && method === "GET")
+      return json([]);
+    if (path === "/planning/lantern/plan" && method === "GET")
+      return json(planBody());
     if (path === "/planning/lantern/plan" && method === "PUT") {
       const body = String(init?.body ?? "");
-      writes.push({ bytes: new TextEncoder().encode(body).length, body: JSON.parse(body) });
+      writes.push({
+        bytes: new TextEncoder().encode(body).length,
+        body: JSON.parse(body),
+      });
       const input = JSON.parse(body);
       const rejection = validateSave(input);
       if (rejection === "stale plan version") return reject(409, rejection);
@@ -116,7 +146,16 @@ function nativeFake(entries: ReturnType<typeof seededPlan>) {
     }
     return reject(404, `unexpected ${method} ${path}`);
   };
-  return { fetcher, writes, get version() { return version; }, get lanes() { return lanes; } };
+  return {
+    fetcher,
+    writes,
+    get version() {
+      return version;
+    },
+    get lanes() {
+      return lanes;
+    },
+  };
 }
 
 function boardEntries(lanes: ReturnType<typeof seededPlan>) {
@@ -127,6 +166,14 @@ function boardEntries(lanes: ReturnType<typeof seededPlan>) {
     doneWhen: entry.doneWhen,
   }));
 }
+
+test("the board plan read preserves the native stalled runway count", async () => {
+  const native = nativeFake(seededPlan(2), 2);
+  const adapter = createRustAdapter(createRustApi(native.fetcher));
+
+  const [loaded] = await adapter.rpc(api.plans, {});
+  assert.equal(loaded?.stalledRunways, 2);
+});
 
 test("a native plan of 205 steps keeps its exact order, count, version and fields across the board round trip", async () => {
   const native = nativeFake(seededPlan(LANE_COUNT));
@@ -199,18 +246,46 @@ test("the board refuses what the native store refuses, and no 205-step save is p
 
   const duplicate = [...base, { ...base[0]! }];
   assert.equal(api.planEntriesSchema.safeParse(duplicate).success, false);
-  await assert.rejects(adapter.rpc(api.planSet, { project: "lantern", version: 1, entries: duplicate, author: "operator" }));
+  await assert.rejects(
+    adapter.rpc(api.planSet, {
+      project: "lantern",
+      version: 1,
+      entries: duplicate,
+      author: "operator",
+    }),
+  );
 
-  const unknown = [...base.slice(0, -1), { ...base.at(-1)!, lane: "no_such_lane" }];
-  await assert.rejects(adapter.rpc(api.planSet, { project: "lantern", version: 1, entries: unknown, author: "operator" }));
+  const unknown = [
+    ...base.slice(0, -1),
+    { ...base.at(-1)!, lane: "no_such_lane" },
+  ];
+  await assert.rejects(
+    adapter.rpc(api.planSet, {
+      project: "lantern",
+      version: 1,
+      entries: unknown,
+      author: "operator",
+    }),
+  );
 
-  const newline = base.map((entry, index) => (index === 150 ? { ...entry, doneWhen: "a\nb" } : entry));
+  const newline = base.map((entry, index) =>
+    index === 150 ? { ...entry, doneWhen: "a\nb" } : entry,
+  );
   assert.equal(api.planEntriesSchema.safeParse(newline).success, false);
 
-  const tooLong = base.map((entry, index) => (index === 150 ? { ...entry, doneWhen: "x".repeat(301) } : entry));
+  const tooLong = base.map((entry, index) =>
+    index === 150 ? { ...entry, doneWhen: "x".repeat(301) } : entry,
+  );
   assert.equal(api.planEntriesSchema.safeParse(tooLong).success, false);
 
-  await assert.rejects(adapter.rpc(api.planSet, { project: "lantern", version: 0, entries: base, author: "operator" }));
+  await assert.rejects(
+    adapter.rpc(api.planSet, {
+      project: "lantern",
+      version: 0,
+      entries: base,
+      author: "operator",
+    }),
+  );
 
   assert.equal(native.version, 1, "no refused save changed the native plan");
   assert.equal(native.lanes.length, LANE_COUNT);

@@ -1,12 +1,13 @@
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
 use nucleus_core::{Authority, WaitReason};
 use nucleus_store::{
     TaskRow,
     planning::{
         AssessedStageLead, AssessmentOutcome, CheckpointHandoff, CheckpointHandoffInput,
-        ItemSource, PeerTargetKey, SequenceAssessment, SequenceAssessmentInput, SequenceFence,
-        SequencePromotion, SequenceStep, SequenceStepEdit, SequenceTaskWait, StagePromotionInput,
+        ItemSource, PeerTargetKey, RUNWAY_WAKEUP_PREFIX, SequenceAssessment,
+        SequenceAssessmentInput, SequenceFence, SequencePromotion, SequenceStep, SequenceStepEdit,
+        SequenceTaskWait, StagePromotionInput, WaitTarget,
     },
 };
 use serde::Serialize;
@@ -303,6 +304,7 @@ impl Service {
     pub(super) async fn reconcile_lane_sequences(&self) -> Result<(), ServiceError> {
         self.storage.database().verify()?;
         let mut state = self.state.lock().await;
+        let targets = self.resolve_runway_references(&state)?;
         let State {
             store,
             settings,
@@ -315,25 +317,71 @@ impl Service {
             |project| settings.require_active_project(project).is_ok(),
             |row| sequence_wait(row, waits.get(&row.task.identity().id), schedule),
         )?;
+        let runway_changed = store.reconcile_runways(
+            now_ms(),
+            |project| settings.require_active_project(project).is_ok(),
+            |row| sequence_wait(row, waits.get(&row.task.identity().id), schedule),
+            |reference| targets.get(reference).cloned(),
+        )?;
         if changed {
             self.checkin_changed();
+        } else if runway_changed {
+            self.sequence_changed();
         }
         Ok(())
     }
-}
 
-impl State {
+    fn resolve_runway_references(
+        &self,
+        state: &State,
+    ) -> Result<BTreeMap<String, WaitTarget>, ServiceError> {
+        let mut targets = BTreeMap::new();
+        for reference in state.store.runway_task_references()? {
+            let target = match self.runway_target(state, &reference) {
+                Ok(target) => target,
+                Err(
+                    ServiceError::TaskReferenceMissing
+                    | ServiceError::TaskReferenceAmbiguous
+                    | ServiceError::TaskReferenceNeedsRepository
+                    | ServiceError::Project
+                    | ServiceError::TellUnknownProject(_)
+                    | ServiceError::TellAmbiguousProject(_),
+                ) => continue,
+                Err(error) => return Err(error),
+            };
+            targets.insert(reference, target);
+        }
+        Ok(targets)
+    }
+
     pub(super) fn prepare_lane_tell(
-        &mut self,
+        &self,
+        state: &mut State,
         id: &str,
         recipient: Option<&str>,
         now: i64,
     ) -> Result<Option<String>, ServiceError> {
-        Ok(self.store.prepare_lane_tell(id, recipient, now, |row| {
-            sequence_wait(row, self.waits.get(&row.task.identity().id), &self.schedule)
-        })?)
+        let wait = |row: &TaskRow| {
+            sequence_wait(
+                row,
+                state.waits.get(&row.task.identity().id),
+                &state.schedule,
+            )
+        };
+        if id.starts_with(RUNWAY_WAKEUP_PREFIX) {
+            let targets = self.resolve_runway_references(state)?;
+            Ok(state
+                .store
+                .prepare_runway_tell(id, recipient, now, wait, |reference| {
+                    targets.get(reference).cloned()
+                })?)
+        } else {
+            Ok(state.store.prepare_lane_tell(id, recipient, now, wait)?)
+        }
     }
+}
 
+impl State {
     pub(super) fn reconcile_lane_for_promotion(
         &mut self,
         project: &str,

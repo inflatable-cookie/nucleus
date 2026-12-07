@@ -272,6 +272,7 @@ export const planView = plan.extend({
     .optional(),
   idle: z.boolean(),
   sequences: z.record(z.string(), laneSequenceSchema).optional(),
+  stalledRunways: z.number().int().nonnegative().optional(),
 });
 export const item = z.object({
   id: z.string(),

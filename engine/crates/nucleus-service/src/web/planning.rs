@@ -323,6 +323,7 @@ pub(crate) struct PlanView {
     pub(crate) active_lanes: Vec<PlanLane>,
     pub(crate) finished_lanes: Vec<FinishedPlanLane>,
     pub(crate) idle: bool,
+    pub(crate) stalled_runways: u32,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) sequences: BTreeMap<String, BoardLaneSequence>,
 }
@@ -418,6 +419,7 @@ pub(crate) fn build_plan_view(
         active_lanes,
         finished_lanes,
         idle,
+        stalled_runways: state.store.stalled_runway_count(project)?,
         sequences,
     })
 }

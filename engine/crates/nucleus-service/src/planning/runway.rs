@@ -1,9 +1,11 @@
 use nucleus_core::Authority;
-use nucleus_store::planning::{Lane, LaneDocument, LaneRunway, RunwayItemInput};
+use nucleus_store::planning::{
+    Lane, LaneDocument, LaneRunway, RunwayGate, RunwayItemInput, RunwayItemKind, WaitTarget,
+};
 use serde::Deserialize;
 
 use super::stamp;
-use crate::{ControllerScope, Service, ServiceError};
+use crate::{ControllerScope, Service, ServiceError, State};
 
 #[derive(Deserialize)]
 pub(crate) struct LaneWrite {
@@ -34,11 +36,14 @@ impl Service {
         &self,
         project: Option<&str>,
         lane: &str,
-        edit: LaneWrite,
+        mut edit: LaneWrite,
         scope: &ControllerScope,
         caller: &Authority,
     ) -> Result<Lane, ServiceError> {
         let (mut state, project) = self.planning_state_in_scope(project, scope).await?;
+        if let Some(upcoming) = &mut edit.runway {
+            self.bind_runway_targets(&state, upcoming)?;
+        }
         let saved = state.store.put_lane_with_runway(
             &project,
             lane,
@@ -60,11 +65,50 @@ impl Service {
         caller: &Authority,
     ) -> Result<LaneRunway, ServiceError> {
         let (mut state, project) = self.planning_state_in_scope(project, scope).await?;
+        let mut upcoming = upcoming.to_vec();
+        self.bind_runway_targets(&state, &mut upcoming)?;
         let saved = state
             .store
-            .replace_lane_runway(&project, lane, upcoming, stamp(caller))?;
+            .replace_lane_runway(&project, lane, &upcoming, stamp(caller))?;
         self.planning_changes.send_replace(());
         Ok(saved)
+    }
+
+    fn bind_runway_targets(
+        &self,
+        state: &State,
+        items: &mut [RunwayItemInput],
+    ) -> Result<(), ServiceError> {
+        for item in items.iter_mut().filter(|item| item.id.is_none()) {
+            if let RunwayItemKind::Gate {
+                gate: RunwayGate::Wait { targets },
+            } = &mut item.definition.kind
+            {
+                for target in targets {
+                    if let WaitTarget::TaskRef { reference } = target {
+                        *target = self.runway_target(state, reference)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn runway_target(
+        &self,
+        state: &State,
+        reference: &str,
+    ) -> Result<WaitTarget, ServiceError> {
+        let task_id = self.resolve_peer_task_reference(state, reference)?;
+        let row = self.lookup(state, &task_id)?;
+        let (project_id, _, _) = state
+            .settings
+            .project_for_origin(&row.task.identity().repository)
+            .ok_or(ServiceError::Project)?;
+        Ok(WaitTarget::Task {
+            project_id: project_id.into(),
+            task_id,
+        })
     }
 
     pub(crate) async fn change_lane_runway(
@@ -78,9 +122,13 @@ impl Service {
         let (mut state, project) = self.planning_state_in_scope(project, scope).await?;
         let saved = match action {
             RunwayAction::PhaseDone => {
-                state.store.mark_current_runway_phase_done(&project, lane)?
+                state
+                    .store
+                    .mark_current_runway_phase_done(&project, lane, stamp(caller))?
             }
-            RunwayAction::Pause => state.store.pause_lane_runway(&project, lane)?,
+            RunwayAction::Pause => state
+                .store
+                .pause_lane_runway(&project, lane, stamp(caller))?,
             RunwayAction::Resume { relayed } => {
                 if let Authority::Planner { actor } = caller
                     && relayed.is_some()
