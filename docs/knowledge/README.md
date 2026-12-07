@@ -12,7 +12,6 @@ Every topic has exactly one owning file. Link to it; don't restate it.
 | Report-only milestone QA and its delivery record | [contracts/milestone-qa.md](contracts/milestone-qa.md) |
 | Scope-bound milestones, barrier wakeups and QA and release orchestration | [specs/075-milestones.md](specs/075-milestones.md) |
 | Restore a verified store snapshot | [operations/restore.md](operations/restore.md) |
-| Unexpected child termination: retained evidence and the attribution gap | [operations/unexpected-child-termination.md](operations/unexpected-child-termination.md) |
 | Historical TypeScript module quality ratings and their rubric | [quality/code/retired/](quality/code/retired/README.md) |
 | Open questions | [questions.md](questions.md) |
 

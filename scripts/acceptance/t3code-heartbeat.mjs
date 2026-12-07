@@ -1,15 +1,23 @@
 /** Read-only Nightly wire proof: authenticate, read config, exchange Ping/Pong. */
-import { readFileSync, writeFileSync, realpathSync } from 'node:fs';
-import { resolve, sep } from 'node:path';
+import { existsSync, readFileSync, writeFileSync, realpathSync } from 'node:fs';
+import { isAbsolute, resolve, sep } from 'node:path';
 
 const args = process.argv.slice(2);
-const option = name => args[args.indexOf(name) + 1];
-if (!args.includes('--settings') || !args.includes('--output')) throw Error('Pass --settings and --output');
-if (!process.env.TMPDIR) throw Error('Set TMPDIR to the assigned test temp before running acceptance proofs (see AGENTS.md)');
-const scratch = realpathSync(process.env.TMPDIR);
-const output = resolve(option('--output'));
+const option = name => {
+  const index = args.indexOf(name);
+  return index === -1 ? undefined : args[index + 1];
+};
+const settingsPath = option('--settings');
+const outputPath = option('--output');
+if (!settingsPath || !outputPath) throw Error('Pass --settings and --output');
+const tmpdir = process.env.TMPDIR;
+if (!tmpdir || !isAbsolute(tmpdir) || !existsSync(tmpdir)) {
+  throw Error('Set TMPDIR to an existing absolute test temp directory before running acceptance proofs (see AGENTS.md)');
+}
+const scratch = realpathSync(tmpdir);
+const output = resolve(outputPath);
 if (!realpathSync(resolve(output, '..')).startsWith(scratch + sep)) throw Error('Output must be in a fresh fixture directory under TMPDIR');
-const { t3code } = JSON.parse(readFileSync(option('--settings'), 'utf8'));
+const { t3code } = JSON.parse(readFileSync(settingsPath, 'utf8'));
 if (!t3code?.endpoint || !t3code.bearer) throw Error('T3 settings are required');
 const base = new URL(t3code.endpoint);
 base.protocol = ['https:', 'wss:'].includes(base.protocol) ? 'https:' : 'http:';

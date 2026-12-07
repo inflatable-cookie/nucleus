@@ -1,0 +1,1 @@
+Fixed the Nucleus skill's installed documentation links, MCP `attention_list` note and `#1955` prerequisite report guidance, updated `scripts/README.md` for Node and `tsx`, hardened the `TMPDIR` checks in the T3 acceptance scripts, and retired the superseded `unexpected-child-termination.md` operations note.

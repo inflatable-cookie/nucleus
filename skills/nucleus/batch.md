@@ -4,7 +4,7 @@ Use one batch task for a highly repetitive sweep across hundreds or thousands of
 items in one repository. Ordinary work keeps one task per item. A batch uses one
 brief and a separate manifest, split into bounded waves across at most 32
 shards, which limits branches and PRs. See
-[Spec 073](../../docs/knowledge/specs/073-batch-tasks.md).
+[Spec 073](https://github.com/inflatable-cookie/nucleus/blob/main/docs/knowledge/specs/073-batch-tasks.md).
 
 ## Brief settings
 
