@@ -1,0 +1,1 @@
+Report reminders repeat the result shapes from the assignment, `nucleus report --help` documents each accepted body, and a run ticket that calls a planner command is told which report commands it can use.
