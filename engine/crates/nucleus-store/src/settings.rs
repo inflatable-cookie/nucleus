@@ -55,6 +55,10 @@ pub enum StorageError {
     OutsideRoot,
     #[error("the engine storage layout is invalid")]
     Layout,
+    #[error("engine storage coordination setup failed: {0}")]
+    Coordination(#[from] longhorn_config::CoordinationAuthorityError),
+    #[error("engine settings domain registration failed: {0}")]
+    Registration(#[from] longhorn_config::RegistrationError),
     #[error("{0}")]
     InvalidSettings(String),
     #[error("the settings changed. Read them again before saving.")]
@@ -223,7 +227,7 @@ impl SettingsFile {
     }
 
     fn with_layout(layout: ResolvedStorageLayout, base: &Path) -> Result<Self, StorageError> {
-        let coordination = CoordinationAuthority::new(base).map_err(|_| StorageError::Layout)?;
+        let coordination = CoordinationAuthority::new(base)?;
         let mut store = ConfigStore::new(layout.storage_roots().clone(), coordination);
         let engine = register::<EngineSettings>(&mut store)?;
         let profiles = register::<Profiles>(&mut store)?;
@@ -421,7 +425,7 @@ fn snapshot<S: SettingsValue>(
 fn register<S: SettingsValue>(store: &mut ConfigStore) -> Result<SettingsDomain<S>, StorageError> {
     let mut domain = SettingsDomain::new()?;
     domain.upgrades = true;
-    store.register(&domain).map_err(|_| StorageError::Layout)?;
+    store.register(&domain)?;
     Ok(domain)
 }
 
@@ -1012,6 +1016,37 @@ pub(crate) fn test_store(home: &Path) -> crate::Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coordination_setup_errors_keep_their_detail() {
+        let temporary = tempfile::tempdir().expect("fixture home");
+        let missing = temporary.path().join("missing");
+        let source = CoordinationAuthority::new(&missing).expect_err("missing coordination root");
+        let detail = source.to_string();
+        let error = StorageError::from(source);
+
+        assert_eq!(
+            error.to_string(),
+            format!("engine storage coordination setup failed: {detail}")
+        );
+    }
+
+    #[test]
+    fn registration_errors_are_distinct_from_layout_errors() {
+        let temporary = tempfile::tempdir().expect("fixture home");
+        let home = temporary.path().canonicalize().expect("canonical home");
+        let layout = portable_layout(&home).expect("layout");
+        let coordination = CoordinationAuthority::new(&home).expect("coordination root");
+        let mut store = ConfigStore::new(layout.storage_roots().clone(), coordination);
+
+        register::<EngineSettings>(&mut store).expect("first registration");
+        let error = register::<EngineSettings>(&mut store)
+            .err()
+            .expect("duplicate registration");
+
+        assert!(matches!(error, StorageError::Registration(_)));
+        assert!(error.to_string().contains("already registered"));
+    }
 
     /// Settings files as version 1 engines saved them.
     fn version_one_documents() -> Vec<(&'static str, &'static str, &'static str, Value)> {
