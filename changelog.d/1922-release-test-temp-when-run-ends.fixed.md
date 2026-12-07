@@ -1,0 +1,1 @@
+Release a run's Barge test temp root as soon as the run ends instead of waiting for 7-day run scratch retention, treat missing or already-unpinned roots cleanly, and pin test temp with reason `Nucleus test temp`.
