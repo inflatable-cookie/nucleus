@@ -217,13 +217,15 @@ scratch on the chosen volume, with the volume holding the configured scratch
 root as the fallback when RAM is registered.
 A role binds Unix sockets inside its temp, so the kernel's socket path limit
 caps what it can be handed: a canonical RAM root longer than the 70-byte socket
-budget is released, and the scratch-drive root serves that run instead with the
-reason logged once. Today Barge's RAM layout (mount, ownership folder and area)
-is over the budget, so RAM projects get scratch-drive temp until Barge shortens
-it. A project set to the scratch drive asks Barge for that volume alone and
-never touches RAM, and the log line carries the placement reason so it does not
-read as a failed RAM allocation. If Barge cannot place test temp on the scratch
-drive, Nucleus uses a child of run scratch and logs the reason once for the run.
+budget is journaled in the run's lease and given back, and the scratch-drive
+root serves that run with the reason logged once. A release Barge cannot confirm
+stays in the lease until housekeeping confirms it. Today Barge's RAM layout
+(mount, ownership folder and area) is over the budget, so RAM projects get
+scratch-drive temp until Barge shortens it. A project set to the scratch drive
+asks Barge for that volume alone and never touches RAM, and the log line carries
+the placement reason so it does not read as a failed RAM allocation. If Barge
+cannot place test temp on the scratch drive, Nucleus uses a child of run scratch
+and logs the reason once for the run.
 Barge allocation, pinning and release use the library directly. Run evidence,
 logs and prompt files stay on configured scratch.
 A receipt beside the run's scratch claim freezes the selection across retries.
@@ -234,9 +236,12 @@ Unpinned allocations can expire. Housekeeping retries lease release after
 run scratch is removed, the run is inactive and the Barge root has no writers.
 When eviction leaves trash or its outcome is unknown, the lease stays until
 Barge confirms its area trash is clear on the registered volume. If the root
-disappears during a run while its volume is still present, Nucleus recreates
-the assigned path in place so the running role keeps a usable directory; once
-the volume is gone, the run-scratch directory takes over for the next launch.
+disappears during a run, the recorded binding stays: while the volume is
+present Nucleus recreates the assigned path in place and writes the identity
+marker that cleanup verifies before removing that directory, and while the
+volume or Barge's state is unavailable it retries on the next pass rather than
+downgrading the run. A launch whose recorded root is gone uses the run-scratch
+directory.
 Nextest names the assigned directory in `NUCLEUS_TEST_TMPDIR` for test
 processes, while Oxide manages build temp. See
 [run test temp](../../../engine/crates/nucleus-service/src/scratch/test_temp.rs)
