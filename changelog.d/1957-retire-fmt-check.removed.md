@@ -1,0 +1,1 @@
+Retired the `effigy fmt:check` gate: it formatted whole changed files with default Prettier settings while the committed TypeScript is hand-wrapped wider, so any edit to such a file could only pass by reformatting the whole file. Formatting enforcement for TypeScript returns with the planned formatter replacement.
