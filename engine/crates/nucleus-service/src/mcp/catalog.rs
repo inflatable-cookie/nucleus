@@ -84,24 +84,6 @@ fn task_prop() -> Value {
     })
 }
 
-fn peer_targets_schema() -> Value {
-    json!({
-        "type": "array",
-        "items": {
-            "type": "object",
-            "properties": {
-                "type": {"enum": ["task_ref", "task", "lead"]},
-                "reference": {"type": "string", "description": "A task reference such as project#42 for task_ref"},
-                "projectId": {"type": "string", "description": "The project registry ID for a lead or a saved task target"},
-                "leadId": {"type": "string"},
-                "taskId": {"type": "string"},
-                "progress": {"type": "object", "description": "Current state from a sequence read"}
-            },
-            "required": ["type"]
-        }
-    })
-}
-
 fn runway_items_schema() -> Value {
     json!({
         "type": "array",
@@ -113,14 +95,12 @@ fn runway_items_schema() -> Value {
                 "title": {"type": "string"},
                 "type": {"enum": ["phase", "gate"]},
                 "intent": {"type": "string"},
-                "kind": {"enum": ["ui_check", "decision", "wait"]},
-                "targets": peer_targets_schema()
+                "kind": {"enum": ["ui_check", "decision"]}
             },
             "required": ["title", "type"],
             "oneOf": [
                 {"properties": {"type": {"const": "phase"}}, "required": ["intent"]},
-                {"properties": {"type": {"const": "gate"}, "kind": {"enum": ["ui_check", "decision"]}}, "required": ["kind"]},
-                {"properties": {"type": {"const": "gate"}, "kind": {"const": "wait"}}, "required": ["kind", "targets"]}
+                {"properties": {"type": {"const": "gate"}, "kind": {"enum": ["ui_check", "decision"]}}, "required": ["kind"]}
             ],
             "additionalProperties": false
         }
@@ -130,7 +110,7 @@ fn runway_items_schema() -> Value {
 fn runway_tools() -> impl Iterator<Item = Value> {
     [
         ("lane_runway_get", "Read a lane's runway, current state and history.", true),
-        ("lane_runway_set", "Replace the upcoming runway and record the change in history.", false),
+        ("lane_runway_set", "Replace the upcoming runway and record the change in history. Use queue.dependsOn on tasks to order work across projects.", false),
         ("lane_phase_done", "Mark the current phase done and advance to the next runway item.", false),
         ("lane_pause", "Pause the runway at its current position.", false),
     ].into_iter().map(|(name, description, read_only)| {

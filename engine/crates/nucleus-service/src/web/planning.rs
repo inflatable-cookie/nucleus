@@ -20,7 +20,8 @@ use nucleus_store::{
         CloseMilestoneInput, CreateMilestoneInput, Decision, DecisionAnswerInput, DecisionInput,
         History, Horizon, Item, ItemContent, ItemDisposition, ItemKind, ItemState, ItemWithTimes,
         Lane, LaneDisposition, LaneRunway, MAX_TEXT_BYTES, Milestone, MilestoneCloseOutcome,
-        MilestoneTargetKind, MilestoneWriteResult, Plan, PlanLane, RecordKind, RunwayItemInput,
+        MilestoneTargetKind, MilestoneWriteResult, Plan, PlanLane, RETIRED_WAIT_GATE, RecordKind,
+        RunwayItemInput,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -428,6 +429,17 @@ async fn set_plan(
     Ok(Json(saved))
 }
 
+fn runway_body<T>(input: Result<Json<T>, JsonRejection>) -> Result<T, ApiError> {
+    match input {
+        Err(JsonRejection::JsonDataError(ref error))
+            if error.body_text().contains(RETIRED_WAIT_GATE) =>
+        {
+            Err(ApiError::Retired(RETIRED_WAIT_GATE))
+        }
+        _ => body(input),
+    }
+}
+
 async fn put_lane(
     State(api): State<Api>,
     Extension(scope): Extension<ControllerScope>,
@@ -438,7 +450,13 @@ async fn put_lane(
 ) -> Result<Json<Lane>, ApiError> {
     Ok(Json(
         api.service
-            .write_lane(project.as_deref(), &key, body(input)?, &scope, &caller)
+            .write_lane(
+                project.as_deref(),
+                &key,
+                runway_body(input)?,
+                &scope,
+                &caller,
+            )
             .await?,
     ))
 }
@@ -466,7 +484,13 @@ async fn set_runway(
 ) -> Result<Json<LaneRunway>, ApiError> {
     Ok(Json(
         api.service
-            .set_lane_runway(project.as_deref(), &key, &body(input)?, &scope, &caller)
+            .set_lane_runway(
+                project.as_deref(),
+                &key,
+                &runway_body(input)?,
+                &scope,
+                &caller,
+            )
             .await?,
     ))
 }

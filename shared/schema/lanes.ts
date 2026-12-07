@@ -15,7 +15,7 @@ export const laneRunwaySchema = z
           title: z.string(),
           type: z.enum(["phase", "gate"]),
           intent: z.string().optional(),
-          kind: z.enum(["ui_check", "decision", "wait"]).optional(),
+          kind: z.enum(["ui_check", "decision"]).optional(),
         })
         .passthrough(),
     ),

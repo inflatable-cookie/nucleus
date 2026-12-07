@@ -7,12 +7,11 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Lane, LaneRecord, Plan, PlanRecord, RunwayGate, RunwayItem, RunwayItemKind, RunwayItemStatus,
-    WaitTarget, decode,
+    Lane, LaneRecord, Plan, PlanRecord, RunwayItemKind, RunwayItemStatus, decode,
     lane_tells::{SETTLE_MS, delay_lane_tell, retire_lane_tells, retire_pending_lane_tell},
     read,
-    runway::{current_item, one_line, pass_gate, read_items},
-    wait::{WaitObservation, peer_progress, task_evidence, timestamp},
+    runway::{current_item, one_line, read_items},
+    wait::{WaitObservation, task_evidence, timestamp},
 };
 use crate::{
     Store, StoreError, TaskRow, TellState, TellSubmission, read_task_row, tells::insert_tell_in_tx,
@@ -80,7 +79,6 @@ impl Store {
         at_ms: u64,
         active_project: impl Fn(&str) -> bool,
         wait: impl Fn(&TaskRow) -> WaitObservation,
-        resolve: impl Fn(&str) -> Option<WaitTarget>,
     ) -> Result<bool, StoreError> {
         let now = timestamp(at_ms)?;
         let lanes = {
@@ -101,25 +99,10 @@ impl Store {
             .filter(|(project, _)| active_project(project))
         {
             let tx = self.write_transaction()?;
-            changed |= reconcile(&tx, &project, &lane, now, &wait, &resolve)?;
+            changed |= reconcile(&tx, &project, &lane, now, &wait)?;
             tx.commit()?;
         }
         Ok(changed)
-    }
-
-    /// Read references saved by the runway commands before evaluation.
-    ///
-    /// # Errors
-    /// Returns an error if the stored gates cannot be read.
-    pub fn runway_task_references(&self) -> Result<Vec<String>, StoreError> {
-        let mut query = self.connection.prepare_cached(
-            "SELECT DISTINCT j.value ->> '$.reference' FROM lane_runway_items i
-             JOIN lane_runways r USING(project_id,lane_key), json_each(i.definition, '$.targets') j
-             WHERE r.mode='active' AND i.status<>'done' AND j.value ->> '$.type'='task_ref'",
-        )?;
-        Ok(query
-            .query_map([], |row| row.get(0))?
-            .collect::<Result<_, _>>()?)
     }
 
     /// Read open stalled lanes for project attention.
@@ -166,7 +149,6 @@ impl Store {
         recipient: Option<&str>,
         now: i64,
         wait: impl Fn(&TaskRow) -> WaitObservation,
-        resolve: impl Fn(&str) -> Option<WaitTarget>,
     ) -> Result<Option<String>, StoreError> {
         let tx = self.write_transaction()?;
         let pending = tx
@@ -192,9 +174,9 @@ impl Store {
             tx.commit()?;
             return Ok(None);
         };
-        // A concurrent wave, pause, acknowledgement or recovery may have made
+        // A concurrent wave, pause, lane edit or recovery may have made
         // the planned delivery obsolete before the host accepts it.
-        reconcile(&tx, &project, &lane, now, &wait, &resolve)?;
+        reconcile(&tx, &project, &lane, now, &wait)?;
         let eligible =
             delivery_state(&tx, id)?.is_some_and(|state| matches!(state, TellState::Pending));
         let text = if !eligible || now < due {
@@ -345,7 +327,7 @@ fn task_signals(
             signals.insert(key.clone(), old.clone());
             continue;
         }
-        let (state, reason, _) = task_evidence(db, row, &|_| observed.clone())?;
+        let (state, reason) = task_evidence(db, row, &|_| observed.clone())?;
         let (state, reason) = if row.task.question().is_some() {
             (
                 "question".into(),
@@ -378,67 +360,12 @@ fn task_signals(
     Ok(signals)
 }
 
-fn wait_gate_signals(
-    db: &Connection,
-    gate: &RunwayItem,
-    targets: &[WaitTarget],
-    signals: &mut Signals,
-    resolve: &impl Fn(&str) -> Option<WaitTarget>,
-) -> Result<bool, StoreError> {
-    let mut all_done = true;
-    for target in targets {
-        let resolved;
-        let target = if let WaitTarget::TaskRef { reference } = target {
-            resolved = resolve(reference);
-            let Some(target) = resolved.as_ref() else {
-                all_done = false;
-                continue;
-            };
-            target
-        } else {
-            target
-        };
-        let progress = peer_progress(db, target)?;
-        all_done &= progress.state == "done";
-        if matches!(
-            progress.state.as_str(),
-            "failed" | "cancelled" | "parked" | "dropped"
-        ) {
-            let reference = progress
-                .task_reference
-                .or_else(|| match target {
-                    WaitTarget::Lead {
-                        project_id,
-                        lead_id,
-                    } => Some(format!("{project_id}/{lead_id}")),
-                    WaitTarget::Task { task_id, .. } => Some(task_id.clone()),
-                    WaitTarget::TaskRef { .. } => None,
-                })
-                .unwrap_or_default();
-            signals.insert(
-                format!("gate/{}/{reference}/{}", gate.id, progress.state),
-                Signal {
-                    detail: Some(format!(
-                        "Wait gate {} · {reference} · {}",
-                        excerpt(&gate.definition.title),
-                        progress.state
-                    )),
-                    actor: None,
-                    observed_version: None,
-                },
-            );
-        }
-    }
-    Ok(all_done)
-}
-
 fn reconcile(
     tx: &Transaction<'_>,
     project: &str,
     lane: &str,
     now: i64,
     wait: &impl Fn(&TaskRow) -> WaitObservation,
-    resolve: &impl Fn(&str) -> Option<WaitTarget>,
 ) -> Result<bool, StoreError> {
     let active: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM lane_runways r
@@ -458,18 +385,17 @@ fn reconcile(
         )
     });
     let mut signals = task_signals(tx, &tasks, &before.signals, wait)?;
-    let (items, passed) = advance_wait_gates(tx, project, lane, &mut signals, resolve)?;
+    let items = read_items(tx, project, lane)?;
     let current = current_item(&items);
     let latest = tasks
         .iter()
         .max_by_key(|task| task.admitted.max(task.transition));
-    let actor = if passed {
-        None
-    } else if latest.is_none_or(|task| task.admitted.max(task.transition) <= before.acted_through) {
-        before.actor.clone()
-    } else {
-        latest.and_then(|task| task.actor.clone())
-    };
+    let actor =
+        if latest.is_none_or(|task| task.admitted.max(task.transition) <= before.acted_through) {
+            before.actor.clone()
+        } else {
+            latest.and_then(|task| task.actor.clone())
+        };
     if current.is_none() {
         let last = items.last().map_or("", |item| item.id.as_str());
         signals.insert(
@@ -532,34 +458,7 @@ fn reconcile(
         record_wake(tx, project, lane, now, &signals, fresh)?;
         return Ok(true);
     }
-    Ok(refresh_wake(tx, project, lane, now, &signals)? || passed)
-}
-
-fn advance_wait_gates(
-    db: &Connection,
-    project: &str,
-    lane: &str,
-    signals: &mut Signals,
-    resolve: &impl Fn(&str) -> Option<WaitTarget>,
-) -> Result<(Vec<RunwayItem>, bool), StoreError> {
-    let mut passed = false;
-    loop {
-        let items = read_items(db, project, lane)?;
-        let Some(item) = current_item(&items) else {
-            return Ok((items, passed));
-        };
-        let RunwayItemKind::Gate {
-            gate: RunwayGate::Wait { targets },
-        } = &item.definition.kind
-        else {
-            return Ok((items, passed));
-        };
-        if !wait_gate_signals(db, item, targets, signals, resolve)? {
-            return Ok((items, passed));
-        }
-        pass_gate(db, project, lane, item)?;
-        passed = true;
-    }
+    refresh_wake(tx, project, lane, now, &signals)
 }
 
 fn save_signals(

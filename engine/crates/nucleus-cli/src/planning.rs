@@ -325,6 +325,8 @@ pub(super) enum RunwayCommand {
         args: Vec<String>,
     },
     /// Replace the upcoming runway with a JSON array on stdin.
+    ///
+    /// Use queue.dependsOn on tasks to order work across projects.
     #[command(name = "lane.runway.set")]
     Set {
         #[arg(required = true, num_args = 1..=2, value_names = ["PROJECT_OR_LANE", "LANE"])]
