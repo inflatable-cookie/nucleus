@@ -736,7 +736,7 @@ async fn mounted_lane_recently_finished_projects_retained_pr_and_no_pr_outcomes(
         Method::POST,
         "/api/engine/tasks/report-task/commands",
         Some(json!({
-            "complete": {
+            "done": {
                 "version": report_ready.version,
                 "artifact": {
                     "key": lane_artifact.key,

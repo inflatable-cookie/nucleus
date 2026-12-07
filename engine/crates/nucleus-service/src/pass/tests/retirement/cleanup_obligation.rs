@@ -492,7 +492,6 @@ async fn detached_bytes_and_one_planner_cleanup_survive_claim_change_restart_and
         );
     }
     let disposition = json!({
-        "obligationId":obligation_id,
         "reason":"Reviewed the draft and kept it in place",
         "disposition":{"outcome":"retained","location":fixture.path},
     });
@@ -540,7 +539,9 @@ async fn detached_bytes_and_one_planner_cleanup_survive_claim_change_restart_and
     );
     assert_eq!(fs::read(&draft).unwrap(), CONTENTS);
     fixture.assert_history(&prior).await;
-    reopen_checkout_cleanup(&fixture, disposition).await;
+    let mut fenced_disposition = disposition;
+    fenced_disposition["obligationId"] = obligation_id.clone();
+    reopen_checkout_cleanup(&fixture, fenced_disposition).await;
 }
 
 async fn reopen_checkout_cleanup(fixture: &CleanupFixture, old_disposition: Value) {

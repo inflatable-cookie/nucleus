@@ -937,7 +937,7 @@ path for a stuck responsible task (`server/blocker-ladder.ts` owns the pure part
   their effect; force, discard, source acceptance and choices needing additional authority
   are not delegated. A refused choice returns its refusal to the same delegate once. An
   unanswered or refused action remains open. A wait names a task, a future offset timestamp,
-  or an existing operator decision; task waits use `set_prerequisite_wait`, and a settled
+  or an existing operator decision; task waits use `set_dependencies`, and a settled
   condition resumes the parked step. A lost wake outcome remains unknown and is not replayed.
   The activity records the question, answer, applied action and refusal. An ordinary owner
   verb that leaves no stop closes the open question even if the original stop has changed.

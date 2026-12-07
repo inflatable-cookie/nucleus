@@ -309,9 +309,9 @@ refuses such a report, and one already stored asks for a revision instead.
 still-failing check, and never authorizes a merge. Report-only work delivers the
 bound lane artifact at
 the exact key, version and digest.
-Any verified planner may accept that exact artifact with `complete` on the
+Any verified planner may accept that exact artifact with `done` on the
 operator's instruction ([Spec 070 ruling 78](../specs/070-small-engine.md#rulings)).
-Ordinary-work `done` remains the separate closeout path under
+Ordinary-work `done` uses no report version under
 [Spec 070 ruling 71](../specs/070-small-engine.md#rulings). See
 [report-only milestone QA](milestone-qa.md) and
 [report verification](../../../engine/crates/nucleus-core/src/command.rs).
@@ -622,8 +622,8 @@ cleanup. Pruning keeps that proof while the obligation is open, even after
 the grace period. After the resolution is recorded in task history, the
 ordinary trash rules apply.
 The responsible planner can also record the disposition with
-`nucleus checkout.dispose REF --obligation-id ID --reason TEXT --retained-at LOCATION`.
-Use the `obligationId` from the read, and supply the location of retained work
+`nucleus checkout.dispose REF --reason TEXT --retained-at LOCATION`.
+If several obligations are open, pass `--obligation-id ID` from the read. Supply the location of retained work
 or pass `--removed` in place of `--retained-at LOCATION` once the files are
 removed. The reason explains what happened. The command records the actor and
 evidence in task history, and ends automatic cleanup for that disposition.

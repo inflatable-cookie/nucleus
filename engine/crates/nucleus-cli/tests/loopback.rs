@@ -388,7 +388,7 @@ async fn controller_key_comes_from_the_selected_environment_variable() {
 }
 
 #[tokio::test]
-async fn promote_and_demote_cli_commands_send_versioned_task_commands() {
+async fn promote_and_demote_cli_commands_send_unversioned_task_commands() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("loopback");
     let endpoint = listener.local_addr().expect("local address").to_string();
     let key = hex::encode([5; 32]);
@@ -408,22 +408,8 @@ async fn promote_and_demote_cli_commands_send_versioned_task_commands() {
     let server = tokio::spawn(async move { axum::serve(listener, app).await });
     let run = tokio::task::spawn_blocking(move || {
         for args in [
-            [
-                "--endpoint",
-                &endpoint,
-                "promote",
-                "fixture#7",
-                "--version",
-                "3",
-            ],
-            [
-                "--endpoint",
-                &endpoint,
-                "demote",
-                "fixture#7",
-                "--version",
-                "4",
-            ],
+            ["--endpoint", &endpoint, "promote", "fixture#7"],
+            ["--endpoint", &endpoint, "demote", "fixture#7"],
         ] {
             let output = Command::new(env!("CARGO_BIN_EXE_nucleus"))
                 .args(args)
@@ -444,11 +430,11 @@ async fn promote_and_demote_cli_commands_send_versioned_task_commands() {
     server.abort();
     assert_eq!(
         sent_rx.recv().await.unwrap(),
-        ("fixture#7".into(), json!({"promote": 3}))
+        ("fixture#7".into(), json!({"promote": null}))
     );
     assert_eq!(
         sent_rx.recv().await.unwrap(),
-        ("fixture#7".into(), json!({"demote": 4}))
+        ("fixture#7".into(), json!({"demote": null}))
     );
 }
 
@@ -1329,4 +1315,163 @@ async fn retired_milestone_cli_verbs_refuse_with_one_line() {
         );
         assert!(out.stdout.is_empty());
     }
+}
+
+#[test]
+fn retired_commands_point_to_replacements_and_help_hides_plumbing() {
+    for (old, replacement) in [
+        ("complete", "done"),
+        ("merge-hold.release", "release"),
+        ("merge-hold.amend", "amend"),
+        ("set-prerequisite-wait", "set-dependencies"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_nucleus"))
+            .arg(old)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap(),
+            format!("Use {replacement}.\n")
+        );
+    }
+    let help = Command::new(env!("CARGO_BIN_EXE_nucleus"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    let all = Command::new(env!("CARGO_BIN_EXE_nucleus"))
+        .args(["help", "--all"])
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    assert!(
+        all.status.success(),
+        "{}",
+        String::from_utf8_lossy(&all.stderr)
+    );
+    let help = String::from_utf8(help.stdout).unwrap();
+    let all = String::from_utf8(all.stdout).unwrap();
+    for command in [
+        "acp",
+        "mcp",
+        "ensure",
+        "configure",
+        "serve",
+        "t3",
+        "bind-acp",
+    ] {
+        assert!(
+            !help
+                .lines()
+                .any(|line| line.split_whitespace().next() == Some(command))
+        );
+        assert!(
+            all.lines()
+                .any(|line| line.split_whitespace().next() == Some(command)),
+            "missing {command}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn consolidated_cli_sends_commands_and_requires_relay_for_operator_hold() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let endpoint = listener.local_addr().unwrap().to_string();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let app = Router::new().route(
+        "/v1/tasks/{task}/commands",
+        post(move |Json(body): Json<serde_json::Value>| {
+            let tx = tx.clone();
+            async move {
+                tx.send(body).unwrap();
+                Json(json!({"ok":true}))
+            }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    for args in [
+        vec!["done", "fixture", "--reason", "finished"],
+        vec![
+            "done",
+            "fixture",
+            "--reason",
+            "accepted",
+            "--version",
+            "4",
+            "--lane",
+            "qa",
+            "--artifact-version",
+            "2",
+            "--digest",
+            "abc",
+        ],
+        vec![
+            "set-dependencies",
+            "fixture",
+            "--version",
+            "4",
+            "--reason",
+            "wait",
+            "other#1",
+        ],
+        vec![
+            "release",
+            "fixture",
+            "--version",
+            "4",
+            "--hold-id",
+            "hold",
+            "--reason",
+            "asked",
+            "--relayed",
+            "release it",
+        ],
+    ] {
+        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_nucleus"))
+            .args(["--endpoint", &endpoint])
+            .args(args)
+            .env("NUCLEUS_ENGINE_CONTROL_KEY", hex::encode([1; 32]))
+            .env_remove("NUCLEUS_ENGINE_T3_CALLER_KEY")
+            .output()
+            .await
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    assert_eq!(
+        rx.recv().await.unwrap(),
+        json!({"done":{"reason":"finished"}})
+    );
+    assert_eq!(
+        rx.recv().await.unwrap(),
+        json!({"done":{"version":4,"artifact":{"key":"qa","version":2,"digest":"abc"},"reason":"accepted"}})
+    );
+    assert_eq!(
+        rx.recv().await.unwrap(),
+        json!({"set_dependencies":{"version":4,"depends_on":["other#1"],"reason":"wait"}})
+    );
+    assert_eq!(
+        rx.recv().await.unwrap(),
+        json!({"release":{"version":4,"holdId":"hold","reason":"asked","relayed":"release it"}})
+    );
+    let refusal = tokio::process::Command::new(env!("CARGO_BIN_EXE_nucleus"))
+        .args([
+            "release",
+            "fixture",
+            "--version",
+            "4",
+            "--hold-id",
+            "hold",
+            "--reason",
+            "asked",
+        ])
+        .output()
+        .await
+        .unwrap();
+    assert!(!refusal.status.success());
+    server.abort();
+    let _ = server.await;
 }

@@ -57,7 +57,7 @@ pub(crate) struct CleanupView {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct DispositionRequest {
-    obligation_id: i64,
+    obligation_id: Option<i64>,
     reason: String,
     disposition: CleanupDisposition,
 }
@@ -293,6 +293,17 @@ impl Service {
         request: DispositionRequest,
     ) -> Result<CleanupView, ServiceError> {
         let actor = scope.actor().ok_or(ServiceError::PlannerAuthorityRefused)?;
+        if request.obligation_id.is_none() {
+            let open = self.planner_checkout_cleanups(scope).await?;
+            if open.len() > 1 {
+                return Err(ServiceError::CheckoutDispositionAmbiguous(
+                    open.iter()
+                        .map(|item| format!("{} ({})", item.obligation_id, item.task))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                ));
+            }
+        }
         let reason = disposition_text(&request.reason)?;
         let disposition = match request.disposition {
             CleanupDisposition::Retained { location } => CleanupDisposition::Retained {
@@ -319,7 +330,7 @@ impl Service {
             .store
             .checkout_cleanup(id)?
             .ok_or(ServiceError::Missing)?;
-        if cleanup.id != request.obligation_id {
+        if request.obligation_id.is_some_and(|id| cleanup.id != id) {
             return Err(StoreError::StaleTask.into());
         }
         let resolution = CleanupResolution::Planner {

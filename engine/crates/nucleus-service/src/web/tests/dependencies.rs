@@ -234,8 +234,8 @@ async fn dispatched_tasks_cannot_wait_on_each_other() {
     }
     let api = controller(Arc::clone(&service));
     let wait = |prerequisite| {
-        json!({"set_prerequisite_wait":{
-            "version": 1, "waits_for": [prerequisite], "reason": "publish the prerequisite"
+        json!({"set_dependencies":{
+            "version": 1, "depends_on": [prerequisite], "reason": "publish the prerequisite"
         }})
     };
     assert_eq!(
@@ -274,15 +274,14 @@ async fn prerequisite_wait_releases_once_and_preserves_reserved_run() {
             })
         )
         .await,
-        StatusCode::CONFLICT
+        StatusCode::BAD_REQUEST
     );
-    let wait = json!({"set_prerequisite_wait":{
-        "version":1, "waits_for":["nucleus-fixture#2"], "reason":"  publish the prerequisite  "
+    let wait = json!({"set_dependencies":{
+        "version":1, "depends_on":["nucleus-fixture#2"], "reason":"  publish the prerequisite  "
     }});
-    assert_eq!(
-        post_json(&api, path, &BOARD_KEY, &wait).await,
-        StatusCode::OK
-    );
+    let response = post_as(&api, path, &BOARD_KEY, &wait).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json_body(response).await["effect"], "post-dispatch wait");
     let parked = service.task("worker").await.unwrap();
     {
         let mut state = service.state.lock().await;

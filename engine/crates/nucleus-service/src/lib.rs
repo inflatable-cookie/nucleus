@@ -106,6 +106,8 @@ pub enum ServiceError {
     CheckoutUnproved(&'static str),
     #[error("Explain what happened to the files and supply a location for retained work.")]
     CheckoutDispositionInput,
+    #[error("Several checkout obligations are open; pass --obligation-id: {0}")]
+    CheckoutDispositionAmbiguous(String),
     #[error("The checkout cleanup obligation is already settled. Read it before retrying.")]
     CheckoutCleanupSettled,
     #[error("T3 has yet to show that all task threads are idle")]
@@ -2184,7 +2186,6 @@ impl Service {
     async fn set_queue_priority(
         &self,
         id: &str,
-        version: i64,
         priority: QueuePriority,
         authority: &Authority,
         session: Option<&acp::WriteAccess>,
@@ -2195,9 +2196,6 @@ impl Service {
         let mut state = self.state.lock().await;
         let prior = self.command_row(&state, id, scope, session)?;
         state.command_authority(authority)?;
-        if version != prior.version {
-            return Err(StoreError::StaleTask.into());
-        }
         if !state.can_change_queue_priority(&prior.task) {
             return Err(ServiceError::QueuePriorityUnavailable);
         }

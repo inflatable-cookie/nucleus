@@ -231,11 +231,11 @@ already holds returns `changed: false` and leaves any earlier audit as recorded.
 The audit lists the affected fields and re-added origins for an update, and the
 destination for a move. It omits local paths, command text and native route data.
 
-`nucleus merge-hold.release REF --version N --hold-id ID --reason TEXT` releases
+`nucleus release REF --version N --hold-id ID --reason TEXT --relayed QUOTE` releases
 an operator-owned merge hold matching the task version and `mergeHold.id` from
 `next`, leaving any standard task hold, planner-owned merge hold, review, merge
-and Dispatch gates untouched. `merge-hold.amend REF --version N --hold-id ID
---reason TEXT [--brief-version V]` amends the brief from stdin to remove or
+and Dispatch gates untouched. `amend REF --version N --hold-id ID
+--reason TEXT --relayed QUOTE [--brief-version V]` amends the brief from stdin to remove or
 replace that operator-owned merge hold through the same brief validation and PR
 head checks, keeping operator ownership on a replacement hold.
 

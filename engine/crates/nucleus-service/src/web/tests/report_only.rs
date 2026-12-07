@@ -544,7 +544,7 @@ async fn report_only_ticket_revision_and_historical_owner_acceptance() {
     fixture.planner_write("later unrelated lane edit", 4).await;
 
     let complete = |version, artifact: &Value| {
-        json!({"complete":{
+        json!({"done":{
             "version":version, "artifact":artifact, "reason":"Qualification reviewed",
         }})
     };
@@ -624,7 +624,7 @@ async fn report_completion_frees_the_task_while_github_checks_for_an_open_pr() {
     let ready = fixture.deliver(&turn, &report).await;
     fixture.observe_worker(&fixture.idle_worker());
     let complete = |version| {
-        json!({"complete":{
+        json!({"done":{
             "version":version, "artifact":artifact, "reason":"Qualification reviewed",
         }})
     };
@@ -691,9 +691,7 @@ async fn report_only_archive_retains_dirty_or_unpublished_source() {
     let ready = fixture.settle(&turn).await;
     fixture.observe_worker(&fixture.idle_worker());
     let response = fixture
-        .command(
-            json!({"complete":{"version":ready.version,"artifact":artifact,"reason":"accepted"}}),
-        )
+        .command(json!({"done":{"version":ready.version,"artifact":artifact,"reason":"accepted"}}))
         .await;
     assert_eq!(response.status(), StatusCode::OK);
     // A disconnect after acceptance must leave the physical checkout in place.

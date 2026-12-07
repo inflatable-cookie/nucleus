@@ -290,9 +290,7 @@ async fn mcp_protocol_handshake_catalog_auth_and_http_boundary() {
         "task_demote",
         "task_recheck",
         "task_done",
-        "task_complete",
         "task_set_dependencies",
-        "task_set_prerequisite_wait",
     ]
     .into_iter()
     .collect();
@@ -954,10 +952,6 @@ async fn mcp_task_add_persists_the_manifest_and_creates_shard_executions() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "multi-step MCP task-control audit attribution test"
-)]
 async fn mcp_attributes_task_control_audit_events_to_second_client() {
     let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
     let head = service.fixture().start.clone();
@@ -996,22 +990,20 @@ async fn mcp_attributes_task_control_audit_events_to_second_client() {
     .await;
     assert_eq!(released["isError"], false);
 
-    let version = released["structuredContent"]["version"].as_i64().unwrap();
     let promoted = call_tool(
         &api,
         &steerer_token,
         "task_promote",
-        json!({ "task": "existing-task", "version": version }),
+        json!({ "task": "existing-task" }),
     )
     .await;
     assert_eq!(promoted["isError"], false);
 
-    let version = promoted["structuredContent"]["version"].as_i64().unwrap();
     let demoted = call_tool(
         &api,
         &steerer_token,
         "task_demote",
-        json!({ "task": "existing-task", "version": version }),
+        json!({ "task": "existing-task" }),
     )
     .await;
     assert_eq!(demoted["isError"], false);

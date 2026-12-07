@@ -28,6 +28,11 @@ pub enum DependencyCommand {
         version: i64,
         depends_on: Vec<String>,
     },
+    ApplyDependencies {
+        version: i64,
+        depends_on: Vec<String>,
+        reason: Option<String>,
+    },
     SetPrerequisiteWait {
         version: i64,
         waits_for: Vec<String>,
@@ -42,6 +47,11 @@ impl DependencyCommand {
                 version,
                 depends_on,
             } => (*version, depends_on, None),
+            Self::ApplyDependencies {
+                version,
+                depends_on,
+                reason,
+            } => (*version, depends_on, reason.as_deref()),
             Self::SetPrerequisiteWait {
                 version,
                 waits_for,
@@ -421,6 +431,10 @@ impl Service {
         .await
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validate and commit the phase-specific dependency edit under one fence"
+    )]
     pub(super) async fn command_dependencies_in_scope(
         &self,
         id: &str,
@@ -449,7 +463,26 @@ impl Service {
             return Err(ServiceError::AcpUnauthorized);
         }
         state.command_authority(authority)?;
-        let (version, named, reason) = command.parts()?;
+        let (version, named, mut reason) = command.parts()?;
+        if matches!(command, DependencyCommand::ApplyDependencies { .. }) {
+            reason = if task.dispatch_started() {
+                Some(
+                    reason
+                        .map(str::trim)
+                        .filter(|reason| {
+                            !reason.is_empty() && reason.chars().count() <= MAX_REASON_LENGTH
+                        })
+                        .ok_or_else(|| {
+                            ServiceError::DependencyInput(
+                                "post-dispatch waits require a reason of 1 to 4000 characters"
+                                    .into(),
+                            )
+                        })?,
+                )
+            } else {
+                None
+            };
+        }
         if row.version != version {
             return Err(StoreError::StaleTask.into());
         }

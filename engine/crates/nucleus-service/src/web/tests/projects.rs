@@ -1253,7 +1253,7 @@ async fn verify_promote_command_and_holds(registry: &Registry) {
         )
         .await
         .status(),
-        StatusCode::CONFLICT
+        StatusCode::BAD_REQUEST
     );
     assert_eq!(
         caller_request(
@@ -1261,7 +1261,7 @@ async fn verify_promote_command_and_holds(registry: &Registry) {
             Method::POST,
             "/v1/tasks/beta-run/commands",
             "beta-planner",
-            json!({"promote": 2}),
+            json!({"promote": null}),
         )
         .await
         .status(),
@@ -1272,7 +1272,7 @@ async fn verify_promote_command_and_holds(registry: &Registry) {
         Method::POST,
         "/v1/tasks/beta-promoted-mid/commands",
         "beta-planner",
-        json!({"promote": 1}),
+        json!({"promote": null}),
     )
     .await;
     assert_eq!(promoted.status(), StatusCode::OK);

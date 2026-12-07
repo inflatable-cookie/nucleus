@@ -525,8 +525,7 @@ test("Rust task detail keeps Answer available alongside unknown command names", 
     { name: "answer", preflight: "ready" },
     { name: "done", preflight: "ready" },
     { name: "recheck", preflight: "ready" },
-    { name: "set_dependencies", preflight: "unavailable" },
-    { name: "set_prerequisite_wait", preflight: "ready" },
+    { name: "set_dependencies", preflight: "ready" },
   ];
   const unknownCommand = { name: "future_task_action", preflight: "ready" };
   const history = [
@@ -1547,7 +1546,7 @@ test("the paired Board tracks Rust task changes and uses the next command contra
   );
   assert.deepEqual(posts[8], {
     path: "/api/engine/tasks/queued-0/commands",
-    command: { promote: 7 },
+    command: { promote: null },
   });
   await click("Demote queued-0");
   await eventually(
@@ -1560,7 +1559,7 @@ test("the paired Board tracks Rust task changes and uses the next command contra
   );
   assert.deepEqual(posts[9], {
     path: "/api/engine/tasks/queued-0/commands",
-    command: { demote: 8 },
+    command: { demote: null },
   });
   authorityCold = true;
   await assert.rejects(
@@ -1602,8 +1601,8 @@ test("typed Board commands match Rust serde shapes and pending is a single write
     "cancel",
     { amend: "Updated brief", briefVersion: 3 },
     { recheck: 7 },
-    { promote: 7 },
-    { demote: 7 },
+    { promote: null },
+    { demote: null },
     { hold: "Hold for proof" },
     { done: { reason: "Audit reported" } },
     "release",
