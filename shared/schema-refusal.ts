@@ -20,7 +20,7 @@ export function formatSchemaRefusal(error: unknown): string {
 
 export function parseContractValue<T>(schema: { parse(value: unknown): T }, value: unknown): T {
   try { return schema.parse(value); }
-  catch (error) { throw new Error(formatSchemaRefusal(error)); }
+  catch (error) { throw new Error(formatSchemaRefusal(error), { cause: error }); }
 }
 
 function formatSchemaIssue(issue: SchemaIssue): string {

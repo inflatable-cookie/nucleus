@@ -49,7 +49,7 @@ const plan = (key: string, entries: ReturnType<typeof entry>[]): ProjectPlan =>
     entries,
     author: null,
     createdAt: null,
-  }) as ProjectPlan;
+  });
 
 const alpha = project("alpha", repo("a"), repo("shared"));
 const beta = project("beta", repo("b"), repo("shared"));

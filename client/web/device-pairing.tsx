@@ -74,8 +74,8 @@ export function DevicesSettings({
     setError("");
     try {
       setActive(await createDevicePairCode(fetcher));
-    } catch (failure) {
-      setError(errorText(failure));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }
@@ -173,8 +173,8 @@ export function DevicePairPrompt({
       await redeemDevicePairCode(trimmed, fetcher);
       setCode("");
       onPaired();
-    } catch (failure) {
-      setError(errorText(failure));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }

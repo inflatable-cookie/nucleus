@@ -21,7 +21,7 @@ const c = new Proxy({}, { get: () => "#000" }) as never;
 const textOf = (node: HostNode | string): string =>
   typeof node === "string"
     ? node
-    : node.children.map(textOf).join(" ").replace(/\s+/g, " ").trim();
+    : node.children.map(textOf).join(" ").replaceAll(/\s+/g, " ").trim();
 
 async function mountBoard(
   compact: boolean,
@@ -35,12 +35,12 @@ async function mountBoard(
     defaultOptions: { queries: { retry: false } },
   });
   const rows: unknown = JSON.parse(readFileSync(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"));
-  const base = (await createRustBoardTransport(async () => Response.json(rows)).list(new AbortController().signal))[0]!;
+  const base = (await createRustBoardTransport(async () => Response.json(rows)).list(new AbortController().signal))[0];
   const boardTransport = createRustBoardTransport(async () => Response.json(fixture.tasks.map((task) => ({
     ...base, identity: { ...base.identity, id: task.id, reference: task.reference, repository: "fixture/roadmap" },
     title: task.title, number: task.number, reference: task.reference, lanes: task.lanes,
     phase: task.phase, attention: task.phase === "blocked" ? "attention" : "active",
-    stateLabel: task.phase === "reviewing" ? "In review" : task.phase[0]!.toUpperCase() + task.phase.slice(1),
+    stateLabel: task.phase === "reviewing" ? "In review" : task.phase[0].toUpperCase() + task.phase.slice(1),
   })).concat(fixture.outcomes.map((outcome, index) => ({
     ...base, identity: { ...base.identity, id: outcome.taskId, reference: `roadmap#${100 + index}`, repository: "fixture/roadmap" },
     title: outcome.title, number: 100 + index, reference: `roadmap#${100 + index}`, lanes: outcome.lanes,

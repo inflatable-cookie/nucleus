@@ -33,7 +33,6 @@ import {
 } from "../shared/project-scope";
 import {
   initialBoardView,
-  isOpenTask,
   type SettingsTarget,
 } from "../shared/queue-navigation";
 import {
@@ -423,7 +422,7 @@ export function MainSurface({
               () => {
                 rustBoard(id);
               },
-              (err: unknown) => setError(errorText(err)),
+              (error_: unknown) => setError(errorText(error_)),
             )
             .finally(() => setRustBusy(false));
         }

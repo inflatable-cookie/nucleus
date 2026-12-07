@@ -32,7 +32,7 @@ async function waitFor(probe: () => boolean, what: string) {
 }
 
 function selectSettingsTab(ui: ReturnType<typeof mount>, label: string) {
-  const tab = (ui.get("Settings sections") as HostNode).children.find(
+  const tab = (ui.get("Settings sections")).children.find(
     (node): node is HostNode =>
       typeof node !== "string" && node.props.accessibilityLabel === label,
   );

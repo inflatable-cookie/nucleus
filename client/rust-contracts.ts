@@ -2,7 +2,6 @@ import { laneRunwaySchema } from "../shared/schema/lanes";
 import { z } from "zod";
 import { defineRpc } from "../shared/rpc";
 import { uiStateSchema } from "../shared/schema/state";
-import { decisionViewSchema } from "../shared/schema/decisions";
 
 /**
  * Board contracts only the Rust engine answers (Spec 070 ruling 8).

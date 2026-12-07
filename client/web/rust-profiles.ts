@@ -120,7 +120,7 @@ export function boardSubscriptionAvailability(
       unavailable: true,
       ...(!manual && fallbackGroups.includes(group) ? { resetUnknown: true as const } : {}),
       reason: manual ? "Paused in Settings" : "Provider usage limit",
-      retryAt: manual ? null : new Date(limited[group]!).toISOString(),
+      retryAt: manual ? null : new Date(limited[group]).toISOString(),
     };
   });
 }

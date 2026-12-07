@@ -50,7 +50,7 @@ const colors = {
 const textOf = (node: HostNode | string): string =>
   typeof node === "string"
     ? node
-    : node.children.map(textOf).join(" ").replace(/\s+/g, " ").trim();
+    : node.children.map(textOf).join(" ").replaceAll(/\s+/g, " ").trim();
 
 const mounted: Array<() => void> = [];
 afterEach(() => {
@@ -633,7 +633,7 @@ test("a stored tab is restored, and missing or unreadable storage falls back to 
     },
   ]) {
     for (const unmount of mounted.splice(0)) unmount();
-    const { ui: fallback } = await mountOverview(inputs, storage as never);
+    const { ui: fallback } = await mountOverview(inputs, storage);
     assert.equal(
       fallback.get("5 Active in Orchard").props.accessibilityState.selected,
       true,
@@ -870,7 +870,7 @@ test("the Projects entry opens the overview, a tab stays on the board, and a lea
     await createRustBoardTransport(async () => Response.json(rows)).list(
       new AbortController().signal,
     )
-  )[0]!;
+  )[0];
   const boardTransport = createRustBoardTransport(async () =>
     Response.json(
       fixture.tasks.map((task) => ({
@@ -887,7 +887,7 @@ test("the Projects entry opens the overview, a tab stays on the board, and a lea
         lanes: task.lanes,
         phase: task.phase,
         attention: task.phase === "blocked" ? "attention" : "active",
-        stateLabel: task.phase[0]!.toUpperCase() + task.phase.slice(1),
+        stateLabel: task.phase[0].toUpperCase() + task.phase.slice(1),
       })),
     ),
   );
@@ -954,7 +954,7 @@ test("the Projects entry opens the overview, a tab stays on the board, and a lea
   for (let i = 0; i < 400 && ui.all("Close lead").length === 0; i++)
     await new Promise((resolve) => setTimeout(resolve, 5));
   // The close button and the backdrop share the label; either closes the detail.
-  ui.all("Close lead")[0]!.props.onPress();
+  ui.all("Close lead")[0].props.onPress();
   for (let i = 0; i < 400 && ui.all("Close lead").length > 0; i++)
     await new Promise((resolve) => setTimeout(resolve, 5));
   assert.equal(ui.all("Close lead").length, 0, "the detail closed");
@@ -972,7 +972,7 @@ test("the Projects entry opens the overview, a tab stays on the board, and a lea
     ui.get("Queue reliability lane").props.accessibilityState.selected,
     true,
   );
-  ui.all("Close")[0]!.props.onPress();
+  ui.all("Close")[0].props.onPress();
   assert.equal(ui.query("Lane detail"), undefined);
   ui.press("Queue reliability lane");
   await waitFor("Lane detail");
@@ -1043,7 +1043,7 @@ test("project Plan groups milestone members alongside ungrouped lanes", async ()
   assert.match(milestone, /member/);
   assert.match(textOf(ui.get("Acowtancy plan")), /Next.*other/);
   const failed = {
-    ...plan.milestones[0]!,
+    ...plan.milestones[0],
     status: "qa_failed" as const,
     waitingState: "qa_failed" as const,
     currentBarrier: {

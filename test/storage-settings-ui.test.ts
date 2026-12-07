@@ -99,7 +99,7 @@ test("Storage is its own page with one noun per path, its portable default, and 
     );
     assert.match(
       ui.text(),
-      new RegExp(`Default: ${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
+      new RegExp(`Default: ${path.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}`),
     );
   }
   assert.equal(ui.query("Retired locations"), undefined);
@@ -120,13 +120,13 @@ test("saving sends the edited paths, leaves an untouched work root alone, and sa
   for (let i = 0; i < 10 && !calls.length; i++) await tick();
   assert.equal(calls.length, 1);
   assert.equal(
-    calls[0]!.workRoot,
+    calls[0].workRoot,
     undefined,
     "an untouched work root is not written, so a portable install stays portable",
   );
-  assert.equal(calls[0]!.backupRoot, `${ROOT}/custom/snapshots`);
+  assert.equal(calls[0].backupRoot, `${ROOT}/custom/snapshots`);
   assert.equal(
-    calls[0]!.projectQaRoot,
+    calls[0].projectQaRoot,
     undefined,
     "an untouched class is not written at all",
   );
@@ -163,14 +163,14 @@ test("an environment-sourced path reads as in force and is never written by a sa
   ui.press("Save paths");
   for (let i = 0; i < 10 && !calls.length; i++) await tick();
   assert.equal(calls.length, 1);
-  assert.equal(calls[0]!.backupRoot, `${ROOT}/custom/snapshots`);
+  assert.equal(calls[0].backupRoot, `${ROOT}/custom/snapshots`);
   assert.equal(
-    Object.hasOwn(calls[0]!, "scratchRoot"),
+    Object.hasOwn(calls[0], "scratchRoot"),
     false,
     "the environment value never becomes a saved path",
   );
   assert.equal(
-    Object.hasOwn(calls[0]!, "worktreesRoot"),
+    Object.hasOwn(calls[0], "worktreesRoot"),
     false,
     "untouched classes are not written",
   );
@@ -192,7 +192,7 @@ test("a refused path is explained on the page and marks the control that was ref
       .filter((node) => node.props.accessibilityRole === "alert");
   for (let i = 0; i < 10 && !alerts().length; i++) await tick();
   assert.equal(alerts().length, 1);
-  assert.match(textOf(alerts()[0]!), /backupRoot must be inside workRoot/);
+  assert.match(textOf(alerts()[0]), /backupRoot must be inside workRoot/);
   assert.notEqual(
     ui.get("Database backups").props.style.borderColor,
     ui.get("Run scratch").props.style.borderColor,

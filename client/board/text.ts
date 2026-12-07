@@ -10,7 +10,7 @@ const UUID_TEXT = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const HASH_TEXT = /\b(?:[0-9a-f]{40}|[0-9a-f]{64})\b/gi;
 /** Card content stays readable while identifiers and digests remain available in task detail. */
 export function plainCardText(value: string): string {
-  return value.replace(UUID_TEXT, "task").replace(HASH_TEXT, "details");
+  return value.replaceAll(UUID_TEXT, "task").replaceAll(HASH_TEXT, "details");
 }
 export function plainCardNode(node: React.ReactNode): React.ReactNode {
   if (typeof node === "string") return plainCardText(node);
@@ -83,8 +83,8 @@ const budgetDuration = (ms: number) => ms >= 3_600_000 ? `${(ms / 3_600_000).toF
 type BudgetDisplay = NonNullable<TaskSummary["budget"]> | NonNullable<TaskDetail["budget"]>;
 export function budgetFields(budget: BudgetDisplay) {
   return Array.isArray(budget) ? {
-    effectiveTokens: { used: budget[0]!, limit: budget[1]!, evidence: budget[2]! },
-    wallMs: { used: budget[3]!, limit: budget[4]! }, exhausted: budget[5]!,
+    effectiveTokens: { used: budget[0], limit: budget[1], evidence: budget[2] },
+    wallMs: { used: budget[3], limit: budget[4] }, exhausted: budget[5]!,
   } : budget;
 }
 export const budgetSummary = (budget: BudgetDisplay) => {

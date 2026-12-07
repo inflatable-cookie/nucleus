@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { repoRelativePathSchema } from "../hooks";
-import { laneKeySchema } from "../schema/task-primitives";
 import { taskSchema } from "./tasks";
 import { taskControlFields } from "./task-control-fields";
 import { checkTaskControlRules } from "./task-control-rules";

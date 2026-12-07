@@ -112,7 +112,7 @@ const ACTIONS: Record<string, string> = {
 /** The latest assessment send since the item was filed or last reopened. */
 function latestAssess(item: ItemDetail): ItemHistoryEntry | undefined {
   for (let i = item.history.length - 1; i >= 0; i--) {
-    const entry = item.history[i]!;
+    const entry = item.history[i];
     if (entry.action === "assess") return entry;
     if (entry.action === "drop" || entry.action === "promote" || entry.action === "reopen") return undefined;
   }

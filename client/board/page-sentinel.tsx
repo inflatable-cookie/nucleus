@@ -54,7 +54,7 @@ export function PageSentinel({
       },
       { root, rootMargin: `0px 0px ${screen}px 0px` },
     );
-    observer.observe(node as unknown as Element);
+    observer.observe(node);
     return () => observer.disconnect();
   }, [more, page, observable]);
   if (!more) return null;

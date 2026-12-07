@@ -105,7 +105,7 @@ type Node = {
   children: Array<Node | string>;
 };
 const tabsOf = (ui: Awaited<ReturnType<typeof screen>>) =>
-  (ui.get("Settings sections") as Node).children.filter(
+  (ui.get("Settings sections")).children.filter(
     (node): node is Node => typeof node !== "string",
   );
 const SECTIONS = [
@@ -129,7 +129,7 @@ test("one row of five tabs at every width, the same at a narrow host, the Paseo 
     const ui = await screen(width, invokeBoard, compact);
     t.after(() => ui.update(h("View")));
     await settle(() => ui.text().includes("Usage level"));
-    const row = ui.get("Settings sections") as Node;
+    const row = ui.get("Settings sections");
     assert.equal(row.type, "View", `${width}: a plain row, no scroller`);
     assert.equal(row.props.style.flexDirection, "row");
     assert.equal(
@@ -456,7 +456,7 @@ test("the raw QueueSettingsScreen embed keeps no standalone framing or Back cont
     themeColors.surface0,
   );
 
-  const column = standalone.get("Nucleus settings column") as Node;
+  const column = standalone.get("Nucleus settings column");
   assert.equal(
     column.props.style.maxWidth,
     780,
@@ -464,7 +464,7 @@ test("the raw QueueSettingsScreen embed keeps no standalone framing or Back cont
   );
   assert.equal(column.props.style.alignSelf, "center");
 
-  const back = standalone.get("Back to board") as Node;
+  const back = standalone.get("Back to board");
   assert.equal(back.props.accessibilityRole, "button");
   assert.equal(
     back.props.style.backgroundColor,
@@ -486,7 +486,7 @@ test("Profiles holds the Subscriptions list beneath the profiles, with its empty
   await settle(() => ui.text().includes("Usage level"));
   ui.press("Profiles");
   await settle(() => ui.text().includes("No profiles yet"));
-  const page = ui.get("Profiles page") as Node;
+  const page = ui.get("Profiles page");
   const sections = page.children.filter(
     (node): node is Node => typeof node !== "string",
   );

@@ -65,9 +65,9 @@ export function LaneRunwayProgress({
     setError("");
     try {
       await onResume(current.id);
-    } catch (failure) {
+    } catch (error_) {
       setError(
-        `${errorText(failure)} Checking the lane before another attempt.`,
+        `${errorText(error_)} Checking the lane before another attempt.`,
       );
       if (current) await refresh(current.id);
     } finally {

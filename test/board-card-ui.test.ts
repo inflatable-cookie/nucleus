@@ -1,11 +1,8 @@
 import { LEAD_PREVIEW_MAX } from "../shared/schema/leads";
 import { projectSchema } from "../shared/schema/projects";
-import type { Project } from "../shared/schema/projects";
 import { summarizeTask, visibleTaskSummaries } from "../shared/task-view";
 import { syncHoldProjection } from "../shared/holds";
-import type { LaneView } from "../shared/schema/lanes";
 import type { ProjectPlan } from "../shared/schema/plans";
-import type { Task } from "../shared/schema/tasks";
 import type { TaskSummary } from "../shared/schema/task-view";
 import { boardTasks } from "./support/board-tasks";
 import { test } from "node:test";
@@ -473,7 +470,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
       ...project,
       planner: { agentId: uuid, setBy: "operator", setAt: at },
     });
-    const escalation = rows[1]!;
+    const escalation = rows[1];
     rows[1] = {
       ...escalation,
       resolution: {
@@ -516,7 +513,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
     };
     const cards = [
       {
-        ...base[0]!,
+        ...base[0],
         waitState: {
           state: "needs_operator_input" as const,
           owner: "operator",
@@ -526,7 +523,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
         reason: `Waiting on ${uuid} ${digest}`,
       },
       {
-        ...base[1]!,
+        ...base[1],
         stop: "run" as const,
         stopRecord: {
           reason: "escalated" as const,
@@ -536,7 +533,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
         },
       },
       {
-        ...base[2]!,
+        ...base[2],
         waitState: {
           state: "needs_source_rights" as const,
           owner: "operator",
@@ -544,11 +541,11 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
         },
       },
       {
-        ...base[3]!,
+        ...base[3],
         holdEscalated: true,
         hold: { owner: uuid, reason: `receipt ${uuid} ${digest}`, since: at },
       },
-      { ...base[4]!, reason: `Working on ${uuid}; ref ${digest}` },
+      { ...base[4], reason: `Working on ${uuid}; ref ${digest}` },
     ];
     const raw = new RegExp(
       `(?:${uuid}|\\b[0-9a-f]{40}\\b|\\b[0-9a-f]{64}\\b)`,
@@ -615,7 +612,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
     for (const card of cards) assertPlainCard(card);
     for (const state of waitStates)
       assertPlainCard({
-        ...base[4]!,
+        ...base[4],
         waitState: {
           state,
           owner:
@@ -628,7 +625,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
       });
     for (const reason of taskStopReasons)
       assertPlainCard({
-        ...base[4]!,
+        ...base[4],
         stop: "run",
         stopRecord: {
           reason,
@@ -642,7 +639,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
       });
     for (const kind of ["dispatch", "merge"] as const)
       assertPlainCard({
-        ...base[4]!,
+        ...base[4],
         holds: {
           [kind]: {
             owner: uuid,
@@ -754,7 +751,7 @@ test("a long papercut and a long lead render as three-line rows with a one-line 
       [LONG_TITLE, "Leads", "Lead", "Lightbulb", "Checked"],
     ] as const) {
       openView(tree, view);
-      const rowNode = tree.raw.query(new RegExp(`^${kind}: `)) as HostNode;
+      const rowNode = tree.raw.query(new RegExp(`^${kind}: `));
       assert.ok(rowNode, `the ${kind} row is listed on its own view`);
       const rowText = nodeText(rowNode);
       assert.match(
@@ -762,7 +759,7 @@ test("a long papercut and a long lead render as three-line rows with a one-line 
         /^\s*(?:AP\s+)?App\s/,
         "line 1 starts with the project; the single-kind view drops the kind word",
       );
-      const lineTexts = (rowNode as HostNode).children.flatMap(function texts(
+      const lineTexts = new Set((rowNode).children.flatMap(function texts(
         node: HostNode | string,
       ): string[] {
         if (typeof node === "string") return [node];
@@ -772,15 +769,15 @@ test("a long papercut and a long lead render as three-line rows with a one-line 
         )
           return [node.children.join("")];
         return node.children.flatMap(texts);
-      });
+      }));
       assert.ok(
-        !lineTexts.includes(kind),
+        !lineTexts.has(kind),
         "the kind word stays in the accessible label, not the visible row",
       );
-      assert.ok(lineTexts.includes("App"), "line 1 still names the project");
+      assert.ok(lineTexts.has("App"), "line 1 still names the project");
       assert.match(
         rowText,
-        new RegExp(`${status.replace(" · ", "\\s+· ")}\\s*$`),
+        new RegExp(`${status.replace(" · ", String.raw`\s+· `)}\\s*$`),
         "the status line closes the row",
       );
       assert.ok(
@@ -965,7 +962,7 @@ test("the Leads tag filter sits in the list header row, beside the title and the
       );
     const headerRow = tree.raw
       .ofType("View")
-      .map((view) => view as unknown as HostNode)
+      .map((view) => view)
       .find(
         (row) =>
           titleChild(row) &&
@@ -1153,7 +1150,7 @@ test("single-kind views drop the kind word from line 1; mixed lists keep it", as
     const tree = mounted;
     await settle(() => Boolean(tree.query(/^Lead: Idea lead, Status: /)));
     openView(tree, "Leads");
-    const card = tree.raw.query(/^Lead: Idea lead, Status: /) as HostNode;
+    const card = tree.raw.query(/^Lead: Idea lead, Status: /);
     assert.ok(card, "the lead row is listed");
     assert.equal(
       nodeText(card).match(/\bLead\b/g)?.length,
@@ -1168,7 +1165,7 @@ test("single-kind views drop the kind word from line 1; mixed lists keep it", as
     openView(tree, "Papercuts");
     const cut = tree.raw.query(
       /^Papercut: Tiny papercut, Status: /,
-    ) as HostNode;
+    );
     assert.ok(cut, "the papercut row is listed");
     assert.equal(nodeText(cut).match(/\bPapercut\b/g)?.length, undefined);
     // A list that mixes kinds keeps the kind word: the shared row defaults to showing it.
@@ -1573,7 +1570,7 @@ test("lead and decision rows keep failed rechecks, project badges, and ages", as
     );
 
     // A failed recheck wins over a retained approval; the lead row carries its age and full status.
-    const lead = tree.query(/^Lead: Rechecked lead,/) as HostNode;
+    const lead = tree.query(/^Lead: Rechecked lead,/);
     assert.equal(
       lead.props.accessibilityLabel,
       "Lead: Rechecked lead, Status: Checks failed · brief needs revising",
@@ -1586,7 +1583,7 @@ test("lead and decision rows keep failed rechecks, project badges, and ages", as
     // A decision from a T3-matched repository draws that project's badge.
     const asked = tree.query(
       /^Decision: Which repo hosts the badge\?/,
-    ) as HostNode;
+    );
     assert.ok(
       nodeHas(
         asked,
@@ -1608,12 +1605,12 @@ test("lead and decision rows keep failed rechecks, project badges, and ages", as
       .ofType("View")
       .find((node) => typeof node.props.onLayout === "function");
     assert.ok(pane, "the board measures its pane");
-    pane!.props.onLayout({ nativeEvent: { layout: { width: 390 } } });
+    pane.props.onLayout({ nativeEvent: { layout: { width: 390 } } });
     assert.ok(
       tree.raw.query("Open the board menu"),
       "the board is in its narrow layout",
     );
-    const wide = tree.raw.query(/^Lead: Spans many projects,/) as HostNode;
+    const wide = tree.raw.query(/^Lead: Spans many projects,/);
     const marks = (node: HostNode): number =>
       (node.type === "Text" && /^P\d+$/.test(node.children.join("")) ? 1 : 0) +
       node.children.reduce(
@@ -1638,8 +1635,8 @@ test("lead and decision rows keep failed rechecks, project badges, and ages", as
             .find(Boolean);
     const projectGroup = group(wide);
     assert.ok(projectGroup, "the project group is one bounded unit");
-    assert.equal(projectGroup!.props.style.flexShrink, 1);
-    assert.equal(projectGroup!.props.style.minWidth, 0);
+    assert.equal(projectGroup.props.style.flexShrink, 1);
+    assert.equal(projectGroup.props.style.minWidth, 0);
   } finally {
     mounted?.update(h("View", null));
   }
@@ -1659,7 +1656,7 @@ test("the narrow header keeps the title, and its project selector becomes an ico
       .ofType("View")
       .find((node) => typeof node.props.onLayout === "function");
     assert.ok(measured, "the board measures its pane");
-    measured!.props.onLayout({ nativeEvent: { layout: { width: 390 } } });
+    measured.props.onLayout({ nativeEvent: { layout: { width: 390 } } });
 
     assert.ok(
       tree.raw.query("Open the board menu"),
@@ -1674,12 +1671,12 @@ test("the narrow header keeps the title, and its project selector becomes an ico
     const trigger = tree.raw.query(/^Projects, /);
     assert.ok(trigger, "the selector keeps its accessible label");
     assert.match(
-      String(trigger!.props.accessibilityLabel),
+      String(trigger.props.accessibilityLabel),
       /^Projects, All projects$/,
       "and the label still names the selection",
     );
     assert.equal(
-      nodeText(trigger as HostNode).trim(),
+      nodeText(trigger).trim(),
       "",
       "the selector shows its icon alone, so the row fits",
     );

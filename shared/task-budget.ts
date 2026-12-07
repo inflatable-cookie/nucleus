@@ -242,12 +242,12 @@ function recordedWaitIntervals(events: BudgetEvent[], at: number): BudgetInterva
       if (prerequisiteWait) add(prerequisiteWait, event.at);
       prerequisiteWait = null;
     } else if (event.kind === "planner_escalation_wait") {
-      const id = event.detail.split(":", 1)[0]!;
+      const id = event.detail.split(":", 1)[0];
       let wait: { kind?: string; target?: string } = {};
       try { wait = JSON.parse(event.detail.slice(id.length + 2)); } catch { /* Historical malformed event is not a proven wait interval. */ }
       escalations.set(id, { at: event.at, ...(wait.kind === "time" && wait.target ? { target: wait.target } : {}) });
     } else if (["planner_escalation_wake_intent", "planner_escalation_wait_superseded", "planner_escalation_refused"].includes(event.kind)) {
-      const id = event.detail.split(":", 1)[0]!;
+      const id = event.detail.split(":", 1)[0];
       const wait = escalations.get(id);
       if (wait) {
         const targetAt = Date.parse(wait.target ?? "");
@@ -256,11 +256,11 @@ function recordedWaitIntervals(events: BudgetEvent[], at: number): BudgetInterva
       }
       escalations.delete(id);
     } else if (event.kind === "operator_question" || event.kind === "responsible_question") {
-      const id = event.detail.split(":", 1)[0]!;
+      const id = event.detail.split(":", 1)[0];
       if (event.kind === "operator_question" && /kind budget\b/.test(event.detail)) continue;
       questions.set(`${event.kind}:${id}`, { at: event.at });
     } else if (["operator_question_answered", "operator_question_superseded", "responsible_question_answered", "responsible_question_superseded"].includes(event.kind)) {
-      const id = event.detail.split(":", 1)[0]!;
+      const id = event.detail.split(":", 1)[0];
       const kind = event.kind.startsWith("operator_question") ? "operator_question" : "responsible_question";
       const question = questions.get(`${kind}:${id}`);
       if (question) add(question.at, event.at);

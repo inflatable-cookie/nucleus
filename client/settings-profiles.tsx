@@ -29,8 +29,7 @@ import {
   type RepositorySettings,
   type UiQueueState,
 } from "../shared/board-contracts";
-import { hostModelFor, type NucleusProfile } from "../shared/profiles";
-import type { HostCatalog } from "../shared/host";
+import { type NucleusProfile } from "../shared/profiles";
 import {
   ProfileEditor,
   ProfileRow,
@@ -39,7 +38,6 @@ import {
 import {
   USAGE_ROLE_TABS,
   catalogAge,
-  modelWords,
   profileRowStatus,
   usageWindow,
   type UsageRole,

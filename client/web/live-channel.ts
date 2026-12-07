@@ -9,7 +9,7 @@ export function readLiveFrames(pending: string): {
   frames: LiveFrame[];
   rest: string;
 } {
-  const text = pending.replace(/\r\n/g, "\n");
+  const text = pending.replaceAll('\r\n', "\n");
   const frames: LiveFrame[] = [];
   let rest = text;
   let end: number;

@@ -85,7 +85,7 @@ function applyRewrites(list: string[], rewrites: string[]): string[] {
     const next: string[] = [];
     for (let at = 0; at < current.length;) {
       if (from.length && from.every((word, offset) => current[at + offset] === word)) { next.push(...to); at += from.length; }
-      else next.push(current[at++]!);
+      else next.push(current[at++]);
     }
     current = next;
   }
@@ -164,13 +164,13 @@ export function checkMoves(input: MoveCheck): { before: string; after: string; r
     const fail = (detail: string) => ({ move, ok: false, detail });
     const olds = find(before, oldSpec, input.from);
     if (olds.length !== 1) return fail(`found ${olds.length} declarations at ${input.before}${olds.length ? `: ${olds.map(item => item.file).join(', ')}` : ''}`);
-    const old = olds[0]!;
+    const old = olds[0];
     const candidates = find(after, newSpec);
     if (!candidates.length) return fail(`no declaration at ${input.after}`);
     const elsewhere = newSpec === oldSpec ? candidates.filter(item => item.file !== old.file) : candidates;
     if (!elsewhere.length) return fail(`still in ${old.file}; it did not move`);
     if (elsewhere.length > 1) return fail(`ambiguous at ${input.after}: ${elsewhere.map(item => item.file).join(', ')}; name the file as old=file:new`);
-    const current = elsewhere[0]!;
+    const current = elsewhere[0];
     const difference = firstDifference(fingerprint(old), applyRewrites(fingerprint(current), input.rewrites ?? []))
       ?? bindingDifference(old, current, moved);
     return difference ? fail(difference) : { move, ok: true, detail: `${old.file} -> ${current.file}` };
@@ -233,8 +233,8 @@ function main(argv: string[]): number {
   let from: string | undefined;
   for (let at = 0; at < argv.length; at++) {
     if (argv[at] === '--from') from = argv[++at];
-    else if (argv[at] === '--rewrite') rewrites.push(argv[++at]!);
-    else positional.push(argv[at]!);
+    else if (argv[at] === '--rewrite') rewrites.push(argv[++at]);
+    else positional.push(argv[at]);
   }
   const [before, after, ...moves] = positional;
   if (!before || !after || !moves.length) {
@@ -248,4 +248,4 @@ function main(argv: string[]): number {
   return failed ? 1 : 0;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2));
+if (process.argv[1] === import.meta.filename) process.exitCode = main(process.argv.slice(2));

@@ -5,7 +5,6 @@ import {
   ActionButton,
   Button,
   DropdownSelect,
-  HelpPopover,
   HelpTip,
   InlineConfirm,
   NumberStepper,
@@ -18,7 +17,7 @@ import {
   type Colors,
 } from "./controls";
 import { radius, roles, space, type } from "./design";
-import { DateTimeLink, formatLocalDateTime } from "./date-time-field";
+import { DateTimeLink } from "./date-time-field";
 import { USAGE_LABELS } from "../shared/pool";
 import * as api from "../shared/board-contracts";
 import type { HostCatalog } from "../shared/host";
@@ -482,7 +481,7 @@ function ProjectOverrides({
   const configuredProjects = Object.keys(overrides);
   const availableProjects = state.projects.filter(
     (project) =>
-      !Object.prototype.hasOwnProperty.call(overrides, project.key) &&
+      ! Object.hasOwn(overrides, project.key) &&
       project.key !== creating,
   );
   // The key tells two projects with one name apart; it shows nowhere else.

@@ -60,7 +60,7 @@ const nextOf = (overrides: Record<string, unknown>) => taskNextSchema.parse({
     decision: 'Nothing outstanding', revision: { runs: 0, budget: 3, exhausted: false },
   },
   holds: {}, verbs: [], ...overrides,
-}) as TaskNext;
+});
 
 test('operator wait cards replace decision IDs with the title and stay readable while it is unavailable', () => {
   const wait = { state: 'needs_operator_input' as const, owner: 'operator', nextAction: 'Answer decision dec-123', decisionId: 'dec-123' };
@@ -240,7 +240,7 @@ test('the newest worker or reviewer report is the latest line, with its role, mo
   assert.equal(latest?.headline, 'Needs two parser fixes');
   assert.equal(latest?.fullText, 'Full findings text');
   assert.equal(latest?.at, '2026-10-01T01:00:00.000Z');
-  assert.match(latest!.author, /provider\/reader/);
+  assert.match(latest.author, /provider\/reader/);
 
   // An older report carries no headline: the summary's first sentence stands in.
   const older = [{ ...runs[0], completion: { eventId: 'e', taskId: 'task', runId: 'r1', status: 'blocked', summary: 'Blocked on the fixture. Waiting.' } }] as unknown as Run[];

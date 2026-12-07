@@ -37,10 +37,10 @@ export function AddRepository({ c, rows, projectKey, members, disabled, onAdd, o
   };
   const addOther = () => {
     if (!valid) return;
-    const origin = other!.trim().toLowerCase();
+    const origin = other.trim().toLowerCase();
     const moved = elsewhere.find(candidate => candidate.repo.origin?.toLowerCase() === origin);
     if (moved) onMove(moved.repo, moved.source);
-    else onAdd(known.find(repo => repo.origin?.toLowerCase() === origin) ?? { origin: other!.trim(), path: "" });
+    else onAdd(known.find(repo => repo.origin?.toLowerCase() === origin) ?? { origin: other.trim(), path: "" });
     setOther(null);
   };
   return <View style={{ alignItems: "flex-end", gap: space.xs, flexShrink: 1 }}>

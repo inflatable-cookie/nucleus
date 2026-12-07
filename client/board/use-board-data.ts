@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   keepPreviousData,
   skipToken,
@@ -315,8 +315,8 @@ export function useBoardAct({
       await queryClient.invalidateQueries({
         queryKey: ["nucleus", "lane-document"],
       });
-    } catch (e) {
-      const message = errorText(e);
+    } catch (error_) {
+      const message = errorText(error_);
       if (into === "record") setRecordNotice({ kind: "error", text: message });
       else setError(message);
     } finally {

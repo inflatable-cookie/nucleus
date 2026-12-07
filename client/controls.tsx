@@ -1001,9 +1001,9 @@ export function NumberStepper({
   };
   const edit = (raw: string) => {
     if (disabled) return;
-    const digits = raw.replace(/[−–]/g, "-").replace(/[^0-9-]/g, "");
+    const digits = raw.replaceAll(/[−–]/g, "-").replaceAll(/[^0-9-]/g, "");
     const cleaned =
-      (min < 0 && digits.startsWith("-") ? "-" : "") + digits.replace(/-/g, "");
+      (min < 0 && digits.startsWith("-") ? "-" : "") + digits.replaceAll('-', "");
     setText(cleaned);
     if (
       /^-?\d+$/.test(cleaned) &&

@@ -25,7 +25,6 @@ import {
   PROJECT_ACTIVITY_WINDOW_MS,
 } from "../shared/project-activity";
 import { projectSchema } from "../shared/schema/projects";
-import { inboxListWidth } from "../shared/inbox-board";
 import {
   generatedProjectBadge,
   projectBadgeWebStyle,
@@ -275,7 +274,7 @@ test("Rust task columns sort captured /v1/tasks rows by stable lifecycle times",
     },
   ];
 
-  assert.equal(needs[1]!.stateSinceMs, null);
+  assert.equal(needs[1].stateSinceMs, null);
   assert.deepEqual(
     groupRustTasks(needs).needs.map(({ identity }) => identity.id),
     ["test-needs-old", "test-needs-tie", "test-needs-new"],
@@ -304,9 +303,9 @@ test("Rust task columns sort captured /v1/tasks rows by stable lifecycle times",
     groupRustTasks(history).history.map(({ identity }) => identity.id),
     ["test-history-new", "test-history-old"],
   );
-  assert.equal(rustCardAgeAt(needs[1]!), admittedAtMs);
+  assert.equal(rustCardAgeAt(needs[1]), admittedAtMs);
   assert.equal(
-    rustCardAgeAt({ ...needs[0]!, latestEventAtMs: admittedAtMs + 199_000 }),
+    rustCardAgeAt({ ...needs[0], latestEventAtMs: admittedAtMs + 199_000 }),
     admittedAtMs + 1_000,
   );
 });
@@ -446,7 +445,7 @@ test("Board queue column interleaves projects round-robin with active counts, pr
       row.identity.repository === alphaSibling,
   );
   assert.deepEqual(
-    groupRustTasks(alphaOnly, [projects[0]!]).queue.map(
+    groupRustTasks(alphaOnly, [projects[0]]).queue.map(
       ({ identity }) => identity.id,
     ),
     ["alpha-prom-1", "alpha-n1", "alpha-n2", "alpha-prereq"],
@@ -589,7 +588,7 @@ test("Rust task detail schema accepts full transcripts, per-step times, and pre-
       finishedAtMs: 43_000,
       steps: [
         {
-          ...baseTask.lifecycle.steps[0]!,
+          ...baseTask.lifecycle.steps[0],
           state: "done",
           tone: "success",
           enteredAtMs: 1_000,
@@ -597,7 +596,7 @@ test("Rust task detail schema accepts full transcripts, per-step times, and pre-
           visits: [{ enteredAtMs: 1_000, leftAtMs: 2_000 }],
         },
         {
-          ...baseTask.lifecycle.steps[1]!,
+          ...baseTask.lifecycle.steps[1],
           state: "done",
           tone: "success",
           enteredAtMs: 21_000,
@@ -608,7 +607,7 @@ test("Rust task detail schema accepts full transcripts, per-step times, and pre-
           ],
         },
         {
-          ...baseTask.lifecycle.steps[2]!,
+          ...baseTask.lifecycle.steps[2],
           state: "done",
           tone: "success",
           enteredAtMs: 31_000,
@@ -619,7 +618,7 @@ test("Rust task detail schema accepts full transcripts, per-step times, and pre-
           ],
         },
         {
-          ...baseTask.lifecycle.steps[3]!,
+          ...baseTask.lifecycle.steps[3],
           state: "done",
           tone: "success",
           enteredAtMs: 41_000,
@@ -627,7 +626,7 @@ test("Rust task detail schema accepts full transcripts, per-step times, and pre-
           visits: [{ enteredAtMs: 41_000, leftAtMs: 42_000 }],
         },
         {
-          ...baseTask.lifecycle.steps[4]!,
+          ...baseTask.lifecycle.steps[4],
           state: "done",
           tone: "success",
           enteredAtMs: 42_000,
@@ -2521,7 +2520,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     emit("invalidate", { taskId: "board-task", version: 8, detailOnly: true });
     await wait(1000);
   }
-  const idleReads = routes.map((route, i) => count(route) - beforeIdle[i]!);
+  const idleReads = routes.map((route, i) => count(route) - beforeIdle[i]);
   t.diagnostic(
     "5s idle with detail events: " +
       JSON.stringify(
@@ -2668,12 +2667,12 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   );
   assert.equal(statusLine?.textContent, "Working*");
   assert.equal(
-    style(statusLine!.lastElementChild!).color,
+    style(statusLine.lastElementChild!).color,
     "rgb(129, 129, 129)",
   );
   assert.doesNotMatch(workingCard.textContent ?? "", /On hold/);
   assert.deepEqual(
-    routes.map((route, i) => count(route) - beforeTransition[i]!),
+    routes.map((route, i) => count(route) - beforeTransition[i]),
     [1, 0, 0, 0],
   );
   const cardStrip = workingCard.parentElement?.querySelector(
@@ -2719,7 +2718,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     [2, "Review · Round 2 · 7m"],
     [3, "Merge · not started"],
   ] as const) {
-    const segment = cardStrip.children[index]!;
+    const segment = cardStrip.children[index];
     segment.dispatchEvent(
       new dom.window.PointerEvent("pointerenter", { pointerType: "mouse" }),
     );
@@ -2748,7 +2747,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   const taskHeading =
     selector("Task detail")?.querySelector('[role="heading"]');
   assert.equal(taskHeading?.textContent, "Standalone task");
-  assert.notEqual(style(taskHeading!).whiteSpace, "nowrap");
+  assert.notEqual(style(taskHeading).whiteSpace, "nowrap");
   assert.match(selector("Task detail")?.textContent ?? "", /board-fixture#80/);
   assert.match(
     selector("Task detail")?.textContent ?? "",
@@ -2797,7 +2796,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     "detail changes refresh the open task",
   );
   assert.deepEqual(
-    routes.map((route, i) => count(route) - beforeDetail[i]!),
+    routes.map((route, i) => count(route) - beforeDetail[i]),
     [0, 0, 0, 0],
   );
   workerRunning = true;
@@ -3061,8 +3060,8 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     () => writes.length === 1,
     "the hold is written to the Dispatch domain",
   );
-  assert.equal(writes[0]!.path, "/api/engine/settings/dispatch");
-  assert.equal(writes[0]!.body.value.mode, "held");
+  assert.equal(writes[0].path, "/api/engine/settings/dispatch");
+  assert.equal(writes[0].body.value.mode, "held");
 
   // A Stop that persists and notifies before returning 503 still refreshes
   // the board truthfully without touching Storage (#1753 isolation).
@@ -3176,10 +3175,10 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       `input[aria-label="${label}"]`,
     );
     assert.equal(inputs.length, 1, label + " has one path control");
-    return inputs[0]!;
+    return inputs[0];
   };
   assert.match(
-    selector("Placement in force")!.textContent!,
+    selector("Placement in force")!.textContent,
     /^In force: Internal ·/,
   );
   assert.match(text(), /Database backups: 1 verified/);
@@ -3225,7 +3224,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     "Storage shows the saved Barge placement",
   );
   assert.match(
-    selector("Placement in force")!.textContent!,
+    selector("Placement in force")!.textContent,
     /^In force: Internal ·/,
   );
   const storageWrite = writes.find(({ path }) =>
@@ -3572,7 +3571,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   );
   assert.ok(selector("Fixture worker, all roles: 50 of 50 recent assignments"));
   assert.deepEqual(
-    routes.map((route, i) => count(route) - beforeUsage[i]!),
+    routes.map((route, i) => count(route) - beforeUsage[i]),
     [0, 1, 0, 0],
   );
 
@@ -3581,13 +3580,13 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   closeStream();
   await eventually(
     () =>
-      count("/events") === 2 && count("/profiles/usage") > beforeReconnect[1]!,
+      count("/events") === 2 && count("/profiles/usage") > beforeReconnect[1],
     "a reconnected stream refreshes visible Settings",
     5500,
   );
   // Storage is read once: by the open Settings screen's own query, not the shared settings read.
   assert.deepEqual(
-    routes.map((route, i) => count(route) - beforeReconnect[i]!),
+    routes.map((route, i) => count(route) - beforeReconnect[i]),
     [0, 1, 1, 1],
   );
   assert.equal(
@@ -3683,7 +3682,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     );
     if (detail === "Lead detail") {
       assert.doesNotMatch(
-        selector(detail)!.textContent!,
+        selector(detail)!.textContent,
         /Check brief|Not checked|Not approved/,
       );
       assert.equal(selector("Approve the checked version"), null);
@@ -3724,7 +3723,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     resumeEvents = resolve;
   });
   t.after(() => resumeEvents());
-  closeStream!();
+  closeStream();
   const channel = (state: string) =>
     dom.window.document.querySelector(`[data-live-channel="${state}"]`);
   await eventually(
@@ -3867,7 +3866,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   const grey = (color: string) => Number(color.match(/[\d.]+/)?.[0]);
   const blend = (color: string, background: number) => {
     const channels = color.match(/[\d.]+/g)!.map(Number);
-    return channels[0]! * channels[3]! + background * (1 - channels[3]!);
+    return channels[0] * channels[3] + background * (1 - channels[3]);
   };
   const base = grey(popoverFill);
   const hoverGrey = blend(style(frame).backgroundColor, base);
@@ -4080,7 +4079,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       ) === true,
     "the terminal cards appear in their lane",
   );
-  const flight = selector("In flight")!.textContent!;
+  const flight = selector("In flight")!.textContent;
   assert.match(flight, /1 task/);
   assert.match(flight, /Standalone task/);
   assert.doesNotMatch(
@@ -4088,7 +4087,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     /Held task/,
     "tasks outside this lane stay out of its list",
   );
-  const finishedText = () => selector("Recently finished")!.textContent!;
+  const finishedText = () => selector("Recently finished")!.textContent;
   assert.match(finishedText(), /4 in total/);
   assert.match(finishedText(), /Completed PR fixture[^]*PR #79/);
   assert.match(finishedText(), /Completed report fixture[^]*No pull request/);
@@ -4122,7 +4121,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   assert.ok(
     selector("In flight")!.contains(selector("Retry loading engine tasks")),
   );
-  assert.match(selector("In flight")!.textContent!, /Standalone task/);
+  assert.match(selector("In flight")!.textContent, /Standalone task/);
   failTaskList = false;
   await click("Retry loading engine tasks");
   await eventually(

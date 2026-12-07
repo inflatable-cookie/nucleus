@@ -5,7 +5,6 @@ import type { TaskDetail } from "./schema/tasks";
 import type { TaskNext, TaskNextExplicitCommand } from "./schema/task-next";
 import type { UiQueueState } from "./schema/state";
 import { holdsOf } from "./holds";
-import { projectHasRepository } from "./project-scope";
 import { hostDisplayLabel } from "./host-outage";
 import { decisionAge } from "./pipeline-board";
 import { repositoryShortName } from "./repository-label";
@@ -13,7 +12,6 @@ import { taskAttention } from "./task-attention";
 import {
   budgetBars,
   clipText,
-  firstSentence,
   formatSpan,
   taskElapsed,
   waitOwnerLabel,
@@ -23,7 +21,6 @@ import {
   eventKindLabel,
   lowValueActivityKinds,
 } from "./task-events";
-import { phaseStateLabel } from "./task-state";
 import {
   isWaitingTaskStop,
   type TaskDecisionFact,
@@ -33,7 +30,6 @@ import type { TaskTelemetry } from "./telemetry";
 import { formatTelemetryDuration } from "./telemetry";
 import {
   capacityWaitCause,
-  waitStateLabels,
   type CapacityWaitCause,
 } from "./wait-state";
 
@@ -58,12 +54,12 @@ const RUN_OR_DELIVERY_ID_RE =
 /** Strip raw UUIDs, full SHAs and internal IDs from Overview prose. */
 export function sanitizeOverviewText(text: string): string {
   return text
-    .replace(UUID_RE, "")
-    .replace(LONG_HASH_RE, "")
-    .replace(RUN_OR_DELIVERY_ID_RE, "")
-    .replace(/\(\s*\)/g, "")
-    .replace(/\s{2,}/g, " ")
-    .replace(/\s+([.,;:])/g, "$1")
+    .replaceAll(UUID_RE, "")
+    .replaceAll(LONG_HASH_RE, "")
+    .replaceAll(RUN_OR_DELIVERY_ID_RE, "")
+    .replaceAll(/\(\s*\)/g, "")
+    .replaceAll(/\s{2,}/g, " ")
+    .replaceAll(/\s+([.,;:])/g, "$1")
     .trim();
 }
 
@@ -1286,7 +1282,7 @@ export function taskReviewFindings(
     );
   const reported = next?.outcome.reported ?? null;
   const accepted = next?.outcome.accepted ?? null;
-  const newestRun = reviewerRuns[reviewerRuns.length - 1] ?? null;
+  const newestRun = reviewerRuns.at(-1) ?? null;
   const stored = task.resolution.review ?? null;
   const evidence: ReviewEvidence | null = reported
     ? { kind: "reported", superseded: false, ...pickEvidence(reported) }
@@ -1394,8 +1390,8 @@ export function taskReviewFindings(
       if (!match) return;
       items.push({
         id: `finding-${index}`,
-        severity: match[1]!.toUpperCase() as "P1" | "P2" | "P3",
-        text: clipText(match[2]!.trim(), 240),
+        severity: match[1].toUpperCase() as "P1" | "P2" | "P3",
+        text: clipText(match[2].trim(), 240),
         status: reportNote,
       });
     });
@@ -1412,7 +1408,7 @@ export function taskReviewFindings(
   // The selected report's own summary: the joined completion's when the reads
   // agree, the outcome's own while they catch up.
   const summary = clipText(
-    (completion?.summary?.trim() || evidence.summary?.trim() || "").replace(
+    (completion?.summary?.trim() || evidence.summary?.trim() || "").replaceAll(
       /\s+/g,
       " ",
     ),
@@ -1775,7 +1771,7 @@ const phaseWords = (phase: unknown) =>
 export function readableEventDetail(detail: string, kind = ""): string {
   const text = detail.trim();
   // Kinds whose payload is only identities read as their plain line.
-  if (kind in IDENTITY_EVENT_SUMMARY) return IDENTITY_EVENT_SUMMARY[kind]!;
+  if (kind in IDENTITY_EVENT_SUMMARY) return IDENTITY_EVENT_SUMMARY[kind];
   // A detail that is only an identifier (an agent or thread ID, a run ID, a host
   // thread path) says nothing to a reader: summarize the event by its kind.
   const identityOnly =
@@ -1822,18 +1818,18 @@ export function readableEventDetail(detail: string, kind = ""): string {
 
 function stripHostIdentities(text: string): string {
   return text
-    .replace(HOST_IDENTITY_PATTERN, "")
-    .replace(/\s{2,}/g, " ")
+    .replaceAll(HOST_IDENTITY_PATTERN, "")
+    .replaceAll(/\s{2,}/g, " ")
     .trim();
 }
 
 function stripIdentifiers(text: string): string {
   return stripHostIdentities(text)
-    .replace(UUID_PATTERN, "")
-    .replace(SHA_PATTERN, "$1")
-    .replace(/\(\s*\)/g, "")
-    .replace(/\s{2,}/g, " ")
-    .replace(/^[\s·:;,-]+|[\s·:;,-]+$/g, "")
+    .replaceAll(UUID_PATTERN, "")
+    .replaceAll(SHA_PATTERN, "$1")
+    .replaceAll(/\(\s*\)/g, "")
+    .replaceAll(/\s{2,}/g, " ")
+    .replaceAll(/^[\s·:;,-]+|[\s·:;,-]+$/g, "")
     .trim();
 }
 
@@ -1978,7 +1974,7 @@ export function buildActivityTimeline(input: {
   // Group consecutive repeated events of the same kind (messages stay individual)
   const grouped: ActivityTimelineItem[] = [];
   for (const entry of entries) {
-    const prev = grouped[grouped.length - 1];
+    const prev = grouped.at(-1);
     if (
       prev &&
       entry.source === "event" &&

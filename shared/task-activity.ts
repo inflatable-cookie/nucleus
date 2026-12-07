@@ -189,7 +189,7 @@ export function coordinatorObservationDeferral(
 ): CoordinatorObservationDeferral | null {
   const since = run.lastObservedAt ?? run.createdAt;
   for (let index = events.length - 1; index >= 0; index--) {
-    const event = events[index]!;
+    const event = events[index];
     if (event.kind !== COORDINATOR_OBSERVATION_DEFERRED_EVENT) continue;
     try {
       const detail = JSON.parse(
@@ -264,13 +264,13 @@ function toolName(name: string): string {
   // identifiers and paths from the human-facing status.
   return (
     name
-      .replace(/[\u0000-\u001f\u007f`]/g, " ")
-      .replace(
+      .replaceAll(/[\u0000-\u001f\u007f`]/g, " ")
+      .replaceAll(
         /\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b|\b[\da-f]{12,}\b/gi,
         "…",
       )
-      .replace(/(?:^|\s)(?:\/|~\/|\.{1,2}\/)[^\s]+/g, " …")
-      .replace(/\b(?:[\w.-]+#\d+|(?:thread|agent|run):[\w.:-]+)\b/g, "…")
+      .replaceAll(/(?:^|\s)(?:\/|~\/|\.{1,2}\/)[^\s]+/g, " …")
+      .replaceAll(/\b(?:[\w.-]+#\d+|(?:thread|agent|run):[\w.:-]+)\b/g, "…")
       .trim() || "tool"
   );
 }

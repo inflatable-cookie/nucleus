@@ -1,7 +1,7 @@
 import { authorDeclarationSchema } from "../shared/schema/review/acceptance";
 import { availabilitySchema, eventSchema } from "../shared/schema/state";
 import { capacityAuthorityValuesSchema, capacityBounds, capacitySchema, capacityStateFields, DEFAULT_HOST_CALL_LIMIT, MAX_HOST_CALL_LIMIT } from "../shared/schema/settings/capacity";
-import { capabilityLevelSchema, profileWeightSchema } from "../shared/schema/settings/capability";
+import { profileWeightSchema } from "../shared/schema/settings/capability";
 import { legacyHoldProjectionFields } from "../shared/schema/task-holds";
 import { reviewEntryInputSchema } from "../shared/schema/review/entry";
 import { submissionSchema } from "../shared/schema/review/submission";
@@ -59,11 +59,11 @@ test("one retired-submission rule answers every surface with its own wording", (
     "a submission reports one combined verdicts refusal, in submission field order",
   );
   assert.match(
-    surface[0]!.message,
+    surface[0].message,
     /^responsible: false is no longer supported/,
   );
   assert.match(
-    surface[2]!.message,
+    surface[2].message,
     /^reviewVerdicts and reviewPassGate are no longer available/,
   );
 
@@ -82,11 +82,11 @@ test("one retired-submission rule answers every surface with its own wording", (
     "frontmatter names each retired queue key separately",
   );
   assert.match(
-    frontmatter[0]!.message,
+    frontmatter[0].message,
     /^queue\.responsible: false is no longer supported/,
   );
   assert.match(
-    frontmatter[3]!.message,
+    frontmatter[3].message,
     /^queue\.reviewPassGate is no longer available/,
   );
 
@@ -109,7 +109,7 @@ test("one retired-submission rule answers every surface with its own wording", (
   });
   assert.equal(entry.success, false);
   assert.deepEqual(
-    entry.error!.issues.map((issue) => [issue.path.join("."), issue.message]),
+    entry.error.issues.map((issue) => [issue.path.join("."), issue.message]),
     [
       [
         "submission.responsible",
@@ -211,10 +211,10 @@ test("the task row carries the legacy hold projection from one owner", () => {
     prUrl: null,
     prHead: null,
     coordinatorGeneration: 0,
-  } as never);
+  });
   assert.equal(projected.holdOwner, "operator");
   assert.equal(projected.holdGeneration, 2);
-  assert.equal((projected as Task).holds.dispatch?.reason, "Waiting");
+  assert.equal((projected).holds.dispatch?.reason, "Waiting");
 });
 
 test("the board event record refuses a field the contract does not declare, and availability keeps its set-payload tolerance", () => {

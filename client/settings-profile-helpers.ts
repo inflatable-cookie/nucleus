@@ -1,6 +1,5 @@
-import { activeGroupLimit, PROFILE_CAPABILITY_LEVELS } from "../shared/pool";
+import { activeGroupLimit } from "../shared/pool";
 import {
-  profileAvailability,
   hostModelFor,
   type NucleusProfile,
 } from "../shared/profiles";
@@ -70,8 +69,8 @@ export function plainWords(label: string | undefined, id: string): string {
   const known = PLAIN_KEYS[text.toLowerCase()];
   if (known) return known;
   const words = text
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/[_-]+/g, " ")
+    .replaceAll(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replaceAll(/[_-]+/g, " ")
     .trim()
     .toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);
@@ -356,7 +355,7 @@ export function catalogAge(
   readAt: string | undefined,
   nowMs = Date.now(),
 ): string {
-  const at = readAt ? Date.parse(readAt) : NaN;
+  const at = readAt ? Date.parse(readAt) : Number.NaN;
   if (!Number.isFinite(at)) return "";
   const minutes = Math.floor(Math.max(0, nowMs - at) / 60_000);
   if (minutes < 1) return "read just now";

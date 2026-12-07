@@ -48,7 +48,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (!responses.has(key))
     return Response.json({ error: "missing" }, { status: 404 });
   return Response.json(responses.get(key));
-}) as typeof fetch;
+});
 
 let dialog: Promise<typeof import("../client/task/rust-task")> | undefined;
 const load = () => {
@@ -1615,7 +1615,7 @@ test("a retried round with an unrecorded attempt keeps its total unknown and nam
     held: false,
     stateSinceMs: null,
     now: Date.now(),
-  })[1]!;
+  })[1];
   const tip = working.segments.find(
     (segment) => segment.label === "Working round 2 · in progress",
   )!.hint;

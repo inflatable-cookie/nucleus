@@ -341,9 +341,9 @@ console.log(JSON.stringify({
         const releases = join(builds, "releases");
         const entries = await readdir(releases);
         assert.equal(entries.length, 1);
-        assert.match(entries[0]!, /^\.stage-/);
+        assert.match(entries[0], /^\.stage-/);
         assert.equal(
-          await readFile(join(releases, entries[0]!, "sentinel"), "utf8"),
+          await readFile(join(releases, entries[0], "sentinel"), "utf8"),
           "foreign staging",
         );
         assert.deepEqual(

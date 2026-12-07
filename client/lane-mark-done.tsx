@@ -12,7 +12,7 @@ import {
   row,
   type Colors,
 } from "./controls";
-import { roles, type as type } from "./design";
+import { roles, type } from "./design";
 
 /** The lane facts a mark-done confirmation needs: its plans and its live work. */
 export type MarkDoneLane = Pick<

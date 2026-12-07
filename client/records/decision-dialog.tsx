@@ -81,7 +81,7 @@ export function DecisionDialog({
   const answerAnchor = useRef<ViewInstance | null>(null);
   const decisionDetailQuery = useQuery({
     queryKey: ["nucleus", "decision", openDecisionId, project],
-    queryFn: () => fetchDecision({ ...scope, id: openDecisionId! }),
+    queryFn: () => fetchDecision({ ...scope, id: openDecisionId }),
     enabled: Boolean(openDecisionId),
     refetchInterval: live ? false : 4000,
   });

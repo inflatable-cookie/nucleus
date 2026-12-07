@@ -385,7 +385,7 @@ export function profileCompatibility(
         )
       : null;
   const carried =
-    optionProblem && entry ? optionCarriedBy(entry, optionProblem[1]!) : null;
+    optionProblem && entry ? optionCarriedBy(entry, optionProblem[1]) : null;
   const optionReason =
     carried && entry && optionProblem
       ? `${vocabulary.label}'s ${launch.model} has no ${CANONICAL_OPTION_DEFINITIONS[carried].label.toLowerCase()} ${canonicalOptionValueLabel(
@@ -393,8 +393,8 @@ export function profileCompatibility(
           canonicalOptionValue(
             entry.options![carried]!,
             carried,
-            launch.featureValues?.[optionProblem[1]!],
-          ) ?? launch.featureValues?.[optionProblem[1]!],
+            launch.featureValues?.[optionProblem[1]],
+          ) ?? launch.featureValues?.[optionProblem[1]],
         )}`
       : null;
   const reason = answer.available
@@ -490,6 +490,6 @@ function hostReason(
       ? `${label}'s ${values.model} has no option ${option[1]}`
       : option[2] === "needs a boolean value"
         ? `${label}'s ${values.model} option ${option[1]} needs on or off`
-        : `${label}'s ${values.model} option ${option[1]} has no value ${String(values.featureValues?.[option[1]!])}`;
+        : `${label}'s ${values.model} option ${option[1]} has no value ${String(values.featureValues?.[option[1]])}`;
   return problem.replace("this host", label);
 }

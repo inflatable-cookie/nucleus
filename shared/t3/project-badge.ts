@@ -137,8 +137,8 @@ export function projectBadgeMonogram(title: string): string {
   const second =
     characters.slice(1).find((character) => /\p{N}/u.test(character)) ??
     (runs.length > 1
-      ? Array.from(runs[runs.length - 1] ?? "")[0]
-      : characters[characters.length - 1]) ??
+      ? Array.from(runs.at(-1) ?? "")[0]
+      : characters.at(-1)) ??
     head;
   return Array.from(`${head}${second}`.toUpperCase()).slice(0, 2).join("");
 }
@@ -270,7 +270,7 @@ function unambiguousBadgeForRoot(
 ): ProjectBadge | null {
   const matches = active.filter((candidate) => candidate.root === root);
   if (matches.length !== 1) return null;
-  return projectBadgeFor(matches[0]!.project);
+  return projectBadgeFor(matches[0].project);
 }
 
 /**
@@ -338,7 +338,7 @@ export function matchRepositoryBadges(input: {
 export function isDarkSurface(hex: string): boolean {
   const match = /^#([0-9a-f]{6})$/i.exec(hex.trim());
   if (!match) return true;
-  const value = parseInt(match[1]!, 16);
+  const value = Number.parseInt(match[1], 16);
   const channel = (shift: number) => {
     const c = ((value >> shift) & 0xff) / 255;
     return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
@@ -370,9 +370,9 @@ export function oklchToRgbChannels(oklch: string): {
 } {
   const match = OKLCH_PATTERN.exec(oklch.trim());
   if (!match) throw new Error(`Unsupported OKLCH colour: ${oklch}`);
-  const light = parseFloat(match[1]!) / 100;
-  const chroma = parseFloat(match[2]!);
-  const hue = (parseFloat(match[3]!) * Math.PI) / 180;
+  const light = Number.parseFloat(match[1]) / 100;
+  const chroma = Number.parseFloat(match[2]);
+  const hue = (Number.parseFloat(match[3]) * Math.PI) / 180;
   const a = chroma * Math.cos(hue);
   const b = chroma * Math.sin(hue);
   const l = Math.pow(light + 0.3963377774 * a + 0.2158037573 * b, 3);

@@ -19,7 +19,6 @@ import { z } from "zod";
 import { readLiveFrames, type LiveFrame } from "./live-channel";
 import {
   compareRustTasksForColumn,
-  rustCardAgeAt,
   rustColumns,
   sortRustQueueTasks,
   type RustBoardView,

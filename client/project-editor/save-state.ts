@@ -1,5 +1,5 @@
 import { errorText } from "../error-text";
-import React, { useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useSectionAutoSave } from "../controls";
 import { withoutHostPaths } from "../project-helpers";
 import type { SaveOp } from "./types";

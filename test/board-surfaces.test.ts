@@ -52,7 +52,7 @@ const parentOf = (ui: Ui, label: string) => {
   const target = ui.get(label);
   return ui
     .ofType("View")
-    .find((node) => node.children.includes(target)) as HostNode | undefined;
+    .find((node) => node.children.includes(target));
 };
 
 for (const [name, palette] of [
@@ -62,7 +62,7 @@ for (const [name, palette] of [
   test(`the ${name} roles derive hover, selected and hairline from the theme foreground`, async () => {
     const { roles, toneSurface, wash, hoverSurface, selectedSurface } =
       await design();
-    const r = roles(palette as never);
+    const r = roles(palette);
     assert.equal(r.canvas, palette.surface0);
     assert.equal(r.section, palette.surface1);
     assert.equal(r.raised, palette.surface2);

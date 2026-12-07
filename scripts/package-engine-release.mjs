@@ -93,7 +93,7 @@ export async function packageEngineRelease(out, source = root) {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   const args = process.argv.slice(2);
   const [out, flag, source] = args;
   if (!out || !isAbsolute(out) ||

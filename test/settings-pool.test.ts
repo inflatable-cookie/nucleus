@@ -33,7 +33,7 @@ const loadBundle = async () => {
       packages: "external",
       write: false,
     })
-  ).outputFiles[0]!.text;
+  ).outputFiles[0].text;
   const compiled = { exports: {} as SettingsModule };
   new Function("require", "module", "exports", bytes)(
     createRequire(import.meta.url),
@@ -165,7 +165,7 @@ function setSettingsWidth(ui: ReturnType<typeof mount>, width: number) {
 }
 
 function selectSettingsTab(ui: ReturnType<typeof mount>, label: string) {
-  const tab = (ui.get("Settings sections") as Node).children.find(
+  const tab = (ui.get("Settings sections")).children.find(
     (node): node is Node =>
       typeof node !== "string" && node.props.accessibilityLabel === label,
   );
@@ -180,7 +180,7 @@ function screenTree(
   onUsage?: (input: unknown) => void,
 ) {
   const invoke = async (method: string, input: unknown) => {
-    if (method === "rust.profile-usage") return usageOf(state as Record<string, unknown>);
+    if (method === "rust.profile-usage") return usageOf(state);
     if (method === "queue.ui-snapshot") return state;
     if (method === "queue.capacity-state") return capacityAuthorityState();
     if (method === "queue.usage") {
@@ -353,7 +353,7 @@ test("the bundled dark Settings screen adds a project override from the picker a
   let hold: Promise<void> | null = null,
     failRemove = false;
   const invoke = async (method: string, input: unknown) => {
-    if (method === "rust.profile-usage") return usageOf(state as Record<string, unknown>);
+    if (method === "rust.profile-usage") return usageOf(state);
     if (method === "queue.ui-snapshot") return state;
     if (method === "backup.list") return { snapshots: [], localError: null };
     if (method === "queue.capacity-state") return capacityAuthorityState();
@@ -550,14 +550,14 @@ test("the bundled dark Settings screen adds a project override from the picker a
     await waitFor(
       () =>
         !Object.keys(
-          state.projectLimitOverrides as Record<string, number>,
+          state.projectLimitOverrides,
         ).includes("project-a") && !ui.query("Remove the Project-A override"),
       "the locked removal",
     );
     await new Promise((resolve) => setTimeout(resolve, 800));
     assert.ok(
       !Object.keys(
-        state.projectLimitOverrides as Record<string, number>,
+        state.projectLimitOverrides,
       ).includes("project-a"),
       "no edit typed during Remove recreates the override",
     );
@@ -579,14 +579,14 @@ test("the bundled dark Settings screen adds a project override from the picker a
     await waitFor(
       () =>
         !Object.keys(
-          state.projectLimitOverrides as Record<string, number>,
+          state.projectLimitOverrides,
         ).includes("project-a") && !ui.query("Remove the Project-A override"),
       "the removal",
     );
     await new Promise((resolve) => setTimeout(resolve, 800));
     assert.ok(
       !Object.keys(
-        state.projectLimitOverrides as Record<string, number>,
+        state.projectLimitOverrides,
       ).includes("project-a"),
       "no pending edit recreates the override after Remove",
     );
@@ -662,7 +662,7 @@ async function mountRevisionedLimits() {
   const writes: unknown[] = [];
   const revision = () => `limits-${writes.length}`;
   const invoke = async (method: string, input: unknown) => {
-    if (method === "rust.profile-usage") return usageOf(board() as Record<string, unknown>);
+    if (method === "rust.profile-usage") return usageOf(board());
     if (method === "queue.ui-snapshot") return board();
     if (method === "queue.capacity-state")
       return { revision: revision(), effective, changes: [] };
@@ -1029,14 +1029,14 @@ test("settings tabs show the short labels and keep full accessible names", async
     ),
   );
   await settle(() => ui.query("Settings sections") !== undefined);
-  const sections = ui.get("Settings sections") as Node;
+  const sections = ui.get("Settings sections");
   assert.equal(sections.type, "View", "one row of tabs, no scroller");
   assert.equal(sections.props.style.flexWrap, "nowrap", "the tabs never wrap");
   for (const [full, short] of [
     ["Profiles", "Profiles"],
     ["Dispatch limits", "Limits"],
   ]) {
-    const tab = ui.get(full) as Node;
+    const tab = ui.get(full);
     assert.ok(
       sections.children.some(
         (node) =>
@@ -1119,7 +1119,7 @@ test("Spec 052: a profile row shows a status only for a problem; a frontier prof
     statusDanger: "#f85149",
   };
   const invoke = async (method: string) => {
-    if (method === "rust.profile-usage") return usageOf(state as Record<string, unknown>);
+    if (method === "rust.profile-usage") return usageOf(state);
     if (method === "queue.ui-snapshot") return state;
     if (method === "backup.list") return { snapshots: [], localError: null };
     if (method === "queue.capacity-state") return capacityAuthorityState();
@@ -1258,7 +1258,7 @@ test("Subscriptions: a group row names only its state; its counts and pause sit 
     selectSettingsTab(ui, "Profiles");
     await settle(() => Boolean(ui.all(/^Pause /)[0]));
     assert.ok(
-      contains(ui.get("Subscriptions") as Node, "Pause subscription"),
+      contains(ui.get("Subscriptions"), "Pause subscription"),
       "the groups sit in the Subscriptions section on Profiles",
     );
     assert.doesNotMatch(ui.text(), /recent ·/, "no counts on the row");
@@ -1360,7 +1360,7 @@ test("a problem shows an unboxed warning glyph; needing a request shows no glyph
   try {
     selectSettingsTab(ui, "Profiles");
     await settle(() => ui.text().includes("Paused oracle"));
-    const node = ui.get("GLM 5.3 Flash: Subscription paused") as Node;
+    const node = ui.get("GLM 5.3 Flash: Subscription paused");
     const icon = node.children.find(
       (child): child is Node =>
         typeof child !== "string" && child.props.name !== undefined,
@@ -1577,7 +1577,7 @@ test("Name shares the first row with Duplicate and Remove, with no caption above
   try {
     for (const width of [688, 390]) {
       layoutEditor(ui, width);
-      const nameRow = ui.get("Profile name row") as Node;
+      const nameRow = ui.get("Profile name row");
       assert.equal(
         nameRow.props.style.flexWrap,
         "nowrap",
@@ -1600,7 +1600,7 @@ test("Name shares the first row with Duplicate and Remove, with no caption above
         false,
         "no separate Name caption",
       );
-      const editor = ui.get("Live model editor") as Node;
+      const editor = ui.get("Live model editor");
       assert.equal(
         columns(editor)[0],
         nameRow,
@@ -1616,7 +1616,7 @@ test("Subscription takes its own row, Weight shares the Capability row, and the 
   const { ui, saved } = await openEditor();
   try {
     layoutEditor(ui, 688);
-    const dispatchRow = ui.get("Profile dispatch row") as Node;
+    const dispatchRow = ui.get("Profile dispatch row");
     assert.ok(contains(dispatchRow, "Subscription"));
     assert.equal(contains(dispatchRow, "Weight help"), false, "Weight left the Subscription row");
     assert.equal(ui.query("Decrease weight for Live model"), undefined);
@@ -1653,7 +1653,7 @@ test("Subscription takes its own row, Weight shares the Capability row, and the 
         (value) =>
           value &&
           typeof value === "object" &&
-          ("byRequest" in (value as object) || "cost" in (value as object)),
+          ("byRequest" in (value) || "cost" in (value)),
       ),
       false,
       "no write carries a retired field",
@@ -1780,7 +1780,7 @@ test("a long profile name keeps Duplicate and Remove on the Name row", async () 
   const { ui } = await openEditor(name);
   try {
     layoutEditor(ui, 358, name);
-    const nameRow = ui.get("Profile name row") as Node;
+    const nameRow = ui.get("Profile name row");
     assert.equal(
       nameRow.props.style.flexWrap,
       "nowrap",
@@ -1796,7 +1796,7 @@ test("a long profile name keeps Duplicate and Remove on the Name row", async () 
 test("a stop slider is one continuous track with stops and labels placed at their own positions", async () => {
   const { ui } = await openEditor();
   try {
-    const slider = ui.get(/^Weight slider, /) as Node;
+    const slider = ui.get(/^Weight slider, /);
     const nodes = slider.children.filter(
       (child): child is Node => typeof child !== "string",
     );

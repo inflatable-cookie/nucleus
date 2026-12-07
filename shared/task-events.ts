@@ -27,7 +27,7 @@ export const lowValueActivityKinds: ReadonlySet<string> = new Set([
 
 /** Events keep their original kind and payload; this label is only the human-facing summary. */
 export function eventKindLabel(kind: string): string {
-  return kind.replaceAll("_", " ").replace(/(^|\s)\w/g, value => value.toUpperCase());
+  return kind.replaceAll("_", " ").replaceAll(/(^|\s)\w/g, value => value.toUpperCase());
 }
 
 /**

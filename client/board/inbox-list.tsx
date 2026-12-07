@@ -20,7 +20,6 @@ import {
   triageCards,
   rustTriageStates,
   type TriageFilter,
-  type InboxView,
 } from "../../shared/inbox-board";
 import { openScopeLanes } from "../../shared/project-scope";
 import type { ProjectBadge } from "../../shared/t3/project-badge";
@@ -35,7 +34,7 @@ import {
   CardProject,
   DecisionCard,
 } from "./cards";
-import { LeadProjectEyebrow, TriageLeadCard } from "./triage-lead-card";
+import { TriageLeadCard } from "./triage-lead-card";
 import { PageSentinel, pageLabel } from "./page-sentinel";
 import { space, type as typeScale } from "../design";
 import type { BoardView } from "./inbox-menu";

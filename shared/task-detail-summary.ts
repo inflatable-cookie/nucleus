@@ -30,7 +30,7 @@ export function clipText(text: string, max: number): string {
 
 /** The first sentence of a longer report, collapsed to one line and bounded. */
 export function firstSentence(text: string | null | undefined, max = REPORT_HEADLINE_MAX): string {
-  const flat = (text ?? "").replace(/\s+/g, " ").trim();
+  const flat = (text ?? "").replaceAll(/\s+/g, " ").trim();
   if (!flat) return "";
   const end = flat.search(/[.!?](?=\s|$)/);
   return clipText(end > 0 ? flat.slice(0, end + 1) : flat, max);
@@ -41,7 +41,7 @@ export function firstSentence(text: string | null | undefined, max = REPORT_HEAD
  * back to the first sentence of its summary, so old runs stay readable.
  */
 export function reportHeadline(completion: { headline?: string | null; summary?: string | null } | null | undefined): string {
-  const own = (completion?.headline ?? "").replace(/\s+/g, " ").trim();
+  const own = (completion?.headline ?? "").replaceAll(/\s+/g, " ").trim();
   return own ? clipText(own, REPORT_HEADLINE_MAX) : firstSentence(completion?.summary);
 }
 
@@ -129,12 +129,12 @@ export function taskOverviewWait(waitState: WaitStateView | null | undefined, ne
     ? `${next.activeRun.role === "worker" ? "Worker" : `${next.activeRun.role.charAt(0).toUpperCase()}${next.activeRun.role.slice(1)}`} ${next.activeRun.profileName ?? next.activeRun.agentId ?? "agent"} is working.`
     : "";
   const stopRow = stop ? { kind: stop.kind, reason: stop.reason, detail: stop.detail, since: stop.since } : null;
-  const stopDetail = stop ? clipText((stop.detail || stop.reason).replace(/\s+/g, " ").trim(), 400) : "";
+  const stopDetail = stop ? clipText((stop.detail || stop.reason).replaceAll(/\s+/g, " ").trim(), 400) : "";
   if (waitState) return {
     state: waitStateLabels[waitState.state],
     owner: waitOwnerLabel(waitState.owner),
     nextAction: waitState.nextAction,
-    detail: stopDetail || clipText((waitState.reason ?? "").replace(/\s+/g, " ").trim(), 400),
+    detail: stopDetail || clipText((waitState.reason ?? "").replaceAll(/\s+/g, " ").trim(), 400),
     actor,
     stop: stopRow,
   };

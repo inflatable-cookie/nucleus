@@ -1,6 +1,5 @@
 import React, { type ReactNode, useEffect, useState } from "react";
 import {
-  Modal,
   Pressable,
   ScrollView,
   Text,
@@ -38,14 +37,11 @@ import {
   type RoadmapStep,
 } from "../shared/planning-tab";
 import { decisionAge } from "../shared/pipeline-board";
-import { formatTelemetryDuration } from "../shared/telemetry";
 import {
   ActionButton,
   Button,
   Dialog,
-  Field,
   PaneSurfaceContext,
-  SurfacePress,
   controlFrame,
   controlText,
   muted,
@@ -55,14 +51,11 @@ import {
 } from "./controls";
 import { MarkDoneConfirm, ReopenHelp } from "./lane-mark-done";
 import {
-  overlay,
   radius,
   roles,
   space,
   toneWash,
-  touchTarget,
   type,
-  type as typeScale,
 } from "./design";
 import { type ProjectActivity } from "../shared/project-activity";
 import {

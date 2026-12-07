@@ -25,7 +25,7 @@ const dark = {
 const c = dark as never;
 
 const escapeRegExp = (value: string) =>
-  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 
 /**
  * nucleus#1546: the Planning menu entry counts the open lanes in scope through

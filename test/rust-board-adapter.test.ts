@@ -287,7 +287,7 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
       });
       projects.projects.Orbit_Main.plannerClaim = undefined;
       revisions.projects = (revisions.projects ?? 1) + 1;
-      return json(views.projects!());
+      return json(views.projects());
     }
     if (path === "/settings/projects/Orbit_Main/removal") {
       const project = projects.projects.Orbit_Main;
@@ -340,9 +340,9 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
       from.repositories = from.repositories.filter(
         (candidate) => candidate !== repo,
       );
-      all[body.toProject]!.repositories.push(repo);
+      all[body.toProject].repositories.push(repo);
       revisions.projects = (revisions.projects ?? 1) + 1;
-      return json(views.projects!());
+      return json(views.projects());
     }
     const domain = /^\/settings\/(\w+)$/.exec(path)?.[1];
     if (domain && init?.method === "PUT") {
@@ -363,10 +363,10 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
       if (domain === "projects") projects = body.value;
       revisions[domain] = (revisions[domain] ?? 1) + 1;
     }
-    if (domain) return json(views[domain]!());
+    if (domain) return json(views[domain]());
     const [, project, collection] =
       /^\/planning\/([^/]+)\/(plan|items|decisions|milestones)$/.exec(
-        path.split("?")[0]!,
+        path.split("?")[0],
       ) ?? [];
     if (
       project &&
@@ -382,7 +382,7 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
     const [, laneProject, laneKey, laneAction] =
       /^\/planning\/([^/]+)\/lanes\/([^/]+)(?:\/(status))?$/.exec(path) ?? [];
     if (laneProject && laneKey && laneByProject[laneProject]?.key === laneKey) {
-      const lane = laneByProject[laneProject]!;
+      const lane = laneByProject[laneProject];
       const input = JSON.parse(String(init?.body));
       if (init?.method === "PUT" && !laneAction) {
         if (input.version !== lane.version) {
@@ -647,8 +647,8 @@ test("an open usage picker retains its draft across expiry and resolves on Done 
           assert.ok(ui.query("Usage level slider, Normal"));
         } else {
           assert.equal(saves.length, 1);
-          assert.equal(saves[0]!.level, "high");
-          assert.equal(saves[0]!.until, selected.toISOString());
+          assert.equal(saves[0].level, "high");
+          assert.equal(saves[0].until, selected.toISOString());
           finishSave?.();
           for (let i = 0; i < 10; i++) await Promise.resolve();
           assert.ok(ui.query("Usage level slider, Normal"), "deferred projection applies after the save settles");
@@ -678,7 +678,7 @@ test("the board snapshot carries the engine's settings and its dispatch mode", a
     ],
   );
   assert.deepEqual(
-    board.projects[0]!.repositories.map((repo) => repo.origin),
+    board.projects[0].repositories.map((repo) => repo.origin),
     ["example/orbit", "example/orbit-docs"],
   );
   assert.deepEqual(board.projectLimitOverrides, {
@@ -1053,7 +1053,7 @@ test("Rust Settings opens an adapter project without requesting owner candidates
         value.name === method,
     );
     if (!contract) throw new Error(`Unknown RPC ${method}`);
-    return adapter.rpc(contract as never, input as never);
+    return adapter.rpc(contract as never, input);
   };
   const h = React.createElement;
   const { QueueSettingsScreen } = await import("../client/settings-screen");
@@ -1189,12 +1189,12 @@ test("a profile write keeps the engine's fields this client does not know", asyn
     weight: "more",
   });
   assert.equal(result.entry?.group, "team-b");
-  const written = fake.writes[0]!.body.value as {
+  const written = fake.writes[0].body.value as {
     profiles: Array<Record<string, unknown>>;
   };
-  assert.equal(written.profiles[0]!.unrated, true);
-  assert.equal(written.profiles[0]!.providerInstanceId, "codex-1");
-  assert.deepEqual(written.profiles[0]!.selection, {
+  assert.equal(written.profiles[0].unrated, true);
+  assert.equal(written.profiles[0].providerInstanceId, "codex-1");
+  assert.deepEqual(written.profiles[0].selection, {
     id: "w",
     provider: "codex",
     model: "m",
@@ -1434,7 +1434,7 @@ test("Projects shows and clears the claimed planner when another thread is most 
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
   const key = projectKey("Orbit_Main");
   const entry = async () =>
-    (await adapter.rpc(contract_projectSettings, { project: key })).projects[0]!;
+    (await adapter.rpc(contract_projectSettings, { project: key })).projects[0];
   assert.equal((await entry()).project.planner?.agentId, "claimed-thread");
   assert.equal((await entry()).plannerLive, true);
   await adapter.rpc(contract_projectSetPlanner, {
@@ -1449,7 +1449,7 @@ test("a full-length Rust project name round-trips through the board and Settings
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
   const entry = (await adapter.rpc(contract_projectSettings, { project: "lantern" }))
-    .projects[0]!;
+    .projects[0];
   const name = "x".repeat(238) + "é";
   await adapter.rpc(contract_projectUpsert, {
     key: entry.project.key,
@@ -1500,7 +1500,7 @@ test("the archive control writes the Projects domain and decodes current or unav
     .body.value as {
     projects: Record<string, { archived: boolean }>;
   };
-  assert.equal(projects.projects.Orbit_Main!.archived, true);
+  assert.equal(projects.projects.Orbit_Main.archived, true);
   const archivedSettings = await adapter.rpc(contract_projectSettings, {
     project: projectKey("Orbit_Main"),
   });
@@ -2272,7 +2272,7 @@ test("Rust board loads scoped collections on entry and shares them across views"
   await wait(
     new RegExp(
       projectKey("Orbit_Main") +
-        '.*"needs":1.*Which path should we take.*"leads":1,"lanes":\\["Delivery"\\]',
+        String.raw`.*"needs":1.*Which path should we take.*"leads":1,"lanes":\["Delivery"\]`,
     ),
   );
   const scopedReads = [
@@ -3168,7 +3168,7 @@ test("a board click and action address the selected project's colliding decision
         path,
       );
     if (!match) return fake.fetcher(url, init);
-    const project = match[1]!;
+    const project = match[1];
     calls.push(path);
     if (match[2] === "decisions") {
       if (match[4] === "answer")
@@ -3422,7 +3422,7 @@ test("a fresh Rust board opens promoted and dropped items from the Closed filter
     String(ui.all(/^Papercut: /)[0]?.props.accessibilityLabel),
     /^Papercut: Dropped cut, Status: Dropped · completed$/,
   );
-  ui.all(/^Papercut: Fixed, Status: Promoted$/)[0]!.props.onPress();
+  ui.all(/^Papercut: Fixed, Status: Promoted$/)[0].props.onPress();
   await waitFor(() => Boolean(ui.query("State: Promoted")), 4000, "promoted detail");
   assert.ok(ui.query("Open task finished"), "the linked task card");
   await press("Papercut: Dropped cut, Status: Dropped · completed");
@@ -3719,7 +3719,7 @@ test("the board reads, edits, and closes the selected project's lane when keys c
   await visible("Task detail");
   assert.match(ui.text(), /lantern#2/);
   assert.match(ui.text(), /Lantern work/);
-  ui.query("Close task")!.props.onPress();
+  ui.query("Close task").props.onPress();
 
   ui.press("Edit the Lantern delivery document");
   await visible("Lane document text");

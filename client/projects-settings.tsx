@@ -2,7 +2,7 @@ import { useArchiveProject } from "./project-selector-actions";
 import { errorText } from "./error-text";
 import React, { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View, type ViewInstance } from "react-native";
-import { Icon, useRpc } from "./shell";
+import { Icon } from "./shell";
 import {
   Button,
   Field,
@@ -19,11 +19,9 @@ import { Popover } from "./popover";
 import { formatLocalDateTime } from "../shared/date-time";
 import { ProjectEditor, type ProjectEditActions } from "./project-editor";
 import {
-  folderName,
   withoutHostPaths,
   } from "./project-helpers";
 import {
-  type Project,
   type ProjectArchiveAudit,
   type ProjectSettings,
   type ProjectSettingsRow,

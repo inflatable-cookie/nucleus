@@ -16,7 +16,6 @@ import {
   type RustApi,
   type RustDispatch,
   type RustDispatchMode,
-  type RustProject,
   type RustProjects,
   type RustRepository,
 } from "./rust-api";
@@ -73,7 +72,7 @@ export function projectId(key: string) {
   if (!/^(?:[0-9a-f]{2}){1,240}$/.test(hex))
     throw new Error("Invalid encoded project key.");
   const id = String.fromCharCode(
-    ...(hex.match(/../g) ?? []).map((pair) => parseInt(pair, 16)),
+    ...(hex.match(/../g) ?? []).map((pair) => Number.parseInt(pair, 16)),
   );
   if (!/^(?!\.{1,2}$)[a-zA-Z0-9._-]+$/.test(id) || projectKey(id) !== key)
     throw new Error("Invalid encoded project key.");
@@ -365,7 +364,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
           ]);
         }),
       ),
-    } as api.UiBoard;
+    };
   }
 
   const plannerRevisions = new Map<string, string>();

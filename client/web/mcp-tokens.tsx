@@ -68,7 +68,7 @@ async function copyToClipboard(value: string): Promise<boolean> {
       textarea.setAttribute("readonly", "");
       textarea.style.position = "fixed";
       textarea.style.opacity = "0";
-      document.body.appendChild(textarea);
+      document.body.append(textarea);
       textarea.select();
       const copied = document.execCommand("copy");
       document.body.removeChild(textarea);
@@ -204,7 +204,7 @@ export function McpTokensSettings({
       const settled = settlePending(pending, fresh);
       setPendingReconcile(settled.nextPending);
       setNotice(settled.nextPending ? null : settled.notice);
-    } catch (readFailure) {
+    } catch (error) {
       if (
         pending.kind === "revoke" &&
         createdToken?.id === pending.tokenId
@@ -212,7 +212,7 @@ export function McpTokensSettings({
         // Never keep a potentially-revoked plaintext secret displayed as active.
         setCreatedToken(null);
       }
-      const message = errorText(readFailure);
+      const message = errorText(error);
       setPendingReconcile(
         pending.kind === "create"
           ? { ...pending, status: "refresh-failed", readError: message }
@@ -263,14 +263,14 @@ export function McpTokensSettings({
         ...(prev ?? []).filter((entry) => entry.id !== metadata.id),
       ]);
       void tokensQuery.refetch().catch(() => undefined);
-    } catch (failure) {
-      if (isRustRefusal(failure)) {
-        setNotice({ tone: "danger", text: errorText(failure) });
+    } catch (error) {
+      if (isRustRefusal(error)) {
+        setNotice({ tone: "danger", text: errorText(error) });
       } else {
         await reconcileWrite({
           kind: "create",
           name: trimmed,
-          detail: errorText(failure),
+          detail: errorText(error),
           knownIdsBefore,
           status: "refresh-failed",
         });
@@ -295,16 +295,16 @@ export function McpTokensSettings({
         (prev ?? []).map((entry) => (entry.id === revoked.id ? revoked : entry)),
       );
       void tokensQuery.refetch().catch(() => undefined);
-    } catch (failure) {
-      if (isRustRefusal(failure)) {
-        setNotice({ tone: "danger", text: errorText(failure) });
+    } catch (error) {
+      if (isRustRefusal(error)) {
+        setNotice({ tone: "danger", text: errorText(error) });
         void tokensQuery.refetch().catch(() => undefined);
       } else {
         await reconcileWrite({
           kind: "revoke",
           tokenId: token.id,
           tokenName: token.name,
-          detail: errorText(failure),
+          detail: errorText(error),
           readError: "",
         });
       }

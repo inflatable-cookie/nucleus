@@ -43,7 +43,7 @@ export function ProjectManagementView({project,c,onClose,onRemoved,rpc}:{rpc:Pro
   const recordCount = (preview?.items.length ?? 0) + checkoutCleanups.length;
   useEffect(()=>{
     let alive=true;setPreview(null);setError('');setConfirming(false);setLoading(true);
-    void previewRpc({key}).then(value=>{if(alive)setPreview(value)}).catch(err=>{if(alive)setError(message(err))}).finally(()=>{if(alive)setLoading(false)});
+    void previewRpc({key}).then(value=>{if(alive)setPreview(value)}).catch(error_=>{if(alive)setError(message(error_))}).finally(()=>{if(alive)setLoading(false)});
     return ()=>{alive=false};
   },[key,refresh]);
   const run=async()=>{
@@ -53,7 +53,7 @@ export function ProjectManagementView({project,c,onClose,onRemoved,rpc}:{rpc:Pro
     try {
       await removeRpc({key,version:preview.project.version,digest:preview.digest,reason:reason.trim()});
       onRemoved();
-    }catch(err){setError(message(err))}finally{setBusy(false)}
+    }catch(error_){setError(message(error_))}finally{setBusy(false)}
   };
   const blocked=Boolean(preview?.items.some(item=>['qa','submission','operation'].includes(item.kind)));
   const overLimit=Boolean(preview&&preview.tasks.length>256);

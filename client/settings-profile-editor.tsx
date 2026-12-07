@@ -44,7 +44,6 @@ import type {
   HostCatalog,
   HostFeature,
   HostModel,
-  HostProvider,
 } from "../shared/host";
 import type {
   PoolEntry,
@@ -65,7 +64,6 @@ import {
   profileUsage,
   withCanonicalOption,
   levelLabel,
-  modelWords,
   namedProvider,
   plainWords,
   profileDraft,
@@ -609,7 +607,7 @@ export function ProfileEditor({
         : {}),
     });
   const featureValue = (feature: HostFeature) =>
-    Object.prototype.hasOwnProperty.call(draft.featureValues, feature.id)
+    Object.hasOwn(draft.featureValues, feature.id)
       ? draft.featureValues[feature.id]
       : feature.value;
   const setFeature = (feature: HostFeature, value: unknown) =>

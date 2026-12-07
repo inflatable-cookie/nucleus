@@ -1,6 +1,5 @@
 import type { LaneView } from "../shared/schema/lanes";
 import type { Lead } from "../shared/schema/leads";
-import type { Project } from "../shared/schema/projects";
 import type { ProjectPlan } from "../shared/schema/plans";
 import { test } from "node:test";
 import assert from "node:assert/strict";

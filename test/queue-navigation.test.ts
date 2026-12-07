@@ -87,9 +87,9 @@ test("Settings keeps shared sections and the operator GitHub section behind the 
 });
 
 test("Backups and Telemetry are not Settings sections", () => {
-  const sectionIds: readonly string[] = settingsViews.map((view) => view.id);
-  assert.equal(sectionIds.includes("backups"), false);
-  assert.equal(sectionIds.includes("telemetry"), false);
+  const sectionIds: readonly string[] = new Set(settingsViews.map((view) => view.id));
+  assert.equal(sectionIds.has("backups"), false);
+  assert.equal(sectionIds.has("telemetry"), false);
 });
 
 test("open-task predicate keeps terminal tasks with either origin error", async () => {

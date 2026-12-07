@@ -172,7 +172,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
   ) =>
     setPendingOverrideRemovals((prev) => {
       if (phase === null) {
-        if (!Object.prototype.hasOwnProperty.call(prev, projectKey))
+        if (! Object.hasOwn(prev, projectKey))
           return prev;
         const { [projectKey]: _, ...rest } = prev;
         return rest;
@@ -203,9 +203,9 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
     setRemovalPhase(value.projectKey, "saving");
     try {
       await setProjectLimit(value);
-    } catch (failure) {
+    } catch (error_) {
       setRemovalPhase(value.projectKey, null);
-      throw failure;
+      throw error_;
     }
     setRemovalPhase(value.projectKey, "refreshing");
     try {
@@ -216,9 +216,9 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
       await queryClient.invalidateQueries({
         queryKey: ["nucleus", "project-settings"],
       });
-    } catch (refreshFailure) {
+    } catch (error_) {
       setError(
-        `Override removed, but refresh failed: ${errorText(refreshFailure)}`,
+        `Override removed, but refresh failed: ${errorText(error_)}`,
       );
     } finally {
       setRemovalPhase(value.projectKey, null);
@@ -238,8 +238,8 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
         exact: true,
       });
       return true;
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
       return false;
     } finally {
       setBusy(false);

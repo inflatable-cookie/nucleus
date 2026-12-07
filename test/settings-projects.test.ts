@@ -27,14 +27,14 @@ const textOf = (node: HostNode | string): string => typeof node === 'string' ? n
 const repo = (origin: string, path = `/workspace/user/Dev/${origin.split('/')[1]}`) => ({ origin, path });
 function row(key: string, name: string, repos: Array<{ origin: string | null; path: string }>, extra: Partial<ProjectSettingsRow> = {}): ProjectSettingsRow {
   return {
-    project: { key, name, version: 1, repositories: repos, primary: repos[0]!, drain: null },
+    project: { key, name, version: 1, repositories: repos, primary: repos[0], drain: null },
     repositories: repos.map((repository, index) => ({ repository, primary: index === 0, settings: null })),
     slots: { value: 4, override: null }, plannerLive: null, plannerTicket: null, problems: [],
     ...extra,
-  } as ProjectSettingsRow;
+  };
 }
 const implicit = (origin: string, extra: Partial<ProjectSettingsRow> = {}) =>
-  row(`repo-${Buffer.from(origin).toString('hex').padEnd(20, '0').slice(0, 20)}`, origin.split('/')[1]!, [repo(origin)], extra);
+  row(`repo-${Buffer.from(origin).toString('hex').padEnd(20, '0').slice(0, 20)}`, origin.split('/')[1], [repo(origin)], extra);
 const settingsOf = (projects: ProjectSettingsRow[]): ProjectSettings => ({ defaultSlots: 4, projects });
 
 const board = { revision: 1, connected: true, hostId: 'host', paused: false, error: '', quiet: true, activeWorkers: 0, unsettled: 0, globalLimit: 32, projectLimit: 5,  tasks: [], profiles: [], pool: [], availability: [], assignments: {}, recentAssignments: {}, lanes: [], projects: [], projectLimitOverrides: {}, projectInFlightLimitOverrides: {}, projectCapacities: [], prStates: {}, usage: { level: 'normal', setLevel: 'normal', until: null, expired: false }, backup: { newestSnapshotAt: new Date().toISOString(), localError: null } };
@@ -237,7 +237,7 @@ test('archived project rows show current actor, reason and time, or unavailable 
   let revision = 1;
   let archived = false;
   let failAuditCommit = false;
-  let archives: Record<string, {
+  const archives: Record<string, {
     project: string;
     action: 'archive';
     actor: string;
@@ -361,7 +361,7 @@ test('archived project rows show current actor, reason and time, or unavailable 
   assert.match(ui.text(), /The actor, reason, and time of this archive could not be verified\./);
   assert.ok(ui.query('Archive audit help text'), 'the help button opens its explanation');
   assert.equal(alerts().length, 1, 'only the write refusal uses alert role');
-  assert.match(alerts()[0]!, /Couldn't archive Nucleus/);
+  assert.match(alerts()[0], /Couldn't archive Nucleus/);
 
   // 4. Subsequent clean restore works and clears the unavailable audit notice.
   failAuditCommit = false;

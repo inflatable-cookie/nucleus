@@ -144,7 +144,7 @@ const imported = (): NucleusProfile =>
     model: "opus",
     notes: "Kept from Paseo",
     featureValues: undefined,
-  }) as NucleusProfile;
+  });
 
 const profileUsage = {
   availability: [],
@@ -380,20 +380,20 @@ test("Settings Profiles keeps a draft on a refused save and names the reason", a
     );
     assert.equal(state.creates.length, 0);
     // A failure needs room: it takes its own line under the Name row, not a squeeze beside the field.
-    const failure = ui.get("Profile save status") as Node;
+    const failure = ui.get("Profile save status");
     assert.match(
       failure.children.join(""),
       /^Not saved: the profile store is unavailable/,
     );
     assert.equal(
-      labelsIn(ui.get("Profile name row") as Node).includes(
+      labelsIn(ui.get("Profile name row")).includes(
         "Profile save status",
       ),
       false,
       "the failure is off the Name row",
     );
     assert.equal(
-      labelsIn(ui.get("New profile editor") as Node).includes(
+      labelsIn(ui.get("New profile editor")).includes(
         "Profile save status",
       ),
       true,
@@ -415,7 +415,7 @@ test("Settings Profiles keeps a draft on a refused save and names the reason", a
       await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(ui.get("Profile save status").children.join(""), "Saved");
     assert.equal(
-      labelsIn(ui.get("Profile name row") as Node).includes(
+      labelsIn(ui.get("Profile name row")).includes(
         "Profile save status",
       ),
       true,
@@ -592,7 +592,7 @@ test("Profiles shows loading, an empty list, a catalog error, and long names wit
       model: "gpt-5",
       notes: "secret",
       featureValues: undefined,
-    } as NucleusProfile,
+    },
   ];
   const ui = mount(screenTree(long));
   try {
@@ -782,8 +782,8 @@ test("a refused Remove or Duplicate names the reason and keeps the profile", asy
   const state = fixture();
   // A canonical profile, so the duplicate passes the form's own check and reaches the store.
   state.profiles = [{ ...imported(), provider: "codex", model: "gpt-5" }];
-  let failRemove = true;
-  let failDuplicate = true;
+  const failRemove = true;
+  const failDuplicate = true;
   const ui = mount(
     h(QueryClientProvider, {
       client: new QueryClient({
@@ -944,7 +944,7 @@ test("task 1158: a profile shows one quiet icon naming the hosts it cannot run o
       provider: "codex",
       model: "gpt-5",
       notes: "",
-    } as NucleusProfile,
+    },
   ];
   state.compatibility = { hosts, rows };
   const ui = mount(screenTree(state));
@@ -1217,7 +1217,7 @@ test("nucleus#970: while the first catalog read is in flight, no row reads unava
       provider: "codex",
       model: "gpt-5",
       notes: "",
-    } as NucleusProfile,
+    },
   ];
   state.catalogAnswer = () => new Promise(() => {});
   const ui = mount(screenTree(state));
@@ -1247,10 +1247,10 @@ test("nucleus#1322: the model picker shows each model's name and its model ID, o
     ),
   );
   const pi = host.providers.find((provider) => provider.key === "pi")!;
-  pi.models[0]!.label = "Muse";
-  pi.models[1]!.label = "Deepseek";
+  pi.models[0].label = "Muse";
+  pi.models[1].label = "Deepseek";
   pi.models.push({
-    ...pi.models[1]!,
+    ...pi.models[1],
     id: "opencode/deepseek-v4.1-flash",
   });
   const claude = host.providers.find(
@@ -1269,21 +1269,21 @@ test("nucleus#1322: the model picker shows each model's name and its model ID, o
       provider: "pi",
       model: "opencode-go/deepseek-v4.1-flash",
       notes: "",
-    } as NucleusProfile,
+    },
     {
       id: "opus",
       name: "Opus",
       provider: "claude",
       model: "claude-opus-5-5",
       notes: "",
-    } as NucleusProfile,
+    },
     {
       id: "gone",
       name: "Retired",
       provider: "pi",
       model: "opencode-go/retired-1",
       notes: "",
-    } as NucleusProfile,
+    },
   ];
   const ui = mount(screenTree(state));
   const lines = (node: Node) =>
@@ -1311,7 +1311,7 @@ test("nucleus#1322: the model picker shows each model's name and its model ID, o
     );
     const trigger = ui.get(
       "Model, Deepseek, opencode-go/deepseek-v4.1-flash",
-    ) as Node;
+    );
     assert.deepEqual(
       lines(trigger),
       ["Deepseek", "opencode-go/deepseek-v4.1-flash"],
@@ -1324,7 +1324,7 @@ test("nucleus#1322: the model picker shows each model's name and its model ID, o
       ["Deepseek", "opencode/deepseek-v4.1-flash"],
     ]) {
       assert.deepEqual(
-        lines(ui.get(`Model: ${name}, ${id}`) as Node),
+        lines(ui.get(`Model: ${name}, ${id}`)),
         [name, id],
         `${id} shows its name and ID`,
       );
@@ -1335,12 +1335,12 @@ test("nucleus#1322: the model picker shows each model's name and its model ID, o
     ui.press("Edit Opus");
     await settle(() => Boolean(ui.query("Model, claude-opus-5-5")));
     assert.deepEqual(
-      lines(ui.get("Model, claude-opus-5-5") as Node),
+      lines(ui.get("Model, claude-opus-5-5")),
       ["claude-opus-5-5"],
       "a label equal to the ID shows once",
     );
     ui.press("Model, claude-opus-5-5");
-    assert.deepEqual(lines(ui.get("Model: claude-haiku-5-5") as Node), [
+    assert.deepEqual(lines(ui.get("Model: claude-haiku-5-5")), [
       "claude-haiku-5-5",
     ]);
     ui.press("Model, claude-opus-5-5");
@@ -1349,7 +1349,7 @@ test("nucleus#1322: the model picker shows each model's name and its model ID, o
     ui.press("Edit Retired");
     await settle(() => Boolean(ui.query("Model, opencode-go/retired-1")));
     assert.deepEqual(
-      lines(ui.get("Model, opencode-go/retired-1") as Node),
+      lines(ui.get("Model, opencode-go/retired-1")),
       ["opencode-go/retired-1"],
       "a model the host no longer reports shows its ID",
     );
@@ -1360,7 +1360,7 @@ test("nucleus#1322: the model picker shows each model's name and its model ID, o
 
 /** The track inside the usage strip labelled `label`. */
 const usageTrack = (ui: ReturnType<typeof mount>, label: string): Node => {
-  const container = ui.get(label) as Node;
+  const container = ui.get(label);
   const track = container.children.find(
     (child): child is Node => typeof child !== "string",
   );
@@ -1549,7 +1549,7 @@ for (const compact of [false, true])
       for (const name of ["Sol A", "Sol B", "Sol C"])
         assert.ok(ui.query(`Edit ${name}`), `${name} stays editable`);
       assert.match(
-        String((ui.get("Profiles help") as Node).props.accessibilityHint ?? ""),
+        String((ui.get("Profiles help")).props.accessibilityHint ?? ""),
         /full strip means that profile is busiest in the list.*up to its last 50 recorded/s,
         "the section help names the scale and sample window once",
       );
@@ -1688,7 +1688,7 @@ test("Settings Profiles creates a profile from the host catalog and shows the un
       featureValues: { web: false, permissions: "ask" },
     });
     assert.equal(
-      Object.prototype.hasOwnProperty.call(state.creates[0] as object, "notes"),
+      Object.hasOwn(state.creates[0] as object, "notes"),
       false,
       "notes stay stored and unsent",
     );
@@ -1718,7 +1718,7 @@ test("Settings Profiles creates a profile from the host catalog and shows the un
     assert.equal(latest.modeId, "plan");
     assert.equal(latest.thinkingOptionId, "low");
     assert.deepEqual(latest.featureValues, { web: true, permissions: "allow" });
-    assert.equal(Object.prototype.hasOwnProperty.call(latest, "notes"), false);
+    assert.equal(Object.hasOwn(latest, "notes"), false);
 
     assert.equal(
       ui.query("Provider map"),

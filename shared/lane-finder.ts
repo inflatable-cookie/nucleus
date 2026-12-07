@@ -80,7 +80,7 @@ export function planPosition(
   if (!entry) return null;
   const group = entries.filter((item) => item.horizon === entry.horizon);
   return {
-    horizon: entry.horizon as LaneHorizon,
+    horizon: entry.horizon,
     position: group.findIndex((item) => item.lane === lane) + 1,
     size: group.length,
   };

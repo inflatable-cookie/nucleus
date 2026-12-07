@@ -382,6 +382,6 @@ function main(argv) {
   return result.status ?? 1;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   process.exitCode = main(process.argv.slice(2));
 }

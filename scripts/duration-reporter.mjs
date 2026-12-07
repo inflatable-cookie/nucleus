@@ -63,7 +63,7 @@ export function flushFailureSummary(destination) {
 export function durationReporterArgs(tty = Boolean(process.stdout.isTTY)) {
   return [
     `--test-reporter=${tty ? "spec" : "tap"}`, "--test-reporter-destination=stdout",
-    `--test-reporter=${fileURLToPath(import.meta.url)}`, "--test-reporter-destination=/dev/null",
+    `--test-reporter=${import.meta.filename}`, "--test-reporter-destination=/dev/null",
   ];
 }
 
