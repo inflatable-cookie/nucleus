@@ -30,11 +30,11 @@ Dispatch, scope changes and outward actions need their own authority.
   the lane's current phase, and a gate at the front of the runway refuses
   admission until it passes. A task without `--lane` is a standalone task and a
   valid way to work.
-- Wakes arrive in this planner thread. Read lane wakeups in `attention_list`
-  (`laneWakeups`) or the running lane's runway, and milestone wakeups in
-  `milestone.get` or `attention_list`. A lane wake settles when you act on its
-  lane, through any lane command or a lane-tagged `task.add`. There is no
-  acknowledgement command.
+- Wakes arrive in this planner thread. Read lane wakeups on the running lane's
+  runway or via the MCP-only `attention_list` tool (`laneWakeups`), and
+  milestone wakeups in `milestone.get` or `attention_list`. A lane wake settles
+  when you act on its lane, through any lane command or a lane-tagged
+  `task.add`. There is no acknowledgement command.
 - Set `queue.dependsOn: ['other-project#N']` in the downstream task brief
   to order work across projects. Use task dependencies when replacing a legacy
   `peer_work` checkpoint or `wait` gate. To continue a lane in another
@@ -52,7 +52,7 @@ QA on a `release` milestone, record operator confirmation with
 `milestone.close [PROJECT] ID REVISION --outcome release_approved|held|redirected
 --reason TEXT` (`redirected` reopens).
 `milestone.cancel` cancels an open or failed milestone. See
-[Spec 075](../../docs/knowledge/specs/075-milestones.md).
+[Spec 075](https://github.com/inflatable-cookie/nucleus/blob/main/docs/knowledge/specs/075-milestones.md).
 
 ## Items and dispatch
 
@@ -105,15 +105,18 @@ preflight. `move`, `answer`, `cancel`, `amend`, `hold`, `release` and
 when Next offers it; `promote` and `demote` reorder a queued or capacity-waiting
 task. `watch REF` and `unwatch REF` control one queued completion notice.
 `done REF --reason TEXT` closes ordinary work or accepts an exact delivered
-report. `stage-report` reads an earlier phase's delivered report in this run's
-lane. The task's planner answers its work and retry questions and approves
-allowance extensions. See the [command list](../../docs/knowledge/specs/070-small-engine.md#commands).
+report. `stage-report` reads a delivered report from an earlier phase in this
+run's lane or a recorded prerequisite (`queue.dependsOn`); role prompts list
+each readable prerequisite or earlier-phase task once, on one line with its bound
+`stage-report` command. The task's planner answers its work and retry questions
+and approves allowance extensions. See the
+[command list](https://github.com/inflatable-cookie/nucleus/blob/main/docs/knowledge/specs/070-small-engine.md#commands).
 
 `checkout.cleanup` lists your open checkout obligations and `checkout.cleanup
 REF` reads one record. Record what you did with the files with
 `checkout.dispose REF --reason TEXT --retained-at LOCATION`, or `--removed` once
 they are gone; an acknowledgement leaves cleanup open. See the [checkout
-contract](../../docs/knowledge/contracts/orchestration.md#terminal-workspace-cleanup).
+contract](https://github.com/inflatable-cookie/nucleus/blob/main/docs/knowledge/contracts/orchestration.md#terminal-workspace-cleanup).
 
 ## Questions and notices
 

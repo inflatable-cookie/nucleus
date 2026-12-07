@@ -4,9 +4,13 @@ Status: assessed; sender unknown (2026-10-24)
 Tracking record: Nucleus papercut `3fdb066a-d012-4729-bf6a-03e943501c50`
 "Unexpected child termination under load has no proven sender" (v5). The
 papercut keeps the history and stays the owning record; this document bounds
-what its evidence can and cannot establish. The named Nucleus TypeScript paths
-describe this investigation. The [Rust custody contract](../contracts/orchestration.md#owned-tool-evidence)
-owns current process evidence.
+what its evidence can and cannot establish. The named Nucleus TypeScript paths describe the historical 2026-10-24
+investigation. Current engine shutdown (the five-second teardown limit, SIGKILL
+watchdog, `signal 9 (KILL)` supervisor record, and `ended unannounced` startup
+log) lives in the
+[service boundary](../contracts/service-boundary.md#process-and-data-ownership),
+and current process evidence lives in the
+[Rust custody contract](../contracts/orchestration.md#owned-tool-evidence).
 
 This is a source and retained-evidence reconciliation. It claims no cause, adds
 no Nucleus logger, guard, proof tuple or process-control code, and authorizes no
@@ -42,19 +46,19 @@ observation was never retained, not that it was checked and disproved.
 | 14 | Nucleus milestone QA `2b5183b3` failed 2 of 3155 tests at `273fa430`, both project-validation tests | Read-only store read of `project_qa_runs` (`state: failed`, exit 1; `failureIndexes`: 3155 tests, 2 failed, 36 skipped, `diagnosticsTruncated: true`; `failuresLog` names both: "project validation records a new argv digest after the command changes" — equal digests `dafc791d…` — and "project validation output past its limit keeps the tail and lets the exit code decide" — `null !== 0`); `host_run_records` outer run `settled`, `signal: null`, `timedOut: false`, no escaped descendants, no nested record | Both failing tests and their assertion diagnostics. **Unavailable:** the nested validation's own state, `outputTail` and `hostRunTelemetry.outcome` (they lived in the fixture store the test removes), so the nested cause and sender stay unknown | Partial |
 | 15 | PR #617 and PR #618 are not retrospective attribution | Merge commits `cf7d65d3` (test-only settlement evidence in `test/prospective-merge-hooks.cases.ts`) and `21f4c657` (host-run CPU sampling) | They improve future evidence and separate CPU accounting. Neither identifies this sender | Yes |
 
-Retained store reads were done read-only (no writes) on 2026-10-24. The task
-detail command exposes the last 100 events (`core/store/store.ts:2165`), so the
-14:37Z and 15:23Z reports above come from the retained event table, not from a
-`queue.detail` window.
+Retained store reads were done read-only (no writes) on 2026-10-24. At that
+revision, the retired TypeScript task detail command exposed only the last 100
+events, so the 14:37Z and 15:23Z reports above come from the retained event
+table, not from a `queue.detail` window.
 
 ## What is excluded, and what stays open
 
 - **Nucleus producer paths.** For the recorded windows in row 7, Nucleus's sweeps,
-  host-run cancel/timeout and hook termination are excluded. The TypeScript
-  Nucleus signal paths inspected for the audit were identity-scoped: the terminal sweep signals proven
-  recorded groups and per-PID targets after a start-identity check
-  (`core/machine/host-process-reap.ts`), hooks signal the occurrence's recorded group
-  (`core/hooks/hooks.ts`), and milestone QA stops its own step group then reaps its
+  host-run cancel/timeout and hook termination are excluded. The retired
+  TypeScript signal paths inspected for the 2026-10-24 audit were
+  identity-scoped: the terminal sweep signaled proven recorded groups and
+  per-PID targets after a start-identity check, hooks signaled the occurrence's
+  recorded group, and milestone QA stopped its own step group then reaped its
   own escapees per PID with a re-proven identity
   ([spec 035](../specs/035-host-run-scheduler.md)). That later source audit does
   not identify a sender on 2026-10-20.
@@ -101,7 +105,10 @@ producer already has an owning record:
   `StopReport.signals`, which lists only signals that process actually sent.
 - **Nucleus** owns the evidence of its own terminations. The TypeScript audit
   read spec 035, [spec 004](../specs/004-trusted-host-hook-runners.md) and
-  the terminal sweep records. Current custody follows the
+  the terminal sweep records. Current engine shutdown (five-second teardown,
+  SIGKILL watchdog, and `ended unannounced` startup log) follows the
+  [service boundary](../contracts/service-boundary.md#process-and-data-ownership),
+  and current child custody follows the
   [Rust orchestration contract](../contracts/orchestration.md#terminal-participant-liveness).
 - **Nothing** owns an agent's or a stray tool's signal, which is the actual gap.
 
