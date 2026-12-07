@@ -1881,3 +1881,26 @@ async fn mcp_milestone_cut2_exposes_wakeups_attention_and_close() {
             .contains("stale_attempt")
     );
 }
+
+#[tokio::test]
+async fn retired_mcp_tools_refuse_with_replacement_pointers() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let api = router(
+        Arc::new(service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+    );
+    let (_, token) = create_mcp_token(&api, "retired-test").await;
+    for (name, pointer) in [
+        ("task_complete", "Use task_done."),
+        ("task_set_prerequisite_wait", "Use task_set_dependencies."),
+    ] {
+        let result = call_tool(&api, &token, name, json!({})).await;
+        assert_eq!(result["isError"], true);
+        assert_eq!(result["content"][0]["text"], pointer);
+    }
+}

@@ -209,9 +209,11 @@ async fn dependencies_admit_resolve_and_edit_without_host_reads() {
         "cancelled"
     );
     assert_eq!(detail["dependencyStatus"]["blocking"], true);
+    let response = post_as(&api, dependent_path, &BOARD_KEY, &clear).await;
+    assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
-        post_json(&api, dependent_path, &BOARD_KEY, &clear).await,
-        StatusCode::OK
+        json_body(response).await["effect"],
+        "dependencies replaced before dispatch"
     );
     assert_eq!(
         post_json(&api, dependent_path, &BOARD_KEY, &clear).await,
@@ -510,4 +512,38 @@ async fn warm_active_cards_follow_dependency_attention_and_scheduler_waits() {
         );
     }
     assert!(card().await["nextCheckAt"].as_u64().unwrap() > before + 50_000);
+}
+
+#[tokio::test]
+async fn retired_http_commands_refuse_with_replacement_pointers() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let service = Arc::new(service);
+    add(&service, "fixture", ADMIT).await;
+    let api = controller(service);
+    for (path, body, pointer) in [
+        (
+            "/v1/tasks/fixture/commands",
+            json!({"complete": {}}),
+            "Use done.",
+        ),
+        (
+            "/v1/tasks/fixture/commands",
+            json!({"set_prerequisite_wait": {}}),
+            "Use set_dependencies.",
+        ),
+        (
+            "/v1/planner/tasks/fixture/merge-hold/release",
+            json!({}),
+            "Use release.",
+        ),
+        (
+            "/v1/planner/tasks/fixture/merge-hold/amend",
+            json!({}),
+            "Use amend.",
+        ),
+    ] {
+        let response = post_as(&api, path, &BOARD_KEY, &body).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+        assert_eq!(json_body(response).await["error"], pointer);
+    }
 }

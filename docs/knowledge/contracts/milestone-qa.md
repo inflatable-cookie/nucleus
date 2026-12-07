@@ -147,7 +147,7 @@ acceptance records the accepting authority and reason. Ordinary-work completion 
 [Spec 070 ruling 71](../specs/070-small-engine.md#rulings).
 
 ```sh
-nucleus complete REF \
+nucleus done REF \
   --version TASK_VERSION \
   --lane LANE_KEY \
   --artifact-version ARTIFACT_VERSION \

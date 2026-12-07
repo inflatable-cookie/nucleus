@@ -196,7 +196,7 @@ only to a `qa`-phase attempt. A checkpoint attempt has no pin and no QA task.
 
 - A QA task reaching `report_ready` writes `milestone_qa_reported`. It does not
   change status.
-- The verdict counts only when the record is accepted (`nucleus complete`, per
+- The verdict counts only when the record is accepted (`nucleus done`, per
   milestone-qa.md) while its attempt is the running one and the milestone is
   `qa`. Acceptance commits the verdict, the artifact, the status change and the
   wakeup together.

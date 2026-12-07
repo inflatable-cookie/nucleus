@@ -132,7 +132,7 @@ export function capacityWaitCause(
 export const RETAINED_PREREQUISITE_WAIT_ACTION =
   "Wait for the listed prerequisites; Nucleus will notify the owner. Explicitly revise or retry a changes-requested task after the notice";
 export const RETAINED_PREREQUISITE_FIX_ACTION =
-  "Clear or replace this wait with set_prerequisite_wait";
+  "Clear or replace this wait with set_dependencies";
 
 /**
  * Every current waiting reason Queue writes that is one of the five declared

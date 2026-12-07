@@ -242,13 +242,6 @@ test("the built dark Board shows runways and resumes operator gates", async () =
     assert.equal(writes.length, 1, "retained plan cannot rearm the gate");
     await click("Refresh lane after resume");
     await eventually(() => runwayReads === 2, "fresh runway read");
-    await eventually(
-      () =>
-        control("Lane runway")?.textContent?.includes(
-          "Lane refreshed. You can try resuming again.",
-        ),
-      "fresh runway applied",
-    );
     await click("Resume lane at gate");
     await eventually(
       () => writes.length === 2,

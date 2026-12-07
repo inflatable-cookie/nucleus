@@ -1965,11 +1965,11 @@ fn record_qa_reported(
         "qaTaskId": task_id,
         "qaTaskReference": task_ref,
         "artifact": artifact_json,
-        "action": "Inspect the QA record in the delivery lane and run `nucleus complete` with its exact artifact version and digest, or `nucleus move ... work` if unfinished.",
+        "action": "Inspect the QA record in the delivery lane and run `nucleus done` with its exact artifact version and digest, or `nucleus move ... work` if unfinished.",
     });
     let text = format!(
         "Milestone QA report ready for {} ({}) attempt {} (task {}).\n\
-         Inspect the delivery lane and run `nucleus complete` with the exact artifact version and digest.",
+         Inspect the delivery lane and run `nucleus done` with the exact artifact version and digest.",
         row.title, row.id, attempt, task_ref,
     );
     record_milestone_wakeup(
