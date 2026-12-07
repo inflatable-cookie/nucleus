@@ -494,6 +494,8 @@ impl Store {
              JOIN lane_steps s ON s.id=m.step_id AND s.revision=m.revision
                  AND s.project_id=m.project_id AND s.lane_key=m.lane_key
              WHERE c.task_id=?1 AND s.type='stage' AND s.position<cs.position
+               AND c.revision=(SELECT max(r.revision) FROM lane_sequence_revisions r
+                               WHERE r.project_id=c.project_id AND r.lane_key=c.lane_key)
              ORDER BY s.position DESC, m.task_id",
         )?;
         Ok(query

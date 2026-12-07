@@ -1,4 +1,4 @@
-use nucleus_core::{Phase, ReportDelivery};
+use nucleus_core::{Head, Phase, ReportDelivery, Task};
 use serde::Serialize;
 
 use crate::{Service, ServiceError};
@@ -10,7 +10,28 @@ pub struct StageReport {
     reference: String,
     title: String,
     phase: Phase,
-    delivery: ReportDelivery,
+    delivery: StageDelivery,
+}
+
+/// What a stage delivered. A report-only stage delivers findings. An ordinary
+/// work stage delivers its pull request and the worker's latest summary.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StageDelivery {
+    Report(ReportDelivery),
+    Work {
+        url: String,
+        head: Head,
+        summary: Option<String>,
+    },
+}
+
+/// Whether a stage has delivered something that a later stage may read.
+pub(crate) fn has_delivery(task: &Task) -> bool {
+    match task.report_task() {
+        Some(report) => report.delivery.is_some(),
+        None => task.pull_request().is_some(),
+    }
 }
 
 impl Service {
@@ -39,16 +60,68 @@ impl Service {
             return Err(ServiceError::StageReportScope);
         }
         let row = self.lookup(&state, &id)?;
-        let delivery = row
-            .task
-            .report_task()
-            .and_then(|report| report.delivery.clone())
-            .ok_or(ServiceError::StageReportUndelivered)?;
+        let delivery = if let Some(report) = row.task.report_task() {
+            StageDelivery::Report(
+                report
+                    .delivery
+                    .clone()
+                    .ok_or(ServiceError::StageReportUndelivered)?,
+            )
+        } else {
+            let pr = row
+                .task
+                .pull_request()
+                .ok_or(ServiceError::StageReportUndelivered)?;
+            StageDelivery::Work {
+                url: pr.url.clone(),
+                head: pr.head.clone(),
+                summary: state.store.last_worker_summary(&id)?,
+            }
+        };
         Ok(StageReport {
             reference: row.reference().into_owned(),
             title: crate::titles::brief(&row.task),
             phase: row.task.phase(),
             delivery,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nucleus_core::{Entry, Identity, PullRequest};
+
+    use super::*;
+
+    fn identity(id: &str) -> Identity {
+        Identity {
+            id: id.into(),
+            reference: id.into(),
+            repository: "example/fixture".into(),
+            base: "main".into(),
+            entry: Entry::Brief,
+            origin_thread: None,
+        }
+    }
+
+    #[test]
+    fn ordinary_work_with_a_pull_request_has_a_delivery() {
+        let head: Head = "a".repeat(40).parse().unwrap();
+        let pr = PullRequest {
+            url: "https://github.com/example/fixture/pull/1".into(),
+            head,
+        };
+        let work = Task::new(identity("work"), "# Work".into(), Some(pr));
+        let queued = Task::new(identity("queued"), "# Queued".into(), None);
+        let report = Task::new_report_only(
+            identity("report"),
+            "# Report".into(),
+            "project".into(),
+            None,
+        );
+
+        assert!(has_delivery(&work));
+        assert!(!has_delivery(&queued));
+        assert!(!has_delivery(&report));
     }
 }

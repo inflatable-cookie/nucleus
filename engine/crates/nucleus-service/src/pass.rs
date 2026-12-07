@@ -2042,7 +2042,7 @@ impl Service {
         if let Some(nearest) = earlier.first().map(|stage| stage.position) {
             for stage in earlier.iter().take_while(|stage| stage.position == nearest) {
                 let predecessor = self.lookup(&state, &stage.task_id)?;
-                if predecessor.task.report_task().is_some() {
+                if crate::stage_report::has_delivery(&predecessor.task) {
                     context
                         .predecessors
                         .push(predecessor.reference().into_owned());

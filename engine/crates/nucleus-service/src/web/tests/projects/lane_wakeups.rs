@@ -661,13 +661,17 @@ async fn peer_task_reference_keeps_its_registry_id_through_rename_and_restart() 
     );
 }
 
-fn report_stage_brief(lane: &str) -> String {
-    format!(
-        "---\nqueue:\n  complexity: low\n  lanes: [{lane}]\n  reportOnly: true\n  reportLane: {lane}\n---\n# Stage {lane}"
-    )
+fn stage_brief(lane: &str, report_only: bool) -> String {
+    if report_only {
+        return format!(
+            "---\nqueue:\n  complexity: low\n  lanes: [{lane}]\n  reportOnly: true\n  reportLane: {lane}\n---\n# Stage {lane}"
+        );
+    }
+    format!("---\nqueue:\n  complexity: low\n  lanes: [{lane}]\n---\n# Stage {lane}")
 }
 
-async fn plan_report_stages(registry: &Registry, project: &str, lane: &str, leads: &[&str]) {
+/// Plan one lane sequence of stages. Each lead is `(id, report_only)`.
+async fn plan_stages(registry: &Registry, project: &str, lane: &str, leads: &[(&str, bool)]) {
     let mut state = registry.service.state.lock().await;
     state
         .store
@@ -683,7 +687,7 @@ async fn plan_report_stages(registry: &Registry, project: &str, lane: &str, lead
             stamp(PLANNER),
         )
         .unwrap();
-    for lead in leads {
+    for (lead, report_only) in leads {
         state
             .store
             .add_item_with_author_project(
@@ -692,7 +696,7 @@ async fn plan_report_stages(registry: &Registry, project: &str, lane: &str, lead
                 ItemKind::Lead,
                 ItemContent {
                     title: (*lead).into(),
-                    body: report_stage_brief(lane),
+                    body: stage_brief(lane, *report_only),
                     lanes: vec![lane.into()],
                 },
                 None,
@@ -700,7 +704,7 @@ async fn plan_report_stages(registry: &Registry, project: &str, lane: &str, lead
             )
             .unwrap();
     }
-    let steps: Vec<Value> = leads.iter().map(|lead| stage(lead)).collect();
+    let steps: Vec<Value> = leads.iter().map(|(lead, _)| stage(lead)).collect();
     state
         .store
         .set_lane_sequence(
@@ -720,6 +724,7 @@ async fn admit_stage(
     project: &str,
     lane: &str,
     lead: &str,
+    report_only: bool,
 ) -> (String, [u8; 32]) {
     let mut state = registry.service.state.lock().await;
     let sequence = state.store.lane_sequence(project, lane).unwrap();
@@ -758,21 +763,26 @@ async fn admit_stage(
     };
     let head: Head = "a".repeat(40).parse().unwrap();
     let heads = BTreeMap::from([(ALPHA_REPO.to_owned(), head.clone())]);
-    let body = report_stage_brief(lane);
+    let body = stage_brief(lane, report_only);
     let id = format!("{lead}-task");
-    let candidate = Task::new_report_only(
-        nucleus_core::Identity {
-            id: id.clone(),
-            reference: id.clone(),
-            repository: ALPHA_REPO.into(),
-            base: "main".into(),
-            entry: nucleus_core::Entry::Brief,
-            origin_thread: None,
-        },
-        body.clone(),
-        project.into(),
-        Some((lane.into(), head)),
-    );
+    let identity = nucleus_core::Identity {
+        id: id.clone(),
+        reference: id.clone(),
+        repository: ALPHA_REPO.into(),
+        base: "main".into(),
+        entry: nucleus_core::Entry::Brief,
+        origin_thread: None,
+    };
+    let candidate = if report_only {
+        Task::new_report_only(
+            identity,
+            body.clone(),
+            project.into(),
+            Some((lane.into(), head)),
+        )
+    } else {
+        Task::new(identity, body.clone(), None)
+    };
     state
         .store
         .promote_planning_item(
@@ -845,6 +855,72 @@ async fn deliver_stage_report(
         .unwrap();
 }
 
+/// Deliver an ordinary worker's work report through the service callback route.
+async fn deliver_work_stage(
+    registry: &Registry,
+    task: &str,
+    url: &str,
+    summary: &str,
+    credential: &[u8; 32],
+) {
+    let instance = instance_of(registry, task).await;
+    registry
+        .service
+        .report(
+            task,
+            &instance,
+            credential,
+            Report::Work(nucleus_core::WorkReport {
+                pull_request: nucleus_core::PullRequest {
+                    url: url.into(),
+                    head: "a".repeat(40).parse().unwrap(),
+                },
+                summary: Some(summary.into()),
+                code_changed: None,
+            }),
+        )
+        .await
+        .unwrap();
+}
+
+/// End the run with its pull request observed, then let the planner complete the stage.
+async fn finish_work_stage(registry: &Registry, task: &str, url: &str) {
+    let row = registry.service.task(task).await.unwrap();
+    let mut updated = row.task.clone();
+    let observation = Observation {
+        host: Observed::Known(Host::Current {
+            instance: instance_of(registry, task).await,
+            state: RunState::Ended,
+        }),
+        forge: Observed::Known(Forge::Open {
+            pr: nucleus_core::PullRequest {
+                url: url.into(),
+                head: "a".repeat(40).parse().unwrap(),
+            },
+            checks: nucleus_core::CheckState::Unknown,
+        }),
+        workspace: Observed::Unknown,
+    };
+    updated.reconcile(&observation);
+    updated
+        .command(
+            nucleus_core::Command::Done {
+                reason: "Stage changes delivered".into(),
+            },
+            &nucleus_core::Authority::Planner {
+                actor: PLANNER.into(),
+            },
+            &observation,
+        )
+        .unwrap();
+    registry
+        .service
+        .save(&row, updated, &event("work stage done"))
+        .await
+        .unwrap();
+    registry.service.reconcile_lane_sequences().await.unwrap();
+}
+
 /// End the run and let the planner accept the delivered report, which finishes the stage.
 async fn accept_stage_report(registry: &Registry, task: &str, lane: &str) {
     let row = registry.service.task(task).await.unwrap();
@@ -895,19 +971,19 @@ async fn stage_report_reads_only_an_earlier_delivered_stage_in_its_own_lane() {
     let registry = registry_with_forge(BETA_REPO, false, forge).await;
     let project = project(&registry).await;
     let lane = "delivery";
-    plan_report_stages(&registry, &project, lane, &["one", "two"]).await;
+    plan_stages(&registry, &project, lane, &[("one", true), ("two", true)]).await;
     plan(
         &registry,
         &project,
         "side",
         json!([stage("side")]),
-        &report_stage_brief("side"),
+        &stage_brief("side", true),
     )
     .await;
     authorize(&registry, &project, lane, json!({"revision":1}), OPERATOR).await;
     authorize(&registry, &project, "side", json!({"revision":1}), OPERATOR).await;
 
-    let (first, first_key) = admit_stage(&registry, &project, lane, "one").await;
+    let (first, first_key) = admit_stage(&registry, &project, lane, "one", true).await;
     deliver_stage_report(
         &registry,
         &first,
@@ -917,8 +993,8 @@ async fn stage_report_reads_only_an_earlier_delivered_stage_in_its_own_lane() {
     )
     .await;
     accept_stage_report(&registry, &first, lane).await;
-    let (second, second_key) = admit_stage(&registry, &project, lane, "two").await;
-    let (side, side_key) = admit_stage(&registry, &project, "side", "side").await;
+    let (second, second_key) = admit_stage(&registry, &project, lane, "two", true).await;
+    let (side, side_key) = admit_stage(&registry, &project, "side", "side", true).await;
 
     let read = post_as(
         &registry.api,
@@ -972,6 +1048,64 @@ async fn stage_report_reads_only_an_earlier_delivered_stage_in_its_own_lane() {
     )
     .await;
     assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+    forge_server.abort();
+    assert!(forge_server.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
+async fn stage_report_reads_an_ordinary_work_stage_pull_request_and_summary() {
+    let (forge, forge_server) = serve_forge(Router::new().route(
+        &format!("/repos/{ALPHA_REPO}/branches/main"),
+        axum::routing::get(|| async {
+            Json(json!({"name":"main","commit":{"sha":"a".repeat(40)}}))
+        }),
+    ))
+    .await;
+    let registry = registry_with_forge(BETA_REPO, false, forge).await;
+    let project = project(&registry).await;
+    let lane = "build";
+    plan_stages(
+        &registry,
+        &project,
+        lane,
+        &[("compile", false), ("verify", true)],
+    )
+    .await;
+    authorize(&registry, &project, lane, json!({"revision":1}), OPERATOR).await;
+
+    let url = format!("https://github.com/{ALPHA_REPO}/pull/7");
+    let (first, first_key) = admit_stage(&registry, &project, lane, "compile", false).await;
+    deliver_work_stage(
+        &registry,
+        &first,
+        &url,
+        "Stage compile changed the cache",
+        &first_key,
+    )
+    .await;
+    finish_work_stage(&registry, &first, &url).await;
+    let (second, second_key) = admit_stage(&registry, &project, lane, "verify", true).await;
+
+    let read = post_as(
+        &registry.api,
+        &format!(
+            "/v1/runs/{second}/{}/stage-report",
+            instance_of(&registry, &second).await
+        ),
+        &second_key,
+        &json!({"task": first}),
+    )
+    .await;
+    assert_eq!(read.status(), StatusCode::OK);
+    let body = json_body(read).await;
+    assert_eq!(body["phase"], "done");
+    assert_eq!(body["delivery"]["kind"], "work");
+    assert_eq!(body["delivery"]["url"], url);
+    assert_eq!(body["delivery"]["head"], "a".repeat(40));
+    assert_eq!(
+        body["delivery"]["summary"],
+        "Stage compile changed the cache"
+    );
     forge_server.abort();
     assert!(forge_server.await.unwrap_err().is_cancelled());
 }

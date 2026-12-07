@@ -491,6 +491,38 @@ fn earlier_stage_tasks_name_linked_stages_before_the_task_in_its_lane() {
     promote_other_lane_stage(&mut store);
     assert!(store.earlier_stage_tasks("task-x").unwrap().is_empty());
     assert_eq!(store.earlier_stage_tasks("task-c").unwrap().len(), 2);
+
+    // A later revision keeps task-c linked, so each predecessor is still named once.
+    let current = store.lane_sequence(PROJECT, LANE).unwrap();
+    store
+        .edit_lane_sequence_step(
+            PROJECT,
+            LANE,
+            current.revision,
+            SequenceStepEdit::Append {
+                step: SequenceStep {
+                    step_type: "checkpoint".into(),
+                    kind: Some("operator_review".into()),
+                    ..stage("review", &[])
+                },
+            },
+            "Add a later stage",
+            STAMP,
+        )
+        .unwrap();
+    assert_eq!(
+        store.earlier_stage_tasks("task-c").unwrap(),
+        vec![
+            EarlierStageTask {
+                task_id: "task-a".into(),
+                position: 0,
+            },
+            EarlierStageTask {
+                task_id: "task-b".into(),
+                position: 0,
+            },
+        ]
+    );
 }
 
 #[test]

@@ -830,6 +830,18 @@ mod tests {
         assert!(line.contains(&format!("stage-report {}", shell_quote("nucleus#635"))));
         assert_eq!(line.matches("--ticket").count(), 2);
 
+        let worker = Prompt {
+            lanes: &lanes,
+            ..assignment(&row, Role::Worker)
+        }
+        .render()
+        .text;
+        let worker_lines: Vec<&str> = worker
+            .lines()
+            .filter(|line| line.starts_with("Earlier stage tasks: "))
+            .collect();
+        assert_eq!(worker_lines, matching);
+
         let none = assignment(&row, Role::Reviewer).render().text;
         assert!(!none.contains("Earlier stage tasks"));
     }
