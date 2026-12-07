@@ -350,8 +350,10 @@ impl Board {
                 grants: Arc::clone(&board.grants),
                 armed: true,
             };
-            let _disk = board.session_disk.lock().await;
             loop {
+                // Acquire `session_disk` per pass so waiting pairings, renewals,
+                // and revocations are not starved by steady read traffic.
+                let disk = board.session_disk.lock().await;
                 let pending = {
                     let Ok(mut grants) = board.grants.lock() else {
                         return;
@@ -365,21 +367,30 @@ impl Board {
                 };
                 let target = pending.base_generation;
                 let ok = matches!(publish_pending_async(pending, false).await, Ok((_, Ok(()))));
-                let Ok(mut grants) = board.grants.lock() else {
-                    return;
-                };
-                if ok {
-                    grants.sessions.mark_flushed(target);
-                    if !grants.sessions.needs_flush() {
+                let should_continue = {
+                    let Ok(mut grants) = board.grants.lock() else {
+                        return;
+                    };
+                    if ok {
+                        grants.sessions.mark_flushed(target);
+                        if grants.sessions.needs_flush() {
+                            true
+                        } else {
+                            grants.sessions.clear_flush_active();
+                            guard.armed = false;
+                            false
+                        }
+                    } else {
                         grants.sessions.clear_flush_active();
                         guard.armed = false;
-                        return;
+                        false
                     }
-                } else {
-                    grants.sessions.clear_flush_active();
-                    guard.armed = false;
+                };
+                drop(disk);
+                if !should_continue {
                     return;
                 }
+                tokio::task::yield_now().await;
             }
         });
     }
@@ -457,11 +468,11 @@ impl Board {
 
     async fn issue_session(
         &self,
+        disk: tokio::sync::MutexGuard<'_, ()>,
         authority: Authority,
         scope: ControllerScope,
     ) -> Result<(StatusCode, [(HeaderName, HeaderValue); 1]), ApiError> {
         let session = random_key()?;
-        let disk = self.session_disk.lock().await;
         let (evicted, pending) = {
             let grants = self.grants.lock().map_err(|_| ApiError::BoardUnavailable)?;
             grants.sessions.prepare_insert(
@@ -718,6 +729,9 @@ async fn redeem_pair_code(
         .collect();
     let supplied = code_digest(&normalized);
     let now = Instant::now();
+    // Hold `session_disk` before consuming the code so a concurrent revocation
+    // either clears this code before exchange or clears the issued session after.
+    let disk = board.session_disk.lock().await;
     let (authority, scope) = {
         let mut grants = board
             .grants
@@ -741,7 +755,7 @@ async fn redeem_pair_code(
         grants.revision += 1;
         (entry.authority, entry.scope)
     };
-    board.issue_session(authority, scope).await
+    board.issue_session(disk, authority, scope).await
 }
 
 async fn pair(
@@ -751,6 +765,9 @@ async fn pair(
     browser_request(&headers)?;
     let link = credential(&headers)?;
     let now = Instant::now();
+    // Hold `session_disk` before consuming the link so a concurrent revocation
+    // either clears this link before exchange or clears the issued session after.
+    let disk = board.session_disk.lock().await;
     let (authority, scope) = {
         let mut grants = board
             .grants
@@ -764,7 +781,7 @@ async fn pair(
         grants.revision += 1;
         (grant.authority, grant.scope)
     };
-    board.issue_session(authority, scope).await
+    board.issue_session(disk, authority, scope).await
 }
 
 fn code_digest(normalized: &[u8]) -> [u8; 32] {

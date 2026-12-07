@@ -2648,3 +2648,83 @@ async fn board_session_renewal_persists_durably_off_async_worker() {
         "renewed expiry must be persisted before returning Set-Cookie"
     );
 }
+
+#[tokio::test]
+async fn board_pair_and_code_redemption_do_not_survive_concurrent_revocation() {
+    use std::time::Duration;
+
+    let (_home, service, api, _planner_host) = board_pair_fixture().await;
+    let board = service.board.get().unwrap().clone();
+    let hook = board.install_session_write_hook_for_test();
+    let file = service.storage.database().path().join("web-sessions.json");
+
+    let cookie = pair_board(&api, &BOARD_KEY).await;
+    let link = json_body(post_as(&api, "/v1/board/link", &BOARD_KEY, &json!({})).await).await;
+    let token = link["url"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("http://127.0.0.1:9/#token=")
+        .unwrap()
+        .to_owned();
+    let code = issue_pair_code(&api, &cookie).await;
+    board.flush_sessions_for_test().await;
+
+    let (entered_before, _, _, _) = hook.snapshot();
+    hook.pause();
+    let revoke_task = tokio::spawn({
+        let api = api.clone();
+        async move { post_as(&api, "/v1/board/revoke", &BOARD_KEY, &json!({})).await }
+    });
+    assert!(
+        hook.wait_entered(entered_before + 1, Duration::from_secs(2))
+            .await,
+        "revocation should hold session_disk while writing"
+    );
+
+    let pair_task = tokio::spawn({
+        let api = api.clone();
+        async move {
+            api.oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/engine/pair")
+                    .header(HOST, LOCAL_HOST)
+                    .header(ORIGIN, "http://127.0.0.1:9")
+                    .header("x-nucleus-board", "1")
+                    .header(AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        }
+    });
+    let code_task = tokio::spawn({
+        let api = api.clone();
+        async move { redeem_code(&api, &code).await }
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    hook.resume();
+    assert_eq!(revoke_task.await.unwrap().status(), StatusCode::OK);
+    let pair_response = pair_task.await.unwrap();
+    assert_eq!(pair_response.status(), StatusCode::UNAUTHORIZED);
+    assert!(
+        pair_response
+            .headers()
+            .get(axum::http::header::SET_COOKIE)
+            .is_none()
+    );
+    let code_response = code_task.await.unwrap();
+    assert_eq!(code_response.status(), StatusCode::UNAUTHORIZED);
+    assert!(
+        code_response
+            .headers()
+            .get(axum::http::header::SET_COOKIE)
+            .is_none()
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&std::fs::read(&file).unwrap()).unwrap(),
+        json!({})
+    );
+}
