@@ -392,3 +392,116 @@ async fn paired_board_admits_a_manifest() {
         1
     );
 }
+
+fn streaming_oversized_body(limit: usize) -> (Body, Arc<std::sync::atomic::AtomicBool>) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const CHUNK: usize = 64 * 1024;
+    let polled_past_limit = Arc::new(AtomicBool::new(false));
+    let tail_flag = Arc::clone(&polled_past_limit);
+    let body = Body::from_stream(futures_util::stream::unfold(
+        (0usize, false),
+        move |(sent, trailing_done)| {
+            let tail_flag = Arc::clone(&tail_flag);
+            async move {
+                if trailing_done {
+                    return None;
+                }
+                if sent > limit {
+                    tail_flag.store(true, Ordering::SeqCst);
+                    return Some((
+                        Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(vec![
+                            b'x';
+                            CHUNK
+                        ])),
+                        (sent + CHUNK, true),
+                    ));
+                }
+                let prefix = if sent == 0 {
+                    b"{\"brief\":\"".as_slice()
+                } else {
+                    b""
+                };
+                let mut chunk = Vec::with_capacity(CHUNK);
+                chunk.extend_from_slice(prefix);
+                chunk.resize(CHUNK, b'x');
+                Some((
+                    Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(chunk)),
+                    (sent + CHUNK, false),
+                ))
+            }
+        },
+    ));
+    (body, polled_past_limit)
+}
+
+#[tokio::test]
+async fn task_admission_routes_refuse_oversized_bodies_with_413_before_buffering_in_full() {
+    use std::sync::atomic::Ordering;
+
+    let (home, service, _host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
+    let service = Arc::new(service);
+    let assets = home.path().join("limit-board");
+    std::fs::create_dir(&assets).unwrap();
+    std::fs::write(assets.join("index.html"), "Fixture Board").unwrap();
+    std::fs::write(assets.join("app.js"), "").unwrap();
+    let api = router_with_board(
+        Arc::clone(&service),
+        [
+            planner_controller(PLANNER_KEY, "planner"),
+            Controller {
+                credential: BOARD_KEY,
+                authority: Authority::Operator {
+                    actor: "operator".into(),
+                },
+            },
+        ],
+        &assets,
+    )
+    .unwrap();
+    let browser = pair_board(&api, &BOARD_KEY).await;
+    let limit = crate::web::planning::PLANNING_BODY_LIMIT;
+    let expected_error = format!("request exceeds the {limit}-byte planning JSON body limit");
+
+    let (body, polled_past_limit) = streaming_oversized_body(limit);
+    let board_request = Request::builder()
+        .method(Method::POST)
+        .uri("/api/engine/tasks")
+        .header(HOST, LOCAL_HOST)
+        .header(ORIGIN, "http://127.0.0.1:9")
+        .header("x-nucleus-board", "1")
+        .header("content-type", "application/json")
+        .header("cookie", &browser)
+        .body(body)
+        .unwrap();
+    let board_response = api.clone().oneshot(board_request).await.unwrap();
+    assert_eq!(board_response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(json_body(board_response).await["error"], expected_error);
+    assert!(
+        !polled_past_limit.load(Ordering::SeqCst),
+        "POST /api/engine/tasks must reject before buffering the full oversized body"
+    );
+
+    for path in ["/v1/planning/tasks", "/v1/planning/fixture-product/tasks"] {
+        let (body, polled_past_limit) = streaming_oversized_body(limit);
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(path)
+            .header(HOST, LOCAL_HOST)
+            .header(
+                AUTHORIZATION,
+                format!("Bearer {}", hex::encode(PLANNER_KEY)),
+            )
+            .header("x-nucleus-t3-caller", "planner")
+            .header("content-type", "application/json")
+            .body(body)
+            .unwrap();
+        let res = api.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::PAYLOAD_TOO_LARGE, "path {path}");
+        assert_eq!(json_body(res).await["error"], expected_error);
+        assert!(
+            !polled_past_limit.load(Ordering::SeqCst),
+            "POST {path} must reject before buffering the full oversized body"
+        );
+    }
+}

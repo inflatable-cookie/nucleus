@@ -42,7 +42,9 @@ use super::{
     settings,
 };
 use crate::{Service, now_ms};
-use sessions::{IDLE, SessionStore};
+#[cfg(test)]
+pub(crate) use sessions::SessionWriteHook;
+use sessions::{AuthStep, IDLE, RefreshPlan, Session, SessionStore, publish_pending_async};
 
 const COOKIE_NAME: &str = "nucleus_engine_board";
 const COOKIE_SCOPE: &str = "/api/engine";
@@ -90,6 +92,7 @@ pub fn router_with_board_and_t3_callers(
             sessions: SessionStore::open(service.storage.database().clone(), now_ms())?,
             session_limit: MAX_GRANTS,
         })),
+        session_disk: Arc::new(tokio::sync::Mutex::new(())),
         revocations: watch::channel(()).0,
     };
     service
@@ -105,6 +108,7 @@ pub(crate) struct Board {
     app: Bytes,
     epoch: String,
     grants: Arc<Mutex<Grants>>,
+    session_disk: Arc<tokio::sync::Mutex<()>>,
     revocations: watch::Sender<()>,
 }
 
@@ -162,6 +166,61 @@ impl Board {
             .fail_directory_sync = fail;
     }
 
+    #[cfg(test)]
+    pub(crate) fn install_session_write_hook_for_test(&self) -> SessionWriteHook {
+        let hook = SessionWriteHook::default();
+        self.grants
+            .lock()
+            .expect("board grants")
+            .sessions
+            .write_hook = Some(hook.clone());
+        hook
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn age_session_for_test(&self, cookie: &str, expires_at: u64) {
+        let key = session_key_from_cookie(cookie).ok().expect("valid cookie");
+        let disk = self.session_disk.lock().await;
+        let pending = {
+            let grants = self.grants.lock().expect("board grants");
+            grants
+                .sessions
+                .prepare_age_session_for_test(&key, expires_at)
+        };
+        let base_generation = pending.base_generation;
+        let (entries, synced) = publish_pending_async(pending, true)
+            .await
+            .expect("age session");
+        synced.expect("age session sync");
+        let mut grants = self.grants.lock().expect("board grants");
+        grants.sessions.commit_entries(entries, base_generation);
+        drop(disk);
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn flush_sessions_for_test(&self) {
+        let _disk = self.session_disk.lock().await;
+        loop {
+            let pending = {
+                let grants = self.grants.lock().expect("board grants");
+                grants.sessions.prepare_flush()
+            };
+            let Some(pending) = pending else {
+                break;
+            };
+            let target = pending.base_generation;
+            let (_, synced) = publish_pending_async(pending, false)
+                .await
+                .expect("flush pending sessions");
+            synced.expect("flush session sync");
+            self.grants
+                .lock()
+                .expect("board grants")
+                .sessions
+                .mark_flushed(target);
+        }
+    }
+
     pub(crate) fn inbox_link(&self, endpoint: SocketAddr) -> Option<String> {
         self.link(
             endpoint,
@@ -215,14 +274,23 @@ impl Board {
         reason: &str,
     ) -> Result<usize, ApiError> {
         let delegation = service.delegation(scope, reason).await?;
-        let mut grants = self.grants.lock().map_err(|_| ApiError::BoardUnavailable)?;
-        if revision != self.revision(&grants) {
-            return Err(ApiError::Conflict(
-                "Board pairings changed. Read board.revoke-preview and check planner.actions before retrying.",
-            ));
-        }
-        let record = delegation.begin("board.revoke", "board", &json!({"revision": revision}))?;
-        let revoked = self.revoke_locked(&mut grants);
+        let _disk = self.session_disk.lock().await;
+        let (pending, record) = {
+            let grants = self.grants.lock().map_err(|_| ApiError::BoardUnavailable)?;
+            if revision != self.revision(&grants) {
+                return Err(ApiError::Conflict(
+                    "Board pairings changed. Read board.revoke-preview and check planner.actions before retrying.",
+                ));
+            }
+            let record =
+                delegation.begin("board.revoke", "board", &json!({"revision": revision}))?;
+            (grants.sessions.prepare_revoke(), record)
+        };
+        let published = publish_pending_async(pending, true).await;
+        let revoked = {
+            let mut grants = self.grants.lock().map_err(|_| ApiError::BoardUnavailable)?;
+            self.finish_revoke_locked(&mut grants, published)
+        };
         let outcome = match &revoked {
             Ok(_) => ActionOutcome::Applied,
             Err(ApiError::BoardRevocationUncertain) => ActionOutcome::Uncertain,
@@ -234,11 +302,24 @@ impl Board {
         Ok(revoked)
     }
 
-    fn revoke_locked(&self, grants: &mut Grants) -> Result<usize, ApiError> {
-        let (revoked, synced) = grants
-            .sessions
-            .revoke(now_ms())
-            .map_err(|_| ApiError::BoardUnavailable)?;
+    async fn revoke_all(&self) -> Result<usize, ApiError> {
+        let _disk = self.session_disk.lock().await;
+        let pending = {
+            let grants = self.grants.lock().map_err(|_| ApiError::BoardUnavailable)?;
+            grants.sessions.prepare_revoke()
+        };
+        let published = publish_pending_async(pending, true).await;
+        let mut grants = self.grants.lock().map_err(|_| ApiError::BoardUnavailable)?;
+        self.finish_revoke_locked(&mut grants, published)
+    }
+
+    fn finish_revoke_locked(
+        &self,
+        grants: &mut Grants,
+        published: io::Result<(std::collections::BTreeMap<String, Session>, io::Result<()>)>,
+    ) -> Result<usize, ApiError> {
+        let (_, synced) = published.map_err(|_| ApiError::BoardUnavailable)?;
+        let revoked = grants.sessions.commit_revoke(now_ms());
         let pending = grants.links.len() + usize::from(grants.code.take().is_some());
         grants.links.clear();
         grants.revision += 1;
@@ -247,56 +328,237 @@ impl Board {
         Ok(revoked + pending)
     }
 
+    fn spawn_session_flush(&self) {
+        struct FlushGuard {
+            grants: Arc<Mutex<Grants>>,
+            armed: bool,
+        }
+
+        impl Drop for FlushGuard {
+            fn drop(&mut self) {
+                if self.armed
+                    && let Ok(mut grants) = self.grants.lock()
+                {
+                    grants.sessions.clear_flush_active();
+                }
+            }
+        }
+
+        let board = self.clone();
+        tokio::spawn(async move {
+            let mut guard = FlushGuard {
+                grants: Arc::clone(&board.grants),
+                armed: true,
+            };
+            loop {
+                // Acquire `session_disk` per pass so waiting pairings, renewals,
+                // and revocations are not starved by steady read traffic.
+                let disk = board.session_disk.lock().await;
+                let pending = {
+                    let Ok(mut grants) = board.grants.lock() else {
+                        return;
+                    };
+                    let Some(pending) = grants.sessions.prepare_flush() else {
+                        grants.sessions.clear_flush_active();
+                        guard.armed = false;
+                        return;
+                    };
+                    pending
+                };
+                let target = pending.base_generation;
+                let ok = matches!(publish_pending_async(pending, false).await, Ok((_, Ok(()))));
+                let should_continue = {
+                    let Ok(mut grants) = board.grants.lock() else {
+                        return;
+                    };
+                    if ok {
+                        grants.sessions.mark_flushed(target);
+                        if grants.sessions.needs_flush() {
+                            true
+                        } else {
+                            grants.sessions.clear_flush_active();
+                            guard.armed = false;
+                            false
+                        }
+                    } else {
+                        grants.sessions.clear_flush_active();
+                        guard.armed = false;
+                        false
+                    }
+                };
+                drop(disk);
+                if !should_continue {
+                    return;
+                }
+                tokio::task::yield_now().await;
+            }
+        });
+    }
+
+    async fn authenticate_cookie(
+        &self,
+        key: &[u8; 32],
+        now: u64,
+    ) -> Result<(Session, bool, watch::Receiver<()>), ApiError> {
+        let (step, revoked) = {
+            let mut grants = self.grants.lock().map_err(|_| ApiError::BoardUnavailable)?;
+            (
+                grants.sessions.authenticate_in_memory(key, now),
+                self.revocations.subscribe(),
+            )
+        };
+        match step {
+            None => Err(ApiError::Unauthorized),
+            Some(AuthStep::Hit {
+                session,
+                schedule_flush,
+            }) => {
+                if schedule_flush {
+                    self.spawn_session_flush();
+                }
+                Ok((session, false, revoked))
+            }
+            Some(AuthStep::RefreshNeeded) => self.refresh_session(key, now).await,
+        }
+    }
+
+    async fn refresh_session(
+        &self,
+        key: &[u8; 32],
+        now: u64,
+    ) -> Result<(Session, bool, watch::Receiver<()>), ApiError> {
+        let disk = self.session_disk.lock().await;
+        let (plan, revoked) = {
+            let mut grants = self.grants.lock().map_err(|_| ApiError::BoardUnavailable)?;
+            (
+                grants.sessions.prepare_refresh(key, now),
+                self.revocations.subscribe(),
+            )
+        };
+        let (session, pending) = match plan {
+            None => return Err(ApiError::Unauthorized),
+            Some(RefreshPlan::Hit {
+                session,
+                schedule_flush,
+            }) => {
+                drop(disk);
+                if schedule_flush {
+                    self.spawn_session_flush();
+                }
+                return Ok((session, false, revoked));
+            }
+            Some(RefreshPlan::Write { session, pending }) => (session, pending),
+        };
+        let base_generation = pending.base_generation;
+        let (entries, synced) = publish_pending_async(pending, true)
+            .await
+            .map_err(|_| ApiError::BoardUnavailable)?;
+        let (schedule_flush, revoked) = {
+            let mut grants = self.grants.lock().map_err(|_| ApiError::BoardUnavailable)?;
+            let schedule_flush = grants.sessions.commit_entries(entries, base_generation);
+            (schedule_flush, self.revocations.subscribe())
+        };
+        drop(disk);
+        if schedule_flush {
+            self.spawn_session_flush();
+        }
+        synced.map_err(|_| ApiError::BoardUnavailable)?;
+        Ok((session, true, revoked))
+    }
+
+    async fn issue_session(
+        &self,
+        disk: tokio::sync::MutexGuard<'_, ()>,
+        authority: Authority,
+        scope: ControllerScope,
+    ) -> Result<(StatusCode, [(HeaderName, HeaderValue); 1]), ApiError> {
+        let session = random_key()?;
+        let (evicted, pending) = {
+            let grants = self.grants.lock().map_err(|_| ApiError::BoardUnavailable)?;
+            grants.sessions.prepare_insert(
+                &session,
+                authority,
+                scope,
+                now_ms(),
+                grants.session_limit,
+            )
+        };
+        let base_generation = pending.base_generation;
+        let (entries, synced) = publish_pending_async(pending, true)
+            .await
+            .map_err(|_| ApiError::BoardUnavailable)?;
+        let schedule_flush = {
+            let mut grants = self.grants.lock().map_err(|_| ApiError::BoardUnavailable)?;
+            let schedule_flush = grants.sessions.commit_entries(entries, base_generation);
+            if evicted > 0 {
+                // An evicted session must not keep its open event stream. Streams that
+                // are still paired reconnect with their cookies.
+                self.revocations.send_replace(());
+            }
+            schedule_flush
+        };
+        drop(disk);
+        if schedule_flush {
+            self.spawn_session_flush();
+        }
+        synced.map_err(|_| ApiError::BoardUnavailable)?;
+        Ok((
+            StatusCode::NO_CONTENT,
+            [(SET_COOKIE, session_cookie(&session)?)],
+        ))
+    }
+
     pub(super) fn routes(self, api: &Api) -> Router<Api> {
-        let board = Router::new()
-            .route("/api/engine/session", get(session))
-            .route("/api/engine/pair/code", post(create_pair_code))
-            .route("/api/engine/theme", get(theme))
-            .route("/api/engine/profiles/catalog", get(profile_catalog))
-            .route("/api/engine/profiles/usage", get(profile_usage))
-            .route(
-                "/api/engine/profiles/pauses/{group}/clear",
-                post(settings::clear_fallback_pause),
-            )
-            .route(
-                "/api/engine/tasks",
-                get(super::list)
-                    .post(super::admit)
-                    .layer(axum::extract::DefaultBodyLimit::disable()),
-            )
-            .route("/api/engine/tasks/{id}", get(super::detail))
-            .route("/api/engine/tasks/{id}/next", get(super::next))
-            .route("/api/engine/tasks/{id}/history", get(super::history))
-            .route("/api/engine/tasks/{id}/commands", post(super::command))
-            .route("/api/engine/events", get(events))
-            .merge(super::github_accounts::routes(
-                "/api/engine/settings/github-accounts",
-            ))
-            .merge(super::mcp_tokens::routes("/api/engine/settings/mcp-tokens"))
-            .nest(
-                "/api/engine/planning/{project}",
-                super::planning::project_routes(),
-            )
-            .route(
-                "/api/engine/settings/projects/{project}/clear-planner",
-                post(settings::clear_planner),
-            )
-            .route(
-                "/api/engine/settings/projects/reassign",
-                post(settings::reassign),
-            )
-            .route(
-                "/api/engine/settings/projects/{project}/removal",
-                get(settings::preview_project_removal).post(settings::remove_project),
-            )
-            .route(
-                "/api/engine/settings/{domain}",
-                get(settings::get).put(settings::put),
-            )
-            .route_layer(middleware::from_fn_with_state(
-                (api.clone(), self.clone()),
-                authorize_browser,
-            ));
+        let board =
+            Router::new()
+                .route("/api/engine/session", get(session))
+                .route("/api/engine/pair/code", post(create_pair_code))
+                .route("/api/engine/theme", get(theme))
+                .route("/api/engine/profiles/catalog", get(profile_catalog))
+                .route("/api/engine/profiles/usage", get(profile_usage))
+                .route(
+                    "/api/engine/profiles/pauses/{group}/clear",
+                    post(settings::clear_fallback_pause),
+                )
+                .route(
+                    "/api/engine/tasks",
+                    get(super::list).post(super::admit).layer(
+                        axum::extract::DefaultBodyLimit::max(super::planning::PLANNING_BODY_LIMIT),
+                    ),
+                )
+                .route("/api/engine/tasks/{id}", get(super::detail))
+                .route("/api/engine/tasks/{id}/next", get(super::next))
+                .route("/api/engine/tasks/{id}/history", get(super::history))
+                .route("/api/engine/tasks/{id}/commands", post(super::command))
+                .route("/api/engine/events", get(events))
+                .merge(super::github_accounts::routes(
+                    "/api/engine/settings/github-accounts",
+                ))
+                .merge(super::mcp_tokens::routes("/api/engine/settings/mcp-tokens"))
+                .nest(
+                    "/api/engine/planning/{project}",
+                    super::planning::project_routes(),
+                )
+                .route(
+                    "/api/engine/settings/projects/{project}/clear-planner",
+                    post(settings::clear_planner),
+                )
+                .route(
+                    "/api/engine/settings/projects/reassign",
+                    post(settings::reassign),
+                )
+                .route(
+                    "/api/engine/settings/projects/{project}/removal",
+                    get(settings::preview_project_removal).post(settings::remove_project),
+                )
+                .route(
+                    "/api/engine/settings/{domain}",
+                    get(settings::get).put(settings::put),
+                )
+                .route_layer(middleware::from_fn_with_state(
+                    (api.clone(), self.clone()),
+                    authorize_browser,
+                ));
         board
             .route("/api/engine/pair", post(pair))
             .route("/api/engine/pair/redeem", post(redeem_pair_code))
@@ -467,27 +729,33 @@ async fn redeem_pair_code(
         .collect();
     let supplied = code_digest(&normalized);
     let now = Instant::now();
-    let mut grants = board
-        .grants
-        .lock()
-        .map_err(|_| ApiError::BoardUnavailable)?;
-    let Some(entry) = grants.code.as_mut() else {
-        return Err(ApiError::Unauthorized);
-    };
-    if entry.expires <= now {
-        grants.code = None;
-        return Err(ApiError::Unauthorized);
-    }
-    if !bool::from(entry.digest.ct_eq(&supplied)) {
-        entry.attempts += 1;
-        if entry.attempts >= MAX_CODE_ATTEMPTS {
+    // Hold `session_disk` before consuming the code so a concurrent revocation
+    // either clears this code before exchange or clears the issued session after.
+    let disk = board.session_disk.lock().await;
+    let (authority, scope) = {
+        let mut grants = board
+            .grants
+            .lock()
+            .map_err(|_| ApiError::BoardUnavailable)?;
+        let Some(entry) = grants.code.as_mut() else {
+            return Err(ApiError::Unauthorized);
+        };
+        if entry.expires <= now {
             grants.code = None;
+            return Err(ApiError::Unauthorized);
         }
-        return Err(ApiError::Unauthorized);
-    }
-    let entry = grants.code.take().expect("checked open pair code");
-    grants.revision += 1;
-    issue_session(&board, &mut grants, entry.authority, entry.scope)
+        if !bool::from(entry.digest.ct_eq(&supplied)) {
+            entry.attempts += 1;
+            if entry.attempts >= MAX_CODE_ATTEMPTS {
+                grants.code = None;
+            }
+            return Err(ApiError::Unauthorized);
+        }
+        let entry = grants.code.take().expect("checked open pair code");
+        grants.revision += 1;
+        (entry.authority, entry.scope)
+    };
+    board.issue_session(disk, authority, scope).await
 }
 
 async fn pair(
@@ -497,40 +765,23 @@ async fn pair(
     browser_request(&headers)?;
     let link = credential(&headers)?;
     let now = Instant::now();
-    let mut grants = board
-        .grants
-        .lock()
-        .map_err(|_| ApiError::BoardUnavailable)?;
-    let grant = grants
-        .links
-        .remove(&link)
-        .filter(|grant| grant.expires > now)
-        .ok_or(ApiError::Unauthorized)?;
-    grants.revision += 1;
-    issue_session(&board, &mut grants, grant.authority, grant.scope)
-}
-
-fn issue_session(
-    board: &Board,
-    grants: &mut Grants,
-    authority: Authority,
-    scope: ControllerScope,
-) -> Result<(StatusCode, [(HeaderName, HeaderValue); 1]), ApiError> {
-    let session = random_key()?;
-    let (evicted, synced) = grants
-        .sessions
-        .insert(&session, authority, scope, now_ms(), grants.session_limit)
-        .map_err(|_| ApiError::BoardUnavailable)?;
-    if evicted > 0 {
-        // An evicted session must not keep its open event stream. Streams that
-        // are still paired reconnect with their cookies.
-        board.revocations.send_replace(());
-    }
-    synced.map_err(|_| ApiError::BoardUnavailable)?;
-    Ok((
-        StatusCode::NO_CONTENT,
-        [(SET_COOKIE, session_cookie(&session)?)],
-    ))
+    // Hold `session_disk` before consuming the link so a concurrent revocation
+    // either clears this link before exchange or clears the issued session after.
+    let disk = board.session_disk.lock().await;
+    let (authority, scope) = {
+        let mut grants = board
+            .grants
+            .lock()
+            .map_err(|_| ApiError::BoardUnavailable)?;
+        let grant = grants
+            .links
+            .remove(&link)
+            .filter(|grant| grant.expires > now)
+            .ok_or(ApiError::Unauthorized)?;
+        grants.revision += 1;
+        (grant.authority, grant.scope)
+    };
+    board.issue_session(disk, authority, scope).await
 }
 
 fn code_digest(normalized: &[u8]) -> [u8; 32] {
@@ -559,11 +810,20 @@ async fn revoke(
     if !matches!(authority, Authority::Operator { .. }) {
         return Err(ApiError::BoardOperator);
     }
-    let mut grants = board
-        .grants
-        .lock()
-        .map_err(|_| ApiError::BoardUnavailable)?;
-    Ok(Json(json!({"revoked": board.revoke_locked(&mut grants)?})))
+    Ok(Json(json!({"revoked": board.revoke_all().await?})))
+}
+
+#[cfg(test)]
+fn session_key_from_cookie(cookie: &str) -> Result<[u8; 32], ApiError> {
+    let value = cookie
+        .split(';')
+        .next()
+        .and_then(|part| part.trim().split_once('='))
+        .filter(|(name, _)| *name == COOKIE_NAME)
+        .map_or(cookie, |(_, value)| value);
+    let mut key = [0; 32];
+    hex::decode_to_slice(value, &mut key).map_err(|_| ApiError::Unauthorized)?;
+    Ok(key)
 }
 
 async fn authorize_browser(
@@ -586,18 +846,7 @@ async fn authorize_browser(
     let mut key = [0; 32];
     hex::decode_to_slice(cookie, &mut key).map_err(|_| ApiError::Unauthorized)?;
     let now = now_ms();
-    let (session, refresh, revoked) = {
-        let mut grants = board
-            .grants
-            .lock()
-            .map_err(|_| ApiError::BoardUnavailable)?;
-        let (session, refresh) = grants
-            .sessions
-            .authenticate(&key, now)
-            .map_err(|_| ApiError::BoardUnavailable)?
-            .ok_or(ApiError::Unauthorized)?;
-        (session, refresh, board.revocations.subscribe())
-    };
+    let (session, refresh, revoked) = board.authenticate_cookie(&key, now).await?;
     request.extensions_mut().insert(session.authority);
     let scope = session.scope.for_request();
     super::reauthorize_controller(&api, &scope).await?;

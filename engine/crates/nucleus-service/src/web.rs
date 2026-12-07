@@ -887,10 +887,7 @@ async fn admit(
     Extension(scope): Extension<ControllerScope>,
     request: Request,
 ) -> Result<(StatusCode, Json<Summary>), ApiError> {
-    let input: Admission = Json::<Admission>::from_request(request, &api)
-        .await
-        .map_err(|_| ServiceError::Input)?
-        .0;
+    let input: Admission = planning_json(request, &api).await?;
     let task = api
         .service
         .add_planned_task(
@@ -2054,6 +2051,7 @@ enum ApiError {
     Invalid,
     Retired(&'static str),
     BriefBodyTooLarge,
+    PlanningBodyTooLarge,
     SettingsOperator,
     GitHubAccountsOperator,
     Conflict(&'static str),
@@ -2095,6 +2093,13 @@ impl IntoResponse for ApiError {
             Self::BriefBodyTooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
                 format!("request exceeds the {BRIEF_BODY_LIMIT}-byte brief JSON body limit"),
+            ),
+            Self::PlanningBodyTooLarge => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!(
+                    "request exceeds the {}-byte planning JSON body limit",
+                    planning::PLANNING_BODY_LIMIT
+                ),
             ),
             Self::SettingsOperator => (
                 StatusCode::FORBIDDEN,
@@ -2262,17 +2267,39 @@ fn body<T>(input: Result<Json<T>, JsonRejection>) -> Result<T, ApiError> {
         .map_err(|_| ApiError::Invalid)
 }
 
-async fn brief_json<T: serde::de::DeserializeOwned>(
+async fn bounded_json<T: serde::de::DeserializeOwned>(
     mut request: Request,
     api: &Api,
+    limit: usize,
+    too_large: ApiError,
 ) -> Result<T, ApiError> {
-    DefaultBodyLimit::max(BRIEF_BODY_LIMIT).apply(&mut request);
+    DefaultBodyLimit::max(limit).apply(&mut request);
     let input = Json::<T>::from_request(request, api).await;
     if input
         .as_ref()
         .is_err_and(|error| error.status() == StatusCode::PAYLOAD_TOO_LARGE)
     {
-        return Err(ApiError::BriefBodyTooLarge);
+        return Err(too_large);
     }
     body(input)
+}
+
+async fn brief_json<T: serde::de::DeserializeOwned>(
+    request: Request,
+    api: &Api,
+) -> Result<T, ApiError> {
+    bounded_json(request, api, BRIEF_BODY_LIMIT, ApiError::BriefBodyTooLarge).await
+}
+
+async fn planning_json<T: serde::de::DeserializeOwned>(
+    request: Request,
+    api: &Api,
+) -> Result<T, ApiError> {
+    bounded_json(
+        request,
+        api,
+        planning::PLANNING_BODY_LIMIT,
+        ApiError::PlanningBodyTooLarge,
+    )
+    .await
 }

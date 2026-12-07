@@ -278,9 +278,11 @@ pairing first expires stale sessions, then replaces the least recently used one
 and ends its event stream. A failure before publishing the session file leaves
 existing sessions and streams in force; if publishing an eviction succeeds and
 the parent-directory sync fails, the updated session set stays in force, the
-evicted stream still closes, and pairing fails without issuing a cookie. Each
-authenticated use records its time in the session file, so that order survives a
-restart. Revocation clears grants and
+evicted stream still closes, and pairing fails without issuing a cookie. Pairings,
+daily sliding renewals and revocations sync the session file before replying;
+non-renewing authenticated uses update eviction order in memory and coalesce onto
+a background non-synced write, so an abrupt exit can lose the order of recent
+uses. Revocation clears grants and
 sessions and ends their event streams. The listener checks the loopback Host
 and any supplied Origin. The board's request header and session are required
 for its paired API. Controller credentials stay outside the browser. See
