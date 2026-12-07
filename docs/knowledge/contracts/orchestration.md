@@ -264,13 +264,14 @@ disappears during a run, the recorded binding stays: while the volume is
 present Nucleus records the restored identity in the receipt and lease before
 it recreates the assigned path in place, and while the volume or Barge's state
 is unavailable it retries on the next pass rather than downgrading the run.
-A later pass repeats a recorded identity, writes the marker a stopped pass left
-out when the identity is already recorded, adopts our marker from a pass that
-stopped before recording it, and repairs a lease the interrupted write left
-without it. A directory that carries neither is left alone: an empty directory
-is not proof that Nucleus created it. Cleanup verifies the identity before
-removing anything. A launch whose recorded root is gone uses the run-scratch
-directory.
+The replacement is built beside the path with its marker inside and published
+with one rename, so a directory at that path always carries the marker of the
+restoration that created it. A recorded identity repeats across interruptions,
+and a marker left by a pass that stopped before recording it is adopted; a
+directory that carries neither is left alone, because recorded intent does not
+identify what now sits at the path, and an empty directory is not proof that
+Nucleus created it. Cleanup verifies the marker before removing anything. A
+launch whose recorded root is gone uses the run-scratch directory.
 Nextest names the assigned directory in `NUCLEUS_TEST_TMPDIR` for test
 processes, while Oxide manages build temp. See
 [run test temp](../../../engine/crates/nucleus-service/src/scratch/test_temp.rs)

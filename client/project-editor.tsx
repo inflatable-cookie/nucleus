@@ -250,7 +250,9 @@ function OpenedProject({
   storedName.current = project.name;
   const storedUpToDate = useRef(Boolean(project.requireUpToDateBase));
   storedUpToDate.current = Boolean(project.requireUpToDateBase);
-  const storedPreMergeCheck = useRef<string | null>(project.preMergeCheck ?? null);
+  const storedPreMergeCheck = useRef<string | null>(
+    project.preMergeCheck ?? null,
+  );
   storedPreMergeCheck.current = project.preMergeCheck ?? null;
   const storedTestTemp = useRef<ProjectTestTemp>(project.testTemp ?? "ram");
   storedTestTemp.current = project.testTemp ?? "ram";
@@ -442,11 +444,26 @@ function OpenedProject({
           onBlur={saves.flush}
         />
         <View style={{ gap: space.xs }}>
-            <View style={{ gap: space.xs }}>
-              <FieldCaption c={c} text="Planner" help="New messages go to the thread that ran nucleus planner.claim. Clearing it restores fallback delivery." />
-              <Text selectable style={muted(c)}>{planner ?? "Unclaimed"}</Text>
-              {planner && <Button small c={c} text="Clear" label="Clear claimed planner" disabled={disabled} onPress={() => choosePlanner(NONE)} />}
-            </View>
+          <View style={{ gap: space.xs }}>
+            <FieldCaption
+              c={c}
+              text="Planner"
+              help="New messages go to the thread that ran nucleus planner.claim. Clearing it restores fallback delivery."
+            />
+            <Text selectable style={muted(c)}>
+              {planner ?? "Unclaimed"}
+            </Text>
+            {planner && (
+              <Button
+                small
+                c={c}
+                text="Clear"
+                label="Clear claimed planner"
+                disabled={disabled}
+                onPress={() => choosePlanner(NONE)}
+              />
+            )}
+          </View>
         </View>
       </Pair>
       <Pair>

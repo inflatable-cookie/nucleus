@@ -1,4 +1,9 @@
-import { checkinDecisionSchema, laneSequenceSchema, type CheckinChoice, type SequenceAuthorizationAction } from "../../shared/schema/lane-sequences";
+import {
+  checkinDecisionSchema,
+  laneSequenceSchema,
+  type CheckinChoice,
+  type SequenceAuthorizationAction,
+} from "../../shared/schema/lane-sequences";
 import { z } from "zod";
 import { capabilityLevels } from "../../shared/schema/settings/capability";
 import { plannerModelSchema } from "../../shared/schema/settings/capacity";
@@ -257,10 +262,14 @@ export const lane = z.object({
 export const planView = plan.extend({
   documents: z.array(lane),
   activeLanes: plan.shape.lanes.optional(),
-  finishedLanes: z.array(plan.shape.lanes.element.extend({
-    status: z.enum(["done", "abandoned"]),
-    closedAtMs: z.number().int().nullable(),
-  })).optional(),
+  finishedLanes: z
+    .array(
+      plan.shape.lanes.element.extend({
+        status: z.enum(["done", "abandoned"]),
+        closedAtMs: z.number().int().nullable(),
+      }),
+    )
+    .optional(),
   idle: z.boolean(),
   sequences: z.record(z.string(), laneSequenceSchema).optional(),
 });
@@ -305,7 +314,13 @@ export const decision = z.object({
       answeredAtMs: integer,
     })
     .nullable(),
-  task: z.object({ taskId: z.string(), taskVersion: z.number(), kind: z.string().optional() }).optional(),
+  task: z
+    .object({
+      taskId: z.string(),
+      taskVersion: z.number(),
+      kind: z.string().optional(),
+    })
+    .optional(),
   withdrawn: z.boolean().optional(),
   checkin: checkinDecisionSchema.optional(),
 });
@@ -358,7 +373,8 @@ export function createRustApi(fetcher: typeof fetch = fetch) {
   return {
     board,
     session: () => board.read(browserSession, "/session"),
-    projects: () => board.read(boardSettings.shape.projects, "/settings/projects"),
+    projects: () =>
+      board.read(boardSettings.shape.projects, "/settings/projects"),
     settings: async () => {
       const [profiles, dispatch, projects, hosts] = await Promise.all([
         board.read(boardSettings.shape.profiles, "/settings/profiles"),
@@ -505,25 +521,35 @@ export function createRustApi(fetcher: typeof fetch = fetch) {
         planning(project, `/items/${encodeURIComponent(id)}/drop`),
         json("POST", { reason, disposition, version }),
       ),
-    assessItem: (
-      project: string,
-      id: string,
-      value: { version: number },
-    ) =>
+    assessItem: (project: string, id: string, value: { version: number }) =>
       board.read(
         item.extend({ version: z.number().int().positive() }),
         planning(project, `/items/${encodeURIComponent(id)}/assess`),
         json("POST", value),
       ),
-    setSequenceAuthorization: (project: string, lane: string, action: SequenceAuthorizationAction) => {
+    setSequenceAuthorization: (
+      project: string,
+      lane: string,
+      action: SequenceAuthorizationAction,
+    ) => {
       const base = `/lanes/${encodeURIComponent(lane)}/sequence/authorizations`;
-      const path = action.kind === "revoke"
-        ? `${base}/${encodeURIComponent(action.authorizationId)}/revoke`
-        : base;
-      const value = action.kind === "revoke"
-        ? { revision: action.revision, reason: "Revoked in Board" }
-        : { revision: action.revision, startStepId: action.startStepId, driftWakeupId: action.driftWakeupId };
-      return board.read(z.object({ revision: integer }), planning(project, path), json("POST", value));
+      const path =
+        action.kind === "revoke"
+          ? `${base}/${encodeURIComponent(action.authorizationId)}/revoke`
+          : base;
+      const value =
+        action.kind === "revoke"
+          ? { revision: action.revision, reason: "Revoked in Board" }
+          : {
+              revision: action.revision,
+              startStepId: action.startStepId,
+              driftWakeupId: action.driftWakeupId,
+            };
+      return board.read(
+        z.object({ revision: integer }),
+        planning(project, path),
+        json("POST", value),
+      );
     },
     decisions: (project: string) =>
       board.read(z.array(decision), planning(project, "/decisions")),

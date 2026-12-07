@@ -182,6 +182,7 @@ fn preferred_test_temp(
     scratch_root: &Path,
     label: &str,
     placement: TestTempPlacement,
+    socket_budget: usize,
     journal: &mut dyn FnMut(&Allocation) -> Result<(), ServiceError>,
 ) -> Result<Allocation, Placement> {
     let volumes = barge
@@ -211,7 +212,8 @@ fn preferred_test_temp(
             match barge.scratch_preferred(&[RAM], "nucleus", label, ORPHAN_TTL) {
                 Ok((area, root)) => {
                     let placed = place(&area, root, &ram.spec().mount, None);
-                    let Some(reason) = ram_path_problem(&placed.scratch.root.path) else {
+                    let Some(reason) = ram_path_problem(&placed.scratch.root.path, socket_budget)
+                    else {
                         return Ok(placed);
                     };
                     // Barge repeats its ownership folder in the RAM mount, so
@@ -267,12 +269,10 @@ fn preferred_test_temp(
 
 /// Why a canonical RAM root cannot serve a role, or nothing when it can. A role
 /// binds sockets inside its temp, and Darwin caps a socket path at 104 bytes.
-fn ram_path_problem(path: &Path) -> Option<String> {
+fn ram_path_problem(path: &Path, socket_budget: usize) -> Option<String> {
     let bytes = path.as_os_str().len();
-    (bytes > RAM_PATH_BUDGET).then(|| {
-        format!(
-            "RAM test temp path is {bytes} bytes, over the {RAM_PATH_BUDGET}-byte socket budget"
-        )
+    (bytes > socket_budget).then(|| {
+        format!("RAM test temp path is {bytes} bytes, over the {socket_budget}-byte socket budget")
     })
 }
 
@@ -516,20 +516,65 @@ fn write_marker(path: &Path, restored: &RestoredRoot) -> Result<(), ServiceError
     Ok(())
 }
 
+/// Where a restoration is built before it is published at its path. Naming it
+/// from the recorded token makes a retry replace its own unfinished build.
+fn staging_path(path: &Path, restored: &RestoredRoot) -> Option<PathBuf> {
+    Some(
+        path.parent()?
+            .join(format!("{RESTORED_MARKER}.restore-{}", restored.token)),
+    )
+}
+
 /// Create a Barge root's canonical path after its volume lost it, carrying the
 /// identity already recorded for it. The contents are gone with the volume, as
 /// expected of RAM, but the path a live run was assigned keeps working.
+///
+/// The directory is built beside the path with its marker inside and published
+/// with one rename, so a directory at the path always carries the marker of the
+/// restoration that created it. A directory already there is never claimed.
 fn create_restored(path: &Path, restored: &RestoredRoot) -> Result<bool, ServiceError> {
-    if fs::create_dir_all(path).is_err()
-        || fs::set_permissions(path, fs::Permissions::from_mode(0o700)).is_err()
+    let Some(staging) = staging_path(path, restored) else {
+        return Ok(false);
+    };
+    let parent = path.parent().ok_or(ServiceError::Ticket)?;
+    // A stopped pass left its own unfinished build under the same identity.
+    if staging
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.is_dir())
+        && fs::remove_dir_all(&staging).is_err()
     {
         return Ok(false);
     }
-    write_marker(path, restored)?;
-    if let Some(parent) = path.parent() {
-        nucleus_core::durability::sync_all(&fs::File::open(parent)?)?;
+    if fs::create_dir(&staging).is_err()
+        || fs::set_permissions(&staging, fs::Permissions::from_mode(0o700)).is_err()
+    {
+        let _ = fs::remove_dir_all(&staging);
+        return Ok(false);
     }
-    Ok(true)
+    if let Err(error) = write_marker(&staging, restored) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(error);
+    }
+    nucleus_core::durability::sync_all(&fs::File::open(parent)?)?;
+    if path.symlink_metadata().is_ok() {
+        // Something else is already at the path; it is not ours to replace.
+        let _ = fs::remove_dir_all(&staging);
+        return Ok(false);
+    }
+    match fs::rename(&staging, path) {
+        Ok(()) => {
+            nucleus_core::durability::sync_all(&fs::File::open(parent)?)?;
+            Ok(true)
+        }
+        Err(error) => {
+            let _ = fs::remove_dir_all(&staging);
+            if path.symlink_metadata().is_ok() {
+                Ok(false)
+            } else {
+                Err(error.into())
+            }
+        }
+    }
 }
 
 /// Whether the volume behind a recorded Barge root is present, so a lost root
@@ -610,22 +655,24 @@ pub(crate) fn recover_test_temp(
         return Ok(());
     }
 
-    // The directory is there. Only durable evidence makes it Nucleus's: a
-    // marker the restoration wrote, or the identity this run recorded before
-    // it created the directory. Anything else is left alone.
-    let ours = path
+    // The directory is there. Only a marker the restoration itself wrote makes
+    // it Nucleus's; a recorded intent does not identify what now sits at the
+    // path, so it is never used to claim a directory.
+    let marker = path
         .symlink_metadata()
-        .is_ok_and(|metadata| metadata.is_dir());
-    let marker = ours.then(|| read_marker(&path)).flatten();
+        .is_ok_and(|metadata| metadata.is_dir())
+        .then(|| read_marker(&path))
+        .flatten()
+        .filter(|marker| {
+            // A marker that disagrees with the recorded identity is foreign.
+            scratch
+                .restored
+                .as_ref()
+                .is_none_or(|restored| restored.token == marker.token)
+        });
     let adopt = match (&scratch.restored, &marker) {
         // A pass wrote the marker and stopped before recording the identity.
         (None, Some(marker)) => Some(marker.clone()),
-        _ => None,
-    };
-    let mark = match (&scratch.restored, &marker) {
-        // The identity was recorded, then the directory was created without
-        // its marker: write the marker that proves this directory is ours.
-        (Some(restored), None) if ours => Some(restored.clone()),
         _ => None,
     };
     if let Some(restored) = &adopt {
@@ -635,14 +682,11 @@ pub(crate) fn recover_test_temp(
         entry.allocation.scratch.root.path == scratch.root.path
             && entry.allocation.scratch.restored != scratch.restored
     });
-    if adopt.is_none() && mark.is_none() && !unleased {
+    if adopt.is_none() && !unleased {
         return Ok(());
     }
     root.verify().map_err(nucleus_work::WorkError::from)?;
     let _step = custody.mutate().map_err(nucleus_work::WorkError::from)?;
-    if let Some(restored) = mark {
-        write_marker(&path, &restored)?;
-    }
     if adopt.is_some() {
         recorded(&scratch)?;
     }
@@ -668,7 +712,14 @@ pub(crate) fn prepare_test_temp(
             }
             let barge =
                 barge::Barge::open().map_err(|error| Placement::Local(error.to_string()))?;
-            preferred_test_temp(&barge, scratch_root, label, placement, journal)
+            preferred_test_temp(
+                &barge,
+                scratch_root,
+                label,
+                placement,
+                RAM_PATH_BUDGET,
+                journal,
+            )
         },
         |scratch| {
             let barge = barge::Barge::open().map_err(|error| error.to_string())?;
@@ -792,10 +843,10 @@ mod tests {
     fn the_ram_budget_leaves_room_for_a_socket_name() {
         let budget = PathBuf::from(format!("/{}", "a".repeat(RAM_PATH_BUDGET - 1)));
         assert_eq!(budget.as_os_str().len(), RAM_PATH_BUDGET);
-        assert_eq!(ram_path_problem(&budget), None);
+        assert_eq!(ram_path_problem(&budget, RAM_PATH_BUDGET), None);
         let over = PathBuf::from(format!("/{}", "a".repeat(RAM_PATH_BUDGET)));
         assert_eq!(
-            ram_path_problem(&over).as_deref(),
+            ram_path_problem(&over, RAM_PATH_BUDGET).as_deref(),
             Some("RAM test temp path is 71 bytes, over the 70-byte socket budget")
         );
         // Darwin caps a Unix socket path at 104 bytes, so the budget still
@@ -847,9 +898,10 @@ mod tests {
         disk: DiskVolume,
     ) -> (tempfile::TempDir, Arc<TestOs>, barge::Barge, PathBuf) {
         let home = tempfile::tempdir().unwrap();
-        let ram = home
-            .path()
-            .join(format!("barge-ram-{}", RAM_UUID.to_ascii_lowercase()));
+        // The engine refuses a root whose canonical path differs from the one
+        // Barge returns, and the default temp dir can be reached by a symlink.
+        let base = home.path().canonicalize().unwrap();
+        let ram = base.join(format!("barge-ram-{}", RAM_UUID.to_ascii_lowercase()));
         fs::create_dir(&ram).unwrap();
         let os = Arc::new(TestOs {
             fake: barge::FakeOs::new(),
@@ -860,7 +912,7 @@ mod tests {
             os.fake.add_volume(scratch_root, Some(DISK_UUID), 1_000_000);
         }
         let barge = barge::Barge::open_with(
-            home.path().join("state"),
+            base.join("state"),
             os.clone(),
             Arc::new(barge::ManualClock::new(1_000)),
         )
@@ -977,7 +1029,14 @@ mod tests {
             instance,
             &root.path().join(relative_path(instance)),
             |disk, label, journal| {
-                preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram, journal)
+                preferred_test_temp(
+                    &barge,
+                    disk,
+                    label,
+                    TestTempPlacement::Ram,
+                    RAM_PATH_BUDGET,
+                    journal,
+                )
             },
             |scratch| scratch.pin(&barge),
             |scratch| scratch.release(&barge, || false),
@@ -1007,6 +1066,55 @@ mod tests {
     }
 
     #[test]
+    fn a_ram_placement_inside_the_socket_budget_hands_the_role_its_pinned_root() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_fixture, _os, barge, ram) = real_barge(root.path());
+        let instance = "task-role-path-ram";
+        // The fixture lives deeper than the operator's short RAM mount, so this
+        // test measures against a budget that admits that path. The allocation,
+        // pin, receipt and role path are the production ones; the policy's 70
+        // bytes are covered by `the_ram_budget_leaves_room_for_a_socket_name`
+        // and the over-budget tests.
+        let path = provision(
+            root,
+            instance,
+            &root.path().join(relative_path(instance)),
+            |disk, label, journal| {
+                preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram, 4096, journal)
+            },
+            |scratch| scratch.pin(&barge),
+            |scratch| scratch.release(&barge, || false),
+        )
+        .unwrap();
+        let run = root.path().join(relative_path(instance));
+        // The role gets the canonical RAM root itself, not the run-scratch leaf.
+        assert!(path.starts_with(&ram), "{}", path.display());
+        assert_ne!(path, run.join(TEMP_LEAF));
+        assert!(!path.is_symlink());
+        assert_eq!(path.canonicalize().unwrap(), path);
+        assert_eq!(fs::read_link(run.join(TEMP_LEAF)).unwrap(), path);
+        assert!(matches!(
+            TestTemp::read(&run).unwrap(),
+            Some(TestTemp::Barge(_))
+        ));
+        let lease = lease_of(root, instance);
+        assert_eq!(lease.allocation.scratch.volume_name, "RAM");
+        assert!(!lease.allocation.local_only);
+        assert!(lease.allocation.discarded.is_empty());
+        // The assigned root is pinned, so Barge cannot sweep it under the run.
+        let listed = barge
+            .find_area(RAM_AREA)
+            .unwrap()
+            .list_without_bytes()
+            .unwrap();
+        assert_eq!(listed.roots.len(), 1);
+        assert!(listed.roots[0].pinned);
+        assert_eq!(listed.roots[0].path, path);
+        assert!(lease.allocation.scratch.release(&barge, || false));
+    }
+
+    #[test]
     fn an_unconfirmed_ram_release_stays_journalled_until_barge_confirms_it() {
         let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
         let root = service.storage.scratch();
@@ -1018,7 +1126,14 @@ mod tests {
             instance,
             &root.path().join(relative_path(instance)),
             |disk, label, journal| {
-                preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram, journal)
+                preferred_test_temp(
+                    &barge,
+                    disk,
+                    label,
+                    TestTempPlacement::Ram,
+                    RAM_PATH_BUDGET,
+                    journal,
+                )
             },
             |scratch| scratch.pin(&barge),
             |_| false,
@@ -1079,7 +1194,14 @@ mod tests {
             instance,
             &root.path().join(relative_path(instance)),
             |disk, label, journal| {
-                preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram, journal)
+                preferred_test_temp(
+                    &barge,
+                    disk,
+                    label,
+                    TestTempPlacement::Ram,
+                    RAM_PATH_BUDGET,
+                    journal,
+                )
             },
             |scratch| scratch.pin(&barge),
             |scratch| scratch.release(&barge, || false),
@@ -1124,7 +1246,14 @@ mod tests {
             instance,
             &root.path().join(relative_path(instance)),
             |disk, label, journal| {
-                preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram, journal)
+                preferred_test_temp(
+                    &barge,
+                    disk,
+                    label,
+                    TestTempPlacement::Ram,
+                    RAM_PATH_BUDGET,
+                    journal,
+                )
             },
             |scratch| scratch.pin(&barge),
             |scratch| scratch.release(&barge, || false),
@@ -1192,14 +1321,14 @@ mod tests {
     }
 
     #[test]
-    fn an_interrupted_restore_marks_the_directory_it_created() {
+    fn a_replacement_after_recorded_intent_is_never_claimed() {
         let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
         let root = service.storage.scratch();
         let (_fixture, _os, barge, _ram) = real_barge(root.path());
-        let instance = "task-role-path-half-created";
+        let instance = "task-role-path-intent";
         let (role, run) = recorded_ram_root(root, &barge, instance);
-        // A pass recorded the identity and created the directory, then stopped
-        // before writing the marker.
+        // A pass recorded the identity, then stopped before creating anything,
+        // and another party made a directory at the path.
         let token = "c".repeat(32);
         let Some(TestTemp::Barge(mut scratch)) = TestTemp::read(&run).unwrap() else {
             panic!("a recorded Barge root")
@@ -1214,16 +1343,14 @@ mod tests {
         record(&root.path().join(LEASES).join(label), &lease).unwrap();
         fs::remove_dir_all(&role).unwrap();
         fs::create_dir(&role).unwrap();
+        fs::write(role.join("someone-elses"), "kept").unwrap();
 
         let custody = nucleus_work::Custody::default();
         recover_test_temp(root, instance, &run, &custody, |_| true).unwrap();
-        assert_eq!(
-            read_marker(&role).unwrap().token,
-            token,
-            "the recorded identity marks the directory it created"
+        assert!(
+            read_marker(&role).is_none(),
+            "recorded intent does not identify the directory at the path"
         );
-
-        // With the marker in place, cleanup can verify and remove it.
         fs::remove_dir_all(&run).unwrap();
         collect_released_test_temp(
             root,
@@ -1233,7 +1360,18 @@ mod tests {
             |scratch| scratch.release(&barge, || false),
         )
         .unwrap();
-        assert!(!role.exists());
+        assert_eq!(
+            fs::read_to_string(role.join("someone-elses")).unwrap(),
+            "kept"
+        );
+        let lease = root
+            .path()
+            .join(LEASES)
+            .join(relative_path(instance).file_name().unwrap());
+        assert!(
+            lease.exists(),
+            "the lease stays while the directory is foreign"
+        );
     }
 
     #[test]
@@ -1357,7 +1495,14 @@ mod tests {
             instance,
             &root.path().join(relative_path(instance)),
             |disk, label, journal| {
-                preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram, journal)
+                preferred_test_temp(
+                    &barge,
+                    disk,
+                    label,
+                    TestTempPlacement::Ram,
+                    RAM_PATH_BUDGET,
+                    journal,
+                )
             },
             |scratch| scratch.pin(&barge),
             |scratch| scratch.release(&barge, || false),
@@ -1388,7 +1533,14 @@ mod tests {
             instance,
             &root.path().join(relative_path(instance)),
             |disk, label, journal| {
-                preferred_test_temp(&barge, disk, label, TestTempPlacement::Scratch, journal)
+                preferred_test_temp(
+                    &barge,
+                    disk,
+                    label,
+                    TestTempPlacement::Scratch,
+                    RAM_PATH_BUDGET,
+                    journal,
+                )
             },
             |scratch| scratch.pin(&barge),
             |scratch| scratch.release(&barge, || false),
@@ -1422,7 +1574,14 @@ mod tests {
             instance,
             &root.path().join(relative_path(instance)),
             |disk, label, journal| {
-                preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram, journal)
+                preferred_test_temp(
+                    &barge,
+                    disk,
+                    label,
+                    TestTempPlacement::Ram,
+                    RAM_PATH_BUDGET,
+                    journal,
+                )
             },
             |scratch| scratch.pin(&barge),
             |scratch| scratch.release(&barge, || false),
