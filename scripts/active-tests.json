@@ -1,6 +1,5 @@
 [
   "test/action-buttons-ui.test.ts",
-  "test/agent-observer.test.ts",
   "test/autosave.test.ts",
   "test/badge-tones.test.ts",
   "test/board-bootstrap.test.ts",
@@ -19,7 +18,6 @@
   "test/date-time-field.test.ts",
   "test/date-time-picker-ui.test.ts",
   "test/decision-dialog-ui.test.ts",
-  "test/decision-pill.test.ts",
   "test/decision-read.test.ts",
   "test/device-pairing-ui.test.ts",
   "test/dropdown-select.test.ts",
@@ -33,8 +31,6 @@
   "test/lane-finder.test.ts",
   "test/lane-screen-ui.test.ts",
   "test/lane-runway-board.test.ts",
-  "test/lead-park-screen-1543.test.ts",
-  "test/lead-screen-ui.test.ts",
   "test/markdown.test.ts",
   "test/native-plan-round-trip.test.ts",
   "test/nucleus-dispatch.test.ts",

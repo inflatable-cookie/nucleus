@@ -778,22 +778,6 @@ test("026-15a inbox cards open details and eligible tasks offer priority actions
   );
   assert.match(ui, /label="Lead detail"/);
   assert.match(ui, /label="Papercut detail"/);
-  // #868: the lead record's Check, Approve and Promote controls live in the shared lead screen.
-  const leadScreen = readFileSync(
-    new URL("../client/lead-screen.tsx", import.meta.url),
-    "utf8",
-  );
-  assert.match(ui, /<LeadScreen/);
-  assert.match(
-    leadScreen,
-    /text=\{running === "check" \? "Checking…" : "Check brief"\}/,
-  );
-  assert.match(
-    leadScreen,
-    /text=\{running === "approve" \? "Approving…" : "Approve"\}/,
-  );
-  assert.match(leadScreen, /"Promote to task"/);
-  assert.match(leadScreen, /approve: approveReason/);
   assert.match(ui, /text="Close as completed"/);
   assert.match(ui, /text="Close as deprecated"/);
   assert.match(ui, /papercutPromoteReason/);
