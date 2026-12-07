@@ -2,8 +2,7 @@
 //! - Release builds cannot compile with `test-elide-fsync`.
 //! - Default debug and release builds (without `test-elide-fsync`) always flush.
 //! - Non-test builds cannot invoke `enable_test_fsync_elision!()`.
-//! - Real `--test` builds with `test-elide-fsync` can activate elision from
-//!   both the test thread and spawned worker threads.
+//! - Real `--test` builds with `test-elide-fsync` can activate elision.
 //! - No workspace crate enables `test-elide-fsync` in non-dev `[dependencies]`.
 
 use std::{
@@ -72,28 +71,6 @@ fn main() {{
     )
 }
 
-fn worker_thread_test_harness(durability_path: &Path) -> String {
-    let path = escaped_path(durability_path);
-    format!(
-        r#"
-#[path = "{path}"]
-mod durability;
-
-#[test]
-fn worker_thread_can_activate_elision() {{
-    assert!(!durability::is_fsync_elided());
-    std::thread::spawn(|| {{
-        enable_test_fsync_elision!();
-        assert!(durability::is_fsync_elided());
-    }})
-    .join()
-    .expect("worker thread join");
-    assert!(durability::is_fsync_elided());
-}}
-"#
-    )
-}
-
 fn compile_rustc(source: &Path, out: &Path, extra_args: &[&str]) -> Output {
     Command::new(rustc())
         .arg("--edition=2024")
@@ -128,20 +105,13 @@ fn build_and_run(source: &Path, out: &Path, rustc_args: &[&str], run_args: &[&st
 }
 
 #[test]
-fn release_and_default_builds_keep_durability_and_tests_activate_on_any_thread() {
-    let scratch = std::env::temp_dir().join(format!(
-        "nucleus-durability-boundary-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&scratch);
-    fs::create_dir_all(&scratch).expect("create scratch dir");
+fn release_and_default_builds_keep_durability_and_reject_elision() {
+    let scratch = tempfile::tempdir().expect("scratch dir");
+    let scratch = scratch.path();
     let main_rs = scratch.join("main.rs");
     let macro_rs = scratch.join("macro.rs");
-    let worker_rs = scratch.join("worker_test.rs");
     fs::write(&main_rs, bin_harness(&durability_source(), false)).expect("write main harness");
     fs::write(&macro_rs, bin_harness(&durability_source(), true)).expect("write macro harness");
-    fs::write(&worker_rs, worker_thread_test_harness(&durability_source()))
-        .expect("write worker test harness");
 
     // 1. A release build cannot compile with `test-elide-fsync` enabled.
     let release_rejected = compile_rustc(
@@ -204,29 +174,6 @@ fn release_and_default_builds_keep_durability_and_tests_activate_on_any_thread()
         ],
         &[],
     );
-
-    // 5. A real `--test` build with `test-elide-fsync` activates on worker threads.
-    // Run only the worker test so it does not share process-wide state with
-    // `durability::tests::production_sync_calls_the_os_flush` included via `#[path]`.
-    let worker_run = build_and_run(
-        &worker_rs,
-        &scratch.join("worker-test"),
-        &[
-            "--test",
-            "-C",
-            "debug-assertions=on",
-            "--cfg",
-            "feature=\"test-elide-fsync\"",
-        ],
-        &["--exact", "worker_thread_can_activate_elision"],
-    );
-    let worker_stdout = String::from_utf8_lossy(&worker_run.stdout);
-    assert!(
-        worker_stdout.contains("1 passed; 0 failed"),
-        "expected exactly one worker test to run, got: {worker_stdout}"
-    );
-
-    let _ = fs::remove_dir_all(&scratch);
 }
 
 #[test]

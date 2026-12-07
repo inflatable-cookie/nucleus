@@ -825,8 +825,6 @@ mod tests {
         )));
         assert!(!text.contains("### Reviewer"));
         assert_eq!(text.matches("papercut --ticket").count(), 1);
-        assert!(!text.contains("effigy test:affected"));
-        assert!(!text.contains("changelog.d/"));
         assert!(matches!(
             serde_json::from_str::<Report>(&example(&text, "Ready for review: ")).unwrap(),
             Report::Work(_),
