@@ -1,7 +1,7 @@
 //! Read-only placement from Barge's account layout and registered disk identity.
 
 use std::{
-    fs,
+    fs, io,
     os::unix::fs::MetadataExt,
     path::{Component, Path, PathBuf},
 };
@@ -18,47 +18,65 @@ struct Registry {
     volumes: Vec<Value>,
 }
 
+/// Why Barge could not place a class. Each message is shown after
+/// `Barge could not place {class}: `.
+#[derive(Debug, thiserror::Error)]
+enum PlacementError {
+    #[error(transparent)]
+    Barge(#[from] barge::Error),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error("unknown Barge volume registry schema")]
+    RegistrySchema,
+    #[error("the volume {0} is unregistered")]
+    Unregistered(String),
+    #[error("the volume {0} is not a uniquely registered disk")]
+    NotUniqueDisk(String),
+    #[error("invalid volume record")]
+    InvalidRecord,
+    #[error("the class has no configured volume")]
+    UnconfiguredClass,
+    #[error("the configured volume is absent or has a different identity")]
+    IdentityMismatch,
+    #[error("invalid Nucleus project path")]
+    ProjectPath,
+}
+
 pub(crate) fn class_path(class: &'static str) -> Result<PathBuf, StorageError> {
     project_class(class, "nucleus")
 }
 
 pub(crate) fn project_class(class: &'static str, project: &str) -> Result<PathBuf, StorageError> {
-    let refusal = |reason| StorageError::BargePlacement { class, reason };
-    let account = Barge::open_read_only().map_err(|error| refusal(error.to_string()))?;
-    let layout = account
-        .layout()
-        .map_err(|error| refusal(error.to_string()))?;
+    place(class, project).map_err(|error| StorageError::BargePlacement {
+        class,
+        reason: error.to_string(),
+    })
+}
+
+fn place(class: &'static str, project: &str) -> Result<PathBuf, PlacementError> {
+    let account = Barge::open_read_only()?;
+    let layout = account.layout()?;
     let placement = layout
         .classes
-        .get(
-            &class
-                .parse::<barge::Class>()
-                .map_err(|error| refusal(error.to_string()))?,
-        )
-        .ok_or_else(|| refusal("the class has no configured volume".into()))?;
-    let disk = registered_disk(account.state_dir(), &placement.volume).map_err(refusal)?;
+        .get(&class.parse::<barge::Class>()?)
+        .ok_or(PlacementError::UnconfiguredClass)?;
+    let disk = registered_disk(account.state_dir(), &placement.volume)?;
     let platform = barge::os::PlatformOs;
-    let actual = platform
-        .volume_identity(&disk.mount)
-        .map_err(|error| refusal(error.to_string()))?;
+    let actual = platform.volume_identity(&disk.mount)?;
     if !actual.is_some_and(|uuid| uuid.eq_ignore_ascii_case(&disk.uuid)) {
-        return Err(refusal(
-            "the configured volume is absent or has a different identity".into(),
-        ));
+        return Err(PlacementError::IdentityMismatch);
     }
     let path = disk.base().join(&placement.path);
     // A class under a nested mount or a symlink must not be substituted for
     // the path on the verified device.
-    let device = |path: &Path| {
-        fs::metadata(path)
-            .map(|metadata| metadata.dev())
-            .map_err(|error| refusal(error.to_string()))
-    };
+    let device = |path: &Path| fs::metadata(path).map(|metadata| metadata.dev());
     if !project_path(project)
         || path.canonicalize().as_deref().ok() != Some(path.as_path())
         || device(&disk.mount)? != device(&path)?
     {
-        return Err(refusal("invalid Nucleus project path".into()));
+        return Err(PlacementError::ProjectPath);
     }
     Ok(path.join(project))
 }
@@ -69,11 +87,11 @@ fn project_path(project: &str) -> bool {
         && parts.next().is_none()
 }
 
-fn registered_disk(state: &Path, name: &str) -> Result<VolumeSpec, String> {
-    let bytes = fs::read(state.join("volumes.json")).map_err(|error| error.to_string())?;
-    let registry: Registry = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+fn registered_disk(state: &Path, name: &str) -> Result<VolumeSpec, PlacementError> {
+    let bytes = fs::read(state.join("volumes.json"))?;
+    let registry: Registry = serde_json::from_slice(&bytes)?;
     if registry.schema != barge::volume::VOLUMES_SCHEMA {
-        return Err("unknown Barge volume registry schema".into());
+        return Err(PlacementError::RegistrySchema);
     }
     let mut matching = registry
         .volumes
@@ -81,15 +99,15 @@ fn registered_disk(state: &Path, name: &str) -> Result<VolumeSpec, String> {
         .filter(|volume| volume["name"] == name);
     let mut volume = matching
         .next()
-        .ok_or_else(|| format!("the volume {name} is unregistered"))?;
+        .ok_or_else(|| PlacementError::Unregistered(name.to_owned()))?;
     if matching.next().is_some() || !volume["ram"].is_null() {
-        return Err(format!(
-            "the volume {name} is not a uniquely registered disk"
-        ));
+        return Err(PlacementError::NotUniqueDisk(name.to_owned()));
     }
     // Only project this selected disk into the pinned Barge type. Additive
     // registry metadata and unrelated volume kinds remain in Barge's custody.
-    let record = volume.as_object_mut().ok_or("invalid volume record")?;
+    let record = volume
+        .as_object_mut()
+        .ok_or(PlacementError::InvalidRecord)?;
     record.retain(|key, _| {
         matches!(
             key.as_str(),
@@ -103,8 +121,8 @@ fn registered_disk(state: &Path, name: &str) -> Result<VolumeSpec, String> {
                 | "floor_bytes"
         )
     });
-    let disk: VolumeSpec = serde_json::from_value(volume).map_err(|error| error.to_string())?;
-    disk.validate().map_err(|error| error.to_string())?;
+    let disk: VolumeSpec = serde_json::from_value(volume)?;
+    disk.validate()?;
     Ok(disk)
 }
 

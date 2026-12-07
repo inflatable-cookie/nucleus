@@ -1,8 +1,9 @@
 use nucleus_store::planning::{
     Decision, DecisionAnswerInput, DecisionAnswerOrigin, DecisionInput, DecisionKind,
-    DecisionOption, DecisionTarget, Horizon, Item, ItemContent, ItemDisposition, ItemKind,
-    ItemSource, ItemState, LaneDisposition, LaneDocument, LanePlanFields, Plan, PlanLane,
-    ProjectRemovalConfirmation, PromotionCheck, RecordKind, WriteAt,
+    DecisionOption, DecisionTarget, Horizon, Item, ItemAssessment, ItemContent, ItemDisposition,
+    ItemKind, ItemSource, ItemState, LaneDisposition, LaneDocument, LanePlanFields,
+    LaneWriteOptions, Plan, PlanLane, ProjectRemovalConfirmation, PromotionCheck, QaTaskAdmission,
+    RecordKind, WriteAt,
 };
 
 use super::*;
@@ -1102,11 +1103,13 @@ fn assess_item_writes_history_and_tell_atomically() {
         .assess_item(
             "project",
             "i-1",
-            Some(version),
-            "planner-1",
-            STAMP,
-            &tell,
-            "tell-1",
+            ItemAssessment {
+                version: Some(version),
+                recipient: "planner-1",
+                stamp: STAMP,
+                tell: &tell,
+                tell_id: "tell-1",
+            },
         )
         .unwrap();
     assert!(saved.version > version);
@@ -1130,11 +1133,13 @@ fn assess_item_writes_history_and_tell_atomically() {
             .assess_item(
                 "project",
                 "i-1",
-                Some(saved.version),
-                "planner-1",
-                STAMP,
-                &duplicate,
-                "tell-1"
+                ItemAssessment {
+                    version: Some(saved.version),
+                    recipient: "planner-1",
+                    stamp: STAMP,
+                    tell: &duplicate,
+                    tell_id: "tell-1",
+                },
             )
             .is_err()
     );
@@ -2083,20 +2088,20 @@ fn milestone_barrier_lifecycle_retirement_sequenced_completion_and_wakeups() {
     qa_task.reconcile(&obs);
     assert!(
         store
-            .admit_milestone_qa_task(
-                "project",
-                "ms-qa",
-                2,
-                pin,
-                &qa_task,
-                &EventDraft {
+            .admit_milestone_qa_task(QaTaskAdmission {
+                project: "project",
+                milestone_id: "ms-qa",
+                attempt: 2,
+                pin_sha: pin,
+                task: &qa_task,
+                event: &EventDraft {
                     at: 200,
                     kind: "admitted".into(),
                     detail: "Nucleus".into(),
                 },
-                TaskAdmissionFacts::default(),
-                200,
-            )
+                facts: TaskAdmissionFacts::default(),
+                at_ms: 200,
+            })
             .unwrap()
             .is_some()
     );
@@ -2261,20 +2266,20 @@ fn milestone_barrier_lifecycle_retirement_sequenced_completion_and_wakeups() {
     qa_task3.reconcile(&obs3);
     assert!(
         store
-            .admit_milestone_qa_task(
-                "project",
-                "ms-qa",
-                3,
-                pin,
-                &qa_task3,
-                &EventDraft {
+            .admit_milestone_qa_task(QaTaskAdmission {
+                project: "project",
+                milestone_id: "ms-qa",
+                attempt: 3,
+                pin_sha: pin,
+                task: &qa_task3,
+                event: &EventDraft {
                     at: 300,
                     kind: "admitted".into(),
                     detail: "Nucleus".into(),
                 },
-                TaskAdmissionFacts::default(),
-                300,
-            )
+                facts: TaskAdmissionFacts::default(),
+                at_ms: 300,
+            })
             .unwrap()
             .is_some()
     );
@@ -2678,20 +2683,20 @@ fn milestone_qa_pass_settlement_and_cross_project_isolation() {
     qa_task.reconcile(&obs);
     assert!(
         store
-            .admit_milestone_qa_task(
-                "project",
-                "round-10",
-                1,
-                pin,
-                &qa_task,
-                &EventDraft {
+            .admit_milestone_qa_task(QaTaskAdmission {
+                project: "project",
+                milestone_id: "round-10",
+                attempt: 1,
+                pin_sha: pin,
+                task: &qa_task,
+                event: &EventDraft {
                     at: 100,
                     kind: "admitted".into(),
                     detail: "Nucleus".into(),
                 },
-                TaskAdmissionFacts::default(),
-                100,
-            )
+                facts: TaskAdmissionFacts::default(),
+                at_ms: 100,
+            })
             .unwrap()
             .is_some()
     );
@@ -2731,20 +2736,20 @@ fn milestone_qa_pass_settlement_and_cross_project_isolation() {
     other_task.reconcile(&obs);
     assert!(
         store
-            .admit_milestone_qa_task(
-                "other-project",
-                "round-10",
-                1,
-                pin,
-                &other_task,
-                &EventDraft {
+            .admit_milestone_qa_task(QaTaskAdmission {
+                project: "other-project",
+                milestone_id: "round-10",
+                attempt: 1,
+                pin_sha: pin,
+                task: &other_task,
+                event: &EventDraft {
                     at: 105,
                     kind: "admitted".into(),
                     detail: "Nucleus".into(),
                 },
-                TaskAdmissionFacts::default(),
-                105,
-            )
+                facts: TaskAdmissionFacts::default(),
+                at_ms: 105,
+            })
             .unwrap()
             .is_some()
     );
@@ -2940,20 +2945,20 @@ fn milestone_dropped_retirement_late_verdict_qa_cancelled_and_cancel_wakeup() {
     };
     qa1.reconcile(&obs1);
     store
-        .admit_milestone_qa_task(
-            "project",
-            "ms-edge",
-            1,
-            pin,
-            &qa1,
-            &EventDraft {
+        .admit_milestone_qa_task(QaTaskAdmission {
+            project: "project",
+            milestone_id: "ms-edge",
+            attempt: 1,
+            pin_sha: pin,
+            task: &qa1,
+            event: &EventDraft {
                 at: 100,
                 kind: "admitted".into(),
                 detail: "Nucleus".into(),
             },
-            TaskAdmissionFacts::default(),
-            100,
-        )
+            facts: TaskAdmissionFacts::default(),
+            at_ms: 100,
+        })
         .unwrap();
 
     // Dropping a done member retires attempt 1 with `member_dropped` and returns to `open`.
@@ -3102,20 +3107,20 @@ fn milestone_dropped_retirement_late_verdict_qa_cancelled_and_cancel_wakeup() {
     };
     qa2.reconcile(&obs2);
     store
-        .admit_milestone_qa_task(
-            "project",
-            "ms-edge",
-            2,
-            pin,
-            &qa2,
-            &EventDraft {
+        .admit_milestone_qa_task(QaTaskAdmission {
+            project: "project",
+            milestone_id: "ms-edge",
+            attempt: 2,
+            pin_sha: pin,
+            task: &qa2,
+            event: &EventDraft {
                 at: 200,
                 kind: "admitted".into(),
                 detail: "Nucleus".into(),
             },
-            TaskAdmissionFacts::default(),
-            200,
-        )
+            facts: TaskAdmissionFacts::default(),
+            at_ms: 200,
+        })
         .unwrap();
     let row2 = store.row("qa-edge-2").unwrap().unwrap();
     qa2.command(
@@ -3278,6 +3283,10 @@ fn run_papercut_records_source_replays_idempotently_and_cleans_up_on_removal() {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario of per-field plan edits; each write is a single struct literal"
+)]
 fn put_lane_with_options_updates_plan_fields_per_field_without_plan_version() {
     let scratch = tempfile::tempdir().expect("scratch");
     let mut store = Store::open(&fixture_storage(scratch.path())).expect("store");
@@ -3291,13 +3300,15 @@ fn put_lane_with_options_updates_plan_fields_per_field_without_plan_version() {
                 aim: "Ship alpha".into(),
                 document: "# Alpha".into(),
             },
-            &LanePlanFields {
-                horizon: Some(Horizon::Now),
-                done_when: Some("Alpha done".into()),
-                status_note: Some("Starting".into()),
+            LaneWriteOptions {
+                plan_fields: &LanePlanFields {
+                    horizon: Some(Horizon::Now),
+                    done_when: Some("Alpha done".into()),
+                    status_note: Some("Starting".into()),
+                },
+                runway: None,
+                stamp: STAMP,
             },
-            None,
-            STAMP,
         )
         .expect("create alpha");
     assert_eq!(first.version, 1);
@@ -3312,13 +3323,15 @@ fn put_lane_with_options_updates_plan_fields_per_field_without_plan_version() {
                 aim: "Ship beta".into(),
                 document: "# Beta".into(),
             },
-            &LanePlanFields {
-                horizon: Some(Horizon::Later),
-                done_when: Some("Beta done".into()),
-                status_note: Some("Queued".into()),
+            LaneWriteOptions {
+                plan_fields: &LanePlanFields {
+                    horizon: Some(Horizon::Later),
+                    done_when: Some("Beta done".into()),
+                    status_note: Some("Queued".into()),
+                },
+                runway: None,
+                stamp: STAMP,
             },
-            None,
-            STAMP,
         )
         .expect("create beta");
 
@@ -3333,13 +3346,15 @@ fn put_lane_with_options_updates_plan_fields_per_field_without_plan_version() {
                 aim: "Ship alpha".into(),
                 document: "# Alpha v2".into(),
             },
-            &LanePlanFields {
-                horizon: None,
-                done_when: None,
-                status_note: Some("Halfway".into()),
+            LaneWriteOptions {
+                plan_fields: &LanePlanFields {
+                    horizon: None,
+                    done_when: None,
+                    status_note: Some("Halfway".into()),
+                },
+                runway: None,
+                stamp: STAMP,
             },
-            None,
-            STAMP,
         )
         .expect("update alpha note only");
     assert_eq!(second.version, 2);
@@ -3375,13 +3390,15 @@ fn put_lane_with_options_updates_plan_fields_per_field_without_plan_version() {
                 aim: "Ship alpha".into(),
                 document: "# Alpha v3".into(),
             },
-            &LanePlanFields {
-                horizon: None,
-                done_when: Some("bad\nline".into()),
-                status_note: None,
+            LaneWriteOptions {
+                plan_fields: &LanePlanFields {
+                    horizon: None,
+                    done_when: Some("bad\nline".into()),
+                    status_note: None,
+                },
+                runway: None,
+                stamp: STAMP,
             },
-            None,
-            STAMP,
         ),
         Err(StoreError::PlanningInput)
     ));

@@ -58,6 +58,25 @@ const ITEM_VIEW: &str = "SELECT i.snapshot, c.created_at, c.updated_at, c.versio
     FROM planning_items i JOIN planning_record_clocks c
     ON c.project=i.project AND c.kind='item' AND c.id=i.id";
 
+/// The plan fields, runway and audit stamp that
+/// [`Store::put_lane_with_options`] writes with a lane document.
+#[derive(Debug, Clone, Copy)]
+pub struct LaneWriteOptions<'a> {
+    pub plan_fields: &'a LanePlanFields,
+    pub runway: Option<&'a [RunwayItemInput]>,
+    pub stamp: WriteAt<'a>,
+}
+
+/// The assessment send that [`Store::assess_item`] records with its planner tell.
+#[derive(Clone, Copy)]
+pub struct ItemAssessment<'a> {
+    pub version: Option<i64>,
+    pub recipient: &'a str,
+    pub stamp: WriteAt<'a>,
+    pub tell: &'a crate::TellSubmission<'a>,
+    pub tell_id: &'a str,
+}
+
 impl Store {
     /// Read the project's ordered plan. An unset plan has version zero.
     ///
@@ -259,9 +278,11 @@ impl Store {
             key,
             version,
             document,
-            &LanePlanFields::default(),
-            runway,
-            stamp,
+            LaneWriteOptions {
+                plan_fields: &LanePlanFields::default(),
+                runway,
+                stamp,
+            },
         )
     }
 
@@ -271,17 +292,19 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if any edit is invalid, stale, or fails to commit.
-    #[allow(clippy::too_many_arguments)]
     pub fn put_lane_with_options(
         &mut self,
         project: &str,
         key: &str,
         version: u64,
         document: LaneDocument,
-        plan_fields: &LanePlanFields,
-        runway: Option<&[RunwayItemInput]>,
-        stamp: WriteAt<'_>,
+        options: LaneWriteOptions<'_>,
     ) -> Result<Lane, StoreError> {
+        let LaneWriteOptions {
+            plan_fields,
+            runway,
+            stamp,
+        } = options;
         if !valid_key(key)
             || document.title.trim().is_empty()
             || document.aim.trim().is_empty()
@@ -635,17 +658,19 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the item is missing, closed, at a different version, or the write fails.
-    #[allow(clippy::too_many_arguments)]
     pub fn assess_item(
         &mut self,
         project: &str,
         id: &str,
-        version: Option<i64>,
-        recipient: &str,
-        stamp: WriteAt<'_>,
-        tell: &crate::TellSubmission<'_>,
-        tell_id: &str,
+        assessment: ItemAssessment<'_>,
     ) -> Result<ItemWithTimes, StoreError> {
+        let ItemAssessment {
+            version,
+            recipient,
+            stamp,
+            tell,
+            tell_id,
+        } = assessment;
         let tx = self.write_transaction()?;
         let mut saved = item_row(&tx, project, id)?;
         if version.is_some_and(|expected| expected != saved.version)

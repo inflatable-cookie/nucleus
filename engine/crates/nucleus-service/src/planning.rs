@@ -9,8 +9,8 @@ use nucleus_store::{
     Projects, StorageError, Store, StoreError, TaskAdmissionFacts, TaskRow, TellSubmission,
     planning::{
         Decision, DecisionAnswerInput, DecisionAnswerOrigin, DecisionInput, DecisionKind, Item,
-        ItemContent, ItemKind, ItemSource, ItemState, ItemWithTimes, PromotionCheck, USAGE_APPROVE,
-        UsagePermission, WriteAt, valid_key,
+        ItemAssessment, ItemContent, ItemKind, ItemSource, ItemState, ItemWithTimes,
+        PromotionCheck, USAGE_APPROVE, UsagePermission, WriteAt, valid_key,
     },
 };
 use serde::Deserialize;
@@ -425,11 +425,13 @@ impl Service {
         let saved = state.store.assess_item(
             &project,
             id,
-            version,
-            &recipient,
-            stamp,
-            &submission,
-            &tell_id,
+            ItemAssessment {
+                version,
+                recipient: &recipient,
+                stamp,
+                tell: &submission,
+                tell_id: &tell_id,
+            },
         )?;
         self.planning_changes.send_replace(());
         self.tell_wake.notify_one();

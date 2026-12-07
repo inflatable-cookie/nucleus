@@ -1078,32 +1078,89 @@ pub(super) fn record_settled_on_cancel(
         tx,
         project,
         milestone_id,
-        attempt,
-        new_revision,
-        MilestoneOutcome::Cancelled,
-        reason,
-        None,
-        actor,
-        at_ms,
+        Settlement {
+            attempt,
+            revision: new_revision,
+            actor,
+            at_ms,
+        },
+        SettledOutcome {
+            outcome: MilestoneOutcome::Cancelled,
+            reason,
+            relayed: None,
+        },
     )
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "settlement wakeup collects members, QA, papercuts, and next lanes into one payload"
-)]
+/// The barrier attempt a settlement closes, and when and by whom it happened.
+#[derive(Clone, Copy)]
+struct Settlement<'a> {
+    attempt: i64,
+    revision: i64,
+    actor: &'a str,
+    at_ms: i64,
+}
+
+/// How a milestone settled, with the reason and any relay the operator gave.
+#[derive(Clone, Copy)]
+struct SettledOutcome<'a> {
+    outcome: MilestoneOutcome,
+    reason: &'a str,
+    relayed: Option<&'a str>,
+}
+
+/// A report-only QA task to admit against a running barrier attempt.
+pub struct QaTaskAdmission<'a> {
+    pub project: &'a str,
+    pub milestone_id: &'a str,
+    pub attempt: i64,
+    pub pin_sha: &'a str,
+    pub task: &'a Task,
+    pub event: &'a EventDraft,
+    pub facts: TaskAdmissionFacts<'a>,
+    pub at_ms: u64,
+}
+
+/// One step of reconciling a milestone's running QA attempt, with the time
+/// and actor the step records.
+#[derive(Clone, Copy)]
+struct QaAttempt<'a> {
+    row: &'a MilestoneRow,
+    attempt: i64,
+    pin_sha: Option<&'a str>,
+    task_id: &'a str,
+    now: i64,
+    stamp: WriteAt<'a>,
+}
+
+/// A QA verdict and the evidence the barrier keeps with it.
+#[derive(Clone, Copy)]
+struct QaVerdict<'a> {
+    artifact: &'a ReportArtifact,
+    artifact_json: &'a str,
+    evaluation: &'a MilestoneQaEvaluation,
+    eval_json: &'a str,
+    next_revision: i64,
+}
+
 fn emit_settled_wakeup(
     tx: &Transaction<'_>,
     project: &str,
     milestone_id: &str,
-    attempt: i64,
-    revision: i64,
-    outcome: MilestoneOutcome,
-    reason: &str,
-    relayed: Option<&str>,
-    actor: &str,
-    at_ms: i64,
+    settlement: Settlement<'_>,
+    settled: SettledOutcome<'_>,
 ) -> Result<(), StoreError> {
+    let Settlement {
+        attempt,
+        revision,
+        actor,
+        at_ms,
+    } = settlement;
+    let SettledOutcome {
+        outcome,
+        reason,
+        relayed,
+    } = settled;
     let row = read_milestone_row(tx, project, milestone_id)?.ok_or(StoreError::PlanningMissing)?;
     let barriers = read_barriers(tx, project, milestone_id)?;
     let qa = barriers
@@ -1260,12 +1317,14 @@ impl Store {
         apply_close_outcome(
             &tx,
             &row,
-            attempt,
-            next_revision,
+            Settlement {
+                attempt,
+                revision: next_revision,
+                actor: stamp.actor,
+                at_ms,
+            },
             input.outcome,
             input,
-            stamp.actor,
-            at_ms,
         )?;
 
         let result = finish_milestone_write(
@@ -1288,20 +1347,19 @@ impl Store {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "close outcome updates barrier, wakeups, memberships, and milestone status atomically"
-)]
 fn apply_close_outcome(
     tx: &Transaction<'_>,
     row: &MilestoneRow,
-    attempt: i64,
-    next_revision: i64,
+    settlement: Settlement<'_>,
     close_outcome: MilestoneCloseOutcome,
     input: &CloseMilestoneInput,
-    actor: &str,
-    at_ms: i64,
 ) -> Result<(), StoreError> {
+    let Settlement {
+        attempt,
+        revision: next_revision,
+        actor,
+        at_ms,
+    } = settlement;
     let project = &row.project_id;
     let id = &row.id;
     tx.execute(
@@ -1377,13 +1435,17 @@ fn apply_close_outcome(
         tx,
         project,
         id,
-        attempt,
-        next_revision,
-        outcome,
-        &input.reason,
-        input.relayed.as_deref(),
-        actor,
-        at_ms,
+        Settlement {
+            attempt,
+            revision: next_revision,
+            actor,
+            at_ms,
+        },
+        SettledOutcome {
+            outcome,
+            reason: &input.reason,
+            relayed: input.relayed.as_deref(),
+        },
     )?;
     Ok(())
 }
@@ -1618,21 +1680,20 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if admission fails or the database write fails.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "atomic QA task admission binds milestone attempt, pin, task, and audit event"
-    )]
     pub fn admit_milestone_qa_task(
         &mut self,
-        project: &str,
-        milestone_id: &str,
-        attempt: i64,
-        pin_sha: &str,
-        task: &Task,
-        event: &EventDraft,
-        facts: TaskAdmissionFacts<'_>,
-        at_ms: u64,
+        admission: QaTaskAdmission<'_>,
     ) -> Result<Option<i64>, StoreError> {
+        let QaTaskAdmission {
+            project,
+            milestone_id,
+            attempt,
+            pin_sha,
+            task,
+            event,
+            facts,
+            at_ms,
+        } = admission;
         let now = i64::try_from(at_ms).map_err(|_| StoreError::PlanningInput)?;
         let tx = self.write_transaction()?;
         let barrier: Option<(Option<String>, Option<String>)> = tx
@@ -1781,15 +1842,15 @@ fn reconcile_one_milestone(
             if phase == MilestoneBarrierPhase::Qa {
                 changed |= emit_barrier_ready_wakeup(tx, row, attempt, now)?;
                 if let Some(task_id) = qa_task_id {
-                    changed |= reconcile_qa_task(
-                        tx,
+                    let qa = QaAttempt {
                         row,
                         attempt,
-                        pin_sha.as_deref(),
-                        &task_id,
+                        pin_sha: pin_sha.as_deref(),
+                        task_id: &task_id,
                         now,
                         stamp,
-                    )?;
+                    };
+                    changed |= reconcile_qa_task(tx, qa)?;
                 }
             } else if phase == MilestoneBarrierPhase::CheckIn
                 && row.target_kind == MilestoneTargetKind::Release
@@ -1822,44 +1883,34 @@ fn first_incomplete_member(
     Ok(None)
 }
 
-fn reconcile_qa_task(
-    tx: &Transaction<'_>,
-    row: &MilestoneRow,
-    attempt: i64,
-    pin_sha: Option<&str>,
-    task_id: &str,
-    now: i64,
-    stamp: WriteAt<'_>,
-) -> Result<bool, StoreError> {
-    let Some(task_row) = load(tx, task_id)? else {
+fn reconcile_qa_task(tx: &Transaction<'_>, qa: QaAttempt<'_>) -> Result<bool, StoreError> {
+    let Some(task_row) = load(tx, qa.task_id)? else {
         return Ok(false);
     };
     let task = &task_row.task;
     let task_ref = task_row.reference().into_owned();
     match task.phase() {
-        Phase::ReportReady => {
-            record_qa_reported(tx, row, attempt, pin_sha, task_id, &task_ref, task, now)
-        }
-        Phase::Done => accept_qa_done(tx, row, attempt, pin_sha, task_id, task, now, stamp),
-        Phase::Cancelled => fail_qa_cancelled(tx, row, attempt, pin_sha, task_id, now, stamp),
+        Phase::ReportReady => record_qa_reported(tx, qa, &task_ref, task),
+        Phase::Done => accept_qa_done(tx, qa, task),
+        Phase::Cancelled => fail_qa_cancelled(tx, qa),
         _ => Ok(false),
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "QA report wakeup forwards task reference and artifact context"
-)]
 fn record_qa_reported(
     tx: &Transaction<'_>,
-    row: &MilestoneRow,
-    attempt: i64,
-    pin_sha: Option<&str>,
-    task_id: &str,
+    qa: QaAttempt<'_>,
     task_ref: &str,
     task: &crate::Task,
-    now: i64,
 ) -> Result<bool, StoreError> {
+    let QaAttempt {
+        row,
+        attempt,
+        pin_sha,
+        task_id,
+        now,
+        ..
+    } = qa;
     let Some(report) = task.report_task() else {
         return Ok(false);
     };
@@ -1905,20 +1956,12 @@ fn record_qa_reported(
     )
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "QA acceptance reads lane artifact and applies verdict transition"
-)]
 fn accept_qa_done(
     tx: &Transaction<'_>,
-    row: &MilestoneRow,
-    attempt: i64,
-    pin_sha: Option<&str>,
-    task_id: &str,
+    qa: QaAttempt<'_>,
     task: &crate::Task,
-    now: i64,
-    stamp: WriteAt<'_>,
 ) -> Result<bool, StoreError> {
+    let QaAttempt { row, pin_sha, .. } = qa;
     let Some(report) = task.report_task() else {
         return Ok(false);
     };
@@ -1943,29 +1986,19 @@ fn accept_qa_done(
         report.planning_base.as_ref(),
         report.delivery.as_ref().and_then(|d| d.head.as_ref()),
     );
-    apply_qa_evaluation(
-        tx,
+    apply_qa_evaluation(tx, qa, pin_sha, &acceptance.artifact, &evaluation)?;
+    Ok(true)
+}
+
+fn fail_qa_cancelled(tx: &Transaction<'_>, qa: QaAttempt<'_>) -> Result<bool, StoreError> {
+    let QaAttempt {
         row,
         attempt,
         pin_sha,
         task_id,
-        &acceptance.artifact,
-        &evaluation,
         now,
         stamp,
-    )?;
-    Ok(true)
-}
-
-fn fail_qa_cancelled(
-    tx: &Transaction<'_>,
-    row: &MilestoneRow,
-    attempt: i64,
-    pin_sha: Option<&str>,
-    task_id: &str,
-    now: i64,
-    stamp: WriteAt<'_>,
-) -> Result<bool, StoreError> {
+    } = qa;
     let evaluation = MilestoneQaEvaluation {
         verdict: MilestoneQaVerdict::Incomplete,
         cause: "qa_cancelled".into(),
@@ -1990,16 +2023,7 @@ fn fail_qa_cancelled(
         params![next_revision, stamp.actor, now, row.project_id, row.id],
     )?;
     settle_milestone_wakeups(tx, &row.project_id, &row.id, now)?;
-    emit_qa_failed_wakeup(
-        tx,
-        row,
-        attempt,
-        pin_sha.unwrap_or(""),
-        task_id,
-        None,
-        &evaluation,
-        now,
-    )?;
+    emit_qa_failed_wakeup(tx, qa, pin_sha.unwrap_or(""), None, &evaluation)?;
     record_milestone_history(
         tx,
         &super::milestone::MilestoneHistoryMeta {
@@ -2041,88 +2065,56 @@ fn read_lane_version_in_tx(
         .optional()?)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "verdict acceptance updates barrier, milestone, memberships, and wakeups together"
-)]
 fn apply_qa_evaluation(
     tx: &Transaction<'_>,
-    row: &MilestoneRow,
-    attempt: i64,
+    qa: QaAttempt<'_>,
     pin_sha: &str,
-    task_id: &str,
     artifact: &ReportArtifact,
     evaluation: &MilestoneQaEvaluation,
-    now: i64,
-    stamp: WriteAt<'_>,
 ) -> Result<(), StoreError> {
+    let row = qa.row;
     let artifact_json = serde_json::to_string(artifact)?;
     let eval_json = serde_json::to_string(evaluation)?;
-    let next_revision = row.revision + 1;
-    settle_milestone_wakeups(tx, &row.project_id, &row.id, now)?;
+    let verdict = QaVerdict {
+        artifact,
+        artifact_json: &artifact_json,
+        evaluation,
+        eval_json: &eval_json,
+        next_revision: row.revision + 1,
+    };
+    settle_milestone_wakeups(tx, &row.project_id, &row.id, qa.now)?;
 
     if evaluation.verdict == MilestoneQaVerdict::Pass {
         match row.target_kind {
-            MilestoneTargetKind::MilestoneQa => settle_qa_passed(
-                tx,
-                row,
-                attempt,
-                task_id,
-                artifact,
-                &artifact_json,
-                &eval_json,
-                next_revision,
-                now,
-                stamp,
-            )?,
-            MilestoneTargetKind::Release => advance_release_readiness(
-                tx,
-                row,
-                attempt,
-                task_id,
-                artifact,
-                &artifact_json,
-                &eval_json,
-                next_revision,
-                now,
-                stamp,
-            )?,
+            MilestoneTargetKind::MilestoneQa => settle_qa_passed(tx, qa, &verdict)?,
+            MilestoneTargetKind::Release => advance_release_readiness(tx, qa, &verdict)?,
         }
     } else {
-        record_qa_failed(
-            tx,
-            row,
-            attempt,
-            pin_sha,
-            task_id,
-            artifact,
-            &artifact_json,
-            &eval_json,
-            evaluation,
-            next_revision,
-            now,
-            stamp,
-        )?;
+        record_qa_failed(tx, qa, pin_sha, &verdict)?;
     }
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "QA pass settlement updates barrier, memberships, milestone, wakeup, and history"
-)]
 fn settle_qa_passed(
     tx: &Transaction<'_>,
-    row: &MilestoneRow,
-    attempt: i64,
-    task_id: &str,
-    artifact: &ReportArtifact,
-    artifact_json: &str,
-    eval_json: &str,
-    next_revision: i64,
-    now: i64,
-    stamp: WriteAt<'_>,
+    qa: QaAttempt<'_>,
+    verdict: &QaVerdict<'_>,
 ) -> Result<(), StoreError> {
+    let QaAttempt {
+        row,
+        attempt,
+        task_id,
+        now,
+        stamp,
+        ..
+    } = qa;
+    let QaVerdict {
+        artifact,
+        artifact_json,
+        eval_json,
+        next_revision,
+        ..
+    } = *verdict;
     tx.execute(
         "UPDATE milestone_barriers
          SET state = 'closed', verdict = 'pass', verdict_artifact = ?1,
@@ -2156,13 +2148,17 @@ fn settle_qa_passed(
         tx,
         &row.project_id,
         &row.id,
-        attempt,
-        next_revision,
-        MilestoneOutcome::Passed,
-        "Milestone QA passed",
-        None,
-        stamp.actor,
-        now,
+        Settlement {
+            attempt,
+            revision: next_revision,
+            actor: stamp.actor,
+            at_ms: now,
+        },
+        SettledOutcome {
+            outcome: MilestoneOutcome::Passed,
+            reason: "Milestone QA passed",
+            relayed: None,
+        },
     )?;
     record_milestone_history(
         tx,
@@ -2180,22 +2176,26 @@ fn settle_qa_passed(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "release readiness transition updates barrier, milestone, wakeup, and history"
-)]
 fn advance_release_readiness(
     tx: &Transaction<'_>,
-    row: &MilestoneRow,
-    attempt: i64,
-    task_id: &str,
-    artifact: &ReportArtifact,
-    artifact_json: &str,
-    eval_json: &str,
-    next_revision: i64,
-    now: i64,
-    stamp: WriteAt<'_>,
+    qa: QaAttempt<'_>,
+    verdict: &QaVerdict<'_>,
 ) -> Result<(), StoreError> {
+    let QaAttempt {
+        row,
+        attempt,
+        task_id,
+        now,
+        stamp,
+        ..
+    } = qa;
+    let QaVerdict {
+        artifact,
+        artifact_json,
+        eval_json,
+        next_revision,
+        ..
+    } = *verdict;
     tx.execute(
         "UPDATE milestone_barriers
          SET phase = 'check_in', verdict = 'pass', verdict_artifact = ?1,
@@ -2235,24 +2235,27 @@ fn advance_release_readiness(
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "QA failure updates barrier, milestone, failure wakeup, and history"
-)]
 fn record_qa_failed(
     tx: &Transaction<'_>,
-    row: &MilestoneRow,
-    attempt: i64,
+    qa: QaAttempt<'_>,
     pin_sha: &str,
-    task_id: &str,
-    artifact: &ReportArtifact,
-    artifact_json: &str,
-    eval_json: &str,
-    evaluation: &MilestoneQaEvaluation,
-    next_revision: i64,
-    now: i64,
-    stamp: WriteAt<'_>,
+    verdict: &QaVerdict<'_>,
 ) -> Result<(), StoreError> {
+    let QaAttempt {
+        row,
+        attempt,
+        task_id,
+        now,
+        stamp,
+        ..
+    } = qa;
+    let QaVerdict {
+        artifact,
+        artifact_json,
+        evaluation,
+        eval_json,
+        next_revision,
+    } = *verdict;
     let verdict_str = match evaluation.verdict {
         MilestoneQaVerdict::Fail => "fail",
         MilestoneQaVerdict::Incomplete => "incomplete",
@@ -2280,16 +2283,7 @@ fn record_qa_failed(
          WHERE project_id = ?4 AND id = ?5",
         params![next_revision, stamp.actor, now, row.project_id, row.id],
     )?;
-    emit_qa_failed_wakeup(
-        tx,
-        row,
-        attempt,
-        pin_sha,
-        task_id,
-        Some(artifact),
-        evaluation,
-        now,
-    )?;
+    emit_qa_failed_wakeup(tx, qa, pin_sha, Some(artifact), evaluation)?;
     record_milestone_history(
         tx,
         &super::milestone::MilestoneHistoryMeta {
@@ -2382,20 +2376,17 @@ fn ensure_release_readiness_wakeup(
     )
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "failure wakeup records full QA evidence payload and planner repair instructions"
-)]
 fn emit_qa_failed_wakeup(
     tx: &Transaction<'_>,
-    row: &MilestoneRow,
-    attempt: i64,
+    qa: QaAttempt<'_>,
     pin_sha: &str,
-    qa_task_id: &str,
     artifact: Option<&ReportArtifact>,
     evaluation: &MilestoneQaEvaluation,
-    now: i64,
 ) -> Result<bool, StoreError> {
+    let QaAttempt {
+        row, attempt, now, ..
+    } = qa;
+    let qa_task_id = qa.task_id;
     let next_action = evaluation.next_action.as_deref().unwrap_or("reopen");
     let action = if next_action == "file_repairs" {
         "Inspect the failing QA slices, file repair leads for proven regressions at the pinned SHA, reopen a member lane with `lane.status open`, and complete the repair work."

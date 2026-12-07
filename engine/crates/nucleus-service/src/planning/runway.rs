@@ -1,6 +1,7 @@
 use nucleus_core::Authority;
 use nucleus_store::planning::{
-    Horizon, Lane, LaneDocument, LanePlanFields, LaneRunway, RunwayItemInput, RunwayResumeAuthority,
+    Horizon, Lane, LaneDocument, LanePlanFields, LaneRunway, LaneWriteOptions, RunwayItemInput,
+    RunwayResumeAuthority,
 };
 use serde::Deserialize;
 
@@ -58,9 +59,11 @@ impl Service {
             lane,
             edit.version,
             edit.document,
-            &plan_fields,
-            edit.runway.as_deref(),
-            stamp(caller),
+            LaneWriteOptions {
+                plan_fields: &plan_fields,
+                runway: edit.runway.as_deref(),
+                stamp: stamp(caller),
+            },
         )?;
         self.planning_changes.send_replace(());
         Ok(saved)
