@@ -146,11 +146,11 @@ export function revisionAllowanceExhausted(
     (event) => event.kind === "revision_budget_exhausted",
   )?.at;
   return (
-    Boolean(capAt) &&
-    !runs.some((run) => run.role === "revision" && run.createdAt >= capAt!) &&
+    Boolean(capAt) && capAt !== undefined &&
+    !runs.some((run) => run.role === "revision" && run.createdAt >= capAt) &&
     !events.some(
       (event) =>
-        event.kind === REVISION_CAP_ACCEPTED_EVENT && event.at >= capAt!,
+        event.kind === REVISION_CAP_ACCEPTED_EVENT && event.at >= capAt,
     )
   );
 }

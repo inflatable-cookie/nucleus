@@ -1486,8 +1486,9 @@ export function taskParticipants(
     )
       return { text: "Delivery unconfirmed", tone: "danger" as DetailTone };
     if (workerLive) return { text: "Working", tone: "accent" as DetailTone };
-    if (task.completion || revisionRun?.completion) {
-      const st = (revisionRun?.completion ?? task.completion)!.status;
+    const completion = revisionRun?.completion ?? task.completion;
+    if (completion) {
+      const st = completion.status;
       if (st === "ready_for_review" || st === "report_ready")
         return { text: "Reported ready", tone: "success" as DetailTone };
       if (st === "blocked" || st === "error")
@@ -1663,10 +1664,10 @@ export function taskStatTiles(input: {
         next.outcome.accepted ||
         next.outcome.reader),
   );
-  const thirdTile: StatTile = hasReview
+  const thirdTile: StatTile = hasReview && next
     ? {
         label: "Review rounds",
-        value: `${Math.min(next!.outcome.revision.runs + 1, next!.outcome.revision.budget)} of ${next!.outcome.revision.budget}`,
+        value: `${Math.min(next.outcome.revision.runs + 1, next.outcome.revision.budget)} of ${next.outcome.revision.budget}`,
       }
     : {
         label: "Waiting",

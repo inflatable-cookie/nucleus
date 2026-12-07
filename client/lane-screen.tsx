@@ -1097,18 +1097,18 @@ export function LaneScreen({
           )}
         </View>
       </View>
-      {Boolean(context?.note) && (
+      {context?.note && (
         <View accessibilityLabel="Latest status" style={{ gap: space.xs }}>
           {sectionTitle("Latest status")}
           <View style={box}>
             <Text selectable style={text}>
-              {context!.note}
+              {context.note}
             </Text>
-            {(context!.author || context!.savedAt) && (
+            {(context.author || context.savedAt) && (
               <Text style={meta}>
                 {[
-                  context!.author,
-                  context!.savedAt ? decisionAge(context!.savedAt) : null,
+                  context.author,
+                  context.savedAt ? decisionAge(context.savedAt) : null,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
