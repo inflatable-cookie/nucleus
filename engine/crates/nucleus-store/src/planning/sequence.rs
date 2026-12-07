@@ -12,6 +12,8 @@ use super::{
 };
 use crate::{Store, StoreError};
 
+pub use super::WaitTarget as PeerTargetKey;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SequenceStep {
@@ -38,18 +40,6 @@ pub struct PeerTarget {
     pub key: PeerTargetKey,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<PeerTargetProgress>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(
-    tag = "type",
-    rename_all = "snake_case",
-    rename_all_fields = "camelCase"
-)]
-pub enum PeerTargetKey {
-    TaskRef { reference: String },
-    Task { project_id: String, task_id: String },
-    Lead { project_id: String, lead_id: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

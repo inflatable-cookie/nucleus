@@ -73,7 +73,7 @@ pub use usage::{ProfileUsage, SubscriptionPause, UsageWindow};
 pub use volume::StorageDirectory;
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
-const SCHEMA_VERSION: i32 = 25;
+const SCHEMA_VERSION: i32 = 26;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
@@ -148,6 +148,8 @@ pub enum StoreError {
     SequenceFence(&'static str),
     #[error("{0}")]
     SequenceNext(String),
+    #[error("{0}")]
+    RunwayRule(&'static str),
     #[error("milestone changed; current revision is {current}")]
     MilestoneConflict { current: i64 },
     #[error("milestone is {status}; current revision is {current}")]
@@ -487,6 +489,7 @@ impl Store {
                 tx.execute_batch(planning::SEQUENCE_SCHEMA)?;
                 tx.execute_batch(planning::SEQUENCE_STEPS_SCHEMA)?;
                 tx.execute_batch(planning::SEQUENCE_EXECUTION_SCHEMA)?;
+                tx.execute_batch(planning::RUNWAY_SCHEMA)?;
                 tx.execute_batch(planning::MILESTONE_SCHEMA)?;
                 tx.execute_batch(numbers::SCHEMA)?;
                 tx.execute_batch(include_str!("parent_delivery.sql"))?;
@@ -622,6 +625,8 @@ impl Store {
         if version < 16 {
             parent_delivery::migrate(tx)?;
         }
+        tx.execute_batch(planning::RUNWAY_SCHEMA)?;
+        tx.execute_batch(planning::RUNWAY_MIGRATION)?;
         if !tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('acp_sessions') WHERE name='controller_thread')",
             [],

@@ -1,0 +1,517 @@
+use std::collections::HashSet;
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+
+use super::{WriteAt, decode};
+use crate::{Store, StoreError};
+
+/// A task or peer lead that a wait gate depends on.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum WaitTarget {
+    TaskRef { reference: String },
+    Task { project_id: String, task_id: String },
+    Lead { project_id: String, lead_id: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RunwayGate {
+    UiCheck,
+    Decision,
+    Wait { targets: Vec<WaitTarget> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RunwayItemKind {
+    Phase {
+        intent: String,
+    },
+    Gate {
+        #[serde(flatten)]
+        gate: RunwayGate,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunwayItemDefinition {
+    pub title: String,
+    #[serde(flatten)]
+    pub kind: RunwayItemKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunwayItemInput {
+    /// Omit the ID to add a new item. Supply it to keep an existing upcoming item.
+    pub id: Option<String>,
+    #[serde(flatten)]
+    pub definition: RunwayItemDefinition,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunwayItemStatus {
+    Pending,
+    Current,
+    Done,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunwayItem {
+    pub id: String,
+    pub position: i64,
+    pub status: RunwayItemStatus,
+    #[serde(flatten)]
+    pub definition: RunwayItemDefinition,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunwayState {
+    None,
+    Ready,
+    Running,
+    WaitingAtGate,
+    Paused,
+    Drained,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Mode {
+    Ready,
+    Active,
+    Paused,
+}
+
+impl Mode {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::Active => "active",
+            Self::Paused => "paused",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunwayEdit {
+    pub actor: String,
+    pub at_ms: i64,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LaneRunway {
+    pub state: RunwayState,
+    pub items: Vec<RunwayItem>,
+    pub history: Vec<RunwayEdit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskRunwayLink {
+    pub project_id: String,
+    pub lane_key: String,
+    pub phase_id: String,
+}
+
+impl Store {
+    /// Read one consistent snapshot of a lane's runway and its edit history.
+    ///
+    /// # Errors
+    /// Returns an error if the lane is missing or the runway cannot be read.
+    pub fn lane_runway(&self, project: &str, lane: &str) -> Result<LaneRunway, StoreError> {
+        let tx = self.connection.unchecked_transaction()?;
+        let runway = read_runway(&tx, project, lane)?;
+        tx.commit()?;
+        Ok(runway)
+    }
+
+    /// Replace the part of the runway after the done items. Include the current
+    /// item's ID as the first input to keep it, optionally with a new title or intent.
+    ///
+    /// # Errors
+    /// Returns an error for invalid items, removal of a current phase with
+    /// live tasks, or failure to commit the edit.
+    pub fn replace_lane_runway(
+        &mut self,
+        project: &str,
+        lane: &str,
+        upcoming: &[RunwayItemInput],
+        stamp: WriteAt<'_>,
+    ) -> Result<LaneRunway, StoreError> {
+        let tx = self.write_transaction()?;
+        let mode = read_mode(&tx, project, lane)?;
+        let items = read_items(&tx, project, lane)?;
+        let current = current_item(&items);
+        validate_edit(&tx, project, lane, &items, upcoming)?;
+        tx.execute(
+            "INSERT INTO lane_runways VALUES (?1,?2,'ready') ON CONFLICT DO NOTHING",
+            params![project, lane],
+        )?;
+        tx.execute(
+            "DELETE FROM lane_runway_items WHERE project_id=?1 AND lane_key=?2 AND status<>'done'",
+            params![project, lane],
+        )?;
+        let first_position: i64 = tx.query_row(
+            "SELECT coalesce(max(position)+1,0) FROM lane_runway_items
+             WHERE project_id=?1 AND lane_key=?2",
+            params![project, lane],
+            |row| row.get(0),
+        )?;
+        for (position, input) in (first_position..).zip(upcoming) {
+            let id = input
+                .id
+                .clone()
+                .unwrap_or_else(|| format!("lr-{}", uuid::Uuid::new_v4()));
+            tx.execute(
+                "INSERT INTO lane_runway_items VALUES (?1,?2,?3,?4,?5,'pending')",
+                params![
+                    project,
+                    lane,
+                    id,
+                    position,
+                    serde_json::to_string(&input.definition)?
+                ],
+            )?;
+        }
+        if mode == Some(Mode::Active) || current.is_some() {
+            start_next(&tx, project, lane)?;
+        }
+        let titles = upcoming
+            .iter()
+            .map(|item| {
+                item.definition
+                    .title
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect::<Vec<_>>();
+        let summary = if titles.is_empty() {
+            "Cleared the upcoming runway".to_owned()
+        } else {
+            format!("Set the upcoming runway to {}", titles.join(", "))
+        };
+        tx.execute(
+            "INSERT INTO lane_runway_history(project_id,lane_key,actor,at_ms,summary)
+             VALUES (?1,?2,?3,?4,?5)",
+            params![
+                project,
+                lane,
+                stamp.actor,
+                i64::try_from(stamp.at_ms).unwrap_or(i64::MAX),
+                summary
+            ],
+        )?;
+        let runway = read_runway(&tx, project, lane)?;
+        tx.commit()?;
+        Ok(runway)
+    }
+
+    /// Mark the current phase done and advance to the next phase or gate.
+    ///
+    /// # Errors
+    /// Returns an error if there is no current phase or the update cannot commit.
+    pub fn mark_current_runway_phase_done(
+        &mut self,
+        project: &str,
+        lane: &str,
+    ) -> Result<LaneRunway, StoreError> {
+        let tx = self.write_transaction()?;
+        let changed = tx.execute(
+            "UPDATE lane_runway_items SET status='done'
+             WHERE project_id=?1 AND lane_key=?2 AND status='current'
+             AND definition ->> '$.type' = 'phase'",
+            params![project, lane],
+        )?;
+        if changed != 1 {
+            return Err(StoreError::RunwayRule("The runway has no current phase."));
+        }
+        start_next(&tx, project, lane)?;
+        let runway = read_runway(&tx, project, lane)?;
+        tx.commit()?;
+        Ok(runway)
+    }
+
+    /// Pause the runway, preserving its position.
+    ///
+    /// # Errors
+    /// Returns an error if there is no runway or the pause cannot commit.
+    pub fn pause_lane_runway(
+        &mut self,
+        project: &str,
+        lane: &str,
+    ) -> Result<LaneRunway, StoreError> {
+        self.change_runway_mode(project, lane, Mode::Paused, &[Mode::Ready, Mode::Active])
+    }
+
+    /// Unpause the runway, bringing its first item current if it has yet to start.
+    ///
+    /// # Errors
+    /// Returns an error if there is no paused or active runway, or the update cannot commit.
+    pub fn unpause_lane_runway(
+        &mut self,
+        project: &str,
+        lane: &str,
+    ) -> Result<LaneRunway, StoreError> {
+        self.change_runway_mode(project, lane, Mode::Active, &[Mode::Paused])
+    }
+
+    /// Activate a ready runway, including one that starts with a gate.
+    ///
+    /// # Errors
+    /// Returns an error if the runway is absent or paused, or the activation cannot commit.
+    pub fn activate_lane_runway(
+        &mut self,
+        project: &str,
+        lane: &str,
+    ) -> Result<LaneRunway, StoreError> {
+        self.change_runway_mode(project, lane, Mode::Active, &[Mode::Ready])
+    }
+
+    fn change_runway_mode(
+        &mut self,
+        project: &str,
+        lane: &str,
+        target: Mode,
+        allowed_from: &[Mode],
+    ) -> Result<LaneRunway, StoreError> {
+        let tx = self.write_transaction()?;
+        let mode = read_mode(&tx, project, lane)?
+            .ok_or(StoreError::RunwayRule("The lane has no runway."))?;
+        let runway = if mode == target {
+            read_runway(&tx, project, lane)?
+        } else {
+            if !allowed_from.contains(&mode) {
+                return Err(StoreError::RunwayRule(
+                    "The runway is in a different state.",
+                ));
+            }
+            if mode == Mode::Ready && read_items(&tx, project, lane)?.is_empty() {
+                return Err(StoreError::RunwayRule("The lane has no runway."));
+            }
+            tx.execute(
+                "UPDATE lane_runways SET mode=?3 WHERE project_id=?1 AND lane_key=?2",
+                params![project, lane, target.as_str()],
+            )?;
+            if target == Mode::Active {
+                start_next(&tx, project, lane)?;
+            }
+            read_runway(&tx, project, lane)?
+        };
+        tx.commit()?;
+        Ok(runway)
+    }
+
+    /// Read a task's lane and phase. Untagged tasks have no link.
+    ///
+    /// # Errors
+    /// Returns an error if the link cannot be read.
+    pub fn task_runway_link(&self, task_id: &str) -> Result<Option<TaskRunwayLink>, StoreError> {
+        read_task_link(&self.connection, task_id)
+    }
+
+    /// Link a stored task to the lane's current active phase. A repeat for the
+    /// same task and lane returns the original phase even after advancement.
+    ///
+    /// # Errors
+    /// Returns an error for a missing task, a different existing lane link,
+    /// an absent active phase, or a failed write.
+    pub fn link_task_to_runway_phase(
+        &mut self,
+        project: &str,
+        lane: &str,
+        task_id: &str,
+    ) -> Result<TaskRunwayLink, StoreError> {
+        let tx = self.write_transaction()?;
+        if let Some(link) = read_task_link(&tx, task_id)? {
+            if link.project_id == project && link.lane_key == lane {
+                return Ok(link);
+            }
+            return Err(StoreError::RunwayRule(
+                "The task already belongs to another runway.",
+            ));
+        }
+        let phase_id: String = tx.query_row(
+            "SELECT i.id FROM lane_runway_items i JOIN lane_runways r USING(project_id,lane_key)
+             WHERE i.project_id=?1 AND i.lane_key=?2 AND i.status='current' AND r.mode='active'
+             AND i.definition ->> '$.type' = 'phase'",
+            params![project, lane],
+            |row| row.get(0),
+        ).optional()?.ok_or(StoreError::RunwayRule("The runway has no active phase."))?;
+        let inserted = tx.execute(
+            "INSERT INTO task_runway_links(task_id,project_id,lane_key,phase_id)
+             SELECT id,?2,?3,?4 FROM tasks WHERE id=?1",
+            params![task_id, project, lane, phase_id],
+        )?;
+        if inserted != 1 {
+            return Err(StoreError::PlanningMissing);
+        }
+        tx.commit()?;
+        Ok(TaskRunwayLink {
+            project_id: project.into(),
+            lane_key: lane.into(),
+            phase_id,
+        })
+    }
+}
+
+fn read_mode(conn: &Connection, project: &str, lane: &str) -> Result<Option<Mode>, StoreError> {
+    conn.query_row(
+        "SELECT json_quote(r.mode) FROM planning_lanes l
+         LEFT JOIN lane_runways r ON r.project_id=l.project AND r.lane_key=l.id
+         WHERE l.project=?1 AND l.id=?2",
+        params![project, lane],
+        |row| decode(row, 0),
+    )
+    .optional()?
+    .ok_or(StoreError::PlanningMissing)
+}
+
+fn read_items(conn: &Connection, project: &str, lane: &str) -> Result<Vec<RunwayItem>, StoreError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id,position,json_quote(status),definition FROM lane_runway_items
+         WHERE project_id=?1 AND lane_key=?2 ORDER BY position",
+    )?;
+    Ok(stmt
+        .query_map(params![project, lane], |row| {
+            Ok(RunwayItem {
+                id: row.get(0)?,
+                position: row.get(1)?,
+                status: decode(row, 2)?,
+                definition: decode(row, 3)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?)
+}
+
+fn current_item(items: &[RunwayItem]) -> Option<&RunwayItem> {
+    items
+        .iter()
+        .find(|item| item.status == RunwayItemStatus::Current)
+}
+
+fn read_runway(conn: &Connection, project: &str, lane: &str) -> Result<LaneRunway, StoreError> {
+    let mode = read_mode(conn, project, lane)?;
+    let items = read_items(conn, project, lane)?;
+    let state = match mode {
+        None => RunwayState::None,
+        Some(Mode::Ready) if items.is_empty() => RunwayState::None,
+        Some(Mode::Ready) => RunwayState::Ready,
+        Some(Mode::Paused) => RunwayState::Paused,
+        Some(Mode::Active) => match current_item(&items).map(|item| &item.definition.kind) {
+            Some(RunwayItemKind::Phase { .. }) => RunwayState::Running,
+            Some(RunwayItemKind::Gate { .. }) => RunwayState::WaitingAtGate,
+            None => RunwayState::Drained,
+        },
+    };
+    let mut stmt = conn.prepare_cached(
+        "SELECT actor,at_ms,summary FROM lane_runway_history
+         WHERE project_id=?1 AND lane_key=?2 ORDER BY id",
+    )?;
+    let history = stmt
+        .query_map(params![project, lane], |row| {
+            Ok(RunwayEdit {
+                actor: row.get(0)?,
+                at_ms: row.get(1)?,
+                summary: row.get(2)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(LaneRunway {
+        state,
+        items,
+        history,
+    })
+}
+
+fn validate_edit(
+    conn: &Connection,
+    project: &str,
+    lane: &str,
+    items: &[RunwayItem],
+    upcoming: &[RunwayItemInput],
+) -> Result<(), StoreError> {
+    let mut seen = HashSet::new();
+    for (position, input) in upcoming.iter().enumerate() {
+        let definition = &input.definition;
+        if definition.title.trim().is_empty()
+            || matches!(&definition.kind, RunwayItemKind::Gate { gate: RunwayGate::Wait { targets } } if targets.is_empty())
+        {
+            return Err(StoreError::PlanningInput);
+        }
+        if let Some(id) = &input.id {
+            let old = items
+                .iter()
+                .find(|item| item.id == *id)
+                .ok_or(StoreError::PlanningInput)?;
+            if !seen.insert(id) || old.status == RunwayItemStatus::Done {
+                return Err(StoreError::PlanningInput);
+            }
+            let stays_phase = matches!(
+                (&old.definition.kind, &definition.kind),
+                (RunwayItemKind::Phase { .. }, RunwayItemKind::Phase { .. })
+            );
+            if old.status == RunwayItemStatus::Current
+                && (position != 0 || (!stays_phase && old.definition.kind != definition.kind))
+            {
+                return Err(StoreError::RunwayRule(
+                    "The current item's order and kind must be preserved.",
+                ));
+            }
+        }
+    }
+    if let Some(current) = current_item(items)
+        && !seen.contains(&current.id)
+        && conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM task_runway_links l JOIN tasks t ON t.id=l.task_id
+             WHERE l.project_id=?1 AND l.lane_key=?2 AND l.phase_id=?3
+             AND t.phase NOT IN ('done','cancelled'))",
+            params![project, lane, current.id],
+            |row| row.get::<_, bool>(0),
+        )?
+    {
+        return Err(StoreError::RunwayRule(
+            "The current phase still has live linked tasks.",
+        ));
+    }
+    Ok(())
+}
+
+fn start_next(conn: &Connection, project: &str, lane: &str) -> Result<(), StoreError> {
+    conn.execute(
+        "UPDATE lane_runway_items SET status='current'
+         WHERE project_id=?1 AND lane_key=?2 AND position=(
+           SELECT min(position) FROM lane_runway_items WHERE project_id=?1 AND lane_key=?2 AND status='pending'
+         ) AND NOT EXISTS(
+           SELECT 1 FROM lane_runway_items WHERE project_id=?1 AND lane_key=?2 AND status='current'
+         )",
+        params![project, lane],
+    )?;
+    Ok(())
+}
+
+fn read_task_link(conn: &Connection, task_id: &str) -> Result<Option<TaskRunwayLink>, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT project_id,lane_key,phase_id FROM task_runway_links WHERE task_id=?1",
+            [task_id],
+            |row| {
+                Ok(TaskRunwayLink {
+                    project_id: row.get(0)?,
+                    lane_key: row.get(1)?,
+                    phase_id: row.get(2)?,
+                })
+            },
+        )
+        .optional()?)
+}

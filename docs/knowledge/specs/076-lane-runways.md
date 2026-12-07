@@ -106,7 +106,9 @@ a drained runway never closes the lane by itself.
    are immutable. The current item can be retitled or re-intented, but can't
    be removed while it has live linked tasks. Each set writes one history
    entry: actor, time and a one-line summary of the change. This history is
-   how the operator sees a plan drift. There are no revisions or fences.
+   how the operator sees a plan drift. An edit retains upcoming item IDs that
+   it supplies and assigns new IDs to new items. A settled task keeps its phase
+   link if an edit removes that phase. There are no revisions or fences.
 9. **Authority.** Between operator gates, a runway runs on the planner's
    ordinary `task.add` authority. No segment authorization is needed. Only the
    operator passes a `ui_check` or `decision` gate. The 2026-12-05 ruling
@@ -141,13 +143,13 @@ path. It changes only after the Board shows runways.
 
 The four live Spec 074 sequences convert in place:
 - done steps become done phases;
-- pending stages become phases with their titles, with lead links dropped and
-  the leads left in the backlog;
-- checkpoints become gates: `peer_work` becomes `wait`, while `ui_check`,
-  `decision` and `operator_review` become operator gates (`operator_review`
-  maps to `decision`);
-- the active authorization maps to `running`;
-- a reached checkpoint lands the lane at that gate.
+- pending stages become phases with their titles and instructions as intent.
+  Lead links are dropped from the runway and the leads stay in the backlog;
+- checkpoints become gates. `peer_work` becomes `wait`, `ui_check` keeps its
+  kind, and `decision`, `operator_review` and `replan` become `decision` gates;
+- the active authorization activates the runway at its first unfinished item,
+  including when the grant belongs to an older revision;
+- a reached checkpoint lands the lane at that gate even after its grant ends.
 
 The following retire, together with their CLI, HTTP and MCP surfaces and tables:
 - stages and lead-to-stage mapping;
