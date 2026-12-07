@@ -25,7 +25,6 @@
   "dropdown-select.test.ts": 1,
   "engine-release-install.test.ts": 8.1,
   "focus-modality.test.ts": 0.5,
-  "format-changed-typescript.test.ts": 9.1,
   "hold-prompt-ui.test.ts": 2.4,
   "inbox-board.test.ts": 0.4,
   "inbox-row-sidebar.test.ts": 0.7,
