@@ -198,6 +198,20 @@ test("built board keeps same-key lanes and item labels in their project", async 
     () => (find("Planning lane")?.textContent ?? "").includes("Alpha aim"),
     "ordinary Alpha selection",
   );
+  // Beta plans the same lane key, but a lane belongs to its own project: its page lists only Alpha's plan,
+  // so no other project's plan is offered from the Alpha lane.
+  assert.equal(
+    [...dom.window.document.querySelectorAll<HTMLElement>("[aria-label]")].find(
+      (node) => /^Show the Beta/.test(node.getAttribute("aria-label") ?? ""),
+    ),
+    undefined,
+    "the Alpha lane offers no Beta plan",
+  );
+  assert.match(
+    text(),
+    /Plans it’s in[\s\S]*Alpha/,
+    "the lane page lists its own project's plan",
+  );
   await click("Projects, Alpha");
   await click("Project Beta, 0 active, 1 in total");
   await wait(
