@@ -505,12 +505,12 @@ fn set_mode(conn: &Connection, project: &str, lane: &str, mode: Mode) -> Result<
         params![project, lane, mode.as_str()],
     )?;
     if mode == Mode::Active {
-        // A resumed runway can reach a new idle barrier. Task and wait-gate
-        // blockers that were already handled keep their observation keys.
+        // A resumed runway can reach a new idle barrier. Preserve the
+        // observations of task blockers, wait blockers, and passed gates.
         conn.execute(
             "UPDATE lane_runway_loop SET signals=(
                SELECT json_group_object(key,json(value)) FROM json_each(signals)
-               WHERE key LIKE 'task/%' OR key LIKE 'gate/%')
+               WHERE key LIKE 'task/%' OR key LIKE 'gate/%' OR key LIKE 'passed/%')
              WHERE project_id=?1 AND lane_key=?2",
             params![project, lane],
         )?;

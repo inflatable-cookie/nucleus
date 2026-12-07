@@ -44,7 +44,10 @@ function seededPlan(count: number) {
   }));
 }
 
-function nativeFake(entries: ReturnType<typeof seededPlan>) {
+function nativeFake(
+  entries: ReturnType<typeof seededPlan>,
+  stalledRunways = 0,
+) {
   let version = 1;
   let lanes = entries;
   const documents = nativeLanes(LANE_COUNT);
@@ -55,7 +58,13 @@ function nativeFake(entries: ReturnType<typeof seededPlan>) {
   }
 
   function planBody() {
-    return { version, lanes, documents, idle: !lanes.some((entry) => entry.horizon === "now") };
+    return {
+      version,
+      lanes,
+      documents,
+      idle: !lanes.some((entry) => entry.horizon === "now"),
+      stalledRunways,
+    };
   }
 
   function validateSave(input: {
@@ -127,6 +136,14 @@ function boardEntries(lanes: ReturnType<typeof seededPlan>) {
     doneWhen: entry.doneWhen,
   }));
 }
+
+test("the board plan read preserves the native stalled runway count", async () => {
+  const native = nativeFake(seededPlan(2), 2);
+  const adapter = createRustAdapter(createRustApi(native.fetcher));
+
+  const [loaded] = await adapter.rpc(api.plans, {});
+  assert.equal(loaded?.stalledRunways, 2);
+});
 
 test("a native plan of 205 steps keeps its exact order, count, version and fields across the board round trip", async () => {
   const native = nativeFake(seededPlan(LANE_COUNT));

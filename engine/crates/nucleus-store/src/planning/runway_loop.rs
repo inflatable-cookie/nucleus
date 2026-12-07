@@ -33,7 +33,8 @@ pub struct RunwayWakeup {
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 struct Signal {
-    detail: String,
+    // A gate pass stays observed after its notice stops being relevant.
+    detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     actor: Option<String>,
     /// Scheduler observations are volatile. Retain one until the same task
@@ -353,11 +354,11 @@ fn task_signals(
             signals.insert(
                 format!("{prefix}{state}"),
                 Signal {
-                    detail: format!(
+                    detail: Some(format!(
                         "{} · {state} · {}",
                         row.reference(),
                         outcome_excerpt(&reason).unwrap_or_default()
-                    ),
+                    )),
                     actor: linked.actor.clone(),
                     observed_version: matches!(observed, SequenceTaskWait::Blocked { .. })
                         .then_some(row.version),
@@ -408,11 +409,11 @@ fn wait_gate_signals(
             signals.insert(
                 format!("gate/{}/{reference}/{}", gate.id, progress.state),
                 Signal {
-                    detail: format!(
+                    detail: Some(format!(
                         "Wait gate {} · {reference} · {}",
                         excerpt(&gate.definition.title),
                         progress.state
-                    ),
+                    )),
                     actor: None,
                     observed_version: None,
                 },
@@ -465,50 +466,51 @@ fn reconcile(
         signals.insert(
             format!("drained/{last}"),
             Signal {
-                detail: "The runway has drained. Extend it or close the lane.".into(),
+                detail: Some("The runway has drained. Extend it or close the lane.".into()),
                 actor: actor.clone(),
                 observed_version: None,
             },
         );
     }
-    if !live {
-        if let Some(phase) =
+    if !live
+        && let Some(phase) =
             current.filter(|item| matches!(item.definition.kind, RunwayItemKind::Phase { .. }))
-        {
-            let wave = tasks
-                .iter()
-                .map(|task| task.admitted.max(task.last_live))
-                .max()
-                .unwrap_or(0);
-            signals.insert(
-                format!("idle/{}/{wave}", phase.id),
-                Signal {
-                    detail: "The lane has no live tasks.".into(),
-                    actor: actor.clone(),
-                    observed_version: None,
-                },
-            );
-        }
-        if let Some(gate) = items
+    {
+        let wave = tasks
             .iter()
-            .rev()
-            .find(|item| item.status == RunwayItemStatus::Done)
-            .filter(|item| matches!(item.definition.kind, RunwayItemKind::Gate { .. }))
-        {
-            signals.insert(
-                format!("passed/{}", gate.id),
-                Signal {
-                    detail: format!("Passed gate {}.", excerpt(&gate.definition.title)),
-                    actor,
-                    observed_version: None,
-                },
-            );
+            .map(|task| task.admitted.max(task.last_live))
+            .max()
+            .unwrap_or(0);
+        signals.insert(
+            format!("idle/{}/{wave}", phase.id),
+            Signal {
+                detail: Some("The lane has no live tasks.".into()),
+                actor: actor.clone(),
+                observed_version: None,
+            },
+        );
+    }
+    if let Some(gate) = items
+        .iter()
+        .rev()
+        .find(|item| item.status == RunwayItemStatus::Done)
+        .filter(|item| matches!(item.definition.kind, RunwayItemKind::Gate { .. }))
+    {
+        let key = format!("passed/{}", gate.id);
+        let mut signal = before.signals.get(&key).cloned().unwrap_or_else(|| Signal {
+            detail: Some(format!("Passed gate {}.", excerpt(&gate.definition.title))),
+            actor,
+            observed_version: None,
+        });
+        if live {
+            signal.detail = None;
         }
+        signals.insert(key, signal);
     }
     let fresh: Vec<_> = signals
-        .keys()
-        .filter(|key| !before.signals.contains_key(*key))
-        .cloned()
+        .iter()
+        .filter(|(key, signal)| signal.detail.is_some() && !before.signals.contains_key(*key))
+        .map(|(key, _)| key.clone())
         .collect();
     if before.signals != signals {
         save_signals(tx, project, lane, &signals)?;
@@ -580,7 +582,11 @@ fn record_wake(
                 [&open.id],
                 |row| decode(row, 0),
             )?;
-            fresh.extend(previous.into_iter().filter(|key| signals.contains_key(key)));
+            fresh.extend(previous.into_iter().filter(|key| {
+                signals
+                    .get(key)
+                    .is_some_and(|signal| signal.detail.is_some())
+            }));
             fresh.sort_unstable();
             fresh.dedup();
         }
@@ -657,7 +663,7 @@ fn refresh_wake(
         return Ok(false);
     };
     let owed: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM json_each(w.signals) s, json_each(?2) o WHERE s.value=o.key)
+        "SELECT EXISTS(SELECT 1 FROM json_each(w.signals) s, json_each(?2) o WHERE s.value=o.key AND o.value ->> '$.detail' IS NOT NULL)
          FROM lane_runway_wakeups w WHERE id=?1",
         params![wake.id, serde_json::to_string(signals)?],
         |row| row.get(0),
@@ -806,8 +812,7 @@ fn digest(
     }
     lines.extend(
         keys.iter()
-            .filter_map(|key| before.get(key))
-            .map(|signal| signal.detail.clone()),
+            .filter_map(|key| before.get(key)?.detail.clone()),
     );
     lines.extend(outcomes);
     let next: Vec<_> = items

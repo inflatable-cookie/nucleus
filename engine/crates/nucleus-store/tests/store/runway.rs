@@ -981,6 +981,67 @@ mod wave_loop {
     }
 
     #[test]
+    fn a_passed_gate_stays_observed_across_the_following_wave() {
+        for gate_passed_by_planner in [false, true] {
+            let scratch = tempfile::tempdir().unwrap();
+            let storage = fixture_storage(scratch.path());
+            let mut store = Store::open(&storage).unwrap();
+            let kind = if gate_passed_by_planner {
+                RunwayGate::Decision
+            } else {
+                add_task(&mut store, "peer");
+                done(&mut store, "peer");
+                RunwayGate::Wait {
+                    targets: vec![WaitTarget::Task {
+                        project_id: PROJECT.into(),
+                        task_id: "peer".into(),
+                    }],
+                }
+            };
+            runway(&mut store, &[gate("Proceed", kind), phase("Build")]);
+            store
+                .resume_lane_runway(PROJECT, LANE, None, STAMP)
+                .unwrap();
+            if gate_passed_by_planner {
+                store
+                    .resume_lane_runway(PROJECT, LANE, Some("Proceed"), STAMP)
+                    .unwrap();
+            }
+            assert!(tick(&mut store, 300));
+            let initial = wake(&store).id;
+            if gate_passed_by_planner {
+                assert_eq!(prepare(&mut store, &initial, 300 + SETTLE), None);
+            } else {
+                assert!(
+                    delivered(&mut store, &initial, 300 + SETTLE).contains("Passed gate Proceed")
+                );
+            }
+
+            linked(&mut store, "next-wave", false);
+            assert!(!tick(&mut store, 400 + SETTLE));
+            drop(store);
+            let mut store = Store::open(&storage).unwrap();
+            done(&mut store, "next-wave");
+            assert!(tick(&mut store, 500 + SETTLE));
+            let wave = wake(&store).id;
+            assert_ne!(wave, initial);
+            let digest = delivered(&mut store, &wave, 500 + 2 * SETTLE);
+            assert!(digest.contains("The lane has no live tasks."));
+            assert!(!digest.contains("Passed gate Proceed"), "{digest}");
+
+            store.pause_lane_runway(PROJECT, LANE, STAMP).unwrap();
+            store
+                .resume_lane_runway(PROJECT, LANE, None, OPERATOR)
+                .unwrap();
+            assert!(tick(&mut store, 600 + 2 * SETTLE));
+            let resumed = wake(&store).id;
+            assert!(
+                !delivered(&mut store, &resumed, 600 + 3 * SETTLE).contains("Passed gate Proceed")
+            );
+        }
+    }
+
+    #[test]
     fn only_confirmed_delivery_starts_the_reminder_and_stall_clocks() {
         let scratch = tempfile::tempdir().unwrap();
         let storage = fixture_storage(scratch.path());
