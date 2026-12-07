@@ -133,6 +133,18 @@ pub struct TaskRunwayLink {
     pub phase_id: Option<String>,
 }
 
+/// Authority to pass an operator gate. A planner must carry the operator's words.
+#[derive(Debug, Clone, Copy)]
+pub enum RunwayResumeAuthority<'a> {
+    Operator {
+        relayed: Option<&'a str>,
+        expected_gate_id: Option<&'a str>,
+    },
+    Planner {
+        relayed: Option<&'a str>,
+    },
+}
+
 impl Store {
     /// Read one consistent snapshot of a lane's runway and its edit history.
     ///
@@ -274,12 +286,33 @@ impl Store {
         &mut self,
         project: &str,
         lane: &str,
-        relayed: Option<&str>,
+        authority: RunwayResumeAuthority<'_>,
         stamp: WriteAt<'_>,
     ) -> Result<LaneRunway, StoreError> {
         let tx = self.write_transaction()?;
         let mode = read_mode(&tx, project, lane)?;
         let items = read_items(&tx, project, lane)?;
+        if let RunwayResumeAuthority::Operator {
+            expected_gate_id: Some(expected),
+            ..
+        } = authority
+        {
+            let matches_gate = matches!(mode, Some(Mode::Active))
+                && current_item(&items).is_some_and(|item| {
+                    item.id == expected
+                        && matches!(
+                            item.definition.kind,
+                            RunwayItemKind::Gate {
+                                gate: RunwayGate::UiCheck | RunwayGate::Decision
+                            }
+                        )
+                });
+            if !matches_gate {
+                return Err(StoreError::RunwayRule(
+                    "The gate changed. Refresh the lane before resuming.",
+                ));
+            }
+        }
         match mode {
             None => return Err(StoreError::RunwayRule("The lane has no runway.")),
             Some(Mode::Ready) if items.is_empty() => {
@@ -290,12 +323,17 @@ impl Store {
                 if let Some(item) = current_item(&items)
                     && let RunwayItemKind::Gate { gate } = &item.definition.kind
                 {
-                    let Some(quote) = relayed.filter(|quote| !quote.trim().is_empty()) else {
-                        return Err(gate_held(item, gate));
-                    };
                     if matches!(gate, RunwayGate::Wait { .. }) {
                         return Err(gate_held(item, gate));
                     }
+                    let quote = match authority {
+                        RunwayResumeAuthority::Operator { relayed, .. } => relayed,
+                        RunwayResumeAuthority::Planner { relayed } => Some(
+                            relayed
+                                .filter(|quote| !quote.trim().is_empty())
+                                .ok_or_else(|| gate_held(item, gate))?,
+                        ),
+                    };
                     pass_gate(&tx, project, lane, item)?;
                     write_history(
                         &tx,
@@ -303,7 +341,7 @@ impl Store {
                         lane,
                         stamp,
                         &format!("Passed gate {}", one_line(&item.definition.title)),
-                        Some(quote),
+                        quote,
                     )?;
                 }
             }
@@ -320,6 +358,31 @@ impl Store {
     /// Returns an error if the link cannot be read.
     pub fn task_runway_link(&self, task_id: &str) -> Result<Option<TaskRunwayLink>, StoreError> {
         read_task_link(&self.connection, task_id)
+    }
+
+    /// Read task links for one project in a single query.
+    ///
+    /// # Errors
+    /// Returns an error if the links cannot be read.
+    pub fn project_runway_links(
+        &self,
+        project: &str,
+    ) -> Result<Vec<(String, TaskRunwayLink)>, StoreError> {
+        let mut query = self.connection.prepare_cached(
+            "SELECT task_id, lane_key, phase_id FROM task_runway_links WHERE project_id=?1 ORDER BY task_id",
+        )?;
+        Ok(query
+            .query_map([project], |row| {
+                Ok((
+                    row.get(0)?,
+                    TaskRunwayLink {
+                        project_id: project.to_owned(),
+                        lane_key: row.get(1)?,
+                        phase_id: row.get(2)?,
+                    },
+                ))
+            })?
+            .collect::<Result<_, _>>()?)
     }
 
     /// Link a stored task to the lane's current active phase. A repeat for the

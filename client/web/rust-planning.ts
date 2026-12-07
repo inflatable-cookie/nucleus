@@ -1,4 +1,10 @@
-import { checkinChoiceLabels, type CheckinChoice, type LaneSequence, type SequenceAuthorizationAction } from "../../shared/schema/lane-sequences";
+import type { LaneRunway } from "../../shared/schema/lanes";
+import {
+  checkinChoiceLabels,
+  type CheckinChoice,
+  type LaneSequence,
+  type SequenceAuthorizationAction,
+} from "../../shared/schema/lane-sequences";
 import * as api from "../../shared/contracts";
 import { z, type output } from "zod";
 import { laneDocumentVersionSchema } from "../../shared/schema/lanes";
@@ -73,7 +79,7 @@ export function boardLane(
   lane: RustLane,
   project: RustProject,
   projectKey: string,
-  sequence?: LaneSequence,
+  runway?: LaneRunway,
 ): api.LaneView | null {
   const repos = repositories(project);
   if (!lane.title.trim() || !lane.aim.trim()) return null;
@@ -96,7 +102,7 @@ export function boardLane(
     terminalCount: 0,
     lastActivityAt: null,
     recentOutcomes: [],
-    ...(sequence && { sequence }),
+    ...(runway && { runway }),
   };
 }
 
@@ -109,15 +115,24 @@ function boardStep(entry: RustPlanView["lanes"][number]) {
   };
 }
 
-function boardPlan(key: string, plan: Pick<RustPlanView, "lanes" | "version"> & Partial<Pick<RustPlanView, "activeLanes" | "finishedLanes">>) {
+function boardPlan(
+  key: string,
+  plan: Pick<RustPlanView, "lanes" | "version"> &
+    Partial<Pick<RustPlanView, "activeLanes" | "finishedLanes">>,
+) {
   return {
     project: key,
     version: plan.version,
     entries: (plan.activeLanes ?? plan.lanes).map(boardStep),
-    ...(plan.finishedLanes ? { done: plan.finishedLanes.map((entry) => ({
-      ...boardStep(entry), status: entry.status,
-      closedAt: entry.closedAtMs == null ? null : iso(entry.closedAtMs),
-    })) } : {}),
+    ...(plan.finishedLanes
+      ? {
+          done: plan.finishedLanes.map((entry) => ({
+            ...boardStep(entry),
+            status: entry.status,
+            closedAt: entry.closedAtMs == null ? null : iso(entry.closedAtMs),
+          })),
+        }
+      : {}),
     author: null,
     createdAt: null,
   };
@@ -190,7 +205,9 @@ export function boardDecision(
     ...(decision.checkin && {
       checkin: decision.checkin,
       details: decision.checkin.summary,
-      recommendation: decision.checkin.recommendation ? checkinChoiceLabels[decision.checkin.recommendation] : null,
+      recommendation: decision.checkin.recommendation
+        ? checkinChoiceLabels[decision.checkin.recommendation]
+        : null,
     }),
     answer:
       answer && (chosen || answer.answer)
@@ -346,7 +363,9 @@ function collectRows<T>(
 
 export function createRustPlanning(
   rust: RustApi,
-  projectsView: () => Promise<{ settings: { value: { projects: Record<string, RustProject> } } }>,
+  projectsView: () => Promise<{
+    settings: { value: { projects: Record<string, RustProject> } };
+  }>,
   keys: () => Keys,
   session: () => Promise<RustBrowserSession>,
 ) {
@@ -435,15 +454,26 @@ export function createRustPlanning(
   async function currentLaneRevision(row: ProjectRow, current: RustLane) {
     let metadata: { author?: string; createdAt?: string } = {};
     try {
-      const saved = await savedRevision(row, "lane", current.key, current.version);
-      const snapshot = z.object({
-        key: z.string(),
-        author: z.string().optional(),
-        createdAt: z.string().optional(),
-      }).safeParse(saved.snapshot).data;
+      const saved = await savedRevision(
+        row,
+        "lane",
+        current.key,
+        current.version,
+      );
+      const snapshot = z
+        .object({
+          key: z.string(),
+          author: z.string().optional(),
+          createdAt: z.string().optional(),
+        })
+        .safeParse(saved.snapshot).data;
       if (snapshot?.key === current.key) {
-        const author = saved.action === "legacy_version" ? snapshot.author : saved.actor;
-        const at = saved.action === "legacy_version" ? snapshot.createdAt : iso(saved.atMs);
+        const author =
+          saved.action === "legacy_version" ? snapshot.author : saved.actor;
+        const at =
+          saved.action === "legacy_version"
+            ? snapshot.createdAt
+            : iso(saved.atMs);
         metadata = {
           ...(author?.trim() ? { author } : {}),
           ...(at && Number.isFinite(Date.parse(at)) ? { createdAt: at } : {}),
@@ -489,7 +519,8 @@ export function createRustPlanning(
       const rows = await projects();
       if (kept && (await current())) {
         const present = new Set(rows.map((row) => row.id));
-        for (const id of [...kept.keys()]) if (!present.has(id)) kept.delete(id);
+        for (const id of [...kept.keys()])
+          if (!present.has(id)) kept.delete(id);
       }
       if (progress && (await current()))
         progress.begin(rows.map((row) => row.board.key));
@@ -512,11 +543,23 @@ export function createRustPlanning(
             failed = true;
           }
           const last = failed ? kept?.get(row.id) : undefined;
-          const result = { row, values: last ?? values, issues, failed, writeAtStart };
-          if ((kept || progress) && (await current()) &&
-              (collection !== "Plans" || planWrites.get(row.id) === writeAtStart ||
-                (!failed && (snapshotVersion.safeParse(values[0]).data?.version ?? -1) >
-                  (snapshotVersion.safeParse(kept?.get(row.id)?.[0]).data?.version ?? -1)))) {
+          const result = {
+            row,
+            values: last ?? values,
+            issues,
+            failed,
+            writeAtStart,
+          };
+          if (
+            (kept || progress) &&
+            (await current()) &&
+            (collection !== "Plans" ||
+              planWrites.get(row.id) === writeAtStart ||
+              (!failed &&
+                (snapshotVersion.safeParse(values[0]).data?.version ?? -1) >
+                  (snapshotVersion.safeParse(kept?.get(row.id)?.[0]).data
+                    ?.version ?? -1)))
+          ) {
             if (kept && !failed) {
               if (result.values.length) kept.set(row.id, result.values);
               else kept.delete(row.id);
@@ -533,8 +576,14 @@ export function createRustPlanning(
       // A write may have committed while another project's read was stalled.
       // Use the committed snapshot in the aggregate as well as in progress.
       const settled = results.map((result) =>
-        collection === "Plans" && planWrites.get(result.row.id) !== result.writeAtStart
-          ? { ...result, values: kept?.get(result.row.id) ?? [], issues: [], failed: false }
+        collection === "Plans" &&
+        planWrites.get(result.row.id) !== result.writeAtStart
+          ? {
+              ...result,
+              values: kept?.get(result.row.id) ?? [],
+              issues: [],
+              failed: false,
+            }
           : result,
       );
       if (await current())
@@ -545,7 +594,10 @@ export function createRustPlanning(
             collection === "Plans"
               ? settled
                   .filter((result) => result.failed)
-                  .map((result) => [result.row.board.key, result.issues.join("\n")])
+                  .map((result) => [
+                    result.row.board.key,
+                    result.issues.join("\n"),
+                  ])
               : [],
           ),
         );
@@ -620,8 +672,15 @@ export function createRustPlanning(
   }
 
   /** The item as the detail view reads it, with its history. */
-  async function itemDetail(row: ProjectRow, record: RustItem): Promise<api.ItemDetail> {
-    const records = await planningRead(row, `history/item/${encodeURIComponent(record.id)}`, history);
+  async function itemDetail(
+    row: ProjectRow,
+    record: RustItem,
+  ): Promise<api.ItemDetail> {
+    const records = await planningRead(
+      row,
+      `history/item/${encodeURIComponent(record.id)}`,
+      history,
+    );
     const historyRows = records ?? [];
     if (record.version === undefined)
       throw new Error("The engine did not supply the item version.");
@@ -638,16 +697,22 @@ export function createRustPlanning(
       title: record.title,
       body: record.body,
       lanes: record.lanes,
-      repositories: repositories(row.project, record.repositories).map((repo) => ({
-        origin: repo.origin,
-        bound: bound.has(repo.origin.toLowerCase()),
-      })),
+      repositories: repositories(row.project, record.repositories).map(
+        (repo) => ({
+          origin: repo.origin,
+          bound: bound.has(repo.origin.toLowerCase()),
+        }),
+      ),
       author: record.author,
       authorLabel: record.authorLabel,
       state: record.state,
       reason: record.reason ?? null,
-      disposition: record.state === "dropped" ? (record.disposition ?? "deprecated") : null,
-      briefComplexity: record.kind === "lead" ? (record.complexity ?? null) : null,
+      disposition:
+        record.state === "dropped"
+          ? (record.disposition ?? "deprecated")
+          : null,
+      briefComplexity:
+        record.kind === "lead" ? (record.complexity ?? null) : null,
       revisitAt: record.state === "parked" ? (record.revisitAt ?? null) : null,
       taskId: record.state === "promoted" ? (record.taskId ?? null) : null,
       version: record.version,
@@ -661,12 +726,22 @@ export function createRustPlanning(
           atMs: entry.atMs,
           action: entry.action,
           // Why an assessment send is waiting shows as that entry's note.
-          note: (entry.action === "assess_blocked" ? snapshot?.cause : snapshot?.note) ?? null,
+          note:
+            (entry.action === "assess_blocked"
+              ? snapshot?.cause
+              : snapshot?.note) ?? null,
           disposition:
-            entry.action === "drop" ? (snapshot?.disposition ?? "deprecated") : null,
-          recipient: entry.action === "assess" ? (snapshot?.recipient ?? null) : null,
-          recipientLabel: entry.action === "assess" ? (entry.recipientLabel ?? null) : null,
-          send: entry.action === "assess" ? entry.sequence : (snapshot?.send ?? null),
+            entry.action === "drop"
+              ? (snapshot?.disposition ?? "deprecated")
+              : null,
+          recipient:
+            entry.action === "assess" ? (snapshot?.recipient ?? null) : null,
+          recipientLabel:
+            entry.action === "assess" ? (entry.recipientLabel ?? null) : null,
+          send:
+            entry.action === "assess"
+              ? entry.sequence
+              : (snapshot?.send ?? null),
         };
       }),
     };
@@ -674,66 +749,86 @@ export function createRustPlanning(
 
   const handlers = {
     "queue.plans": () =>
-      collectProjects("Plans", async (row, issues) => {
-        const raw = await planningRead(row, "plan", z.unknown());
-        if (raw === undefined) return [];
-        let milestones: api.Milestone[];
-        try {
-          const result = await planningRead(row, "milestones", z.array(api.milestoneSchema));
-          if (result === undefined) return [];
-          milestones = result;
-        } catch (error) {
-          if (isRustHttpError(error, 401)) throw error;
-          issues.push(`${row.id} milestones: ${errorText(error)}`);
-          milestones = [];
-        }
-        try {
-          const plan = rawPlan.parse(raw);
-          // The saved order is one versioned record. Editing a partial order
-          // could erase a step, so withhold that project's plan if a step fails.
-          const entries = collectRows(
-            plan.lanes,
-            `${row.id} plan step`,
-            issues,
-            (value) => {
-              const step = planView.shape.lanes.element.parse(value);
-              return api.planEntrySchema.parse(boardStep(step));
-            },
-          );
-          if (entries.length !== plan.lanes.length) return [];
-          const laneViews = collectRows(
-            plan.documents,
-            `${row.id} lane`,
-            issues,
-            (value) => {
-              const record = lane.parse(value);
-              return api.laneViewSchema.parse(
-                boardLane(record, row.project, row.board.key, plan.sequences?.[record.key]),
-              );
-            },
-          );
-          const projected = boardPlan(row.board.key, { ...plan, lanes: entries.map((entry) => ({
-            key: entry.lane, horizon: entry.horizon, doneWhen: entry.doneWhen ?? "", statusNote: entry.note,
-          })) });
-          return [
-            api.planningPlanSnapshotSchema.parse({
-              ...projected,
-              savedEntries: entries,
-              stalledRunways: plan.stalledRunways,
-              milestones,
-              laneViews,
-              laneViewsComplete: laneViews.length === plan.documents.length,
-            }),
-          ];
-        } catch (error) {
-          issues.push(`${row.id} plan: ${errorText(error)}`);
-          return [];
-        }
-      }, plansReadable, {
-        begin: (projects) => emitPlanning({ kind: "begin", projects }),
-        settle: (project, values, failure) =>
-          emitPlanning({ kind: "settle", project, plan: values[0], failure }),
-      }),
+      collectProjects(
+        "Plans",
+        async (row, issues) => {
+          const raw = await planningRead(row, "plan", z.unknown());
+          if (raw === undefined) return [];
+          let milestones: api.Milestone[];
+          try {
+            const result = await planningRead(
+              row,
+              "milestones",
+              z.array(api.milestoneSchema),
+            );
+            if (result === undefined) return [];
+            milestones = result;
+          } catch (error) {
+            if (isRustHttpError(error, 401)) throw error;
+            issues.push(`${row.id} milestones: ${errorText(error)}`);
+            milestones = [];
+          }
+          try {
+            const plan = rawPlan.parse(raw);
+            // The saved order is one versioned record. Editing a partial order
+            // could erase a step, so withhold that project's plan if a step fails.
+            const entries = collectRows(
+              plan.lanes,
+              `${row.id} plan step`,
+              issues,
+              (value) => {
+                const step = planView.shape.lanes.element.parse(value);
+                return api.planEntrySchema.parse(boardStep(step));
+              },
+            );
+            if (entries.length !== plan.lanes.length) return [];
+            const laneViews = collectRows(
+              plan.documents,
+              `${row.id} lane`,
+              issues,
+              (value) => {
+                const record = lane.parse(value);
+                return api.laneViewSchema.parse(
+                  boardLane(
+                    record,
+                    row.project,
+                    row.board.key,
+                    plan.runways?.[record.key],
+                  ),
+                );
+              },
+            );
+            const projected = boardPlan(row.board.key, {
+              ...plan,
+              lanes: entries.map((entry) => ({
+                key: entry.lane,
+                horizon: entry.horizon,
+                doneWhen: entry.doneWhen ?? "",
+                statusNote: entry.note,
+              })),
+            });
+            return [
+              api.planningPlanSnapshotSchema.parse({
+                ...projected,
+                savedEntries: entries,
+                stalledRunways: plan.stalledRunways,
+                milestones,
+                laneViews,
+                laneViewsComplete: laneViews.length === plan.documents.length,
+              }),
+            ];
+          } catch (error) {
+            issues.push(`${row.id} plan: ${errorText(error)}`);
+            return [];
+          }
+        },
+        plansReadable,
+        {
+          begin: (projects) => emitPlanning({ kind: "begin", projects }),
+          settle: (project, values, failure) =>
+            emitPlanning({ kind: "settle", project, plan: values[0], failure }),
+        },
+      ),
     "plan.get": async (input: { project?: string; version?: number }) => {
       const row = (await projects()).find(
         (entry) => entry.board.key === input.project,
@@ -786,7 +881,11 @@ export function createRustPlanning(
       // Scope verification and publication must not delay or reject the PUT acknowledgment.
       void (async () => {
         // Check the pairing again after the registry read, which can itself be held.
-        if (caller !== await session() || !(await projects()).some((entry) => entry.id === row.id) || caller !== await session())
+        if (
+          caller !== (await session()) ||
+          !(await projects()).some((entry) => entry.id === row.id) ||
+          caller !== (await session())
+        )
           return;
         // A committed write is the newest known plan, even if the next read fails.
         planWrites.set(row.id, Symbol());
@@ -794,18 +893,33 @@ export function createRustPlanning(
         const previous = kept.get(row.id)?.[0];
         // PUT returns the canonical saved order, not the live projection. Keep
         // known finished lanes out of active columns until a fresh read settles.
-        const finished = new Map((previous?.done ?? []).map((entry) => [entry.lane, entry]));
-        const savedByLane = new Map(result.entries.map((entry) => [entry.lane, entry]));
-        const snapshot = previous && previous.version > result.version ? previous : {
-          ...previous,
-          ...result,
-          savedEntries: result.entries,
-          entries: result.entries.filter((entry) => !finished.has(entry.lane)),
-          done: [...finished.values()].map((entry) => ({ ...entry, ...savedByLane.get(entry.lane) })),
-        };
+        const finished = new Map(
+          (previous?.done ?? []).map((entry) => [entry.lane, entry]),
+        );
+        const savedByLane = new Map(
+          result.entries.map((entry) => [entry.lane, entry]),
+        );
+        const snapshot =
+          previous && previous.version > result.version
+            ? previous
+            : {
+                ...previous,
+                ...result,
+                savedEntries: result.entries,
+                entries: result.entries.filter(
+                  (entry) => !finished.has(entry.lane),
+                ),
+                done: [...finished.values()].map((entry) => ({
+                  ...entry,
+                  ...savedByLane.get(entry.lane),
+                })),
+              };
         kept.set(row.id, [snapshot]);
         emitPlanning({
-          kind: "settle", project: row.board.key, plan: snapshot, failure: undefined,
+          kind: "settle",
+          project: row.board.key,
+          plan: snapshot,
+          failure: undefined,
         });
       })().catch(() => {
         // A later refresh can recover publication; the write has already committed.
@@ -832,15 +946,18 @@ export function createRustPlanning(
         const document =
           saved.action === "legacy_version"
             ? laneDocumentVersionSchema.parse(saved.snapshot)
-            : await laneRevision(
-                lane.parse(saved.snapshot),
-                { author: saved.actor, createdAt: iso(saved.atMs) },
-              );
+            : await laneRevision(lane.parse(saved.snapshot), {
+                author: saved.actor,
+                createdAt: iso(saved.atMs),
+              });
         if (document.key !== input.key)
           throw new Error("The saved lane key differs.");
         return document;
       }
-      const { row, lane: current } = await projectLane(input.project, input.key);
+      const { row, lane: current } = await projectLane(
+        input.project,
+        input.key,
+      );
       return current.version ? currentLaneRevision(row, current) : null;
     },
     "lane.document.edit": async (input: {
@@ -858,13 +975,40 @@ export function createRustPlanning(
       });
       return currentLaneRevision(row, saved);
     },
+    "rust.lane-runway.read": async (input: {
+      project: string;
+      key: string;
+    }) => {
+      const row = (await projects()).find(
+        ({ board }) => board.key === input.project,
+      );
+      if (!row)
+        throw new Error(`Project ${input.project} has no accessible plan.`);
+      return rust.readRunway(row.id, input.key);
+    },
+    "rust.lane-runway.resume": async (input: {
+      project: string;
+      key: string;
+      gateId: string;
+    }) => {
+      const row = (await projects()).find(
+        ({ board }) => board.key === input.project,
+      );
+      if (!row)
+        throw new Error(`Project ${input.project} has no accessible plan.`);
+      await rust.resumeRunway(row.id, input.key, input.gateId);
+      return { ok: true as const };
+    },
     "rust.lane-sequence.authorization": async (input: {
       project: string;
       key: string;
       action: SequenceAuthorizationAction;
     }) => {
-      const row = (await projects()).find(({ board }) => board.key === input.project);
-      if (!row) throw new Error(`Project ${input.project} has no accessible plan.`);
+      const row = (await projects()).find(
+        ({ board }) => board.key === input.project,
+      );
+      if (!row)
+        throw new Error(`Project ${input.project} has no accessible plan.`);
       return rust.setSequenceAuthorization(row.id, input.key, input.action);
     },
     "lane.status": async (input: {
@@ -982,28 +1126,38 @@ export function createRustPlanning(
     "item.closed": async (input: { kind: "lead" | "papercut" }) => {
       const closed = await collectProjects("Items", async (row, issues) => {
         const raw = await planningRead(row, "items", rawList);
-        return collectRows(raw ?? [], `${row.id} item`, issues, (value) => item.parse(value)).flatMap(
-          (record): api.ClosedItem[] =>
-            record.kind === input.kind && (record.state === "promoted" || record.state === "dropped")
-              ? [
-                  {
-                    id: record.id,
-                    kind: record.kind,
-                    projectKey: row.board.key,
-                    projectName: row.project.name,
-                    title: record.title,
-                    state: record.state,
-                    disposition: record.state === "dropped" ? (record.disposition ?? "deprecated") : null,
-                    atMs: record.updatedAtMs ?? record.createdAtMs ?? null,
-                  },
-                ]
-              : [],
+        return collectRows(raw ?? [], `${row.id} item`, issues, (value) =>
+          item.parse(value),
+        ).flatMap((record): api.ClosedItem[] =>
+          record.kind === input.kind &&
+          (record.state === "promoted" || record.state === "dropped")
+            ? [
+                {
+                  id: record.id,
+                  kind: record.kind,
+                  projectKey: row.board.key,
+                  projectName: row.project.name,
+                  title: record.title,
+                  state: record.state,
+                  disposition:
+                    record.state === "dropped"
+                      ? (record.disposition ?? "deprecated")
+                      : null,
+                  atMs: record.updatedAtMs ?? record.createdAtMs ?? null,
+                },
+              ]
+            : [],
         );
       });
       return closed.sort((a, b) => (b.atMs ?? 0) - (a.atMs ?? 0));
     },
     "item.get": async (input: { project?: string; id: string }) => {
-      const { row, record } = await recordOwner("items", item, input.id, input.project);
+      const { row, record } = await recordOwner(
+        "items",
+        item,
+        input.id,
+        input.project,
+      );
       return itemDetail(row, record);
     },
     "item.edit": async (input: output<typeof api.itemEdit.input>) => {

@@ -550,7 +550,7 @@ test("026-14b one header selector scopes every view through the selection alone"
   assert.match(ui, /usePlanningLane\(\s*scope.projects,/);
   assert.match(
     ui,
-    /<ProjectSelector\s+projects=\{\(view === "planning" \? planningProjectRows : state\?\.projects\) \?\? \[\]\}/,
+    /<ProjectSelector\s+projects=\{\s*\(view === "planning" \? planningProjectRows : state\?\.projects\) \?\? \[\]\s*\}/,
     "the selector holds the selection, with no second filter switch",
   );
   assert.doesNotMatch(
@@ -576,7 +576,10 @@ test("repository matching prefers origin and falls back to path only when needed
     projectHasRepository(consumer, "/elsewhere", "owner/consumer"),
     true,
   );
-  const mixed = project("orbit", "Orbit", { origin: "Example/Orbit", path: "/work/orbit" });
+  const mixed = project("orbit", "Orbit", {
+    origin: "Example/Orbit",
+    path: "/work/orbit",
+  });
   const selected = scopeContains([mixed], ["orbit"]);
   assert.equal(selected("", "https://github.com/example/orbit.git"), true);
   assert.equal(selected("/work/orbit", "example/another"), false);
@@ -719,7 +722,12 @@ test("1529 the selector has two groups: active rows, then Dormant (parking is re
 
 test("a repository-free project owns its unplanned native lanes", () => {
   const empty = { ...project("empty", "Empty"), primary: null };
-  const lane = { key: "retained", project: "empty", status: "active", repositories: [] };
+  const lane = {
+    key: "retained",
+    project: "empty",
+    status: "active",
+    repositories: [],
+  };
   const both = [empty, consumer];
   assert.deepEqual(openScopeLanes(both, [lane], ["empty"]), ["retained"]);
 });

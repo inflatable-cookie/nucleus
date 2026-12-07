@@ -111,7 +111,8 @@ a drained runway never closes the lane by itself.
    entry: actor, time and a one-line summary of the change. This history is
    how the operator sees a plan drift. An edit retains upcoming item IDs that
    it supplies and assigns new IDs to new items. A settled task keeps its phase
-   link if an edit removes that phase. There are no revisions or fences.
+   link if an edit removes that phase. There are no runway revisions or segment
+authorizations.
 9. **Authority.** Between operator gates, a runway runs on the planner's
    ordinary `task.add` authority. No segment authorization is needed. Only the
    operator passes a `ui_check` or `decision` gate. The 2026-12-05 ruling
@@ -147,7 +148,10 @@ The **Board** reuses the existing Project plan, Roadmap and lane detail
 screens. A lane card shows its state, current phase, the wave in flight, the
 next three items, and gate, stalled or churn badges. Lane detail shows the
 full runway, linked tasks per phase and the edit history. A gate has a resume
-control for the operator. No new header items.
+control for the operator. Its request names the displayed gate ID and is rejected
+if that gate is no longer current, so a delayed retry cannot pass another gate.
+After an uncertain response, the Board reads the runway directly before offering
+another attempt. No new header items.
 
 The **skill**'s lane-sequence section shrinks to about 15 lines covering one
 path. It changes only after the Board shows runways.

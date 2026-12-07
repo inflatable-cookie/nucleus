@@ -1,4 +1,4 @@
-import { PeerTargets } from "../lane-sequence";
+import { LaneRunwayProgress } from "../lane-sequence";
 import React, { useEffect, useRef, useState } from "react";
 import { MilestoneGroup } from "../milestone-group";
 import { Pressable, ScrollView, Text, View } from "react-native";
@@ -10,7 +10,6 @@ import type {
   LaneView,
   TaskSummary,
 } from "../../shared/contracts";
-import { sequenceProgress } from "../../shared/lane-sequence";
 import { roadmapView, type RoadmapStep } from "../../shared/planning-tab";
 import {
   PLAN_HORIZONS,
@@ -161,7 +160,9 @@ export function projectOverviewColumns({
       column.queue?.length === 0 &&
       plans !== undefined &&
       (plan?.entries.length ?? 0) === 0 &&
-      !(plan?.milestones ?? []).some((item) => item.status !== "settled" && item.status !== "cancelled");
+      !(plan?.milestones ?? []).some(
+        (item) => item.status !== "settled" && item.status !== "cancelled",
+      );
     return empty ? [] : [column];
   });
 }
@@ -641,11 +642,7 @@ function PlanTab({
         borderRadius: radius.control,
         backgroundColor: pillSurface(
           c,
-          selected
-            ? "selected"
-            : hovered || focus.visible
-              ? "hover"
-              : "rest",
+          selected ? "selected" : hovered || focus.visible ? "hover" : "rest",
         ),
         ...noOutline(),
       }}
@@ -691,14 +688,22 @@ function ProjectPlanRows({
     unplanned: column.lanes
       .filter(
         (lane) =>
-          lane.sequence && !entries.some((entry) => entry.lane === lane.key),
+          lane.runway && !entries.some((entry) => entry.lane === lane.key),
       )
       .map((lane) => ({ lane: lane.key, note: "", horizon: "later" })),
     lanes: column.lanes,
     leads: [],
   });
-  const milestones = (column.plan?.milestones ?? []).filter((item) => item.status !== "settled" && item.status !== "cancelled");
-  const grouped = new Set(milestones.flatMap((item) => item.members.filter((member) => member.state === "active").map((member) => member.laneKey)));
+  const milestones = (column.plan?.milestones ?? []).filter(
+    (item) => item.status !== "settled" && item.status !== "cancelled",
+  );
+  const grouped = new Set(
+    milestones.flatMap((item) =>
+      item.members
+        .filter((member) => member.state === "active")
+        .map((member) => member.laneKey),
+    ),
+  );
   if (!entries.length && !roadmap.unplanned.length && !milestones.length)
     return (
       <Text style={{ ...muted(c), textAlign: "center", padding: space.md }}>
@@ -710,65 +715,10 @@ function ProjectPlanRows({
     const selected =
       selection.selected?.key === step.lane &&
       selection.selected.project === column.project.key;
-    const sequence = lane?.sequence;
-    const stages =
-      sequence?.steps.filter((item) => item.type === "stage") ?? [];
-    const current = sequence?.steps.find(
-      (item) => item.id === sequence.barrier,
-    );
-    const progress = sequence ? sequenceProgress(sequence) : null;
-    const done =
-      current?.leads.filter(
-        (lead) => lead.taskId && sequence?.tasks[lead.taskId]?.phase === "done",
-      ).length ?? 0;
     const attention = lane ? laneAttention(lane) : 0;
-    const warning = sequence
-      ? sequence.status === "reached" ||
-        sequence.status === "halted" ||
-        sequence.redirectPending
-      : attention > 0 || lane?.status === "paused";
-    const tone = warning
-      ? "warning"
-      : sequence?.status === "active"
-        ? "accent"
-        : lane?.status === "active" && !sequence
-          ? "success"
-          : sequence?.status === "complete" || lane?.status === "done"
-            ? "success"
-            : "muted";
-    const color =
-      tone === "warning"
-        ? c.statusWarning
-        : tone === "accent"
-          ? c.accent
-          : tone === "success"
-            ? c.statusSuccess
-            : c.foregroundMuted;
-    const counter =
-      sequence?.status === "complete"
-        ? "Done"
-        : sequence?.status === "reached"
-          ? "Checkpoint"
-          : sequence?.status === "halted"
-            ? "Halted"
-            : current?.type === "stage"
-              ? `Stage ${stages.indexOf(current) + 1}/${stages.length}`
-              : current?.type === "checkpoint"
-                ? "Checkpoint"
-                : undefined;
-    // The operator reviews the waiting step's instructions here and in lane detail.
-    const waitingInstructions =
-      sequence &&
-      (sequence.status === "reached" || sequence.status === "halted")
-        ? (current?.instructions.trim() ?? "")
-        : "";
-    const summary = sequence
-      ? current?.type === "stage" && sequence.status === "active"
-        ? `${current.title} · ${done}/${current.leads.length} done`
-        : current
-          ? `${progress?.wait} · ${current.title}`
-          : (progress?.wait ?? "")
-      : `${attention ? `${attention} need you` : lane ? lane.status[0].toUpperCase() + lane.status.slice(1) : "Planned"}${lane?.note || step.note || step.doneWhen ? ` · ${lane?.note || step.note || step.doneWhen}` : ""}`;
+    const tone = lane?.runway?.stalled || attention > 0 ? "warning" : "muted";
+    const color = tone === "warning" ? c.statusWarning : c.foregroundMuted;
+    const summary = `${attention ? `${attention} need you` : lane ? lane.status[0].toUpperCase() + lane.status.slice(1) : "Planned"}${lane?.note || step.note || step.doneWhen ? ` · ${lane?.note || step.note || step.doneWhen}` : ""}`;
     return (
       <SurfacePress
         key={step.lane}
@@ -823,102 +773,11 @@ function ProjectPlanRows({
               >
                 {step.title}
               </Text>
-              {counter && (
-                <Text
-                  numberOfLines={1}
-                  style={{ color: c.foregroundMuted, ...typeScale.metadata }}
-                >
-                  {counter}
-                </Text>
-              )}
             </View>
             <StatusLine c={c} status={{ tone, state: summary }} />
-            {sequence?.steps.map((item) =>
-              item.targets && <PeerTargets key={item.id} targets={item.targets} c={c} />,
-            )}
-            {waitingInstructions !== "" && (
-              <Text
-                numberOfLines={2}
-                style={{ color: c.foregroundMuted, ...typeScale.metadata }}
-              >
-                {waitingInstructions}
-              </Text>
-            )}
           </View>
         </View>
-        {sequence && (
-          <View
-            accessibilityLabel="Lane sequence"
-            style={{
-              marginLeft: cardRow.tile + space.sm,
-              flexDirection: "row",
-              alignItems: "center",
-              gap: space.xxs,
-            }}
-          >
-            {sequence.steps.map((item) => {
-              const itemDone = item.leads.filter(
-                (lead) =>
-                  lead.taskId && sequence.tasks[lead.taskId]?.phase === "done",
-              ).length;
-              const fraction =
-                item.status === "done"
-                  ? 1
-                  : item.leads.length
-                    ? itemDone / item.leads.length
-                    : 0;
-              const boundary =
-                progress?.active &&
-                sequence.authorization?.endStepId === item.id;
-              const itemColor =
-                item.status === "done"
-                  ? c.statusSuccess
-                  : item.status === "halted" ||
-                      item.status === "reached" ||
-                      boundary
-                    ? c.statusWarning
-                    : item.status === "active"
-                      ? c.accent
-                      : c.foregroundMuted;
-              return item.type === "checkpoint" ? (
-                <View
-                  key={item.id}
-                  accessibilityLabel={`Checkpoint ${item.title}: ${item.status}${boundary && item.status === "pending" ? ", authorized boundary" : ""}`}
-                  style={{
-                    width: cardRow.dot,
-                    height: cardRow.dot,
-                    borderRadius: radius.full,
-                    backgroundColor:
-                      item.status === "pending" && !boundary
-                        ? toneSurface(c.foregroundMuted, c.surface2)
-                        : itemColor,
-                  }}
-                />
-              ) : (
-                <View
-                  key={item.id}
-                  accessibilityLabel={`Stage ${item.title}: ${item.status}, ${itemDone}/${item.leads.length} done`}
-                  style={{
-                    flex: 1,
-                    height: space.xxs,
-                    borderRadius: radius.full,
-                    overflow: "hidden",
-                    backgroundColor: toneSurface(itemColor, c.surface2),
-                  }}
-                >
-                  <View
-                    style={{
-                      width: `${fraction * 100}%`,
-                      height: "100%",
-                      backgroundColor: itemColor,
-                      borderRadius: radius.full,
-                    }}
-                  />
-                </View>
-              );
-            })}
-          </View>
-        )}
+        {lane?.runway && <LaneRunwayProgress runway={lane.runway} c={c} />}
       </SurfacePress>
     );
   };
@@ -927,17 +786,39 @@ function ProjectPlanRows({
       title: horizonTitle(horizon),
       steps: roadmap[horizon].filter((step) => !grouped.has(step.lane)),
     })),
-    { title: "Other sequenced lanes", steps: roadmap.unplanned.filter((step) => !grouped.has(step.lane)) },
+    {
+      title: "Other lanes with runways",
+      steps: roadmap.unplanned.filter((step) => !grouped.has(step.lane)),
+    },
   ];
   return (
     <>
       {milestones.map((milestone) => {
-        const members = milestone.members.filter((member) => member.state === "active");
+        const members = milestone.members.filter(
+          (member) => member.state === "active",
+        );
         const memberSteps = roadmapView({
-          entries: members.map((member) => entries.find((entry) => entry.lane === member.laneKey) ?? { lane: member.laneKey, note: "", horizon: "later" as const }),
-          unplanned: [], lanes: column.lanes, leads: [],
+          entries: members.map(
+            (member) =>
+              entries.find((entry) => entry.lane === member.laneKey) ?? {
+                lane: member.laneKey,
+                note: "",
+                horizon: "later" as const,
+              },
+          ),
+          unplanned: [],
+          lanes: column.lanes,
+          leads: [],
         });
-        return <MilestoneGroup key={milestone.id} milestone={milestone} c={c}>{[...memberSteps.now, ...memberSteps.next, ...memberSteps.later].map(row)}</MilestoneGroup>;
+        return (
+          <MilestoneGroup key={milestone.id} milestone={milestone} c={c}>
+            {[
+              ...memberSteps.now,
+              ...memberSteps.next,
+              ...memberSteps.later,
+            ].map(row)}
+          </MilestoneGroup>
+        );
       })}
       {groups
         .filter((group) => group.steps.length > 0)

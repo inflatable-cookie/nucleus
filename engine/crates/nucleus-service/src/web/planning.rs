@@ -326,6 +326,23 @@ pub(crate) struct PlanView {
     pub(crate) stalled_runways: u32,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) sequences: BTreeMap<String, BoardLaneSequence>,
+    pub(crate) runways: BTreeMap<String, BoardRunway>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct BoardRunway {
+    #[serde(flatten)]
+    runway: LaneRunway,
+    tasks: Vec<BoardRunwayTask>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BoardRunwayTask {
+    id: String,
+    phase_id: Option<String>,
+    reference: String,
+    phase: nucleus_core::Phase,
 }
 
 #[derive(Serialize)]
@@ -413,6 +430,7 @@ pub(crate) fn build_plan_view(
             Ok::<_, nucleus_store::StoreError>((key, BoardLaneSequence { sequence, tasks }))
         })
         .collect::<Result<_, _>>()?;
+    let runways = board_runways(state, project, &documents)?;
     Ok(PlanView {
         plan,
         documents,
@@ -421,7 +439,50 @@ pub(crate) fn build_plan_view(
         idle,
         stalled_runways: state.store.stalled_runway_count(project)?,
         sequences,
+        runways,
     })
+}
+
+fn board_runways(
+    state: &crate::State,
+    project: &str,
+    documents: &[Lane],
+) -> Result<BTreeMap<String, BoardRunway>, ServiceError> {
+    let mut runways = BTreeMap::new();
+    let mut links: BTreeMap<String, Vec<BoardRunwayTask>> = BTreeMap::new();
+    let rows = state
+        .store
+        .list()?
+        .readable
+        .into_iter()
+        .map(|row| (row.task.identity().id.clone(), row))
+        .collect::<BTreeMap<_, _>>();
+    for (id, link) in state.store.project_runway_links(project)? {
+        if let Some(row) = rows.get(&id) {
+            links
+                .entry(link.lane_key)
+                .or_default()
+                .push(BoardRunwayTask {
+                    id,
+                    phase_id: link.phase_id,
+                    reference: row.task.identity().reference.clone(),
+                    phase: row.task.phase(),
+                });
+        }
+    }
+    for lane in documents {
+        let runway = state.store.lane_runway(project, &lane.key)?;
+        if runway.state != nucleus_store::planning::RunwayState::None {
+            runways.insert(
+                lane.key.clone(),
+                BoardRunway {
+                    runway,
+                    tasks: links.remove(&lane.key).unwrap_or_default(),
+                },
+            );
+        }
+    }
+    Ok(runways)
 }
 
 async fn plan(
@@ -505,9 +566,10 @@ enum RunwayVerb {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct RunwayRelay {
     relayed: Option<String>,
+    expected_gate_id: Option<String>,
 }
 
 async fn change_runway(
@@ -518,13 +580,18 @@ async fn change_runway(
     Extension(caller): Extension<Authority>,
     input: Result<Option<Json<RunwayRelay>>, JsonRejection>,
 ) -> Result<Json<LaneRunway>, ApiError> {
-    let relay = input
+    let input = input
         .map_err(|_| ApiError::Invalid)?
-        .and_then(|Json(input)| input.relayed);
-    let action = match (action, relay) {
-        (RunwayVerb::PhaseDone, None) => RunwayAction::PhaseDone,
-        (RunwayVerb::Pause, None) => RunwayAction::Pause,
-        (RunwayVerb::Resume, relayed) => RunwayAction::Resume { relayed },
+        .map(|Json(input)| input);
+    let relay = input.as_ref().and_then(|input| input.relayed.clone());
+    let expected_gate_id = input.and_then(|input| input.expected_gate_id);
+    let action = match (action, relay, expected_gate_id) {
+        (RunwayVerb::PhaseDone, None, None) => RunwayAction::PhaseDone,
+        (RunwayVerb::Pause, None, None) => RunwayAction::Pause,
+        (RunwayVerb::Resume, relayed, expected_gate_id) => RunwayAction::Resume {
+            relayed,
+            expected_gate_id,
+        },
         _ => return Err(ApiError::Invalid),
     };
     Ok(Json(

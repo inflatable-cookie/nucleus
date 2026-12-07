@@ -38,7 +38,7 @@ import {
 } from "./controls";
 import { ReopenHelp } from "./lane-mark-done";
 import { MilestoneGroup } from "./milestone-group";
-import { LaneSequenceProgress } from "./lane-sequence";
+import { LaneRunwayProgress } from "./lane-sequence";
 import {
   cardRow,
   planningRead,
@@ -263,7 +263,7 @@ export function LaneCard({
       style={{
         gap: space.xs,
         padding: space.sm,
-        backgroundColor: lane?.sequence ? undefined : fill,
+        backgroundColor: lane?.runway ? undefined : fill,
       }}
     >
       <View
@@ -311,11 +311,9 @@ export function LaneCard({
           {step.aim}
         </Text>
       )}
-      {lane && !lane.sequence && <LaneProgress lane={lane} c={c} />}
+      {lane && !lane.runway && <LaneProgress lane={lane} c={c} />}
       {(step.doneWhen || step.doneWhenMissing) && (
-        <View
-          style={{ paddingTop: space.xxs }}
-        >
+        <View style={{ paddingTop: space.xxs }}>
           {step.doneWhen ? (
             <Text style={{ ...meta(c), lineHeight: type.body.lineHeight }}>
               <Text style={{ color: r.foreground, fontWeight: "500" }}>
@@ -335,14 +333,20 @@ export function LaneCard({
       )}
     </SurfacePress>
   );
-  return lane?.sequence ? (
+  return lane?.runway ? (
     <View style={{ backgroundColor: fill, borderRadius: radius.panel }}>
       {content}
       <View style={{ paddingHorizontal: space.sm, paddingBottom: space.sm }}>
-        <LaneSequenceProgress sequence={lane.sequence} onOpenTask={onOpenTask} c={c} />
+        <LaneRunwayProgress
+          runway={lane.runway}
+          onOpenTask={onOpenTask}
+          c={c}
+        />
       </View>
     </View>
-  ) : content;
+  ) : (
+    content
+  );
 }
 
 /** The trail back from a lane page: Planning › Project › Lane. */
@@ -827,7 +831,9 @@ export function ProjectRoadmapView({
   // The kept version of a plan whose refresh failed: writes against it wait for a fresh read.
   const stale = Boolean(latest && error);
   const name = project.name;
-  const scopedLanes = lanes.filter((lane) => !lane.project || lane.project === project.key);
+  const scopedLanes = lanes.filter(
+    (lane) => !lane.project || lane.project === project.key,
+  );
   const laneFor = (key: string) => scopedLanes.find((lane) => lane.key === key);
   // "Not in the plan yet" is against the latest save as stored: a lane that joined the
   // live projection after it is not planned until a save names it.
@@ -845,14 +851,22 @@ export function ProjectRoadmapView({
   const roadmap = roadmapView({
     entries: latest?.entries ?? [],
     unplanned: scopedLanes
-      .filter((lane) => lane.sequence && !planned.has(lane.key))
+      .filter((lane) => lane.runway && !planned.has(lane.key))
       .map(({ key }) => ({ lane: key, note: "", horizon: "later" })),
     done: latest?.done,
     lanes: scopedLanes,
     leads,
   });
-  const milestones = (latest?.milestones ?? []).filter((item) => item.status !== "settled" && item.status !== "cancelled");
-  const grouped = new Set(milestones.flatMap((item) => item.members.filter((member) => member.state === "active").map((member) => member.laneKey)));
+  const milestones = (latest?.milestones ?? []).filter(
+    (item) => item.status !== "settled" && item.status !== "cancelled",
+  );
+  const grouped = new Set(
+    milestones.flatMap((item) =>
+      item.members
+        .filter((member) => member.state === "active")
+        .map((member) => member.laneKey),
+    ),
+  );
   const sideBySide = roadmapSideBySide(width, forceStacked);
   const stacked = !sideBySide;
   const column = (horizon: PlanHorizon) => {
@@ -994,7 +1008,9 @@ export function ProjectRoadmapView({
             </Text>
           </View>
           <Text style={{ ...body(c), color: r.muted }}>
-            {savedVersion !== undefined ? `Saved version ${savedVersion}. ` : ""}
+            {savedVersion !== undefined
+              ? `Saved version ${savedVersion}. `
+              : ""}
             {planUpdatedLine(latest, (at) => decisionAge(at))}
           </Text>
         </View>
@@ -1061,7 +1077,8 @@ export function ProjectRoadmapView({
         >
           <Text style={{ ...meta(c), color: r.warning }}>
             The latest plan could not be refreshed: {error}. This may be out of
-            date. Edit and Reopen wait until it reads again. Showing version {latest.version}.
+            date. Edit and Reopen wait until it reads again. Showing version{" "}
+            {latest.version}.
           </Text>
           {onRetry && (
             <View style={row}>
@@ -1092,24 +1109,61 @@ export function ProjectRoadmapView({
         </CappedScroll>
       )}
       <CappedScroll active={sideBySide}>
-      {milestones.map((milestone) => {
-        const members = milestone.members.filter((member) => member.state === "active");
-        return (
-          <MilestoneGroup key={milestone.id} milestone={milestone} c={c}>
-            {members.map((member) => {
-              const lane = laneFor(member.laneKey);
-              const step = [...roadmap.now, ...roadmap.next, ...roadmap.later, ...roadmap.unplanned].find((entry) => entry.lane === member.laneKey);
-              return step ? <LaneCard key={member.laneKey} step={step} lane={lane} onOpen={() => onOpenLane(member.laneKey)} onOpenTask={onOpenTask} c={c} /> : (
-                <Pressable key={member.laneKey} accessibilityRole="button" accessibilityLabel={`Open lane ${lane?.title ?? member.laneKey}`} onPress={() => onOpenLane(member.laneKey)} style={{ padding: space.sm, borderRadius: radius.panel, backgroundColor: r.raised }}>
-                  <Text style={body(c)}>{lane?.title ?? member.laneKey} · {member.laneStatus === "done" ? "Done" : member.laneStatus === "dropped" ? "Abandoned" : member.laneStatus === "open" ? "Open" : "Status unavailable"}</Text>
-                </Pressable>
-              );
-            })}
-          </MilestoneGroup>
-        );
-      })}
+        {milestones.map((milestone) => {
+          const members = milestone.members.filter(
+            (member) => member.state === "active",
+          );
+          return (
+            <MilestoneGroup key={milestone.id} milestone={milestone} c={c}>
+              {members.map((member) => {
+                const lane = laneFor(member.laneKey);
+                const step = [
+                  ...roadmap.now,
+                  ...roadmap.next,
+                  ...roadmap.later,
+                  ...roadmap.unplanned,
+                ].find((entry) => entry.lane === member.laneKey);
+                return step ? (
+                  <LaneCard
+                    key={member.laneKey}
+                    step={step}
+                    lane={lane}
+                    onOpen={() => onOpenLane(member.laneKey)}
+                    onOpenTask={onOpenTask}
+                    c={c}
+                  />
+                ) : (
+                  <Pressable
+                    key={member.laneKey}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open lane ${lane?.title ?? member.laneKey}`}
+                    onPress={() => onOpenLane(member.laneKey)}
+                    style={{
+                      padding: space.sm,
+                      borderRadius: radius.panel,
+                      backgroundColor: r.raised,
+                    }}
+                  >
+                    <Text style={body(c)}>
+                      {lane?.title ?? member.laneKey} ·{" "}
+                      {member.laneStatus === "done"
+                        ? "Done"
+                        : member.laneStatus === "dropped"
+                          ? "Abandoned"
+                          : member.laneStatus === "open"
+                            ? "Open"
+                            : "Status unavailable"}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </MilestoneGroup>
+          );
+        })}
       </CappedScroll>
-      {latest && <Banner plan={latest} lanes={scopedLanes} group={group} c={c} />}
+      {latest && (
+        <Banner plan={latest} lanes={scopedLanes} group={group} c={c} />
+      )}
       {!latest && group === "dormant" && (
         <Banner lanes={scopedLanes} group={group} c={c} />
       )}
@@ -1140,13 +1194,19 @@ export function ProjectRoadmapView({
       <CappedScroll active={sideBySide}>
         {roadmap.unplanned.some((step) => !grouped.has(step.lane)) && (
           <View style={{ gap: space.xs, paddingBottom: space.sm }}>
-            <GroupHeader title="Other sequenced lanes" c={c} />
-            {roadmap.unplanned.filter((step) => !grouped.has(step.lane)).map((step) => (
-              <LaneCard
-                key={step.lane} step={step} lane={laneFor(step.lane)}
-                onOpen={() => onOpenLane(step.lane)} onOpenTask={onOpenTask} c={c}
-              />
-            ))}
+            <GroupHeader title="Other lanes with runways" c={c} />
+            {roadmap.unplanned
+              .filter((step) => !grouped.has(step.lane))
+              .map((step) => (
+                <LaneCard
+                  key={step.lane}
+                  step={step}
+                  lane={laneFor(step.lane)}
+                  onOpen={() => onOpenLane(step.lane)}
+                  onOpenTask={onOpenTask}
+                  c={c}
+                />
+              ))}
           </View>
         )}
         {roadmap.done.some((item) => !grouped.has(item.lane)) && (
@@ -1164,7 +1224,8 @@ export function ProjectRoadmapView({
               onPress={() => setFinished(!finished)}
             >
               <Text style={{ ...body(c), color: r.muted }}>
-                {finished ? "▾" : "▸"} Finished lanes · {roadmap.done.filter((item) => !grouped.has(item.lane)).length}
+                {finished ? "▾" : "▸"} Finished lanes ·{" "}
+                {roadmap.done.filter((item) => !grouped.has(item.lane)).length}
               </Text>
             </Pressable>
             {finished && (
@@ -1176,46 +1237,62 @@ export function ProjectRoadmapView({
                   rowGap: space.xxs,
                 }}
               >
-                {roadmap.done.filter((item) => !grouped.has(item.lane)).map((item) => {
-                  const sequence = laneFor(item.lane)?.sequence;
-                  return (
-                    <View
-                      key={item.lane}
-                      style={{ minWidth: planningRead.finishedMin, gap: space.xxs }}
-                    >
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`Open lane ${item.title}, ${item.status === "done" ? "finished" : "abandoned"}`}
-                        onPress={() => onOpenLane(item.lane)}
+                {roadmap.done
+                  .filter((item) => !grouped.has(item.lane))
+                  .map((item) => {
+                    const runway = laneFor(item.lane)?.runway;
+                    return (
+                      <View
+                        key={item.lane}
+                        style={{
+                          minWidth: planningRead.finishedMin,
+                          gap: space.xxs,
+                        }}
                       >
-                        <Text style={{ ...body(c), color: r.muted }}>
-                          {item.status === "done" ? "✓" : "✕"} {item.title}
-                          {item.closedAt ? ` · ${item.closedAt.slice(0, 10)}` : ""}
-                        </Text>
-                      </Pressable>
-                      {item.note ? <Text style={{ ...body(c), color: r.muted }}>{item.note}</Text> : null}
-                      {sequence && <LaneSequenceProgress sequence={sequence} onOpenTask={onOpenTask} c={c} />}
-                      {onReopenLane && (
-                        <View style={row}>
-                          <Button
-                            small
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Open lane ${item.title}, ${item.status === "done" ? "finished" : "abandoned"}`}
+                          onPress={() => onOpenLane(item.lane)}
+                        >
+                          <Text style={{ ...body(c), color: r.muted }}>
+                            {item.status === "done" ? "✓" : "✕"} {item.title}
+                            {item.closedAt
+                              ? ` · ${item.closedAt.slice(0, 10)}`
+                              : ""}
+                          </Text>
+                        </Pressable>
+                        {item.note ? (
+                          <Text style={{ ...body(c), color: r.muted }}>
+                            {item.note}
+                          </Text>
+                        ) : null}
+                        {runway && (
+                          <LaneRunwayProgress
+                            runway={runway}
+                            onOpenTask={onOpenTask}
                             c={c}
-                            text="Reopen"
-                            label={`Reopen lane ${item.title}`}
-                            disabled={busy || stale}
-                            onPress={() => onReopenLane(item.lane)}
                           />
-                          <ReopenHelp c={c} laneTitle={item.title} />
-                        </View>
-                      )}
-                    </View>
-                  );
-                })}
+                        )}
+                        {onReopenLane && (
+                          <View style={row}>
+                            <Button
+                              small
+                              c={c}
+                              text="Reopen"
+                              label={`Reopen lane ${item.title}`}
+                              disabled={busy || stale}
+                              onPress={() => onReopenLane(item.lane)}
+                            />
+                            <ReopenHelp c={c} laneTitle={item.title} />
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })}
               </View>
             )}
           </View>
         )}
-
       </CappedScroll>
     </View>
   );
