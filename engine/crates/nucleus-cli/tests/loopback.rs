@@ -898,466 +898,6 @@ async fn next_cli_supports_cross_project_and_ticket_watcher_status() {
     }
 }
 
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "exercise the full milestone CLI lifecycle against loopback HTTP routes"
-)]
-async fn milestone_cli_commands_drive_the_milestone_http_routes() {
-    use axum::routing::delete;
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let endpoint = listener.local_addr().unwrap().to_string();
-    let state = Arc::new(tokio::sync::Mutex::new(json!({
-        "id": "ms-1",
-        "revision": 1,
-        "title": "Round 10",
-        "scope": "Cut 1",
-        "targetKind": "milestone_qa",
-        "reportLaneKey": "qa",
-        "status": "draft",
-        "members": []
-    })));
-    let app = Router::new()
-        .route(
-            "/v1/projects/fixture/milestones",
-            get({
-                let state = Arc::clone(&state);
-                move || {
-                    let state = Arc::clone(&state);
-                    async move { Json(json!([state.lock().await.clone()])) }
-                }
-            })
-            .post({
-                let state = Arc::clone(&state);
-                move |Json(body): Json<serde_json::Value>| {
-                    let state = Arc::clone(&state);
-                    async move {
-                        assert_eq!(body["title"], "Round 10");
-                        (StatusCode::CREATED, Json(state.lock().await.clone()))
-                    }
-                }
-            }),
-        )
-        .route(
-            "/v1/projects/fixture/milestones/ms-1",
-            get({
-                let state = Arc::clone(&state);
-                move || {
-                    let state = Arc::clone(&state);
-                    async move { Json(state.lock().await.clone()) }
-                }
-            })
-            .put({
-                let state = Arc::clone(&state);
-                move |Json(body): Json<serde_json::Value>| {
-                    let state = Arc::clone(&state);
-                    async move {
-                        assert_eq!(body["revision"], 1);
-                        let mut value = state.lock().await;
-                        value["revision"] = json!(2);
-                        value["title"] = body["title"].clone();
-                        Json(value.clone())
-                    }
-                }
-            }),
-        )
-        .route(
-            "/v1/projects/fixture/milestones/ms-1/lanes",
-            post({
-                let state = Arc::clone(&state);
-                move |Json(body): Json<serde_json::Value>| {
-                    let state = Arc::clone(&state);
-                    async move {
-                        assert_eq!(body["revision"], 2);
-                        assert_eq!(body["lane"], "delivery");
-                        let mut value = state.lock().await;
-                        value["revision"] = json!(3);
-                        value["members"] = json!([{"laneKey":"delivery","state":"active"}]);
-                        Json(value.clone())
-                    }
-                }
-            }),
-        )
-        .route(
-            "/v1/projects/fixture/milestones/ms-1/lanes/delivery",
-            delete({
-                let state = Arc::clone(&state);
-                move |Json(body): Json<serde_json::Value>| {
-                    let state = Arc::clone(&state);
-                    async move {
-                        assert_eq!(body["revision"], 5);
-                        assert_eq!(body["reason"], "Deferred");
-                        let mut value = state.lock().await;
-                        value["revision"] = json!(6);
-                        value["members"] = json!([{"laneKey":"delivery","state":"ended"}]);
-                        Json(value.clone())
-                    }
-                }
-            }),
-        )
-        .route(
-            "/v1/projects/fixture/milestones/ms-1/activate",
-            post({
-                let state = Arc::clone(&state);
-                move |Json(body): Json<serde_json::Value>| {
-                    let state = Arc::clone(&state);
-                    async move {
-                        assert_eq!(body["revision"], 3);
-                        let mut value = state.lock().await;
-                        value["revision"] = json!(4);
-                        value["status"] = json!("open");
-                        Json(value.clone())
-                    }
-                }
-            }),
-        )
-        .route(
-            "/v1/projects/fixture/milestones/ms-1/reopen",
-            post({
-                let state = Arc::clone(&state);
-                move |Json(body): Json<serde_json::Value>| {
-                    let state = Arc::clone(&state);
-                    async move {
-                        assert_eq!(body["revision"], 4);
-                        assert_eq!(body["reason"], "Remove lane");
-                        let mut value = state.lock().await;
-                        value["revision"] = json!(5);
-                        value["status"] = json!("draft");
-                        Json(value.clone())
-                    }
-                }
-            }),
-        )
-        .route(
-            "/v1/projects/fixture/milestones/ms-1/cancel",
-            post({
-                let state = Arc::clone(&state);
-                move |Json(body): Json<serde_json::Value>| {
-                    let state = Arc::clone(&state);
-                    async move {
-                        assert_eq!(body["revision"], 6);
-                        assert_eq!(body["reason"], "Done");
-                        let mut value = state.lock().await;
-                        value["revision"] = json!(7);
-                        value["status"] = json!("cancelled");
-                        Json(value.clone())
-                    }
-                }
-            }),
-        )
-        .route(
-            "/v1/projects/fixture/milestones/ms-1/close",
-            post({
-                let state = Arc::clone(&state);
-                move |Json(body): Json<serde_json::Value>| {
-                    let state = Arc::clone(&state);
-                    async move {
-                        assert_eq!(body["revision"], 7);
-                        assert_eq!(body["outcome"], "release_approved");
-                        assert_eq!(body["reason"], "Approved in chat");
-                        assert_eq!(body["relayed"], "Ship it");
-                        assert_eq!(body["requestId"], "loopback-close-1");
-                        let mut value = state.lock().await;
-                        value["revision"] = json!(8);
-                        value["status"] = json!("settled");
-                        value["outcome"] = json!("release_approved");
-                        Json(value.clone())
-                    }
-                }
-            }),
-        )
-        .route(
-            "/v1/projects/fixture/milestones/wakeups",
-            get(|| async {
-                Json(json!([{"id": "mw-1", "transition": "milestone_checkin_raised"}]))
-            }),
-        )
-        .route(
-            "/v1/projects/fixture/milestones/wakeups/mw-1/acknowledge",
-            post(|| async { Json(json!({"id": "mw-1"})) }),
-        );
-    let server = tokio::spawn(async move { axum::serve(listener, app).await });
-    let run = |args: Vec<&'static str>, stdin: Option<&'static str>| {
-        let endpoint = endpoint.clone();
-        async move {
-            let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_nucleus"))
-                .args(["--endpoint", &endpoint])
-                .args(args)
-                .env("NUCLEUS_ENGINE_CONTROL_KEY", hex::encode([1; 32]))
-                .env_remove("NUCLEUS_ENGINE_T3_CALLER_KEY")
-                .stdin(if stdin.is_some() {
-                    Stdio::piped()
-                } else {
-                    Stdio::null()
-                })
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .kill_on_drop(true)
-                .spawn()
-                .unwrap();
-            if let Some(input) = stdin {
-                child
-                    .stdin
-                    .take()
-                    .unwrap()
-                    .write_all(input.as_bytes())
-                    .await
-                    .unwrap();
-            }
-            let output = timeout(Duration::from_secs(10), child.wait_with_output())
-                .await
-                .unwrap()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
-        }
-    };
-    let created = run(
-        vec!["milestone.add", "fixture", "--request-id", "loopback-add-1"],
-        Some(r#"{"title":"Round 10","scope":"Cut 1","targetKind":"milestone_qa","reportLaneKey":"qa"}"#),
-    )
-    .await;
-    assert_eq!(created["revision"], 1);
-    let listed = run(vec!["milestone.list", "fixture"], None).await;
-    assert_eq!(listed.as_array().unwrap().len(), 1);
-    let edited = run(
-        vec!["milestone.edit", "fixture", "ms-1", "1"],
-        Some(r#"{"title":"Round 10 Edited","scope":"Cut 1","targetKind":"milestone_qa","reportLaneKey":"qa"}"#),
-    )
-    .await;
-    assert_eq!(edited["revision"], 2);
-    let added = run(
-        vec!["milestone.lane.add", "fixture", "ms-1", "2", "delivery"],
-        None,
-    )
-    .await;
-    assert_eq!(added["revision"], 3);
-    let activated = run(vec!["milestone.activate", "fixture", "ms-1", "3"], None).await;
-    assert_eq!(activated["status"], "open");
-    let reopened = run(
-        vec![
-            "milestone.reopen",
-            "fixture",
-            "ms-1",
-            "4",
-            "--reason",
-            "Remove lane",
-        ],
-        None,
-    )
-    .await;
-    assert_eq!(reopened["status"], "draft");
-    let removed = run(
-        vec![
-            "milestone.lane.remove",
-            "fixture",
-            "ms-1",
-            "5",
-            "delivery",
-            "--reason",
-            "Deferred",
-        ],
-        None,
-    )
-    .await;
-    assert_eq!(removed["revision"], 6);
-    let cancelled = run(
-        vec![
-            "milestone.cancel",
-            "fixture",
-            "ms-1",
-            "6",
-            "--reason",
-            "Done",
-        ],
-        None,
-    )
-    .await;
-    assert_eq!(cancelled["status"], "cancelled");
-    let fetched = run(vec!["milestone.get", "fixture", "ms-1"], None).await;
-    assert_eq!(fetched["revision"], 7);
-    let wakeups = run(vec!["milestone.wakeups", "fixture"], None).await;
-    assert_eq!(wakeups[0]["id"], "mw-1");
-    let acked = run(
-        vec!["milestone.wakeup.acknowledge", "fixture", "mw-1"],
-        None,
-    )
-    .await;
-    assert_eq!(acked["id"], "mw-1");
-    let closed = run(
-        vec![
-            "milestone.close",
-            "fixture",
-            "ms-1",
-            "7",
-            "--outcome",
-            "release_approved",
-            "--reason",
-            "Approved in chat",
-            "--relayed",
-            "Ship it",
-            "--request-id",
-            "loopback-close-1",
-        ],
-        None,
-    )
-    .await;
-    assert_eq!(closed["status"], "settled");
-    assert_eq!(closed["outcome"], "release_approved");
-    server.abort();
-    let _ = server.await;
-}
-
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "exercise stale revision conflicts, fallback revision reporting, and --request-id replay"
-)]
-async fn milestone_cli_reports_stale_revision_conflicts_and_replays_write_receipts() {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let endpoint = listener.local_addr().unwrap().to_string();
-    let app = Router::new()
-        .route(
-            "/v1/projects/fixture/milestones/ms-1",
-            axum::routing::put(|Json(body): Json<serde_json::Value>| async move {
-                match (body["revision"].as_i64(), body["requestId"].as_str()) {
-                    (Some(1), Some("req-edit-replay")) => (
-                        StatusCode::OK,
-                        Json(json!({
-                            "id": "ms-1",
-                            "revision": 2,
-                            "title": body["title"],
-                            "scope": body["scope"],
-                            "targetKind": body["targetKind"],
-                            "reportLaneKey": body["reportLaneKey"],
-                            "status": "draft",
-                            "members": [],
-                            "receipt": {
-                                "receiptId": "msrec-1",
-                                "requestId": "req-edit-replay",
-                                "milestoneId": "ms-1",
-                                "operation": "edit",
-                                "expectedRevision": 1,
-                                "revision": 2,
-                                "actor": "controller",
-                                "recordedAt": 100,
-                                "replayed": true
-                            }
-                        })),
-                    ),
-                    _ => (
-                        StatusCode::CONFLICT,
-                        Json(json!({
-                            "error": "milestone changed; current revision is 3",
-                            "currentRevision": 3
-                        })),
-                    ),
-                }
-            }),
-        )
-        .route(
-            "/v1/projects/fixture/milestones/ms-1/activate",
-            post(|Json(_body): Json<serde_json::Value>| async move {
-                (
-                    StatusCode::CONFLICT,
-                    Json(json!({
-                        "error": "milestone changed",
-                        "currentRevision": 3
-                    })),
-                )
-            }),
-        );
-    let server = tokio::spawn(async move { axum::serve(listener, app).await });
-    let run_raw = |args: Vec<&'static str>, stdin: Option<&'static str>| {
-        let endpoint = endpoint.clone();
-        async move {
-            let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_nucleus"))
-                .args(["--endpoint", &endpoint])
-                .args(args)
-                .env("NUCLEUS_ENGINE_CONTROL_KEY", hex::encode([1; 32]))
-                .env_remove("NUCLEUS_ENGINE_T3_CALLER_KEY")
-                .stdin(if stdin.is_some() {
-                    Stdio::piped()
-                } else {
-                    Stdio::null()
-                })
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .kill_on_drop(true)
-                .spawn()
-                .unwrap();
-            if let Some(input) = stdin {
-                child
-                    .stdin
-                    .take()
-                    .unwrap()
-                    .write_all(input.as_bytes())
-                    .await
-                    .unwrap();
-            }
-            timeout(Duration::from_secs(10), child.wait_with_output())
-                .await
-                .unwrap()
-                .unwrap()
-        }
-    };
-
-    // Stale revision edit must fail non-zero and surface the current revision.
-    let stale_edit = run_raw(
-        vec!["milestone.edit", "fixture", "ms-1", "1"],
-        Some(
-            r#"{"title":"Stale","scope":"Cut 1","targetKind":"milestone_qa","reportLaneKey":"qa"}"#,
-        ),
-    )
-    .await;
-    assert!(!stale_edit.status.success());
-    let stale_edit_err = String::from_utf8_lossy(&stale_edit.stderr);
-    assert!(
-        stale_edit_err.contains("current revision is 3"),
-        "expected current revision in CLI stderr, got: {stale_edit_err}"
-    );
-
-    // Fallback when error text omits the number still surfaces currentRevision.
-    let stale_activate = run_raw(vec!["milestone.activate", "fixture", "ms-1", "1"], None).await;
-    assert!(!stale_activate.status.success());
-    let stale_activate_err = String::from_utf8_lossy(&stale_activate.stderr);
-    assert!(
-        stale_activate_err.contains("current revision: 3"),
-        "expected currentRevision fallback in CLI stderr, got: {stale_activate_err}"
-    );
-
-    // Replaying with --request-id succeeds and exposes the durable replayed receipt.
-    let replayed = run_raw(
-        vec![
-            "milestone.edit",
-            "fixture",
-            "ms-1",
-            "1",
-            "--request-id",
-            "req-edit-replay",
-        ],
-        Some(r#"{"title":"Recovered","scope":"Cut 1","targetKind":"milestone_qa","reportLaneKey":"qa"}"#),
-    )
-    .await;
-    assert!(
-        replayed.status.success(),
-        "{}",
-        String::from_utf8_lossy(&replayed.stderr)
-    );
-    let replayed_json: serde_json::Value = serde_json::from_slice(&replayed.stdout).unwrap();
-    assert_eq!(replayed_json["revision"], 2);
-    assert_eq!(replayed_json["receipt"]["receiptId"], "msrec-1");
-    assert_eq!(replayed_json["receipt"]["requestId"], "req-edit-replay");
-    assert_eq!(replayed_json["receipt"]["replayed"], true);
-
-    server.abort();
-    let _ = server.await;
-}
-
 async fn planning_cli_server() -> (
     tempfile::TempDir,
     tokio::task::JoinHandle<std::io::Result<()>>,
@@ -1544,10 +1084,6 @@ async fn runway_commands_use_the_real_planning_api() {
         ok(run(&read_visual, None).await)["state"],
         "waiting_at_gate"
     );
-    held(
-        run(&["lane.resume", "fixture", "visual"], None).await,
-        "Visual check",
-    );
     let untagged = ok(run(&["task.add", "fixture"], Some(BRIEF)).await);
     assert_eq!(untagged["number"], 1);
     let passed = ok(run(
@@ -1620,261 +1156,177 @@ async fn runway_commands_use_the_real_planning_api() {
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "exercise unkeyed and keyed CLI milestone retries plus stale conflict against real Service"
+    reason = "exercise the milestone CLI with the stored lifecycle and revision receipts"
 )]
-async fn milestone_cli_unkeyed_and_keyed_retries_replay_against_real_service() {
+async fn milestone_cli_uses_the_real_planning_api() {
     let (_home, server, address, key) = planning_cli_server().await;
-    let run_cli = |args, stdin| planning_cli(address, key, args, stdin);
-
-    for lane in ["qa", "delivery"] {
-        let out = run_cli(
-            vec![
-                "lane.put".into(),
-                "fixture".into(),
-                lane.into(),
-                "0".into(),
-                lane.into(),
-                "Ship".into(),
-            ],
-            Some(String::new()),
+    let run = |args: &[&str], input: Option<&str>| {
+        planning_cli(
+            address,
+            key,
+            args.iter().map(|arg| (*arg).to_owned()).collect(),
+            input.map(str::to_owned),
         )
-        .await;
+    };
+    let ok = |out: std::process::Output| -> serde_json::Value {
         assert!(
             out.status.success(),
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
-    }
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
 
-    // 1. milestone.add without requestId fails closed cleanly without creating a milestone.
-    let add_payload = r#"{"title":"CLI Create","scope":"Lost create","targetKind":"milestone_qa","reportLaneKey":"qa"}"#;
-    let missing_key = run_cli(
-        vec!["milestone.add".into(), "fixture".into()],
-        Some(add_payload.into()),
+    for lane in ["delivery", "docs", "extra"] {
+        ok(run(&["lane.put", "fixture", lane, "0", lane, "Ship"], Some("")).await);
+    }
+    let payload = r#"{"id":"ms-1","title":"CLI checkpoint","targetKind":"checkpoint"}"#;
+    let missing_key = run(
+        &["milestone.add", "fixture", "--lanes", "delivery,docs"],
+        Some(payload),
     )
     .await;
     assert!(!missing_key.status.success());
     assert!(String::from_utf8_lossy(&missing_key.stderr).contains("requestId"));
 
-    // Distinct identical creates with different --request-id create two separate milestones, and
-    // retrying the first requestId after subsequent edits or cancellation still replays its receipt.
-    let first_add = run_cli(
-        vec![
-            "milestone.add".into(),
-            "fixture".into(),
-            "--request-id".into(),
-            "cli-create-a".into(),
-        ],
-        Some(add_payload.into()),
-    )
-    .await;
-    assert!(
-        first_add.status.success(),
-        "{}",
-        String::from_utf8_lossy(&first_add.stderr)
-    );
-    let first_json: serde_json::Value = serde_json::from_slice(&first_add.stdout).unwrap();
-    let id = first_json["id"].as_str().unwrap().to_owned();
-    assert_eq!(first_json["receipt"]["replayed"], false);
+    let create = [
+        "milestone.add",
+        "fixture",
+        "--lanes",
+        "delivery,docs",
+        "--request-id",
+        "cli-create",
+    ];
+    let created = ok(run(&create, Some(payload)).await);
+    assert_eq!(created["status"], "open");
+    assert_eq!(created["revision"], 1);
+    assert_eq!(created["members"].as_array().unwrap().len(), 2);
+    let list = ok(run(&["milestone.list", "fixture"], None).await);
+    assert_eq!(list.as_array().unwrap().len(), 1);
 
-    let second_add = run_cli(
-        vec![
-            "milestone.add".into(),
-            "fixture".into(),
-            "--request-id".into(),
-            "cli-create-b".into(),
-        ],
-        Some(add_payload.into()),
-    )
-    .await;
-    assert!(
-        second_add.status.success(),
-        "{}",
-        String::from_utf8_lossy(&second_add.stderr)
-    );
-    let second_json: serde_json::Value = serde_json::from_slice(&second_add.stdout).unwrap();
-    assert_ne!(second_json["id"].as_str().unwrap(), id);
-
-    let listed = run_cli(vec!["milestone.list".into(), "fixture".into()], None).await;
-    assert!(listed.status.success());
-    let listed_json: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
-    assert_eq!(listed_json.as_array().unwrap().len(), 2);
-
-    // 2. Unkeyed edit at rev 1 -> subsequent lane attach bumps to rev 3 -> unkeyed edit retry
-    // recovers rev-2 result, while competing stale edit at rev 1 fails reporting rev 3.
-    let edit_v2 = r#"{"title":"CLI V2","scope":"Unkeyed edit","targetKind":"milestone_qa","reportLaneKey":"qa"}"#;
-    let first_edit = run_cli(
-        vec![
-            "milestone.edit".into(),
-            "fixture".into(),
-            id.clone(),
-            "1".into(),
-        ],
-        Some(edit_v2.into()),
-    )
-    .await;
-    assert!(
-        first_edit.status.success(),
-        "{}",
-        String::from_utf8_lossy(&first_edit.stderr)
-    );
-    let first_edit_json: serde_json::Value = serde_json::from_slice(&first_edit.stdout).unwrap();
-    assert_eq!(first_edit_json["revision"], 2);
-
-    let attached = run_cli(
-        vec![
-            "milestone.lane.add".into(),
-            "fixture".into(),
-            id.clone(),
-            "2".into(),
-            "qa".into(),
+    let add = ["milestone.lanes", "add", "fixture", "ms-1", "1", "extra"];
+    let attached = ok(run(&add, None).await);
+    assert_eq!(attached["revision"], 2);
+    let stale = run(
+        &[
+            "milestone.lanes",
+            "remove",
+            "fixture",
+            "ms-1",
+            "1",
+            "docs",
+            "--reason",
+            "Deferred",
         ],
         None,
     )
     .await;
+    assert!(!stale.status.success());
     assert!(
-        attached.status.success(),
-        "{}",
-        String::from_utf8_lossy(&attached.stderr)
+        String::from_utf8_lossy(&stale.stderr).contains("current revision is 2"),
+        "{stale:?}"
     );
+    let remove = [
+        "milestone.lanes",
+        "remove",
+        "fixture",
+        "ms-1",
+        "2",
+        "docs",
+        "--reason",
+        "Deferred",
+        "--request-id",
+        "cli-remove",
+    ];
+    let removed = ok(run(&remove, None).await);
+    assert_eq!(removed["revision"], 3);
+    for (args, receipt) in [
+        (&add[..], attached["receipt"].clone()),
+        (&remove[..], removed["receipt"].clone()),
+    ] {
+        let replay = ok(run(args, None).await);
+        assert_eq!(replay["receipt"]["replayed"], true);
+        assert_eq!(replay["receipt"]["receiptId"], receipt["receiptId"]);
+    }
 
-    let retry_edit = run_cli(
-        vec![
-            "milestone.edit".into(),
-            "fixture".into(),
-            id.clone(),
-            "1".into(),
-        ],
-        Some(edit_v2.into()),
-    )
-    .await;
-    assert!(
-        retry_edit.status.success(),
-        "{}",
-        String::from_utf8_lossy(&retry_edit.stderr)
-    );
-    let retry_edit_json: serde_json::Value = serde_json::from_slice(&retry_edit.stdout).unwrap();
-    assert_eq!(retry_edit_json["revision"], 2);
-    assert_eq!(retry_edit_json["receipt"]["replayed"], true);
-    assert_eq!(
-        retry_edit_json["receipt"]["receiptId"],
-        first_edit_json["receipt"]["receiptId"]
-    );
-
-    let stale_competing = run_cli(
-        vec![
-            "milestone.edit".into(),
-            "fixture".into(),
-            id.clone(),
-            "1".into(),
-        ],
-        Some(r#"{"title":"CLI Competing Stale","scope":"Fail","targetKind":"checkpoint"}"#.into()),
-    )
-    .await;
-    assert!(!stale_competing.status.success());
-    let stale_err = String::from_utf8_lossy(&stale_competing.stderr);
-    assert!(
-        stale_err.contains("current revision is 3"),
-        "expected current revision in CLI stderr, got: {stale_err}"
-    );
-
-    // 3. Keyed --request-id edit replays cleanly as well.
-    let keyed = run_cli(
-        vec![
-            "milestone.edit".into(),
-            "fixture".into(),
-            id.clone(),
-            "3".into(),
-            "--request-id".into(),
-            "cli-keyed-4".into(),
-        ],
-        Some(
-            r#"{"title":"CLI Keyed V4","scope":"Done","targetKind":"milestone_qa","reportLaneKey":"qa"}"#
-                .into(),
-        ),
-    )
-    .await;
-    assert!(
-        keyed.status.success(),
-        "{}",
-        String::from_utf8_lossy(&keyed.stderr)
-    );
-    let keyed_json: serde_json::Value = serde_json::from_slice(&keyed.stdout).unwrap();
-    assert_eq!(keyed_json["revision"], 4);
-    assert_eq!(keyed_json["receipt"]["replayed"], false);
-
-    let keyed_replay = run_cli(
-        vec![
-            "milestone.edit".into(),
-            "fixture".into(),
-            id.clone(),
-            "3".into(),
-            "--request-id".into(),
-            "cli-keyed-4".into(),
-        ],
-        Some(
-            r#"{"title":"CLI Keyed V4","scope":"Done","targetKind":"milestone_qa","reportLaneKey":"qa"}"#
-                .into(),
-        ),
-    )
-    .await;
-    assert!(
-        keyed_replay.status.success(),
-        "{}",
-        String::from_utf8_lossy(&keyed_replay.stderr)
-    );
-    let keyed_replay_json: serde_json::Value =
-        serde_json::from_slice(&keyed_replay.stdout).unwrap();
-    assert_eq!(keyed_replay_json["revision"], 4);
-    assert_eq!(keyed_replay_json["receipt"]["replayed"], true);
-    assert_eq!(
-        keyed_replay_json["receipt"]["receiptId"],
-        keyed_json["receipt"]["receiptId"]
-    );
-
-    let cancelled = run_cli(
-        vec![
-            "milestone.cancel".into(),
-            "fixture".into(),
-            id.clone(),
-            "4".into(),
-            "--reason".into(),
-            "Terminal cancel".into(),
+    for lane in ["delivery", "extra"] {
+        ok(run(
+            &["lane.status", "fixture", lane, "done", "--note", "Complete"],
+            None,
+        )
+        .await);
+    }
+    let check_in = ok(run(&["milestone.get", "fixture", "ms-1"], None).await);
+    assert_eq!(check_in["status"], "check_in");
+    let closed = ok(run(
+        &[
+            "milestone.close",
+            "fixture",
+            "ms-1",
+            "4",
+            "--reason",
+            "Operator confirmed",
         ],
         None,
     )
-    .await;
-    assert!(
-        cancelled.status.success(),
-        "{}",
-        String::from_utf8_lossy(&cancelled.stderr)
+    .await);
+    assert_eq!(closed["status"], "settled");
+    let replay = ok(run(&create, Some(payload)).await);
+    assert_eq!(replay["receipt"]["replayed"], true);
+    assert_eq!(
+        replay["receipt"]["receiptId"],
+        created["receipt"]["receiptId"]
     );
 
-    // Late retry of cli-create-a after cancellation still returns its original rev-1 receipt.
-    let late_create = run_cli(
-        vec![
-            "milestone.add".into(),
-            "fixture".into(),
-            "--request-id".into(),
-            "cli-create-a".into(),
+    let another = ok(run(&["milestone.add", "fixture"], Some(
+        r#"{"id":"ms-2","title":"Next milestone","targetKind":"checkpoint","lanes":["delivery"],"requestId":"cli-next"}"#
+    )).await);
+    assert_eq!(another["status"], "open");
+    let cancelled = ok(run(
+        &[
+            "milestone.cancel",
+            "fixture",
+            "ms-2",
+            "1",
+            "--reason",
+            "Superseded",
         ],
-        Some(add_payload.into()),
+        None,
     )
-    .await;
-    assert!(
-        late_create.status.success(),
-        "{}",
-        String::from_utf8_lossy(&late_create.stderr)
-    );
-    let late_create_json: serde_json::Value = serde_json::from_slice(&late_create.stdout).unwrap();
-    assert_eq!(late_create_json["id"], id);
-    assert_eq!(late_create_json["revision"], 1);
-    assert_eq!(late_create_json["receipt"]["replayed"], true);
-    assert_eq!(
-        late_create_json["receipt"]["receiptId"],
-        first_json["receipt"]["receiptId"]
-    );
+    .await);
+    assert_eq!(cancelled["status"], "cancelled");
 
     server.abort();
     let _ = server.await;
+}
+
+#[tokio::test]
+async fn retired_milestone_cli_verbs_refuse_with_one_line() {
+    for (verb, replacement) in [
+        ("milestone.edit", "milestone.lanes"),
+        ("milestone.lane.add", "milestone.lanes add"),
+        ("milestone.lane.remove", "milestone.lanes remove"),
+        ("milestone.activate", "milestone.add"),
+        ("milestone.reopen", "lane.status open"),
+        ("milestone.wakeups", "milestone.get"),
+        ("milestone.wakeup.acknowledge", "milestone.get"),
+    ] {
+        let out = planning_cli(
+            "127.0.0.1:1".parse().unwrap(),
+            [0; 32],
+            [verb, "fixture", "ms-1", "1", "--reason", "old command"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            None,
+        )
+        .await;
+        assert!(!out.status.success());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(replacement) && stderr.lines().count() == 1,
+            "{stderr}"
+        );
+        assert!(out.stdout.is_empty());
+    }
 }

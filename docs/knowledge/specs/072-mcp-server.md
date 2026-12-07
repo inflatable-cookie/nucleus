@@ -68,6 +68,7 @@ The MCP surface grants the following operations:
 | Planning and item writes | `plan.set`, `lane.put`, `lane.status`, `item.add`, `item.edit`, `item.park`, `item.drop`, `item.reopen`, `item.promote`, `decision.add`. |
 | Lane wakeups | Acknowledge lane wakeups from `attention_list` after handling them. Acknowledgement records handling only. |
 | Lane runways | Read and revise runways, mark the current phase done, pause, and tag a task with its lane at admission. See [Spec 076](076-lane-runways.md#surfaces). |
+| Milestones | Read, create, change open membership, cancel and record an operator-confirmed check-in outcome. See [Spec 075](075-milestones.md#surfaces). |
 | Task control | `task.add`, `move`, `answer`, `amend`, `hold`, `release`, `cancel`, `promote`, `demote`, `recheck`, `done`, `complete`, `set-dependencies`, `set-prerequisite-wait`. |
 
 The surface excludes Settings mutations for Dispatch, Profiles, Hosts and

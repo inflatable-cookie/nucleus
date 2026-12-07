@@ -18,8 +18,7 @@ use nucleus_store::{
         CloseMilestoneInput, CreateMilestoneInput, Decision, DecisionAnswerInput, DecisionInput,
         History, Horizon, Item, ItemContent, ItemDisposition, ItemKind, ItemState, ItemWithTimes,
         Lane, LaneDisposition, LaneRunway, MAX_TEXT_BYTES, Milestone, MilestoneCloseOutcome,
-        MilestoneTargetKind, MilestoneWakeup, MilestoneWriteResult, Plan, PlanLane, RecordKind,
-        RunwayItemInput, UpdateMilestoneInput,
+        MilestoneTargetKind, MilestoneWriteResult, Plan, PlanLane, RecordKind, RunwayItemInput,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -186,19 +185,25 @@ fn lane_routes() -> Router<Api> {
 fn milestone_routes() -> Router<Api> {
     Router::new()
         .route("/milestones", get(milestones).post(create_milestone))
-        .route("/milestones/wakeups", get(milestone_wakeups))
+        .route("/milestones/wakeups", get(retired_milestone_wakeups))
         .route(
             "/milestones/wakeups/{id}/acknowledge",
-            post(acknowledge_milestone_wakeup),
+            post(retired_milestone_wakeups),
         )
-        .route("/milestones/{id}", get(get_milestone).put(edit_milestone))
+        .route(
+            "/milestones/{id}",
+            get(get_milestone).put(retired_milestone_edit),
+        )
         .route("/milestones/{id}/lanes", post(add_milestone_lane))
         .route(
             "/milestones/{id}/lanes/{lane}",
             delete(remove_milestone_lane),
         )
-        .route("/milestones/{id}/reopen", post(reopen_milestone))
-        .route("/milestones/{id}/activate", post(activate_milestone))
+        .route("/milestones/{id}/reopen", post(retired_milestone_reopen))
+        .route(
+            "/milestones/{id}/activate",
+            post(retired_milestone_activate),
+        )
         .route("/milestones/{id}/close", post(close_milestone))
         .route("/milestones/{id}/cancel", post(cancel_milestone))
         .layer(DefaultBodyLimit::max(PLANNING_BODY_LIMIT))
@@ -1117,22 +1122,6 @@ struct MilestoneCreateRequest {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct MilestoneEditRequest {
-    revision: i64,
-    title: String,
-    #[serde(default)]
-    scope: String,
-    target_kind: MilestoneTargetKind,
-    #[serde(default)]
-    report_lane_key: Option<String>,
-    #[serde(default)]
-    reason: Option<String>,
-    #[serde(default)]
-    request_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct MilestoneLaneAddRequest {
     revision: i64,
     #[serde(alias = "laneKey")]
@@ -1146,14 +1135,6 @@ struct MilestoneLaneAddRequest {
 struct MilestoneReasonRevisionRequest {
     revision: i64,
     reason: String,
-    #[serde(default)]
-    request_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct MilestoneRevisionRequest {
-    revision: i64,
     #[serde(default)]
     request_id: Option<String>,
 }
@@ -1235,7 +1216,7 @@ async fn create_milestone(
         stamp(&caller),
     )?;
     if !saved.receipt.replayed {
-        api.service.planning_changes.send_replace(());
+        api.service.milestone_changed();
     }
     let status = if saved.receipt.replayed {
         StatusCode::OK
@@ -1245,36 +1226,31 @@ async fn create_milestone(
     Ok((status, Json(saved)))
 }
 
-async fn edit_milestone(
-    State(api): State<Api>,
-    Extension(scope): Extension<ControllerScope>,
-    ProjectSelector { project }: ProjectSelector,
-    Path(RecordPath { id }): Path<RecordPath>,
-    Extension(caller): Extension<Authority>,
-    headers: HeaderMap,
-    input: Result<Json<MilestoneEditRequest>, JsonRejection>,
-) -> Result<Json<MilestoneWriteResult>, ApiError> {
-    let input = body(input)?;
-    let request_id = resolve_milestone_request_id(&headers, input.request_id)?;
-    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
-    let saved = state.store.update_milestone(
-        &project,
-        &id,
-        input.revision,
-        &UpdateMilestoneInput {
-            title: input.title,
-            scope: input.scope,
-            target_kind: input.target_kind,
-            report_lane_key: input.report_lane_key,
-            reason: input.reason,
-        },
-        request_id.as_deref(),
-        stamp(&caller),
-    )?;
-    if !saved.receipt.replayed {
-        api.service.planning_changes.send_replace(());
-    }
-    Ok(Json(saved))
+fn retired_milestone_verb(message: &'static str) -> impl IntoResponse {
+    (
+        StatusCode::GONE,
+        Json(serde_json::json!({ "error": message })),
+    )
+}
+
+async fn retired_milestone_edit() -> impl IntoResponse {
+    retired_milestone_verb(
+        "Use milestone.lanes for membership or milestone.cancel and milestone.add for a new scope.",
+    )
+}
+
+async fn retired_milestone_activate() -> impl IntoResponse {
+    retired_milestone_verb("milestone.add opens the milestone automatically.")
+}
+
+async fn retired_milestone_reopen() -> impl IntoResponse {
+    retired_milestone_verb(
+        "Use lane.status open on a member to resume work, or milestone.lanes to edit an open milestone.",
+    )
+}
+
+async fn retired_milestone_wakeups() -> impl IntoResponse {
+    retired_milestone_verb("Use milestone.get to read wakeups. Milestone actions settle them.")
 }
 
 async fn add_milestone_lane(
@@ -1298,7 +1274,7 @@ async fn add_milestone_lane(
         stamp(&caller),
     )?;
     if !saved.receipt.replayed {
-        api.service.planning_changes.send_replace(());
+        api.service.milestone_changed();
     }
     Ok(Json(saved))
 }
@@ -1336,57 +1312,6 @@ async fn remove_milestone_lane(
         stamp(&caller),
     )?;
     if !saved.receipt.replayed {
-        api.service.planning_changes.send_replace(());
-    }
-    Ok(Json(saved))
-}
-
-async fn reopen_milestone(
-    State(api): State<Api>,
-    Extension(scope): Extension<ControllerScope>,
-    ProjectSelector { project }: ProjectSelector,
-    Path(RecordPath { id }): Path<RecordPath>,
-    Extension(caller): Extension<Authority>,
-    headers: HeaderMap,
-    input: Result<Json<MilestoneReasonRevisionRequest>, JsonRejection>,
-) -> Result<Json<MilestoneWriteResult>, ApiError> {
-    let input = body(input)?;
-    let request_id = resolve_milestone_request_id(&headers, input.request_id)?;
-    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
-    let saved = state.store.reopen_milestone(
-        &project,
-        &id,
-        input.revision,
-        &input.reason,
-        request_id.as_deref(),
-        stamp(&caller),
-    )?;
-    if !saved.receipt.replayed {
-        api.service.planning_changes.send_replace(());
-    }
-    Ok(Json(saved))
-}
-
-async fn activate_milestone(
-    State(api): State<Api>,
-    Extension(scope): Extension<ControllerScope>,
-    ProjectSelector { project }: ProjectSelector,
-    Path(RecordPath { id }): Path<RecordPath>,
-    Extension(caller): Extension<Authority>,
-    headers: HeaderMap,
-    input: Result<Json<MilestoneRevisionRequest>, JsonRejection>,
-) -> Result<Json<MilestoneWriteResult>, ApiError> {
-    let input = body(input)?;
-    let request_id = resolve_milestone_request_id(&headers, input.request_id)?;
-    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
-    let saved = state.store.activate_milestone(
-        &project,
-        &id,
-        input.revision,
-        request_id.as_deref(),
-        stamp(&caller),
-    )?;
-    if !saved.receipt.replayed {
         api.service.milestone_changed();
     }
     Ok(Json(saved))
@@ -1420,31 +1345,6 @@ async fn close_milestone(
             })
             .await?,
     ))
-}
-
-async fn milestone_wakeups(
-    State(api): State<Api>,
-    Extension(scope): Extension<ControllerScope>,
-    ProjectSelector { project }: ProjectSelector,
-) -> Result<Json<Vec<MilestoneWakeup>>, ApiError> {
-    Ok(Json(
-        api.service
-            .milestone_wakeups(project.as_deref(), &scope)
-            .await?,
-    ))
-}
-
-async fn acknowledge_milestone_wakeup(
-    State(api): State<Api>,
-    Extension(scope): Extension<ControllerScope>,
-    ProjectSelector { project }: ProjectSelector,
-    Path(RecordPath { id }): Path<RecordPath>,
-    Extension(caller): Extension<Authority>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    api.service
-        .acknowledge_milestone_wakeup(project.as_deref(), &id, &caller, &scope)
-        .await?;
-    Ok(Json(serde_json::json!({ "id": id })))
 }
 
 async fn cancel_milestone(

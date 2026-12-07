@@ -892,6 +892,11 @@ fn digest(
         lines
             .push("Churn flagged · this phase has used at least eight tasks or four waves.".into());
     }
+    if keys.iter().any(|key| key.starts_with("drained/"))
+        && let Some(line) = super::milestone_barrier::drained_member_line(db, project, lane)?
+    {
+        lines.push(line);
+    }
     let commands = match current.map(|item| &item.definition.kind) {
         None => "lane.runway.set · lane.status done",
         Some(RunwayItemKind::Gate { .. }) => {

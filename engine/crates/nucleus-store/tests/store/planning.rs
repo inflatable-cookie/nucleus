@@ -169,7 +169,7 @@ fn add_removal_milestone(store: &mut Store, project: &str) {
             STAMP,
         )
         .unwrap();
-    let milestone = store
+    store
         .create_milestone(
             project,
             &CreateMilestoneInput {
@@ -183,10 +183,6 @@ fn add_removal_milestone(store: &mut Store, project: &str) {
             Some("create-milestone"),
             STAMP,
         )
-        .unwrap()
-        .milestone;
-    store
-        .activate_milestone(project, &milestone.id, milestone.revision, None, STAMP)
         .unwrap();
     store
         .set_lane_status(
@@ -1490,718 +1486,299 @@ fn a_cancelled_task_that_still_holds_a_run_refuses_the_drop() {
     assert_eq!(refused_drop_snapshot(&store, "project", "idea"), before);
 }
 
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "exercise milestone membership invariants, partial unique index, and history"
-)]
-fn milestone_membership_invariants_and_partial_unique_index() {
-    use nucleus_store::planning::{
-        CreateMilestoneInput, MilestoneMemberEndReason, MilestoneMemberState, MilestoneOutcome,
-        MilestoneStatus, MilestoneTargetKind, UpdateMilestoneInput,
-    };
-
-    let scratch = tempfile::tempdir().unwrap();
-    let storage = fixture_storage(scratch.path());
-    let mut store = Store::open(&storage).unwrap();
-    for (key, title) in [
-        ("qa", "QA"),
-        ("open-lane", "Open Lane"),
-        ("done-lane", "Done Lane"),
-        ("dropped-lane", "Dropped Lane"),
-    ] {
-        store
-            .put_lane(
-                "project",
-                key,
-                0,
-                LaneDocument {
-                    title: title.into(),
-                    aim: "Ship".into(),
-                    document: String::new(),
-                },
-                STAMP,
-            )
-            .unwrap();
-    }
+fn milestone_lane(store: &mut Store, key: &str) {
     store
-        .set_lane_status(
+        .put_lane(
             "project",
-            "done-lane",
-            LaneDisposition::Done {
-                note: "Completed".into(),
+            key,
+            0,
+            LaneDocument {
+                title: key.into(),
+                aim: "Ship".into(),
+                document: String::new(),
             },
             STAMP,
         )
         .unwrap();
+}
+
+fn done_milestone_lane(store: &mut Store, key: &str, stamp: WriteAt<'_>) {
     store
         .set_lane_status(
             "project",
-            "dropped-lane",
+            key,
+            LaneDisposition::Done {
+                note: "Complete".into(),
+            },
+            stamp,
+        )
+        .unwrap();
+}
+
+fn checkpoint(id: &str, lanes: &[&str]) -> nucleus_store::planning::CreateMilestoneInput {
+    use nucleus_store::planning::{CreateMilestoneInput, MilestoneTargetKind};
+    CreateMilestoneInput {
+        id: Some(id.into()),
+        title: id.into(),
+        scope: String::new(),
+        target_kind: MilestoneTargetKind::Checkpoint,
+        report_lane_key: None,
+        lanes: lanes.iter().map(|lane| (*lane).into()).collect(),
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise atomic scope, membership fences and durable receipt replay"
+)]
+fn milestone_membership_writes_are_atomic_and_replay_at_the_original_revision() {
+    use nucleus_store::planning::{MilestoneMemberEndReason, MilestoneStatus};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    for lane in ["one", "two", "three", "dropped"] {
+        milestone_lane(&mut store, lane);
+    }
+    store
+        .set_lane_status(
+            "project",
+            "dropped",
             LaneDisposition::Dropped {
                 note: "Abandoned".into(),
             },
             STAMP,
         )
         .unwrap();
-
-    // checkpoint forbids report_lane_key; milestone_qa requires an existing lane.
-    assert!(matches!(
-        store.create_milestone(
-            "project",
-            &CreateMilestoneInput {
-                id: Some("bad-checkpoint".into()),
-                title: "Bad".into(),
-                scope: String::new(),
-                target_kind: MilestoneTargetKind::Checkpoint,
-                report_lane_key: Some("qa".into()),
-                lanes: vec![],
-            },
-            Some("inv-bad-checkpoint"),
-            STAMP,
-        ),
-        Err(StoreError::PlanningInput)
-    ));
-    assert!(matches!(
-        store.create_milestone(
-            "project",
-            &CreateMilestoneInput {
-                id: Some("bad-qa".into()),
-                title: "Bad".into(),
-                scope: String::new(),
-                target_kind: MilestoneTargetKind::MilestoneQa,
-                report_lane_key: None,
-                lanes: vec![],
-            },
-            Some("inv-bad-qa"),
-            STAMP,
-        ),
-        Err(StoreError::PlanningInput)
-    ));
-
-    let ms1 = store
-        .create_milestone(
-            "project",
-            &CreateMilestoneInput {
-                id: Some("ms-1".into()),
-                title: "Release v0.3".into(),
-                scope: "Initial".into(),
-                target_kind: MilestoneTargetKind::Release,
-                report_lane_key: Some("qa".into()),
-                lanes: vec![],
-            },
-            Some("inv-ms-1"),
-            STAMP,
-        )
-        .unwrap()
-        .milestone;
-    assert_eq!(ms1.revision, 1);
-
-    // Activating an empty milestone fails.
-    assert!(matches!(
-        store.activate_milestone("project", "ms-1", 1, None, STAMP),
-        Err(StoreError::MilestoneRule(_))
-    ));
-
-    // Dropped lane cannot join.
-    assert!(matches!(
-        store.attach_milestone_lane("project", "ms-1", 1, "dropped-lane", None, STAMP),
-        Err(StoreError::MilestoneRule(_))
-    ));
-
-    // Done lane can join in draft without starting a barrier.
-    let ms1 = store
-        .attach_milestone_lane("project", "ms-1", 1, "done-lane", None, STAMP)
-        .unwrap()
-        .milestone;
-    assert_eq!(ms1.revision, 2);
-    assert_eq!(ms1.status, MilestoneStatus::Draft);
-    assert_eq!(ms1.members[0].lane_status.as_deref(), Some("done"));
-
-    let ms1 = store
-        .attach_milestone_lane("project", "ms-1", 2, "open-lane", None, STAMP)
-        .unwrap()
-        .milestone;
-    assert_eq!(ms1.revision, 3);
-
-    // Partial unique index refuses another active membership for the same lane.
-    let ms2 = store
-        .create_milestone(
-            "project",
-            &CreateMilestoneInput {
-                id: Some("ms-2".into()),
-                title: "Check-in".into(),
-                scope: String::new(),
-                target_kind: MilestoneTargetKind::Checkpoint,
-                report_lane_key: None,
-                lanes: vec![],
-            },
-            Some("inv-ms-2"),
-            STAMP,
-        )
-        .unwrap()
-        .milestone;
-    assert_eq!(ms2.revision, 1);
-    assert!(matches!(
-        store.attach_milestone_lane("project", "ms-2", 1, "open-lane", None, STAMP),
-        Err(StoreError::MilestoneMembershipConflict { lane, milestone })
-        if lane == "open-lane" && milestone == "ms-1"
-    ));
-
-    // Direct SQL insertion also fails against the partial unique index.
-    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
-    assert!(
-        db.execute(
-            "INSERT INTO milestone_lanes
-             VALUES ('project', 'ms-2', 'open-lane', 'active', 1, 'planner', 10, NULL, NULL, NULL, NULL)",
-            [],
-        )
-        .is_err()
-    );
-    drop(db);
-
-    // Removal requires a nonblank reason.
-    assert!(matches!(
-        store.detach_milestone_lane("project", "ms-1", 3, "open-lane", "   ", None, STAMP),
-        Err(StoreError::PlanningInput)
-    ));
-    let ms1 = store
-        .detach_milestone_lane(
-            "project",
-            "ms-1",
-            3,
-            "open-lane",
-            "Deferred out",
-            None,
-            STAMP,
-        )
-        .unwrap()
-        .milestone;
-    assert_eq!(ms1.revision, 4);
-    assert_eq!(ms1.members[1].state, MilestoneMemberState::Ended);
-    assert_eq!(
-        ms1.members[1].ended_reason,
-        Some(MilestoneMemberEndReason::Removed)
-    );
-    assert_eq!(ms1.members[1].reason.as_deref(), Some("Deferred out"));
-
-    // Now open-lane can reattach to ms-1 in draft, keeping the historical ended row.
-    let ms1 = store
-        .attach_milestone_lane("project", "ms-1", 4, "open-lane", None, STAMP)
-        .unwrap()
-        .milestone;
-    assert_eq!(ms1.revision, 5);
-    assert_eq!(ms1.members.len(), 3);
-
-    // Activate ms-1 -> open; membership edits and edits are refused with current revision.
-    let ms1 = store
-        .activate_milestone("project", "ms-1", 5, None, STAMP)
-        .unwrap()
-        .milestone;
-    assert_eq!(ms1.revision, 6);
-    assert_eq!(ms1.status, MilestoneStatus::Open);
-    assert!(matches!(
-        store.attach_milestone_lane("project", "ms-1", 6, "qa", None, STAMP),
-        Err(StoreError::MilestoneStateConflict { status, current: 6 }) if status == "open"
-    ));
-    assert!(matches!(
-        store.detach_milestone_lane(
-            "project",
-            "ms-1",
-            6,
-            "open-lane",
-            "Too late",
-            None,
-            STAMP,
-        ),
-        Err(StoreError::MilestoneStateConflict { status, current: 6 }) if status == "open"
-    ));
-    assert!(matches!(
-        store.update_milestone(
-            "project",
-            "ms-1",
-            6,
-            &UpdateMilestoneInput {
-                title: "Blocked".into(),
-                scope: String::new(),
-                target_kind: MilestoneTargetKind::Checkpoint,
-                report_lane_key: None,
-                reason: None,
-            },
-            None,
-            STAMP,
-        ),
-        Err(StoreError::MilestoneStateConflict { status, current: 6 }) if status == "open"
-    ));
-
-    // Reopen returns to draft and keeps active memberships.
-    let ms1 = store
-        .reopen_milestone("project", "ms-1", 6, "Adjust scope", None, STAMP)
-        .unwrap()
-        .milestone;
-    assert_eq!(ms1.revision, 7);
-    assert_eq!(ms1.status, MilestoneStatus::Draft);
-    assert_eq!(
-        ms1.members
-            .iter()
-            .filter(|m| m.state == MilestoneMemberState::Active)
-            .count(),
-        2
-    );
-
-    // Cancel ends active memberships so lanes can join ms-2.
-    let ms1 = store
-        .cancel_milestone("project", "ms-1", 7, "Superseded", None, STAMP)
-        .unwrap()
-        .milestone;
-    assert_eq!(ms1.revision, 8);
-    assert_eq!(ms1.status, MilestoneStatus::Cancelled);
-    assert_eq!(ms1.outcome, Some(MilestoneOutcome::Cancelled));
-    assert!(ms1.settled_at.is_some());
-    assert!(
-        ms1.members
-            .iter()
-            .all(|m| m.state == MilestoneMemberState::Ended)
-    );
-    assert!(matches!(
-        store.reopen_milestone("project", "ms-1", 8, "Retry", None, STAMP),
-        Err(StoreError::MilestoneStateConflict { status, current: 8 }) if status == "cancelled"
-    ));
-
-    let ms2 = store
-        .attach_milestone_lane("project", "ms-2", 1, "open-lane", None, STAMP)
-        .unwrap()
-        .milestone;
-    assert_eq!(ms2.revision, 2);
-
-    let history = store
-        .planning_history("project", RecordKind::Milestone, "ms-1")
-        .unwrap();
-    assert_eq!(history.len(), 8);
-    assert_eq!(history[0].action, "create");
-    assert_eq!(history[7].action, "cancel");
-    assert_eq!(history[7].snapshot["reason"], "Superseded");
-}
-
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "exercise create, edit, activate, and cancel receipt replays against stale writes"
-)]
-fn milestone_write_receipts_replay_after_bumps_and_reject_stale_competing_writes() {
-    use nucleus_store::planning::{
-        CreateMilestoneInput, MilestoneStatus, MilestoneTargetKind, UpdateMilestoneInput,
-    };
-    let scratch = tempfile::tempdir().expect("scratch");
-    let storage = fixture_storage(scratch.path());
-    let mut store = Store::open(&storage).expect("store");
-    for key in ["qa", "delivery"] {
-        store
-            .put_lane(
-                "project",
-                key,
-                0,
-                LaneDocument {
-                    title: key.into(),
-                    aim: "Ship".into(),
-                    document: String::new(),
-                },
-                STAMP,
-            )
-            .unwrap();
+    for lanes in [
+        &["one", "missing"][..],
+        &["one", "dropped"],
+        &["one", "one"],
+        &[],
+    ] {
+        assert!(
+            store
+                .create_milestone("project", &checkpoint("ms", lanes), Some("create"), STAMP)
+                .is_err()
+        );
+        assert!(store.milestones("project").unwrap().is_empty());
     }
 
-    // 0. Create without requestId fails closed (even when explicit id is set).
-    assert!(matches!(
-        store.create_milestone(
-            "project",
-            &CreateMilestoneInput {
-                id: None,
-                title: "Missing Key".into(),
-                scope: String::new(),
-                target_kind: MilestoneTargetKind::Checkpoint,
-                report_lane_key: None,
-                lanes: vec![],
-            },
-            None,
-            STAMP,
-        ),
-        Err(StoreError::MilestoneInput(_))
-    ));
-    assert!(matches!(
-        store.create_milestone(
-            "project",
-            &CreateMilestoneInput {
-                id: Some("explicit-missing-key".into()),
-                title: "Missing Key".into(),
-                scope: String::new(),
-                target_kind: MilestoneTargetKind::Checkpoint,
-                report_lane_key: None,
-                lanes: vec![],
-            },
-            None,
-            STAMP,
-        ),
-        Err(StoreError::MilestoneInput(_))
-    ));
-    assert!(store.milestones("project").unwrap().is_empty());
-
-    // Distinct identical creates with different requestIds create two separate milestones.
-    let identical_checkpoint = CreateMilestoneInput {
-        id: None,
-        title: "Identical Checkpoint".into(),
-        scope: "Same payload".into(),
-        target_kind: MilestoneTargetKind::Checkpoint,
-        report_lane_key: None,
-        lanes: vec![],
-    };
-    let distinct_a = store
-        .create_milestone("project", &identical_checkpoint, Some("req-ident-a"), STAMP)
-        .unwrap();
-    let distinct_b = store
-        .create_milestone("project", &identical_checkpoint, Some("req-ident-b"), STAMP)
-        .unwrap();
-    assert_ne!(distinct_a.milestone.id, distinct_b.milestone.id);
-    assert_eq!(store.milestones("project").unwrap().len(), 2);
-
-    // 1. Auto-generated milestone ID with requestId replays the first milestone rather than
-    // creating a second one or hitting a lane membership conflict.
-    let create_input = CreateMilestoneInput {
-        id: None,
-        title: "Round 11".into(),
-        scope: "Receipt check".into(),
-        target_kind: MilestoneTargetKind::MilestoneQa,
-        report_lane_key: Some("qa".into()),
-        lanes: vec!["delivery".into()],
-    };
+    let input = checkpoint("ms", &["one", "two"]);
+    assert!(
+        store
+            .create_milestone("project", &input, None, STAMP)
+            .is_err()
+    );
     let created = store
-        .create_milestone("project", &create_input, Some("req-create-auto"), STAMP)
+        .create_milestone("project", &input, Some("create"), STAMP)
         .unwrap();
+    assert_eq!(created.milestone.status, MilestoneStatus::Open);
     assert_eq!(created.milestone.revision, 1);
-    assert!(!created.receipt.replayed);
-    assert_eq!(
-        created.receipt.request_id.as_deref(),
-        Some("req-create-auto")
-    );
-    let generated_id = created.milestone.id.clone();
-
-    let created_replay = store
-        .create_milestone("project", &create_input, Some("req-create-auto"), STAMP)
-        .unwrap();
-    assert_eq!(created_replay.milestone, created.milestone);
-    assert!(created_replay.receipt.replayed);
-    assert_eq!(
-        created_replay.receipt.receipt_id,
-        created.receipt.receipt_id
-    );
-    assert_eq!(store.milestones("project").unwrap().len(), 3);
-
-    // Reusing the same requestId with different parameters is rejected cleanly.
-    let mismatched_create = CreateMilestoneInput {
-        title: "Round 11 Different".into(),
-        ..create_input.clone()
-    };
+    assert_eq!(created.milestone.members.len(), 2);
+    assert!(created.milestone.barriers.is_empty());
     assert!(matches!(
-        store.create_milestone(
-            "project",
-            &mismatched_create,
-            Some("req-create-auto"),
-            STAMP
-        ),
-        Err(StoreError::MilestoneRule(_))
+        store.create_milestone("project", &checkpoint("other", &["one"]), Some("other"), STAMP),
+        Err(StoreError::MilestoneMembershipConflict { lane, milestone }) if lane == "one" && milestone == "ms"
     ));
 
-    // 2. Failed write leaves no receipt behind, so fixing the request with the same requestId succeeds.
-    assert!(matches!(
-        store.attach_milestone_lane(
-            "project",
-            &generated_id,
-            1,
-            "missing-lane",
-            Some("req-attach-qa"),
-            STAMP,
-        ),
-        Err(StoreError::PlanningInput)
-    ));
     let attached = store
-        .attach_milestone_lane(
-            "project",
-            &generated_id,
-            1,
-            "qa",
-            Some("req-attach-qa"),
-            STAMP,
-        )
+        .attach_milestone_lane("project", "ms", 1, "three", None, STAMP)
         .unwrap();
     assert_eq!(attached.milestone.revision, 2);
-    assert!(!attached.receipt.replayed);
-
-    // 3. Edit at rev 2 -> competing edit bumps to rev 4 -> replay of rev 2->3 edit returns its
-    // original rev-3 result while a genuinely stale competing write at rev 2 fails with 4.
-    let edit_v3 = UpdateMilestoneInput {
-        title: "Round 11 V3".into(),
-        scope: "Lost response edit".into(),
-        target_kind: MilestoneTargetKind::MilestoneQa,
-        report_lane_key: Some("qa".into()),
-        reason: Some("Original edit".into()),
-    };
-    let original_edit = store
-        .update_milestone(
-            "project",
-            &generated_id,
-            2,
-            &edit_v3,
-            Some("req-edit-3"),
-            STAMP,
-        )
-        .unwrap();
-    assert_eq!(original_edit.milestone.revision, 3);
-    assert!(!original_edit.receipt.replayed);
-
-    let competing_edit = store
-        .update_milestone(
-            "project",
-            &generated_id,
-            3,
-            &UpdateMilestoneInput {
-                title: "Round 11 V4".into(),
-                scope: "Competing edit".into(),
-                target_kind: MilestoneTargetKind::MilestoneQa,
-                report_lane_key: Some("qa".into()),
-                reason: Some("Competing".into()),
-            },
-            Some("req-edit-4"),
-            STAMP,
-        )
-        .unwrap();
-    assert_eq!(competing_edit.milestone.revision, 4);
-
-    let replayed_edit = store
-        .update_milestone(
-            "project",
-            &generated_id,
-            2,
-            &edit_v3,
-            Some("req-edit-3"),
-            STAMP,
-        )
-        .unwrap();
-    assert!(replayed_edit.receipt.replayed);
-    assert_eq!(
-        replayed_edit.receipt.receipt_id,
-        original_edit.receipt.receipt_id
-    );
-    assert_eq!(replayed_edit.milestone, original_edit.milestone);
-    assert_eq!(replayed_edit.milestone.revision, 3);
-    assert_eq!(
+    assert!(
         store
-            .milestone("project", &generated_id)
-            .unwrap()
-            .unwrap()
-            .revision,
-        4
+            .detach_milestone_lane("project", "ms", 2, "two", " ", None, STAMP)
+            .is_err()
     );
-
-    // Genuinely stale competing write with a distinct (or absent) requestId fails with current=4.
-    assert!(matches!(
-        store.update_milestone(
-            "project",
-            &generated_id,
-            2,
-            &edit_v3,
-            Some("req-competing-stale"),
-            STAMP,
-        ),
-        Err(StoreError::MilestoneConflict { current: 4 })
-    ));
-    assert!(matches!(
-        store.activate_milestone("project", &generated_id, 2, None, STAMP),
-        Err(StoreError::MilestoneConflict { current: 4 })
-    ));
-
-    // Replaying earlier activate/cancel receipts remains idempotent even after terminal settlement.
-    let activated = store
-        .activate_milestone("project", &generated_id, 4, Some("req-activate"), STAMP)
+    let removed = store
+        .detach_milestone_lane("project", "ms", 2, "two", "Deferred", Some("remove"), STAMP)
         .unwrap();
-    assert_eq!(activated.milestone.status, MilestoneStatus::Open);
+    assert_eq!(removed.milestone.revision, 3);
+    let ended = removed
+        .milestone
+        .members
+        .iter()
+        .find(|member| member.lane_key == "two")
+        .unwrap();
+    assert_eq!(ended.ended_reason, Some(MilestoneMemberEndReason::Removed));
+    assert_eq!(ended.reason.as_deref(), Some("Deferred"));
+    assert!(
+        store
+            .create_milestone(
+                "project",
+                &checkpoint("other", &["two"]),
+                Some("other"),
+                STAMP
+            )
+            .is_ok()
+    );
+    assert!(matches!(
+        store.detach_milestone_lane("project", "ms", 1, "one", "Different write", None, STAMP),
+        Err(StoreError::MilestoneConflict { current: 3 })
+    ));
+    assert!(
+        store
+            .detach_milestone_lane(
+                "project",
+                "ms",
+                2,
+                "two",
+                "Different reason",
+                Some("remove"),
+                STAMP
+            )
+            .is_err()
+    );
     let cancelled = store
-        .cancel_milestone(
-            "project",
-            &generated_id,
-            5,
-            "Finished",
-            Some("req-cancel"),
-            STAMP,
-        )
+        .cancel_milestone("project", "ms", 3, "Superseded", None, STAMP)
         .unwrap();
     assert_eq!(cancelled.milestone.status, MilestoneStatus::Cancelled);
 
-    let activated_replay = store
-        .activate_milestone("project", &generated_id, 4, Some("req-activate"), STAMP)
+    drop(store);
+    let mut store = Store::open(&storage).unwrap();
+    let replay = store
+        .create_milestone("project", &input, Some("create"), STAMP)
         .unwrap();
-    assert!(activated_replay.receipt.replayed);
-    assert_eq!(activated_replay.milestone, activated.milestone);
-
-    // Late retry of the lost create response after cancellation still returns the original receipt
-    // instead of creating another milestone or failing.
-    let late_create_replay = store
-        .create_milestone("project", &create_input, Some("req-create-auto"), STAMP)
+    assert!(replay.receipt.replayed);
+    assert_eq!(replay.milestone, created.milestone);
+    let replay = store
+        .attach_milestone_lane("project", "ms", 1, "three", None, STAMP)
         .unwrap();
-    assert!(late_create_replay.receipt.replayed);
+    assert!(replay.receipt.replayed);
+    assert_eq!(replay.receipt.receipt_id, attached.receipt.receipt_id);
+    let replay = store
+        .detach_milestone_lane("project", "ms", 2, "two", "Deferred", Some("remove"), STAMP)
+        .unwrap();
+    assert!(replay.receipt.replayed);
+    assert_eq!(replay.receipt.receipt_id, removed.receipt.receipt_id);
     assert_eq!(
-        late_create_replay.receipt.receipt_id,
-        created.receipt.receipt_id
+        store.milestone("project", "ms").unwrap().unwrap().revision,
+        4
     );
-    assert_eq!(late_create_replay.milestone, created.milestone);
-    assert_eq!(store.milestones("project").unwrap().len(), 3);
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "exercise unkeyed revisioned replay (including after cancellation) alongside competing stale rejections"
-)]
-fn milestone_unkeyed_writes_replay_lost_responses_and_reject_competing_writes() {
-    use nucleus_store::planning::{
-        CreateMilestoneInput, MilestoneStatus, MilestoneTargetKind, UpdateMilestoneInput,
-    };
-    let scratch = tempfile::tempdir().expect("scratch");
+fn membership_changes_restart_the_settle_window_and_lock_when_qa_starts() {
+    use nucleus_store::planning::{MilestoneStatus, MilestoneTargetKind};
+    let scratch = tempfile::tempdir().unwrap();
     let storage = fixture_storage(scratch.path());
-    let mut store = Store::open(&storage).expect("store");
-    for key in ["qa", "delivery"] {
-        store
-            .put_lane(
-                "project",
-                key,
-                0,
-                LaneDocument {
-                    title: key.into(),
-                    aim: "Ship".into(),
-                    document: String::new(),
-                },
-                STAMP,
-            )
-            .unwrap();
+    let mut store = Store::open(&storage).unwrap();
+    for lane in ["one", "two", "open", "qa"] {
+        milestone_lane(&mut store, lane);
     }
+    let stamp = |at_ms| WriteAt { at_ms, ..STAMP };
+    done_milestone_lane(&mut store, "one", stamp(1));
+    done_milestone_lane(&mut store, "two", stamp(1));
 
-    let create_input = CreateMilestoneInput {
-        id: None,
-        title: "Round 12 Keyed Create".into(),
-        scope: "Lost response recovery".into(),
-        target_kind: MilestoneTargetKind::MilestoneQa,
-        report_lane_key: Some("qa".into()),
-        lanes: vec!["delivery".into()],
-    };
-    let first = store
-        .create_milestone("project", &create_input, Some("req-round-12"), STAMP)
+    let mut input = checkpoint("ms", &["one"]);
+    input.target_kind = MilestoneTargetKind::MilestoneQa;
+    input.report_lane_key = Some("qa".into());
+    store
+        .create_milestone("project", &input, Some("create"), stamp(10))
         .unwrap();
-    assert!(!first.receipt.replayed);
-    let milestone_id = first.milestone.id.clone();
-    let retry_stamp = WriteAt {
-        actor: STAMP.actor,
-        at_ms: STAMP.at_ms + 50,
-    };
-
-    // Unkeyed edit at rev 1 -> competing operator edit bumps to rev 3 -> unkeyed retry recovers
-    // rev-2 result, while competing actor or differing payload at rev 1 fails with current=3.
-    let edit_v2 = UpdateMilestoneInput {
-        title: "Round 12 V2".into(),
-        scope: "Unkeyed edit".into(),
-        target_kind: MilestoneTargetKind::MilestoneQa,
-        report_lane_key: Some("qa".into()),
-        reason: Some("Planner edit".into()),
-    };
-    let edited = store
-        .update_milestone("project", &milestone_id, 1, &edit_v2, None, STAMP)
+    let attached = store
+        .attach_milestone_lane("project", "ms", 1, "two", None, stamp(40_000))
         .unwrap();
-    assert_eq!(edited.milestone.revision, 2);
-    assert!(!edited.receipt.replayed);
-    assert!(edited.receipt.request_id.is_none());
+    assert_eq!(attached.milestone.status, MilestoneStatus::Open);
+    assert!(!store.reconcile_milestones_store(60_010, |_| true).unwrap());
 
-    let op_stamp = WriteAt {
-        actor: "operator",
-        at_ms: STAMP.at_ms + 100,
-    };
-    let competing = store
-        .update_milestone(
+    store
+        .attach_milestone_lane("project", "ms", 2, "open", None, stamp(70_000))
+        .unwrap();
+    assert!(!store.reconcile_milestones_store(133_000, |_| true).unwrap());
+    let removed = store
+        .detach_milestone_lane("project", "ms", 3, "open", "Deferred", None, stamp(140_000))
+        .unwrap();
+    assert!(removed.milestone.barriers.is_empty());
+    // Rewriting an already-done lane's note is not a member reaching done.
+    done_milestone_lane(&mut store, "one", stamp(141_000));
+
+    drop(store);
+    let mut store = Store::open(&storage).unwrap();
+    assert!(!store.reconcile_milestones_store(199_999, |_| true).unwrap());
+    assert!(store.reconcile_milestones_store(200_000, |_| true).unwrap());
+    assert!(!store.reconcile_milestones_store(200_001, |_| true).unwrap());
+    let qa = store.milestone("project", "ms").unwrap().unwrap();
+    assert_eq!(qa.status, MilestoneStatus::Qa);
+    assert_eq!(qa.barriers.len(), 1);
+    for result in [
+        store.attach_milestone_lane("project", "ms", qa.revision, "open", None, stamp(200_002)),
+        store.detach_milestone_lane(
             "project",
-            &milestone_id,
-            2,
-            &UpdateMilestoneInput {
-                title: "Round 12 V3".into(),
-                scope: "Competing operator edit".into(),
-                target_kind: MilestoneTargetKind::MilestoneQa,
-                report_lane_key: Some("qa".into()),
-                reason: Some("Operator edit".into()),
-            },
+            "ms",
+            qa.revision,
+            "one",
+            "Late",
             None,
-            op_stamp,
-        )
-        .unwrap();
-    assert_eq!(competing.milestone.revision, 3);
-
-    let replayed_edit = store
-        .update_milestone("project", &milestone_id, 1, &edit_v2, None, retry_stamp)
-        .unwrap();
-    assert!(replayed_edit.receipt.replayed);
-    assert_eq!(replayed_edit.receipt.receipt_id, edited.receipt.receipt_id);
-    assert_eq!(replayed_edit.milestone, edited.milestone);
-
-    // Competing actor retrying same payload at stale rev 1 fails with current=3.
-    assert!(matches!(
-        store.update_milestone("project", &milestone_id, 1, &edit_v2, None, op_stamp),
-        Err(StoreError::MilestoneConflict { current: 3 })
-    ));
-    // Same actor sending a different edit at stale rev 1 fails with current=3.
-    assert!(matches!(
-        store.update_milestone(
-            "project",
-            &milestone_id,
-            1,
-            &UpdateMilestoneInput {
-                title: "Different Stale".into(),
-                ..edit_v2.clone()
-            },
-            None,
-            retry_stamp,
+            stamp(200_002),
         ),
-        Err(StoreError::MilestoneConflict { current: 3 })
-    ));
+    ] {
+        assert!(
+            matches!(result, Err(StoreError::MilestoneStateConflict { status, current })
+            if status == "qa" && current == qa.revision)
+        );
+    }
+}
 
-    // Cancellation ends the milestone, yet both keyed create and unkeyed revisioned retries still
-    // replay their original recorded results across the terminal transition.
-    let cancelled = store
-        .cancel_milestone("project", &milestone_id, 3, "Superseded", None, STAMP)
+#[test]
+fn migrated_draft_with_done_members_waits_for_an_explicit_change() {
+    use nucleus_store::planning::MilestoneStatus;
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    milestone_lane(&mut store, "one");
+    done_milestone_lane(&mut store, "one", STAMP);
+    let input = checkpoint("ms", &["one"]);
+    store
+        .create_milestone("project", &input, Some("create"), STAMP)
         .unwrap();
-    assert_eq!(cancelled.milestone.status, MilestoneStatus::Cancelled);
+    drop(store);
 
-    let cancelled_retry = store
-        .cancel_milestone("project", &milestone_id, 3, "Superseded", None, retry_stamp)
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    db.pragma_update(None, "foreign_keys", false).unwrap();
+    let schema = include_str!("../../src/planning/milestone_row.sql")
+        .replace("milestones (", "milestones_v29 (")
+        .replace("status IN ('open',", "status IN ('draft', 'open',")
+        .replace("  barrier_after INTEGER,\n", "");
+    db.execute_batch(&schema).unwrap();
+    db.execute_batch(
+        "INSERT INTO milestones_v29
+         SELECT project_id, id, revision, title, scope, target_kind, report_lane_key,
+                'draft', outcome, actor, created_at, updated_at, settled_at FROM milestones;
+         DROP TABLE milestones;
+         ALTER TABLE milestones_v29 RENAME TO milestones;
+         UPDATE milestone_write_receipts SET response_json = json_set(response_json, '$.status', 'draft');
+         PRAGMA user_version = 29;",
+    ).unwrap();
+    drop(db);
+
+    let mut store = Store::open(&storage).unwrap();
+    assert!(!store.reconcile_milestones_store(500_000, |_| true).unwrap());
+    let milestone = store.milestone("project", "ms").unwrap().unwrap();
+    assert_eq!(milestone.status, MilestoneStatus::Open);
+    assert_eq!(milestone.members.len(), 1);
+    assert!(milestone.barriers.is_empty());
+    let replay = store
+        .create_milestone("project", &input, Some("create"), STAMP)
         .unwrap();
-    assert!(cancelled_retry.receipt.replayed);
-    assert_eq!(
-        cancelled_retry.receipt.receipt_id,
-        cancelled.receipt.receipt_id
+    assert!(replay.receipt.replayed);
+    assert_eq!(replay.milestone.status, MilestoneStatus::Open);
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    assert!(
+        db.prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .query([])
+            .unwrap()
+            .next()
+            .unwrap()
+            .is_none()
     );
-
-    let post_cancel_edit_replay = store
-        .update_milestone("project", &milestone_id, 1, &edit_v2, None, retry_stamp)
-        .unwrap();
-    assert!(post_cancel_edit_replay.receipt.replayed);
-    assert_eq!(
-        post_cancel_edit_replay.receipt.receipt_id,
-        edited.receipt.receipt_id
+    assert!(
+        db.execute("UPDATE milestones SET status = 'draft'", [])
+            .is_err()
     );
-
-    let post_cancel_create_replay = store
-        .create_milestone("project", &create_input, Some("req-round-12"), retry_stamp)
-        .unwrap();
-    assert!(post_cancel_create_replay.receipt.replayed);
-    assert_eq!(
-        post_cancel_create_replay.receipt.receipt_id,
-        first.receipt.receipt_id
-    );
-    assert_eq!(store.milestones("project").unwrap().len(), 1);
 }
 
 #[test]
@@ -2328,7 +1905,7 @@ fn milestone_barrier_lifecycle_retirement_sequenced_completion_and_wakeups() {
                 id: Some("ms-qa".into()),
                 title: "Round 13 QA".into(),
                 scope: "Cut 2 barrier".into(),
-                target_kind: MilestoneTargetKind::MilestoneQa,
+                target_kind: MilestoneTargetKind::Release,
                 report_lane_key: Some("qa".into()),
                 lanes: vec!["lane-a".into(), "lane-b".into(), "lane-seq".into()],
             },
@@ -2339,16 +1916,9 @@ fn milestone_barrier_lifecycle_retirement_sequenced_completion_and_wakeups() {
         .milestone;
     assert_eq!(ms.revision, 1);
 
-    let activated = store
-        .activate_milestone("project", "ms-qa", 1, None, STAMP)
-        .unwrap()
-        .milestone;
-    assert_eq!(activated.status, MilestoneStatus::Open);
-    assert_eq!(
-        activated.waiting_state,
-        Some(MilestoneWaitingState::OpenMembers)
-    );
-    assert!(activated.current_barrier.is_none());
+    assert_eq!(ms.status, MilestoneStatus::Open);
+    assert_eq!(ms.waiting_state, Some(MilestoneWaitingState::OpenMembers));
+    assert!(ms.current_barrier.is_none());
 
     // Complete lane-b; lane-seq still has pending step s1, so barrier stays open.
     store
@@ -2366,11 +1936,14 @@ fn milestone_barrier_lifecycle_retirement_sequenced_completion_and_wakeups() {
         MilestoneStatus::Open
     );
 
-    // Finish the runway phase -> reconciliation starts the barrier!
+    // Finish the phase, then record lane completion to start the barrier.
     store
         .mark_current_runway_phase_done("project", "lane-seq", STAMP)
         .unwrap();
-    assert!(store.reconcile_milestones_store(100, |_| true).unwrap());
+    store
+        .set_lane_status("project", "lane-seq", LaneDisposition::Open, STAMP)
+        .unwrap();
+    done_milestone_lane(&mut store, "lane-seq", STAMP);
 
     let ms = store.milestone("project", "ms-qa").unwrap().unwrap();
     assert_eq!(ms.status, MilestoneStatus::Qa);
@@ -2590,31 +2163,15 @@ fn milestone_barrier_lifecycle_retirement_sequenced_completion_and_wakeups() {
     assert_eq!(failed_wake.payload["cause"], "pin_mismatch");
     assert_eq!(failed_wake.payload["nextAction"], "reopen");
 
-    // Reopen -> edit to release -> re-activate -> admit attempt 3 -> passing QA enters check_in with ZERO Inbox decisions!
-    let rev = ms.revision;
+    // Reopening a member recovers failed QA and settles the failure wake.
     store
-        .reopen_milestone("project", "ms-qa", rev, "Switch to release", None, STAMP)
+        .set_lane_status("project", "lane-a", LaneDisposition::Open, STAMP)
         .unwrap();
-    store
-        .update_milestone(
-            "project",
-            "ms-qa",
-            rev + 1,
-            &nucleus_store::planning::UpdateMilestoneInput {
-                title: "Round 13 Release".into(),
-                scope: "Cut 2 release".into(),
-                target_kind: MilestoneTargetKind::Release,
-                report_lane_key: Some("qa".into()),
-                reason: Some("Promote to release".into()),
-            },
-            None,
-            STAMP,
-        )
-        .unwrap();
-    let act3 = store
-        .activate_milestone("project", "ms-qa", rev + 2, None, STAMP)
-        .unwrap()
-        .milestone;
+    let open = store.milestone("project", "ms-qa").unwrap().unwrap();
+    assert_eq!(open.status, MilestoneStatus::Open);
+    assert!(open.pending_wakeups.is_empty());
+    done_milestone_lane(&mut store, "lane-a", STAMP);
+    let act3 = store.milestone("project", "ms-qa").unwrap().unwrap();
     assert_eq!(act3.status, MilestoneStatus::Qa);
     assert_eq!(act3.current_barrier.as_ref().unwrap().attempt, 3);
 
@@ -2828,17 +2385,6 @@ fn milestone_barrier_lifecycle_retirement_sequenced_completion_and_wakeups() {
         ),
         Err(StoreError::MilestoneStaleAttempt { .. })
     ));
-
-    // Acknowledge wakeup.
-    store
-        .acknowledge_milestone_wakeup("project", &settled_wake.id, STAMP)
-        .unwrap();
-    assert!(
-        store
-            .pending_milestone_wakeups("project")
-            .unwrap()
-            .is_empty()
-    );
 }
 
 #[test]
@@ -2869,7 +2415,7 @@ fn schema_23_upgrades_to_24_preserving_milestones_and_enabling_barriers() {
                 STAMP,
             )
             .unwrap();
-        let created = store
+        store
             .create_milestone(
                 "project",
                 &CreateMilestoneInput {
@@ -2881,15 +2427,6 @@ fn schema_23_upgrades_to_24_preserving_milestones_and_enabling_barriers() {
                     lanes: vec!["delivery".into()],
                 },
                 Some("v23-create"),
-                STAMP,
-            )
-            .unwrap();
-        store
-            .activate_milestone(
-                "project",
-                "ms-v23",
-                created.milestone.revision,
-                Some("v23-activate"),
                 STAMP,
             )
             .unwrap();
@@ -3064,7 +2601,7 @@ fn milestone_qa_pass_settlement_and_cross_project_isolation() {
         ("project", vec!["work-a".into(), "work-b".into()]),
         ("other-project", vec!["other-work".into()]),
     ] {
-        let created = store
+        store
             .create_milestone(
                 proj,
                 &CreateMilestoneInput {
@@ -3078,9 +2615,6 @@ fn milestone_qa_pass_settlement_and_cross_project_isolation() {
                 Some(&format!("req-create-{proj}-round-10")),
                 STAMP,
             )
-            .unwrap();
-        store
-            .activate_milestone(proj, "round-10", created.milestone.revision, None, STAMP)
             .unwrap();
     }
     for (proj, key) in [
@@ -3335,7 +2869,7 @@ fn milestone_dropped_retirement_late_verdict_qa_cancelled_and_cancel_wakeup() {
             )
             .unwrap();
     }
-    let created = store
+    store
         .create_milestone(
             "project",
             &CreateMilestoneInput {
@@ -3347,15 +2881,6 @@ fn milestone_dropped_retirement_late_verdict_qa_cancelled_and_cancel_wakeup() {
                 lanes: vec!["r1".into(), "r2".into()],
             },
             Some("req-create-ms-edge"),
-            STAMP,
-        )
-        .unwrap();
-    store
-        .activate_milestone(
-            "project",
-            "ms-edge",
-            created.milestone.revision,
-            None,
             STAMP,
         )
         .unwrap();

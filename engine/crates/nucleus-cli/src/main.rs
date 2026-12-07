@@ -363,6 +363,10 @@ enum Placement {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    if let Some(pointer) = planning::retired_milestone_verb() {
+        eprintln!("{pointer}");
+        std::process::exit(1);
+    }
     let Cli {
         endpoint: named,
         action,

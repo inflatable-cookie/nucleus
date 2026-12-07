@@ -334,7 +334,7 @@ fn schema_27_preserves_the_existing_runway_and_phase_link() {
     .unwrap();
 
     let upgraded = Store::open(&storage).unwrap();
-    assert_eq!(stored_version(&db), 29);
+    assert_eq!(stored_version(&db), 30);
     assert_eq!(upgraded.lane_runway(PROJECT, LANE).unwrap(), before);
     assert_eq!(upgraded.task_runway_link("linked").unwrap(), Some(link));
 }
@@ -647,9 +647,29 @@ mod wave_loop {
             .mark_current_runway_phase_done(PROJECT, LANE, OPERATOR)
             .unwrap();
         assert!(tick(&mut store, 800 + SETTLE));
+        store
+            .create_milestone(
+                PROJECT,
+                &nucleus_store::planning::CreateMilestoneInput {
+                    id: None,
+                    title: "v0.4".into(),
+                    scope: String::new(),
+                    target_kind: nucleus_store::planning::MilestoneTargetKind::MilestoneQa,
+                    report_lane_key: Some(LANE.into()),
+                    lanes: vec![LANE.into()],
+                },
+                Some("runway-milestone"),
+                STAMP,
+            )
+            .unwrap();
         let drained = wake(&store).id;
         let digest = delivered(&mut store, &drained, 800 + 2 * SETTLE);
         assert!(digest.contains("Extend it or close the lane"));
+        assert!(
+            digest.contains(
+                "Last open lane in milestone v0.4. `lane.status done` starts Milestone QA."
+            )
+        );
         assert!(!digest.contains("task.add"));
         assert!(!tick(&mut store, 900 + 2 * SETTLE));
     }
@@ -1110,7 +1130,7 @@ fn schema_28_drops_the_sequence_tables_and_keeps_the_runway() {
     let version: i32 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 29);
+    assert_eq!(version, 30);
 }
 
 fn lead(store: &mut Store, id: &str, body: &str) -> Item {

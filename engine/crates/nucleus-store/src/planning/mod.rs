@@ -18,6 +18,7 @@ pub use milestone_barrier::*;
 pub use runway::*;
 pub use runway_loop::{PendingLaneWake, RUNWAY_WAKEUP_PREFIX, RunwayWakeup};
 pub use wait::{PeerTargetProgress, WaitObservation};
+pub(super) const MILESTONE_ROW_SCHEMA: &str = include_str!("milestone_row.sql");
 pub(super) const MILESTONE_SCHEMA: &str = include_str!("milestone.sql");
 pub(super) const RUNWAY_LOOP_SCHEMA: &str = include_str!("runway_loop.sql");
 pub(super) const RUNWAY_SCHEMA: &str = include_str!("runway.sql");
@@ -299,9 +300,13 @@ impl Store {
         }
         let tx = self.write_transaction()?;
         let mut lane: Lane = required(&tx, LaneRecord, project, key)?;
+        let status_changed =
+            std::mem::discriminant(&lane.disposition) != std::mem::discriminant(&disposition);
         lane.disposition = disposition;
         save(&tx, LaneRecord, project, key, "status", &lane, stamp)?;
-        milestone_barrier::on_lane_status_changed(&tx, project, key, &lane.disposition, stamp)?;
+        if status_changed {
+            milestone_barrier::on_lane_status_changed(&tx, project, key, &lane.disposition, stamp)?;
+        }
         runway_loop::lane_acted(
             &tx,
             project,
