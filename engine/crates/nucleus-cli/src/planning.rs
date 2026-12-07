@@ -850,6 +850,10 @@ impl Action {
 
 impl PlannerMessageAction {
     fn request(self) -> Result<(Method, String, Option<Value>)> {
+        self.request_with_stdin(io::stdin().lock())
+    }
+
+    fn request_with_stdin(self, stdin: impl io::Read) -> Result<(Method, String, Option<Value>)> {
         match self {
             Self::McpTokenCreate { name } => Ok((
                 Method::POST,
@@ -899,6 +903,7 @@ impl PlannerMessageAction {
                             .collect::<Vec<_>>()
                     )
                 };
+                let text = message_text(text, stdin)?;
                 Ok((
                     Method::POST,
                     "/v1/planning/tell".into(),
@@ -906,7 +911,7 @@ impl PlannerMessageAction {
                 ))
             }
             Self::Reply { handle, text } => {
-                let text = reply_text(text, io::stdin().lock())?;
+                let text = message_text(text, stdin)?;
                 Ok(reply_request(&handle, &text))
             }
             Self::PlannerClaim => Ok((Method::POST, "/v1/planning/claim".into(), None)),
@@ -1842,8 +1847,8 @@ fn reply_request(handle: &str, text: &str) -> (Method, String, Option<Value>) {
     )
 }
 
-/// A reply's text is typed on the command line, or read from stdin when it is `-`.
-pub(super) fn reply_text(text: String, stdin: impl io::Read) -> Result<String> {
+/// Message text is typed on the command line, or read from stdin when it is `-`.
+pub(super) fn message_text(text: String, stdin: impl io::Read) -> Result<String> {
     if text == "-" {
         stdin_text_from(stdin)
     } else {
@@ -2476,6 +2481,23 @@ mod tests {
     }
 
     #[test]
+    fn project_tell_reads_its_text_from_stdin_when_it_is_a_dash() {
+        let parsed = Cli::try_parse_from(["nucleus", "tell", "One", "-"]).expect("tell command");
+        let Action::Planning(Planning::PlannerMessage(action)) = parsed.action else {
+            panic!("expected tell");
+        };
+        let (method, path, body) = action
+            .request_with_stdin(std::io::Cursor::new("Update from stdin"))
+            .expect("tell request");
+        assert_eq!(method, reqwest::Method::POST);
+        assert_eq!(path, "/v1/planning/tell");
+        assert_eq!(
+            body.unwrap(),
+            serde_json::json!({"to":"One", "text":"Update from stdin"})
+        );
+    }
+
+    #[test]
     fn project_tell_cli_accepts_the_delivered_reply_command() {
         let parsed = Cli::try_parse_from([
             "nucleus",
@@ -2548,23 +2570,22 @@ mod tests {
             panic!("expected a reply");
         };
         assert_eq!(text, "-");
-        let text = super::reply_text(
-            text,
-            std::io::Cursor::new(case["stdin"].as_str().expect("stdin text")),
-        )
-        .unwrap();
-        let (_, _, body) = super::reply_request(&handle, &text);
+        let (_, _, body) = PlannerMessageAction::Reply { handle, text }
+            .request_with_stdin(std::io::Cursor::new(
+                case["stdin"].as_str().expect("stdin text"),
+            ))
+            .unwrap();
         assert_eq!(body.unwrap(), case["body"]);
     }
 
     #[test]
-    fn reply_text_reads_stdin_only_for_a_dash() {
+    fn message_text_reads_stdin_only_for_a_dash() {
         assert_eq!(
-            super::reply_text("-".into(), std::io::Cursor::new("From stdin")).unwrap(),
+            super::message_text("-".into(), std::io::Cursor::new("From stdin")).unwrap(),
             "From stdin"
         );
         assert_eq!(
-            super::reply_text("Typed".into(), std::io::Cursor::new("ignored")).unwrap(),
+            super::message_text("Typed".into(), std::io::Cursor::new("ignored")).unwrap(),
             "Typed"
         );
     }

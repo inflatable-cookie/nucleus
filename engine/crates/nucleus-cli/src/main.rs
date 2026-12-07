@@ -421,7 +421,7 @@ async fn main() -> Result<()> {
         }) => {
             let path =
                 ticket_path(ticket.as_deref()).ok_or("worker-notice requires a run ticket")?;
-            let text = planning::reply_text(text, io::stdin().lock())?;
+            let text = planning::message_text(text, io::stdin().lock())?;
             ticket_post(&path, "notice", json!({"to": project, "text": text})).await
         }
         Action::TaskQuery(TaskQueryAction::Next { id, ticket }) => {
