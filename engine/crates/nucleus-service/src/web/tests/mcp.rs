@@ -258,6 +258,10 @@ async fn mcp_protocol_handshake_catalog_auth_and_http_boundary() {
         "task_next",
         "task_history",
         "attention_list",
+        "lane_runway_get",
+        "lane_runway_set",
+        "lane_phase_done",
+        "lane_pause",
         "lane_sequence_get",
         "lane_sequence_set",
         "lane_sequence_step_append",
@@ -309,6 +313,7 @@ async fn mcp_protocol_handshake_catalog_auth_and_http_boundary() {
 
     // Ensure no forbidden settings/operator tool names exist.
     for forbidden in [
+        "lane_resume",
         "settings_put",
         "dispatch_set",
         "profiles_set",
@@ -342,6 +347,64 @@ async fn mcp_protocol_handshake_catalog_auth_and_http_boundary() {
         post_mcp(&api, Some(&token), &ping).await.status(),
         StatusCode::UNAUTHORIZED
     );
+}
+
+#[tokio::test]
+async fn mcp_runway_commands_share_admission_and_gate_rules() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let api = router(
+        Arc::new(service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+    );
+    let (token_id, token) = create_mcp_token(&api, "runway-client").await;
+    let actor = format!("mcp-client:{token_id}:runway-client");
+    let project = "fixture-product";
+    let lane = json!({"project":project, "lane":"delivery"});
+    let put = call_tool(&api, &token, "lane_put", json!({
+        "project":project, "key":"delivery", "version":0, "title":"Delivery", "aim":"Ship", "document":"",
+        "runway":[{"type":"phase","title":"Build","intent":"Ship a slice"}]
+    })).await;
+    assert_eq!(put["isError"], false, "{put}");
+    let ready = call_tool(&api, &token, "lane_runway_get", lane.clone()).await;
+    assert_eq!(ready["structuredContent"]["state"], "ready");
+    let revision = call_tool(&api, &token, "lane_runway_set", json!({
+        "project":project, "lane":"delivery",
+        "runway":[
+            {"id": ready["structuredContent"]["items"][0]["id"], "type":"phase", "title":"Build", "intent":"Ship a slice"},
+            {"type":"gate", "kind":"decision", "title":"Choose the next slice"}
+        ]
+    })).await;
+    assert_eq!(revision["structuredContent"]["history"][1]["actor"], actor);
+    let task = json!({"project":project, "lane":"delivery", "brief":SAMPLE_BRIEF});
+    let admitted = call_tool(&api, &token, "task_add", task.clone()).await;
+    assert_eq!(admitted["isError"], false, "{admitted}");
+    let advanced = call_tool(&api, &token, "lane_phase_done", lane.clone()).await;
+    assert_eq!(advanced["structuredContent"]["state"], "waiting_at_gate");
+    let skipped = call_tool(
+        &api,
+        &token,
+        "lane_runway_set",
+        json!({
+            "project": project, "lane": "delivery", "runway": []
+        }),
+    )
+    .await;
+    assert_eq!(skipped["isError"], true, "{skipped}");
+    let refused = call_tool(&api, &token, "task_add", task).await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(
+        refused["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Choose the next slice")
+    );
+    let paused = call_tool(&api, &token, "lane_pause", lane).await;
+    assert_eq!(paused["structuredContent"]["state"], "paused");
 }
 
 #[tokio::test]

@@ -90,6 +90,16 @@ export const wash = {
  * underlines for Board controls wherever contrast defines them clearly. */
 export const pillWash = { rest: 0.045, hover: 0.08, selected: 0.145 } as const;
 
+/**
+ * The soft-pill fill for a Board control (nucleus#1864, #1909): the theme
+ * foreground at the resting, hover or selected `pillWash` alpha. A foreground
+ * wash reads on the canvas, a section card and a raised control alike, so one
+ * control keeps the same pill wherever it sits.
+ */
+export function pillSurface(c: Colors, state: keyof typeof pillWash): string {
+  return toneSurface(c.foreground, c.surface2, pillWash[state]);
+}
+
 export const navigationTextOpacity = { normal: 0.85, dimmed: 0.72 } as const;
 
 /** T3's row labels use `text-secondary-label`; other hosts supply muted text. */

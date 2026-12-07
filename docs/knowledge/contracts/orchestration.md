@@ -126,6 +126,12 @@ Review-entry tasks start at their recorded head. Nucleus verifies the
 registered checkout against its configured branch. Report-only tasks start
 at their pinned planning commit.
 
+Reviewers use check-only formatting commands. If a review checkout is dirty,
+Nucleus records a `DirtyReview` planner question with Git's status paths and
+retains the checkout. After preserving or cleaning the changes, the planner
+uses `nucleus move <task> reviewing` to start a fresh review. A wrong clean
+head remains a separate workspace-head mismatch.
+
 ### Registered checkout after a merge
 
 When a task's merge is observed, whether Nucleus merged it or accepted an
@@ -207,6 +213,22 @@ lacks the matching installed role sections, the engine includes them. See
 [prompt rendering](../../../engine/crates/nucleus-service/src/prompt.rs) and
 [Spec 070 rulings 29 and 32](../specs/070-small-engine.md#rulings).
 
+Nucleus allocates each new run's scratch root through the Barge library on the
+configured scratch volume (`scratch_preferred` for project `nucleus`, labelled
+with the run key and given a 7-day backstop TTL, then pinned). It records the
+allocated path and Barge root ID with the run, journals the lease before
+pinning, and reuses the recorded root on resume without allocating again. All
+run scratch and evidence stay inside the assigned run root; roles never create
+folders elsewhere under the scratch namespace. The run root stays pinned
+through closeout. In the minute housekeeping sweep, once a task has been Done
+or Cancelled for 7 days with no open cleanup obligation and no active process
+in the directory, Nucleus unpins and evicts Barge run roots through the Barge
+area API and removes legacy `r/<digest>` run directories, logging one summary
+line per pass with directories removed and bytes reclaimed. After the guards
+pass, Nucleus unpins and then evicts, and a crash in between leaves Barge
+expiry to finish the eviction. See
+[run scratch](../../../engine/crates/nucleus-service/src/scratch/run_root.rs).
+
 The assignment gives workers and reviewers a separate test temp directory,
 naming the canonical directory and never a path through a symlink.
 **Test temp** in Settings → Projects chooses where it comes from: the registered
@@ -221,9 +243,9 @@ budget is journaled in the run's lease and given back, and the scratch-drive
 root serves that run with the reason logged once. The journal entry is written
 before the scratch-drive root is allocated, so a refused or interrupted
 placement still has a record to release, and a release Barge cannot confirm
-stays in the lease until housekeeping confirms it. Today Barge's RAM layout
-(mount, ownership folder and area) is over the budget, so RAM projects get
-scratch-drive temp until Barge shortens it. A project set to the scratch drive
+stays in the lease until housekeeping confirms it. A RAM volume still on Barge's deep
+layout is over the budget, so its projects get scratch-drive temp; a
+short-layout volume hands the role its RAM root. A project set to the scratch drive
 asks Barge for that volume alone and never touches RAM, and the log line carries
 the placement reason so it does not read as a failed RAM allocation. If Barge
 cannot place test temp on the scratch drive, Nucleus uses a child of run scratch
@@ -679,3 +701,9 @@ reopened, changed archive occurrence or was removed since the listing.
 The sweep makes no per-thread host reads. An uncertain write keeps its
 command ID and requires fresh archive evidence before another attempt, up to
 three retries.
+
+### Role report tickets and inactivity
+
+Each new run receives a read-only (0400) report ticket in its own private scratch directory. The ticket is a credential; roles send JSON to the report CLI on stdin and never write the report to the ticket. Its mode prevents accidental writes, not deliberate removal or replacement by the same OS user. Existing runs retain their original bindings across upgrades.
+
+When a running role, or a role idle without a proven terminal run, has no observed thread update for one hour after its send, Nucleus marks it Needs attention and names the inactivity. A fresh update clears the signal. This is advisory: it does not stop, retry or replace the run, and an unavailable or incomplete host observation is not proof of inactivity.

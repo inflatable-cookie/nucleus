@@ -499,6 +499,7 @@ async fn admit_review_entry(
             id: Some(id.into()),
             reference: None,
             repository: None,
+            lane: None,
             brief: "---\nqueue: {complexity: low, profileRequests: {worker: {profileId: overlap, reason: fixture, required: true}}}\n---\nReview the fixture.".into(),
             review: Some(pr.clone()),
             author_declaration: declaration,

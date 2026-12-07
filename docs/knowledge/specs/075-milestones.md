@@ -1,6 +1,6 @@
 # Spec 075 — Scope-bound milestones and barrier orchestration
 
-Status: approved design (Tom, 2026-12-04; updated 2026-12-05); Cuts 1–3 built
+Status: approved design (Tom, 2026-12-04; updated 2026-12-05); Cuts 1–3 built; amended 2026-12-07 (see "Runway amendment")
 Audience: planners, Board and engine maintainers
 
 ## Problem and authority
@@ -51,6 +51,33 @@ Ruling by Tom, 2026-12-05:
    cards. Explicit operator approval in conversation (recorded via
    `milestone.close` / release confirmation) is still required before closing a
    milestone or running any release mutation.
+
+## Runway amendment (Tom, 2026-12-07)
+
+Tom approved fitting milestones into the [Spec 076](076-lane-runways.md) runway
+workflow with less ceremony ("Perfect - hand that over"). Once that cut lands,
+the following replace the parts of this spec they contradict:
+
+- **No `draft` state.** `milestone.add` creates an `open` milestone and takes
+  its full lane list in one call. Lanes can be added or removed while it is
+  `open`. Membership locks once `qa` or `check_in` starts. A redirect from
+  `check_in` returns to `open`. `milestone.activate`, `milestone.reopen` and
+  `milestone.edit`'s draft-only limit retire.
+- **No partial-scope barrier.** A membership change never starts a barrier by
+  itself. When an add or remove leaves every member `done`, the barrier starts
+  after a 60-second settle, so a burst of edits settles first. A member
+  reaching `done` starts it as before. This replaces membership rule 3 and the
+  activation rows of the transition table.
+- **Six verbs:** `milestone.list`, `milestone.get`, `milestone.add`,
+  `milestone.lanes` (add or remove lanes, with a reason for removal),
+  `milestone.close` and `milestone.cancel`. Milestone wakeups settle when the
+  planner acts on the milestone, as runway wakes do, so
+  `milestone.wakeup.acknowledge` retires.
+- **Runway link.** When a lane's runway drains and the lane belongs to a
+  milestone, the wake digest says so, for example "last open lane in milestone
+  v0.4; `lane.status done` starts Milestone QA".
+- Member completion stays the lane's `done` status. Spec 076 replaces Spec 074
+  as the source of lane execution state.
 
 ## Durable model
 

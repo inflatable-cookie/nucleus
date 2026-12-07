@@ -313,7 +313,7 @@ dependencies = [
 [[package]]
 name = "barge"
 version = "0.1.0"
-source = "git+https://github.com/inflatable-cookie/barge?rev=ad6f6fba81374e5f736982263e7965c0a3f63830#ad6f6fba81374e5f736982263e7965c0a3f63830"
+source = "git+https://github.com/inflatable-cookie/barge?rev=ef4af12d#ef4af12d781a6dbd36f0ee9406f78e536e5ff697"
 dependencies = [
  "libc",
  "plist",
@@ -1678,8 +1678,8 @@ dependencies = [
 name = "nucleus-service"
 version = "0.2.0"
 dependencies = [
- "barge",
  "axum",
+ "barge",
  "futures-util",
  "getrandom 0.4.3",
  "hex",

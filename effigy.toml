@@ -93,6 +93,12 @@ visibility = "public"
 description = "Checks Rust formatting across the engine workspace"
 group = "engine"
 
+[tasks."fmt:check"]
+run = "node scripts/format-changed-typescript.mjs --check"
+visibility = "public"
+description = "Checks formatting of changed TypeScript files without writing"
+group = "board"
+
 [tasks."engine:board-build"]
 run = "node scripts/build-web.mjs {args}"
 description = "Builds the browser board assets"

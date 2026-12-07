@@ -491,6 +491,11 @@ impl Projection {
         self.thread.deleted_at.is_some()
     }
 
+    pub(crate) fn progress_at(&self, message_id: &str) -> Option<u64> {
+        self.delivery(message_id).1?;
+        timestamp_ms(self.thread.updated_at.as_deref())
+    }
+
     pub(crate) fn activity(&self, message_id: &str) -> Option<RunActivity> {
         if self.windowed || self.thread.deleted_at.is_some() {
             return None;

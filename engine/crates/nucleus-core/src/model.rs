@@ -272,6 +272,10 @@ impl Verdict {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Question {
+    DirtyReview {
+        paths: String,
+        recovery: String,
+    },
     Work {
         prompt: String,
         options: Vec<String>,
@@ -592,6 +596,8 @@ pub struct PreparedLaunch {
     pub review_head: Option<Head>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scratch: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scratch_root_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) profile: Option<BoundProfile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

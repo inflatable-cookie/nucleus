@@ -83,7 +83,7 @@ async fn task_add_sends_the_cli_brief_and_options_on_the_planning_route() {
                 json!({
                     "id": "fixture-id", "reference": "fixture-ref", "repository": "example/repo",
                     "brief": "---\nqueue: {complexity: low}\n---\n# Fixture\n",
-                    "planningCommit": null, "authorDeclaration": null, "review": null,
+                    "planningCommit": null, "authorDeclaration": null, "review": null, "lane": null,
                     "manifest": {"version":1,"items":[{"id":"item","payload":null}]}
                 })
             );
@@ -1896,12 +1896,12 @@ async fn milestone_cli_reports_stale_revision_conflicts_and_replays_write_receip
     let _ = server.await;
 }
 
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "exercise unkeyed and keyed CLI milestone retries plus stale conflict against real Service"
-)]
-async fn milestone_cli_unkeyed_and_keyed_retries_replay_against_real_service() {
+async fn planning_cli_server() -> (
+    tempfile::TempDir,
+    tokio::task::JoinHandle<std::io::Result<()>>,
+    SocketAddr,
+    [u8; 32],
+) {
     use nucleus_core::Authority;
     use nucleus_forge::GitHub;
     use nucleus_hosts::T3;
@@ -1935,10 +1935,10 @@ async fn milestone_cli_unkeyed_and_keyed_retries_replay_against_real_service() {
                     archived: false,
                     archive_event: None,
                     repositories: vec![RepositorySettings {
-                        origin: "example/milestone-cli".into(),
+                        origin: "example/planning-cli".into(),
                         path: repo_path.clone(),
                         base: "main".into(),
-                        host_project: None,
+                        host_project: Some("fixture-host-project".into()),
                         host_project_title: None,
                         planner_threads: Vec::new(),
                     }],
@@ -1977,41 +1977,192 @@ async fn milestone_cli_unkeyed_and_keyed_retries_replay_against_real_service() {
     );
     let server = tokio::spawn(async move { axum::serve(listener, api).await });
 
+    (home, server, address, key)
+}
+
+async fn planning_cli(
+    address: SocketAddr,
+    key: [u8; 32],
+    args: Vec<String>,
+    stdin: Option<String>,
+) -> std::process::Output {
     let endpoint = address.to_string();
-    let run_cli = |args: Vec<String>, stdin: Option<String>| {
-        let endpoint = endpoint.clone();
-        let hex_key = hex::encode(key);
-        async move {
-            let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_nucleus"))
-                .args(["--endpoint", &endpoint])
-                .args(&args)
-                .env("NUCLEUS_ENGINE_CONTROL_KEY", hex_key)
-                .env_remove("NUCLEUS_ENGINE_T3_CALLER_KEY")
-                .stdin(if stdin.is_some() {
-                    Stdio::piped()
-                } else {
-                    Stdio::null()
-                })
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .kill_on_drop(true)
-                .spawn()
-                .unwrap();
-            if let Some(input) = stdin {
-                child
-                    .stdin
-                    .take()
-                    .unwrap()
-                    .write_all(input.as_bytes())
-                    .await
-                    .unwrap();
-            }
-            timeout(Duration::from_secs(10), child.wait_with_output())
-                .await
-                .unwrap()
-                .unwrap()
-        }
+    let hex_key = hex::encode(key);
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_nucleus"))
+        .args(["--endpoint", &endpoint])
+        .args(&args)
+        .env("NUCLEUS_ENGINE_CONTROL_KEY", hex_key)
+        .env_remove("NUCLEUS_ENGINE_T3_CALLER_KEY")
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    if let Some(input) = stdin {
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .await
+            .unwrap();
+    }
+    timeout(Duration::from_secs(10), child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise the CLI flow from runway setup through activation, gates and edits"
+)]
+async fn runway_commands_use_the_real_planning_api() {
+    const BRIEF: &str = "---\nqueue: {complexity: low}\n---\n# Runway fixture\n";
+    let (home, server, address, key) = planning_cli_server().await;
+    let run = |args: &[&str], input: Option<&str>| {
+        planning_cli(
+            address,
+            key,
+            args.iter().map(|arg| (*arg).to_owned()).collect(),
+            input.map(str::to_owned),
+        )
     };
+    let ok = |out: std::process::Output| -> serde_json::Value {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let held = |out: std::process::Output, gate: &str| {
+        assert!(!out.status.success());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(gate) && stderr.contains("--relayed"),
+            "{stderr}"
+        );
+    };
+
+    let runway_file = home.path().join("runway.json");
+    fs::write(
+        &runway_file,
+        r#"[
+            {"type":"gate","kind":"ui_check","title":"Visual check"},
+            {"type":"phase","title":"Ship","intent":"Release the approved slice"}
+        ]"#,
+    )
+    .unwrap();
+    ok(run(
+        &[
+            "lane.put",
+            "fixture",
+            "visual",
+            "0",
+            "Visual",
+            "Ship",
+            "--runway",
+            runway_file.to_str().unwrap(),
+        ],
+        Some("# Visual"),
+    )
+    .await);
+    let read_visual = ["lane.runway.get", "fixture", "visual"];
+    let visual_task = ["task.add", "fixture", "--lane", "visual"];
+    assert_eq!(ok(run(&read_visual, None).await)["state"], "ready");
+    held(run(&visual_task, Some(BRIEF)).await, "Visual check");
+    assert_eq!(
+        ok(run(&read_visual, None).await)["state"],
+        "waiting_at_gate"
+    );
+    held(
+        run(&["lane.resume", "fixture", "visual"], None).await,
+        "Visual check",
+    );
+    let untagged = ok(run(&["task.add", "fixture"], Some(BRIEF)).await);
+    assert_eq!(untagged["number"], 1);
+    let passed = ok(run(
+        &[
+            "lane.resume",
+            "fixture",
+            "visual",
+            "--relayed",
+            "Looks good.",
+        ],
+        None,
+    )
+    .await);
+    assert_eq!(passed["state"], "running");
+    assert_eq!(passed["history"][1]["actor"], "fixture-operator");
+    assert_eq!(passed["history"][1]["relayed"], "Looks good.");
+    assert_eq!(ok(run(&visual_task, Some(BRIEF)).await)["number"], 2);
+
+    ok(run(
+        &["lane.put", "fixture", "delivery", "0", "Delivery", "Ship"],
+        Some(""),
+    )
+    .await);
+    let set_delivery = ["lane.runway.set", "fixture", "delivery"];
+    let saved = ok(run(
+        &set_delivery,
+        Some(
+            r#"[
+        {"type":"phase","title":"Build","intent":"Ship a slice"},
+        {"type":"gate","kind":"decision","title":"Choose direction"}
+    ]"#,
+        ),
+    )
+    .await);
+    assert_eq!(saved["state"], "ready");
+    let delivered = ok(run(&["task.add", "fixture", "--lane", "delivery"], Some(BRIEF)).await);
+    assert_eq!(delivered["number"], 3);
+    let read_delivery = ["lane.runway.get", "fixture", "delivery"];
+    assert_eq!(ok(run(&read_delivery, None).await)["state"], "running");
+    assert_eq!(
+        ok(run(&["lane.pause", "fixture", "delivery"], None).await)["state"],
+        "paused"
+    );
+    assert_eq!(
+        ok(run(&["lane.resume", "fixture", "delivery"], None).await)["state"],
+        "running"
+    );
+    let advanced = ok(run(&["lane.phase.done", "fixture", "delivery"], None).await);
+    assert_eq!(advanced["state"], "waiting_at_gate");
+    assert_eq!(advanced["items"][0]["status"], "done");
+    held(
+        run(&["task.add", "fixture", "--lane", "delivery"], Some(BRIEF)).await,
+        "Choose direction",
+    );
+
+    let edit = json!([
+        {"id": advanced["items"][1]["id"], "type":"gate", "kind":"decision", "title":"Choose direction"},
+        {"type":"phase","title":"Follow-up","intent":"Apply the decision"}
+    ]).to_string();
+    let revised = ok(run(&set_delivery, Some(&edit)).await);
+    assert_eq!(revised["items"][0], advanced["items"][0]);
+    assert_eq!(revised["history"].as_array().unwrap().len(), 2);
+    assert_eq!(revised["history"][1]["actor"], "fixture-operator");
+    assert_eq!(revised["state"], "waiting_at_gate");
+
+    server.abort();
+    let _ = server.await;
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "exercise unkeyed and keyed CLI milestone retries plus stale conflict against real Service"
+)]
+async fn milestone_cli_unkeyed_and_keyed_retries_replay_against_real_service() {
+    let (_home, server, address, key) = planning_cli_server().await;
+    let run_cli = |args, stdin| planning_cli(address, key, args, stdin);
 
     for lane in ["qa", "delivery"] {
         let out = run_cli(

@@ -99,9 +99,9 @@ pub(crate) async fn list_for_service(
         .iter()
         .map(|row| (row.task.identity().id.as_str(), row))
         .collect();
-    let mut sources = HashMap::<String, Vec<(String, String)>>::new();
-    for (id, project, lane) in state.store.source_lanes()? {
-        sources.entry(id).or_default().push((project, lane));
+    let mut memberships = HashMap::<String, Vec<(String, String)>>::new();
+    for (id, project, lane) in state.store.task_lane_memberships()? {
+        memberships.entry(id).or_default().push((project, lane));
     }
     let mut result = Vec::new();
     for row in &listing.readable {
@@ -126,7 +126,7 @@ pub(crate) async fn list_for_service(
             DependencyEdits::read(&state, task, Some(authority), &dependency_status);
         let card = entry.card(row, &state, blocking)?;
         result.push(ListedTask {
-            lanes: task_lanes(&state, row, sources.remove(id), &entry.brief_lanes),
+            lanes: task_lanes(&state, row, memberships.remove(id), &entry.brief_lanes),
             summary: Summary {
                 next_check_at: card.next_check_at(row, &state),
                 card,
@@ -171,9 +171,13 @@ pub(super) async fn list(
         .iter()
         .map(|row| (row.task.identity().id.as_str(), row))
         .collect();
-    let mut sources = HashMap::<String, Vec<(String, String)>>::new();
-    for (id, project, lane) in state.store.source_lanes().map_err(ServiceError::from)? {
-        sources.entry(id).or_default().push((project, lane));
+    let mut memberships = HashMap::<String, Vec<(String, String)>>::new();
+    for (id, project, lane) in state
+        .store
+        .task_lane_memberships()
+        .map_err(ServiceError::from)?
+    {
+        memberships.entry(id).or_default().push((project, lane));
     }
     let mut cache = api.list_cards.lock().await;
     cache.retain(|id, _| rows.contains_key(id.as_str()));
@@ -208,7 +212,7 @@ pub(super) async fn list(
             DependencyEdits::read(&state, task, Some(&authority), &dependency_status);
         let card = entry.card(row, &state, blocking)?;
         result.push(ListedTask {
-            lanes: task_lanes(&state, row, sources.remove(id), &entry.brief_lanes),
+            lanes: task_lanes(&state, row, memberships.remove(id), &entry.brief_lanes),
             summary: Summary {
                 next_check_at: card.next_check_at(row, &state),
                 card,
@@ -238,7 +242,7 @@ pub(super) async fn list(
 fn task_lanes(
     state: &EngineState,
     row: &TaskRow,
-    source_lanes: Option<Vec<(String, String)>>,
+    memberships: Option<Vec<(String, String)>>,
     brief_lanes: &[String],
 ) -> Vec<String> {
     let task = &row.task;
@@ -248,7 +252,7 @@ fn task_lanes(
         .map(|(id, _, _)| id);
     let mut lanes = brief_lanes.to_vec();
     lanes.extend(
-        source_lanes
+        memberships
             .into_iter()
             .flatten()
             .filter_map(|(owner, lane)| (Some(owner.as_str()) == project).then_some(lane)),

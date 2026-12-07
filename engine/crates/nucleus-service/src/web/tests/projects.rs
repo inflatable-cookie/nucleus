@@ -758,28 +758,31 @@ fn run_target<'a>(
     }
 }
 
-fn occupy_slot(task: &mut Task, head: &nucleus_core::Head) {
+/// Reserve and send the task's run. Returns the run's callback bearer.
+fn occupy_slot(task: &mut Task, head: &nucleus_core::Head) -> [u8; 32] {
     let observation = Observation {
         forge: Observed::Known(Forge::Absent),
         host: Observed::Unknown,
         workspace: Observed::Known(Workspace::Clean(head.clone())),
     };
     let _ = task.reconcile(&observation);
-    task.reserve_grouped_launch(
-        &observation,
-        LaunchInputs {
-            scratch: None,
-            thread: "fixture-worker".into(),
-            started_at: 1,
-            input: "fixture-only wire".into(),
-        },
-        &[3; 32],
-        None,
-        "fixture-group".into(),
-    )
-    .expect("reserve occupied task");
+    let credential = task
+        .reserve_grouped_launch(
+            &observation,
+            LaunchInputs {
+                scratch: None,
+                thread: "fixture-worker".into(),
+                started_at: 1,
+                input: "fixture-only wire".into(),
+            },
+            &[3; 32],
+            None,
+            "fixture-group".into(),
+        )
+        .expect("reserve occupied task");
     let instance = task.run().expect("run").launch().instance.clone();
     task.record_send(&instance, 1).expect("occupy slot");
+    *credential.as_bytes()
 }
 
 /// Hold `total` slots in the heavy count, which every weight may use.

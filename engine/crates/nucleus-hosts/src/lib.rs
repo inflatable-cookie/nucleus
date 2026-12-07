@@ -257,6 +257,8 @@ impl ReplayAuthorization {
 pub struct RunObservation {
     pub host: Host,
     pub activity: Option<RunActivity>,
+    /// Last update of the exact run’s thread, when the host can prove it.
+    pub progress_at_ms: Option<u64>,
     pub provider_limit: Option<ProviderLimit>,
     pub routing: Option<RunRouting>,
 }
@@ -1197,6 +1199,7 @@ impl TaskHost for T3Pass<'_> {
             return Ok(RunObservation {
                 host: current(run, RunState::ParentEnded),
                 activity: None,
+                progress_at_ms: None,
                 provider_limit: None,
                 routing: None,
             });
@@ -1257,10 +1260,14 @@ impl TaskHost for T3Pass<'_> {
         } else {
             state
         };
+        let progress_at_ms = thread
+            .as_ref()
+            .and_then(|thread| thread.progress_at(&message));
         let activity = thread.and_then(|thread| thread.activity(&message));
         Ok(RunObservation {
             host: current(run, state),
             activity,
+            progress_at_ms,
             provider_limit,
             routing,
         })
@@ -1584,6 +1591,7 @@ fn assignment_rejected(run: &Run) -> RunObservation {
     RunObservation {
         host: current(run, RunState::AssignmentRejected),
         activity: None,
+        progress_at_ms: None,
         provider_limit: None,
         routing: None,
     }

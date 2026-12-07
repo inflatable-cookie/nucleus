@@ -312,6 +312,7 @@ fn place(
 fn provision(
     root: &StorageDirectory,
     instance: &str,
+    run: &Path,
     select: impl FnOnce(
         &Path,
         &str,
@@ -321,10 +322,9 @@ fn provision(
     release: impl Fn(&BargeScratch) -> bool,
 ) -> Result<PathBuf, ServiceError> {
     let relative = relative_path(instance);
-    let run = root.path().join(&relative);
-    allocate(root, instance, &run)?;
+    allocate(root, instance, run)?;
     root.ensure_child(Path::new(LEASES))?;
-    let temp = if let Some(recorded) = TestTemp::read(&run)? {
+    let temp = if let Some(recorded) = TestTemp::read(run)? {
         recorded
     } else {
         let label = relative
@@ -404,7 +404,7 @@ fn provision(
         }
         temp
     };
-    materialize(root, instance, &relative, &run, temp)
+    materialize(root, instance, &relative, run, temp)
 }
 
 fn log_fallback(instance: &str, reason: &str) {
@@ -426,6 +426,23 @@ fn record(path: &Path, value: &impl Serialize) -> Result<(), ServiceError> {
     Ok(())
 }
 
+/// A local test temp is the run's own leaf, or a child of a run directory the
+/// run lease placed outside the scratch root.
+fn ensure_local_temp_dir(
+    root: &StorageDirectory,
+    relative: &Path,
+    run: &Path,
+    path: &Path,
+) -> Result<(), ServiceError> {
+    if root.path().join(relative) == run {
+        root.ensure_child(&relative.join(TEMP_LEAF))?;
+    } else {
+        fs::create_dir_all(path)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
 fn materialize(
     root: &StorageDirectory,
     instance: &str,
@@ -436,7 +453,7 @@ fn materialize(
     let path = run.join(TEMP_LEAF);
     match temp {
         TestTemp::Local => {
-            root.ensure_child(&relative.join(TEMP_LEAF))?;
+            ensure_local_temp_dir(root, relative, run, &path)?;
             Ok(path)
         }
         TestTemp::Barge(scratch) => {
@@ -465,7 +482,7 @@ fn materialize(
                         ) => {}
                     Err(error) => return Err(error.into()),
                 }
-                root.ensure_child(&relative.join(TEMP_LEAF))?;
+                ensure_local_temp_dir(root, relative, run, &path)?;
                 record(&run.join(RECEIPT), &TestTemp::Local)?;
                 log_fallback(instance, &reason);
                 return Ok(path);
@@ -537,9 +554,6 @@ pub(crate) fn recover_test_temp(
     present: impl Fn(&BargeScratch) -> bool,
 ) -> Result<(), ServiceError> {
     let relative = relative_path(instance);
-    if root.path().join(&relative) != directory {
-        return Ok(());
-    }
     let Some(TestTemp::Barge(mut scratch)) = TestTemp::read(directory)? else {
         return Ok(());
     };
@@ -639,11 +653,13 @@ pub(crate) fn recover_test_temp(
 pub(crate) fn prepare_test_temp(
     root: &StorageDirectory,
     instance: &str,
+    run: &Path,
     placement: TestTempPlacement,
 ) -> Result<PathBuf, ServiceError> {
     provision(
         root,
         instance,
+        run,
         |scratch_root, label, journal| {
             if cfg!(test) {
                 return Err(Placement::Local(
@@ -697,7 +713,9 @@ pub(crate) fn collect_released_test_temp(
         if !entry.file_type()?.is_file()
             || key.len() != 12
             || !key.as_encoded_bytes().iter().all(u8::is_ascii_hexdigit)
-            || !matches!(root.path().join("r").join(key).symlink_metadata(),
+            || !matches!(root.path().join("r").join(&key).symlink_metadata(),
+                Err(error) if error.kind() == ErrorKind::NotFound)
+            || !matches!(root.path().join(super::run_root::LEASES).join(&key).symlink_metadata(),
                 Err(error) if error.kind() == ErrorKind::NotFound)
         {
             continue;
@@ -715,7 +733,7 @@ pub(crate) fn collect_released_test_temp(
         }
         root.verify().map_err(nucleus_work::WorkError::from)?;
         let _step = custody.mutate().map_err(nucleus_work::WorkError::from)?;
-        if matches!(root.path().join(relative).symlink_metadata(), Err(error) if error.kind() == ErrorKind::NotFound)
+        if matches!(root.path().join(&relative).symlink_metadata(), Err(error) if error.kind() == ErrorKind::NotFound)
             && release(&scratch)
             // A placement may have journalled a root it could not give back;
             // the lease stays until Barge confirms each one.
@@ -923,6 +941,7 @@ mod tests {
         let role = provision(
             root,
             instance,
+            &root.path().join(relative_path(instance)),
             |_, _, _| {
                 Ok(Allocation {
                     scratch: BargeScratch {
@@ -956,6 +975,7 @@ mod tests {
         let path = provision(
             root,
             instance,
+            &root.path().join(relative_path(instance)),
             |disk, label, journal| {
                 preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram, journal)
             },
@@ -996,6 +1016,7 @@ mod tests {
         let path = provision(
             root,
             instance,
+            &root.path().join(relative_path(instance)),
             |disk, label, journal| {
                 preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram, journal)
             },
@@ -1056,6 +1077,7 @@ mod tests {
         let path = provision(
             root,
             instance,
+            &root.path().join(relative_path(instance)),
             |disk, label, journal| {
                 preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram, journal)
             },
@@ -1100,6 +1122,7 @@ mod tests {
         let path = provision(
             root,
             instance,
+            &root.path().join(relative_path(instance)),
             |disk, label, journal| {
                 preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram, journal)
             },
@@ -1121,6 +1144,7 @@ mod tests {
         let retried = provision(
             root,
             instance,
+            &root.path().join(relative_path(instance)),
             |_, _, _| panic!("the journalled placement is reused"),
             |scratch| scratch.pin(&barge),
             |_| panic!("nothing to release on the retry"),
@@ -1331,6 +1355,7 @@ mod tests {
         let path = provision(
             root,
             instance,
+            &root.path().join(relative_path(instance)),
             |disk, label, journal| {
                 preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram, journal)
             },
@@ -1361,6 +1386,7 @@ mod tests {
         let path = provision(
             root,
             instance,
+            &root.path().join(relative_path(instance)),
             |disk, label, journal| {
                 preferred_test_temp(&barge, disk, label, TestTempPlacement::Scratch, journal)
             },
@@ -1394,6 +1420,7 @@ mod tests {
         let recorded = provision(
             root,
             instance,
+            &root.path().join(relative_path(instance)),
             |disk, label, journal| {
                 preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram, journal)
             },
@@ -1405,6 +1432,7 @@ mod tests {
         let resumed = provision(
             root,
             instance,
+            &root.path().join(relative_path(instance)),
             |_, _, _| panic!("a recorded test temp is never allocated again"),
             |scratch| scratch.pin(&barge),
             |_| panic!("a recorded test temp is never released again"),
@@ -1548,6 +1576,7 @@ mod tests {
         provision(
             root,
             instance,
+            &root.path().join(relative_path(instance)),
             |_, _, _| {
                 Ok(Allocation {
                     scratch: BargeScratch {

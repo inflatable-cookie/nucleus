@@ -225,10 +225,38 @@ test("a native question submit names why it is unavailable, and a failed answer 
       ui.get("Answer Question 1: release").props.accessibilityState.selected,
       false,
     );
+    const pill = (alpha: number) => `rgba(0, 0, 0, ${alpha})`;
+    assert.equal(
+      ui.get("Answer Question 1: release").props.style.borderWidth,
+      undefined,
+      "options draw no border (nucleus#1909)",
+    );
+    assert.equal(
+      ui.get("Answer Question 1: release").props.style.backgroundColor,
+      pill(0.045),
+      "an unchosen option rests as a soft pill",
+    );
+    ui.get("Answer Question 1: release").props.onHoverIn();
+    assert.equal(
+      ui.get("Answer Question 1: release").props.style.backgroundColor,
+      pill(0.08),
+      "hover steps the pill up",
+    );
+    ui.get("Answer Question 1: release").props.onHoverOut();
     ui.press("Answer Question 1: release");
     assert.equal(
       ui.get("Answer Question 1: release").props.accessibilityState.selected,
       true,
+    );
+    assert.equal(
+      ui.get("Answer Question 1: release").props.style.backgroundColor,
+      pill(0.145),
+      "the chosen option takes the selected pill",
+    );
+    assert.equal(
+      ui.get("Answer Question 1: hold").props.style.backgroundColor,
+      pill(0.045),
+      "the other option returns to rest",
     );
     ui.press("Submit answer");
     await settle(() =>

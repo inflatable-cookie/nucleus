@@ -745,6 +745,7 @@ export function ProfileEditor({
                 <View style={row}>
                   <Button
                     matchField
+                    softPill
                     c={c}
                     text="On"
                     label={`Feature ${feature.label} on`}
@@ -754,6 +755,7 @@ export function ProfileEditor({
                   />
                   <Button
                     matchField
+                    softPill
                     c={c}
                     text="Off"
                     label={`Feature ${feature.label} off`}

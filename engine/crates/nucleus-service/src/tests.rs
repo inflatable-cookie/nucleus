@@ -847,6 +847,7 @@ impl TaskHost for Due {
                 state: self.1.ok_or(HostError::Uncertain)?,
             },
             activity: None,
+            progress_at_ms: None,
             provider_limit: None,
             routing: None,
         })

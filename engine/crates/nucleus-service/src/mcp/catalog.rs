@@ -20,6 +20,10 @@ const KNOWN_TOOLS: &[&str] = &[
     "task_next",
     "task_history",
     "attention_list",
+    "lane_runway_get",
+    "lane_runway_set",
+    "lane_phase_done",
+    "lane_pause",
     "lane_sequence_get",
     "lane_sequence_set",
     "lane_sequence_step_append",
@@ -124,6 +128,50 @@ fn peer_targets_schema() -> Value {
             },
             "required": ["type"]
         }
+    })
+}
+
+fn runway_items_schema() -> Value {
+    json!({
+        "type": "array",
+        "description": "Upcoming items in order. Omit done items. Keep an existing item's ID to edit it, or omit the ID to add a new item.",
+        "items": {
+            "type": "object",
+            "properties": {
+                "id": {"type": "string"},
+                "title": {"type": "string"},
+                "type": {"enum": ["phase", "gate"]},
+                "intent": {"type": "string"},
+                "kind": {"enum": ["ui_check", "decision", "wait"]},
+                "targets": peer_targets_schema()
+            },
+            "required": ["title", "type"],
+            "oneOf": [
+                {"properties": {"type": {"const": "phase"}}, "required": ["intent"]},
+                {"properties": {"type": {"const": "gate"}, "kind": {"enum": ["ui_check", "decision"]}}, "required": ["kind"]},
+                {"properties": {"type": {"const": "gate"}, "kind": {"const": "wait"}}, "required": ["kind", "targets"]}
+            ],
+            "additionalProperties": false
+        }
+    })
+}
+
+fn runway_tools() -> impl Iterator<Item = Value> {
+    [
+        ("lane_runway_get", "Read a lane's runway, current state and history.", true),
+        ("lane_runway_set", "Replace the upcoming runway and record the change in history.", false),
+        ("lane_phase_done", "Mark the current phase done and advance to the next runway item.", false),
+        ("lane_pause", "Pause the runway at its current position.", false),
+    ].into_iter().map(|(name, description, read_only)| {
+        let mut properties = json!({"project": project_prop(), "lane": {"type": "string"}});
+        let mut required = vec!["project", "lane"];
+        if name == "lane_runway_set" {
+            properties["runway"] = runway_items_schema();
+            required.push("runway");
+        }
+        tool(name, description, json!({
+            "type": "object", "properties": properties, "required": required, "additionalProperties": false
+        }), read_only)
     })
 }
 
@@ -541,6 +589,7 @@ pub(super) fn definitions() -> Vec<Value> {
     let mut tools = discovery_tools();
     tools.extend(planning_write_tools());
     tools.extend(sequence_tools());
+    tools.extend(runway_tools());
     tools.extend(milestone_tools());
     tools.extend(task_control_tools());
     tools
@@ -761,7 +810,8 @@ fn planning_write_tools() -> Vec<Value> {
                     "version": { "type": "integer", "minimum": 0, "description": "Expected current lane version (0 when creating)." },
                     "title": { "type": "string", "description": "Human-readable lane title." },
                     "aim": { "type": "string", "description": "Short statement of the lane's goal." },
-                    "document": { "type": "string", "description": "Full Markdown document for the lane." }
+                    "document": { "type": "string", "description": "Full Markdown document for the lane." },
+                    "runway": runway_items_schema()
                 },
                 "required": ["project", "key", "version", "title", "aim", "document"],
                 "additionalProperties": false
@@ -960,6 +1010,7 @@ fn task_control_tools() -> Vec<Value> {
                 "properties": {
                     "project": project_prop(),
                     "brief": { "type": "string", "description": BRIEF_GUIDANCE },
+                    "lane": { "type": "string", "description": "Optional lane key. Links the task to the current phase when the lane has a runway." },
                     "repository": { "type": "string", "description": "Optional registered repository origin (`owner/repo`); required when the project has multiple repositories." },
                     "id": { "type": "string", "description": "Optional explicit task ID (auto-generated when omitted)." },
                     "reference": { "type": "string", "description": "Optional human-readable reference string." },

@@ -27,7 +27,8 @@ pub(crate) fn path(scratch: &StorageDirectory, instance: &str) -> PathBuf {
     scratch
         .path()
         .join(DIRECTORY)
-        .join(format!("{instance}.json"))
+        .join(instance)
+        .join("ticket.json")
 }
 
 pub(crate) fn prepare(
@@ -40,7 +41,7 @@ pub(crate) fn prepare(
     let instance = &run.launch().instance;
     let path = path(scratch, instance);
     let parent = path.parent().ok_or(ServiceError::Ticket)?;
-    scratch.ensure_child(Path::new(DIRECTORY))?;
+    scratch.ensure_child(&Path::new(DIRECTORY).join(instance))?;
     if parent.metadata()?.permissions().mode() & 0o077 != 0 {
         return Err(ServiceError::Ticket);
     }
@@ -56,6 +57,8 @@ pub(crate) fn prepare(
     )
     .map_err(|_| ServiceError::Ticket)?;
     file.write_all(b"\n")?;
+    file.as_file()
+        .set_permissions(fs::Permissions::from_mode(0o400))?;
     nucleus_core::durability::sync_all(file.as_file())?;
     file.persist(&path).map_err(|_| ServiceError::Ticket)?;
     nucleus_core::durability::sync_all(&File::open(parent)?)?;
@@ -64,6 +67,18 @@ pub(crate) fn prepare(
 
 pub(crate) fn clear(scratch: &StorageDirectory, run: &Run) {
     if scratch.verify().is_ok() {
-        let _ = fs::remove_file(path(scratch, &run.launch().instance));
+        let instance = &run.launch().instance;
+        let ticket = path(scratch, instance);
+        let _ = fs::remove_file(&ticket);
+        if let Some(parent) = ticket.parent() {
+            let _ = fs::remove_dir(parent);
+        }
+        // Runs issued by an older release retain their original binding.
+        let _ = fs::remove_file(
+            scratch
+                .path()
+                .join(DIRECTORY)
+                .join(format!("{instance}.json")),
+        );
     }
 }

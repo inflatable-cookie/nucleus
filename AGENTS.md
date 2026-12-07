@@ -26,6 +26,7 @@ next with `nucleus plan.get` (see the Nucleus skill, `nucleus`).
   `effigy engine:nextest` — the Rust engine's format, check, lint and test selectors.
 - Agents use the installed `nucleus` command from any directory (Tom, 2026-11-16); repository CLI files are internal.
 - `effigy tasks` — task inventory; `effigy test --plan` shows the test shape.
+- `effigy fmt:check` — check changed TypeScript formatting without writing.
 - `effigy check` — TypeScript typecheck and publication gate.
 - `effigy qa:docs` — docs checks.
 - `effigy test:affected [base] [--run]` — active TypeScript tests near the change
@@ -66,13 +67,17 @@ all fragments into the changelog and removes the folded files.
   Never test light mode on the operator's display.
 - Never leave uncommitted work in the registered checkout; it fences every
   agent's Nucleus CLI. Work in a separate worktree.
-- Load `NUCLEUS_SCRATCH_ROOT` from the ignored `.agents.local.env` for new
-  scratch, including test temporary directories and command output. Managed runs
-  use their recorded scratch root for evidence and their assigned test temp for
-  `TMPDIR`, `TMP`, `TEMP` and `NUCLEUS_TEST_TMPDIR` before tests. Older runs use
-  their recorded scratch root for both. If the configured volume is absent,
-  stop without an internal-drive fallback.
-  Service scratch follows the configured storage placement. Developer scripts may require it.
+- Managed runs keep all run scratch and evidence inside their assigned run
+  scratch root (allocated through Barge and reclaimed 7 days after task close)
+  and never create folders elsewhere under the scratch namespace. Use the
+  assigned test temp for `TMPDIR`, `TMP`, `TEMP` and `NUCLEUS_TEST_TMPDIR`
+  before tests; older runs use their recorded scratch root for both. Outside a
+  managed run, allocate scratch with `barge scratch new --label <what>` and
+  release it with `barge scratch done <path>`; never create loose folders in a
+  scratch area. If no scratch volume is available, stop without an
+  internal-drive fallback. Service scratch follows the configured storage
+  placement. Developer scripts that need `NUCLEUS_SCRATCH_ROOT` read it from
+  the ignored `.agents.local.env`.
 - Examples and fixtures are synthetic. Keep evidence in scratch and link it
   from PRs; never commit it. PR bodies must contain no local paths or private
   project names because they will be public.
@@ -101,6 +106,11 @@ Check the current commands with `nucleus next <id>` and preserve exact delivery 
 when the outcome of a send is uncertain. See [Spec 070](docs/knowledge/specs/070-small-engine.md#rulings).
 
 ## Validate
+
+Before running the Rust `nucleus-service` tests, run `npm ci` in the repository
+root. Its mounted-board tests need `jsdom`; they check that it resolves and
+fail with `run npm ci in the repository root first` when it is missing. The
+test harness does not install Node dependencies.
 
 For Rust changes, run each selector once, with every affected crate, and keep
 the selectors serial:

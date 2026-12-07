@@ -31,7 +31,7 @@ import {
   type ProjectQaRun,
 } from "../shared/contracts";
 import { CAPACITY_WAIT_PREFIX } from "../shared/wait-state";
-import { planningRead, space, toneSurface, wash } from "../client/design";
+import { pillWash, planningRead, space, toneSurface, wash } from "../client/design";
 import { leadFromPapercut } from "../shared/papercut-lead";
 import type { Papercut } from "../shared/contracts";
 
@@ -730,10 +730,12 @@ function assertDarkTheme(ui: ReturnType<typeof mount>) {
     toneSurface(dark.foreground, dark.foreground, 0.75),
     // Planning's review segment and idle banner tint a role at their own token alphas (nucleus#1531);
     // hover, selection, hairlines and status cards are washes at the `wash` alphas (nucleus#1540).
+    // Soft pills use the `pillWash` steps (nucleus#1864, #1909).
     ...[
       planningRead.reviewAlpha,
       planningRead.bannerAlpha,
       ...Object.values(wash),
+      ...Object.values(pillWash),
     ].flatMap((alpha) =>
       Object.values(dark).map((value) => toneSurface(value, value, alpha)),
     ),

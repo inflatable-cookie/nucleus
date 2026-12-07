@@ -63,7 +63,7 @@ fn write_prompt_artifacts(
     let launch = run.launch();
     let directory = launch.scratch.as_deref().ok_or(ServiceError::Ticket)?;
     scratch::allocate(root, &launch.instance, directory)?;
-    scratch::materialize_lane_documents(root, &launch.instance, &lanes.pins)?;
+    scratch::materialize_lane_documents(directory, &lanes.pins)?;
     let role = match launch.role {
         Role::Reviewer => "reviewer",
         Role::Worker if task.threads().get(Role::Worker).is_some() => "revision",
@@ -598,7 +598,9 @@ impl Service {
         if published_only {
             let candidate = match workspace {
                 Workspace::Clean(head) => Some(head.clone()),
-                Workspace::Dirty => self.deletion_only_head(checkout).await?,
+                Workspace::Dirty | Workspace::ReviewDirty { .. } => {
+                    self.deletion_only_head(checkout).await?
+                }
                 Workspace::Absent => None,
             };
             let Some(head) = candidate else {
@@ -622,6 +624,10 @@ impl Service {
     #[expect(
         clippy::too_many_lines,
         reason = "keep the ordered task pass and its effect gates together"
+    )]
+    #[expect(
+        clippy::redundant_closure_for_method_calls,
+        reason = "the method path is not general over the checkout lifetime"
     )]
     pub(super) async fn advance(
         &self,
@@ -803,6 +809,42 @@ impl Service {
         }
         let (host_state, mut host_error, limit) = run_host.unwrap_or((settled_host, None, None));
         observation.host = host_state;
+        if task.phase() == Phase::Reviewing
+            && (task.question().is_none()
+                || matches!(
+                    task.question(),
+                    Some(Question::Repair(Repair::WorkspaceHeadMismatch))
+                ))
+            && task.hold().is_none()
+            && observation.workspace == Observed::Known(Workspace::Dirty)
+        {
+            if let Some(run) = task.run() {
+                if run.report().is_some() && observation.host == Observed::Unknown {
+                    let (host_state, _, _) = self.read_current_run(row, run, host).await?;
+                    observation.host = host_state;
+                }
+                if let Some(wait) = dirty_review_wait(run, &observation.host) {
+                    return Ok(Action::Wait(wait));
+                }
+            }
+            let mut review_workspace = self
+                .checkout_job(
+                    &checkout,
+                    "reading dirty review paths",
+                    Limit::Check,
+                    |checkout| checkout.observe_review(),
+                )
+                .await?;
+            if let (Some(shard), Workspace::ReviewDirty { recovery, .. }) =
+                (&shard, &mut review_workspace)
+            {
+                *recovery = Some(format!(
+                    "nucleus move {} reviewing --shard {}",
+                    shard.task, shard.index
+                ));
+            }
+            observation.workspace = Observed::Known(review_workspace);
+        }
         let mut action = decide(task, &observation);
         if let Some(target) = target.as_ref()
             && let Some(block) = self
@@ -940,7 +982,7 @@ impl Service {
         let _step = Step::enter("observing the T3 run");
         let mut limited = None;
         let mut limit_fact = None;
-        let (state, activity, error) = match host.observe_run(run, now_ms()).await {
+        let (state, activity, progress, error) = match host.observe_run(run, now_ms()).await {
             Ok(seen) => {
                 if run.launch().role == Role::Worker
                     && let Some(routing) = &seen.routing
@@ -964,7 +1006,12 @@ impl Service {
                         }));
                     }
                 }
-                (Observed::Known(seen.host), seen.activity, None)
+                (
+                    Observed::Known(seen.host),
+                    seen.activity,
+                    seen.progress_at_ms,
+                    None,
+                )
             }
             Err(error) => {
                 if run.last_send_at_ms().is_none() {
@@ -974,10 +1021,12 @@ impl Service {
                         launch_diagnostic(run)
                     );
                 }
-                (Observed::Unknown, None, Some(error))
+                (Observed::Unknown, None, None, Some(error))
             }
         };
         self.observe_role_state(row, &state).await?;
+        self.observe_role_progress(row, run, &state, progress)
+            .await?;
         self.observe_activity(row, activity).await?;
         Ok((limited.unwrap_or(state), error, limit_fact))
     }
@@ -1482,10 +1531,10 @@ impl Service {
             Observed::Known(Workspace::Clean(head)) => Some(head),
             _ => None,
         };
-        let (ticket_path, scratch) = self.launch_paths(checkout, &instance)?;
-        let test_temp = self
-            .reserve_test_temp(&identity.id, &instance, route.test_temp)
+        let (ticket_path, run_scratch, test_temp) = self
+            .reserve_run_scratch(&identity.id, checkout, &instance, route.test_temp)
             .await?;
+        let scratch = run_scratch.path;
         let profile = &selected.native;
         let discovered_skill = host
             .profile_catalog()
@@ -1604,6 +1653,9 @@ impl Service {
         })?;
         inputs.scratch = Some(scratch);
         let (mut updated, credential) = freeze_launch(task, &observation, inputs, &selected)?;
+        if let Some(root_id) = run_scratch.barge_root_id {
+            updated.set_run_scratch_root_id(root_id);
+        }
         if shard.is_some() {
             updated.retain_replaced_batch_role();
         }
@@ -1693,11 +1745,11 @@ impl Service {
         }
         let prior = task.run().ok_or(ServiceError::Input)?;
         let instance = task.next_launch_instance()?;
-        let (ticket_path, scratch) = self.launch_paths(checkout, &instance)?;
         let route = self.project_for(task.identity()).await?;
-        let test_temp = self
-            .reserve_test_temp(&task.identity().id, &instance, route.test_temp)
+        let (ticket_path, run_scratch, test_temp) = self
+            .reserve_run_scratch(&task.identity().id, checkout, &instance, route.test_temp)
             .await?;
+        let scratch = run_scratch.path;
         let assignment = if let Some(shard) = self.batch_execution(&task.identity().id).await?
             && shard.phase.wave_worker()
         {
@@ -1726,6 +1778,9 @@ impl Service {
         getrandom::fill(&mut seed).map_err(|_| ServiceError::Ticket)?;
         let mut updated = task.clone();
         let credential = updated.reserve_report_reminder(observation, inputs, &seed)?;
+        if let Some(root_id) = run_scratch.barge_root_id {
+            updated.set_run_scratch_root_id(root_id);
+        }
         let run = updated.run().ok_or(ServiceError::Input)?;
         self.storage.database().verify()?;
         let prompt = (LaneContext::default(), assignment.size);
@@ -1746,6 +1801,7 @@ impl Service {
         Ok(Action::RemindReport)
     }
 
+    #[cfg(test)]
     fn launch_paths(
         &self,
         checkout: &Checkout<'_>,
@@ -1760,19 +1816,33 @@ impl Service {
         Ok((ticket, scratch))
     }
 
-    async fn reserve_test_temp(
+    async fn reserve_run_scratch(
         &self,
         task: &str,
+        checkout: &Checkout<'_>,
         instance: &str,
         placement: TestTempPlacement,
-    ) -> Result<PathBuf, ServiceError> {
+    ) -> Result<(PathBuf, scratch::RunScratch, PathBuf), ServiceError> {
+        let ticket = ticket::path(self.storage.scratch(), instance);
+        if ticket.starts_with(checkout.path()) {
+            return Err(ServiceError::Ticket);
+        }
+        let checkout_path = checkout.path().to_path_buf();
         let instance = instance.to_owned();
-        self.scratch_job(task, "preparing test temp", move |root, custody| {
-            root.verify().map_err(WorkError::from)?;
-            let _step = custody.mutate().map_err(WorkError::from)?;
-            scratch::prepare_test_temp(root, &instance, placement)
-        })
-        .await
+        let (run_scratch, test_temp) = self
+            .scratch_job(task, "preparing run scratch", move |root, custody| {
+                root.verify().map_err(WorkError::from)?;
+                let _step = custody.mutate().map_err(WorkError::from)?;
+                let run_scratch = scratch::prepare_run_scratch(root, &instance)?;
+                if run_scratch.path.starts_with(&checkout_path) {
+                    return Err(ServiceError::Ticket);
+                }
+                let test_temp =
+                    scratch::prepare_test_temp(root, &instance, &run_scratch.path, placement)?;
+                Ok((run_scratch, test_temp))
+            })
+            .await?;
+        Ok((ticket, run_scratch, test_temp))
     }
 
     async fn assignment_blocked(
@@ -2020,6 +2090,12 @@ impl Service {
         } else {
             policy.lanes().to_vec()
         };
+        if let Some(link) = state.store.task_runway_link(&task.identity().id)?
+            && link.project_id == *project
+            && !keys.contains(&link.lane_key)
+        {
+            keys.push(link.lane_key);
+        }
         if task.report_task().is_none()
             && let Some(source) = state.store.task_source(&task.identity().id)?
             && source.project_id == *project
@@ -2051,6 +2127,7 @@ impl Service {
                 context.missing.push(key);
             }
         }
+        context.predecessors = self.predecessor_references(&state, task)?;
         Ok((context, dependencies))
     }
 
@@ -3633,6 +3710,14 @@ impl Service {
             audit.detail = serde_json::Value::Object(detail).to_string();
         }
         Ok(())
+    }
+}
+
+fn dirty_review_wait(run: &Run, host: &Observed<Host>) -> Option<WaitReason> {
+    match batch::exact_state(run, host) {
+        Some(state) if state.quiescent() => None,
+        Some(state) => Some(batch::wait_for_turn(state)),
+        None => Some(WaitReason::HostUnknown),
     }
 }
 

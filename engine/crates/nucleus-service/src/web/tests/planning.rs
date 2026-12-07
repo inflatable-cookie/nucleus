@@ -18,6 +18,143 @@ pub(super) async fn put_as(api: &Router, path: &str, key: &[u8; 32], body: &Valu
 }
 
 #[tokio::test]
+async fn runway_admission_links_tasks_under_the_planners_current_phase() {
+    let (_home, service, _host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [planner_controller(PLANNER_KEY, "planner")],
+    );
+    let lane = format!("{PROJECT}/lanes/delivery");
+    let runway_path = format!("{lane}/runway");
+    let tasks = format!("{PROJECT}/tasks");
+    let mut edit = json!({"version":0,"title":"Delivery","aim":"Ship","document":""});
+    assert_eq!(
+        put_as(&api, &lane, &PLANNER_KEY, &edit).await.status(),
+        StatusCode::OK
+    );
+
+    let add = |id: &str| {
+        json!({
+            "id": id, "lane": "delivery",
+            "brief": "---\nqueue: {complexity: low}\n---\n# Deliver fixture"
+        })
+    };
+    assert_eq!(
+        post_as(&api, &tasks, &PLANNER_KEY, &add("plain-tag"))
+            .await
+            .status(),
+        StatusCode::CREATED
+    );
+    let plain = service
+        .state
+        .lock()
+        .await
+        .store
+        .task_runway_link("plain-tag")
+        .unwrap()
+        .unwrap();
+    assert_eq!(plain.lane_key, "delivery");
+    assert_eq!(plain.phase_id, None);
+
+    edit["version"] = json!(1);
+    edit["runway"] = json!([
+        {"type":"phase","title":"Build","intent":"Ship the fixture"},
+        {"type":"gate","kind":"decision","title":"Decide what ships next"}
+    ]);
+    assert_eq!(
+        put_as(&api, &lane, &PLANNER_KEY, &edit).await.status(),
+        StatusCode::OK
+    );
+    let ready = json_body(get_as(&api, &runway_path, &PLANNER_KEY).await).await;
+    assert_eq!(ready["state"], "ready");
+    assert!(
+        !post_as(&api, &tasks, &PLANNER_KEY, &add("plain-tag"))
+            .await
+            .status()
+            .is_success()
+    );
+    assert_eq!(
+        json_body(get_as(&api, &runway_path, &PLANNER_KEY).await).await,
+        ready
+    );
+    assert_eq!(
+        post_as(&api, &tasks, &PLANNER_KEY, &add("runway-task"))
+            .await
+            .status(),
+        StatusCode::CREATED
+    );
+    let link = service
+        .state
+        .lock()
+        .await
+        .store
+        .task_runway_link("runway-task")
+        .unwrap()
+        .unwrap();
+    assert_eq!(link.phase_id.as_deref(), ready["items"][0]["id"].as_str());
+
+    // A bad runway edit must roll back the lane document and its version too.
+    edit["version"] = json!(2);
+    edit["title"] = json!("Title that must not be saved");
+    edit["runway"] = json!([]);
+    assert_eq!(
+        put_as(&api, &lane, &PLANNER_KEY, &edit).await.status(),
+        StatusCode::CONFLICT
+    );
+    let state = service.state.lock().await;
+    let saved = state
+        .store
+        .lane("fixture-product", "delivery")
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.document.title, "Delivery");
+    assert_eq!(saved.version, 2);
+}
+
+#[tokio::test]
+async fn verified_planner_resume_records_the_exact_operator_relay() {
+    let (_home, service, _host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
+    let api = router(
+        Arc::new(service),
+        [planner_controller(PLANNER_KEY, "planner")],
+    );
+    let lane = "/v1/planning-current/lanes/delivery";
+    let resume = format!("{lane}/runway/resume");
+    let put = put_as(
+        &api,
+        lane,
+        &PLANNER_KEY,
+        &json!({
+            "version":0,"title":"Delivery","aim":"Ship","document":"",
+            "runway":[{"type":"gate","kind":"ui_check","title":"Visual sign-off"}]
+        }),
+    )
+    .await;
+    assert_eq!(put.status(), StatusCode::OK);
+    let active = post_as(&api, &resume, &PLANNER_KEY, &json!({})).await;
+    assert_eq!(active.status(), StatusCode::OK);
+    assert_eq!(json_body(active).await["state"], "waiting_at_gate");
+    for empty in [json!({}), json!({"relayed": "  "})] {
+        let missing = post_as(&api, &resume, &PLANNER_KEY, &empty).await;
+        assert_eq!(missing.status(), StatusCode::CONFLICT);
+        assert!(
+            json_body(missing).await["error"]
+                .as_str()
+                .unwrap()
+                .contains("Visual sign-off")
+        );
+    }
+    let quote = "Looks good.\n\nGo ahead.";
+    let passed = post_as(&api, &resume, &PLANNER_KEY, &json!({"relayed":quote})).await;
+    assert_eq!(passed.status(), StatusCode::OK);
+    let passed = json_body(passed).await;
+    assert_eq!(passed["state"], "drained");
+    assert_eq!(passed["history"][1]["actor"], "planner");
+    assert_eq!(passed["history"][1]["relayed"], quote);
+}
+
+#[tokio::test]
 async fn dropped_items_keep_the_disposition_and_note_on_readback() {
     let (_home, service, _planner_host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
     let api = router(

@@ -22,6 +22,9 @@ use crate::{
     profiles::usage, schedule::Priority,
 };
 
+mod runway;
+pub(crate) use runway::{LaneWrite, RunwayAction};
+
 fn is_mcp_authority(caller: &Authority) -> bool {
     matches!(
         caller,
@@ -43,6 +46,7 @@ pub(crate) struct TaskAdmission {
     pub id: Option<String>,
     pub reference: Option<String>,
     pub repository: Option<String>,
+    pub lane: Option<String>,
     pub brief: String,
     pub review: Option<PullRequest>,
     #[serde(rename = "authorDeclaration")]
@@ -53,7 +57,9 @@ pub(crate) struct TaskAdmission {
 }
 
 enum AdmissionSource<'a> {
-    Direct,
+    Direct {
+        lane: Option<&'a str>,
+    },
     Item {
         source: &'a ItemSource,
         item: &'a Item,
@@ -83,7 +89,7 @@ impl AdmissionSource<'_> {
     ) -> Result<i64, StoreError> {
         let mut admitted = event("admitted");
         match self {
-            Self::Direct => {
+            Self::Direct { .. } => {
                 admitted.detail = stamp(caller).actor.into();
                 store.create_with_facts(task, &admitted, facts)
             }
@@ -303,7 +309,9 @@ impl Service {
                 policy,
                 batch,
                 lane,
-                source: AdmissionSource::Direct,
+                source: AdmissionSource::Direct {
+                    lane: input.lane.as_deref(),
+                },
                 caller,
                 scope,
             })
@@ -634,8 +642,10 @@ impl Service {
         {
             self.checkin_changed();
         }
-        let attached = match &source {
-            AdmissionSource::Direct => &[][..],
+        let (attached, runway_lane) = match &source {
+            AdmissionSource::Direct { lane } => {
+                (&[][..], lane.map(|key| (route.project_id.as_str(), key)))
+            }
             AdmissionSource::Item { source, item, .. } => {
                 let current = state.store.item(&source.project_id, &source.item_id)?;
                 if current.as_ref() != Some(item) {
@@ -646,7 +656,7 @@ impl Service {
                             .ok_or(StoreError::PlanningConflict)?,
                     ));
                 }
-                &item.content.lanes
+                (item.content.lanes.as_slice(), None)
             }
         };
         let delivery = lane.as_deref();
@@ -660,6 +670,7 @@ impl Service {
             usage_permission: permission,
             affected_tests,
             batch: batch.as_ref(),
+            runway_lane,
         };
         if let Some(revision) = binding_revision {
             self.bind_admission_checkout(&mut state, &route, &revision, caller)?;
@@ -667,7 +678,11 @@ impl Service {
                 return Err(StorageError::SettingsConflict.into());
             }
         }
-        let number = source.admit(&mut state.store, &task, caller, facts, &published_heads)?;
+        let admitted = source.admit(&mut state.store, &task, caller, facts, &published_heads);
+        if matches!(&admitted, Err(StoreError::RunwayGate { .. })) {
+            self.planning_changes.send_replace(());
+        }
+        let number = admitted?;
         let wait = admission_wait(blocked, requested_permission);
         state.apply_task_wait(&task, wait, true);
         let executions = state.store.batch_execution_ids(&task.identity().id)?;

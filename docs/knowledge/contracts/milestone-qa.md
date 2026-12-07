@@ -26,6 +26,12 @@ Scope and selectors come from the repository, never from this file: read
 `AGENTS.md`. The Rust selectors cover the workspace. The TypeScript test slice
 covers the active entries in `scripts/active-tests.json`.
 
+Before the Rust `engine:nextest` slice, run `npm ci` in the repository root.
+The `nucleus-service` mounted-board tests import `jsdom` and check that it
+resolves before launching their Node fixtures. When it is missing, they fail
+with `run npm ci in the repository root first`; the test harness does not
+install dependencies.
+
 ## Pin the revision
 
 Record the exact commit before running anything, and refuse a moving tip or a

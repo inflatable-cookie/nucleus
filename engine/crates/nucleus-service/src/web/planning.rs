@@ -17,11 +17,11 @@ use nucleus_store::{
     planning::{
         CheckpointHandoff, CheckpointHandoffInput, CloseMilestoneInput, CreateMilestoneInput,
         Decision, DecisionAnswerInput, DecisionInput, History, Horizon, Item, ItemContent,
-        ItemDisposition, ItemKind, ItemState, ItemWithTimes, Lane, LaneDisposition, LaneDocument,
+        ItemDisposition, ItemKind, ItemState, ItemWithTimes, Lane, LaneDisposition, LaneRunway,
         LaneSequence, MAX_TEXT_BYTES, Milestone, MilestoneCloseOutcome, MilestoneTargetKind,
-        MilestoneWakeup, MilestoneWriteResult, Plan, PlanLane, RecordKind, SequenceAssessment,
-        SequenceAssessmentInput, SequenceGrantFence, SequencePromotion, SequenceStep,
-        SequenceStepEdit, StagePromotionInput, UpdateMilestoneInput,
+        MilestoneWakeup, MilestoneWriteResult, Plan, PlanLane, RecordKind, RunwayItemInput,
+        SequenceAssessment, SequenceAssessmentInput, SequenceGrantFence, SequencePromotion,
+        SequenceStep, SequenceStepEdit, StagePromotionInput, UpdateMilestoneInput,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -31,7 +31,9 @@ use crate::{
     Service, ServiceError,
     diagnostics::StateGuard,
     lane_sequence::StagePromotion,
-    planning::{DecisionAnswerSource, ItemPromotion, TaskAdmission, new_id, stamp},
+    planning::{
+        DecisionAnswerSource, ItemPromotion, LaneWrite, RunwayAction, TaskAdmission, new_id, stamp,
+    },
     project_archive::ProjectArchived,
 };
 
@@ -178,6 +180,8 @@ fn lane_routes() -> Router<Api> {
         .route("/plan", get(plan).put(set_plan))
         .route("/lanes/{key}", put(put_lane))
         .route("/lanes/{key}/status", post(lane_status))
+        .route("/lanes/{key}/runway", get(get_runway).put(set_runway))
+        .route("/lanes/{key}/runway/{action}", post(change_runway))
         .route(
             "/lanes/{key}/sequence/leads/{id}/assessment",
             post(assess_sequence_lead),
@@ -441,32 +445,91 @@ async fn set_plan(
     Ok(Json(saved))
 }
 
-#[derive(Deserialize)]
-struct LaneInput {
-    version: u64,
-    #[serde(flatten)]
-    document: LaneDocument,
-}
-
 async fn put_lane(
     State(api): State<Api>,
     Extension(scope): Extension<ControllerScope>,
     ProjectSelector { project }: ProjectSelector,
     Path(LanePath { key }): Path<LanePath>,
     Extension(caller): Extension<Authority>,
-    input: Result<Json<LaneInput>, JsonRejection>,
+    input: Result<Json<LaneWrite>, JsonRejection>,
 ) -> Result<Json<Lane>, ApiError> {
-    let input = body(input)?;
-    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
-    let saved = state.store.put_lane(
-        &project,
-        &key,
-        input.version,
-        input.document,
-        stamp(&caller),
-    )?;
-    api.service.planning_changes.send_replace(());
-    Ok(Json(saved))
+    Ok(Json(
+        api.service
+            .write_lane(project.as_deref(), &key, body(input)?, &scope, &caller)
+            .await?,
+    ))
+}
+
+async fn get_runway(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(LanePath { key }): Path<LanePath>,
+) -> Result<Json<LaneRunway>, ApiError> {
+    Ok(Json(
+        api.service
+            .read_lane_runway(project.as_deref(), &key, &scope)
+            .await?,
+    ))
+}
+
+async fn set_runway(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(LanePath { key }): Path<LanePath>,
+    Extension(caller): Extension<Authority>,
+    input: Result<Json<Vec<RunwayItemInput>>, JsonRejection>,
+) -> Result<Json<LaneRunway>, ApiError> {
+    Ok(Json(
+        api.service
+            .set_lane_runway(project.as_deref(), &key, &body(input)?, &scope, &caller)
+            .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct RunwayPath {
+    key: String,
+    action: RunwayVerb,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum RunwayVerb {
+    PhaseDone,
+    Pause,
+    Resume,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RunwayRelay {
+    relayed: Option<String>,
+}
+
+async fn change_runway(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(RunwayPath { key, action }): Path<RunwayPath>,
+    Extension(caller): Extension<Authority>,
+    input: Result<Option<Json<RunwayRelay>>, JsonRejection>,
+) -> Result<Json<LaneRunway>, ApiError> {
+    let relay = input
+        .map_err(|_| ApiError::Invalid)?
+        .and_then(|Json(input)| input.relayed);
+    let action = match (action, relay) {
+        (RunwayVerb::PhaseDone, None) => RunwayAction::PhaseDone,
+        (RunwayVerb::Pause, None) => RunwayAction::Pause,
+        (RunwayVerb::Resume, relayed) => RunwayAction::Resume { relayed },
+        _ => return Err(ApiError::Invalid),
+    };
+    Ok(Json(
+        api.service
+            .change_lane_runway(project.as_deref(), &key, action, &scope, &caller)
+            .await?,
+    ))
 }
 
 async fn lane_status(

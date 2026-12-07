@@ -47,14 +47,15 @@ pub enum Answer {
 impl Question {
     /// The CLI answer accepted for this question, following the task reference.
     #[must_use]
-    pub const fn answer_form(&self) -> &'static str {
+    pub const fn answer_form(&self) -> Option<&'static str> {
         match self {
             Self::Repair(Repair::MergeUnanswered | Repair::MergeReceiptContradicted)
-            | Self::Retry { .. } => "retry",
-            Self::Work { .. } | Self::Repair(_) => "work TEXT",
-            Self::Allowance { .. } => "extend",
-            Self::Accept { .. } => "accept HEAD REASON",
-            Self::BatchExceptions { .. } => "accept HEAD REASON | work TEXT",
+            | Self::Retry { .. } => Some("retry"),
+            Self::DirtyReview { .. } => None,
+            Self::Work { .. } | Self::Repair(_) => Some("work TEXT"),
+            Self::Allowance { .. } => Some("extend"),
+            Self::Accept { .. } => Some("accept HEAD REASON"),
+            Self::BatchExceptions { .. } => Some("accept HEAD REASON | work TEXT"),
         }
     }
 }
@@ -66,6 +67,7 @@ pub enum CommandError {
     MergeAuthorityRequired,
     MergedHeadRequired,
     AnswerDoesNotMatch,
+    DirtyReviewNeedsMove,
     ExpectedAnswer(&'static str),
     AcceptanceReasonRequired,
     OperatorRequired,
@@ -100,6 +102,7 @@ impl fmt::Display for CommandError {
             Self::MergeAuthorityRequired => "the current PR head needs approval or acceptance",
             Self::MergedHeadRequired => "the current PR head needs a confirmed merge",
             Self::AnswerDoesNotMatch => "the answer does not match the current question",
+            Self::DirtyReviewNeedsMove => "preserve or clean the checkout, then use nucleus move REF reviewing (with --shard for a batch)",
             Self::ExpectedAnswer(form) => {
                 return write!(
                     formatter,
@@ -494,6 +497,7 @@ impl Task {
                 input: inputs.input,
                 review_head,
                 scratch: inputs.scratch,
+                scratch_root_id: None,
                 profile,
                 subscription_group: Some(group),
             },
@@ -738,6 +742,7 @@ impl Task {
         launch.credential = CredentialDigest(Sha256::digest(bearer.as_bytes()).into());
         launch.input = inputs.input;
         launch.scratch = inputs.scratch;
+        launch.scratch_root_id = None;
         self.threads.bind(&launch);
         if let Some(path) = &prior.launch.scratch {
             self.threads
@@ -803,6 +808,13 @@ impl Task {
                 self.threads.settled_scratch.as_deref(),
             )
         })
+    }
+
+    /// Record the Barge root identifier bound to the reserved run's scratch directory.
+    pub fn set_run_scratch_root_id(&mut self, root_id: String) {
+        if let Some(run) = &mut self.run {
+            run.launch.scratch_root_id = Some(root_id);
+        }
     }
 
     /// The immutable run instance whose review was applied to the task.
@@ -1510,8 +1522,9 @@ impl Task {
                 });
             }
             _ => {
-                return Err(CommandError::ExpectedAnswer(
-                    question.question.answer_form(),
+                return Err(question.question.answer_form().map_or(
+                    CommandError::DirtyReviewNeedsMove,
+                    CommandError::ExpectedAnswer,
                 ));
             }
         }

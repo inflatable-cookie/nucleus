@@ -5,7 +5,10 @@ import {
   projectActivityRows,
 } from "../../shared/project-activity";
 import type { Project, leadBoard } from "../../shared/contracts";
-import { batchShardViewSchema, batchSummarySchema } from "../../shared/schema/batch";
+import {
+  batchShardViewSchema,
+  batchSummarySchema,
+} from "../../shared/schema/batch";
 import {
   useInfiniteQuery,
   useQuery,
@@ -63,6 +66,9 @@ const repair = z.enum([
 ]);
 
 const question = z.union([
+  z.object({
+    dirty_review: z.object({ paths: z.string(), recovery: z.string() }),
+  }),
   z.object({
     work: z.object({ prompt: z.string(), options: z.array(z.string()) }),
   }),
@@ -671,12 +677,22 @@ export function createPushInvalidator(client: QueryClient) {
       if (waiting.has(query.queryHash)) continue;
       // Plans publish project results as they arrive. Restart their aggregate
       // read immediately, coalescing pushes while cancellation settles.
-      if (query.queryKey[1] === "plans" && query.state.fetchStatus === "fetching") {
+      if (
+        query.queryKey[1] === "plans" &&
+        query.state.fetchStatus === "fetching"
+      ) {
         waiting.add(query.queryHash);
-        void client.cancelQueries({ queryKey: query.queryKey, exact: true }, { revert: false, silent: true })
+        void client
+          .cancelQueries(
+            { queryKey: query.queryKey, exact: true },
+            { revert: false, silent: true },
+          )
           .then(() => {
             waiting.delete(query.queryHash);
-            return client.invalidateQueries({ queryKey: query.queryKey, exact: true });
+            return client.invalidateQueries({
+              queryKey: query.queryKey,
+              exact: true,
+            });
           });
         continue;
       }
@@ -719,7 +735,11 @@ export async function listenForRustChanges(
     const attempt = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const stopped = new Promise<never>((_, reject) => {
-      attempt.signal.addEventListener("abort", () => reject(new Error("Stream stopped")), { once: true });
+      attempt.signal.addEventListener(
+        "abort",
+        () => reject(new Error("Stream stopped")),
+        { once: true },
+      );
     });
     const stop = () => attempt.abort();
     const resetDeadline = () => {
@@ -730,7 +750,10 @@ export async function listenForRustChanges(
     signal.addEventListener("abort", stop, { once: true });
     resetDeadline();
     try {
-      const response = await Promise.race([boardTransport.events(attempt.signal), stopped]);
+      const response = await Promise.race([
+        boardTransport.events(attempt.signal),
+        stopped,
+      ]);
       if (response.status === 401) {
         board?.connection("expired");
         return;
@@ -875,6 +898,10 @@ const repairPrompts: Record<z.infer<typeof repair>, string> = {
 };
 
 export function rustQuestionText(question: RustQuestion): string {
+  if ("dirty_review" in question) {
+    const { paths, recovery } = question.dirty_review;
+    return `Dirty review checkout. Preserve or clean the changes, then run ${recovery}.\n\n${paths}`;
+  }
   if ("work" in question) return question.work.prompt;
   if ("retry" in question)
     return `The ${question.retry.role} could not finish. Try again?`;

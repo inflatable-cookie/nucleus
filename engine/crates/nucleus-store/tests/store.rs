@@ -19,6 +19,8 @@ use rusqlite::Connection;
 mod numbers;
 #[path = "store/planning.rs"]
 mod planning;
+#[path = "store/runway.rs"]
+mod runway;
 #[path = "store/sequence_execution.rs"]
 mod sequence_execution;
 

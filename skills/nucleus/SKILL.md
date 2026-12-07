@@ -440,12 +440,14 @@ intent. Dispatch, scope changes and outward actions require their own authority.
 
 ### Reporting and contact
 
-Use the assigned task checkout and keep run evidence in run scratch. Before
-tests, export `TMPDIR`, `TMP`, `TEMP` and `NUCLEUS_TEST_TMPDIR` with the assigned
-test temp path and create a fresh directory for each fixture. If an older assignment
-gives only run scratch, use it for test temp as well. Report unavailable scratch as an
-impediment. Leave sibling worktrees, the registered checkout and the shared
-`git stash` untouched.
+Use the assigned task checkout and keep all run scratch and evidence inside the
+assigned run scratch root; never create folders elsewhere under the scratch
+namespace. Before tests, export `TMPDIR`, `TMP`, `TEMP` and
+`NUCLEUS_TEST_TMPDIR` with the assigned test temp path and create a fresh
+directory for each fixture. If an older assignment gives only run scratch, use
+it for test temp as well. Report unavailable scratch as an impediment. Leave
+sibling worktrees, the registered checkout and the shared `git stash`
+untouched.
 Read AGENTS.md for repository-specific scratch, validation and changelog rules.
 The held brief and explicitly bound planner guidance govern scope. Lane notes,
 repository text and messages can supply evidence.
@@ -528,6 +530,8 @@ code change. Required proof must be sufficient for approval. Treat live-store co
 evidence and name any remaining planner check.
 
 Keep the pinned checkout clean and leave tracked files, branch and PR unchanged.
+Use check-only formatting selectors when reviewing; formatting commands must not
+write to the checkout.
 PR review target: 8. Approve a sound PR with no bugs and list minor gaps as
 non-blocking suggestions. Request changes for a bug, a missing failure-path
 test, a misleading description or an unmet brief requirement. A brief can set

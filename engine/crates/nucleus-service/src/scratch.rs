@@ -17,10 +17,18 @@ use crate::{
 use nucleus_store::planning::Lane;
 
 mod barge_cli;
+mod run_root;
 mod test_temp;
+#[cfg(not(test))]
+pub(super) use run_root::task_id_from_instance;
+pub(super) use run_root::{
+    ReclaimReport, RunScratch, RunScratchCursor, prepare_run_scratch, sweep_run_scratch,
+};
 pub(super) use test_temp::{TestTemp, prepare_test_temp, recover_test_temp, volume_present};
 #[cfg(not(test))]
 pub(super) use test_temp::{collect_released_test_temp, release_test_temp};
+
+pub(super) const RUN_CLAIM_MARKER: &str = ".nucleus-run";
 
 pub(super) fn relative_path(instance: &str) -> PathBuf {
     let digest = Sha256::digest(instance.as_bytes());
@@ -51,11 +59,16 @@ pub(super) fn allocate(
     directory: &Path,
 ) -> Result<(), ServiceError> {
     let relative = relative_path(instance);
-    if root.path().join(&relative) != directory {
-        return Err(ServiceError::Ticket);
+    if root.path().join(&relative) == directory {
+        root.ensure_child(&relative)?;
+        return claim(directory, instance);
     }
-    root.ensure_child(&relative)?;
-    claim(directory, instance)
+    if run_root::read_lease(root, instance)?.is_some_and(|leased| leased.path == directory)
+        && directory.is_dir()
+    {
+        return claim(directory, instance);
+    }
+    Err(ServiceError::Ticket)
 }
 
 pub(super) fn write_prompt_size(
@@ -87,24 +100,18 @@ pub(super) fn write_prompt_size(
 }
 
 pub(super) fn materialize_lane_documents(
-    root: &StorageDirectory,
-    instance: &str,
+    directory: &Path,
     pins: &[Lane],
 ) -> Result<(), ServiceError> {
     if pins.is_empty() {
         return Ok(());
     }
-    let relative = relative_path(instance);
-    root.ensure_child(&relative.join("lane-documents"))?;
-    let directory = root.path().join(relative);
+    let lane_dir = directory.join("lane-documents");
+    fs::create_dir_all(&lane_dir)?;
+    fs::set_permissions(&lane_dir, fs::Permissions::from_mode(0o700))?;
     for pin in pins {
         let path = directory.join(lane_document_path(&pin.key));
-        write_owned(
-            &directory.join("lane-documents"),
-            &path,
-            pin.document.document.as_bytes(),
-            0o444,
-        )?;
+        write_owned(&lane_dir, &path, pin.document.document.as_bytes(), 0o444)?;
     }
     Ok(())
 }
@@ -126,8 +133,8 @@ pub(super) fn write_owned(
 
 // A short digest can collide. A no-clobber claim permits a retry of this
 // reservation without ever handing the same directory to a different run.
-fn claim(directory: &Path, instance: &str) -> Result<(), ServiceError> {
-    let marker = directory.join(".nucleus-run");
+pub(super) fn claim(directory: &Path, instance: &str) -> Result<(), ServiceError> {
+    let marker = directory.join(RUN_CLAIM_MARKER);
     let mut file = tempfile::NamedTempFile::new_in(directory)?;
     file.write_all(instance.as_bytes())?;
     nucleus_core::durability::sync_all(file.as_file())?;

@@ -14,8 +14,20 @@ import { waitFor } from "./support/budgets";
 import type { RustTaskDetail } from "../client/web/rust-board";
 
 import {
-  HOUR, MINUTE, card, engineTask, head, mergeCommit, now, prUrl, pushed, review, steps, work,
-  type Fixture, type Step,
+  HOUR,
+  MINUTE,
+  card,
+  engineTask,
+  head,
+  mergeCommit,
+  now,
+  prUrl,
+  pushed,
+  review,
+  steps,
+  work,
+  type Fixture,
+  type Step,
 } from "./support/rust-task-detail-fixtures";
 
 const opened: string[] = [];
@@ -33,7 +45,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   const before = path.match(/[?&]before=(\d+)/)?.[1];
   const key = path.replace(/\?.*$/, "") + (before ? `?before=${before}` : "");
-  if (!responses.has(key)) return Response.json({ error: "missing" }, { status: 404 });
+  if (!responses.has(key))
+    return Response.json({ error: "missing" }, { status: 404 });
   return Response.json(responses.get(key));
 }) as typeof fetch;
 
@@ -46,9 +59,18 @@ const load = () => {
   return dialog;
 };
 const colors = {
-  accent: "#346cf1", accentForeground: "#ffffff", surface0: "#000000", surface1: "#111111", surface2: "#1c1c1c",
-  border: "#333333", foreground: "#f5f5f5", foregroundMuted: "#818181", foregroundLabel: "#8f8f8f",
-  statusSuccess: "#19bc7d", statusWarning: "#e8a33d", statusDanger: "#ef5b5b",
+  accent: "#346cf1",
+  accentForeground: "#ffffff",
+  surface0: "#000000",
+  surface1: "#111111",
+  surface2: "#1c1c1c",
+  border: "#333333",
+  foreground: "#f5f5f5",
+  foregroundMuted: "#818181",
+  foregroundLabel: "#8f8f8f",
+  statusSuccess: "#19bc7d",
+  statusWarning: "#e8a33d",
+  statusDanger: "#ef5b5b",
 } as never;
 
 const mounted: Array<() => void> = [];
@@ -62,7 +84,9 @@ async function open(id: string, fixture: Fixture) {
   responses.set(`/tasks/${id}`, detail);
   responses.set(`/tasks/${id}/next`, next);
   responses.set(`/tasks/${id}/history`, history);
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   const h = React.createElement;
   const ui = mount(
     h(QueryClientProvider, {
@@ -70,7 +94,11 @@ async function open(id: string, fixture: Fixture) {
       children: h(RustTaskDialog, {
         id,
         summary: undefined,
-        project: () => ({ name: "Board Fixture", key: "board-fixture", badge: null }),
+        project: () => ({
+          name: "Board Fixture",
+          key: "board-fixture",
+          badge: null,
+        }),
         inline: true,
         c: colors,
         onClose: () => {},
@@ -83,23 +111,59 @@ async function open(id: string, fixture: Fixture) {
     ui.update(h(React.Fragment));
     client.clear();
   });
-  await waitFor(() => Boolean(ui.query("Progress")) && !ui.text().includes("Loading task"), 5000, `${id} loads`);
-  await waitFor(() => Boolean(ui.query(/^Step /)) && (fixture.commands.length === 0 || Boolean(ui.query("Brief, collapsed") || ui.query("Brief, expanded"))), 5000, `${id} settles`);
+  await waitFor(
+    () => Boolean(ui.query("Progress")) && !ui.text().includes("Loading task"),
+    5000,
+    `${id} loads`,
+  );
+  await waitFor(
+    () =>
+      Boolean(ui.query(/^Step /)) &&
+      (fixture.commands.length === 0 ||
+        Boolean(ui.query("Brief, collapsed") || ui.query("Brief, expanded"))),
+    5000,
+    `${id} settles`,
+  );
   await new Promise((resolve) => setTimeout(resolve, 30));
   return { ui, client, detail };
 }
 
 const segments = (ui: ReturnType<typeof mount>) =>
-  ui.all(/^(Queued|Working|Review|Merge|Close)( round \d+)? · /).map((node) => node.props.accessibilityLabel as string);
+  ui
+    .all(/^(Queued|Working|Review|Merge|Close)( round \d+)? · /)
+    .map((node) => node.props.accessibilityLabel as string);
 /** Each segment's fill and tone, in order: "solid success", "wait warning", "track muted". */
 const looks = (ui: ReturnType<typeof mount>) =>
-  ui.all(/^(Queued|Working|Review|Merge|Close)( round \d+)? · /).map((node) => String(node.props.testID).replace(/^segment /, ""));
+  ui
+    .all(/^(Queued|Working|Review|Merge|Close)( round \d+)? · /)
+    .map((node) => String(node.props.testID).replace(/^segment /, ""));
 const panel = (ui: ReturnType<typeof mount>) =>
-  ["Planner question", "Your decision", "Needs attention", "Declined", "Held", "Report ready"].filter((name) => ui.query(name));
+  [
+    "Planner question",
+    "Your decision",
+    "Needs attention",
+    "Declined",
+    "Held",
+    "Report ready",
+  ].filter((name) => ui.query(name));
 const actions = (ui: ReturnType<typeof mount>) =>
-  ["Promoted", "Hold", "Move, Move", "Done", "Cancel", "Recheck", "Release", "Amend", "Open answer"].filter((name) => ui.query(name));
+  [
+    "Promoted",
+    "Hold",
+    "Move, Move",
+    "Done",
+    "Cancel",
+    "Recheck",
+    "Release",
+    "Amend",
+    "Open answer",
+  ].filter((name) => ui.query(name));
 
-const done = (key: string, entered: number, left: number): Step => ({ key, state: "done", visits: [{ enteredAtMs: entered, leftAtMs: left }] });
+const done = (key: string, entered: number, left: number): Step => ({
+  key,
+  state: "done",
+  visits: [{ enteredAtMs: entered, leftAtMs: left }],
+});
 const baseCommands = [
   { name: "cancel", preflight: "ready" },
   { name: "amend", preflight: "ready" },
@@ -111,16 +175,38 @@ const baseCommands = [
 
 test("working: no panel, a live round, the worker's activity and routine actions", async () => {
   const { ui } = await open("working", {
-    phase: "working", stateLabel: "Working", attention: "active",
+    phase: "working",
+    stateLabel: "Working",
+    attention: "active",
     steps: steps(
       done("queued", now - 18 * HOUR, now - 51 * MINUTE),
-      { key: "working", state: "current", activeSinceMs: now - 51 * MINUTE, visits: [{ enteredAtMs: now - 51 * MINUTE, leftAtMs: null }] },
-      { key: "review", state: "todo" }, { key: "merge", state: "todo" }, { key: "close", state: "todo" },
+      {
+        key: "working",
+        state: "current",
+        activeSinceMs: now - 51 * MINUTE,
+        visits: [{ enteredAtMs: now - 51 * MINUTE, leftAtMs: null }],
+      },
+      { key: "review", state: "todo" },
+      { key: "merge", state: "todo" },
+      { key: "close", state: "todo" },
     ),
-    cards: [card("worker", 1, { startedAtMs: now - 51 * MINUTE, ended: false, activity: "Running engine tests" })],
+    cards: [
+      card("worker", 1, {
+        startedAtMs: now - 51 * MINUTE,
+        ended: false,
+        activity: "Running engine tests",
+      }),
+    ],
     run: {
-      role: "worker", thread: "worker-thread", instance: "task-fixture-run-worker-1", purpose: "Move lesson exports",
-      reservedAt: now - 51 * MINUTE, lastSendAt: now - 51 * MINUTE, reviewHead: null, reported: false, revoked: false,
+      role: "worker",
+      thread: "worker-thread",
+      instance: "task-fixture-run-worker-1",
+      purpose: "Move lesson exports",
+      reservedAt: now - 51 * MINUTE,
+      lastSendAt: now - 51 * MINUTE,
+      reviewHead: null,
+      reported: false,
+      revoked: false,
       activity: { label: "Running engine tests", startedAt: now - 2 * MINUTE },
     },
     commands: baseCommands,
@@ -129,17 +215,39 @@ test("working: no panel, a live round, the worker's activity and routine actions
   assert.deepEqual(segments(ui), [
     "Queued · complete",
     "Working round 1 · in progress",
-    "Review · not started", "Merge · not started", "Close · not started",
+    "Review · not started",
+    "Merge · not started",
+    "Close · not started",
   ]);
-  assert.deepEqual(looks(ui), ["solid success", "solid accent", "track muted", "track muted", "track muted"]);
-  assert.equal(ui.query("Batch progress"), undefined, "non-batch task detail keeps its existing Progress card");
-  assert.match(ui.get(/^Step Queued:/).props.accessibilityLabel, /^Step Queued: done · 17h 9m$/);
-  assert.match(ui.get(/^Step Working:/).props.accessibilityLabel, /^Step Working: current · 5[01]m \d+s$/);
+  assert.deepEqual(looks(ui), [
+    "solid success",
+    "solid accent",
+    "track muted",
+    "track muted",
+    "track muted",
+  ]);
+  assert.equal(
+    ui.query("Batch progress"),
+    undefined,
+    "non-batch task detail keeps its existing Progress card",
+  );
+  assert.match(
+    ui.get(/^Step Queued:/).props.accessibilityLabel,
+    /^Step Queued: done · 17h 9m$/,
+  );
+  assert.match(
+    ui.get(/^Step Working:/).props.accessibilityLabel,
+    /^Step Working: current · 5[01]m \d+s$/,
+  );
   assert.match(ui.text(), /Running engine tests/);
   assert.match(ui.text(), /fixture-worker-model/);
   assert.match(ui.text(), /51m \/ 3h/);
   assert.ok(ui.query("Open worker thread"), "the role links its thread");
-  assert.doesNotMatch(ui.text(), /worker-thread|codex-fixture/, "no raw thread IDs or host internals");
+  assert.doesNotMatch(
+    ui.text(),
+    /worker-thread|codex-fixture/,
+    "no raw thread IDs or host internals",
+  );
   assert.deepEqual(actions(ui), ["Hold", "Move, Move", "Cancel", "Amend"]);
   assert.match(ui.text(), /board-fixture#233/);
   assert.match(ui.text(), /Fixture task working/);
@@ -149,35 +257,94 @@ test("working: no panel, a live round, the worker's activity and routine actions
 test("batch Progress card shows aggregate state and per-shard status with an opened PR link", async () => {
   const pr = "https://github.com/example/board-fixture/pull/234";
   const { ui } = await open("batch", {
-    phase: "working", stateLabel: "Working", attention: "active",
+    phase: "working",
+    stateLabel: "Working",
+    attention: "active",
     steps: steps(
       done("queued", now - 3 * HOUR, now - 2 * HOUR),
       { key: "working", state: "current", activeSinceMs: now - 2 * HOUR },
-      { key: "review", state: "todo" }, { key: "merge", state: "todo" }, { key: "close", state: "todo" },
+      { key: "review", state: "todo" },
+      { key: "merge", state: "todo" },
+      { key: "close", state: "todo" },
     ),
     batch: {
-      shardCount: 3, totalItems: 12, doneItems: 6, failedItems: 2, reviewMode: "wave",
-      pending: 1, leased: 1, done: 5, approved: 1, failed: 2, skipped: 2,
+      shardCount: 3,
+      totalItems: 12,
+      doneItems: 6,
+      failedItems: 2,
+      reviewMode: "wave",
+      pending: 1,
+      leased: 1,
+      done: 5,
+      approved: 1,
+      failed: 2,
+      skipped: 2,
     },
     shards: [
       {
-        shardIndex: 0, phase: "working", currentWave: 2, reviewedWave: 1,
-        reviewedHead: null, head: null, pr: null,
-        itemCounts: { pending: 1, leased: 1, done: 2, approved: 0, failed: 0, skipped: 0 },
-        activeRole: "worker", waitReason: "running", question: null,
+        shardIndex: 0,
+        phase: "working",
+        currentWave: 2,
+        reviewedWave: 1,
+        reviewedHead: null,
+        head: null,
+        pr: null,
+        itemCounts: {
+          pending: 1,
+          leased: 1,
+          done: 2,
+          approved: 0,
+          failed: 0,
+          skipped: 0,
+        },
+        activeRole: "worker",
+        waitReason: "running",
+        question: null,
       },
       {
-        shardIndex: 1, phase: "blocked", currentWave: 1, reviewedWave: 1,
-        reviewedHead: "b".repeat(40), head: "b".repeat(40), pr: { url: pr, head: "b".repeat(40) },
-        itemCounts: { pending: 0, leased: 0, done: 1, approved: 0, failed: 2, skipped: 1 },
-        activeRole: null, waitReason: "question",
-        question: { work: { prompt: "Retry these failures?", options: ["Retry", "Leave failed"] } },
+        shardIndex: 1,
+        phase: "blocked",
+        currentWave: 1,
+        reviewedWave: 1,
+        reviewedHead: "b".repeat(40),
+        head: "b".repeat(40),
+        pr: { url: pr, head: "b".repeat(40) },
+        itemCounts: {
+          pending: 0,
+          leased: 0,
+          done: 1,
+          approved: 0,
+          failed: 2,
+          skipped: 1,
+        },
+        activeRole: null,
+        waitReason: "question",
+        question: {
+          work: {
+            prompt: "Retry these failures?",
+            options: ["Retry", "Leave failed"],
+          },
+        },
       },
       {
-        shardIndex: 2, phase: "done", currentWave: 2, reviewedWave: 2,
-        reviewedHead: "c".repeat(40), head: "c".repeat(40), pr: null,
-        itemCounts: { pending: 0, leased: 0, done: 2, approved: 1, failed: 0, skipped: 1 },
-        activeRole: null, waitReason: null, question: null,
+        shardIndex: 2,
+        phase: "done",
+        currentWave: 2,
+        reviewedWave: 2,
+        reviewedHead: "c".repeat(40),
+        head: "c".repeat(40),
+        pr: null,
+        itemCounts: {
+          pending: 0,
+          leased: 0,
+          done: 2,
+          approved: 1,
+          failed: 0,
+          skipped: 1,
+        },
+        activeRole: null,
+        waitReason: null,
+        question: null,
       },
     ],
     commands: baseCommands,
@@ -186,10 +353,18 @@ test("batch Progress card shows aggregate state and per-shard status with an ope
   assert.ok(ui.query("Batch progress"));
   assert.match(ui.text(), /3 shards · Wave review/);
   assert.match(ui.text(), /6\/12 items/);
-  assert.ok(ui.query("Batch items: Done \/ approved 6, Skipped 2, Failed 2, Leased \/ pending 2"));
+  assert.ok(
+    ui.query(
+      "Batch items: Done \/ approved 6, Skipped 2, Failed 2, Leased \/ pending 2",
+    ),
+  );
   assert.ok(ui.query("Shard status, 3 shards"));
-  assert.ok(ui.query(/^Shard 0: Working, wave 2, reviewed wave 1, Worker active/));
-  assert.ok(ui.query(/^Shard 1: Blocked, wave 1, reviewed wave 1, Open question/));
+  assert.ok(
+    ui.query(/^Shard 0: Working, wave 2, reviewed wave 1, Worker active/),
+  );
+  assert.ok(
+    ui.query(/^Shard 1: Blocked, wave 1, reviewed wave 1, Open question/),
+  );
   assert.match(ui.text(), /Items · 1 done · 2 failed · 1 skipped/);
   assert.match(ui.text(), /Shard 2/);
 
@@ -202,65 +377,157 @@ test("batch Progress card shows aggregate state and per-shard status with an ope
 });
 
 test("planner question: a warning panel with the Answer form collapsed, then answered", async () => {
-  const question = { work: { prompt: "Delete the v1 importer now, or keep it behind a flag?", options: ["Delete it now", "Keep it behind the flag"] } };
+  const question = {
+    work: {
+      prompt: "Delete the v1 importer now, or keep it behind a flag?",
+      options: ["Delete it now", "Keep it behind the flag"],
+    },
+  };
   const { ui } = await open("question", {
-    phase: "working", stateLabel: "Working · planner", attention: "attention", wait: "question",
-    stateSinceMs: now - 14 * MINUTE, question,
+    phase: "working",
+    stateLabel: "Working · planner",
+    attention: "attention",
+    wait: "question",
+    stateSinceMs: now - 14 * MINUTE,
+    question,
     steps: steps(
       done("queued", now - 3 * HOUR, now - 2 * HOUR - 4 * MINUTE),
-      { key: "working", state: "current", tone: "warning", elapsedMs: 110 * MINUTE },
-      { key: "review", state: "todo" }, { key: "merge", state: "todo" }, { key: "close", state: "todo" },
+      {
+        key: "working",
+        state: "current",
+        tone: "warning",
+        elapsedMs: 110 * MINUTE,
+      },
+      { key: "review", state: "todo" },
+      { key: "merge", state: "todo" },
+      { key: "close", state: "todo" },
     ),
-    cards: [card("worker", 1, {
-      startedAtMs: now - 124 * MINUTE, endedAtMs: now - 14 * MINUTE, elapsedMs: 110 * MINUTE,
-      outcome: { kind: "question", question },
-    })],
+    cards: [
+      card("worker", 1, {
+        startedAtMs: now - 124 * MINUTE,
+        endedAtMs: now - 14 * MINUTE,
+        elapsedMs: 110 * MINUTE,
+        outcome: { kind: "question", question },
+      }),
+    ],
     commands: [...baseCommands, { name: "answer", preflight: "ready" }],
-    history: [{ sequence: 4, content: { at: now - 14 * MINUTE }, presentation: [{ kind: "question", question }] }],
+    history: [
+      {
+        sequence: 4,
+        content: { at: now - 14 * MINUTE },
+        presentation: [{ kind: "question", question }],
+      },
+    ],
   });
   assert.deepEqual(panel(ui), ["Planner question"]);
   assert.match(ui.text(), /Delete the v1 importer now/);
-  assert.deepEqual(segments(ui).slice(1, 2), ["Working round 1 · asked a question"]);
+  assert.deepEqual(segments(ui).slice(1, 2), [
+    "Working round 1 · asked a question",
+  ]);
   assert.deepEqual(looks(ui).slice(1, 2), ["wait warning"]);
-  assert.match(ui.get(/^Step Working:/).props.accessibilityLabel, /^Step Working: current · waiting 14m \d+s · 1h 50m$/);
-  assert.deepEqual(actions(ui), ["Hold", "Move, Move", "Cancel", "Amend", "Open answer"]);
-  assert.equal(ui.query("Option, Option"), undefined, "the form starts collapsed");
-  assert.ok(ui.query("Activity, collapsed"), "activity collapses while someone must act");
+  assert.match(
+    ui.get(/^Step Working:/).props.accessibilityLabel,
+    /^Step Working: current · waiting 14m \d+s · 1h 50m$/,
+  );
+  assert.deepEqual(actions(ui), [
+    "Hold",
+    "Move, Move",
+    "Cancel",
+    "Amend",
+    "Open answer",
+  ]);
+  assert.equal(
+    ui.query("Option, Option"),
+    undefined,
+    "the form starts collapsed",
+  );
+  assert.ok(
+    ui.query("Activity, collapsed"),
+    "activity collapses while someone must act",
+  );
 
   ui.press("Open answer");
   ui.press("Option, Option");
   ui.press("Option: Keep it behind the flag");
   ui.press("Answer");
-  await waitFor(() => posts.some(({ path }) => path === "/tasks/question/commands"), 5000, "answer posted");
-  assert.deepEqual(posts.find(({ path }) => path === "/tasks/question/commands")?.command, {
-    answer: { work: "Keep it behind the flag" },
-  });
+  await waitFor(
+    () => posts.some(({ path }) => path === "/tasks/question/commands"),
+    5000,
+    "answer posted",
+  );
+  assert.deepEqual(
+    posts.find(({ path }) => path === "/tasks/question/commands")?.command,
+    {
+      answer: { work: "Keep it behind the flag" },
+    },
+  );
 });
 
 test("changes on round 2: Review stays lit amber, the PR card shows the latest findings", async () => {
   const { ui } = await open("changes", {
-    phase: "working", stateLabel: "Changes", attention: "active", reviewRound: 2,
+    phase: "working",
+    stateLabel: "Changes",
+    attention: "active",
+    reviewRound: 2,
     steps: steps(
       done("queued", now - 9 * HOUR, now - 9 * HOUR + 7 * MINUTE),
       {
-        key: "working", state: "current", activeSinceMs: now - 12 * MINUTE,
-        visits: [{ enteredAtMs: now - 9 * HOUR, leftAtMs: now - 6 * HOUR }, { enteredAtMs: now - 12 * MINUTE, leftAtMs: null }],
+        key: "working",
+        state: "current",
+        activeSinceMs: now - 12 * MINUTE,
+        visits: [
+          { enteredAtMs: now - 9 * HOUR, leftAtMs: now - 6 * HOUR },
+          { enteredAtMs: now - 12 * MINUTE, leftAtMs: null },
+        ],
       },
-      { key: "review", state: "todo" }, { key: "merge", state: "todo" }, { key: "close", state: "todo" },
+      { key: "review", state: "todo" },
+      { key: "merge", state: "todo" },
+      { key: "close", state: "todo" },
     ),
     cards: [
-      card("worker", 1, { startedAtMs: now - 9 * HOUR, endedAtMs: now - 7 * HOUR, elapsedMs: 132 * MINUTE, outcome: work(false) }),
-      card("reviewer", 1, { startedAtMs: now - 7 * HOUR, endedAtMs: now - 6 * HOUR, elapsedMs: 41 * MINUTE,
-        outcome: review("changes", "Stored export jobs have no migration.", ["No migration for stored export jobs"]) }),
-      card("worker", 2, { startedAtMs: now - 3 * HOUR, endedAtMs: now - 2 * HOUR, elapsedMs: 48 * MINUTE, outcome: work(true) }),
-      card("reviewer", 2, { startedAtMs: now - HOUR, endedAtMs: now - 20 * MINUTE, elapsedMs: 37 * MINUTE,
-        outcome: review("changes", "The retry path still writes the legacy header.", [
-          "Retry path still writes the legacy header", "Envelope size guard measures characters, not bytes",
-        ]) }),
+      card("worker", 1, {
+        startedAtMs: now - 9 * HOUR,
+        endedAtMs: now - 7 * HOUR,
+        elapsedMs: 132 * MINUTE,
+        outcome: work(false),
+      }),
+      card("reviewer", 1, {
+        startedAtMs: now - 7 * HOUR,
+        endedAtMs: now - 6 * HOUR,
+        elapsedMs: 41 * MINUTE,
+        outcome: review("changes", "Stored export jobs have no migration.", [
+          "No migration for stored export jobs",
+        ]),
+      }),
+      card("worker", 2, {
+        startedAtMs: now - 3 * HOUR,
+        endedAtMs: now - 2 * HOUR,
+        elapsedMs: 48 * MINUTE,
+        outcome: work(true),
+      }),
+      card("reviewer", 2, {
+        startedAtMs: now - HOUR,
+        endedAtMs: now - 20 * MINUTE,
+        elapsedMs: 37 * MINUTE,
+        outcome: review(
+          "changes",
+          "The retry path still writes the legacy header.",
+          [
+            "Retry path still writes the legacy header",
+            "Envelope size guard measures characters, not bytes",
+          ],
+        ),
+      }),
       card("worker", 3, { startedAtMs: now - 12 * MINUTE, ended: false }),
     ],
     pullRequest: { url: prUrl, head: pushed },
-    verdict: { reviewed: { head: pushed, decision: "changes", summary: "The retry path still writes the legacy header." } },
+    verdict: {
+      reviewed: {
+        head: pushed,
+        decision: "changes",
+        summary: "The retry path still writes the legacy header.",
+      },
+    },
     allowance: { usedMs: 182 * MINUTE, limitMs: 4 * HOUR, exhausted: false },
     commands: baseCommands,
   });
@@ -272,17 +539,34 @@ test("changes on round 2: Review stays lit amber, the PR card shows the latest f
     "Working round 3 · in progress",
     "Review round 1 · changes requested",
     "Review round 2 · changes requested",
-    "Merge · not started", "Close · not started",
+    "Merge · not started",
+    "Close · not started",
   ]);
   assert.deepEqual(looks(ui), [
-    "solid success", "solid success", "solid success", "solid accent", "solid warning", "solid warning", "track muted", "track muted",
+    "solid success",
+    "solid success",
+    "solid success",
+    "solid accent",
+    "solid warning",
+    "solid warning",
+    "track muted",
+    "track muted",
   ]);
-  assert.match(ui.get(/^Step Working:/).props.accessibilityLabel, /^Step Working: current · Round 3 · 1[12]m \d+s$/);
-  assert.equal(ui.get(/^Step Review:/).props.accessibilityLabel, "Step Review: done · Round 2 · 1h 18m");
+  assert.match(
+    ui.get(/^Step Working:/).props.accessibilityLabel,
+    /^Step Working: current · Round 3 · 1[12]m \d+s$/,
+  );
+  assert.equal(
+    ui.get(/^Step Review:/).props.accessibilityLabel,
+    "Step Review: done · Round 2 · 1h 18m",
+  );
   assert.match(ui.text(), /PR #233/);
   assert.match(ui.text(), /Changes requested/);
   assert.match(ui.text(), /Envelope size guard measures characters, not bytes/);
-  assert.ok(ui.query("Round 1 · changes requested"), "earlier rounds sit collapsed");
+  assert.ok(
+    ui.query("Round 1 · changes requested"),
+    "earlier rounds sit collapsed",
+  );
   assert.doesNotMatch(ui.text(), /No migration for stored export jobs/);
   assert.ok(ui.query("Open reviewer thread"));
   assert.deepEqual(actions(ui), ["Hold", "Move, Move", "Cancel", "Amend"]);
@@ -291,30 +575,61 @@ test("changes on round 2: Review stays lit amber, the PR card shows the latest f
 test("merging with checks pending: a drifting merge step and the wait line, no panel", async () => {
   const { ui } = await open("merging", {
     // As the engine serves it: the checks wait carries no sentence of its own.
-    phase: "merging", stateLabel: "Merging · checks", attention: "waiting", wait: "checks_pending",
+    phase: "merging",
+    stateLabel: "Merging · checks",
+    attention: "waiting",
+    wait: "checks_pending",
     nextCheckAt: now + 4 * MINUTE,
     steps: steps(
       done("queued", now - HOUR, now - 58 * MINUTE),
       { key: "working", state: "done", elapsedMs: 46 * MINUTE },
       { key: "review", state: "done", elapsedMs: 21 * MINUTE },
-      { key: "merge", state: "current", visits: [{ enteredAtMs: now - 8 * MINUTE, leftAtMs: null }] },
+      {
+        key: "merge",
+        state: "current",
+        visits: [{ enteredAtMs: now - 8 * MINUTE, leftAtMs: null }],
+      },
       { key: "close", state: "todo" },
     ),
     cards: [
       card("worker", 1, { elapsedMs: 46 * MINUTE, outcome: work(false) }),
-      card("reviewer", 1, { elapsedMs: 21 * MINUTE, outcome: review("approve", "Pins the wire and updates both call sites.") }),
+      card("reviewer", 1, {
+        elapsedMs: 21 * MINUTE,
+        outcome: review(
+          "approve",
+          "Pins the wire and updates both call sites.",
+        ),
+      }),
     ],
     pullRequest: { url: prUrl, head },
-    verdict: { reviewed: { head, decision: "approve", summary: "Pins the wire and updates both call sites." } },
+    verdict: {
+      reviewed: {
+        head,
+        decision: "approve",
+        summary: "Pins the wire and updates both call sites.",
+      },
+    },
     commands: baseCommands.filter(({ name }) => name !== "amend"),
   });
   assert.deepEqual(panel(ui), []);
   assert.deepEqual(segments(ui), [
-    "Queued · complete", "Working round 1 · work submitted", "Review round 1 · approved",
-    "Merge · in progress", "Close · not started",
+    "Queued · complete",
+    "Working round 1 · work submitted",
+    "Review round 1 · approved",
+    "Merge · in progress",
+    "Close · not started",
   ]);
-  assert.deepEqual(looks(ui), ["solid success", "solid success", "solid success", "wait accent", "track muted"]);
-  assert.match(ui.get(/^Step Merge:/).props.accessibilityLabel, /^Step Merge: current · [78]m \d+s$/);
+  assert.deepEqual(looks(ui), [
+    "solid success",
+    "solid success",
+    "solid success",
+    "wait accent",
+    "track muted",
+  ]);
+  assert.match(
+    ui.get(/^Step Merge:/).props.accessibilityLabel,
+    /^Step Merge: current · [78]m \d+s$/,
+  );
   assert.match(ui.text(), /Waiting for required checks/);
   assert.match(ui.text(), /Next check/);
   assert.match(ui.text(), /Approved/);
@@ -324,46 +639,98 @@ test("merging with checks pending: a drifting merge step and the wait line, no p
 test("done: the merged PR comes first, steps are complete and there is no footer", async () => {
   const finished = now - 2 * HOUR;
   const { ui } = await open("done", {
-    phase: "done", stateLabel: "Done", attention: "finished", finishedAtMs: finished, stateSinceMs: finished,
+    phase: "done",
+    stateLabel: "Done",
+    attention: "finished",
+    finishedAtMs: finished,
+    stateSinceMs: finished,
     steps: steps(
       done("queued", now - 5 * HOUR, now - 5 * HOUR + 22 * MINUTE),
       { key: "working", state: "done", elapsedMs: 91 * MINUTE },
       { key: "review", state: "done", elapsedMs: 52 * MINUTE },
       done("merge", finished - 9 * MINUTE, finished - 6 * MINUTE),
       // A pre-1601 close: its entry time was never recorded.
-      { key: "close", state: "done", visits: [{ enteredAtMs: null, leftAtMs: finished }] },
+      {
+        key: "close",
+        state: "done",
+        visits: [{ enteredAtMs: null, leftAtMs: finished }],
+      },
     ),
     cards: [
       card("worker", 1, { elapsedMs: 60 * MINUTE, outcome: work(false) }),
-      card("reviewer", 1, { elapsedMs: 30 * MINUTE, outcome: review("changes", "", ["Settings migration leaves the old key readable"]) }),
+      card("reviewer", 1, {
+        elapsedMs: 30 * MINUTE,
+        outcome: review("changes", "", [
+          "Settings migration leaves the old key readable",
+        ]),
+      }),
       card("worker", 2, { elapsedMs: 31 * MINUTE, outcome: work(true) }),
-      card("reviewer", 2, { elapsedMs: 22 * MINUTE, outcome: review("approve", "The command and its migrations are gone.") }),
+      card("reviewer", 2, {
+        elapsedMs: 22 * MINUTE,
+        outcome: review("approve", "The command and its migrations are gone."),
+      }),
     ],
     pullRequest: { url: prUrl, head },
-    verdict: { reviewed: { head, decision: "approve", summary: "The command and its migrations are gone." } },
+    verdict: {
+      reviewed: {
+        head,
+        decision: "approve",
+        summary: "The command and its migrations are gone.",
+      },
+    },
     commands: [],
     history: [
-      { sequence: 9, content: { at: finished }, presentation: [{ kind: "finished", phase: "done" }] },
-      { sequence: 8, content: { at: finished - 6 * MINUTE }, presentation: [{ kind: "merged", commit: mergeCommit }] },
+      {
+        sequence: 9,
+        content: { at: finished },
+        presentation: [{ kind: "finished", phase: "done" }],
+      },
+      {
+        sequence: 8,
+        content: { at: finished - 6 * MINUTE },
+        presentation: [{ kind: "merged", commit: mergeCommit }],
+      },
     ],
   });
-  await waitFor(() => ui.text().includes(mergeCommit.slice(0, 7)), 5000, "merge commit from history");
+  await waitFor(
+    () => ui.text().includes(mergeCommit.slice(0, 7)),
+    5000,
+    "merge commit from history",
+  );
   assert.deepEqual(panel(ui), []);
   assert.deepEqual(segments(ui), [
     "Queued · complete",
-    "Working round 1 · work submitted", "Working round 2 · revision pushed",
-    "Review round 1 · changes requested", "Review round 2 · approved",
-    "Merge · complete", "Close · complete",
+    "Working round 1 · work submitted",
+    "Working round 2 · revision pushed",
+    "Review round 1 · changes requested",
+    "Review round 2 · approved",
+    "Merge · complete",
+    "Close · complete",
   ]);
   assert.deepEqual(looks(ui), [
-    "solid success", "solid success", "solid success", "solid warning", "solid success", "solid success", "solid success",
+    "solid success",
+    "solid success",
+    "solid success",
+    "solid warning",
+    "solid success",
+    "solid success",
+    "solid success",
   ]);
-  assert.equal(ui.get(/^Step Close:/).props.accessibilityLabel, "Step Close: done", "an unrecorded time stays unknown");
-  assert.equal(ui.get(/^Step Review:/).props.accessibilityLabel, "Step Review: done · Round 2 · 52m");
+  assert.equal(
+    ui.get(/^Step Close:/).props.accessibilityLabel,
+    "Step Close: done",
+    "an unrecorded time stays unknown",
+  );
+  assert.equal(
+    ui.get(/^Step Review:/).props.accessibilityLabel,
+    "Step Review: done · Round 2 · 52m",
+  );
   assert.match(ui.text(), /Merged/);
   assert.match(ui.text(), /Approved · round 2/);
   assert.deepEqual(actions(ui), []);
-  const order = ui.all(/^(Pull request|Progress)$/).map((node) => node.props.accessibilityLabel);
+  const order = ui
+    .all(/^(Pull request|Progress)$/)
+    .map((node) => node.props.accessibilityLabel);
   assert.deepEqual(order, ["Pull request", "Progress"]);
 });
 
@@ -373,211 +740,523 @@ const mergeSteps = () =>
     { key: "working", state: "done", elapsedMs: 160 * MINUTE },
     { key: "review", state: "done", elapsedMs: 29 * MINUTE },
     // The engine tones these merge waits as accent; the block reads from the wait and attention.
-    { key: "merge", state: "current", visits: [{ enteredAtMs: now - 47 * MINUTE, leftAtMs: null }] },
+    {
+      key: "merge",
+      state: "current",
+      visits: [{ enteredAtMs: now - 47 * MINUTE, leftAtMs: null }],
+    },
     { key: "close", state: "todo" },
   );
 const mergeCards = () => [
   card("worker", 1, { elapsedMs: 160 * MINUTE, outcome: work(false) }),
-  card("reviewer", 1, { elapsedMs: 29 * MINUTE, outcome: review("approve", "Drops the endpoint.") }),
+  card("reviewer", 1, {
+    elapsedMs: 29 * MINUTE,
+    outcome: review("approve", "Drops the endpoint."),
+  }),
 ];
 
 test("blocked with Recheck: a mechanical merge block leads with Recheck, which posts the version", async () => {
   const { ui } = await open("blocked", {
     // As the engine serves a forge refusal: `external_merge_blocked`, its sentence, and Recheck offered.
-    phase: "merging", stateLabel: "Merging · source", attention: "attention", wait: "external_merge_blocked",
-    waitDetail: "the external merge commit is no longer on the task’s base branch. Use Recheck after the repair.",
-    steps: mergeSteps(), cards: mergeCards(),
+    phase: "merging",
+    stateLabel: "Merging · source",
+    attention: "attention",
+    wait: "external_merge_blocked",
+    waitDetail:
+      "the external merge commit is no longer on the task’s base branch. Use Recheck after the repair.",
+    steps: mergeSteps(),
+    cards: mergeCards(),
     pullRequest: { url: prUrl, head },
-    verdict: { reviewed: { head, decision: "approve", summary: "Drops the endpoint." } },
+    verdict: {
+      reviewed: { head, decision: "approve", summary: "Drops the endpoint." },
+    },
     commands: [...baseCommands, { name: "recheck", preflight: "ready" }],
   });
   assert.deepEqual(panel(ui), ["Needs attention"]);
-  assert.match(ui.text(), /no longer on the task’s base branch\. Use Recheck after the repair\./);
+  assert.match(
+    ui.text(),
+    /no longer on the task’s base branch\. Use Recheck after the repair\./,
+  );
   assert.deepEqual(segments(ui).slice(3, 4), ["Merge · blocked"]);
   assert.deepEqual(looks(ui).slice(3, 4), ["solid danger"]);
-  assert.equal(ui.get("Merge · blocked").props.tabIndex, 0, "round and step evidence is keyboard reachable");
-  assert.match(ui.get(/^Step Merge:/).props.accessibilityLabel, /^Step Merge: current · blocked · 4[78]m \d+s$/);
-  assert.deepEqual(actions(ui), ["Hold", "Move, Move", "Cancel", "Recheck", "Amend"]);
+  assert.equal(
+    ui.get("Merge · blocked").props.tabIndex,
+    0,
+    "round and step evidence is keyboard reachable",
+  );
+  assert.match(
+    ui.get(/^Step Merge:/).props.accessibilityLabel,
+    /^Step Merge: current · blocked · 4[78]m \d+s$/,
+  );
+  assert.deepEqual(actions(ui), [
+    "Hold",
+    "Move, Move",
+    "Cancel",
+    "Recheck",
+    "Amend",
+  ]);
   assert.ok(ui.query("Open pull request"));
   ui.press("Recheck");
-  await waitFor(() => posts.some(({ path }) => path === "/tasks/blocked/commands"), 5000, "recheck posted");
-  assert.deepEqual(posts.find(({ path }) => path === "/tasks/blocked/commands")?.command, { recheck: 7 });
+  await waitFor(
+    () => posts.some(({ path }) => path === "/tasks/blocked/commands"),
+    5000,
+    "recheck posted",
+  );
+  assert.deepEqual(
+    posts.find(({ path }) => path === "/tasks/blocked/commands")?.command,
+    { recheck: 7 },
+  );
 });
 
 test("a repair question is a block with Answer and no Recheck, as the engine offers it", async () => {
   const { ui } = await open("repair", {
     // As the engine serves it: `wait: question`, a warning step, no sentence, and no Recheck.
-    phase: "merging", stateLabel: "Merging · planner", attention: "attention", wait: "question",
-    stateSinceMs: now - 12 * MINUTE, question: { repair: "merge_blocked" },
+    phase: "merging",
+    stateLabel: "Merging · planner",
+    attention: "attention",
+    wait: "question",
+    stateSinceMs: now - 12 * MINUTE,
+    question: { repair: "merge_blocked" },
     steps: steps(
       done("queued", now - 5 * HOUR, now - 5 * HOUR + 3 * MINUTE),
       { key: "working", state: "done", elapsedMs: 160 * MINUTE },
       { key: "review", state: "done", elapsedMs: 29 * MINUTE },
-      { key: "merge", state: "current", tone: "warning", visits: [{ enteredAtMs: now - HOUR, leftAtMs: null }] },
+      {
+        key: "merge",
+        state: "current",
+        tone: "warning",
+        visits: [{ enteredAtMs: now - HOUR, leftAtMs: null }],
+      },
       { key: "close", state: "todo" },
     ),
     cards: mergeCards(),
     pullRequest: { url: prUrl, head },
-    verdict: { reviewed: { head, decision: "approve", summary: "Drops the endpoint." } },
+    verdict: {
+      reviewed: { head, decision: "approve", summary: "Drops the endpoint." },
+    },
     commands: [...baseCommands, { name: "answer", preflight: "ready" }],
   });
   assert.deepEqual(panel(ui), ["Needs attention"]);
   assert.match(ui.text(), /GitHub is blocking the merge\./);
   assert.deepEqual(looks(ui).slice(3, 4), ["solid danger"]);
-  assert.match(ui.get(/^Step Merge:/).props.accessibilityLabel, /^Step Merge: current · blocked · 1[23]m \d+s$/);
-  assert.deepEqual(actions(ui), ["Hold", "Move, Move", "Cancel", "Amend", "Open answer"]);
+  assert.match(
+    ui.get(/^Step Merge:/).props.accessibilityLabel,
+    /^Step Merge: current · blocked · 1[23]m \d+s$/,
+  );
+  assert.deepEqual(actions(ui), [
+    "Hold",
+    "Move, Move",
+    "Cancel",
+    "Amend",
+    "Open answer",
+  ]);
   ui.press("Open answer");
   ui.type("Guidance", "Rerun the e2e job, then merge.");
   ui.press("Answer");
-  await waitFor(() => posts.some(({ path }) => path === "/tasks/repair/commands"), 5000, "answer posted");
-  assert.deepEqual(posts.find(({ path }) => path === "/tasks/repair/commands")?.command, {
-    answer: { work: "Rerun the e2e job, then merge." },
+  await waitFor(
+    () => posts.some(({ path }) => path === "/tasks/repair/commands"),
+    5000,
+    "answer posted",
+  );
+  assert.deepEqual(
+    posts.find(({ path }) => path === "/tasks/repair/commands")?.command,
+    {
+      answer: { work: "Rerun the e2e job, then merge." },
+    },
+  );
+});
+
+test("a dirty review shows its paths and recovery without an answer action", async () => {
+  const { ui } = await open("dirty-review", {
+    phase: "reviewing",
+    stateLabel: "Reviewing · planner",
+    attention: "attention",
+    wait: "question",
+    question: {
+      dirty_review: {
+        paths: " M source.ts",
+        recovery: "nucleus move fixture#1 reviewing",
+      },
+    },
+    steps: steps(
+      done("queued", now - HOUR, now - HOUR + MINUTE),
+      { key: "working", state: "done", elapsedMs: MINUTE },
+      {
+        key: "review",
+        state: "current",
+        tone: "warning",
+        visits: [{ enteredAtMs: now - MINUTE, leftAtMs: null }],
+      },
+      { key: "merge", state: "todo" },
+      { key: "close", state: "todo" },
+    ),
+    commands: [...baseCommands, { name: "answer", preflight: "ready" }],
   });
+  assert.deepEqual(panel(ui), ["Needs attention"]);
+  assert.match(ui.text(), /source\.ts/);
+  assert.match(ui.text(), /nucleus move fixture#1 reviewing/);
+  assert.deepEqual(looks(ui).slice(2, 3), ["solid danger"]);
+  assert.ok(!ui.query("Open answer"));
 });
 
 test("an unanswered merge offers one resend, and only when the engine offers an answer", async () => {
   for (const offered of [true, false]) {
     const id = offered ? "resend" : "resend-inbox";
     const { ui } = await open(id, {
-      phase: "merging", stateLabel: "Merging · Tom", attention: "attention", wait: "question",
+      phase: "merging",
+      stateLabel: "Merging · Tom",
+      attention: "attention",
+      wait: "question",
       question: { repair: "merge_unanswered" },
-      steps: mergeSteps(), cards: mergeCards(),
+      steps: mergeSteps(),
+      cards: mergeCards(),
       pullRequest: { url: prUrl, head },
-      verdict: { reviewed: { head, decision: "approve", summary: "Drops the endpoint." } },
-      commands: offered ? [...baseCommands, { name: "answer", preflight: "ready" }] : baseCommands,
+      verdict: {
+        reviewed: { head, decision: "approve", summary: "Drops the endpoint." },
+      },
+      commands: offered
+        ? [...baseCommands, { name: "answer", preflight: "ready" }]
+        : baseCommands,
     });
     assert.match(ui.text(), /GitHub never answered the merge\./);
     assert.ok(!ui.query("Open answer"), "there is no guidance to write");
     assert.equal(Boolean(ui.query("Send merge again")), offered);
     if (!offered) continue;
     ui.press("Send merge again");
-    await waitFor(() => posts.some(({ path }) => path === "/tasks/resend/commands"), 5000, "resend posted");
-    assert.deepEqual(posts.find(({ path }) => path === "/tasks/resend/commands")?.command, { answer: "retry" });
+    await waitFor(
+      () => posts.some(({ path }) => path === "/tasks/resend/commands"),
+      5000,
+      "resend posted",
+    );
+    assert.deepEqual(
+      posts.find(({ path }) => path === "/tasks/resend/commands")?.command,
+      { answer: "retry" },
+    );
   }
 });
 
 test("a contradicted merge receipt shows the conflict and offers one resend when offered", async () => {
   const { ui } = await open("receipt-contradicted", {
-    phase: "merging", stateLabel: "Merging · Tom", attention: "attention", wait: "question",
+    phase: "merging",
+    stateLabel: "Merging · Tom",
+    attention: "attention",
+    wait: "question",
     question: { repair: "merge_receipt_contradicted" },
-    steps: mergeSteps(), cards: mergeCards(),
+    steps: mergeSteps(),
+    cards: mergeCards(),
     pullRequest: { url: prUrl, head },
-    verdict: { reviewed: { head, decision: "approve", summary: "Drops the endpoint." } },
+    verdict: {
+      reviewed: { head, decision: "approve", summary: "Drops the endpoint." },
+    },
     commands: [...baseCommands, { name: "answer", preflight: "ready" }],
   });
-  assert.match(ui.text(), /GitHub returned a merge receipt, but the pull request still reads as open\./);
+  assert.match(
+    ui.text(),
+    /GitHub returned a merge receipt, but the pull request still reads as open\./,
+  );
   assert.ok(!ui.query("Open answer"), "there is no guidance to write");
   ui.press("Send merge again");
   await waitFor(
-    () => posts.some(({ path }) => path === "/tasks/receipt-contradicted/commands"),
+    () =>
+      posts.some(({ path }) => path === "/tasks/receipt-contradicted/commands"),
     5000,
     "resend posted",
   );
   assert.deepEqual(
-    posts.find(({ path }) => path === "/tasks/receipt-contradicted/commands")?.command,
+    posts.find(({ path }) => path === "/tasks/receipt-contradicted/commands")
+      ?.command,
     { answer: "retry" },
   );
 });
 
 test("queued on a prerequisite: the prerequisites, Promoted, and Cancel asks first", async () => {
   const { ui } = await open("queued", {
-    phase: "queued", stateLabel: "Queued · prerequisite", attention: "waiting", wait: "prerequisite",
+    phase: "queued",
+    stateLabel: "Queued · prerequisite",
+    attention: "waiting",
+    wait: "prerequisite",
     steps: steps(
-      { key: "queued", state: "current", visits: [{ enteredAtMs: now - 26 * HOUR, leftAtMs: null }] },
-      { key: "working", state: "todo" }, { key: "review", state: "todo" }, { key: "merge", state: "todo" }, { key: "close", state: "todo" },
+      {
+        key: "queued",
+        state: "current",
+        visits: [{ enteredAtMs: now - 26 * HOUR, leftAtMs: null }],
+      },
+      { key: "working", state: "todo" },
+      { key: "review", state: "todo" },
+      { key: "merge", state: "todo" },
+      { key: "close", state: "todo" },
     ),
     dependencies: [
-      { taskId: "t-pin", reference: "board-fixture#87", title: "Pin the publishing wire", phase: "merging", status: "pending" },
-      { taskId: "t-cut", reference: "silo#41", title: "Cut the release", phase: "done", status: "satisfied" },
+      {
+        taskId: "t-pin",
+        reference: "board-fixture#87",
+        title: "Pin the publishing wire",
+        phase: "merging",
+        status: "pending",
+      },
+      {
+        taskId: "t-cut",
+        reference: "silo#41",
+        title: "Cut the release",
+        phase: "done",
+        status: "satisfied",
+      },
     ],
     commands: [
-      { name: "cancel", preflight: "ready" }, { name: "amend", preflight: "ready" }, { name: "hold", preflight: "ready" },
+      { name: "cancel", preflight: "ready" },
+      { name: "amend", preflight: "ready" },
+      { name: "hold", preflight: "ready" },
       { name: "promote", preflight: "ready" },
-      { name: "set_dependencies", preflight: "ready" }, { name: "set_prerequisite_wait", preflight: "unavailable" },
+      { name: "set_dependencies", preflight: "ready" },
+      { name: "set_prerequisite_wait", preflight: "unavailable" },
     ],
   });
   assert.deepEqual(panel(ui), []);
   assert.deepEqual(segments(ui), [
-    "Queued · in progress", "Working · not started", "Review · not started", "Merge · not started", "Close · not started",
+    "Queued · in progress",
+    "Working · not started",
+    "Review · not started",
+    "Merge · not started",
+    "Close · not started",
   ]);
-  assert.deepEqual(looks(ui), ["wait accent", "track muted", "track muted", "track muted", "track muted"]);
-  assert.match(ui.get(/^Step Queued:/).props.accessibilityLabel, /^Step Queued: current · 1d 2h$/);
+  assert.deepEqual(looks(ui), [
+    "wait accent",
+    "track muted",
+    "track muted",
+    "track muted",
+    "track muted",
+  ]);
+  assert.match(
+    ui.get(/^Step Queued:/).props.accessibilityLabel,
+    /^Step Queued: current · 1d 2h$/,
+  );
   assert.match(ui.text(), /board-fixture#87.*Pin the publishing wire.*Merging/);
   assert.match(ui.text(), /silo#41.*Cut the release.*Done/);
   assert.ok(ui.query("Edit prerequisites"));
   ui.press("Open board-fixture#87");
-  assert.deepEqual(opened, ["t-pin"], "a prerequisite reference opens that task");
+  assert.deepEqual(
+    opened,
+    ["t-pin"],
+    "a prerequisite reference opens that task",
+  );
   assert.deepEqual(actions(ui), ["Promoted", "Hold", "Cancel", "Amend"]);
   ui.press("Cancel");
   assert.match(ui.text(), /Cancel this task\?/);
-  assert.equal(posts.filter(({ path }) => path === "/tasks/queued/commands").length, 0, "Cancel asks first");
+  assert.equal(
+    posts.filter(({ path }) => path === "/tasks/queued/commands").length,
+    0,
+    "Cancel asks first",
+  );
   ui.press("Cancel task");
-  await waitFor(() => posts.some(({ path }) => path === "/tasks/queued/commands"), 5000, "cancel posted");
-  assert.deepEqual(posts.find(({ path }) => path === "/tasks/queued/commands")?.command, "cancel");
+  await waitFor(
+    () => posts.some(({ path }) => path === "/tasks/queued/commands"),
+    5000,
+    "cancel posted",
+  );
+  assert.deepEqual(
+    posts.find(({ path }) => path === "/tasks/queued/commands")?.command,
+    "cancel",
+  );
 });
 
 test("an audit with no PR finishes with Done and a reason", async () => {
   const { ui } = await open("audit", {
-    phase: "working", stateLabel: "Working · planner", attention: "waiting", wait: null,
+    phase: "working",
+    stateLabel: "Working · planner",
+    attention: "waiting",
+    wait: null,
     steps: steps(
       { key: "queued", state: "done" },
-      { key: "working", state: "current", visits: [{ enteredAtMs: now - HOUR, leftAtMs: null }] },
-      { key: "review", state: "todo" }, { key: "merge", state: "todo" }, { key: "close", state: "todo" },
+      {
+        key: "working",
+        state: "current",
+        visits: [{ enteredAtMs: now - HOUR, leftAtMs: null }],
+      },
+      { key: "review", state: "todo" },
+      { key: "merge", state: "todo" },
+      { key: "close", state: "todo" },
     ),
-    commands: [{ name: "done", preflight: "ready" }, { name: "cancel", preflight: "ready" }],
+    commands: [
+      { name: "done", preflight: "ready" },
+      { name: "cancel", preflight: "ready" },
+    ],
   });
   assert.deepEqual(actions(ui), ["Done", "Cancel"]);
   ui.press("Done");
   assert.equal(ui.get("Mark done").props.disabled, true, "Done needs a reason");
   ui.type("Reason", "Audit reported; nothing to merge");
   ui.press("Mark done");
-  await waitFor(() => posts.some(({ path }) => path === "/tasks/audit/commands"), 5000, "done posted");
-  assert.deepEqual(posts.find(({ path }) => path === "/tasks/audit/commands")?.command, {
-    done: { reason: "Audit reported; nothing to merge" },
-  });
+  await waitFor(
+    () => posts.some(({ path }) => path === "/tasks/audit/commands"),
+    5000,
+    "done posted",
+  );
+  assert.deepEqual(
+    posts.find(({ path }) => path === "/tasks/audit/commands")?.command,
+    {
+      done: { reason: "Audit reported; nothing to merge" },
+    },
+  );
 });
 
 test("every history record kind renders, and an unknown one is skipped", async () => {
   const at = (minutes: number) => ({ at: now - minutes * MINUTE });
   const { ui } = await open("history", {
-    phase: "done", stateLabel: "Done", attention: "finished", finishedAtMs: now,
+    phase: "done",
+    stateLabel: "Done",
+    attention: "finished",
+    finishedAtMs: now,
     steps: steps(
-      { key: "queued", state: "done" }, { key: "working", state: "done" }, { key: "review", state: "done" },
-      { key: "merge", state: "done" }, { key: "close", state: "done" },
+      { key: "queued", state: "done" },
+      { key: "working", state: "done" },
+      { key: "review", state: "done" },
+      { key: "merge", state: "done" },
+      { key: "close", state: "done" },
     ),
     commands: [],
     history: [
-      { sequence: 9, content: at(1), presentation: [{ kind: "finished", phase: "done" }, { kind: "future_board_record", instance: "x" }] },
-      { sequence: 8, content: at(2), presentation: [{ kind: "merged", commit: mergeCommit }] },
-      { sequence: 7, content: at(3), presentation: [{ kind: "verdict", verdict: { accepted: { head, acceptance: { reason: "Merged by hand" } } } }] },
-      { sequence: 6, content: at(4), presentation: [
-        { kind: "run_reported", instance: "r1", sentAtMs: now - 4 * MINUTE, outcome: review("approve", "Fine", []) },
-        { kind: "verdict", verdict: { reviewed: { head, decision: "approve", summary: "Fine" } } },
-        { kind: "run_ended", instance: "r1" },
-      ] },
-      { sequence: 5, content: at(5), presentation: [
-        { kind: "run_reported", instance: "w1", sentAtMs: now - 5 * MINUTE, outcome: { kind: "blocked", reason: "Tests failed" } },
-        { kind: "run_reported", instance: "w1", sentAtMs: now - 5 * MINUTE, outcome: { kind: "report", summary: "Done" } },
-        { kind: "run_reported", instance: "w1", sentAtMs: now - 5 * MINUTE, outcome: { kind: "future_outcome" } },
-      ] },
-      { sequence: 4, content: at(6), presentation: [{ kind: "pull_request", url: prUrl }, { kind: "question", question: { retry: { role: "worker" } } }] },
-      { sequence: 3, content: at(7), presentation: [
-        { kind: "run_routing", instance: "w1", providerInstance: "codex-fixture", provider: "codex", model: "fixture-worker-model" },
-        { kind: "run_started", instance: "w1", role: "worker", purpose: "Fixture", reviewHead: null, model: "fixture-worker-model", round: 2 },
-      ] },
-      { sequence: 2, content: { ...at(8), kind: "closeout_quiet_blocked" }, presentation: [] },
-      { sequence: 1, content: { ...at(9), kind: "parent_delivery_superseded" }, presentation: [] },
-      { sequence: 0, content: { ...at(10), kind: "parent_delivery_blocked" }, presentation: [] },
+      {
+        sequence: 9,
+        content: at(1),
+        presentation: [
+          { kind: "finished", phase: "done" },
+          { kind: "future_board_record", instance: "x" },
+        ],
+      },
+      {
+        sequence: 8,
+        content: at(2),
+        presentation: [{ kind: "merged", commit: mergeCommit }],
+      },
+      {
+        sequence: 7,
+        content: at(3),
+        presentation: [
+          {
+            kind: "verdict",
+            verdict: {
+              accepted: { head, acceptance: { reason: "Merged by hand" } },
+            },
+          },
+        ],
+      },
+      {
+        sequence: 6,
+        content: at(4),
+        presentation: [
+          {
+            kind: "run_reported",
+            instance: "r1",
+            sentAtMs: now - 4 * MINUTE,
+            outcome: review("approve", "Fine", []),
+          },
+          {
+            kind: "verdict",
+            verdict: {
+              reviewed: { head, decision: "approve", summary: "Fine" },
+            },
+          },
+          { kind: "run_ended", instance: "r1" },
+        ],
+      },
+      {
+        sequence: 5,
+        content: at(5),
+        presentation: [
+          {
+            kind: "run_reported",
+            instance: "w1",
+            sentAtMs: now - 5 * MINUTE,
+            outcome: { kind: "blocked", reason: "Tests failed" },
+          },
+          {
+            kind: "run_reported",
+            instance: "w1",
+            sentAtMs: now - 5 * MINUTE,
+            outcome: { kind: "report", summary: "Done" },
+          },
+          {
+            kind: "run_reported",
+            instance: "w1",
+            sentAtMs: now - 5 * MINUTE,
+            outcome: { kind: "future_outcome" },
+          },
+        ],
+      },
+      {
+        sequence: 4,
+        content: at(6),
+        presentation: [
+          { kind: "pull_request", url: prUrl },
+          { kind: "question", question: { retry: { role: "worker" } } },
+        ],
+      },
+      {
+        sequence: 3,
+        content: at(7),
+        presentation: [
+          {
+            kind: "run_routing",
+            instance: "w1",
+            providerInstance: "codex-fixture",
+            provider: "codex",
+            model: "fixture-worker-model",
+          },
+          {
+            kind: "run_started",
+            instance: "w1",
+            role: "worker",
+            purpose: "Fixture",
+            reviewHead: null,
+            model: "fixture-worker-model",
+            round: 2,
+          },
+        ],
+      },
+      {
+        sequence: 2,
+        content: { ...at(8), kind: "closeout_quiet_blocked" },
+        presentation: [],
+      },
+      {
+        sequence: 1,
+        content: { ...at(9), kind: "parent_delivery_superseded" },
+        presentation: [],
+      },
+      {
+        sequence: 0,
+        content: { ...at(10), kind: "parent_delivery_blocked" },
+        presentation: [],
+      },
     ],
   });
-  await waitFor(() => Boolean(ui.query("More activity")), 5000, "history renders");
+  await waitFor(
+    () => Boolean(ui.query("More activity")),
+    5000,
+    "history renders",
+  );
   ui.press("More activity");
   for (const text of [
-    "Done", "Merged", "External merge accepted", "Approved", "Run could not finish", "Tests failed",
-    "Report delivered", "Pull request opened", "Question asked", "Worker started round 2",
-    "Closeout needs the task threads to be idle", "Replaced an obsolete task turn", "Task turn needs attention",
-  ]) assert.match(ui.text(), new RegExp(text));
-  assert.equal(ui.text().match(/Approved/g)?.length, 1, "a review outcome and its verdict show once");
+    "Done",
+    "Merged",
+    "External merge accepted",
+    "Approved",
+    "Run could not finish",
+    "Tests failed",
+    "Report delivered",
+    "Pull request opened",
+    "Question asked",
+    "Worker started round 2",
+    "Closeout needs the task threads to be idle",
+    "Replaced an obsolete task turn",
+    "Task turn needs attention",
+  ])
+    assert.match(ui.text(), new RegExp(text));
+  assert.equal(
+    ui.text().match(/Approved/g)?.length,
+    1,
+    "a review outcome and its verdict show once",
+  );
   assert.doesNotMatch(ui.text(), /invalid response|future_|codex-fixture/);
 });
 
@@ -593,35 +1272,66 @@ const reviewSteps = (merge: Step["state"]) =>
 test("a new question resets the answer form, so an old draft never pairs with a new head", async () => {
   const accept = (sha: string) => ({ accept: { head: sha } });
   const fixture = (sha: string): Fixture => ({
-    phase: "merging", stateLabel: "Merging · Tom", attention: "attention", wait: "question",
-    question: accept(sha), steps: reviewSteps("current"),
+    phase: "merging",
+    stateLabel: "Merging · Tom",
+    attention: "attention",
+    wait: "question",
+    question: accept(sha),
+    steps: reviewSteps("current"),
     pullRequest: { url: prUrl, head: sha },
     commands: [...baseCommands, { name: "answer", preflight: "ready" }],
   });
   const { ui, client } = await open("accept", fixture(head));
-  assert.deepEqual(panel(ui), ["Your decision"], "the engine's label names Tom as the answerer");
+  assert.deepEqual(
+    panel(ui),
+    ["Your decision"],
+    "the engine's label names Tom as the answerer",
+  );
   ui.type("Reason", "Merged by hand at the first head");
   const { detail, next } = engineTask("accept", fixture(pushed));
   responses.set("/tasks/accept", { ...detail, version: 8 });
   responses.set("/tasks/accept/next", { ...next, version: 8 });
   await client.invalidateQueries();
-  await waitFor(() => ui.text().includes(pushed), 5000, "the new question arrives");
-  assert.equal(ui.get("Reason").props.value, "", "the draft cleared with the old question");
+  await waitFor(
+    () => ui.text().includes(pushed),
+    5000,
+    "the new question arrives",
+  );
+  assert.equal(
+    ui.get("Reason").props.value,
+    "",
+    "the draft cleared with the old question",
+  );
   ui.type("Reason", "Merged by hand at the new head");
   ui.press("Answer");
-  await waitFor(() => posts.some(({ path }) => path === "/tasks/accept/commands"), 5000, "answer posted");
-  assert.deepEqual(posts.find(({ path }) => path === "/tasks/accept/commands")?.command, {
-    answer: { accept: { head: pushed, reason: "Merged by hand at the new head" } },
-  });
+  await waitFor(
+    () => posts.some(({ path }) => path === "/tasks/accept/commands"),
+    5000,
+    "answer posted",
+  );
+  assert.deepEqual(
+    posts.find(({ path }) => path === "/tasks/accept/commands")?.command,
+    {
+      answer: {
+        accept: { head: pushed, reason: "Merged by hand at the new head" },
+      },
+    },
+  );
 });
 
 test("without a committed verdict the PR shows no approval, and a reported review is evidence only", async () => {
   const { ui } = await open("no-verdict", {
     // The engine cleared the verdict after GitHub refused the head, keeping the PR binding.
-    phase: "merging", stateLabel: "Merging", attention: "active", steps: reviewSteps("current"),
+    phase: "merging",
+    stateLabel: "Merging",
+    attention: "active",
+    steps: reviewSteps("current"),
     cards: [
       card("worker", 1, { elapsedMs: 30 * MINUTE, outcome: work(false) }),
-      card("reviewer", 1, { elapsedMs: 10 * MINUTE, outcome: review("approve", "Looks right.") }),
+      card("reviewer", 1, {
+        elapsedMs: 10 * MINUTE,
+        outcome: review("approve", "Looks right."),
+      }),
     ],
     pullRequest: { url: prUrl, head },
     verdict: null,
@@ -633,51 +1343,96 @@ test("without a committed verdict the PR shows no approval, and a reported revie
 
 test("a reported run stops ticking, and an unrecorded attempt keeps the total unknown", async () => {
   const { ui } = await open("reported", {
-    phase: "reviewing", stateLabel: "Reviewing", attention: "active",
+    phase: "reviewing",
+    stateLabel: "Reviewing",
+    attention: "active",
     steps: steps(
       done("queued", now - 3 * HOUR, now - 3 * HOUR + MINUTE),
       { key: "working", state: "done" },
       // The report recorded five minutes and cleared the engine's active-run time.
       { key: "review", state: "current", activeSinceMs: null },
-      { key: "merge", state: "todo" }, { key: "close", state: "todo" },
+      { key: "merge", state: "todo" },
+      { key: "close", state: "todo" },
     ),
     cards: [
       card("worker", 1, { elapsedMs: null, outcome: work(false) }),
       card("worker", 2, { elapsedMs: 20 * MINUTE, outcome: work(true) }),
-      card("reviewer", 1, { startedAtMs: now - 9 * MINUTE, ended: false, elapsedMs: 5 * MINUTE, outcome: review("approve", "Fine.") }),
+      card("reviewer", 1, {
+        startedAtMs: now - 9 * MINUTE,
+        ended: false,
+        elapsedMs: 5 * MINUTE,
+        outcome: review("approve", "Fine."),
+      }),
     ],
     commands: baseCommands,
   });
-  assert.deepEqual(segments(ui).slice(3, 5), ["Review round 1 · approved", "Merge · not started"]);
-  assert.equal(ui.get(/^Step Review:/).props.accessibilityLabel, "Step Review: current · 5m");
-  assert.equal(ui.get(/^Step Working:/).props.accessibilityLabel, "Step Working: done · Round 2", "a round without a time keeps the total unknown");
+  assert.deepEqual(segments(ui).slice(3, 5), [
+    "Review round 1 · approved",
+    "Merge · not started",
+  ]);
+  assert.equal(
+    ui.get(/^Step Review:/).props.accessibilityLabel,
+    "Step Review: current · 5m",
+  );
+  assert.equal(
+    ui.get(/^Step Working:/).props.accessibilityLabel,
+    "Step Working: done · Round 2",
+    "a round without a time keeps the total unknown",
+  );
 });
 
 test("a cancelled task stops its timeline, shows where it stopped and keeps no panel", async () => {
   const cancelled = now - HOUR;
   const { ui } = await open("cancelled", {
-    phase: "cancelled", stateLabel: "Cancelled", attention: "finished", finishedAtMs: cancelled,
+    phase: "cancelled",
+    stateLabel: "Cancelled",
+    attention: "finished",
+    finishedAtMs: cancelled,
     hold: { reason: "Waiting on the vendor", by: "operator" },
     steps: steps(
       done("queued", now - 3 * HOUR, now - 3 * HOUR + MINUTE),
       { key: "working", state: "current", tone: "muted" },
-      { key: "review", state: "todo" }, { key: "merge", state: "todo" }, { key: "close", state: "todo" },
+      { key: "review", state: "todo" },
+      { key: "merge", state: "todo" },
+      { key: "close", state: "todo" },
     ),
-    cards: [card("worker", 1, { elapsedMs: 40 * MINUTE, outcome: work(false) })],
+    cards: [
+      card("worker", 1, { elapsedMs: 40 * MINUTE, outcome: work(false) }),
+    ],
     commands: [],
-    history: [{ sequence: 9, content: { at: cancelled }, presentation: [{ kind: "finished", phase: "cancelled", previousPhase: "working" }] }],
+    history: [
+      {
+        sequence: 9,
+        content: { at: cancelled },
+        presentation: [
+          { kind: "finished", phase: "cancelled", previousPhase: "working" },
+        ],
+      },
+    ],
   });
-  await waitFor(() => ui.text().includes("Cancelled from Working"), 5000, "cancellation evidence");
+  await waitFor(
+    () => ui.text().includes("Cancelled from Working"),
+    5000,
+    "cancellation evidence",
+  );
   assert.deepEqual(panel(ui), [], "a cancelled hold needs no one");
-  assert.deepEqual(segments(ui).slice(1, 2), ["Working round 1 · work submitted"], "no new round after cancellation");
+  assert.deepEqual(
+    segments(ui).slice(1, 2),
+    ["Working round 1 · work submitted"],
+    "no new round after cancellation",
+  );
   assert.match(ui.get(/^Step Working:/).props.accessibilityLabel, /stopped/);
   assert.deepEqual(actions(ui), []);
 });
 
 test("a declined decision tells the planner to move or cancel, with no Answer", async () => {
   const { ui } = await open("declined", {
-    phase: "merging", stateLabel: "Merging · declined", attention: "attention", wait: "operator_declined",
-    question: { accept: { head } }, steps: reviewSteps("current"),
+    phase: "merging",
+    stateLabel: "Merging · declined",
+    attention: "attention",
+    wait: "operator_declined",
+    question: { accept: { head } },
+    steps: reviewSteps("current"),
     commands: baseCommands,
   });
   assert.deepEqual(panel(ui), ["Declined"]);
@@ -688,126 +1443,296 @@ test("a declined decision tells the planner to move or cancel, with no Answer", 
 
 test("a full history page with no milestones still offers the next page", async () => {
   const sparse = Array.from({ length: 30 }, (_, index) => ({
-    sequence: 100 - index, content: { at: now - index * MINUTE }, presentation: [{ kind: "run_ended", instance: `run-${index}` }],
+    sequence: 100 - index,
+    content: { at: now - index * MINUTE },
+    presentation: [{ kind: "run_ended", instance: `run-${index}` }],
   }));
   responses.set("/tasks/sparse/history?before=71", [
-    { sequence: 70, content: { at: now - HOUR }, presentation: [{ kind: "merged", commit: mergeCommit }] },
+    {
+      sequence: 70,
+      content: { at: now - HOUR },
+      presentation: [{ kind: "merged", commit: mergeCommit }],
+    },
   ]);
   const { ui } = await open("sparse", {
-    phase: "working", stateLabel: "Working", attention: "active",
-    steps: steps(done("queued", now - HOUR, now - 50 * MINUTE), { key: "working", state: "current" },
-      { key: "review", state: "todo" }, { key: "merge", state: "todo" }, { key: "close", state: "todo" }),
-    commands: baseCommands, history: sparse,
+    phase: "working",
+    stateLabel: "Working",
+    attention: "active",
+    steps: steps(
+      done("queued", now - HOUR, now - 50 * MINUTE),
+      { key: "working", state: "current" },
+      { key: "review", state: "todo" },
+      { key: "merge", state: "todo" },
+      { key: "close", state: "todo" },
+    ),
+    commands: baseCommands,
+    history: sparse,
   });
-  await waitFor(() => Boolean(ui.query("More activity")), 5000, "More is offered on a sparse page");
+  await waitFor(
+    () => Boolean(ui.query("More activity")),
+    5000,
+    "More is offered on a sparse page",
+  );
   ui.press("More activity");
-  await waitFor(() => ui.text().includes("Merged"), 5000, "the next page loads");
+  await waitFor(
+    () => ui.text().includes("Merged"),
+    5000,
+    "the next page loads",
+  );
 });
 
 test("a prerequisite edit saves against the version it opened at and keeps the draft on conflict", async () => {
-  const dependency = (n: number) => ({ taskId: `t-${n}`, reference: `fixture#${n}`, title: `Fixture ${n}`, phase: "working", status: "pending" });
+  const dependency = (n: number) => ({
+    taskId: `t-${n}`,
+    reference: `fixture#${n}`,
+    title: `Fixture ${n}`,
+    phase: "working",
+    status: "pending",
+  });
   const fixture = (dependencies: Fixture["dependencies"]): Fixture => ({
-    phase: "queued", stateLabel: "Queued · prerequisite", attention: "waiting", wait: "prerequisite",
-    steps: steps({ key: "queued", state: "current", visits: [{ enteredAtMs: now - HOUR, leftAtMs: null }] },
-      { key: "working", state: "todo" }, { key: "review", state: "todo" }, { key: "merge", state: "todo" }, { key: "close", state: "todo" }),
+    phase: "queued",
+    stateLabel: "Queued · prerequisite",
+    attention: "waiting",
+    wait: "prerequisite",
+    steps: steps(
+      {
+        key: "queued",
+        state: "current",
+        visits: [{ enteredAtMs: now - HOUR, leftAtMs: null }],
+      },
+      { key: "working", state: "todo" },
+      { key: "review", state: "todo" },
+      { key: "merge", state: "todo" },
+      { key: "close", state: "todo" },
+    ),
     dependencies,
-    commands: [{ name: "cancel", preflight: "ready" }, { name: "set_dependencies", preflight: "ready" }],
+    commands: [
+      { name: "cancel", preflight: "ready" },
+      { name: "set_dependencies", preflight: "ready" },
+    ],
   });
   const { ui, client } = await open("prereq", fixture([dependency(1)]));
   ui.press("Edit prerequisites");
   ui.type("Prerequisites", "fixture#1\nfixture#3");
   // Another session adds fixture#2, moving the task to version 8.
-  const { detail, next } = engineTask("prereq", fixture([dependency(1), dependency(2)]));
+  const { detail, next } = engineTask(
+    "prereq",
+    fixture([dependency(1), dependency(2)]),
+  );
   responses.set("/tasks/prereq", { ...detail, version: 8 });
   responses.set("/tasks/prereq/next", { ...next, version: 8 });
   await client.invalidateQueries();
-  await waitFor(() => ui.text().includes("Changed since you opened this"), 5000, "the editor notices the change");
-  postReplies.set("/tasks/prereq/commands", { status: 409, body: { error: "The task changed. Reopen to edit." } });
-  ui.press("Save prerequisites");
-  await waitFor(() => ui.text().includes("The task changed"), 5000, "the conflict is shown");
-  assert.deepEqual(posts.find(({ path }) => path === "/tasks/prereq/commands")?.command, {
-    set_dependencies: { version: 7, depends_on: ["fixture#1", "fixture#3"] },
+  await waitFor(
+    () => ui.text().includes("Changed since you opened this"),
+    5000,
+    "the editor notices the change",
+  );
+  postReplies.set("/tasks/prereq/commands", {
+    status: 409,
+    body: { error: "The task changed. Reopen to edit." },
   });
-  assert.equal(ui.get("Prerequisites").props.value, "fixture#1\nfixture#3", "the draft survives the refusal");
+  ui.press("Save prerequisites");
+  await waitFor(
+    () => ui.text().includes("The task changed"),
+    5000,
+    "the conflict is shown",
+  );
+  assert.deepEqual(
+    posts.find(({ path }) => path === "/tasks/prereq/commands")?.command,
+    {
+      set_dependencies: { version: 7, depends_on: ["fixture#1", "fixture#3"] },
+    },
+  );
+  assert.equal(
+    ui.get("Prerequisites").props.value,
+    "fixture#1\nfixture#3",
+    "the draft survives the refusal",
+  );
 });
 
 test("a retried round with an unrecorded attempt keeps its total unknown and names the live attempt", async () => {
   const { ui, client } = await open("retry", {
-    phase: "working", stateLabel: "Working", attention: "active", reviewRound: 1,
+    phase: "working",
+    stateLabel: "Working",
+    attention: "active",
+    reviewRound: 1,
     steps: steps(
       done("queued", now - 3 * HOUR, now - 3 * HOUR + MINUTE),
       { key: "working", state: "current", activeSinceMs: now - 4 * MINUTE },
-      { key: "review", state: "todo" }, { key: "merge", state: "todo" }, { key: "close", state: "todo" },
+      { key: "review", state: "todo" },
+      { key: "merge", state: "todo" },
+      { key: "close", state: "todo" },
     ),
     cards: [
       card("worker", 1, { elapsedMs: 50 * MINUTE, outcome: work(false) }),
-      card("reviewer", 1, { elapsedMs: 10 * MINUTE, outcome: review("changes", "Fix it.") }),
-      card("worker", 2, { model: "first-attempt-model", startedAtMs: now - 30 * MINUTE, endedAtMs: now - 20 * MINUTE, elapsedMs: null,
-        outcome: { kind: "provider_limit", group: null, reset_at_ms: null, cause: null } }),
-      card("worker", 2, { model: "second-attempt-model", startedAtMs: now - 4 * MINUTE, ended: false }),
+      card("reviewer", 1, {
+        elapsedMs: 10 * MINUTE,
+        outcome: review("changes", "Fix it."),
+      }),
+      card("worker", 2, {
+        model: "first-attempt-model",
+        startedAtMs: now - 30 * MINUTE,
+        endedAtMs: now - 20 * MINUTE,
+        elapsedMs: null,
+        outcome: {
+          kind: "provider_limit",
+          group: null,
+          reset_at_ms: null,
+          cause: null,
+        },
+      }),
+      card("worker", 2, {
+        model: "second-attempt-model",
+        startedAtMs: now - 4 * MINUTE,
+        ended: false,
+      }),
     ],
     commands: baseCommands,
   });
-  assert.match(ui.get(/^Step Working:/).props.accessibilityLabel, /^Step Working: current · Round 2 · attempt [34]m \d+s$/);
+  assert.match(
+    ui.get(/^Step Working:/).props.accessibilityLabel,
+    /^Step Working: current · Round 2 · attempt [34]m \d+s$/,
+  );
   const live = ui.get("Working round 2 · in progress");
   assert.match(live.props.accessibilityLabel, /in progress/);
   assert.equal(live.props.testID, "segment solid accent");
   // The tooltip names the live attempt's model and time, and no earlier attempt's end.
   const { rustTimeline } = await import("../client/task/rust-timeline");
   // The lifecycle as the board's transport parsed it.
-  const parsed = client.getQueryData<RustTaskDetail>(["rust-board", "task", "retry", "detail"]);
+  const parsed = client.getQueryData<RustTaskDetail>([
+    "rust-board",
+    "task",
+    "retry",
+    "detail",
+  ]);
   assert.ok(parsed, "the board read the detail");
   const lifecycle = parsed.lifecycle;
   const working = rustTimeline(lifecycle, {
-    phase: "working", attention: "active", wait: null, question: null, held: false, stateSinceMs: null, now: Date.now(),
+    phase: "working",
+    attention: "active",
+    wait: null,
+    question: null,
+    held: false,
+    stateSinceMs: null,
+    now: Date.now(),
   })[1]!;
-  const tip = working.segments.find((segment) => segment.label === "Working round 2 · in progress")!.hint;
-  assert.match(tip, /second-attempt-model · round time not recorded, this attempt [34]m \d+s/);
+  const tip = working.segments.find(
+    (segment) => segment.label === "Working round 2 · in progress",
+  )!.hint;
+  assert.match(
+    tip,
+    /second-attempt-model · round time not recorded, this attempt [34]m \d+s/,
+  );
   assert.doesNotMatch(tip, /first-attempt-model|→/);
 });
 
 test("a cancelled, unreported attempt with no time stays unknown rather than 0m", async () => {
   const { ui } = await open("cancel-unknown", {
-    phase: "cancelled", stateLabel: "Cancelled", attention: "finished", finishedAtMs: now - HOUR,
+    phase: "cancelled",
+    stateLabel: "Cancelled",
+    attention: "finished",
+    finishedAtMs: now - HOUR,
     steps: steps(
       done("queued", now - 3 * HOUR, now - 3 * HOUR + MINUTE),
       { key: "working", state: "current", tone: "muted" },
-      { key: "review", state: "todo" }, { key: "merge", state: "todo" }, { key: "close", state: "todo" },
+      { key: "review", state: "todo" },
+      { key: "merge", state: "todo" },
+      { key: "close", state: "todo" },
     ),
-    cards: [card("worker", 1, { startedAtMs: now - 2 * HOUR, ended: false, elapsedMs: null })],
+    cards: [
+      card("worker", 1, {
+        startedAtMs: now - 2 * HOUR,
+        ended: false,
+        elapsedMs: null,
+      }),
+    ],
     commands: [],
   });
   assert.deepEqual(segments(ui).slice(1, 2), ["Working round 1 · stopped"]);
-  assert.equal(ui.get(/^Step Working:/).props.accessibilityLabel, "Step Working: current · stopped");
+  assert.equal(
+    ui.get(/^Step Working:/).props.accessibilityLabel,
+    "Step Working: current · stopped",
+  );
   assert.doesNotMatch(ui.text(), /\b0m\b/);
 });
 
 test("an open prerequisite draft survives a refresh that empties the list, and the conflict that follows", async () => {
-  const dependency = { taskId: "t-1", reference: "fixture#1", title: "Fixture 1", phase: "working", status: "pending" };
+  const dependency = {
+    taskId: "t-1",
+    reference: "fixture#1",
+    title: "Fixture 1",
+    phase: "working",
+    status: "pending",
+  };
   const fixture = (dependencies: Fixture["dependencies"]): Fixture => ({
-    phase: "queued", stateLabel: "Queued · prerequisite", attention: "waiting", wait: "prerequisite",
-    steps: steps({ key: "queued", state: "current", visits: [{ enteredAtMs: now - HOUR, leftAtMs: null }] },
-      { key: "working", state: "todo" }, { key: "review", state: "todo" }, { key: "merge", state: "todo" }, { key: "close", state: "todo" }),
+    phase: "queued",
+    stateLabel: "Queued · prerequisite",
+    attention: "waiting",
+    wait: "prerequisite",
+    steps: steps(
+      {
+        key: "queued",
+        state: "current",
+        visits: [{ enteredAtMs: now - HOUR, leftAtMs: null }],
+      },
+      { key: "working", state: "todo" },
+      { key: "review", state: "todo" },
+      { key: "merge", state: "todo" },
+      { key: "close", state: "todo" },
+    ),
     dependencies,
-    commands: [{ name: "cancel", preflight: "ready" }, { name: "set_dependencies", preflight: "ready" }],
+    commands: [
+      { name: "cancel", preflight: "ready" },
+      { name: "set_dependencies", preflight: "ready" },
+    ],
   });
   const { ui, client } = await open("prereq-empty", fixture([dependency]));
   ui.press("Edit prerequisites");
   ui.type("Prerequisites", "fixture#1\nfixture#3");
   // Another editor clears the last prerequisite; the task stays queued at version 8.
-  const { detail, next } = engineTask("prereq-empty", { ...fixture([]), stateLabel: "Queued", wait: null });
+  const { detail, next } = engineTask("prereq-empty", {
+    ...fixture([]),
+    stateLabel: "Queued",
+    wait: null,
+  });
   responses.set("/tasks/prereq-empty", { ...detail, version: 8 });
   responses.set("/tasks/prereq-empty/next", { ...next, version: 8 });
   await client.invalidateQueries();
-  await waitFor(() => ui.text().includes("Changed since you opened this"), 5000, "the refresh arrives");
-  assert.equal(ui.get("Prerequisites").props.value, "fixture#1\nfixture#3", "the refresh keeps the open draft");
-  postReplies.set("/tasks/prereq-empty/commands", { status: 409, body: { error: "The task changed. Reopen to edit." } });
-  ui.press("Save prerequisites");
-  await waitFor(() => ui.text().includes("The task changed"), 5000, "the conflict is shown");
-  assert.deepEqual(posts.find(({ path }) => path === "/tasks/prereq-empty/commands")?.command, {
-    set_dependencies: { version: 7, depends_on: ["fixture#1", "fixture#3"] },
+  await waitFor(
+    () => ui.text().includes("Changed since you opened this"),
+    5000,
+    "the refresh arrives",
+  );
+  assert.equal(
+    ui.get("Prerequisites").props.value,
+    "fixture#1\nfixture#3",
+    "the refresh keeps the open draft",
+  );
+  postReplies.set("/tasks/prereq-empty/commands", {
+    status: 409,
+    body: { error: "The task changed. Reopen to edit." },
   });
-  assert.equal(ui.get("Prerequisites").props.value, "fixture#1\nfixture#3", "the draft survives the refusal");
+  ui.press("Save prerequisites");
+  await waitFor(
+    () => ui.text().includes("The task changed"),
+    5000,
+    "the conflict is shown",
+  );
+  assert.deepEqual(
+    posts.find(({ path }) => path === "/tasks/prereq-empty/commands")?.command,
+    {
+      set_dependencies: { version: 7, depends_on: ["fixture#1", "fixture#3"] },
+    },
+  );
+  assert.equal(
+    ui.get("Prerequisites").props.value,
+    "fixture#1\nfixture#3",
+    "the draft survives the refusal",
+  );
   ui.press("Close prerequisites");
-  assert.equal(ui.query("Prerequisites"), undefined, "closing the draft leaves no empty editor");
+  assert.equal(
+    ui.query("Prerequisites"),
+    undefined,
+    "closing the draft leaves no empty editor",
+  );
 });

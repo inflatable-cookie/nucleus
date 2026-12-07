@@ -194,6 +194,20 @@ test("866 rendered: the all-projects scope is labelled and reaches lanes the cho
     true,
   );
   assert.ok(ui.get("Open lane Beta lane, beta, Active"));
+  // 1909: the scope options are soft pills, not accent-filled buttons.
+  const pill = (alpha: number) => `rgba(0, 0, 0, ${alpha})`;
+  const allScope = () => ui.get("Search lanes in all projects");
+  const chosenScope = () => ui.get("Search lanes in alpha");
+  assert.equal(allScope().props.style.borderWidth, undefined, "no border at rest");
+  assert.equal(allScope().props.style.backgroundColor, pill(0.145), "the selected scope takes the selected pill");
+  assert.equal(chosenScope().props.style.backgroundColor, pill(0.045), "the other scope rests");
+  chosenScope().props.onHoverIn();
+  assert.equal(chosenScope().props.style.backgroundColor, pill(0.08), "hover steps the pill up");
+  chosenScope().props.onHoverOut();
+  assert.equal(chosenScope().props.style.backgroundColor, pill(0.045));
+  allScope().props.onHoverIn();
+  assert.equal(allScope().props.style.backgroundColor, pill(0.145), "hovering the selected scope keeps it selected");
+  allScope().props.onHoverOut();
 });
 
 test("a board without a detail pane keeps the plan and opens the open lane in a modal that returns to the plan", async () => {

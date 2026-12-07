@@ -96,6 +96,9 @@ impl State {
         wait: Option<WaitReason>,
         detail: Option<&WaitDetail>,
     ) -> Result<String, nucleus_store::StoreError> {
+        if self.role_is_quiet(task) {
+            return Ok("No role progress for 1 hour".into());
+        }
         let mut refs = Vec::new();
         if wait == Some(WaitReason::Prerequisite) && task.phase() != Phase::Queued {
             let dependencies = self.store.dependencies(&task.identity().id)?;

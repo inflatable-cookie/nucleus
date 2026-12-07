@@ -12,6 +12,8 @@ use super::{
 };
 use crate::{Store, StoreError};
 
+pub use super::WaitTarget as PeerTargetKey;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SequenceStep {
@@ -38,18 +40,6 @@ pub struct PeerTarget {
     pub key: PeerTargetKey,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<PeerTargetProgress>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(
-    tag = "type",
-    rename_all = "snake_case",
-    rename_all_fields = "camelCase"
-)]
-pub enum PeerTargetKey {
-    TaskRef { reference: String },
-    Task { project_id: String, task_id: String },
-    Lead { project_id: String, lead_id: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -423,6 +413,14 @@ fn validate_step(
     }
 }
 
+/// A linked stage task that comes before another task in its lane sequence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EarlierStageTask {
+    pub task_id: String,
+    /// The stage's position in its revision, so callers can group a stage's tasks.
+    pub position: i64,
+}
+
 impl Store {
     /// Read a lane's current sequence and most recent authorization.
     ///
@@ -468,6 +466,36 @@ impl Store {
         };
         tx.commit()?;
         Ok(sequences)
+    }
+
+    /// Read the stage tasks linked earlier in the lane sequence that promoted
+    /// `task_id`, nearest stage first. A task that is not a linked stage lead
+    /// has none.
+    ///
+    /// # Errors
+    /// Returns an error if the database cannot be read.
+    pub fn earlier_stage_tasks(&self, task_id: &str) -> Result<Vec<EarlierStageTask>, StoreError> {
+        let mut query = self.connection.prepare_cached(
+            "SELECT m.task_id,s.position FROM lane_step_leads c
+             JOIN lane_steps cs ON cs.id=c.step_id AND cs.revision=c.revision
+                 AND cs.project_id=c.project_id AND cs.lane_key=c.lane_key
+             JOIN lane_step_leads m ON m.project_id=c.project_id AND m.lane_key=c.lane_key
+                 AND m.revision=c.revision AND m.task_id IS NOT NULL
+             JOIN lane_steps s ON s.id=m.step_id AND s.revision=m.revision
+                 AND s.project_id=m.project_id AND s.lane_key=m.lane_key
+             WHERE c.task_id=?1 AND s.type='stage' AND s.position<cs.position
+               AND c.revision=(SELECT max(r.revision) FROM lane_sequence_revisions r
+                               WHERE r.project_id=c.project_id AND r.lane_key=c.lane_key)
+             ORDER BY s.position DESC, m.task_id",
+        )?;
+        Ok(query
+            .query_map([task_id], |row| {
+                Ok(EarlierStageTask {
+                    task_id: row.get(0)?,
+                    position: row.get(1)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?)
     }
 
     /// Replace pending steps under an exact revision fence.

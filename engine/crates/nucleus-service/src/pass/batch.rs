@@ -88,7 +88,7 @@ impl Service {
         let name = "wave.json";
         let _ = write!(
             text,
-            "Wave {} of shard {}. Work on the items in `{}`. Its previous verified head is {}. The `completedInWave` entries are settled. Before editing, inspect `git status` and commits since the verified head. For a resumed wave, preserve existing work and recover its outcomes.\n\n             Commit changes locally on this branch. Each wave commit must carry a `Nucleus-Wave-Checkpoint` Git trailer with JSON keys `task`, `shard`, `wave`, `done` (item IDs), `skipped` and `failed` (objects with `id` and `reason`). Use task ID {}, shard {}, wave {}. You may also write `wave-checkpoint.json` beside the wave file with the same fields and the exact `head`.\n\n             Leave the checkout clean. Send `{{\"wave_complete\":{{\"wave\":{},\"head\":\"FULL_SHA\",\"done_ids\":[],\"skipped\":[],\"failed\":[],\"context_pressure\":false,\"summary\":\"SUMMARY\"}}}}` on stdin to `{callback}`. Cover each listed item exactly once. Set `context_pressure` if the next wave needs a fresh thread. Exit status zero means accepted. End the turn after reporting. Keep all work local until publication is assigned.\n\n",
+            "Wave {} of shard {}. Work on the items in `{}`. Its previous verified head is {}. The `completedInWave` entries are settled. Before editing, inspect `git status` and commits since the verified head. For a resumed wave, preserve existing work and recover its outcomes.\n\n             Commit changes locally on this branch. Each wave commit must carry a `Nucleus-Wave-Checkpoint` Git trailer with JSON keys `task`, `shard`, `wave`, `done` (item IDs), `skipped` and `failed` (objects with `id` and `reason`). Use task ID {}, shard {}, wave {}. You may also write `wave-checkpoint.json` beside the wave file with the same fields and the exact `head`.\n\n             Leave the checkout clean. Send `{{\"wave_complete\":{{\"wave\":{},\"head\":\"FULL_SHA\",\"done_ids\":[],\"skipped\":[],\"failed\":[],\"context_pressure\":false,\"summary\":\"SUMMARY\"}}}}` on stdin to `{callback}`. Cover each listed item exactly once. Set `context_pressure` if the next wave needs a fresh thread. The ticket is a credential; never write the report to it. Exit status zero means accepted. End the turn after reporting. Keep all work local until publication is assigned.\n\n",
             page.wave_number,
             shard.index,
             scratch.join(name).display(),
@@ -172,7 +172,7 @@ impl Service {
         let name = "batch-summary.json";
         let _ = write!(
             text,
-            "Publish this shard at {head}. Leave the checkout clean. Find and reuse any open PR for this exact branch before opening one non-draft PR. Push only this branch. Use `{}` to summarize completed work and include a Batch Exceptions section listing every failed and skipped item, its attempt count, and its latest note. Report the exact clean published head as `{{\"work\":{{\"head\":\"FULL_SHA\",\"url\":\"PR_URL\",\"summary\":\"SUMMARY\"}}}}` on stdin to `{callback}`. Exit status zero means accepted.\n\n{brief}\n",
+            "Publish this shard at {head}. Leave the checkout clean. Find and reuse any open PR for this exact branch before opening one non-draft PR. Push only this branch. Use `{}` to summarize completed work and include a Batch Exceptions section listing every failed and skipped item, its attempt count, and its latest note. Report the exact clean published head as `{{\"work\":{{\"head\":\"FULL_SHA\",\"url\":\"PR_URL\",\"summary\":\"SUMMARY\"}}}}` on stdin to `{callback}`. The ticket is a credential; never write the report to it. Exit status zero means accepted.\n\n{brief}\n",
             scratch.join(name).display(),
         );
         let artifact = serde_json::to_vec(&summary).map_err(StoreError::from)?;
@@ -207,7 +207,7 @@ impl Service {
         let brief = &parent.task.brief().text;
         let model_notice = shared_model.unwrap_or_default();
         let text = format!(
-            "Nucleus batch review for {} shard {} wave {}\n\nReview `git diff {base}..{head}` in `{}` against the full wave item slice in `{}`. The checkout is read-only. Leave files, commits and GitHub unchanged. {model_notice}\n\nSend `{{\"review\":{{\"head\":\"{head}\",\"decision\":\"approve or changes\",\"summary\":\"SUMMARY\",\"finding_titles\":[]}}}}` as JSON on stdin to `{callback}`. Include actionable findings for local rework; set `no_code_defect` only if no finding needs a code change. Exit status zero means accepted. End the turn after reporting.\n\n{brief}\n",
+            "Nucleus batch review for {} shard {} wave {}\n\nReview `git diff {base}..{head}` in `{}` against the full wave item slice in `{}`. The checkout is read-only. Leave files, commits and GitHub unchanged. {model_notice}\n\nSend `{{\"review\":{{\"head\":\"{head}\",\"decision\":\"approve or changes\",\"summary\":\"SUMMARY\",\"finding_titles\":[]}}}}` as JSON on stdin to `{callback}`. Include actionable findings for local rework; set `no_code_defect` only if no finding needs a code change. The ticket is a credential; never write the report to it. Exit status zero means accepted. End the turn after reporting.\n\n{brief}\n",
             parent.reference(),
             shard.index,
             shard.wave,
@@ -675,7 +675,7 @@ impl Service {
     }
 }
 
-fn exact_state(run: &Run, seen: &Observed<Host>) -> Option<RunState> {
+pub(super) fn exact_state(run: &Run, seen: &Observed<Host>) -> Option<RunState> {
     match seen {
         Observed::Known(Host::Current { instance, state })
             if *instance == run.launch().instance =>
@@ -691,7 +691,7 @@ fn exact_state(run: &Run, seen: &Observed<Host>) -> Option<RunState> {
     }
 }
 
-const fn wait_for_turn(state: RunState) -> WaitReason {
+pub(super) const fn wait_for_turn(state: RunState) -> WaitReason {
     match state {
         RunState::Input => WaitReason::Input,
         RunState::Permission => WaitReason::Permission,

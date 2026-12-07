@@ -39,6 +39,7 @@ mod review_publication;
 pub use review_publication::PublicationError;
 mod schedule;
 mod scratch;
+mod stage_report;
 mod task_rows;
 mod tell;
 #[cfg(test)]
@@ -198,6 +199,10 @@ pub enum ServiceError {
     TellReply,
     #[error("watching a task requires a verified planner thread or active run ticket")]
     WatchAgentRequired,
+    #[error("the task is not an earlier stage in this run's lane sequence")]
+    StageReportScope,
+    #[error("the earlier stage has no delivered report")]
+    StageReportUndelivered,
     #[error("no project named {0}. Use a registered project ID, name or repository.")]
     TellUnknownProject(String),
     #[error("no project named {selector}; repository {repository} belongs to project {project}")]
@@ -411,6 +416,7 @@ struct State {
     fences: BTreeMap<String, Arc<Mutex<()>>>,
     waits: BTreeMap<String, TaskWait>,
     role_observations: BTreeMap<String, (String, nucleus_core::RunState)>,
+    quiet_roles: BTreeMap<String, String>,
     capacity_waiters: schedule::CapacityWaiters,
     group_waits: BTreeMap<String, profiles::GroupPause>,
     observed_forge: BTreeMap<String, (i64, Forge)>,
@@ -573,6 +579,7 @@ impl Service {
                 fences: BTreeMap::new(),
                 waits: BTreeMap::new(),
                 role_observations: BTreeMap::new(),
+                quiet_roles: BTreeMap::new(),
                 capacity_waiters: BTreeSet::new(),
                 group_waits: BTreeMap::new(),
                 observed_forge: BTreeMap::new(),
@@ -653,6 +660,7 @@ impl Service {
                 id: Some(id),
                 reference: Some(reference),
                 repository: repository.map(str::to_owned),
+                lane: None,
                 brief,
                 review: None,
                 author_declaration: None,
@@ -1316,6 +1324,7 @@ impl Service {
         let cursor = Arc::new(std::sync::Mutex::new(
             nucleus_work::TrashPruneCursor::default(),
         ));
+        let scratch_cursor = Arc::new(std::sync::Mutex::new(scratch::RunScratchCursor::default()));
         loop {
             let retry = self.trash_sweep(Arc::clone(&cursor)).await;
             #[cfg(test)]
@@ -1328,6 +1337,7 @@ impl Service {
                         nucleus_work::prune_quarantines,
                     )
                     .await;
+                self.sweep_run_scratch(Arc::clone(&scratch_cursor)).await;
                 #[cfg(not(test))]
                 self.sweep_released_test_temp().await;
                 quarantine_due = Instant::now() + Duration::from_mins(1);
@@ -1351,6 +1361,104 @@ impl Service {
         }
     }
 
+    async fn sweep_run_scratch(&self, cursor: Arc<std::sync::Mutex<scratch::RunScratchCursor>>) {
+        let runtime = tokio::runtime::Handle::current();
+        #[cfg(test)]
+        let fixture_census = self.host.fixture_trash_census();
+        let _ = self
+            .sweep_run_scratch_with(now_ms(), cursor, None, move |root| {
+                root.verify().map_err(|_| HostError::Unavailable)?;
+                #[cfg(test)]
+                if let Some(census) = fixture_census {
+                    return Ok(census);
+                }
+                runtime.block_on(nucleus_hosts::TrashCensus::capture(root.path()))
+            })
+            .await;
+    }
+
+    async fn sweep_run_scratch_with(
+        &self,
+        now_ms: u64,
+        cursor: Arc<std::sync::Mutex<scratch::RunScratchCursor>>,
+        barge: Option<barge::Barge>,
+        capture: impl FnOnce(&StorageDirectory) -> Result<nucleus_hosts::TrashCensus, HostError>
+        + Send
+        + 'static,
+    ) -> Option<scratch::ReclaimReport> {
+        let runtime = tokio::runtime::Handle::current();
+        let root = self.storage.scratch().clone();
+        let state = Arc::clone(&self.state);
+        let result = self
+            .volume
+            .run(
+                "run scratch",
+                "reclaiming expired run scratch",
+                volume::Limit::Change,
+                move |custody| {
+                    root.verify().map_err(WorkError::from)?;
+                    let mut census = None;
+                    let mut capture = Some(capture);
+                    let mut cursor = cursor.lock().expect("run scratch cursor lock poisoned");
+                    scratch::sweep_run_scratch(
+                        &root,
+                        &custody,
+                        now_ms,
+                        &mut cursor,
+                        barge.as_ref(),
+                        |task_id| {
+                            runtime.block_on(async {
+                                match state
+                                    .lock()
+                                    .await
+                                    .store
+                                    .run_scratch_reclaimable_since(task_id)
+                                {
+                                    Ok(since) => since,
+                                    Err(error) => {
+                                        service_log!(
+                                            "reading run scratch retention for {task_id}: {error}"
+                                        );
+                                        None
+                                    }
+                                }
+                            })
+                        },
+                        |path| {
+                            if let Some(capture) = capture.take() {
+                                census = Some(capture(&root));
+                            }
+                            matches!(
+                                &census,
+                                Some(Ok(evidence)) if runtime.block_on(evidence.can_remove(path))
+                            )
+                        },
+                    )
+                },
+            )
+            .await;
+        match result {
+            Ok(Ok(report)) => {
+                if report.removed_directories > 0 || report.reclaimed_bytes > 0 {
+                    service_log!(
+                        "run scratch housekeeping: removed {} directories, reclaimed {} bytes",
+                        report.removed_directories,
+                        report.reclaimed_bytes
+                    );
+                }
+                if !report.failures.is_empty() {
+                    service_log!("run scratch housekeeping: {}", report.failures.join(", "));
+                }
+                Some(report)
+            }
+            Ok(Err(error)) => {
+                service_log!("run scratch housekeeping: {error}");
+                None
+            }
+            Err(_) => None,
+        }
+    }
+
     #[cfg(not(test))]
     async fn sweep_released_test_temp(&self) {
         let runtime = tokio::runtime::Handle::current();
@@ -1369,10 +1477,7 @@ impl Service {
                         &root,
                         &custody,
                         |instance| {
-                            let Some((task, _)) = instance
-                                .strip_prefix("task-")
-                                .and_then(|run| run.rsplit_once("-run-"))
-                            else {
+                            let Some(task) = scratch::task_id_from_instance(instance) else {
                                 return false;
                             };
                             runtime.block_on(async {
@@ -2432,10 +2537,14 @@ impl Service {
         task.record_report(instance, credential, report)?;
         if task != prior.task {
             let mut audit = event("reported");
-            if let Some(Report::Work(work)) = task.run().and_then(nucleus_core::Run::report)
-                && let Some(summary) = &work.summary
-            {
-                audit.detail = serde_json::json!({ "workerSummary": summary }).to_string();
+            if let Some(Report::Work(work)) = task.run().and_then(nucleus_core::Run::report) {
+                // The full work report stays in history, so a later stage can read it
+                // without an observed pull request.
+                let mut detail = serde_json::json!({ "workReport": work });
+                if let Some(summary) = &work.summary {
+                    detail["workerSummary"] = serde_json::json!(summary);
+                }
+                audit.detail = detail.to_string();
             }
             self.commit(&mut state, &prior, &task, &audit, None)?;
         }
@@ -2725,6 +2834,7 @@ impl Service {
                 != prior.task.run().map(|run| &run.launch().instance)
         {
             state.role_observations.remove(id);
+            state.quiet_roles.remove(id);
         }
         let shard = self.publish_batch_progress(state, id).unwrap_or(false);
         if shard

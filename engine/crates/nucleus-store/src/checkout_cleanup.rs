@@ -141,6 +141,30 @@ impl Store {
         )?)
     }
 
+    /// Return the Unix ms timestamp at which a task reached Done or Cancelled
+    /// when it has no active run and no open checkout cleanup obligation.
+    ///
+    /// # Errors
+    /// Returns an error if the journal cannot be read.
+    pub fn run_scratch_reclaimable_since(&self, id: &str) -> Result<Option<u64>, StoreError> {
+        let mut query = self.connection.prepare_cached(
+            "SELECT coalesce(
+                (SELECT since_ms FROM task_board_state WHERE task_id = t.id),
+                (SELECT MAX(at) FROM events WHERE task_id = t.id)
+             )
+             FROM tasks t
+             WHERE t.id = ?1
+               AND t.phase IN ('done', 'cancelled')
+               AND t.run IS NULL
+               AND NOT EXISTS (
+                   SELECT 1 FROM task_checkout_cleanup c
+                   WHERE c.task_id = t.id AND c.resolved IS NULL
+               )",
+        )?;
+        let value: Option<Option<i64>> = query.query_row([id], |row| row.get(0)).optional()?;
+        Ok(value.flatten().and_then(|ms| u64::try_from(ms).ok()))
+    }
+
     /// Journal retention once per cleanup obligation without changing the task phase or version.
     ///
     /// # Errors
