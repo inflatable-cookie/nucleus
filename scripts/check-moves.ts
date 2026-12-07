@@ -48,7 +48,7 @@ function topLevel(source: ts.SourceFile, name: string): ts.Node[] {
 function find(tree: ReturnType<typeof reader>, spec: string, pinned?: string): Declaration[] {
   const colon = spec.lastIndexOf(':');
   const file = colon >= 0 ? spec.slice(0, colon) : pinned;
-  const [owner, member] = spec.slice(colon + 1).split('.') as [string, string | undefined];
+  const [owner, member] = spec.slice(colon + 1).split('.');
   return (file ? [file] : tree.files).filter(item => tree.files.includes(item) && tree.read(item).includes(member ?? owner)).flatMap(item => {
     const source = ts.createSourceFile(item, tree.read(item), ts.ScriptTarget.Latest, true);
     const nodes = topLevel(source, owner);
@@ -84,7 +84,7 @@ function fingerprint({ node, source }: Declaration): string[] {
 function applyRewrites(list: string[], rewrites: string[]): string[] {
   let current = list;
   for (const rewrite of rewrites) {
-    const [from, to] = rewrite.split('=').map(words) as [string[], string[]];
+    const [from, to] = rewrite.split('=').map(words);
     const next: string[] = [];
     for (let at = 0; at < current.length;) {
       if (from.length && from.every((word, offset) => current[at + offset] === word)) { next.push(...to); at += from.length; }
@@ -163,7 +163,7 @@ export function checkMoves(input: MoveCheck): { before: string; after: string; r
   const before = reader(input.repo, input.before), after = reader(input.repo, input.after);
   const moved = new Set(input.moves.map(move => (move.split('=').at(-1) ?? '').split(':').at(-1) ?? ''));
   const results = input.moves.map((move): MoveResult => {
-    const [oldSpec, newSpec = oldSpec] = move.split('=') as [string, string?];
+    const [oldSpec, newSpec = oldSpec] = move.split('=');
     const fail = (detail: string) => ({ move, ok: false, detail });
     const olds = find(before, oldSpec, input.from);
     if (olds.length !== 1) return fail(`found ${olds.length} declarations at ${input.before}${olds.length ? `: ${olds.map(item => item.file).join(', ')}` : ''}`);

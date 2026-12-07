@@ -19,7 +19,7 @@ export const WIRE_LABEL_KEYS: Readonly<Record<WireLabel, `nucleus.${WireLabel}`>
   decider: "nucleus.decider",
 };
 export const WIRE_PLUGIN_LABEL_KEY = "nucleus.plugin" as const;
-const WIRE_KEYS = Object.keys(WIRE_LABEL_KEYS) as WireLabel[];
+const WIRE_KEYS: WireLabel[] = ["task", "run", "role", "mcpBinding", "mcpBindingPath", "reviewer", "decider"];
 
 /** The label a live thread carries: every launch writes only `nucleus.*`. */
 export function wireLabel(
@@ -67,7 +67,9 @@ export function wireLabels(
   values: Partial<Record<WireLabel, string>>,
 ): Record<string, string> {
   const labels: Record<string, string> = { [WIRE_PLUGIN_LABEL_KEY]: "nucleus" };
-  for (const [key, value] of Object.entries(values))
-    if (value !== undefined) labels[WIRE_LABEL_KEYS[key as WireLabel]] = value;
+  for (const key of WIRE_KEYS) {
+    const value = values[key];
+    if (value !== undefined) labels[WIRE_LABEL_KEYS[key]] = value;
+  }
   return labels;
 }
