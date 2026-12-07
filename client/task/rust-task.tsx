@@ -88,7 +88,7 @@ function attentionFor(
     };
   }
   if (question) {
-    if ("repair" in question || "retry" in question) {
+    if ("dirty_review" in question || "repair" in question || "retry" in question) {
       return { eyebrow: "Needs attention", tone: "danger", text: rustQuestionText(question), detail: detail.waitDetail ?? null, answerOpen: false };
     }
     return toTom
@@ -742,14 +742,14 @@ function AttentionPanel({
             onPress={() => onAnswer({ answer: "allowance" in question ? "extend" : "retry" })}
           />
         )}
-        {question && canAnswer && !direct && !formOpen && (
+        {question && !("dirty_review" in question) && canAnswer && !direct && !formOpen && (
           <>
             <View style={{ flex: 1 }} />
             <QuietButton c={c} text="Answer" label="Open answer" onPress={() => setPanel("answer")} />
           </>
         )}
       </View>
-      {question && canAnswer && !direct && formOpen && (
+      {question && !("dirty_review" in question) && canAnswer && !direct && formOpen && (
         <AnswerForm key={JSON.stringify(question)} c={c} question={question} busy={busy} onAnswer={onAnswer} />
       )}
     </View>

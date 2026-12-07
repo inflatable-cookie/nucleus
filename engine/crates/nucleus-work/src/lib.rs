@@ -1076,6 +1076,45 @@ impl Checkout<'_> {
         }
     }
 
+    /// Observe a review checkout and include its dirty paths for the planner.
+    ///
+    /// # Errors
+    /// Returns an error if the checkout or its status cannot be inspected.
+    pub fn observe_review(&self) -> Result<Workspace, WorkError> {
+        let observed = self.observe()?;
+        if observed != Workspace::Dirty {
+            return Ok(observed);
+        }
+        let status = match self.git_with_worktree(
+            &self.path,
+            None,
+            &[
+                "--no-optional-locks",
+                "status",
+                "--porcelain=v1",
+                "--untracked-files=all",
+                "--ignore-submodules=none",
+            ],
+            "git status for dirty review",
+        ) {
+            Ok(status) if status.trim().is_empty() => {
+                "Paths unavailable; inspect the Git index and submodules.".to_owned()
+            }
+            Ok(status) => status,
+            Err(WorkError::Git { source, .. })
+                if source.code() == GitFailureCode::OutputTooLarge =>
+            {
+                "Too many paths to display; inspect `git status --short` in the checkout."
+                    .to_owned()
+            }
+            Err(error) => return Err(error),
+        };
+        Ok(Workspace::ReviewDirty {
+            paths: status,
+            recovery: None,
+        })
+    }
+
     /// Create the task directory used by the shared read-only ACP parent.
     ///
     /// # Errors
@@ -1141,7 +1180,9 @@ impl Checkout<'_> {
         let workspace = self.observe()?;
         let (head, clean) = match workspace {
             Workspace::Clean(head) => (head, true),
-            Workspace::Dirty => (self.owned_identity()?.head_oid().parse()?, false),
+            Workspace::Dirty | Workspace::ReviewDirty { .. } => {
+                (self.owned_identity()?.head_oid().parse()?, false)
+            }
             Workspace::Absent => return Err(WorkError::MissingCheckout),
         };
         if !self.contains_in_graph(checkpoint, &head, CommitGraph::Original)? {

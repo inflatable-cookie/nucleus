@@ -1098,7 +1098,9 @@ fn command_options(
             | Question::Repair(Repair::MergeUnanswered | Repair::MergeReceiptContradicted) => {
                 Answer::Retry
             }
-            Question::Work { .. } | Question::Repair(_) => Answer::Work("Continue work".into()),
+            Question::DirtyReview { .. } | Question::Work { .. } | Question::Repair(_) => {
+                Answer::Work("Continue work".into())
+            }
             Question::Allowance { .. } => Answer::Extend,
             Question::Accept { head } | Question::BatchExceptions { head, .. } => Answer::Accept {
                 head: head.clone(),

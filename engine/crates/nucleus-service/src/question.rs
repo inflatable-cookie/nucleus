@@ -322,6 +322,9 @@ fn decline_notice(row: &TaskRow, question: &Question) -> String {
 
 fn notice_text(reference: &str, question: &Question, limit: Option<&str>) -> String {
     let request = match question {
+        Question::DirtyReview { paths, recovery } => format!(
+            "DirtyReview: preserve or clean the checkout changes, then use `{recovery}` to start a fresh review.\n\nDirty paths (Git status):\n{paths}"
+        ),
         Question::Work { prompt, options } if !options.is_empty() => {
             format!("{prompt}\n\nOptions\n- {}", options.join("\n- "))
         }

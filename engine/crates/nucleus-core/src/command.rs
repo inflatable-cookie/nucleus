@@ -51,6 +51,7 @@ impl Question {
         match self {
             Self::Repair(Repair::MergeUnanswered | Repair::MergeReceiptContradicted)
             | Self::Retry { .. } => "retry",
+            Self::DirtyReview { .. } => "move reviewing",
             Self::Work { .. } | Self::Repair(_) => "work TEXT",
             Self::Allowance { .. } => "extend",
             Self::Accept { .. } => "accept HEAD REASON",

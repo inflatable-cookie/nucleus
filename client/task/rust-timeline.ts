@@ -187,7 +187,7 @@ export function rustTimeline(
   const cards = lifecycle.transcript?.cards ?? [];
   const stopped = context.phase === "cancelled";
   const question = context.question;
-  const repair = question !== null && ("repair" in question || "retry" in question);
+  const repair = question !== null && ("dirty_review" in question || "repair" in question || "retry" in question);
   return lifecycle.steps.map((step) => {
     const role =
       step.key === "working" ? "worker" : step.key === "review" ? "reviewer" : null;

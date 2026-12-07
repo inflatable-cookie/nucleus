@@ -15,6 +15,7 @@ import {
   groupRustTasks,
   rustCardAgeAt,
   rustProjectActivity,
+  rustQuestionText,
   rustWaitDetail,
   type RustCommand,
   type RustTask,
@@ -25,6 +26,12 @@ import { inboxListWidth } from "../shared/inbox-board";
 import { generatedProjectBadge, projectBadgeWebStyle } from "../shared/t3/project-badge";
 
 const repository = "https://github.com/example/board-fixture";
+
+test("dirty review question names changed files and the recovery command", () => {
+  const text = rustQuestionText({ dirty_review: { paths: " M src/example.ts", recovery: "nucleus move fixture#1 reviewing" } });
+  assert.match(text, /src\/example\.ts/);
+  assert.match(text, /nucleus move fixture#1 reviewing/);
+});
 
 test("Rust board settings retain imported profile fields across edits", () => {
   const profile = {

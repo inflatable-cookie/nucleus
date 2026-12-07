@@ -990,6 +990,35 @@ fn an_authenticated_question_updates_the_brief_and_a_hold_survives_amendment() {
 }
 
 #[test]
+fn dirty_review_is_a_planner_question_until_explicitly_moved() {
+    let mut task = task(Entry::ReviewEntry);
+    let clean = open('a', CheckState::Ready);
+    let dirty = Observation {
+        workspace: Observed::Known(Workspace::ReviewDirty {
+            paths: " M source.rs\n?? new file.txt".into(),
+            recovery: None,
+        }),
+        ..clean.clone()
+    };
+    let Action::Ask(Question::DirtyReview { paths, recovery }) = task.reconcile(&dirty) else {
+        panic!("dirty review must ask the planner");
+    };
+    assert!(paths.contains("source.rs"));
+    assert!(paths.contains("new file.txt"));
+    assert_eq!(recovery, "nucleus move fixture#1 reviewing");
+    assert_eq!(task.reconcile(&clean), Action::Wait(WaitReason::Question));
+    task.command(Command::Move(Phase::Reviewing), &planner(), &clean)
+        .expect("planner restarts review");
+    assert_eq!(
+        decide(&task, &clean),
+        Action::Launch {
+            role: Role::Reviewer,
+            via: Launch::Create
+        }
+    );
+}
+
+#[test]
 fn a_repaired_checkout_resolves_its_question_at_the_same_head() {
     let mut task = task(Entry::ReviewEntry);
     let ready = open('a', CheckState::Ready);

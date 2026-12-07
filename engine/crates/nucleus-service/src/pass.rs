@@ -592,7 +592,9 @@ impl Service {
         if published_only {
             let candidate = match workspace {
                 Workspace::Clean(head) => Some(head.clone()),
-                Workspace::Dirty => self.deletion_only_head(checkout).await?,
+                Workspace::Dirty | Workspace::ReviewDirty { .. } => {
+                    self.deletion_only_head(checkout).await?
+                }
                 Workspace::Absent => None,
             };
             let Some(head) = candidate else {
@@ -616,6 +618,10 @@ impl Service {
     #[expect(
         clippy::too_many_lines,
         reason = "keep the ordered task pass and its effect gates together"
+    )]
+    #[expect(
+        clippy::redundant_closure_for_method_calls,
+        reason = "the method path is not general over the checkout lifetime"
     )]
     pub(super) async fn advance(
         &self,
@@ -797,6 +803,47 @@ impl Service {
         }
         let (host_state, mut host_error, limit) = run_host.unwrap_or((settled_host, None, None));
         observation.host = host_state;
+        if task.phase() == Phase::Reviewing
+            && (task.question().is_none()
+                || matches!(
+                    task.question(),
+                    Some(Question::Repair(Repair::WorkspaceHeadMismatch))
+                ))
+            && task.hold().is_none()
+            && observation.workspace == Observed::Known(Workspace::Dirty)
+        {
+            if let Some(run) = task.run() {
+                if run.report().is_some() && observation.host == Observed::Unknown {
+                    let (host_state, _, _) = self.read_current_run(row, run, host).await?;
+                    observation.host = host_state;
+                }
+                match &observation.host {
+                    Observed::Known(Host::Current { instance, state })
+                        if instance == &run.launch().instance && state.quiescent() => {}
+                    Observed::Known(Host::Current { .. }) => {
+                        return Ok(Action::Wait(WaitReason::Running));
+                    }
+                    _ => return Ok(Action::Wait(WaitReason::HostUnknown)),
+                }
+            }
+            let mut review_workspace = self
+                .checkout_job(
+                    &checkout,
+                    "reading dirty review paths",
+                    Limit::Check,
+                    |checkout| checkout.observe_review(),
+                )
+                .await?;
+            if let (Some(shard), Workspace::ReviewDirty { recovery, .. }) =
+                (&shard, &mut review_workspace)
+            {
+                *recovery = Some(format!(
+                    "nucleus move {} reviewing --shard {}",
+                    shard.task, shard.index
+                ));
+            }
+            observation.workspace = Observed::Known(review_workspace);
+        }
         let mut action = decide(task, &observation);
         if let Some(target) = target.as_ref()
             && let Some(block) = self

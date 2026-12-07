@@ -63,6 +63,7 @@ const repair = z.enum([
 ]);
 
 const question = z.union([
+  z.object({ dirty_review: z.object({ paths: z.string(), recovery: z.string() }) }),
   z.object({
     work: z.object({ prompt: z.string(), options: z.array(z.string()) }),
   }),
@@ -875,6 +876,10 @@ const repairPrompts: Record<z.infer<typeof repair>, string> = {
 };
 
 export function rustQuestionText(question: RustQuestion): string {
+  if ("dirty_review" in question) {
+    const { paths, recovery } = question.dirty_review;
+    return `Dirty review checkout. Preserve or clean the changes, then run ${recovery}.\n\n${paths}`;
+  }
   if ("work" in question) return question.work.prompt;
   if ("retry" in question)
     return `The ${question.retry.role} could not finish. Try again?`;

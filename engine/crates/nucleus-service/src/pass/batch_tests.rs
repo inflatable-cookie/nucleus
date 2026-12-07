@@ -1148,6 +1148,67 @@ async fn review_wave(
 }
 
 #[tokio::test]
+async fn dirty_wave_review_surfaces_paths_and_shard_recovery() {
+    let config = BatchPolicy {
+        review_mode: BatchReviewMode::Wave,
+        ..BatchPolicy::default()
+    };
+    let (_home, service, ids) = configured_fixture(1, 1, 1, false, config).await;
+    let id = &ids[0];
+    let project = service.fixture();
+    let worktrees = service.worktrees();
+    let checkout = worktrees
+        .checkout(&project.checkout, REPOSITORY, id)
+        .unwrap();
+    checkout.allocate(&project.start).unwrap();
+    let wave = reserve_wave(&service, id, &checkout, true).await;
+    let head = commit(&checkout, "First page");
+    assert_eq!(
+        complete_wave(&service, id, &wave, &head, item_ids(&wave.2), vec![]).await,
+        Action::Advance(Phase::Reviewing)
+    );
+    let row = service.task(id).await.unwrap();
+    let (run, token) = reserve_pr_role(&service, &row, &checkout, None).await;
+    service
+        .report(
+            id,
+            &run,
+            &token,
+            Report::Review {
+                head,
+                decision: nucleus_core::Review::Approve,
+                summary: "Reviewed".into(),
+                finding_titles: vec![],
+                no_code_defect: false,
+            },
+        )
+        .await
+        .unwrap();
+    std::fs::write(checkout.path().join("dirty.txt"), "keep").unwrap();
+    let row = service.task(id).await.unwrap();
+    let action = Box::pin(service.advance(&row, &host(RunState::Ended)))
+        .await
+        .unwrap();
+    let Action::Ask(Question::DirtyReview { paths, recovery }) = action else {
+        panic!("expected dirty review: {action:?}")
+    };
+    assert!(paths.contains("dirty.txt"));
+    assert_eq!(
+        recovery,
+        format!("nucleus move {PARENT} reviewing --shard 0")
+    );
+    assert_eq!(
+        std::fs::read_to_string(checkout.path().join("dirty.txt")).unwrap(),
+        "keep"
+    );
+    let parent = service.task(PARENT).await.unwrap();
+    assert_eq!(
+        service.state.lock().await.task_attention(&parent).unwrap(),
+        crate::attention::TaskAttention::Attention
+    );
+}
+
+#[tokio::test]
 async fn wave_review_reworks_the_same_page_and_advances_only_the_approved_watermark() {
     let config = BatchPolicy {
         review_mode: BatchReviewMode::Wave,

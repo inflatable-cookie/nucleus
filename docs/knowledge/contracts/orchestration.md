@@ -126,6 +126,12 @@ Review-entry tasks start at their recorded head. Nucleus verifies the
 registered checkout against its configured branch. Report-only tasks start
 at their pinned planning commit.
 
+Reviewers use check-only formatting commands. If a review checkout is dirty,
+Nucleus records a `DirtyReview` planner question with Git's status paths and
+retains the checkout. After preserving or cleaning the changes, the planner
+uses `nucleus move <task> reviewing` to start a fresh review. A wrong clean
+head remains a separate workspace-head mismatch.
+
 ### Registered checkout after a merge
 
 When a task's merge is observed, whether Nucleus merged it or accepted an

@@ -890,13 +890,12 @@ impl Service {
         }
         let head = match self.observe_checkout_for_retirement(checkout).await? {
             Workspace::Absent => return Ok(None),
-            Workspace::Dirty => {
-                self.deletion_only_head(checkout)
-                    .await?
-                    .ok_or(ServiceError::ReportCheckout(
-                        "the retained checkout contains local changes",
-                    ))?
-            }
+            Workspace::Dirty | Workspace::ReviewDirty { .. } => self
+                .deletion_only_head(checkout)
+                .await?
+                .ok_or(ServiceError::ReportCheckout(
+                    "the retained checkout contains local changes",
+                ))?,
             Workspace::Clean(head) => head,
         };
         let identity = task.identity();

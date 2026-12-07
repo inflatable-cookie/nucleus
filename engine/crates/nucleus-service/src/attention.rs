@@ -92,6 +92,10 @@ impl State {
         let id = &task.identity().id;
         let wait = self.wait_reason(id);
         if self.has_open_usage_decision(task)?
+            || matches!(
+                task.question(),
+                Some(nucleus_core::Question::DirtyReview { .. })
+            )
             || (task.operator_question().is_some() && task.operator_decline().is_none())
             || waiting_for_operator_input(wait)
             || wait == Some(WaitReason::HostObservationBlocked)
