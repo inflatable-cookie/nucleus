@@ -1,7 +1,13 @@
 import { LaneRunwayProgress } from "../lane-runway";
 import React, { useEffect, useRef, useState } from "react";
-import { MilestoneGroup } from "../milestone-group";
-import { Pressable, ScrollView, Text, View, type ViewInstance } from "react-native";
+import { LaneMilestoneList } from "../lane-milestone-list";
+import {
+  Pressable,
+  ScrollView,
+  Text,
+  View,
+  type ViewInstance,
+} from "react-native";
 import type {
   BoardLead,
   LeadListFacts,
@@ -697,13 +703,6 @@ function ProjectPlanRows({
   const milestones = (column.plan?.milestones ?? []).filter(
     (item) => item.status !== "settled" && item.status !== "cancelled",
   );
-  const grouped = new Set(
-    milestones.flatMap((item) =>
-      item.members
-        .filter((member) => member.state === "active")
-        .map((member) => member.laneKey),
-    ),
-  );
   if (!entries.length && !roadmap.unplanned.length && !milestones.length)
     return (
       <Text style={{ ...muted(c), textAlign: "center", padding: space.md }}>
@@ -781,55 +780,56 @@ function ProjectPlanRows({
       </SurfacePress>
     );
   };
-  const groups = [
-    ...PLAN_HORIZONS.map((horizon) => ({
-      title: horizonTitle(horizon),
-      steps: roadmap[horizon].filter((step) => !grouped.has(step.lane)),
-    })),
-    {
-      title: "Other lanes with runways",
-      steps: roadmap.unplanned.filter((step) => !grouped.has(step.lane)),
-    },
-  ];
   return (
-    <>
-      {milestones.map((milestone) => {
-        const members = milestone.members.filter(
-          (member) => member.state === "active",
-        );
-        const memberSteps = roadmapView({
-          entries: members.map(
-            (member) =>
-              entries.find((entry) => entry.lane === member.laneKey) ?? {
-                lane: member.laneKey,
-                note: "",
-                horizon: "later" as const,
-              },
-          ),
+    <LaneMilestoneList
+      roadmap={roadmap}
+      milestones={milestones}
+      c={c}
+      memberSteps={(milestone) => {
+        const memberRoadmap = roadmapView({
+          entries: milestone.members
+            .filter((member) => member.state === "active")
+            .map(
+              (member) =>
+                entries.find((entry) => entry.lane === member.laneKey) ?? {
+                  lane: member.laneKey,
+                  note: "",
+                  horizon: "later" as const,
+                },
+            ),
           unplanned: [],
           lanes: column.lanes,
           leads: [],
         });
-        return (
-          <MilestoneGroup key={milestone.id} milestone={milestone} c={c}>
-            {[
-              ...memberSteps.now,
-              ...memberSteps.next,
-              ...memberSteps.later,
-            ].map(row)}
-          </MilestoneGroup>
-        );
-      })}
-      {groups
-        .filter((group) => group.steps.length > 0)
-        .map(({ title, steps }) => (
-          <View key={title} style={{ gap: space.xxs }}>
-            <Text style={{ ...muted(c), paddingHorizontal: space.xs }}>
-              {title}
-            </Text>
-            {steps.map(row)}
-          </View>
-        ))}
-    </>
+        return [
+          ...memberRoadmap.now,
+          ...memberRoadmap.next,
+          ...memberRoadmap.later,
+        ];
+      }}
+      renderMember={(_member, step) => (step ? row(step) : null)}
+    >
+      {({ milestones: groups, roadmap: list }) => (
+        <>
+          {groups}
+          {[
+            ...PLAN_HORIZONS.map((horizon) => ({
+              title: horizonTitle(horizon),
+              steps: list[horizon],
+            })),
+            { title: "Other lanes with runways", steps: list.unplanned },
+          ]
+            .filter((group) => group.steps.length > 0)
+            .map(({ title, steps }) => (
+              <View key={title} style={{ gap: space.xxs }}>
+                <Text style={{ ...muted(c), paddingHorizontal: space.xs }}>
+                  {title}
+                </Text>
+                {steps.map(row)}
+              </View>
+            ))}
+        </>
+      )}
+    </LaneMilestoneList>
   );
 }
