@@ -287,6 +287,9 @@ fn signal(task: &Task, observation: &Observation) -> Signal {
                 Signal::Stopped(task.phase)
             }
             _ if run.rejected_awaiting_archive() => Signal::Wait(WaitReason::Stopping),
+            Some(state) if state.quiescent() && run.preparing_stalled() => {
+                Signal::Failed(run.launch.role)
+            }
             Some(state) if state.quiescent() => Signal::Stopped(task.phase),
             _ => Signal::Wait(WaitReason::Stopping),
         };

@@ -1913,3 +1913,42 @@ fn batch_mutators_refuse_invalid_states_without_mutating() {
     let empty = restored(&empty);
     assert_eq!(empty.phase(), Phase::Closing);
 }
+
+#[test]
+fn stalled_preparing_runs_bound_retries_and_ask_planner() {
+    let (mut task, _) = working();
+    let clean = Observation {
+        host: Observed::Unknown,
+        forge: Observed::Known(Forge::Absent),
+        workspace: Observed::Known(Workspace::Clean(sha('a'))),
+    };
+
+    for expected_attempts in 1..=2 {
+        let base = if task.threads().get(Role::Worker).is_some() {
+            retained(clean.clone(), "worker", RetainedThread::Queueable)
+        } else {
+            clean.clone()
+        };
+        start(&mut task, &base, Role::Worker, "worker", "frozen");
+        task.revoke_stalled_run();
+        assert!(task.run().unwrap().preparing_stalled());
+        let ended = host(&task, clean.clone(), RunState::Ended);
+        assert_eq!(task.reconcile(&ended), Action::Relaunch(Role::Worker));
+        assert_eq!(task.attempts(), expected_attempts);
+        assert!(task.question().is_none());
+    }
+
+    let base = retained(clean.clone(), "worker", RetainedThread::Queueable);
+    start(&mut task, &base, Role::Worker, "worker", "frozen");
+    task.revoke_stalled_run();
+    let ended = host(&task, clean, RunState::Ended);
+    assert_eq!(
+        task.reconcile(&ended),
+        Action::Ask(Question::Retry { role: Role::Worker })
+    );
+    assert_eq!(task.attempts(), 3);
+    assert_eq!(
+        task.question(),
+        Some(&Question::Retry { role: Role::Worker })
+    );
+}

@@ -166,7 +166,7 @@ pub(super) fn task_state_label(
         return phase_with_delay(task, None);
     }
     if wait == Some(WaitReason::PreparingStalled) && !task.phase().is_terminal() {
-        return phase_with_delay(task, Some("stalled while preparing"));
+        return "Stalled while preparing".into();
     }
     if let Some(label) = task_label_from_facts(task) {
         return label;

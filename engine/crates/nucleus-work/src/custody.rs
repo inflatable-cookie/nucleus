@@ -378,26 +378,6 @@ impl Checkout<'_> {
         })
     }
 
-    /// Create the task directory used by the shared read-only ACP parent.
-    ///
-    /// # Errors
-    /// Returns an error if the location is occupied or the work root changes.
-    pub fn ensure_batch_parent(&self) -> Result<(), WorkError> {
-        let relative = self
-            .path
-            .strip_prefix(self.worktrees.root.path())
-            .map_err(|_| WorkError::WrongCheckout)?;
-        let _step = self.admit()?;
-        self.worktrees.root.ensure_child(relative)?;
-        self.batch_parent_exists().and_then(|exists| {
-            if exists {
-                Ok(())
-            } else {
-                Err(WorkError::MissingCheckout)
-            }
-        })
-    }
-
     /// Check the ACP parent directory without treating it as a Git worktree.
     ///
     /// # Errors

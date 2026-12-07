@@ -240,6 +240,12 @@ fn parent_hold_write(
     ))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StopCause {
+    Ordinary,
+    PreparingStalled,
+}
+
 enum RetireMode {
     Checkout(Workspace, Option<Head>),
     Closing(Option<Head>),
@@ -753,8 +759,10 @@ impl Service {
                 })
             })
             .is_some();
+        if preparing_stalled {
+            return Box::pin(self.stop_stalled_run(row, &checkout, observation, host)).await;
+        }
         if task.run().is_some_and(nucleus_core::Run::revoked)
-            || preparing_stalled
             || (task.run().is_some() && self.dispatch_mode().await == DispatchMode::Stopped)
         {
             return Box::pin(self.stop_run(row, &checkout, observation, host)).await;
@@ -2731,18 +2739,56 @@ impl Service {
         route.binding(checkout)
     }
 
+    pub(super) async fn stop_stalled_run(
+        &self,
+        row: &TaskRow,
+        checkout: &Checkout<'_>,
+        observation: Observation,
+        host: &impl TaskHost,
+    ) -> Result<Action, ServiceError> {
+        self.stop_run_with_cause(
+            row,
+            checkout,
+            observation,
+            host,
+            StopCause::PreparingStalled,
+        )
+        .await
+    }
+
     async fn stop_run(
+        &self,
+        row: &TaskRow,
+        checkout: &Checkout<'_>,
+        observation: Observation,
+        host: &impl TaskHost,
+    ) -> Result<Action, ServiceError> {
+        self.stop_run_with_cause(row, checkout, observation, host, StopCause::Ordinary)
+            .await
+    }
+
+    async fn stop_run_with_cause(
         &self,
         row: &TaskRow,
         checkout: &Checkout<'_>,
         mut observation: Observation,
         host: &impl TaskHost,
+        cause: StopCause,
     ) -> Result<Action, ServiceError> {
         let stopped;
         let row = if row.task.run().is_some_and(|run| !run.revoked()) {
             let mut task = row.task.clone();
-            task.revoke_run();
-            stopped = self.save(row, task, &event("run_stopped")).await?;
+            let audit = match cause {
+                StopCause::Ordinary => {
+                    task.revoke_run();
+                    "run_stopped"
+                }
+                StopCause::PreparingStalled => {
+                    task.revoke_stalled_run();
+                    "run_preparing_stalled"
+                }
+            };
+            stopped = self.save(row, task, &event(audit)).await?;
             &stopped
         } else {
             row

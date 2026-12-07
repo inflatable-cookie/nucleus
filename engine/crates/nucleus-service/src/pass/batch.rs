@@ -382,7 +382,7 @@ impl Service {
             forge: Observed::Known(Forge::Absent),
         };
         if state == RunState::PreparingStalled {
-            return Box::pin(self.stop_run(row, checkout, observation, host)).await;
+            return Box::pin(self.stop_stalled_run(row, checkout, observation, host)).await;
         }
         if !state.quiescent() {
             return Ok(Action::Wait(wait_for_turn(state)));
@@ -556,6 +556,12 @@ impl Service {
             let action = updated.reconcile(&observation);
             if !matches!(action, Action::Ask(_)) {
                 return Ok(action);
+            }
+            action
+        } else if run.preparing_stalled() && !attributed && results.is_empty() {
+            let action = updated.settle_stalled_wave_worker(&observation);
+            if matches!(action, Action::Nothing) {
+                return Err(StoreError::StaleTask.into());
             }
             action
         } else {
