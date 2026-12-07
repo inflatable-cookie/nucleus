@@ -95,6 +95,10 @@ pub(super) fn line(message: fmt::Arguments<'_>) {
     write_line(io::stderr(), message);
 }
 
+pub(super) fn panic_line(message: fmt::Arguments<'_>) {
+    try_write_line(io::stderr(), message);
+}
+
 pub(super) fn listening(address: std::net::SocketAddr) {
     write_line(
         io::stdout(),
@@ -102,17 +106,28 @@ pub(super) fn listening(address: std::net::SocketAddr) {
     );
 }
 
-fn write_line(mut output: impl Write, message: fmt::Arguments<'_>) {
-    let run = RUN.lock().expect("engine log lock");
+fn write_with_record(mut output: impl Write, file: Option<&File>, message: fmt::Arguments<'_>) {
     let now = OffsetDateTime::now_utc();
     let _ = output.write_all(format!("{now} {message}\n").as_bytes());
-    if let Some(file) = run.as_ref()
+    if let Some(file) = file
         && let Err(error) = file.write_all_at(&now.unix_timestamp_nanos().to_le_bytes(), 1)
     {
         let _ = writeln!(
             io::stderr(),
             "{now} could not record the last engine log time: {error}"
         );
+    }
+}
+
+fn write_line(output: impl Write, message: fmt::Arguments<'_>) {
+    let run = RUN.lock().expect("engine log lock");
+    write_with_record(output, run.as_ref(), message);
+}
+
+fn try_write_line(output: impl Write, message: fmt::Arguments<'_>) {
+    match RUN.try_lock() {
+        Ok(run) => write_with_record(output, run.as_ref(), message),
+        Err(_) => write_with_record(output, None, message),
     }
 }
 
@@ -133,4 +148,33 @@ pub(super) fn finish(clean: bool) -> io::Result<()> {
         file.write_all_at(&[if clean { CLEAN } else { FAILED }], 0)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panic_log_falls_back_when_run_lock_is_held() {
+        let _guard = RUN.lock().expect("lock RUN");
+        let mut output = Vec::new();
+        try_write_line(&mut output, format_args!("panic while lock held"));
+        let written = String::from_utf8(output).expect("utf-8 log line");
+        assert!(written.contains("panic while lock held\n"));
+    }
+
+    #[test]
+    fn panic_log_falls_back_when_run_lock_is_poisoned() {
+        let _ = std::thread::spawn(|| {
+            let _guard = RUN.lock().expect("lock RUN to poison");
+            panic!("poison RUN");
+        })
+        .join();
+        assert!(RUN.is_poisoned());
+        let mut output = Vec::new();
+        try_write_line(&mut output, format_args!("panic while lock poisoned"));
+        RUN.clear_poison();
+        let written = String::from_utf8(output).expect("utf-8 log line");
+        assert!(written.contains("panic while lock poisoned\n"));
+    }
 }

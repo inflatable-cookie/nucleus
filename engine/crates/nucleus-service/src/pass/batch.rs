@@ -291,7 +291,9 @@ impl Service {
         if review {
             // A planner question can have settled the wave before review dispatch.
             let mut updated = row.task.clone();
-            updated.begin_wave_review(head.clone());
+            if !updated.begin_wave_review(head.clone()) {
+                return Err(StoreError::StaleTask.into());
+            }
             self.save(row, updated, &event("batch_wave_review_ready"))
                 .await?;
             return Ok(Some(Action::Advance(Phase::Reviewing)));
@@ -327,7 +329,9 @@ impl Service {
             return Ok(Some(action));
         }
         let mut updated = row.task.clone();
-        updated.set_batch_phase(Phase::Closing);
+        if !updated.set_batch_phase(Phase::Closing) {
+            return Err(StoreError::StaleTask.into());
+        }
         self.save(row, updated, &event("batch_shard_empty")).await?;
         Ok(Some(Action::Advance(Phase::Closing)))
     }
@@ -584,8 +588,12 @@ impl Service {
             if !updated.settle_wave_worker(&observation, rotate) {
                 return Err(StoreError::StaleTask.into());
             }
-            if complete && config.review_mode == "wave" && Some(latest) != shard.review_base() {
-                updated.begin_wave_review(latest.clone());
+            if complete
+                && config.review_mode == "wave"
+                && Some(latest) != shard.review_base()
+                && !updated.begin_wave_review(latest.clone())
+            {
+                return Err(StoreError::StaleTask.into());
             }
             Action::Advance(updated.phase())
         };
@@ -656,7 +664,9 @@ impl Service {
             return Ok(Action::Wait(WaitReason::WorkspaceBlocked));
         }
         let mut updated = task.clone();
-        updated.set_batch_phase(Phase::Done);
+        if !updated.set_batch_phase(Phase::Done) {
+            return Err(StoreError::StaleTask.into());
+        }
         self.save_with(
             row,
             updated,

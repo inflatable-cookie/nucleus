@@ -1874,3 +1874,64 @@ fn amend_rejects_a_changed_queue_priority_while_allowing_unrelated_amendments() 
     assert_eq!(promoted.brief().version, 2);
     assert_eq!(promoted.queue_priority(), QueuePriority::Promoted);
 }
+
+#[test]
+fn batch_mutators_refuse_invalid_states_without_mutating() {
+    // 1. begin_wave_review refuses when not in Working or when a run is bound.
+    let mut queued = restored(&task(Entry::Brief));
+    assert!(!queued.begin_wave_review(sha('a')));
+    assert_eq!(queued.phase(), Phase::Queued);
+    assert!(queued.wave_review_head().is_none());
+
+    let (mut busy, obs) = working();
+    start(&mut busy, &obs, Role::Worker, "worker-1", "work");
+    let mut busy = restored(&busy);
+    assert!(!busy.begin_wave_review(sha('a')));
+    assert_eq!(busy.phase(), Phase::Working);
+    assert!(busy.wave_review_head().is_none());
+
+    // 2. ask_batch_exceptions refuses when a run is bound or a question is already open.
+    assert!(
+        busy.ask_batch_exceptions(sha('a'), "Needs guidance".into())
+            .is_none()
+    );
+    assert!(busy.question().is_none());
+
+    let (idle, _) = working();
+    let mut idle = restored(&idle);
+    let asked = idle
+        .ask_batch_exceptions(sha('b'), "First exception".into())
+        .expect("idle task without question accepts batch exceptions");
+    assert_eq!(
+        asked,
+        Question::BatchExceptions {
+            head: sha('b'),
+            prompt: "First exception".into(),
+        }
+    );
+    assert!(
+        idle.ask_batch_exceptions(sha('c'), "Duplicate exception".into())
+            .is_none()
+    );
+    assert_eq!(idle.question(), Some(&asked));
+
+    // 3. set_batch_phase refuses when a run is bound or a PR is attached.
+    assert!(!busy.set_batch_phase(Phase::Done));
+    assert_eq!(busy.phase(), Phase::Working);
+
+    let mut with_pr = restored(&task(Entry::ReviewEntry));
+    assert!(!with_pr.set_batch_phase(Phase::Done));
+    assert_eq!(with_pr.phase(), Phase::Reviewing);
+
+    // Valid idle transitions succeed and round-trip cleanly.
+    let (mut ready, _) = working();
+    assert!(ready.begin_wave_review(sha('d')));
+    let ready = restored(&ready);
+    assert_eq!(ready.phase(), Phase::Reviewing);
+    assert_eq!(ready.wave_review_head(), Some(&sha('d')));
+
+    let (mut empty, _) = working();
+    assert!(empty.set_batch_phase(Phase::Closing));
+    let empty = restored(&empty);
+    assert_eq!(empty.phase(), Phase::Closing);
+}
