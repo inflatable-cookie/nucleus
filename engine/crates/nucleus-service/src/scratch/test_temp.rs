@@ -73,7 +73,7 @@ pub(crate) struct BargeScratch {
 }
 
 /// The identity of a directory Nucleus recreated in place of a lost Barge root.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct RestoredRoot {
     /// Random token also written inside the directory.
     token: String,
@@ -85,14 +85,14 @@ struct BargeRoot {
     path: PathBuf,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Lease {
     instance: String,
     #[serde(flatten)]
     allocation: Allocation,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Allocation {
     scratch: BargeScratch,
     #[serde(default)]
@@ -103,6 +103,14 @@ struct Allocation {
     /// confirms their release.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     discarded: Vec<BargeScratch>,
+}
+
+/// Why a placement did not produce a root the run can use.
+enum Placement {
+    /// The run takes the local run-scratch directory; the log carries the reason.
+    Local(String),
+    /// The placement could not be journalled, captured or read.
+    Failed(ServiceError),
 }
 
 impl BargeScratch {
@@ -174,8 +182,11 @@ fn preferred_test_temp(
     scratch_root: &Path,
     label: &str,
     placement: TestTempPlacement,
-) -> Result<Allocation, String> {
-    let volumes = barge.volumes().map_err(|error| error.to_string())?;
+    journal: &mut dyn FnMut(&Allocation) -> Result<(), ServiceError>,
+) -> Result<Allocation, Placement> {
+    let volumes = barge
+        .volumes()
+        .map_err(|error| Placement::Local(error.to_string()))?;
     let disk = || {
         volumes
             .iter()
@@ -196,7 +207,7 @@ fn preferred_test_temp(
             let ram = volumes
                 .iter()
                 .find(|volume| volume.name() == RAM && volume.spec().ram.is_some())
-                .ok_or_else(|| "no RAM volume declared".to_owned())?;
+                .ok_or_else(|| Placement::Local("no RAM volume declared".to_owned()))?;
             match barge.scratch_preferred(&[RAM], "nucleus", label, ORPHAN_TTL) {
                 Ok((area, root)) => {
                     let placed = place(&area, root, &ram.spec().mount, None);
@@ -204,15 +215,27 @@ fn preferred_test_temp(
                         return Ok(placed);
                     };
                     // Barge repeats its ownership folder in the RAM mount, so
-                    // the canonical root is over the socket budget here. The
-                    // caller journals it and gives it back, and the scratch
-                    // drive serves the run.
+                    // the canonical root is over the socket budget here. Journal
+                    // it before the second allocation, so a refused or
+                    // interrupted scratch-drive placement still has a record to
+                    // release.
+                    journal(&Allocation {
+                        scratch: placed.scratch.clone(),
+                        local_only: true,
+                        fallback_reason: Some(reason.clone()),
+                        discarded: Vec::new(),
+                    })
+                    .map_err(Placement::Failed)?;
                     let Some(disk) = disk() else {
-                        return Err(format!("{reason}: no scratch drive volume declared"));
+                        return Err(Placement::Local(format!(
+                            "{reason}: no scratch drive volume declared"
+                        )));
                     };
                     let (area, root) = barge
                         .scratch_preferred(&[disk.name()], "nucleus", label, ORPHAN_TTL)
-                        .map_err(|error| format!("{reason}; scratch drive: {error}"))?;
+                        .map_err(|error| {
+                            Placement::Local(format!("{reason}; scratch drive: {error}"))
+                        })?;
                     let mut allocation = place(&area, root, &disk.spec().mount, Some(reason));
                     allocation.discarded.push(placed.scratch);
                     return Ok(allocation);
@@ -225,18 +248,20 @@ fn preferred_test_temp(
                         barge::ErrorKind::Usage | barge::ErrorKind::UnknownState
                     ) =>
                 {
-                    return Err(error.to_string());
+                    return Err(Placement::Local(error.to_string()));
                 }
                 Err(error) => error.to_string(),
             }
         }
     };
     let Some(disk) = disk() else {
-        return Err(format!("{reason}: no scratch drive volume declared"));
+        return Err(Placement::Local(format!(
+            "{reason}: no scratch drive volume declared"
+        )));
     };
     let (area, root) = barge
         .scratch_preferred(&[disk.name()], "nucleus", label, ORPHAN_TTL)
-        .map_err(|error| format!("{reason}; scratch drive: {error}"))?;
+        .map_err(|error| Placement::Local(format!("{reason}; scratch drive: {error}")))?;
     Ok(place(&area, root, &disk.spec().mount, Some(reason)))
 }
 
@@ -287,13 +312,18 @@ fn place(
 fn provision(
     root: &StorageDirectory,
     instance: &str,
-    select: impl FnOnce(&Path, &str) -> Result<Allocation, String>,
+    select: impl FnOnce(
+        &Path,
+        &str,
+        &mut dyn FnMut(&Allocation) -> Result<(), ServiceError>,
+    ) -> Result<Allocation, Placement>,
     pin: impl FnOnce(&BargeScratch) -> Result<(), String>,
     release: impl Fn(&BargeScratch) -> bool,
 ) -> Result<PathBuf, ServiceError> {
     let relative = relative_path(instance);
     let run = root.path().join(&relative);
     allocate(root, instance, &run)?;
+    root.ensure_child(Path::new(LEASES))?;
     let temp = if let Some(recorded) = TestTemp::read(&run)? {
         recorded
     } else {
@@ -312,21 +342,32 @@ fn provision(
                 }
                 Some(pending)
             }
-            Err(error) if error.kind() == ErrorKind::NotFound => match select(root.path(), label) {
-                Ok(allocation) => Some(Lease {
-                    instance: instance.to_owned(),
-                    allocation,
-                }),
-                Err(reason) => {
-                    fallback_reason = Some(reason);
-                    None
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                let mut journal = |allocation: &Allocation| -> Result<(), ServiceError> {
+                    record(
+                        &lease,
+                        &Lease {
+                            instance: instance.to_owned(),
+                            allocation: allocation.clone(),
+                        },
+                    )
+                };
+                match select(root.path(), label, &mut journal) {
+                    Ok(allocation) => Some(Lease {
+                        instance: instance.to_owned(),
+                        allocation,
+                    }),
+                    Err(Placement::Local(reason)) => {
+                        fallback_reason = Some(reason);
+                        None
+                    }
+                    Err(Placement::Failed(error)) => return Err(error),
                 }
-            },
+            }
             Err(error) => return Err(error.into()),
         };
         let mut temp = TestTemp::Local;
         if let Some(mut allocated) = allocated {
-            root.ensure_child(Path::new(LEASES))?;
             // Journal the allocation first, including any root this placement
             // cannot use, then give those back and clear the ones Barge
             // confirms. A crash in between leaves the intent to release.
@@ -445,28 +486,38 @@ fn materialize(
     }
 }
 
-/// Recreate a Barge root's canonical path after its volume lost it. The
-/// contents are gone with the volume, as expected of RAM, but the path a live
-/// run was assigned keeps working. The returned identity is written inside the
-/// directory, so cleanup can prove it is still removing the directory Nucleus
-/// created.
-fn restore(path: &Path) -> Result<Option<RestoredRoot>, ServiceError> {
+/// The identity written inside a restored directory, if one is there.
+fn read_marker(path: &Path) -> Option<RestoredRoot> {
+    fs::read(path.join(RESTORED_MARKER))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+}
+
+fn write_marker(path: &Path, restored: &RestoredRoot) -> Result<(), ServiceError> {
+    record(&path.join(RESTORED_MARKER), restored)?;
+    nucleus_core::durability::sync_all(&fs::File::open(path)?)?;
+    Ok(())
+}
+
+/// An unmarked directory Nucleus may claim: only one it created empty.
+fn is_empty_dir(path: &Path) -> bool {
+    fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none())
+}
+
+/// Create a Barge root's canonical path after its volume lost it, carrying the
+/// identity already recorded for it. The contents are gone with the volume, as
+/// expected of RAM, but the path a live run was assigned keeps working.
+fn create_restored(path: &Path, restored: &RestoredRoot) -> Result<bool, ServiceError> {
     if fs::create_dir_all(path).is_err()
         || fs::set_permissions(path, fs::Permissions::from_mode(0o700)).is_err()
     {
-        return Ok(None);
+        return Ok(false);
     }
-    let mut token = [0; 16];
-    getrandom::fill(&mut token).map_err(|_| ServiceError::Ticket)?;
-    let restored = RestoredRoot {
-        token: hex::encode(token),
-    };
-    record(&path.join(RESTORED_MARKER), &restored)?;
+    write_marker(path, restored)?;
     if let Some(parent) = path.parent() {
         nucleus_core::durability::sync_all(&fs::File::open(parent)?)?;
     }
-    nucleus_core::durability::sync_all(&fs::File::open(path)?)?;
-    Ok(Some(restored))
+    Ok(true)
 }
 
 /// Whether the volume behind a recorded Barge root is present, so a lost root
@@ -497,36 +548,98 @@ pub(crate) fn recover_test_temp(
     let Some(TestTemp::Barge(mut scratch)) = TestTemp::read(directory)? else {
         return Ok(());
     };
-    if directory.join(TEMP_LEAF).try_exists()? {
+    let lease_path = root
+        .path()
+        .join(LEASES)
+        .join(relative.file_name().ok_or(ServiceError::Ticket)?);
+    let lease = match fs::read(&lease_path) {
+        Ok(bytes) => {
+            let entry: Lease = serde_json::from_slice(&bytes).map_err(StoreError::from)?;
+            (entry.instance == instance).then_some(entry)
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    let path = scratch.root.path.clone();
+    let recorded = |scratch: &BargeScratch| -> Result<(), ServiceError> {
+        record(&directory.join(RECEIPT), &TestTemp::Barge(scratch.clone()))
+    };
+    let leased = |scratch: &BargeScratch| -> Result<(), ServiceError> {
+        let Some(mut entry) = lease.clone() else {
+            return Ok(());
+        };
+        if entry.allocation.scratch.root.path != scratch.root.path {
+            return Ok(());
+        }
+        entry.allocation.scratch = scratch.clone();
+        record(&lease_path, &entry)
+    };
+
+    // A missing directory is recreated where the role was told to look, with
+    // the identity recorded first so an interruption at any point is retried.
+    if !directory.join(TEMP_LEAF).try_exists()? {
+        // An absent volume, an unopenable Barge or an unreadable state all read
+        // as unavailable: keep the receipt and retry on the next pass.
+        if !present(&scratch) {
+            return Ok(());
+        }
+        if scratch.restored.is_none() {
+            let mut token = [0; 16];
+            getrandom::fill(&mut token).map_err(|_| ServiceError::Ticket)?;
+            scratch.restored = Some(RestoredRoot {
+                token: hex::encode(token),
+            });
+        }
+        root.verify().map_err(nucleus_work::WorkError::from)?;
+        let _step = custody.mutate().map_err(nucleus_work::WorkError::from)?;
+        recorded(&scratch)?;
+        leased(&scratch)?;
+        let restored = scratch.restored.clone().ok_or(ServiceError::Ticket)?;
+        if create_restored(&path, &restored)? {
+            log_restored(instance, &path);
+        }
         return Ok(());
     }
-    // An absent volume, or a Barge lookup that failed, is not a reason to
-    // abandon the path a live run was assigned: keep the receipt and try again
-    // on the next pass, when the volume may be back.
-    if !present(&scratch) {
+
+    // The directory is there. A previous pass may have created it and stopped
+    // before recording the identity, so adopt what it left.
+    let mut adopted = false;
+    if scratch.restored.is_none() {
+        let marker = match read_marker(&path) {
+            Some(marker) => Some(marker),
+            // A directory Nucleus created empty and did not get to mark.
+            None if is_empty_dir(&path) => {
+                let mut token = [0; 16];
+                getrandom::fill(&mut token).map_err(|_| ServiceError::Ticket)?;
+                Some(RestoredRoot {
+                    token: hex::encode(token),
+                })
+            }
+            None => None,
+        };
+        if let Some(marker) = marker {
+            // A directory that is not ours is left alone: the lease stays and
+            // cleanup refuses to remove it.
+            if read_marker(&path).is_none() {
+                write_marker(&path, &marker)?;
+            }
+            scratch.restored = Some(marker);
+            adopted = true;
+        }
+    }
+    let unleased = lease.as_ref().is_some_and(|entry| {
+        entry.allocation.scratch.root.path == scratch.root.path
+            && entry.allocation.scratch.restored != scratch.restored
+    });
+    if !adopted && !unleased {
         return Ok(());
     }
     root.verify().map_err(nucleus_work::WorkError::from)?;
     let _step = custody.mutate().map_err(nucleus_work::WorkError::from)?;
-    let path = scratch.root.path.clone();
-    let Some(restored) = restore(&path)? else {
-        return Ok(());
-    };
-    scratch.restored = Some(restored);
-    record(&directory.join(RECEIPT), &TestTemp::Barge(scratch.clone()))?;
-    // The lease is what cleanup releases from, so it carries the identity too.
-    let lease = root
-        .path()
-        .join(LEASES)
-        .join(relative.file_name().ok_or(ServiceError::Ticket)?);
-    if let Ok(bytes) = fs::read(&lease) {
-        let mut entry: Lease = serde_json::from_slice(&bytes).map_err(StoreError::from)?;
-        if entry.instance == instance && entry.allocation.scratch.root.path == path {
-            entry.allocation.scratch = scratch;
-            record(&lease, &entry)?;
-        }
+    if adopted {
+        recorded(&scratch)?;
     }
-    log_restored(instance, &path);
+    leased(&scratch)?;
     Ok(())
 }
 
@@ -538,12 +651,15 @@ pub(crate) fn prepare_test_temp(
     provision(
         root,
         instance,
-        |scratch_root, label| {
+        |scratch_root, label, journal| {
             if cfg!(test) {
-                return Err("Barge disabled in service fixtures".into());
+                return Err(Placement::Local(
+                    "Barge disabled in service fixtures".into(),
+                ));
             }
-            let barge = barge::Barge::open().map_err(|error| error.to_string())?;
-            preferred_test_temp(&barge, scratch_root, label, placement)
+            let barge =
+                barge::Barge::open().map_err(|error| Placement::Local(error.to_string()))?;
+            preferred_test_temp(&barge, scratch_root, label, placement, journal)
         },
         |scratch| {
             let barge = barge::Barge::open().map_err(|error| error.to_string())?;
@@ -697,34 +813,66 @@ mod tests {
     const RAM_UUID: &str = "9714DB27-0762-4463-9903-A6FAAEE50683";
     const RAM_AREA: &str = "scratch-9714db27076244639903a6faaee50683/nucleus";
 
+    /// How the configured scratch root is registered as a Barge disk.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum DiskVolume {
+        Registered,
+        Absent,
+        /// Registered with an identity the mounted volume does not have.
+        Mismatched,
+    }
+
+    const DISK_UUID: &str = "a74e237f-a070-417c-b83e-ab5f4cfaf15d";
+
     /// A real Barge state beside the fixture: the configured scratch root is
     /// the `Scratch` disk, and the RAM volume is mounted and named the way
     /// Barge declares its own, so the RAM root has the real layout's length.
     fn real_barge(scratch_root: &Path) -> (tempfile::TempDir, Arc<TestOs>, barge::Barge, PathBuf) {
+        barge_with(scratch_root, DiskVolume::Registered)
+    }
+
+    fn barge_with(
+        scratch_root: &Path,
+        disk: DiskVolume,
+    ) -> (tempfile::TempDir, Arc<TestOs>, barge::Barge, PathBuf) {
         let home = tempfile::tempdir().unwrap();
         let ram = home
             .path()
             .join(format!("barge-ram-{}", RAM_UUID.to_ascii_lowercase()));
         fs::create_dir(&ram).unwrap();
-        let disk_uuid = "a74e237f-a070-417c-b83e-ab5f4cfaf15d";
         let os = Arc::new(TestOs {
             fake: barge::FakeOs::new(),
             ram: ram.clone(),
         });
         os.fake.add_volume(&ram, Some(RAM_UUID), 1_000_000);
-        os.fake.add_volume(scratch_root, Some(disk_uuid), 1_000_000);
+        if disk != DiskVolume::Absent {
+            os.fake.add_volume(scratch_root, Some(DISK_UUID), 1_000_000);
+        }
         let barge = barge::Barge::open_with(
             home.path().join("state"),
             os.clone(),
             Arc::new(barge::ManualClock::new(1_000)),
         )
         .unwrap();
-        fs::write(barge.state_dir().join("volumes.json"), json!({
-            "schema": "barge.volumes/1", "volumes": [
-                {"name":"RAM", "uuid":RAM_UUID, "mount":ram, "root_dir":format!("barge-ram-{}", RAM_UUID.to_ascii_lowercase()), "availability":"ephemeral", "durability":"expendable", "reserve_bytes":100, "floor_bytes":0, "ram":{"size_bytes":2_000_000,"source":"tmpfs"}},
-                {"name":"Scratch", "uuid":disk_uuid, "mount":scratch_root, "root_dir":"", "availability":"permanent", "durability":"expendable", "reserve_bytes":0, "floor_bytes":0}
-            ]
-        }).to_string()).unwrap();
+        let mut volumes = vec![json!({
+            "name":"RAM", "uuid":RAM_UUID, "mount":ram,
+            "root_dir":format!("barge-ram-{}", RAM_UUID.to_ascii_lowercase()),
+            "availability":"ephemeral", "durability":"expendable", "reserve_bytes":100,
+            "floor_bytes":0, "ram":{"size_bytes":2_000_000,"source":"tmpfs"}
+        })];
+        if disk != DiskVolume::Absent {
+            volumes.push(json!({
+                "name":"Scratch",
+                "uuid": if disk == DiskVolume::Mismatched { "ffffffff-ffff-ffff-ffff-ffffffffffff" } else { DISK_UUID },
+                "mount":scratch_root, "root_dir":"", "availability":"permanent",
+                "durability":"expendable", "reserve_bytes":0, "floor_bytes":0
+            }));
+        }
+        fs::write(
+            barge.state_dir().join("volumes.json"),
+            json!({"schema": "barge.volumes/1", "volumes": volumes}).to_string(),
+        )
+        .unwrap();
         (home, os, barge, ram)
     }
 
@@ -782,7 +930,7 @@ mod tests {
         let role = provision(
             root,
             instance,
-            |_, _| {
+            |_, _, _| {
                 Ok(Allocation {
                     scratch: BargeScratch {
                         area_key: RAM_AREA.into(),
@@ -815,7 +963,9 @@ mod tests {
         let path = provision(
             root,
             instance,
-            |disk, label| preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram),
+            |disk, label, journal| {
+                preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram, journal)
+            },
             |scratch| scratch.pin(&barge),
             |scratch| scratch.release(&barge, || false),
         )
@@ -853,7 +1003,9 @@ mod tests {
         let path = provision(
             root,
             instance,
-            |disk, label| preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram),
+            |disk, label, journal| {
+                preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram, journal)
+            },
             |scratch| scratch.pin(&barge),
             |_| false,
         )
@@ -903,6 +1055,194 @@ mod tests {
     }
 
     #[test]
+    fn an_over_budget_ram_root_is_journalled_when_no_scratch_drive_is_registered() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_fixture, _os, barge, ram) = barge_with(root.path(), DiskVolume::Absent);
+        let instance = "task-role-path-no-disk";
+        let path = provision(
+            root,
+            instance,
+            |disk, label, journal| {
+                preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram, journal)
+            },
+            |scratch| scratch.pin(&barge),
+            |scratch| scratch.release(&barge, || false),
+        )
+        .unwrap();
+        let run = root.path().join(relative_path(instance));
+        // The run still gets a working local directory, and the RAM root the
+        // placement had to give up is journalled rather than leaked.
+        assert_eq!(path, run.join(TEMP_LEAF));
+        assert!(path.is_dir() && !path.is_symlink());
+        assert!(!path.starts_with(&ram));
+        let lease = lease_of(root, instance);
+        assert!(lease.allocation.local_only);
+        assert_eq!(lease.allocation.scratch.volume_name, "RAM");
+        assert_eq!(ram_roots(&barge), 1);
+        assert!(logged(instance, "over the 70-byte socket budget"));
+
+        // Cleanup releases the journalled root and clears the lease.
+        fs::remove_dir_all(&run).unwrap();
+        let custody = nucleus_work::Custody::default();
+        collect_released_test_temp(
+            root,
+            &custody,
+            |_| true,
+            |_| true,
+            |scratch| scratch.release(&barge, || false),
+        )
+        .unwrap();
+        assert_eq!(ram_roots(&barge), 0);
+        let label = relative_path(instance).file_name().unwrap().to_owned();
+        assert!(!root.path().join(LEASES).join(label).exists());
+    }
+
+    #[test]
+    fn an_over_budget_ram_root_is_journalled_when_the_scratch_drive_refuses() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_fixture, _os, barge, _ram) = barge_with(root.path(), DiskVolume::Mismatched);
+        let instance = "task-role-path-disk-refused";
+        let path = provision(
+            root,
+            instance,
+            |disk, label, journal| {
+                preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram, journal)
+            },
+            |scratch| scratch.pin(&barge),
+            |scratch| scratch.release(&barge, || false),
+        )
+        .unwrap();
+        assert_eq!(
+            path,
+            root.path().join(relative_path(instance)).join(TEMP_LEAF)
+        );
+        let lease = lease_of(root, instance);
+        assert!(lease.allocation.local_only);
+        assert_eq!(lease.allocation.scratch.volume_name, "RAM");
+        assert_eq!(ram_roots(&barge), 1);
+
+        // A retry reads the journalled record instead of allocating again, and
+        // keeps the RAM root for cleanup.
+        let retried = provision(
+            root,
+            instance,
+            |_, _, _| panic!("the journalled placement is reused"),
+            |scratch| scratch.pin(&barge),
+            |_| panic!("nothing to release on the retry"),
+        )
+        .unwrap();
+        assert_eq!(retried, path);
+        assert_eq!(ram_roots(&barge), 1);
+        assert_eq!(
+            lease_of(root, instance).allocation.scratch.volume_name,
+            "RAM"
+        );
+    }
+
+    #[test]
+    fn an_interrupted_restore_repeats_the_recorded_identity() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_fixture, _os, barge, _ram) = real_barge(root.path());
+        let instance = "task-role-path-identity-first";
+        let (role, run) = recorded_ram_root(root, &barge, instance);
+        // A pass recorded the identity, then stopped before creating anything.
+        let token = "a".repeat(32);
+        let Some(TestTemp::Barge(mut scratch)) = TestTemp::read(&run).unwrap() else {
+            panic!("a recorded Barge root")
+        };
+        scratch.restored = Some(RestoredRoot {
+            token: token.clone(),
+        });
+        record(&run.join(RECEIPT), &TestTemp::Barge(scratch)).unwrap();
+        fs::remove_dir_all(&role).unwrap();
+
+        let custody = nucleus_work::Custody::default();
+        recover_test_temp(root, instance, &run, &custody, |_| true).unwrap();
+        assert!(role.is_dir() && !role.is_symlink());
+        assert_eq!(read_marker(&role).unwrap().token, token);
+        assert_eq!(
+            lease_of(root, instance)
+                .allocation
+                .scratch
+                .restored
+                .unwrap()
+                .token,
+            token
+        );
+    }
+
+    #[test]
+    fn an_interrupted_restore_adopts_an_unmarked_directory() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_fixture, _os, barge, _ram) = real_barge(root.path());
+        let instance = "task-role-path-unmarked";
+        let (role, run) = recorded_ram_root(root, &barge, instance);
+        // A pass created the directory and stopped before writing its marker.
+        fs::remove_dir_all(&role).unwrap();
+        fs::create_dir(&role).unwrap();
+
+        let custody = nucleus_work::Custody::default();
+        recover_test_temp(root, instance, &run, &custody, |_| true).unwrap();
+        let marker = read_marker(&role).expect("the empty directory is marked");
+        let Some(TestTemp::Barge(scratch)) = TestTemp::read(&run).unwrap() else {
+            panic!("the restoration keeps the recorded binding");
+        };
+        assert_eq!(scratch.restored.unwrap().token, marker.token);
+        assert_eq!(
+            lease_of(root, instance)
+                .allocation
+                .scratch
+                .restored
+                .unwrap()
+                .token,
+            marker.token
+        );
+    }
+
+    #[test]
+    fn an_interrupted_restore_repairs_the_lease_identity() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_fixture, _os, barge, _ram) = real_barge(root.path());
+        let instance = "task-role-path-lease-stale";
+        let (role, run) = recorded_ram_root(root, &barge, instance);
+        fs::remove_dir_all(&role).unwrap();
+        let restored = RestoredRoot {
+            token: "b".repeat(32),
+        };
+        assert!(create_restored(&role, &restored).unwrap());
+        let Some(TestTemp::Barge(mut scratch)) = TestTemp::read(&run).unwrap() else {
+            panic!("a recorded Barge root")
+        };
+        scratch.restored = Some(restored.clone());
+        record(&run.join(RECEIPT), &TestTemp::Barge(scratch)).unwrap();
+        assert!(
+            lease_of(root, instance)
+                .allocation
+                .scratch
+                .restored
+                .is_none(),
+            "the lease write was interrupted"
+        );
+
+        let custody = nucleus_work::Custody::default();
+        recover_test_temp(root, instance, &run, &custody, |_| true).unwrap();
+        assert_eq!(
+            lease_of(root, instance)
+                .allocation
+                .scratch
+                .restored
+                .unwrap()
+                .token,
+            restored.token
+        );
+    }
+
+    #[test]
     fn a_full_ram_volume_falls_back_to_the_scratch_drive_root() {
         let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
         let root = service.storage.scratch();
@@ -912,7 +1252,9 @@ mod tests {
         let path = provision(
             root,
             instance,
-            |disk, label| preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram),
+            |disk, label, journal| {
+                preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram, journal)
+            },
             |scratch| scratch.pin(&barge),
             |scratch| scratch.release(&barge, || false),
         )
@@ -940,7 +1282,9 @@ mod tests {
         let path = provision(
             root,
             instance,
-            |disk, label| preferred_test_temp(&barge, disk, label, TestTempPlacement::Scratch),
+            |disk, label, journal| {
+                preferred_test_temp(&barge, disk, label, TestTempPlacement::Scratch, journal)
+            },
             |scratch| scratch.pin(&barge),
             |scratch| scratch.release(&barge, || false),
         )
@@ -971,7 +1315,9 @@ mod tests {
         let recorded = provision(
             root,
             instance,
-            |disk, label| preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram),
+            |disk, label, journal| {
+                preferred_test_temp(&barge, disk, label, TestTempPlacement::Ram, journal)
+            },
             |scratch| scratch.pin(&barge),
             |scratch| scratch.release(&barge, || false),
         )
@@ -980,7 +1326,7 @@ mod tests {
         let resumed = provision(
             root,
             instance,
-            |_, _| panic!("a recorded test temp is never allocated again"),
+            |_, _, _| panic!("a recorded test temp is never allocated again"),
             |scratch| scratch.pin(&barge),
             |_| panic!("a recorded test temp is never released again"),
         )
@@ -1123,7 +1469,7 @@ mod tests {
         provision(
             root,
             instance,
-            |_, _| {
+            |_, _, _| {
                 Ok(Allocation {
                     scratch: BargeScratch {
                         area_key: RAM_AREA.into(),

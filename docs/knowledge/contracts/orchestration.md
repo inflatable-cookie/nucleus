@@ -218,7 +218,9 @@ root as the fallback when RAM is registered.
 A role binds Unix sockets inside its temp, so the kernel's socket path limit
 caps what it can be handed: a canonical RAM root longer than the 70-byte socket
 budget is journaled in the run's lease and given back, and the scratch-drive
-root serves that run with the reason logged once. A release Barge cannot confirm
+root serves that run with the reason logged once. The journal entry is written
+before the scratch-drive root is allocated, so a refused or interrupted
+placement still has a record to release, and a release Barge cannot confirm
 stays in the lease until housekeeping confirms it. Today Barge's RAM layout
 (mount, ownership folder and area) is over the budget, so RAM projects get
 scratch-drive temp until Barge shortens it. A project set to the scratch drive
@@ -237,11 +239,13 @@ run scratch is removed, the run is inactive and the Barge root has no writers.
 When eviction leaves trash or its outcome is unknown, the lease stays until
 Barge confirms its area trash is clear on the registered volume. If the root
 disappears during a run, the recorded binding stays: while the volume is
-present Nucleus recreates the assigned path in place and writes the identity
-marker that cleanup verifies before removing that directory, and while the
-volume or Barge's state is unavailable it retries on the next pass rather than
-downgrading the run. A launch whose recorded root is gone uses the run-scratch
-directory.
+present Nucleus records the restored identity in the receipt and lease before
+it recreates the assigned path in place, and while the volume or Barge's state
+is unavailable it retries on the next pass rather than downgrading the run.
+A later pass repeats a recorded identity, adopts the marker of a directory a
+stopped pass created, and repairs a lease the interrupted write left without
+it. Cleanup verifies that identity before removing the directory. A launch
+whose recorded root is gone uses the run-scratch directory.
 Nextest names the assigned directory in `NUCLEUS_TEST_TMPDIR` for test
 processes, while Oxide manages build temp. See
 [run test temp](../../../engine/crates/nucleus-service/src/scratch/test_temp.rs)
