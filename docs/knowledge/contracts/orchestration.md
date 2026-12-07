@@ -236,12 +236,17 @@ registered. If Barge cannot place test temp in RAM, Nucleus uses a child of
 run scratch and logs the reason once for the run. Barge allocation, pinning and
 release use the library directly. Run evidence, logs and prompt files stay on configured scratch.
 A receipt beside the run's scratch claim freezes the selection across retries.
-Nucleus journals Barge allocations and pins the RAM root it assigns.
-Unpinned allocations can expire. Housekeeping retries lease release after
-run scratch is removed, the run is inactive and the Barge root has no writers.
-When eviction leaves trash or its outcome is unknown, the lease stays until
-Barge confirms its area trash is clear on the registered volume. If the RAM
-root disappears during a run, Nucleus restores the assigned path as a disk
+Nucleus journals Barge allocations and pins the RAM root it assigns with
+reason `Nucleus test temp`. Unpinned allocations can expire. In the minute
+housekeeping sweep, once a run is inactive and the Barge root has no writers,
+Nucleus unpins (if pinned) and evicts the test temp root through Barge without
+waiting for run scratch reclaim; run scratch keeps its 7-day retention. A root
+already gone from Barge (its area or entry is not listed, or its path is missing
+on disk) counts as released and drops its lease once no trash for that root
+remains; an already-unpinned root is evicted normally. When eviction leaves
+trash for that root or its outcome is unknown, the lease stays until Barge
+confirms its area trash is clear on the registered volume. If the RAM root
+disappears during a run, Nucleus restores the assigned path as a disk
 directory. Nextest keeps the short path in `NUCLEUS_TEST_TMPDIR` for sockets
 in test processes, while Oxide manages build temp. See
 [run test temp](../../../engine/crates/nucleus-service/src/scratch/test_temp.rs)

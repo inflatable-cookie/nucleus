@@ -1,6 +1,7 @@
 //! The test directory receipt lives beside the run's durable scratch claim.
 
 use std::{
+    ffi::OsStr,
     fs,
     io::ErrorKind,
     os::unix::fs::{PermissionsExt, symlink},
@@ -82,7 +83,7 @@ impl BargeScratch {
     fn pin(&self, barge: &barge::Barge) -> Result<(), String> {
         barge
             .find_area(&self.area_key)
-            .and_then(|area| area.pin(&self.root.id, "Nucleus run scratch"))
+            .and_then(|area| area.pin(&self.root.id, "Nucleus test temp"))
             .map_err(|error| error.to_string())
     }
 
@@ -90,29 +91,71 @@ impl BargeScratch {
         if !self.area_key.starts_with("scratch-") || !self.area_key.ends_with("/nucleus") {
             return false;
         }
-        let Ok(area) = barge.find_area(&self.area_key) else {
-            return false;
+        let area = match barge.find_area(&self.area_key) {
+            Ok(area) => area,
+            Err(error) if error.kind() == barge::ErrorKind::NotFound => {
+                return !has_trash_entry(&self.root.path) || sweep_trash();
+            }
+            Err(_) => return false,
         };
         let Ok(listing) = area.list_without_bytes() else {
             return false;
         };
         let Some(listed) = listing.get(&self.root.id) else {
-            return matches!(self.root.path.symlink_metadata(), Err(error) if error.kind() == ErrorKind::NotFound)
-                && sweep_trash();
+            return !has_trash_entry(&self.root.path) || sweep_trash();
         };
         if listed.path != self.root.path {
+            return matches!(
+                self.root.path.symlink_metadata(),
+                Err(error) if error.kind() == ErrorKind::NotFound
+            ) && (!has_trash_entry(&self.root.path) || sweep_trash());
+        }
+        if listed.pinned
+            && let Err(error) = area.unpin(&self.root.id)
+            && error.kind() != barge::ErrorKind::NotFound
+        {
             return false;
         }
-        if listed.pinned && area.unpin(&self.root.id).is_err() {
-            return false;
+        match area.evict(&self.root.id) {
+            Ok(eviction) => {
+                eviction.deleted
+                    && eviction.area == self.area_key
+                    && eviction.id == self.root.id
+                    && eviction.path == self.root.path
+            }
+            Err(error) if error.kind() == barge::ErrorKind::NotFound => {
+                !has_trash_entry(&self.root.path) || sweep_trash()
+            }
+            Err(_) => false,
         }
-        area.evict(&self.root.id).is_ok_and(|eviction| {
-            eviction.deleted
-                && eviction.area == self.area_key
-                && eviction.id == self.root.id
-                && eviction.path == self.root.path
-        })
     }
+}
+
+fn matches_trash_name(entry: &OsStr, folder: &OsStr) -> bool {
+    let bytes = entry.as_encoded_bytes();
+    let folder = folder.as_encoded_bytes();
+    let rest = bytes.strip_prefix(b".barge-claim-").unwrap_or(bytes);
+    rest.strip_prefix(folder)
+        .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with(b"."))
+}
+
+fn has_trash_entry(root_path: &Path) -> bool {
+    let (Some(parent), Some(folder)) = (root_path.parent(), root_path.file_name()) else {
+        return false;
+    };
+    let entries = match fs::read_dir(parent.join(".trash")) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return false,
+        Err(_) => return true,
+    };
+    for entry in entries {
+        match entry {
+            Ok(entry) if matches_trash_name(&entry.file_name(), folder) => return true,
+            Ok(_) => {}
+            Err(_) => return true,
+        }
+    }
+    false
 }
 
 fn preferred_test_temp(
@@ -373,8 +416,8 @@ pub(crate) fn prepare_test_temp(
     )
 }
 
-/// Reconcile leases whose durable run directory has been removed. The receipt
-/// outlives run scratch, so a failed release can be observed and retried.
+/// Reconcile test temp leases for inactive runs without waiting for run scratch
+/// reclaim. A failed release stays pending so the next sweep retries it.
 pub(crate) fn collect_released_test_temp(
     root: &StorageDirectory,
     custody: &nucleus_work::Custody,
@@ -400,10 +443,6 @@ pub(crate) fn collect_released_test_temp(
         if !entry.file_type()?.is_file()
             || key.len() != 12
             || !key.as_encoded_bytes().iter().all(u8::is_ascii_hexdigit)
-            || !matches!(root.path().join("r").join(&key).symlink_metadata(),
-                Err(error) if error.kind() == ErrorKind::NotFound)
-            || !matches!(root.path().join(super::run_root::LEASES).join(&key).symlink_metadata(),
-                Err(error) if error.kind() == ErrorKind::NotFound)
         {
             continue;
         }
@@ -420,9 +459,7 @@ pub(crate) fn collect_released_test_temp(
         }
         root.verify().map_err(nucleus_work::WorkError::from)?;
         let _step = custody.mutate().map_err(nucleus_work::WorkError::from)?;
-        let run_absent = matches!(root.path().join(&relative).symlink_metadata(), Err(error) if error.kind() == ErrorKind::NotFound)
-            && matches!(root.path().join(super::run_root::LEASES).join(&key).symlink_metadata(), Err(error) if error.kind() == ErrorKind::NotFound);
-        if run_absent && release(&scratch) {
+        if release(&scratch) {
             fs::remove_file(entry.path())?;
             nucleus_core::durability::sync_all(&fs::File::open(&leases)?)?;
         }
@@ -430,15 +467,37 @@ pub(crate) fn collect_released_test_temp(
     Ok(())
 }
 
-#[cfg(not(test))]
-pub(crate) fn release_test_temp(root: &StorageDirectory, scratch: &BargeScratch) -> bool {
-    let Ok(barge) = barge::Barge::open() else {
-        return false;
+pub(crate) fn release_test_temp_with(
+    root: &StorageDirectory,
+    scratch: &BargeScratch,
+    barge: Option<&barge::Barge>,
+) -> bool {
+    let opened;
+    let barge = match barge {
+        Some(barge) => barge,
+        None if cfg!(test) => return false,
+        None => {
+            let Ok(barge) = barge::Barge::open() else {
+                return false;
+            };
+            opened = barge;
+            &opened
+        }
     };
-    let cli = BargeCli(root.path());
-    scratch.release(&barge, || {
+    #[cfg(not(test))]
+    let sweep_trash = || {
+        let cli = BargeCli(root.path());
         cli.sweep_trash(&scratch.area_key, &scratch.volume_name, &scratch.root.path)
-    })
+    };
+    #[cfg(test)]
+    let sweep_trash = || {
+        let _ = root;
+        barge
+            .find_area(&scratch.area_key)
+            .and_then(|area| area.sweep_trash())
+            .is_ok_and(|report| report.kept.is_empty())
+    };
+    scratch.release(barge, sweep_trash)
 }
 
 #[cfg(test)]
@@ -489,55 +548,179 @@ mod tests {
         }
     }
 
-    #[test]
-    fn real_barge_registry_selects_ram_and_logs_disk_fallback() {
+    struct TestBargeFixture {
+        _temp: tempfile::TempDir,
+        ram: PathBuf,
+        ram_uuid: &'static str,
+        os: std::sync::Arc<TestOs>,
+        barge: barge::Barge,
+    }
+
+    fn open_test_barge(scratch_root: &Path, ram_free: u64) -> TestBargeFixture {
         use std::sync::Arc;
-        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
-        let root = service.storage.scratch();
-        let fixture = tempfile::tempdir().unwrap();
-        let ram = fixture.path().canonicalize().unwrap().join("ram");
+        let temp = tempfile::tempdir().unwrap();
+        let ram = temp.path().canonicalize().unwrap().join("ram");
         fs::create_dir(&ram).unwrap();
-        let uuid = "9714DB27-0762-4463-9903-A6FAAEE50683";
+        let ram_uuid = "9714DB27-0762-4463-9903-A6FAAEE50683";
         let disk_uuid = "a74e237f-a070-417c-b83e-ab5f4cfaf15d";
         let os = Arc::new(TestOs {
             fake: barge::FakeOs::new(),
             ram: ram.clone(),
         });
-        os.fake.add_volume(&ram, Some(uuid), 1_000_000);
-        os.fake.add_volume(root.path(), Some(disk_uuid), 1_000_000);
+        os.fake.add_volume(&ram, Some(ram_uuid), ram_free);
+        os.fake
+            .add_volume(scratch_root, Some(disk_uuid), 10_000_000);
         let barge = barge::Barge::open_with(
-            fixture.path().join("state"),
-            os.clone(),
+            temp.path().join("state"),
+            Arc::clone(&os) as Arc<dyn barge::Os>,
             Arc::new(barge::ManualClock::new(1_000)),
         )
         .unwrap();
-        fs::write(barge.state_dir().join("volumes.json"), json!({
-            "schema": "barge.volumes/1", "volumes": [
-                {"name":"RAM", "uuid":uuid, "mount":ram, "root_dir":format!("barge-ram-{}", uuid.to_ascii_lowercase()), "availability":"ephemeral", "durability":"expendable", "reserve_bytes":100, "floor_bytes":0, "ram":{"size_bytes":2_000_000,"source":"tmpfs"}},
-                {"name":"Scratch", "uuid":disk_uuid, "mount":root.path(), "root_dir":"", "availability":"permanent", "durability":"expendable", "reserve_bytes":0, "floor_bytes":0}
-            ]
-        }).to_string()).unwrap();
+        fs::write(
+            barge.state_dir().join("volumes.json"),
+            json!({
+                "schema": "barge.volumes/1",
+                "volumes": [
+                    {
+                        "name": "RAM",
+                        "uuid": ram_uuid,
+                        "mount": ram,
+                        "root_dir": format!("barge-ram-{}", ram_uuid.to_ascii_lowercase()),
+                        "availability": "ephemeral",
+                        "durability": "expendable",
+                        "reserve_bytes": 100,
+                        "floor_bytes": 0,
+                        "ram": {"size_bytes": 20_000_000, "source": "tmpfs"}
+                    },
+                    {
+                        "name": "Scratch",
+                        "uuid": disk_uuid,
+                        "mount": scratch_root,
+                        "root_dir": "",
+                        "availability": "permanent",
+                        "durability": "expendable",
+                        "reserve_bytes": 0,
+                        "floor_bytes": 0
+                    }
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        TestBargeFixture {
+            _temp: temp,
+            ram,
+            ram_uuid,
+            os,
+            barge,
+        }
+    }
+
+    fn done_reservation(id: &str, head: &nucleus_core::Head) -> (nucleus_core::Task, String) {
+        let (mut task, credential, mut obs) =
+            crate::tests::reservation(id, nucleus_core::Entry::Brief, head);
+        let instance = task.run().unwrap().launch().instance.clone();
+        let pr = nucleus_core::PullRequest {
+            url: "https://github.com/owner/repo/pull/1".into(),
+            head: head.clone(),
+        };
+        task.record_report(
+            &instance,
+            credential.as_bytes(),
+            nucleus_core::Report::Work(pr.clone().into()),
+        )
+        .unwrap();
+        obs.forge = nucleus_core::Observed::Known(nucleus_core::Forge::Open {
+            pr,
+            checks: nucleus_core::CheckState::Ready,
+        });
+        obs.host = nucleus_core::Observed::Known(nucleus_core::Host::Current {
+            instance: instance.clone(),
+            state: nucleus_core::RunState::Ended,
+        });
+        let _ = task.reconcile(&obs);
+        task.command(
+            nucleus_core::Command::Done {
+                reason: "fixture".into(),
+            },
+            &nucleus_core::Authority::Operator {
+                actor: "fixture".into(),
+            },
+            &obs,
+        )
+        .unwrap();
+        (task, instance)
+    }
+
+    fn provision_barge_run(
+        root: &StorageDirectory,
+        barge: &barge::Barge,
+        instance: &str,
+    ) -> (
+        super::super::RunScratch,
+        PathBuf,
+        std::ffi::OsString,
+        BargeScratch,
+    ) {
+        let run_scratch =
+            super::super::run_root::prepare_run_scratch_with_barge(root, instance, barge).unwrap();
+        let temp = provision(
+            root,
+            instance,
+            &run_scratch.path,
+            |disk, label| preferred_test_temp(barge, disk, label),
+            |scratch| scratch.pin(barge),
+        )
+        .unwrap();
+        let key = relative_path(instance).file_name().unwrap().to_owned();
+        let lease: Lease =
+            serde_json::from_slice(&fs::read(root.path().join(LEASES).join(&key)).unwrap())
+                .unwrap();
+        (run_scratch, temp, key, lease.allocation.scratch)
+    }
+
+    #[test]
+    fn real_barge_registry_selects_ram_and_logs_disk_fallback() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let fixture = open_test_barge(root.path(), 1_000_000);
         let first = "task-real-barge-ram";
         let first_run = root.path().join(relative_path(first));
         let path = provision(
             root,
             first,
             &first_run,
-            |disk, label| preferred_test_temp(&barge, disk, label),
-            |scratch| scratch.pin(&barge),
+            |disk, label| preferred_test_temp(&fixture.barge, disk, label),
+            |scratch| scratch.pin(&fixture.barge),
         )
         .unwrap();
         assert!(path.is_symlink());
-        assert!(path.canonicalize().unwrap().starts_with(&ram));
-        os.fake.set_free(&ram, 1);
+        assert!(path.canonicalize().unwrap().starts_with(&fixture.ram));
+        let first_label = relative_path(first).file_name().unwrap().to_owned();
+        let first_lease: Lease =
+            serde_json::from_slice(&fs::read(root.path().join(LEASES).join(&first_label)).unwrap())
+                .unwrap();
+        let pin_file = first_lease
+            .allocation
+            .scratch
+            .root
+            .path
+            .parent()
+            .unwrap()
+            .join(".barge/pins")
+            .join(format!("{}.json", first_lease.allocation.scratch.root.id));
+        let pin_json: serde_json::Value =
+            serde_json::from_slice(&fs::read(pin_file).unwrap()).unwrap();
+        assert_eq!(pin_json["reason"], "Nucleus test temp");
+        fixture.os.fake.set_free(&fixture.ram, 1);
         let second = "task-real-barge-fallback";
         let second_run = root.path().join(relative_path(second));
         let path = provision(
             root,
             second,
             &second_run,
-            |disk, label| preferred_test_temp(&barge, disk, label),
-            |scratch| scratch.pin(&barge),
+            |disk, label| preferred_test_temp(&fixture.barge, disk, label),
+            |scratch| scratch.pin(&fixture.barge),
         )
         .unwrap();
         assert!(path.is_dir() && !path.is_symlink());
@@ -559,7 +742,7 @@ mod tests {
             serde_json::from_slice(&fs::read(root.path().join(LEASES).join(label)).unwrap())
                 .unwrap();
         assert_eq!(lease.allocation.scratch.volume_name, "Scratch");
-        assert!(lease.allocation.scratch.release(&barge, || false));
+        assert!(lease.allocation.scratch.release(&fixture.barge, || false));
     }
 
     #[test]
@@ -597,9 +780,9 @@ mod tests {
         collect_released_test_temp(
             root,
             &custody,
+            |_| false,
             |_| true,
-            |_| true,
-            |_| panic!("run scratch is retained"),
+            |_| panic!("active run test temp must stay untouched"),
         )
         .unwrap();
 
@@ -612,7 +795,6 @@ mod tests {
         ));
 
         let lease = root.path().join(LEASES).join(run.file_name().unwrap());
-        fs::remove_dir_all(run).unwrap();
         fs::create_dir(&target).unwrap();
         collect_released_test_temp(
             root,
@@ -645,5 +827,233 @@ mod tests {
         )
         .unwrap();
         assert!(!lease.exists());
+        assert!(
+            run.is_dir(),
+            "run scratch remains retained after test temp release"
+        );
+    }
+
+    #[test]
+    fn missing_root_waits_for_pending_trash_before_dropping_lease() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let fixture = open_test_barge(root.path(), 10_000_000);
+        let run_instance = "task-t-trash-source-run-1";
+        let (_, _, _, source_barge) = provision_barge_run(root, &fixture.barge, run_instance);
+        let area_dir = fixture
+            .ram
+            .join(format!(
+                "barge-ram-{}",
+                fixture.ram_uuid.to_ascii_lowercase()
+            ))
+            .join("nucleus");
+        let trash_folder = "001122334455-aabbccddeeff0011";
+        let trash_entry = area_dir.join(".trash").join(trash_folder);
+        fs::create_dir_all(&trash_entry).unwrap();
+        fs::write(trash_entry.join("payload"), b"kept").unwrap();
+        let trash_scratch = BargeScratch {
+            area_key: source_barge.area_key,
+            volume_name: RAM.into(),
+            root: BargeRoot {
+                id: "aabbccddeeff0011".into(),
+                path: area_dir.join(trash_folder),
+            },
+        };
+        assert!(!trash_scratch.release(&fixture.barge, || false));
+        assert!(trash_scratch.release(&fixture.barge, || {
+            fs::remove_dir_all(&trash_entry).unwrap();
+            true
+        }));
+    }
+
+    #[tokio::test]
+    async fn housekeeping_releases_unlisted_and_absent_area_roots_with_present_dirs() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let fixture = open_test_barge(root.path(), 10_000_000);
+        let head: nucleus_core::Head = "0123456789abcdef0123456789abcdef01234567".parse().unwrap();
+        let (unlisted_task, unlisted_instance) = done_reservation("t-unlisted-present", &head);
+        record_tasks(&service, &[&unlisted_task]).await;
+
+        let (unlisted_run, _, unlisted_key, unlisted_barge) =
+            provision_barge_run(root, &fixture.barge, &unlisted_instance);
+        let ram_area = fixture.barge.find_area(&unlisted_barge.area_key).unwrap();
+        // Drop Barge's root marker so the root is unlisted while its directory remains on disk.
+        fs::remove_file(unlisted_barge.root.path.join(".barge-root.json")).unwrap();
+        assert!(
+            ram_area
+                .list_without_bytes()
+                .unwrap()
+                .get(&unlisted_barge.root.id)
+                .is_none()
+        );
+        assert!(unlisted_barge.root.path.is_dir());
+
+        let absent_present_dir = fixture.ram.join("gone-area/present-root");
+        fs::create_dir_all(&absent_present_dir).unwrap();
+        fs::set_permissions(&absent_present_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let absent_key = relative_path("task-t-absent-area-present-run-1")
+            .file_name()
+            .unwrap()
+            .to_owned();
+        let absent_lease = Lease {
+            instance: "task-t-absent-area-present-run-1".into(),
+            allocation: Allocation {
+                scratch: BargeScratch {
+                    area_key: "scratch-00000000000000000000000000000000/nucleus".into(),
+                    volume_name: RAM.into(),
+                    root: BargeRoot {
+                        id: "2233445566778899".into(),
+                        path: absent_present_dir.clone(),
+                    },
+                },
+                local_only: false,
+                fallback_reason: None,
+            },
+        };
+        record(&root.path().join(LEASES).join(&absent_key), &absent_lease).unwrap();
+        assert!(absent_present_dir.is_dir());
+
+        let runtime = tokio::runtime::Handle::current();
+        service
+            .sweep_released_test_temp_with(Some(fixture.barge.clone()), move |scratch_root| {
+                runtime.block_on(nucleus_hosts::TrashCensus::capture(scratch_root.path()))
+            })
+            .await;
+
+        assert!(!root.path().join(LEASES).join(&unlisted_key).exists());
+        assert!(!root.path().join(LEASES).join(&absent_key).exists());
+        assert!(unlisted_run.path.is_dir());
+        assert!(
+            root.path()
+                .join(super::super::run_root::LEASES)
+                .join(&unlisted_key)
+                .is_file()
+        );
+    }
+
+    async fn record_tasks(service: &crate::Service, tasks: &[&nucleus_core::Task]) {
+        let mut state = service.state.lock().await;
+        for task in tasks {
+            let id = &task.identity().id;
+            state
+                .store
+                .create_with_facts(
+                    task,
+                    &nucleus_store::EventDraft {
+                        at: 1_000,
+                        kind: "task_created".into(),
+                        detail: String::new(),
+                    },
+                    nucleus_store::TaskAdmissionFacts::default(),
+                )
+                .unwrap();
+            state.store.record_board_entry(id, 1_000).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn housekeeping_releases_inactive_missing_and_unpinned_test_temp_while_keeping_run_scratch()
+     {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let fixture = open_test_barge(root.path(), 10_000_000);
+        let head: nucleus_core::Head = "0123456789abcdef0123456789abcdef01234567".parse().unwrap();
+        let (active_task, _, _) =
+            crate::tests::reservation("t-active-run", nucleus_core::Entry::Brief, &head);
+        let (done_task, done_instance) = done_reservation("t-done-run", &head);
+        let (unpinned_task, unpinned_instance) = done_reservation("t-unpinned-run", &head);
+        let (missing_task, missing_instance) = done_reservation("t-missing-run", &head);
+        let active_instance = active_task.run().unwrap().launch().instance.clone();
+        record_tasks(
+            &service,
+            &[&active_task, &done_task, &unpinned_task, &missing_task],
+        )
+        .await;
+
+        let (active_run, active_temp, active_key, active_barge) =
+            provision_barge_run(root, &fixture.barge, &active_instance);
+        let (done_run, done_temp, done_key, done_barge) =
+            provision_barge_run(root, &fixture.barge, &done_instance);
+        let (unpinned_run, _, unpinned_key, unpinned_barge) =
+            provision_barge_run(root, &fixture.barge, &unpinned_instance);
+        let (missing_run, _, missing_key, missing_barge) =
+            provision_barge_run(root, &fixture.barge, &missing_instance);
+
+        let ram_area = fixture.barge.find_area(&done_barge.area_key).unwrap();
+        assert!(
+            ram_area
+                .list_without_bytes()
+                .unwrap()
+                .get(&done_barge.root.id)
+                .unwrap()
+                .pinned
+        );
+        ram_area.unpin(&unpinned_barge.root.id).unwrap();
+        ram_area.unpin(&missing_barge.root.id).unwrap();
+        ram_area.evict(&missing_barge.root.id).unwrap();
+
+        let orphan_area_key = relative_path("task-t-orphan-area-run-1")
+            .file_name()
+            .unwrap()
+            .to_owned();
+        let orphan_lease = Lease {
+            instance: "task-t-orphan-area-run-1".into(),
+            allocation: Allocation {
+                scratch: BargeScratch {
+                    area_key: "scratch-00000000000000000000000000000000/nucleus".into(),
+                    volume_name: RAM.into(),
+                    root: BargeRoot {
+                        id: "1122334455667788".into(),
+                        path: fixture.ram.join("gone-area/missing-root"),
+                    },
+                },
+                local_only: false,
+                fallback_reason: None,
+            },
+        };
+        record(
+            &root.path().join(LEASES).join(&orphan_area_key),
+            &orphan_lease,
+        )
+        .unwrap();
+
+        let runtime = tokio::runtime::Handle::current();
+        service
+            .sweep_released_test_temp_with(Some(fixture.barge.clone()), move |scratch_root| {
+                runtime.block_on(nucleus_hosts::TrashCensus::capture(scratch_root.path()))
+            })
+            .await;
+
+        let listing = ram_area.list_without_bytes().unwrap();
+        assert!(listing.get(&done_barge.root.id).is_none());
+        assert!(!done_barge.root.path.exists());
+        assert!(!done_temp.try_exists().unwrap());
+        assert!(!root.path().join(LEASES).join(&done_key).exists());
+        assert!(listing.get(&unpinned_barge.root.id).is_none());
+        assert!(!unpinned_barge.root.path.exists());
+        assert!(!root.path().join(LEASES).join(&unpinned_key).exists());
+        assert!(!root.path().join(LEASES).join(&missing_key).exists());
+        assert!(!root.path().join(LEASES).join(&orphan_area_key).exists());
+
+        for (run_scratch, run_key) in [
+            (&done_run, &done_key),
+            (&unpinned_run, &unpinned_key),
+            (&missing_run, &missing_key),
+        ] {
+            assert!(run_scratch.path.is_dir());
+            assert!(
+                root.path()
+                    .join(super::super::run_root::LEASES)
+                    .join(run_key)
+                    .is_file()
+            );
+        }
+
+        let active_listed = listing.get(&active_barge.root.id).unwrap();
+        assert!(active_listed.pinned);
+        assert!(active_barge.root.path.is_dir() && active_temp.is_dir());
+        assert!(root.path().join(LEASES).join(&active_key).is_file());
+        assert!(active_run.path.is_dir());
     }
 }
