@@ -81,7 +81,9 @@ export async function packageEngineRelease(out, source = root) {
     await buildEngineBoard(join(workspace, 'board-assets'), source);
     const skill = join('skills', 'nucleus');
     await mkdir(join(workspace, skill), { recursive: true, mode: 0o700 });
-    await copyFile(join(source, skill, 'SKILL.md'), join(workspace, skill, 'SKILL.md'));
+    for (const name of ['SKILL.md', 'batch.md', 'operator-admin.md']) {
+      await copyFile(join(source, skill, name), join(workspace, skill, name));
+    }
     if (cleanRevision(source) !== revision) throw Error('The checkout revision changed during packaging.');
     return execFileSync('python3', [archiveTool, 'pack', workspace, out, version, revision], {
       env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'],

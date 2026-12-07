@@ -353,11 +353,11 @@ Later decisions carry their own attribution.
 29. **Role protocol and run facts.** Tom agreed to this split, as reported by the
     Nucleus planner on 2026-11-24. AGENTS.md owns each repository's validation
     selectors, test bounds, changelog format and project-specific scratch
-    instructions. The installed Nucleus skill owns the shared worktree rules
-    and worker and reviewer protocol. Each assignment carries the run's
-    identity, brief, relevant recorded context and authenticated report route.
-    When the selected provider does not advertise the matching installed
-    protocol, the engine includes the same skill sections with the assignment.
+    instructions. The engine's prompt builder owns the shared worktree rules and
+    worker and reviewer protocol, and includes them in every assignment
+    (amended in cleanup C4, 2026-12-07: the skill carried the protocol before it
+    moved into the prompts). Each assignment carries the run's identity, brief,
+    relevant recorded context and authenticated report route.
 
 30. **T3 owns the engine's lifetime.** (Parent-hold delivery parts amended by ruling 57.) Tom, 2026-11-24, asked the engine to
     start with T3 and exit after the last host disconnects. The pinned Inbox
@@ -434,7 +434,8 @@ Later decisions carry their own attribution.
     context the brief pins. Lane membership adds the lane's title and aim. A
     lane document is inlined only when the brief links or cites it, and is
     also written read-only to the run scratch (TS `queueLaneDocumentBlock`,
-    Spec 026). The role protocol stays in the skill (ruling 29). Every launch
+    Spec 026). The role protocol is prompt source, not skill text (ruling 29 as
+    amended). Every launch
     records its prompt's per-section character counts in the run scratch
     (TS `measureRunPrompt`). An assignment that would pass the host's message
     limit fails before sending, with a typed cause that names its largest

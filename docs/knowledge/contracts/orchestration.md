@@ -204,14 +204,13 @@ when it has the same directory and volume ID. See the
 
 ## Worker run
 
-[The Nucleus skill](../../../skills/nucleus/SKILL.md#run-protocol) owns shared
-worktree, reporting and worker/reviewer instructions. AGENTS.md owns each
-repository's validation and scratch rules. An assignment carries the held
-brief, assigned branch, run facts, pinned context and authenticated report
-route. Only relevant lane document versions travel with it. When the provider
-lacks the matching installed role sections, the engine includes them. See
-[prompt rendering](../../../engine/crates/nucleus-service/src/prompt.rs) and
-[Spec 070 rulings 29 and 32](../specs/070-small-engine.md#rulings).
+[The engine's prompt builder](../../../engine/crates/nucleus-service/src/prompt.rs)
+owns shared worktree, reporting and worker/reviewer instructions, and the
+[Nucleus skill](../../../skills/nucleus/SKILL.md) covers planning. AGENTS.md owns
+each repository's validation and scratch rules. An assignment carries the held
+brief, assigned branch, run facts, pinned context, authenticated report route
+and the role's run protocol. Only relevant lane document versions travel with
+it. See [Spec 070 rulings 29 and 32](../specs/070-small-engine.md#rulings).
 
 Nucleus allocates each new run's scratch root through the Barge library on the
 configured scratch volume (`scratch_preferred` for project `nucleus`, labelled
@@ -326,7 +325,7 @@ verdict can authorize a worker revision and a profile climb only once for the
 matching review. Retained evidence helps the next review. A missing result or
 incomplete review creates no approval. Pending checks are not a finding,
 because the merge gate handles them. A changes verdict whose findings all leave
-the code as it is sets `no_code_defect`. See the [Nucleus reviewer protocol](../../../skills/nucleus/SKILL.md#reviewer)
+the code as it is sets `no_code_defect`. See the [reviewer protocol](../../../engine/crates/nucleus-service/src/prompt.rs)
 and [review decisions](../../../engine/crates/nucleus-core/src/decision.rs).
 
 ### Mechanical integration without repeated content review

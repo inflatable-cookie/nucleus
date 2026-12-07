@@ -48,8 +48,8 @@ is the archived TypeScript release for macOS on Apple silicon.
   [release route](docs/knowledge/contracts/release.md)), and
   [specs](docs/knowledge/specs/README.md) (per-capability design with
   acceptance oracles).
-- [The Nucleus skill](skills/nucleus/SKILL.md) — what agents read: planning
-  records, briefs and leads, submission, owner verbs, review entry, and report-only milestone QA.
+- [The Nucleus skill](skills/nucleus/SKILL.md) — what agents read: planning,
+  runways and milestones, briefs and leads, task controls, questions and notices.
 - [Operations](docs/knowledge/operations/restore.md) — restore a verified
   engine store snapshot.
 - [Open questions and historical rulings](docs/knowledge/questions.md).

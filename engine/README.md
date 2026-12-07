@@ -28,8 +28,8 @@ at the staged `nucleus`. The new release then
 The managed skill link at `<engine-home>/skills/nucleus` points to that release's skill
 directory. Configure each provider to discover the stable link once. On later
 rolls, update the stable target with the runtime and keep the provider's skill
-path. The engine embeds its run protocol when a provider has yet to discover
-the matching sections.
+path. Assignments carry the worker and reviewer run protocol; the installed
+skill covers planning.
 
 Keep the matching release files for recovery. The engine upgrades a schema 14
 or later database and refuses an older one by name. Schema upgrades follow the

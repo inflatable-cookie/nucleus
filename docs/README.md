@@ -11,7 +11,7 @@ Nucleus is and how to install it.
 - How to stage the engine and board: [knowledge/contracts/release.md](knowledge/contracts/release.md)
 - Everything, by topic, including operations runbooks: [knowledge/README.md](knowledge/README.md)
 - Project front page: [README.md](../README.md)
-- The Nucleus skill for planners and workers: [skills/nucleus/SKILL.md](../skills/nucleus/SKILL.md)
+- The Nucleus planner skill: [skills/nucleus/SKILL.md](../skills/nucleus/SKILL.md)
 
 The plan is in Nucleus: its lanes, their documents and their order. Read it
 with `plan.get` (see the Nucleus skill).

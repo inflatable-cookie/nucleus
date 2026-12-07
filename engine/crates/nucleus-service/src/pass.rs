@@ -1537,10 +1537,6 @@ impl Service {
             .await?;
         let scratch = run_scratch.path;
         let profile = &selected.native;
-        let discovered_skill = host
-            .profile_catalog()
-            .await?
-            .discovered_skill(&profile.instance_id, "nucleus");
         let shard = self.batch_execution(&identity.id).await?;
         let batch = match (shard.as_ref(), role) {
             (Some(shard), Role::Worker) => {
@@ -1589,7 +1585,6 @@ impl Service {
                     checkout_head,
                     pr,
                     pr_description: description.as_deref(),
-                    discovered_skill,
                     model: &profile.model,
                     shared_model: selected.intent.shared_model(),
                     lanes: &lanes,

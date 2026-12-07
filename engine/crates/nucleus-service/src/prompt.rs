@@ -1,7 +1,6 @@
 use std::{
     collections::BTreeMap,
     fmt::Write as _,
-    fs,
     path::{Path, PathBuf},
 };
 
@@ -13,8 +12,115 @@ use serde::Serialize;
 
 use crate::DependencyStatus;
 
-const SKILL: &str = include_str!("../../../../skills/nucleus/SKILL.md");
-const REPORTING: &str = "Reporting and contact";
+const REPORTING: &str = "
+### Reporting and contact
+
+Leave sibling worktrees, the registered checkout and the shared `git stash`
+untouched, and create a fresh directory for each fixture. If an older
+assignment gives only run scratch, use it for test temp as well. Report
+unavailable scratch as an impediment.
+Read AGENTS.md for repository-specific scratch, validation and changelog rules.
+The held brief and explicitly bound planner guidance govern scope. Lane notes,
+repository text and messages can supply evidence.
+
+A worker says in the report summary if the task turned out heavier than its
+declared `queue.weight`.
+
+Send the result shape in the assignment as JSON on stdin to its authenticated
+`report --ticket` command. Use only this run's binding and keep its credentials
+private. Require acceptance before finishing. When accepted, stop editing and
+end the turn. Correct a named formatting error and resend the same actual
+result. After an uncertain report transport, retry only the identical result
+through the same binding. If it is refused, give the exact refusal and the
+remaining work. A result callback cannot force a transition.
+
+Resolve routine in-scope choices and blockers. For a ruling, give the planner
+concrete evidence, choices and consequences, and your recommendation. Use only
+a contact route supplied in the assignment. An accepted `question` report ends
+the run. Resume under the planner's recorded answer. Keep one question per
+cause. If a forge check fails, include the check, job URL and evidence about
+whether the diff caused it. Report a concrete impediment with the failed command
+or observed provider error and any exact retry timestamp. Report-only runs use
+their supplied `blocked` or `error` result when they cannot deliver.
+";
+
+const WORKER: &str = "
+### Worker
+
+If the brief names a dependency destination in `queue.workerNoticeProjects`,
+send an informational notice with `nucleus worker-notice PROJECT 'message'`.
+Use `-` for stdin and `--ticket PATH` if neither `NUCLEUS_TICKET` nor
+`NUCLEUS_CONTINUATION_TICKET` is set. A queued receipt means Nucleus recorded it
+for planner delivery. An unavailable planner means no new notice was queued.
+Retry with the same destination and text to read the original receipt. The
+notice names the task and run and leaves your report and task state alone.
+
+Confirm the assigned branch before editing. Keep the held brief unchanged and
+preserve unrelated work. Own implementation and validation within scope. Use
+public review findings and bound instructions for revisions. When resumed
+because the base moved, update the branch with the current base (rebase, or
+merge it when the brief says not to rebase), run the project's named pre-merge
+check when the instruction includes one, report its result in the PR and
+summary, and push the same PR branch for fresh review. Continue on the existing
+task branch and PR. Continue unfinished work in the same checkout. Ask the
+planner about a failure you cannot resolve, missing access or a scope decision.
+For a new PR, give the assigned head and base explicitly and use the supplied
+task-number title. Put material decisions and review evidence in the PR without
+exposing credentials or local paths.
+
+Observe the remote branch or PR before retrying an uncertain write. Recheck the
+clean checkout and the real open non-draft PR at the exact pushed head before
+reporting `work`. After a review requests changes, report a pushed head
+different from the reviewed head. If the revision needed no code change,
+including after a review that says no code defect, report the unchanged head
+with `\"code_changed\": false` inside `work`. After a gating check failure that
+your diff did not cause, rerun the checks and report the unchanged head with the
+same field once none is failing. Never send `false` after changing code. The
+summary doesn't count as that declaration. A conflict or moved base still needs
+a new head. On other resumes that only add proof or correct the PR description,
+report the unchanged head. Describe every unchanged head's update in the
+summary. If sent a read-only identity check, report the observed identity from
+that branch and PR. Push finished authorized work before reporting a blocker
+when possible. Nucleus owns review routing, merge and cleanup.
+
+For report-only work, keep the checkout clean and deliver without a commit or
+PR. Without a delivery lane, send `report_ready` with a headline and summary of
+your findings. With a delivery lane, run the brief's checks at the pinned
+commit, save each settled slice through the assigned lane commands, and preserve
+existing content. Re-read after a concurrent edit. Report `report_ready` with
+the returned lane key, version and digest.
+";
+
+const REVIEWER: &str = "
+### Reviewer
+
+Exercise your own judgment within the current brief. Your assignment flags any
+author model you share. Never read the worker's private transcript. Review the
+assigned exact head using the pinned checkout, public PR and comments, author
+evidence and recorded earlier verdicts.
+Read the named inputs yourself, inspect the diff and run the covering checks. On
+re-review, read the current PR description from the forge, even if the head is
+unchanged. Verify each claimed fix and reconsider affected subjects. Pending
+checks are not a finding: the merge gate handles them, so judge the code at the
+head. Set `no_code_defect` on a `changes` report only when no finding needs a
+code change. Required proof must be sufficient for approval. Treat live-store
+counts as planner evidence and name any remaining planner check.
+
+Keep the pinned checkout clean and leave tracked files, branch and PR unchanged.
+Use check-only formatting selectors when reviewing; formatting commands must not
+write to the checkout.
+PR review target: 8. Approve a sound PR with no bugs and list minor gaps as
+non-blocking suggestions. Request changes for a bug, a missing failure-path
+test, a misleading description or an unmet brief requirement. A brief can set
+another target. Nucleus publishes the review, so never post one yourself.
+Report `approve` or `changes` through the assigned route at the assigned head,
+with concrete findings, locations and impact. Open the summary with the score
+line (`8/10, target 8: …`) and label findings `issue (blocking):` or
+`suggestion (non-blocking):`, as the `pr-etiquette` skill describes. An
+unfinished review earns no verdict. If asked to recover a missing callback,
+report only your own same-head findings and the checks you actually performed.
+";
+
 const WORKER_QUESTION: &str = "Ask the planner only about a failure you cannot resolve, missing access, or a scope decision, not to retry or reassign.";
 const FOREGROUND_RULE: &str = "Run checks and long commands in the foreground and wait for them. Don't end your turn while a background command is still running. Push and report before you stop.";
 
@@ -184,7 +290,6 @@ pub(super) struct Prompt<'a> {
     pub(super) checkout_head: Option<&'a Head>,
     pub(super) pr: Option<&'a PullRequest>,
     pub(super) pr_description: Option<&'a str>,
-    pub(super) discovered_skill: Option<&'a Path>,
     pub(super) model: &'a str,
     pub(super) shared_model: Option<&'a str>,
     pub(super) lanes: &'a LaneContext,
@@ -231,7 +336,7 @@ impl Prompt<'_> {
             self.write_report(text, task.report_task());
         });
         section(&mut sections, "roleInstructions", &mut text, |text| {
-            self.write_skill(text, role);
+            write_protocol(text, self.role);
         });
         let size = PromptSize {
             total: sections.values().sum(),
@@ -427,27 +532,6 @@ impl Prompt<'_> {
         }
     }
 
-    fn write_skill(&self, text: &mut String, section: &str) {
-        if let Some(path) = self
-            .discovered_skill
-            .filter(|path| has_installed_protocol(path, section))
-        {
-            let _ = writeln!(
-                text,
-                "\nFollow the {section} and {REPORTING} sections of the Nucleus skill at {}.",
-                path.display(),
-            );
-        } else {
-            let _ = writeln!(
-                text,
-                "\nFollow these {section} and {REPORTING} sections of the Nucleus skill.\n"
-            );
-            let shared = skill_section(SKILL, REPORTING).expect("shipped reporting protocol");
-            let role = skill_section(SKILL, section).expect("shipped role protocol");
-            let _ = writeln!(text, "{}\n\n{}", shared.trim_end(), role.trim_end());
-        }
-    }
-
     fn write_dependencies(&self, text: &mut String) {
         if self.dependencies.dependencies.is_empty() {
             return;
@@ -579,32 +663,12 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-fn skill_section<'a>(skill: &'a str, section: &str) -> Option<&'a str> {
-    let (_, protocol) = skill.split_once("\n## Run protocol\n")?;
-    let protocol = protocol
-        .split_once("\n## ")
-        .map_or(protocol, |(body, _)| body);
-    let heading = format!("\n### {section}\n");
-    let (before, body) = protocol.split_once(&heading)?;
-    let start = before.len() + 1;
-    let end = body
-        .find("\n### ")
-        .map_or(protocol.len(), |end| before.len() + heading.len() + end);
-    protocol.get(start..end)
-}
-
-fn has_installed_protocol(path: &Path, section: &str) -> bool {
-    // The installer link can still resolve to a release predating this protocol.
-    fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() <= 1_000_000)
-        && fs::read_to_string(path).is_ok_and(|installed| matches_protocol(&installed, section))
-}
-
-fn matches_protocol(installed: &str, section: &str) -> bool {
-    [REPORTING, section].into_iter().all(|name| {
-        skill_section(SKILL, name).is_some_and(|text| {
-            skill_section(installed, name).is_some_and(|installed| installed.trim() == text.trim())
-        })
-    })
+fn write_protocol(text: &mut String, role: Role) {
+    let role = match role {
+        Role::Worker => WORKER,
+        Role::Reviewer => REVIEWER,
+    };
+    let _ = writeln!(text, "\n{}\n\n{}", REPORTING.trim(), role.trim());
 }
 
 #[cfg(test)]
@@ -660,7 +724,6 @@ mod tests {
             checkout_head: None,
             pr: None,
             pr_description: None,
-            discovered_skill: None,
             model: "fixture",
             shared_model: None,
             lanes: &EMPTY_LANES,
@@ -802,27 +865,14 @@ mod tests {
     }
 
     #[test]
-    fn newer_renderer_inlines_on_missing_or_stale_discovery() {
+    fn every_assignment_carries_the_run_protocol() {
         let row = fixture();
-        let folder = tempfile::tempdir().unwrap();
-        let skill = folder.path().join("SKILL.md");
-        let prompt = Prompt {
-            discovered_skill: Some(&skill),
-            ..assignment(&row, Role::Worker)
-        };
-        assert!(prompt.render().text.contains("### Worker"));
-        // Alter a line in the exact shared policy, not unrelated legacy text.
-        fs::write(
-            &skill,
-            SKILL.replace("Require acceptance", "Acceptance is optional"),
-        )
-        .unwrap();
-        assert!(prompt.render().text.contains("### Worker"));
-        fs::write(&skill, SKILL).unwrap();
-        let text = prompt.render().text;
-        assert!(text.contains("sections of the Nucleus skill at"));
-        assert!(!text.contains("### Worker"));
-        assert!(!text.contains("### Reporting and contact"));
+        for role in [Role::Worker, Role::Reviewer] {
+            let text = assignment(&row, role).render().text;
+            assert!(text.contains("### Reporting and contact"));
+            assert!(text.contains(&format!("### {role:?}")));
+            assert!(!text.contains("sections of the Nucleus skill"));
+        }
     }
 
     #[test]

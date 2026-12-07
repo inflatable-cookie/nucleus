@@ -23,7 +23,7 @@ Product documentation lives outside `docs/knowledge/`:
 | --- | --- |
 | Project front page: what Nucleus is, install, getting started | [README.md](../../README.md) |
 | Rust installation, board pairing and T3 setup | [engine/README.md](../../engine/README.md) |
-| The Nucleus skill for planners and workers | [skills/nucleus/SKILL.md](../../skills/nucleus/SKILL.md) |
+| The Nucleus planner skill | [skills/nucleus/SKILL.md](../../skills/nucleus/SKILL.md) |
 
 For approval and task admission, see the [held brief and instruction contract](contracts/orchestration.md#submission-and-instruction-source).
 [Spec 070](specs/070-small-engine.md) governs the Rust engine. Use older specs

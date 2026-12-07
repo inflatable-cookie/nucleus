@@ -1,6 +1,5 @@
 use std::{
     collections::BTreeMap,
-    path::Path,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -205,21 +204,6 @@ impl ProfileCatalog {
             return Err(HostError::Protocol);
         }
         Ok(Self(providers))
-    }
-
-    /// A skill this exact provider instance advertises as available to its agents.
-    #[must_use]
-    pub fn discovered_skill(&self, instance: &str, name: &str) -> Option<&Path> {
-        let provider = self
-            .0
-            .iter()
-            .find(|provider| provider["instanceId"] == instance && provider["enabled"] == true)?;
-        let mut matches = provider["skills"].as_array()?.iter().filter(|skill| {
-            skill["name"] == name && skill["enabled"] == true && skill["userInvocationOnly"] != true
-        });
-        let path = Path::new(matches.next()?["path"].as_str()?);
-        (matches.next().is_none() && path.is_absolute() && path.ends_with("SKILL.md"))
-            .then_some(path)
     }
 
     pub(crate) fn exhausted_reset(&self, routing: &crate::RunRouting, ended: u64) -> Option<u64> {
