@@ -492,9 +492,7 @@ impl Projection {
     }
 
     pub(crate) fn progress_at(&self, message_id: &str) -> Option<u64> {
-        if !self.has_exact_run(message_id) {
-            return None;
-        }
+        self.delivery(message_id).1?;
         timestamp_ms(self.thread.updated_at.as_deref())
     }
 

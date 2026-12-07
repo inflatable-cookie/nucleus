@@ -652,6 +652,6 @@ three retries.
 
 ### Role report tickets and inactivity
 
-Each new run receives a read-only (0400) report ticket in its own private scratch directory. The ticket is a credential; roles send JSON to the report CLI on stdin and never write the report to the ticket. Existing runs retain their original bindings across upgrades.
+Each new run receives a read-only (0400) report ticket in its own private scratch directory. The ticket is a credential; roles send JSON to the report CLI on stdin and never write the report to the ticket. Its mode prevents accidental writes, not deliberate removal or replacement by the same OS user. Existing runs retain their original bindings across upgrades.
 
-When an exact running role has no thread update for one hour after its send, Nucleus marks it Needs attention and names the inactivity. A fresh update clears the signal. This is advisory: it does not stop, retry or replace the run, and an unavailable or incomplete host observation is not proof of inactivity.
+When a running role, or a role idle without a proven terminal run, has no observed thread update for one hour after its send, Nucleus marks it Needs attention and names the inactivity. A fresh update clears the signal. This is advisory: it does not stop, retry or replace the run, and an unavailable or incomplete host observation is not proof of inactivity.

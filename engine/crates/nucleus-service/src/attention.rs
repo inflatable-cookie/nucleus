@@ -244,7 +244,7 @@ fn role_quiet(
     now: u64,
 ) -> bool {
     const QUIET_MS: u64 = 60 * 60 * 1_000;
-    matches!(observation, Observed::Known(Host::Current { instance, state: RunState::Running }) if instance == &run.launch().instance)
+    matches!(observation, Observed::Known(Host::Current { instance, state: RunState::Running | RunState::IdleWithoutTerminalRun }) if instance == &run.launch().instance)
         && !run.revoked()
         && run.report().is_none()
         && run
@@ -274,6 +274,12 @@ mod quiet_tests {
         });
         assert!(!role_quiet(run, &running, Some(1), 3_600_000));
         assert!(role_quiet(run, &running, Some(1), 3_600_001));
+        let idle = Observed::Known(Host::Current {
+            instance: instance.clone(),
+            state: RunState::IdleWithoutTerminalRun,
+        });
+        assert!(role_quiet(run, &idle, Some(1), 3_600_001));
+        assert!(!role_quiet(run, &idle, Some(3_600_000), 3_600_001));
         assert!(!role_quiet(run, &running, Some(3_600_000), 3_600_001));
         assert!(!role_quiet(run, &running, None, 9_000_000));
         assert!(!role_quiet(run, &Observed::Unknown, Some(1), 9_000_000));

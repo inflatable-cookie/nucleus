@@ -1615,3 +1615,63 @@ async fn assert_planner_attested(service: &Service, id: &str) {
     );
     assert!(stored["threads"]["review_author"].get("relay").is_none());
 }
+
+#[tokio::test]
+async fn quiet_role_surfaces_on_the_card_and_fresh_progress_clears_it() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let old = crate::now_ms() - 7_200_000;
+    let (mut task, _, _) =
+        crate::tests::reservation_at("quiet", Entry::Brief, &service.fixture().start, old);
+    let instance = task.run().unwrap().launch().instance.clone();
+    task.record_send(&instance, old).unwrap();
+    seed_task(&service, &task).await;
+    let row = service.task("quiet").await.unwrap();
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+    );
+    for (run_state, fresh_attention) in [
+        (RunState::Running, "active"),
+        (RunState::IdleWithoutTerminalRun, "waiting"),
+    ] {
+        let observed = Observed::Known(Host::Current {
+            instance: instance.clone(),
+            state: run_state,
+        });
+        service.observe_role_state(&row, &observed).await.unwrap();
+        service
+            .observe_role_progress(&row, task.run().unwrap(), &observed, Some(old))
+            .await
+            .unwrap();
+        let card = json_body(get_as(&api, "/v1/tasks/quiet", &BOARD_KEY).await).await;
+        assert_eq!(card["attention"], "attention");
+        assert_eq!(card["stateLabel"], "No role progress for 1 hour");
+        assert_eq!(
+            card["waitDetail"],
+            "No role progress for 1 hour. Inspect the role before taking action."
+        );
+        service
+            .observe_role_progress(&row, task.run().unwrap(), &Observed::Unknown, None)
+            .await
+            .unwrap();
+        let card = json_body(get_as(&api, "/v1/tasks/quiet", &BOARD_KEY).await).await;
+        assert_eq!(card["attention"], "attention");
+        service
+            .observe_role_progress(&row, task.run().unwrap(), &observed, Some(crate::now_ms()))
+            .await
+            .unwrap();
+        let card = json_body(get_as(&api, "/v1/tasks/quiet", &BOARD_KEY).await).await;
+        assert_eq!(card["attention"], fresh_attention);
+        assert_ne!(card["stateLabel"], "No role progress for 1 hour");
+        assert_ne!(
+            card["waitDetail"],
+            "No role progress for 1 hour. Inspect the role before taking action."
+        );
+    }
+}

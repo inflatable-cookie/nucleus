@@ -821,7 +821,8 @@ async fn missing_or_steered_history_does_not_prove_a_terminal_role_run() {
     let binding = binding(checkout.path());
     let (task, _, instance) = reserve(binding.clone());
     let message = format!("{instance}-message");
-    let exact = snapshot(&binding, &instance, "completed", false);
+    let mut exact = snapshot(&binding, &instance, "completed", false);
+    exact["projection"]["thread"]["updatedAt"] = json!("2026-11-23T16:00:00Z");
     let mut steered = exact.clone();
     steered["projection"]["runs"][0]["userMessageId"] = json!("other-message");
     steered["projection"]["messages"] = json!([{"id":message,"runId":NATIVE_RUN}]);
@@ -848,10 +849,9 @@ async fn missing_or_steered_history_does_not_prove_a_terminal_role_run() {
         seen(RunState::Ended)
     );
     hold_shell(&client, &exact);
-    assert_eq!(
-        pass.observe_run(run, 3).await.unwrap().host,
-        seen(RunState::IdleWithoutTerminalRun)
-    );
+    let steered = pass.observe_run(run, 3).await.unwrap();
+    assert_eq!(steered.host, seen(RunState::IdleWithoutTerminalRun));
+    assert_eq!(steered.progress_at_ms, Some(1_795_449_600_000));
     hold_shell(&client, &exact);
     assert!(matches!(
         pass.observe_run(run, 4).await,
