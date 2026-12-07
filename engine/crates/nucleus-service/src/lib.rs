@@ -1441,6 +1441,9 @@ impl Service {
                         report.reclaimed_bytes
                     );
                 }
+                if !report.failures.is_empty() {
+                    service_log!("run scratch housekeeping: {}", report.failures.join(", "));
+                }
                 Some(report)
             }
             Ok(Err(error)) => {
