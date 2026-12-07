@@ -119,8 +119,9 @@ impl ControllerScope {
     /// Recheck admission after the exact proof finishes. Each check releases its locks before waiting.
     /// A request may queue several proofs, such as a broadcast's recipients, and the
     /// enrollment worker settles them one at a time in actor order. Each proof keeps
-    /// its own clock: a started proof gets its own budget from its own start, and the
-    /// queued proofs behind it get a fresh admission wait after every settlement.
+    /// its own clock: the earliest running proof bounds the request, and the queued
+    /// proofs behind it get a fresh admission wait after every settlement. A queued
+    /// proof never borrows another proof's remaining time.
     pub(super) async fn with_enrollment<T, F: Future<Output = Result<T, ServiceError>>>(
         &self,
         mut check: impl FnMut() -> F,
@@ -133,12 +134,12 @@ impl ControllerScope {
                 Err(ServiceError::PlannerEnrollmentPending { waits }) => waits,
                 result => return result,
             };
-            let started = waits
+            let deadline = waits
                 .iter()
                 .filter_map(PlannerEnrollmentWait::started_at)
-                .map(|at| at + VERIFICATION_WAIT)
-                .max();
-            let deadline = started.map_or(next_start, |at| at.max(next_start));
+                .map(|started| started + VERIFICATION_WAIT)
+                .min()
+                .unwrap_or(next_start);
             let changed: Vec<_> = waits
                 .into_iter()
                 .map(|wait| Box::pin(wait.changed()))

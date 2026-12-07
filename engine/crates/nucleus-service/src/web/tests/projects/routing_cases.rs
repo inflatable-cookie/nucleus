@@ -741,16 +741,17 @@ async fn a_broadcast_waits_for_a_slow_cold_proof_in_each_project() {
     let response = loop {
         tokio::select! {
             response = &mut request => break response,
-            () = registry.service.enrollment_wake.notified() => {
-                let Some(next) = registry.service.take_enrollment().await else {
-                    continue;
-                };
-                if cold {
-                    cold = false;
-                    // The first project's proof outlasts the ordinary admission wait.
-                    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+            // Drain the queued proofs as the enrollment worker does, without
+            // depending on its wake signal for each one.
+            () = tokio::time::sleep(std::time::Duration::from_millis(10)) => {
+                while let Some(next) = registry.service.take_enrollment().await {
+                    if cold {
+                        cold = false;
+                        // The first project's proof outlasts the ordinary admission wait.
+                        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                    }
+                    registry.service.complete_enrollment(&next).await;
                 }
-                registry.service.complete_enrollment(&next).await;
             }
         }
     };

@@ -418,10 +418,11 @@ async fn a_later_queued_proof_gets_its_own_admission_wait() {
     );
 }
 
-/// #1930: another proof starting and settling does not extend a started proof's
-/// own budget, so its checks cannot run past fifteen seconds.
+/// #1930: two proofs can run at once, because a cleanup check starts its own
+/// contact outside the enrollment worker. The earliest running proof bounds the
+/// request, so a proof that starts later cannot extend an earlier one's budget.
 #[tokio::test]
-async fn a_started_proof_keeps_its_own_budget_across_other_progress() {
+async fn the_earliest_running_proof_bounds_the_request() {
     let registry = registry().await;
     let actor = "alpha-planner";
     registry.enroll(actor).await;
@@ -432,7 +433,7 @@ async fn a_started_proof_keeps_its_own_budget_across_other_progress() {
         state.enrolled_planners.remove("beta-planner");
         state.enrolled_planners.remove("gamma-planner");
     }
-    let note = "Synthetic two proofs";
+    let note = "Synthetic overlapping proofs";
     let request = registry.tell(actor, json!("all"), note);
     let proofs = async {
         registry.service.enrollment_wake.notified().await;
@@ -441,17 +442,17 @@ async fn a_started_proof_keeps_its_own_budget_across_other_progress() {
             .take_enrollment()
             .await
             .expect("first proof");
-        // The second project's proof starts and settles while the first runs.
+        // The second project's proof starts five seconds into the first one.
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         let second = registry
             .service
             .take_enrollment()
             .await
             .expect("second proof");
-        registry.service.complete_enrollment(&second).await;
-        // The first proof runs past its own fifteen second budget.
-        tokio::time::sleep(std::time::Duration::from_secs(11)).await;
+        // Both keep running past the first proof's fifteen second budget.
+        tokio::time::sleep(std::time::Duration::from_secs(12)).await;
         registry.service.complete_enrollment(&first).await;
+        registry.service.complete_enrollment(&second).await;
     };
     let (response, ()) = tokio::join!(request, proofs);
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
@@ -479,7 +480,7 @@ async fn a_started_proof_keeps_its_own_budget_across_other_progress() {
             .expect("receipts")
             .len(),
         2,
-        "the late proof leaves one queued message per project"
+        "the late proofs leave one queued message per project"
     );
 }
 
