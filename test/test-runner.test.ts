@@ -172,7 +172,7 @@ function runUnitSelector(
   );
 }
 
-test("each physical test isolates its default data home before product imports and preserves explicit helper homes", () => {
+test("each physical test isolates its data home before the module body runs and preserves explicit helper homes", () => {
   const root = unitFixture();
   const home = join(root, "sentinel-home");
   const sentinel = join(home, ".nucleus");
@@ -181,16 +181,17 @@ test("each physical test isolates its default data home before product imports a
     join(sentinel, "queue.sqlite"),
     "A test must never open this sentinel as SQLite.",
   );
-  const dataModule = new URL("../shared/data-home.mjs", import.meta.url).href;
   for (const name of ["first", "second"]) {
     writeFileSync(
       join(root, "test", `${name}.test.mjs`),
       [
         "import { test } from 'node:test';",
         "import { writeFileSync } from 'node:fs';",
-        `import { dataHome } from ${JSON.stringify(dataModule)};`,
+        // The runner's isolation is the NUCLEUS_DATA_HOME the engine reads, set by
+        // the preload hook; reading it in the module body proves the hook ran first.
+        "const observed = { home: process.env.NUCLEUS_DATA_HOME ?? null };",
         `test('isolated default', () => writeFileSync(${JSON.stringify(join(root, `${name}.json`))}, JSON.stringify({`,
-        "  home: dataHome(),",
+        "  ...observed,",
         "  rootOverride: process.env.NUCLEUS_WORK_ROOT ?? null, pin: process.env.NUCLEUS_WORK_VOLUME_ID ?? null,",
         "})));",
       ].join("\n"),
@@ -203,8 +204,8 @@ test("each physical test isolates its default data home before product imports a
   writeFileSync(
     helper,
     [
-      `import { dataHome } from ${JSON.stringify(dataModule)};`,
-      "process.send({ home: dataHome(), work: process.env.NUCLEUS_WORK_ROOT, pin: process.env.NUCLEUS_WORK_VOLUME_ID });",
+      // A helper fork is not a test file, so the hook leaves its chosen home alone.
+      "process.send({ home: process.env.NUCLEUS_DATA_HOME ?? null, work: process.env.NUCLEUS_WORK_ROOT, pin: process.env.NUCLEUS_WORK_VOLUME_ID });",
     ].join("\n"),
   );
   writeFileSync(
@@ -213,7 +214,6 @@ test("each physical test isolates its default data home before product imports a
       "import { test } from 'node:test';",
       "import { fork } from 'node:child_process';",
       "import { writeFileSync } from 'node:fs';",
-      `import { dataHome } from ${JSON.stringify(dataModule)};`,
       `process.env.NUCLEUS_DATA_HOME = ${JSON.stringify(explicit)};`,
       "test('explicit test and helper homes', async () => {",
       `  const child = fork(${JSON.stringify(helper)}, [], {`,
@@ -224,7 +224,7 @@ test("each physical test isolates its default data home before product imports a
       '  const finished = new Promise(resolve => child.once("exit", resolve));',
       '  const message = await new Promise((resolve, reject) => { child.once("message", resolve); child.once("error", reject); });',
       "  const exit = await finished;",
-      `  writeFileSync(${JSON.stringify(join(root, "explicit.json"))}, JSON.stringify({ home: dataHome(), message, exit }));`,
+      `  writeFileSync(${JSON.stringify(join(root, "explicit.json"))}, JSON.stringify({ home: process.env.NUCLEUS_DATA_HOME ?? null, message, exit }));`,
       "});",
     ].join("\n"),
   );

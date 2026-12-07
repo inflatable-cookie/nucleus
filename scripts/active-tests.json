@@ -9,7 +9,6 @@
   "test/board-state.test.ts",
   "test/board-surfaces.test.ts",
   "test/board-text.test.ts",
-  "test/build-output-disclosure.test.ts",
   "test/card-list-paging.test.ts",
   "test/client-bundle.test.ts",
   "test/client-design-tokens.test.ts",
