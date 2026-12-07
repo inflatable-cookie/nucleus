@@ -182,6 +182,20 @@ test("the built dark Board shows runways and resumes operator gates", async () =
     );
     control(label, root)?.click();
   };
+  // Issue one click only once the press responder is armed. React Native
+  // Web hands the responder its latest `disabled` flag in a passive effect,
+  // so the commit that re-enables Resume leaves a window where the button
+  // looks enabled but still swallows clicks. The lane control records the
+  // flip in its own parent effect, which always runs after the responder's
+  // child effect, so `data-testid="resume-armed"` proves one click will
+  // register.
+  const clickArmed = async (label: string) => {
+    await eventually(
+      () => control(label)?.closest('[data-testid="resume-armed"]'),
+      label,
+    );
+    control(label)?.click();
+  };
 
   try {
     await promisify(execFile)(process.execPath, [
@@ -229,7 +243,7 @@ test("the built dark Board shows runways and resumes operator gates", async () =
       /Planner.*Changed the plan/,
     );
     assert.ok(control("Lane runway")?.textContent?.includes("Next 4"));
-    await click("Resume lane at gate");
+    await clickArmed("Resume lane at gate");
     await eventually(() => runwayReads === 1, "failed direct runway read");
     await eventually(
       () => Boolean(control("Refresh lane after resume")),
@@ -242,7 +256,7 @@ test("the built dark Board shows runways and resumes operator gates", async () =
     assert.equal(writes.length, 1, "retained plan cannot rearm the gate");
     await click("Refresh lane after resume");
     await eventually(() => runwayReads === 2, "fresh runway read");
-    await click("Resume lane at gate");
+    await clickArmed("Resume lane at gate");
     await eventually(
       () => writes.length === 2,
       "resume rearmed after direct read",
