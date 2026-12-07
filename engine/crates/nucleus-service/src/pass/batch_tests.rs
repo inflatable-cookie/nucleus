@@ -1640,7 +1640,10 @@ async fn shard_selection_reports_ambiguity_and_invalid_indices() {
     for id in &ids {
         let row = service.task(id).await.unwrap();
         let mut task = row.task.clone();
-        task.ask_batch_exceptions(head.clone(), "Needs guidance".into());
+        assert!(
+            task.ask_batch_exceptions(head.clone(), "Needs guidance".into())
+                .is_some()
+        );
         service
             .save(&row, task, &event("fixture_question"))
             .await
@@ -1706,7 +1709,10 @@ async fn http_and_mcp_route_shard_commands_using_parent_reference() {
     let start = service.fixture().start;
     let row = service.task(&ids[0]).await.unwrap();
     let mut task = row.task.clone();
-    task.ask_batch_exceptions(start.clone(), "Needs guidance".into());
+    assert!(
+        task.ask_batch_exceptions(start.clone(), "Needs guidance".into())
+            .is_some()
+    );
     service
         .save(&row, task, &event("fixture_question"))
         .await
@@ -1782,7 +1788,10 @@ async fn http_and_mcp_route_shard_commands_using_parent_reference() {
     assert_eq!(response.status(), StatusCode::OK);
     let row = service.task(&ids[0]).await.unwrap();
     let mut task = row.task.clone();
-    task.ask_batch_exceptions(start, "Needs guidance again".into());
+    assert!(
+        task.ask_batch_exceptions(start, "Needs guidance again".into())
+            .is_some()
+    );
     service
         .save(&row, task, &event("fixture_question"))
         .await

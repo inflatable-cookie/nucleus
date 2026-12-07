@@ -1,0 +1,1 @@
+Batch wave-review, exception-question and phase mutators now reject invalid task states in release builds, the engine serve panic hook avoids blocking or panicking on the run-log mutex, and ACP `session/set_model` applies only to an existing session without leaking to new sessions.

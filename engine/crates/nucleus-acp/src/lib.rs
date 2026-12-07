@@ -38,7 +38,6 @@ struct Agent {
     sessions: BTreeMap<String, Session>,
     pending: BTreeMap<String, VecDeque<SessionRequest>>,
     attachments: JoinSet<Attachment>,
-    model: &'static str,
     structured: bool,
     recovery: Option<Arc<Recovery>>,
 }
@@ -59,7 +58,6 @@ struct Open {
 struct Attachment {
     session_id: String,
     id: Value,
-    model: &'static str,
     outcome: Result<(Session, Vec<Value>), Failure>,
 }
 
@@ -67,6 +65,7 @@ struct Session {
     client: Option<ServiceClient>,
     cwd: PathBuf,
     view: Arc<Mutex<Presentation>>,
+    model: &'static str,
     structured: bool,
     turn: Option<Turn>,
 }
@@ -117,7 +116,6 @@ pub async fn run(endpoint: Option<SocketAddr>, ensure_launcher: Option<PathBuf>)
         sessions: BTreeMap::new(),
         pending: BTreeMap::new(),
         attachments: JoinSet::new(),
-        model: MODELS[0],
         structured: env::var("NUCLEUS_ACP_TEXT_FALLBACK").as_deref() != Ok("1"),
         recovery,
     };
@@ -245,8 +243,12 @@ impl Agent {
             }
             SessionAction::Prompt(prompt) => self.prompt(&id, session_id, prompt),
             SessionAction::SetModel(model) => {
+                let Some(session) = self.sessions.get_mut(session_id) else {
+                    error(&self.output, &id, -32602, "The Nucleus session is unknown.");
+                    return;
+                };
                 if let Some(model) = model {
-                    self.model = model;
+                    session.model = model;
                     result(&self.output, &id, json!({}));
                 } else {
                     error(&self.output, &id, -32602, "Unknown Nucleus model label.");
@@ -333,16 +335,20 @@ impl Agent {
             .as_ref()
             .map(|binding| ServiceClient::new(binding, self.recovery.clone()))
             .transpose()?;
+        let model = self
+            .sessions
+            .get(session_id)
+            .map_or(MODELS[0], |session| session.model);
         let session = Session {
             client,
             cwd: open.cwd,
             view: Arc::new(Mutex::new(Presentation::default())),
+            model,
             structured: open.structured,
             turn: None,
         };
-        let model = self.model;
         if session.client.is_none() {
-            self.opened(session_id, id, model, session, Vec::new());
+            self.opened(session_id, id, session, Vec::new());
             return Ok(());
         }
         self.pending.insert(session_id.to_owned(), VecDeque::new());
@@ -356,7 +362,6 @@ impl Agent {
             Attachment {
                 session_id,
                 id,
-                model,
                 outcome,
             }
         });
@@ -367,7 +372,6 @@ impl Agent {
         let Attachment {
             session_id,
             id,
-            model,
             outcome,
         } = attachment;
         let mut queue = self
@@ -375,7 +379,7 @@ impl Agent {
             .remove(&session_id)
             .expect("attachment has a pending queue");
         match outcome {
-            Ok((session, updates)) => self.opened(&session_id, &id, model, session, updates),
+            Ok((session, updates)) => self.opened(&session_id, &id, session, updates),
             Err(failure) => error(&self.output, &id, -32000, &failure.to_string()),
         }
         while let Some(request) = queue.pop_front() {
@@ -387,14 +391,8 @@ impl Agent {
         }
     }
 
-    fn opened(
-        &mut self,
-        session_id: &str,
-        id: &Value,
-        model: &str,
-        session: Session,
-        updates: Vec<Value>,
-    ) {
+    fn opened(&mut self, session_id: &str, id: &Value, session: Session, updates: Vec<Value>) {
+        let model = session.model;
         self.sessions.insert(session_id.to_owned(), session);
         result(
             &self.output,
@@ -653,3 +651,116 @@ pub async fn fixture_task_prompt(
 
 #[cfg(test)]
 mod reconnect_tests;
+
+#[cfg(test)]
+mod session_model_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn set_model_requires_an_existing_session_and_does_not_leak_across_sessions() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (output, mut frames) = mpsc::unbounded_channel();
+        let mut agent = Agent {
+            output,
+            launch_cwd: Some(dir.path().to_path_buf()),
+            sessions: BTreeMap::new(),
+            pending: BTreeMap::new(),
+            attachments: JoinSet::new(),
+            structured: true,
+            recovery: None,
+        };
+
+        agent
+            .receive(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "session/set_model",
+                    "params": {"sessionId": "missing", "modelId": "nucleus-quiet"}
+                })
+                .to_string(),
+            )
+            .await;
+        let unknown = frames.recv().await.expect("unknown session response");
+        assert_eq!(unknown["id"], 1);
+        assert_eq!(unknown["error"]["code"], -32602);
+        assert_eq!(
+            unknown["error"]["message"],
+            "The Nucleus session is unknown."
+        );
+
+        agent
+            .receive(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "session/new",
+                    "params": {"cwd": dir.path()}
+                })
+                .to_string(),
+            )
+            .await;
+        let first = frames.recv().await.expect("first session response");
+        assert_eq!(first["result"]["models"]["currentModelId"], "nucleus");
+        let first_id = first["result"]["sessionId"]
+            .as_str()
+            .expect("first session id")
+            .to_owned();
+
+        agent
+            .receive(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "session/set_model",
+                    "params": {"sessionId": &first_id, "modelId": "nucleus-quiet"}
+                })
+                .to_string(),
+            )
+            .await;
+        let updated = frames.recv().await.expect("set_model response");
+        assert_eq!(updated["id"], 3);
+        assert_eq!(updated["result"], json!({}));
+        assert_eq!(agent.sessions[&first_id].model, "nucleus-quiet");
+
+        agent
+            .receive(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 4,
+                    "method": "session/new",
+                    "params": {"cwd": dir.path()}
+                })
+                .to_string(),
+            )
+            .await;
+        let second = frames.recv().await.expect("second session response");
+        assert_eq!(second["result"]["models"]["currentModelId"], "nucleus");
+        let second_id = second["result"]["sessionId"]
+            .as_str()
+            .expect("second session id")
+            .to_owned();
+        assert_eq!(agent.sessions[&first_id].model, "nucleus-quiet");
+        assert_eq!(agent.sessions[&second_id].model, "nucleus");
+
+        agent
+            .receive(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 5,
+                    "method": "session/set_model",
+                    "params": {"sessionId": &first_id, "modelId": "unknown-model"}
+                })
+                .to_string(),
+            )
+            .await;
+        let bad_model = frames.recv().await.expect("bad model response");
+        assert_eq!(bad_model["id"], 5);
+        assert_eq!(bad_model["error"]["code"], -32602);
+        assert_eq!(
+            bad_model["error"]["message"],
+            "Unknown Nucleus model label."
+        );
+        assert_eq!(agent.sessions[&first_id].model, "nucleus-quiet");
+    }
+}

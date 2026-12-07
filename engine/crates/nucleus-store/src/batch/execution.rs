@@ -513,7 +513,9 @@ fn refresh_parent(
     let mut parent = load(tx, &shard.task)?.ok_or(StoreError::StaleTask)?.task;
     if !parent.phase().is_terminal() && parent.phase() != phase {
         let previous = parent.phase();
-        parent.set_batch_phase(phase);
+        if !parent.set_batch_phase(phase) {
+            return Err(StoreError::StaleTask);
+        }
         persist(tx, &parent, true)?;
         append(
             tx,

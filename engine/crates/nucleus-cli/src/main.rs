@@ -431,7 +431,7 @@ async fn main() -> Result<()> {
             }
             EngineAction::Serve(args) => {
                 std::panic::set_hook(Box::new(|info| {
-                    serve_log::line(format_args!(
+                    serve_log::panic_line(format_args!(
                         "{}",
                         info.to_string().replace(['\r', '\n'], " ")
                     ));

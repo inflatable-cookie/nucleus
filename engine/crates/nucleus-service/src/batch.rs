@@ -266,7 +266,9 @@ impl Service {
         let mut prompt = format!("Shard {} has unresolved batch exceptions.\n", shard.index);
         append_batch_exceptions(&mut prompt, &exceptions);
         let mut updated = row.task.clone();
-        let question = updated.ask_batch_exceptions(head.clone(), prompt);
+        let question = updated
+            .ask_batch_exceptions(head.clone(), prompt)
+            .ok_or(StoreError::StaleTask)?;
         self.save(row, updated, &event("batch_exceptions")).await?;
         Ok(Action::Ask(question))
     }

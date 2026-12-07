@@ -1572,7 +1572,7 @@ fn wave_review_prefers_a_different_model_on_the_exact_local_head() {
     assert!(task.settle_wave_worker(&current(unbound(), &instance, RunState::Ended), false));
 
     let head = pr('a').head;
-    task.begin_wave_review(head.clone());
+    assert!(task.begin_wave_review(head.clone()));
     let obs = Observation {
         workspace: Observed::Known(Workspace::Clean(head.clone())),
         ..unbound()

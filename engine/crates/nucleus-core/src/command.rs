@@ -541,8 +541,11 @@ impl Task {
     }
 
     /// Bind a local review to the exact settled wave head.
-    pub fn begin_wave_review(&mut self, head: Head) {
-        debug_assert!(self.run.is_none() && self.phase == Phase::Working);
+    #[must_use]
+    pub fn begin_wave_review(&mut self, head: Head) -> bool {
+        if self.run.is_some() || self.phase != Phase::Working {
+            return false;
+        }
         self.phase = Phase::Reviewing;
         self.verdict = None;
         self.threads.batch_approval_instance = None;
@@ -550,6 +553,7 @@ impl Task {
         self.threads.wave_review_head = Some(head);
         self.threads.missing_report_from = None;
         self.attempts = 0;
+        true
     }
 
     #[must_use]
@@ -676,8 +680,11 @@ impl Task {
     }
 
     /// Ask the planner to accept the remaining exceptions or guide a finite retry.
-    pub fn ask_batch_exceptions(&mut self, head: Head, prompt: String) -> Question {
-        debug_assert!(self.run.is_none() && self.question.is_none());
+    #[must_use]
+    pub fn ask_batch_exceptions(&mut self, head: Head, prompt: String) -> Option<Question> {
+        if self.run.is_some() || self.question.is_some() {
+            return None;
+        }
         let question = Question::BatchExceptions { head, prompt };
         self.question = Some(OpenQuestion {
             head: self.pr.as_ref().map(|pr| pr.head.clone()),
@@ -686,7 +693,7 @@ impl Task {
             operator_decline: None,
             operator_decline_planner: None,
         });
-        question
+        Some(question)
     }
 
     /// Apply manifest-wide controls to a shard. Cancelling keeps the old
@@ -707,9 +714,13 @@ impl Task {
 
     /// Set the aggregate phase of a manifest task, or finish a shard without a
     /// pull request after the service has verified workspace custody.
-    pub fn set_batch_phase(&mut self, phase: Phase) {
-        debug_assert!(self.run.is_none() && self.pr.is_none());
+    #[must_use]
+    pub fn set_batch_phase(&mut self, phase: Phase) -> bool {
+        if self.run.is_some() || self.pr.is_some() {
+            return false;
+        }
         self.phase = phase;
+        true
     }
 
     /// Reserve a report-only continuation on the exact role thread. The prior
