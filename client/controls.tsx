@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Modal,
   Pressable,
@@ -27,7 +27,7 @@ import {
   type,
   type Colors,
 } from "./design";
-import { createAutoSave, type AutoSave } from "../shared/autosave";
+import { createAutoSave } from "../shared/autosave";
 import { Popover, PopoverHost } from "./popover";
 import { useFocusVisible } from "./focus-modality";
 
@@ -1904,20 +1904,18 @@ export function useSectionAutoSave<T>(save: (value: T) => Promise<void>) {
   const mounted = useRef(true),
     invalid = useRef(false),
     saveRef = useRef(save);
-  saveRef.current = save;
-  const saver = useRef<AutoSave<T> | null>(null);
-  if (!saver.current)
-    saver.current = createAutoSave(
+  useLayoutEffect(() => { saveRef.current = save; }, [save]);
+  const [saver] = useState(() => createAutoSave<T>(
       (value) => saveRef.current(value),
       (next) => {
         if (mounted.current && !invalid.current) setStatus(next);
       },
-    );
+    ));
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      void saver.current!.flush();
+      void saver.flush();
     };
   }, []);
   // Saved is brief: it clears on its own, and the next edit or failure replaces it.
@@ -1927,16 +1925,16 @@ export function useSectionAutoSave<T>(save: (value: T) => Promise<void>) {
     return () => clearTimeout(timer);
   }, [status]);
   return {
-    saver: saver.current,
+    saver,
     status,
     failed: status.startsWith("Not saved"),
     enqueue: (value: T, delay = 0) => {
       invalid.current = false;
-      saver.current!.enqueue(value, delay);
+      saver.enqueue(value, delay);
     },
     invalid: (reason: string) => {
       invalid.current = true;
-      saver.current!.cancelPending();
+      saver.cancelPending();
       setStatus(`Not saved: ${reason}`);
     },
   };
