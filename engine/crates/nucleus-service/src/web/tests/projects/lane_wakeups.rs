@@ -916,14 +916,14 @@ async fn deliver_legacy_work_stage(
 
 /// End the run, observing the pull request when one is given, then let the
 /// planner complete the stage with `done`.
-async fn finish_work_stage(registry: &Registry, task: &str, observed_pr: Option<&str>) {
+async fn finish_work_stage(registry: &Registry, task: &str, observed_pr: Option<(&str, &str)>) {
     let row = registry.service.task(task).await.unwrap();
     let mut updated = row.task.clone();
     let forge = match observed_pr {
-        Some(url) => Forge::Open {
+        Some((url, head)) => Forge::Open {
             pr: nucleus_core::PullRequest {
                 url: url.into(),
-                head: "a".repeat(40).parse().unwrap(),
+                head: head.parse().unwrap(),
             },
             checks: nucleus_core::CheckState::Unknown,
         },
@@ -1119,7 +1119,7 @@ async fn stage_report_reads_an_ordinary_work_stage_pull_request_and_summary() {
         &first_key,
     )
     .await;
-    finish_work_stage(&registry, &first, Some(&url)).await;
+    finish_work_stage(&registry, &first, Some((&url, &"a".repeat(40)))).await;
     let (second, second_key) = admit_stage(&registry, &project, lane, "verify", true).await;
 
     let read = post_as(
@@ -1235,7 +1235,9 @@ async fn stage_report_reads_a_work_stage_reported_before_whole_reports_were_kept
     let summary = "Stage compile reported before whole reports were kept";
     let (first, first_key) = admit_stage(&registry, &project, lane, "compile", false).await;
     deliver_legacy_work_stage(&registry, &first, &url, summary, &first_key).await;
-    finish_work_stage(&registry, &first, Some(&url)).await;
+    // The observed head differs from anything the legacy report recorded, so the
+    // read must not borrow it.
+    finish_work_stage(&registry, &first, Some((&url, &"b".repeat(40)))).await;
     let finished = registry.service.task(&first).await.unwrap();
     let (second, second_key) = admit_stage(&registry, &project, lane, "verify", true).await;
 
@@ -1264,8 +1266,120 @@ async fn stage_report_reads_a_work_stage_reported_before_whole_reports_were_kept
     assert_eq!(body["phase"], "done");
     assert_eq!(body["delivery"]["kind"], "work");
     assert_eq!(body["delivery"]["url"], url);
-    assert_eq!(body["delivery"]["head"], "a".repeat(40));
+    assert!(body["delivery"]["head"].is_null());
     assert_eq!(body["delivery"]["summary"], summary);
+    forge_server.abort();
+    assert!(forge_server.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
+async fn stage_report_reads_a_legacy_work_stage_closed_without_an_observed_pull_request() {
+    let (forge, forge_server) = serve_forge(Router::new().route(
+        &format!("/repos/{ALPHA_REPO}/branches/main"),
+        axum::routing::get(|| async {
+            Json(json!({"name":"main","commit":{"sha":"a".repeat(40)}}))
+        }),
+    ))
+    .await;
+    let registry = registry_with_forge(BETA_REPO, false, forge).await;
+    let project = project(&registry).await;
+    let lane = "build";
+    plan_stages(
+        &registry,
+        &project,
+        lane,
+        &[("compile", false), ("verify", true)],
+    )
+    .await;
+    authorize(&registry, &project, lane, json!({"revision":1}), OPERATOR).await;
+
+    let url = format!("https://github.com/{ALPHA_REPO}/pull/10");
+    let summary = "Legacy stage compile closed without a visible pull request";
+    let (first, first_key) = admit_stage(&registry, &project, lane, "compile", false).await;
+    deliver_legacy_work_stage(&registry, &first, &url, summary, &first_key).await;
+    finish_work_stage(&registry, &first, None).await;
+    let finished = registry.service.task(&first).await.unwrap();
+    assert!(finished.task.pull_request().is_none());
+    let (second, second_key) = admit_stage(&registry, &project, lane, "verify", true).await;
+
+    let verify = registry.service.task(&second).await.unwrap();
+    let predecessors = {
+        let state = registry.service.state.lock().await;
+        registry
+            .service
+            .predecessor_references(&state, &verify.task)
+            .unwrap()
+    };
+    assert_eq!(predecessors, vec![finished.reference().into_owned()]);
+
+    let read = post_as(
+        &registry.api,
+        &format!(
+            "/v1/runs/{second}/{}/stage-report",
+            instance_of(&registry, &second).await
+        ),
+        &second_key,
+        &json!({"task": first}),
+    )
+    .await;
+    assert_eq!(read.status(), StatusCode::OK);
+    let body = json_body(read).await;
+    assert_eq!(body["delivery"]["kind"], "work");
+    assert_eq!(body["delivery"]["url"], url);
+    assert!(body["delivery"]["head"].is_null());
+    assert_eq!(body["delivery"]["summary"], summary);
+    forge_server.abort();
+    assert!(forge_server.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
+async fn stage_report_names_the_reported_head_not_a_later_observed_head() {
+    let (forge, forge_server) = serve_forge(Router::new().route(
+        &format!("/repos/{ALPHA_REPO}/branches/main"),
+        axum::routing::get(|| async {
+            Json(json!({"name":"main","commit":{"sha":"a".repeat(40)}}))
+        }),
+    ))
+    .await;
+    let registry = registry_with_forge(BETA_REPO, false, forge).await;
+    let project = project(&registry).await;
+    let lane = "build";
+    plan_stages(
+        &registry,
+        &project,
+        lane,
+        &[("compile", false), ("verify", true)],
+    )
+    .await;
+    authorize(&registry, &project, lane, json!({"revision":1}), OPERATOR).await;
+
+    let url = format!("https://github.com/{ALPHA_REPO}/pull/11");
+    let summary = "Stage compile reported at one head and observed at another";
+    let (first, first_key) = admit_stage(&registry, &project, lane, "compile", false).await;
+    deliver_work_stage(&registry, &first, &url, summary, &first_key).await;
+    // The forge later shows the pull request at a different head.
+    finish_work_stage(&registry, &first, Some((&url, &"b".repeat(40)))).await;
+    let finished = registry.service.task(&first).await.unwrap();
+    assert_eq!(
+        String::from(finished.task.pull_request().unwrap().head.clone()),
+        "b".repeat(40)
+    );
+    let (second, second_key) = admit_stage(&registry, &project, lane, "verify", true).await;
+
+    let read = post_as(
+        &registry.api,
+        &format!(
+            "/v1/runs/{second}/{}/stage-report",
+            instance_of(&registry, &second).await
+        ),
+        &second_key,
+        &json!({"task": first}),
+    )
+    .await;
+    assert_eq!(read.status(), StatusCode::OK);
+    let body = json_body(read).await;
+    assert_eq!(body["delivery"]["head"], "a".repeat(40));
+    assert_eq!(body["delivery"]["url"], url);
     forge_server.abort();
     assert!(forge_server.await.unwrap_err().is_cancelled());
 }

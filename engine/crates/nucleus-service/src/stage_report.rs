@@ -19,9 +19,12 @@ pub struct StageReport {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StageDelivery {
     Report(ReportDelivery),
+    /// `head` is the commit the worker reported. It is null for a report recorded
+    /// before reported heads were kept. An observed pull request head is never
+    /// presented here.
     Work {
         url: String,
-        head: Head,
+        head: Option<Head>,
         summary: Option<String>,
     },
 }
@@ -39,24 +42,21 @@ fn delivered(state: &State, task: &Task) -> Result<Option<StageDelivery>, Servic
         let work = serde_json::from_str::<WorkReport>(&text).ok();
         return Ok(work.map(|work| StageDelivery::Work {
             url: work.pull_request.url,
-            head: work.pull_request.head,
+            head: Some(work.pull_request.head),
             summary: work.summary,
         }));
     }
-    // Reports recorded before whole work reports were kept carry only the summary
-    // and the observed pull request. Without an observed pull request there is no
-    // head to name, so such a stage stays undelivered.
-    if !state.store.has_work_outcome(id)? {
-        return Ok(None);
-    }
-    let Some(pr) = task.pull_request() else {
-        return Ok(None);
-    };
-    Ok(Some(StageDelivery::Work {
-        url: pr.url.clone(),
-        head: pr.head.clone(),
-        summary: state.store.last_worker_summary(id)?,
-    }))
+    // A report recorded before whole work reports were kept has its reported URL and
+    // summary in history, but no reported head. Its observed pull request is not
+    // evidence of the reported head, so the head stays unknown.
+    Ok(state
+        .store
+        .last_work_outcome(id)?
+        .map(|(url, summary)| StageDelivery::Work {
+            url,
+            head: None,
+            summary,
+        }))
 }
 
 impl Service {
