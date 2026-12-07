@@ -856,6 +856,13 @@ Later decisions carry their own attribution.
 
 86. **Project archive preserves checkout cleanup obligations.** Tom, 2026-12-03, chose archive with visible cleanup in decision `d-9245da754ffcd8067b3cefd92f4b0219`. A project may be archived while checkout cleanup is outstanding. The responsible planner can still find, inspect and record a disposition for those obligations under ruling 85. The [terminal workspace cleanup contract](../contracts/orchestration.md#terminal-workspace-cleanup) defines which obligations hold permanent removal.
 
+87. **The planner command surface sheds ceremony.** Tom, 2026-12-07, approved the surface cleanup that followed Spec 076 ("Perfect - hand that over"). Collapse twin commands:
+    - `done` and `complete` become `done`. A report-only task still names the exact report version from `next`, because accepting a report that changed after it was read stays refused.
+    - `release` absorbs `merge-hold.release`, and `amend` absorbs `merge-hold.amend`. An operator-owned merge hold still needs `--relayed QUOTE`, and neither has an MCP route.
+    - `set-dependencies` absorbs `set-prerequisite-wait`, and its output names which effect applied.
+
+    Drop low-value fences: `--version` on `promote` and `demote`, and the plan `VERSION` on single-lane edits (last write wins per field). `checkout.dispose` drops `--obligation-id` only when exactly one obligation is open. `lane.put` sets horizon, done-when, status note and runway in one call, and `plan.set` stays for reordering. `item.promote` takes `--lane` and `--complexity` together. In brief front matter, `reportLane` implies `reportOnly` and the lane, and `profileRequests` default to `required: true`. `declare-author-models` takes `--author-model provider/model`. Daemon and setup commands are hidden from default help and listed under `help --all`. For one release, a removed or renamed verb refuses with a one-line pointer to its replacement, with no aliases. The planner warns active planners before each removal rolls.
+
 ## The model
 
 ### Stored state per task
