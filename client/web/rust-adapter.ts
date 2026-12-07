@@ -510,7 +510,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       });
       return { ok: true };
     }),
-    "queue.usage": route(api.configureUsage.input, async (input: {
+    "queue.usage": route(api.configureUsage.input.extend({ until: z.string().nullable().optional() }), async (input: {
       level: RustDispatch["usage"];
       until?: string | null;
     }) => {
@@ -856,7 +856,8 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
     ): Promise<z.output<Output>> {
       const handler = handlers[contract.name];
       if (!handler) throw new RustUnsupported(contract.name);
-      return contract.output.parse(await handler(input));
+      const parsed = contract.input.parse(input);
+      return contract.output.parse(await handler(parsed));
     },
     rust,
     refreshSession,
