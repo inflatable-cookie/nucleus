@@ -224,7 +224,9 @@ through closeout. In the minute housekeeping sweep, once a task has been Done
 or Cancelled for 7 days with no open cleanup obligation and no active process
 in the directory, Nucleus unpins and evicts Barge run roots through the Barge
 area API and removes legacy `r/<digest>` run directories, logging one summary
-line per pass with directories removed and bytes reclaimed. See
+line per pass with directories removed and bytes reclaimed. After the guards
+pass, Nucleus unpins and then evicts, and a crash in between leaves Barge
+expiry to finish the eviction. See
 [run scratch](../../../engine/crates/nucleus-service/src/scratch/run_root.rs).
 
 The assignment gives workers and reviewers a separate test temp directory.

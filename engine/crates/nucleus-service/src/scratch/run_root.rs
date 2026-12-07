@@ -291,6 +291,30 @@ fn restore_barge_pin(
     }
 }
 
+fn ensure_pinned_pending(
+    area: &barge::Area,
+    root_id: &str,
+    already_pinned: bool,
+    pin: &mut impl FnMut(&barge::Area, &str) -> Result<(), String>,
+) -> EvictionOutcome {
+    if already_pinned {
+        return EvictionOutcome::Pending {
+            pin_restored: true,
+            failure: None,
+        };
+    }
+    match pin(area, root_id) {
+        Ok(()) => EvictionOutcome::Pending {
+            pin_restored: true,
+            failure: None,
+        },
+        Err(error) => EvictionOutcome::Pending {
+            pin_restored: false,
+            failure: Some(format!("failed to restore pin: {error}")),
+        },
+    }
+}
+
 fn evict_barge_run_root(
     barge: &barge::Barge,
     root: &BargeRunRoot,
@@ -327,19 +351,19 @@ fn evict_barge_run_root(
             }
         };
     };
-    if listed.path != root.path || listed.held {
+    if listed.path != root.path {
         return EvictionOutcome::Pending {
-            pin_restored: true,
+            pin_restored: false,
             failure: None,
         };
+    }
+    if listed.held {
+        return ensure_pinned_pending(&area, &root.id, listed.pinned, pin);
     }
     // Acquire an exclusive Barge hold before unpinning so a held root is never
     // unpinned and no concurrent Barge expiry sweep can race with unpin.
     let Ok(Some(probe)) = area.try_hold_once(&root.id, barge::Mode::Exclusive) else {
-        return EvictionOutcome::Pending {
-            pin_restored: true,
-            failure: None,
-        };
+        return ensure_pinned_pending(&area, &root.id, listed.pinned, pin);
     };
     if listed.pinned && area.unpin(&root.id).is_err() {
         drop(probe);
@@ -1628,12 +1652,11 @@ mod tests {
     }
 
     #[test]
-    fn failed_repin_and_interrupted_eviction_restore_pin_before_guarded_skip() {
+    fn held_unpinned_root_retains_recovery_marker_until_repinned() {
         let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
         let root = service.storage.scratch();
         let closed_at = 7_000_000_u64;
         let (_state, clock, barge) = barge_with_clock(root.path(), closed_at);
-
         let task_id = "t-repin-recover";
         let instance = format!("task-{task_id}-run-1");
         let allocated = prepare_run_scratch_with_barge(root, &instance, &barge).unwrap();
@@ -1646,7 +1669,6 @@ mod tests {
             .join(relative_path(&instance).file_name().unwrap());
         let now_ms = closed_at + RETENTION_MS + 1_000;
         clock.set(now_ms);
-        let hold = area.hold(&root_id, barge::Mode::Shared).unwrap();
         let custody = nucleus_work::Custody::default();
         let is_pinned = || {
             area.list_without_bytes()
@@ -1661,9 +1683,9 @@ mod tests {
                 .evicting
         };
 
-        // While a Barge hold is active, the exclusive hold probe stops before
-        // unpinning — even with a failing restore_pin hook, the root stays
-        // pinned and `evicting` is cleared.
+        // While a Barge hold is active on a pinned root, the exclusive hold probe
+        // stops before unpinning so dropping the hold + Barge expiry keeps it.
+        let hold = area.hold(&root_id, barge::Mode::Shared).unwrap();
         let mut cursor = RunScratchCursor::default();
         let held_pass = sweep_run_scratch_with_hooks(
             root,
@@ -1675,29 +1697,41 @@ mod tests {
             Some(&barge),
             |id| (id == task_id).then_some(closed_at),
             |_| true,
-            |_, _| Err("restore_pin must not be needed for held root".into()),
+            |_, _| Err("restore_pin must not be needed for held pinned root".into()),
         )
         .unwrap();
         assert_eq!(held_pass.removed_directories, 0);
-        assert!(held_pass.failures.is_empty());
-        assert!(is_pinned() && !is_evicting());
-
-        // Drop the hold and run Barge's own expired-root sweep BEFORE any
-        // Nucleus recovery pass: Barge cannot evict the root because Nucleus
-        // never unpinned it while held.
+        assert!(held_pass.failures.is_empty() && is_pinned() && !is_evicting());
         drop(hold);
         assert!(area.sweep_expired().unwrap().deleted.is_empty() && allocated.path.is_dir());
 
-        // Simulate a crash directly after unpin (evicting=true, root unpinned),
-        // followed by a restart + guarded pass (process active -> can_remove=false):
-        // sweep must restore the pin before skipping the blocked root.
+        // Simulate an unpinned, held root with evicting=true (after a prior crash
+        // or failed re-pin): a failing re-pin while held must keep evicting=true,
+        // and a subsequent guarded pass after the hold drops restores the pin.
         let mut interrupted: RunLease =
             serde_json::from_slice(&fs::read(&lease_path).unwrap()).unwrap();
         interrupted.evicting = true;
         record_lease(&lease_path, &interrupted).unwrap();
         area.unpin(&root_id).unwrap();
+        let held_again = area.hold(&root_id, barge::Mode::Shared).unwrap();
+        let failed_held = sweep_run_scratch_with_hooks(
+            root,
+            &custody,
+            now_ms,
+            &mut cursor,
+            SWEEP_BATCH_TIME,
+            None,
+            Some(&barge),
+            |id| (id == task_id).then_some(closed_at),
+            |_| true,
+            |_, _| Err("simulated pin error while held".into()),
+        )
+        .unwrap();
+        assert_eq!(failed_held.removed_directories, 0);
+        assert_eq!(failed_held.failures.len(), 1);
         assert!(!is_pinned() && is_evicting());
 
+        drop(held_again);
         let mut restarted_cursor = RunScratchCursor::default();
         let guarded = sweep_run_scratch(
             root,
@@ -1712,36 +1746,52 @@ mod tests {
         assert_eq!(guarded.removed_directories, 0);
         assert!(guarded.failures.is_empty() && is_pinned() && !is_evicting());
         assert!(area.sweep_expired().unwrap().deleted.is_empty() && allocated.path.is_dir());
+    }
 
-        // Repeat with an obligation-guarded pass (reclaimable_since=None).
+    #[test]
+    fn recovery_treats_already_expired_missing_root_as_evicted() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let closed_at = 8_000_000_u64;
+        let (_state, clock, barge) = barge_with_clock(root.path(), closed_at);
+        let task_id = "t-expired-missing";
+        let instance = format!("task-{task_id}-run-1");
+        let allocated = prepare_run_scratch_with_barge(root, &instance, &barge).unwrap();
+        let root_id = allocated.barge_root_id.clone().unwrap();
+        let lease_info = read_lease(root, &instance).unwrap().unwrap();
+        let area = barge.find_area(&lease_info.area_key).unwrap();
+        let lease_path = root
+            .path()
+            .join(LEASES)
+            .join(relative_path(&instance).file_name().unwrap());
+        let now_ms = closed_at + RETENTION_MS + 1_000;
+        clock.set(now_ms);
+
+        // Simulate crash between unpin and evict where Barge expiry finishes
+        // evicting the already-eligible root; recovery treats it as already
+        // done and cleans up the stale lease without error.
+        let mut interrupted: RunLease =
+            serde_json::from_slice(&fs::read(&lease_path).unwrap()).unwrap();
         interrupted.evicting = true;
         record_lease(&lease_path, &interrupted).unwrap();
         area.unpin(&root_id).unwrap();
-        let obligation_guarded = sweep_run_scratch(
+        assert_eq!(area.sweep_expired().unwrap().deleted.len(), 1);
+        assert!(!allocated.path.exists());
+
+        let custody = nucleus_work::Custody::default();
+        let mut cursor = RunScratchCursor::default();
+        let recovered = sweep_run_scratch(
             root,
             &custody,
             now_ms,
-            &mut restarted_cursor,
+            &mut cursor,
             Some(&barge),
             |_| None,
             |_| true,
         )
         .unwrap();
-        assert_eq!(obligation_guarded.removed_directories, 0);
-        assert!(is_pinned() && !is_evicting() && area.sweep_expired().unwrap().deleted.is_empty());
-
-        // Once guards pass, Nucleus unpins and evicts the root cleanly.
-        let reclaimed = sweep_run_scratch(
-            root,
-            &custody,
-            now_ms,
-            &mut restarted_cursor,
-            Some(&barge),
-            |id| (id == task_id).then_some(closed_at),
-            |_| true,
-        )
-        .unwrap();
-        assert_eq!(reclaimed.removed_directories, 1);
-        assert!(!allocated.path.exists() && read_lease(root, &instance).unwrap().is_none());
+        assert_eq!(recovered.removed_directories, 0);
+        assert!(recovered.failures.is_empty());
+        assert!(read_lease(root, &instance).unwrap().is_none());
     }
 }
