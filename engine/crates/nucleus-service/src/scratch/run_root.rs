@@ -1370,7 +1370,7 @@ mod tests {
 
     #[tokio::test]
     async fn real_process_in_symlinked_test_temp_protects_barge_and_legacy_run_roots() {
-        use std::os::unix::fs::symlink;
+        use std::os::unix::fs::{PermissionsExt, symlink};
 
         let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
         let root = service.storage.scratch().clone();
@@ -1387,8 +1387,14 @@ mod tests {
             prepare_run_scratch_with_barge(&root, &format!("task-{barge_id}-run-1"), &barge)
                 .unwrap();
         let legacy_dir = seed_legacy_run(&root, legacy_id, b"legacy-evidence");
-        let ext_barge_tmp = tempfile::tempdir().unwrap();
-        let ext_legacy_tmp = tempfile::tempdir().unwrap();
+        let private_temp = || {
+            tempfile::Builder::new()
+                .permissions(fs::Permissions::from_mode(0o700))
+                .tempdir()
+                .unwrap()
+        };
+        let ext_barge_tmp = private_temp();
+        let ext_legacy_tmp = private_temp();
         let ext_barge_path = ext_barge_tmp.path().canonicalize().unwrap();
         let ext_legacy_path = ext_legacy_tmp.path().canonicalize().unwrap();
         symlink(&ext_barge_path, barge_run.path.join("tmp")).unwrap();
@@ -1408,6 +1414,11 @@ mod tests {
                 .spawn()
                 .unwrap(),
         );
+        let census = nucleus_hosts::TrashCensus::capture(root.path())
+            .await
+            .unwrap();
+        assert!(!census.can_remove(&ext_barge_path).await);
+        assert!(!census.can_remove(&ext_legacy_path).await);
         let cursor = Arc::new(std::sync::Mutex::new(RunScratchCursor::default()));
 
         let held = service
@@ -1425,6 +1436,11 @@ mod tests {
 
         drop(barge_proc);
         drop(legacy_proc);
+        let census = nucleus_hosts::TrashCensus::capture(root.path())
+            .await
+            .unwrap();
+        assert!(census.can_remove(&ext_barge_path).await);
+        assert!(census.can_remove(&ext_legacy_path).await);
 
         let reclaimed = service
             .sweep_run_scratch_with(closed_at + RETENTION_MS, cursor, Some(barge), real_census())
