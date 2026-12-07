@@ -1,0 +1,1 @@
+Launch batch shard runs under per-shard T3 parent threads bound to each shard's worktree instead of sending `workspaceStrategy` on `delegated_task.request`, and surface and recover runs that stay in T3 `preparing` past the startup bound.

@@ -240,8 +240,9 @@ CREATE INDEX batch_items_shard_state
 For final review, each shard has an internal execution key for the standard
 role, review, merge and cleanup machinery. It has no public task number.
 The engine updates the shard, its execution state and the parent phase in the
-same transaction. Shard children bind to their own worktrees and share the
-parent's ACP session.
+same transaction. Each shard owns a per-shard T3 parent thread bound to its
+shard worktree and branch, and delegates its role turns under that parent
+without a `workspaceStrategy` override so T3 inherits the shard checkout.
 
 ### Parent `tasks.phase` and attention aggregation
 

@@ -10,7 +10,6 @@ use nucleus_store::{
     EventDraft, StoreError, TaskRow, TellSubmission,
     batch::{Execution, ItemResult, ShardException, WaveChange},
 };
-use nucleus_work::WorkError;
 use tokio::time::Instant;
 
 use crate::{Service, ServiceError, State, event, schedule::Priority, volume::Limit};
@@ -20,7 +19,6 @@ pub(super) const BATCH_EXCEPTION_NOTICE_PREFIX: &str = "batch-exceptions-";
 impl Service {
     pub(super) async fn advance_batch_parent(&self, row: &TaskRow) -> Result<Action, ServiceError> {
         self.ensure_project_route(row.task.identity()).await?;
-        self.reconcile_live_parent(row).await?;
         let id = &row.task.identity().id;
         if row.task.question().is_some() {
             if self.clear_surpassed_allowance_question(row).await? {
@@ -390,59 +388,6 @@ impl Service {
         id: &str,
     ) -> Result<Option<Execution>, ServiceError> {
         Ok(self.state.lock().await.store.batch_execution(id)?)
-    }
-
-    pub(super) async fn batch_execution_parent(
-        &self,
-        id: &str,
-    ) -> Result<Option<TaskRow>, ServiceError> {
-        let state = self.state.lock().await;
-        state
-            .store
-            .batch_execution(id)?
-            .map(|shard| self.lookup(&state, &shard.task))
-            .transpose()
-    }
-
-    pub(super) fn batch_has_active_children(
-        &self,
-        state: &State,
-        task: &Task,
-    ) -> Result<bool, ServiceError> {
-        for id in state.store.batch_execution_ids(&task.identity().id)? {
-            let row = self.lookup(state, &id)?;
-            let path = nucleus_work::checkout_path(
-                self.storage.work().path(),
-                &task.identity().repository,
-                &id,
-            );
-            if self.active_parent_role(&row.task, &path)
-                || row
-                    .task
-                    .run()
-                    .is_some_and(|run| !run.revoked() && run.report().is_none())
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    #[expect(
-        clippy::redundant_closure_for_method_calls,
-        reason = "the method path is not general over the checkout lifetime"
-    )]
-    pub(super) async fn ensure_batch_parent_directory(
-        &self,
-        parent: &nucleus_work::Checkout<'_>,
-    ) -> Result<(), WorkError> {
-        self.checkout_job(
-            parent,
-            "preparing the batch task directory",
-            Limit::Change,
-            |checkout| checkout.ensure_batch_parent(),
-        )
-        .await
     }
 }
 

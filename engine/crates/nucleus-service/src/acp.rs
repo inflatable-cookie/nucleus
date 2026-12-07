@@ -267,8 +267,7 @@ impl Service {
                 )
                 && launch_allowed
         });
-        let active_role = self.active_parent_role(task, &checkout)
-            || self.batch_has_active_children(state, task)?;
+        let active_role = self.active_parent_role(task, &checkout);
         // Keep an attached turn through shell startup. New writes still require
         // the synchronized shell, and a stored prompt keeps its exact identity.
         let restoring = delivery.is_some()
@@ -540,10 +539,7 @@ impl Service {
                                                 .first_launch(&row.task)
                                                 .map_err(|_| HostError::Uncertain)?,
                                         ),
-                                    self.active_parent_role(&row.task, &checkout)
-                                        || self
-                                            .batch_has_active_children(state, &row.task)
-                                            .map_err(|_| HostError::Uncertain)?,
+                                    self.active_parent_role(&row.task, &checkout),
                                     crate::now_ms(),
                                 )
                         {

@@ -1948,3 +1948,315 @@ async fn older_role_card_does_not_invent_a_wave() {
         "{detail}"
     );
 }
+
+#[tokio::test]
+async fn shard_launches_bind_per_shard_parent_threads_and_run_on_real_t3_wire() {
+    use std::sync::{Arc, Mutex};
+
+    let (_home, mut service, ids) = fixture(2, 1, 2, false).await;
+    let project = service.fixture();
+    let root = project.checkout.clone();
+    let recorded_parents = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+    let recorded_delegations = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+    let runs = Arc::new(Mutex::new(crate::profiles::tests::NativeRuns::default()));
+    let (host, server) = crate::tests::native_fixture_with_traffic(
+        {
+            let root = root.clone();
+            let runs = Arc::clone(&runs);
+            let recorded_parents = Arc::clone(&recorded_parents);
+            let recorded_delegations = Arc::clone(&recorded_delegations);
+            move |request| {
+                let payload = &request["payload"];
+                if request["tag"] == "orchestration.launchThread"
+                    && payload["modelSelection"]["instanceId"] == "fixture-acp"
+                {
+                    recorded_parents.lock().unwrap().push(payload.clone());
+                }
+                if request["tag"] == "orchestration.dispatchCommand"
+                    && payload["type"] == "delegated_task.request"
+                {
+                    assert!(
+                        payload.get("workspaceStrategy").is_none(),
+                        "delegated_task.request must inherit the per-shard parent checkout instead of sending workspaceStrategy: {payload}"
+                    );
+                    recorded_delegations.lock().unwrap().push(payload.clone());
+                }
+                crate::profiles::tests::native_response(request, &root, &mut runs.lock().unwrap())
+            }
+        },
+        None,
+    )
+    .await;
+    service.host = host;
+    service.state.lock().await.settings.profiles = Some(Arc::new(
+        serde_json::from_value(json!({
+            "profiles": [
+                {"name":"Worker","selection":{"id":"worker","provider":"codex","model":"first","capability":"mechanical"}}
+            ]
+        }))
+        .unwrap(),
+    ));
+    crate::profiles::tests::publish_parent_shell(&service).await;
+
+    for (index, id) in ids.iter().enumerate() {
+        let mut action = None;
+        for _ in 0..8 {
+            let row = service.task(id).await.unwrap();
+            let step = Box::pin(service.advance_due_task(&row, &service.host.fixture_pass()))
+                .await
+                .unwrap();
+            crate::profiles::tests::publish_parent_shell(&service).await;
+            if step == Action::Wait(WaitReason::Running) {
+                action = Some(step);
+                break;
+            }
+        }
+        assert_eq!(
+            action,
+            Some(Action::Wait(WaitReason::Running)),
+            "shard {index} should reach Running on the real T3 wire"
+        );
+    }
+
+    let parents = recorded_parents.lock().unwrap().clone();
+    assert_eq!(parents.len(), 2, "each shard owns its own T3 parent thread");
+    let delegations = recorded_delegations.lock().unwrap().clone();
+    assert_eq!(delegations.len(), 2);
+
+    for (index, id) in ids.iter().enumerate() {
+        let checkout = nucleus_work::checkout_path(service.storage.work().path(), REPOSITORY, id);
+        let expected_parent = nucleus_hosts::parent_thread(&checkout);
+        let expected_branch = format!("ns-{PARENT}-s{index}");
+        let parent = parents
+            .iter()
+            .find(|payload| payload["threadId"] == expected_parent)
+            .unwrap_or_else(|| panic!("missing parent thread for shard {index}: {parents:?}"));
+        assert_eq!(
+            parent["title"],
+            format!("nucleus-fixture#1 · Shard {index}")
+        );
+        assert_eq!(
+            parent["workspaceStrategy"],
+            json!({
+                "type": "existing_worktree",
+                "worktreePath": checkout.to_string_lossy(),
+                "branch": expected_branch,
+            })
+        );
+        assert!(
+            delegations
+                .iter()
+                .any(|payload| payload["parentThreadId"] == expected_parent),
+            "shard {index} must delegate under its own parent thread {expected_parent}"
+        );
+    }
+    server.abort();
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "trace a stalled preparing shard through attention surfacing, interrupt and relaunch"
+)]
+async fn stalled_preparing_shard_surfaces_attention_and_recovers() {
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let (_home, mut service, ids) = fixture(1, 1, 1, false).await;
+    let id = ids[0].clone();
+    let project = service.fixture();
+    let root = project.checkout.clone();
+    let first_thread = Arc::new(Mutex::new(Option::<String>::None));
+    let interrupted = Arc::new(AtomicBool::new(false));
+    let runs = Arc::new(Mutex::new(crate::profiles::tests::NativeRuns::default()));
+    let (host, server) = crate::tests::native_fixture_with_traffic(
+        {
+            let root = root.clone();
+            let runs = Arc::clone(&runs);
+            let first_thread = Arc::clone(&first_thread);
+            let interrupted = Arc::clone(&interrupted);
+            move |request| {
+                let payload = &request["payload"];
+                if request["tag"] == "orchestration.dispatchCommand"
+                    && payload["type"] == "delegated_task.request"
+                {
+                    let instance = payload["commandId"].as_str().unwrap();
+                    let mut first = first_thread.lock().unwrap();
+                    if first.is_none() {
+                        *first = Some(format!("thread:delegated-task:{instance}"));
+                    }
+                }
+                if request["tag"] == "orchestration.dispatchCommand"
+                    && payload["type"] == "run.interrupt"
+                {
+                    interrupted.store(true, Ordering::SeqCst);
+                    return json!({
+                        "_tag": "Exit",
+                        "requestId": request["id"],
+                        "exit": {"_tag": "Success", "value": {"sequence": 9}}
+                    });
+                }
+                let mut reply = crate::profiles::tests::native_response(
+                    request,
+                    &root,
+                    &mut runs.lock().unwrap(),
+                );
+                if request["tag"] == "orchestration.subscribeThread"
+                    && first_thread.lock().unwrap().as_deref() == payload["threadId"].as_str()
+                {
+                    let status = if interrupted.load(Ordering::SeqCst) {
+                        "interrupted"
+                    } else {
+                        "preparing"
+                    };
+                    reply["values"][0]["projection"]["runs"][0]["status"] = json!(status);
+                }
+                reply
+            }
+        },
+        None,
+    )
+    .await;
+    service.host = host;
+    service.state.lock().await.settings.profiles = Some(Arc::new(
+        serde_json::from_value(json!({
+            "profiles": [
+                {"name":"Worker","selection":{"id":"worker","provider":"codex","model":"first","capability":"mechanical"}}
+            ]
+        }))
+        .unwrap(),
+    ));
+    crate::profiles::tests::publish_parent_shell(&service).await;
+
+    // Advance until run-1 is sent and observed as Starting (preparing within bound).
+    for _ in 0..8 {
+        let row = service.task(&id).await.unwrap();
+        let step = Box::pin(service.advance_due_task(&row, &service.host.fixture_pass()))
+            .await
+            .unwrap();
+        crate::profiles::tests::publish_parent_shell(&service).await;
+        if step == Action::Wait(WaitReason::Starting)
+            && service
+                .task(&id)
+                .await
+                .unwrap()
+                .task
+                .run()
+                .and_then(nucleus_core::Run::last_send_at_ms)
+                .is_some()
+        {
+            break;
+        }
+    }
+    let sent_row = service.task(&id).await.unwrap();
+    let first_instance = sent_row.task.run().unwrap().launch().instance.clone();
+    let first_thread_id = sent_row.task.run().unwrap().launch().thread.clone();
+
+    // Backdate last_send_at_ms past PREPARING_STALL_MS so the run is stalled in preparing.
+    let stale_send = now_ms().saturating_sub(nucleus_hosts::PREPARING_STALL_MS + 1_000);
+    {
+        let mut raw = serde_json::to_value(&sent_row.task).unwrap();
+        raw["run"]["last_send_at_ms"] = json!(stale_send);
+        let aged: Task = serde_json::from_value(raw).unwrap();
+        service
+            .save(&sent_row, aged, &event("fixture_age_send"))
+            .await
+            .unwrap();
+    }
+
+    // Pass 1: engine detects PreparingStalled, revokes run-1, sends run.interrupt, and surfaces Attention.
+    let row = service.task(&id).await.unwrap();
+    let result = Box::pin(service.advance_due_task(&row, &service.host.fixture_pass())).await;
+    assert_eq!(
+        result.as_ref().unwrap(),
+        &Action::Wait(WaitReason::PreparingStalled)
+    );
+    service
+        .schedule_result(&row, &result, crate::schedule::Priority::Refresh)
+        .await
+        .unwrap();
+    assert!(interrupted.load(Ordering::SeqCst));
+
+    let next = crate::web::task_next_for(
+        &service,
+        PARENT,
+        &crate::web::ControllerScope::default(),
+        &nucleus_core::Authority::Operator {
+            actor: "fixture".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let next = serde_json::to_value(next).unwrap();
+    assert_eq!(next["attention"], "attention", "{next}");
+    assert_eq!(next["wait"], "preparing_stalled", "{next}");
+    assert_eq!(
+        next["stateLabel"], "Working · stalled while preparing",
+        "{next}"
+    );
+    assert_eq!(
+        next["shards"][0]["waitReason"], "preparing_stalled",
+        "{next}"
+    );
+
+    // Publish the interrupted shell row so T3 confirms quiescence for run-1.
+    let checkout = nucleus_work::checkout_path(service.storage.work().path(), REPOSITORY, &id);
+    let parent_id = nucleus_hosts::parent_thread(&checkout);
+    service.host.fixture_project_shell(
+        &json!({
+            "snapshotSequence": 10,
+            "projects": [{"id": "local-fixture", "workspaceRoot": root}],
+            "threads": [
+                {
+                    "id": parent_id,
+                    "projectId": "local-fixture",
+                    "worktreePath": checkout.to_string_lossy(),
+                    "branch": format!("ns-{PARENT}-s0"),
+                    "providerInstanceId": "fixture-acp",
+                    "modelSelection": {"instanceId": "fixture-acp", "model": "nucleus"},
+                    "status": "running",
+                    "activeRunId": "parent-run",
+                    "latestRunId": "parent-run",
+                    "pendingRuntimeRequest": null,
+                    "pendingBackgroundTasks": []
+                },
+                {
+                    "id": first_thread_id,
+                    "projectId": "local-fixture",
+                    "worktreePath": checkout.to_string_lossy(),
+                    "branch": format!("ns-{PARENT}-s0"),
+                    "status": "interrupted",
+                    "activeRunId": null,
+                    "latestRunId": "native-run",
+                    "pendingRuntimeRequest": null,
+                    "pendingBackgroundTasks": []
+                }
+            ]
+        }),
+        "fixture-acp",
+    );
+
+    // Subsequent passes settle the interrupted run, rotate to a fresh thread, and launch run-2 to Running.
+    let mut recovered = false;
+    for _ in 0..8 {
+        let row = service.task(&id).await.unwrap();
+        let step = Box::pin(service.advance_due_task(&row, &service.host.fixture_pass()))
+            .await
+            .unwrap();
+        if step == Action::Wait(WaitReason::Running) {
+            recovered = true;
+            break;
+        }
+    }
+    assert!(
+        recovered,
+        "stalled preparing shard should recover and reach Running"
+    );
+    let final_row = service.task(&id).await.unwrap();
+    let second_run = final_row.task.run().unwrap();
+    assert_ne!(second_run.launch().instance, first_instance);
+    assert_ne!(second_run.launch().thread, first_thread_id);
+    server.abort();
+}

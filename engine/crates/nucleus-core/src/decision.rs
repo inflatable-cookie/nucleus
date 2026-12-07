@@ -45,6 +45,8 @@ pub enum RunState {
     /// identity. For a revoked run this means no send was ever recorded.
     ReadyToSend,
     Starting,
+    /// The exact native run stayed in `preparing` past the startup bound.
+    PreparingStalled,
     Running,
     IdleWithoutTerminalRun,
     Permission,
@@ -156,6 +158,7 @@ pub enum WaitReason {
     HostObservationBlocked,
     ParentBindingBlocked,
     Starting,
+    PreparingStalled,
     Running,
     IdleWithoutTerminalRun,
     Permission,
@@ -340,6 +343,7 @@ fn signal(task: &Task, observation: &Observation) -> Signal {
                 }
             }
             Some(RunState::Starting) => Signal::Wait(WaitReason::Starting),
+            Some(RunState::PreparingStalled) => Signal::Wait(WaitReason::PreparingStalled),
             Some(RunState::Running) => Signal::Wait(WaitReason::Running),
             Some(RunState::IdleWithoutTerminalRun) => {
                 Signal::Wait(WaitReason::IdleWithoutTerminalRun)

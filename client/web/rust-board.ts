@@ -874,6 +874,8 @@ export function rustWaitDetail({
   switch (wait) {
     case "host_observation_blocked":
       return "Open the task thread to check.";
+    case "preparing_stalled":
+      return "The run stayed in T3 preparing past the startup bound and is recovering.";
     case "operator_declined":
       return "Move or cancel the task.";
     case "assignment_too_large":
