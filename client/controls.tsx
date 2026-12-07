@@ -262,10 +262,8 @@ export function SurfacePress({
  */
 export const noOutline = (): ViewStyle =>
   (globalThis as { document?: unknown }).document
-    ? // A DOM host (React Native Web). Chrome's focus-visible outline is `outline-style: auto`,
-      // which ignores a zero width; React Native's types know no `none`, but React Native Web
-      // passes it through to CSS. Native hosts have no browser outline and no `none` value.
-      { outlineWidth: 0, outlineStyle: "none" as ViewStyle["outlineStyle"] }
+    ? // A DOM host (React Native Web). Chrome's focus-visible outline is `auto`, which ignores zero width; a solid zero-width outline stays hidden.
+      { outlineWidth: 0, outlineStyle: "solid" }
     : {};
 /**
  * The frame every text input, select trigger and stepper number shares: one height,

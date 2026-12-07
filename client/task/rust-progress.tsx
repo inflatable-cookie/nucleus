@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View, type ViewStyle } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import type { Colors } from "../controls";
 import { roles, space, taskDetail, toneSurface, rustTimeline as timelineSize, type as typeScale } from "../design";
 import { Badge } from "../board/badges";
@@ -159,14 +159,13 @@ function StepColumn({ step, c }: { step: TimelineStep; c: Colors }) {
 }
 
 /** Web-only drift for a waiting segment (compiled keyframes); native hosts keep still stripes. */
-const styles = StyleSheet.create({
-  drift: {
-    animationKeyframes: [{ "0%": { transform: [{ translateX: 0 }] }, "100%": { transform: [{ translateX: -timelineSize.stripe * 2 }] } }],
-    animationDuration: "2.4s",
-    animationTimingFunction: "linear",
-    animationIterationCount: "infinite",
-  } as unknown as ViewStyle,
-});
+const drift = {
+  animationKeyframes: [{ "0%": { transform: [{ translateX: 0 }] }, "100%": { transform: [{ translateX: -timelineSize.stripe * 2 }] } }],
+  animationDuration: "2.4s",
+  animationTimingFunction: "linear",
+  animationIterationCount: "infinite",
+};
+const styles = StyleSheet.create({ drift: { opacity: 1, ...drift } });
 
 function Segment({ segment, c }: { segment: TimelineSegment; c: Colors }) {
   const r = roles(c);
