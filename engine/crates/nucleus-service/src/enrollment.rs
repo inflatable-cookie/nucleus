@@ -5,10 +5,20 @@ use nucleus_store::{ProjectSettings, Projects, RepositorySettings, StorageError}
 use sha2::{Digest, Sha256};
 use tokio::{sync::watch, time::Instant};
 
-use crate::{ControllerScope, Service, ServiceError, State, project::discover_repository};
+use crate::{
+    ControllerScope, PlannerEnrollmentWait, Service, ServiceError, State,
+    project::discover_repository,
+};
 
 const MAX_PENDING: usize = 128;
 const RETRY_DELAY: Duration = Duration::from_secs(5);
+
+/// A request waits on this actor's queued proof of the exact thread and checkout.
+fn pending(finished: &watch::Sender<()>, started_at: Option<Instant>) -> ServiceError {
+    ServiceError::PlannerEnrollmentPending {
+        waits: vec![PlannerEnrollmentWait::new(finished.subscribe(), started_at)],
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Enrollments(BTreeMap<String, Contact>);
@@ -38,6 +48,8 @@ enum Contact {
     },
     Checking {
         finished: watch::Sender<()>,
+        /// When the worker began the exact checks, so each proof keeps its own budget.
+        started_at: Instant,
         requested_ms: u64,
         binding: Option<Box<PlannerBinding>>,
         observed: Option<Box<ThreadHint>>,
@@ -453,9 +465,12 @@ impl Service {
         let now = Instant::now();
         match state.enrollments.0.get(actor) {
             Some(Contact::Refused { until, failure }) if now < *until => return (*failure).into(),
-            Some(Contact::Requested { finished, .. } | Contact::Checking { finished, .. }) => {
-                return ServiceError::PlannerEnrollmentPending(finished.subscribe());
-            }
+            Some(Contact::Requested { finished, .. }) => return pending(finished, None),
+            Some(Contact::Checking {
+                finished,
+                started_at,
+                ..
+            }) => return pending(finished, Some(*started_at)),
             _ => {}
         }
         let binding = state.active_planner_binding(actor).map(Box::new);
@@ -471,6 +486,7 @@ impl Service {
             }
         }
         let (finished, wait) = watch::channel(());
+        let queued = PlannerEnrollmentWait::new(wait, None);
         contacts.insert(
             actor.into(),
             Contact::Requested {
@@ -480,7 +496,9 @@ impl Service {
             },
         );
         self.enrollment_wake.notify_one();
-        ServiceError::PlannerEnrollmentPending(wait)
+        ServiceError::PlannerEnrollmentPending {
+            waits: vec![queued],
+        }
     }
 
     pub(super) async fn watch_enrollments(&self) {
@@ -511,12 +529,17 @@ impl Service {
         else {
             return None;
         };
+        let started = finished.clone();
+        let started_at = Instant::now();
         *contact = Contact::Checking {
-            finished: finished.clone(),
+            finished: started.clone(),
+            started_at,
             requested_ms: *requested_ms,
             binding: binding.take(),
             observed: None,
         };
+        // A request that waited only for the worker to start now waits for the proofs.
+        started.send_replace(());
         Some(actor.clone())
     }
 
@@ -609,6 +632,7 @@ impl Service {
                 actor.into(),
                 Contact::Checking {
                     finished: watch::channel(()).0,
+                    started_at: Instant::now(),
                     requested_ms,
                     binding: None,
                     observed: None,

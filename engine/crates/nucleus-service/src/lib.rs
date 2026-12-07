@@ -146,7 +146,10 @@ pub enum ServiceError {
     #[error("name a project to run this command, using its ID, name or repository")]
     ProjectRequired,
     #[error("Nucleus is verifying this T3 planner and repository. Retry shortly.")]
-    PlannerEnrollmentPending(watch::Receiver<()>),
+    PlannerEnrollmentPending {
+        /// Every queued proof this request waits for, its caller's and any recipients'.
+        waits: Vec<PlannerEnrollmentWait>,
+    },
     #[error("{0}")]
     PlannerEnrollmentRefused(&'static str),
     #[error("{0}")]
@@ -309,6 +312,37 @@ pub enum ServiceError {
     ReviewPublication(#[from] PublicationError),
     #[error("review transition deferred")]
     ReviewTransitionDeferred { until: SystemTime },
+}
+
+/// One queued T3 planner proof an admission request may have to wait for.
+#[derive(Debug)]
+pub struct PlannerEnrollmentWait {
+    finished: watch::Receiver<()>,
+    /// When the enrollment worker started this proof's exact checks, if it has.
+    started_at: Option<tokio::time::Instant>,
+}
+
+impl PlannerEnrollmentWait {
+    pub(crate) const fn new(
+        finished: watch::Receiver<()>,
+        started_at: Option<tokio::time::Instant>,
+    ) -> Self {
+        Self {
+            finished,
+            started_at,
+        }
+    }
+
+    /// When the worker started this proof, so each proof keeps its own budget.
+    pub(crate) const fn started_at(&self) -> Option<tokio::time::Instant> {
+        self.started_at
+    }
+
+    /// Wake on this proof's next change: its start, or its result.
+    pub(crate) async fn changed(self) {
+        let mut finished = self.finished;
+        let _ = finished.changed().await;
+    }
 }
 
 pub struct Service {

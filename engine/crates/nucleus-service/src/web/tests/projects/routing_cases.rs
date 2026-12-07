@@ -707,6 +707,78 @@ async fn project_tell_routes_to_verified_same_and_cross_project_planners() {
     );
 }
 
+/// #1930: a broadcast queues a proof for each cold project, and the enrollment
+/// worker settles them one at a time in actor order. A slow first proof outlasts
+/// the admission wait, so the request must wait for the started proof and then
+/// for the next project's proof, and each project queues one message.
+#[tokio::test]
+async fn a_broadcast_waits_for_a_slow_cold_proof_in_each_project() {
+    let registry = registry().await;
+    let actor = "alpha-planner";
+    registry.enroll(actor).await;
+    registry.enroll("beta-planner").await;
+    registry.enroll("gamma-planner").await;
+    let [beta, gamma] = {
+        let state = registry.service.state.lock().await;
+        ["beta-planner", "gamma-planner"].map(|planner| {
+            state
+                .settings
+                .registered_planner_route(planner)
+                .expect("registered route")
+                .0
+                .to_owned()
+        })
+    };
+    {
+        // A restart or a lost host observation drops every process-local proof.
+        let mut state = registry.service.state.lock().await;
+        state.enrolled_planners.remove("beta-planner");
+        state.enrolled_planners.remove("gamma-planner");
+    }
+    let note = "Synthetic slow broadcast";
+    let mut request = Box::pin(registry.tell(actor, json!("all"), note));
+    let mut cold = true;
+    let response = loop {
+        tokio::select! {
+            response = &mut request => break response,
+            // Drain the queued proofs as the enrollment worker does, without
+            // depending on its wake signal for each one.
+            () = tokio::time::sleep(std::time::Duration::from_millis(10)) => {
+                while let Some(next) = registry.service.take_enrollment().await {
+                    if cold {
+                        cold = false;
+                        // The first project's proof outlasts the ordinary admission wait.
+                        tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                    }
+                    registry.service.complete_enrollment(&next).await;
+                }
+            }
+        }
+    };
+    assert_eq!(response.status(), StatusCode::OK);
+    {
+        let state = registry.service.state.lock().await;
+        for planner in ["beta-planner", "gamma-planner"] {
+            assert!(
+                state.live_planner_project(planner).is_some(),
+                "one request verified {planner}"
+            );
+        }
+    }
+    let body = json_body(response).await;
+    let deliveries = body["deliveries"].as_array().expect("receipts");
+    for project in [&beta, &gamma] {
+        let receipts: Vec<_> = deliveries
+            .iter()
+            .filter(|receipt| receipt["to"] == project.as_str())
+            .collect();
+        assert_eq!(receipts.len(), 1, "one receipt for {project}");
+        assert_eq!(receipts[0]["status"], "queued");
+    }
+    let repeated = json_body(registry.tell(actor, json!("all"), note).await).await;
+    assert_eq!(repeated, body, "the recorded receipts answer a repeat");
+}
+
 #[tokio::test]
 async fn project_tell_verifies_callers_and_refuses_ambiguous_requests_without_host_reads() {
     let registry = registry().await;

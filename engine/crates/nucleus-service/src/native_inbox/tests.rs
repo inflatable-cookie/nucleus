@@ -1192,7 +1192,7 @@ impl DecisionNoticeFixture {
             let mut state = self.service.state.lock().await;
             assert!(matches!(
                 self.service.request_enrollment(&mut state, actor),
-                ServiceError::PlannerEnrollmentPending(_)
+                ServiceError::PlannerEnrollmentPending { .. }
             ));
         }
         assert_eq!(self.service.take_enrollment().await.as_deref(), Some(actor));
