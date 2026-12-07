@@ -1,4 +1,4 @@
-use std::{num::NonZeroU64, time::SystemTime};
+use std::{collections::BTreeMap, num::NonZeroU64, time::SystemTime};
 
 use nucleus_core::{Head, Review};
 use serde::Deserialize;
@@ -106,12 +106,17 @@ impl GitHub {
         id: NonZeroU64,
     ) -> Result<Self, ForgeError> {
         let auth = Self::authorization(bearer)?;
-        let mut accounts = self.accounts.lock().await;
-        if accounts.is_empty() {
-            let operator = self.authenticated_user().await?;
-            accounts.insert(operator.id, self.account.clone());
-        }
-        let account = accounts.entry(id).or_default().clone();
+        let accounts = self
+            .accounts
+            .get_or_try_init(|| async {
+                let operator = self.authenticated_user().await?;
+                Ok::<_, ForgeError>(tokio::sync::Mutex::new(BTreeMap::from([(
+                    operator.id,
+                    self.account.clone(),
+                )])))
+            })
+            .await?;
+        let account = accounts.lock().await.entry(id).or_default().clone();
         Ok(Self {
             client: self.client.clone(),
             origin: self.origin.clone(),
@@ -209,10 +214,10 @@ impl GitHub {
                     },
                     Err(error) => error.to_string(),
                 };
-                Ok(ReviewWrite::Http {
-                    status: status.as_u16(),
-                    message,
-                })
+                Ok(ReviewWrite::Unknown(format!(
+                    "GitHub HTTP {}: {message}",
+                    status.as_u16()
+                )))
             })
             .await;
         match response {

@@ -215,6 +215,13 @@ fn server(responses: Vec<Option<Value>>) -> (GitHub, JoinHandle<Vec<Request>>) {
 }
 
 fn scripted(responses: Vec<Option<FixtureReply>>) -> (GitHub, JoinHandle<Vec<Request>>) {
+    scripted_with(responses, |_| {})
+}
+
+fn scripted_with(
+    responses: Vec<Option<FixtureReply>>,
+    mut before_reply: impl FnMut(&str) + Send + 'static,
+) -> (GitHub, JoinHandle<Vec<Request>>) {
     let socket = TcpListener::bind("127.0.0.1:0").expect("bind HTTP fixture");
     let addr = socket.local_addr().expect("fixture address");
     let thread = thread::spawn(move || {
@@ -245,6 +252,7 @@ fn scripted(responses: Vec<Option<FixtureReply>>) -> (GitHub, JoinHandle<Vec<Req
             }
             let mut body = vec![0; length];
             reader.read_exact(&mut body).expect("read body");
+            before_reply(&method_and_path);
             if let Some(response) = response {
                 let json = response.body.to_string();
                 write!(stream, "HTTP/1.1 {} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{}\r\n{json}", response.status, json.len(), response.headers).expect("write fixture response");
@@ -1712,6 +1720,7 @@ async fn a_paced_merge_decides_from_a_target_read_after_its_wait() {
 async fn a_paced_merge_and_a_concurrent_ancestry_check_share_one_comparison() {
     let target = branches().target(PR_URL).expect("target");
     let responses = [
+        json!({"status": "ahead"}),
         pull('a', false),
         checks('a', "SUCCESS"),
         pull('a', false),
@@ -1724,19 +1733,30 @@ async fn a_paced_merge_and_a_concurrent_ancestry_check_share_one_comparison() {
     .map(|body| Some(FixtureReply::ok(body)))
     .collect();
     let (forge, calls) = scripted(responses);
+    assert!(
+        forge
+            .contains(&target.branches, &sha('c'), &sha('d'))
+            .await
+            .unwrap()
+    );
     let until = paced(&forge).await;
     let task = task_with_approval();
     let merge = forge.merge_and_readback(&task, &target, true, |_| {
         assert!(std::time::Instant::now() >= until);
         admitted()
     });
-    // Starts while the merge waits out its pacing. Opposite lock orders would
-    // deadlock here.
     let concurrent = async {
         tokio::time::sleep(Duration::from_millis(200)).await;
-        forge.contains(&target.branches, &sha('b'), &sha('a')).await
+        let cached = poll_once(std::pin::pin!(forge.contains(
+            &target.branches,
+            &sha('c'),
+            &sha('d')
+        )))
+        .await;
+        let current = forge.contains(&target.branches, &sha('b'), &sha('a')).await;
+        (cached, current)
     };
-    let (attempt, contains) = tokio::time::timeout(Duration::from_secs(5), async {
+    let (attempt, (cached, contains)) = tokio::time::timeout(Duration::from_secs(5), async {
         tokio::join!(merge, concurrent)
     })
     .await
@@ -1747,9 +1767,89 @@ async fn a_paced_merge_and_a_concurrent_ancestry_check_share_one_comparison() {
     );
     assert!(contains.expect("ancestry"));
     let calls = calls.join().expect("HTTP requests");
-    assert!(calls[3].method_and_path.contains("/compare/"));
-    assert!(calls[4].method_and_path.starts_with("POST /graphql "));
-    assert!(calls[5].method_and_path.starts_with("PUT "));
+    assert!(matches!(cached, std::task::Poll::Ready(Ok(true))));
+    assert_eq!(calls.len(), 8);
+    assert!(calls[4].method_and_path.contains("/compare/"));
+    assert!(calls[5].method_and_path.starts_with("POST /graphql "));
+    assert!(calls[6].method_and_path.starts_with("PUT "));
+}
+
+async fn poll_once<F: Future>(mut future: std::pin::Pin<&mut F>) -> std::task::Poll<F::Output> {
+    std::future::poll_fn(|cx| std::task::Poll::Ready(future.as_mut().poll(cx))).await
+}
+
+#[tokio::test]
+async fn cached_ancestry_is_available_during_an_uncached_comparison() {
+    let (started, request) = tokio::sync::oneshot::channel();
+    let mut started = Some(started);
+    let (resume, paused) = std::sync::mpsc::channel();
+    let uncached = format!("/compare/{}...{} ", sha('b'), sha('a'));
+    let (forge, calls) = scripted_with(
+        vec![Some(FixtureReply::ok(json!({"status": "ahead"}))); 2],
+        move |path| {
+            if path.contains(&uncached) {
+                started.take().unwrap().send(()).unwrap();
+                paused.recv_timeout(Duration::from_secs(5)).unwrap();
+            }
+        },
+    );
+    let branches = branches();
+    assert!(
+        forge
+            .contains(&branches, &sha('c'), &sha('d'))
+            .await
+            .unwrap()
+    );
+    let compare = async { forge.contains(&branches, &sha('b'), &sha('a')).await };
+    let cached = async {
+        request.await.unwrap();
+        let result = poll_once(std::pin::pin!(forge.contains(
+            &branches,
+            &sha('c'),
+            &sha('d')
+        )))
+        .await;
+        resume.send(()).unwrap();
+        result
+    };
+    let (compare, cached) = tokio::join!(compare, cached);
+    assert!(compare.unwrap());
+    assert_eq!(calls.join().unwrap().len(), 2);
+    assert!(matches!(cached, std::task::Poll::Ready(Ok(true))));
+}
+
+#[tokio::test]
+async fn malformed_or_mismatched_success_receipts_leave_review_delivery_unknown() {
+    let body = "Reviewed";
+    let (forge, calls) = server(vec![
+        Some(json!({"id": 7, "state": "APPROVED"})),
+        Some(formal_review(7, 42, 'b', "APPROVED", body)),
+    ]);
+    let target = branches().target(PR_URL).unwrap();
+    let binding = ReviewBinding {
+        author: 42.try_into().unwrap(),
+        pull_author: 11.try_into().unwrap(),
+        head: &sha('a'),
+        decision: Review::Approve,
+    };
+    let malformed = forge
+        .submit_review(&target, &binding, body, admitted())
+        .await;
+    let mismatched = forge
+        .submit_review(&target, &binding, body, admitted())
+        .await;
+    let calls = calls.join().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert!(calls.iter().all(|call| {
+        call.method_and_path
+            .starts_with(&format!("POST {PR_PATH}/reviews "))
+    }));
+    assert!(
+        matches!(malformed, ReviewWrite::Unknown(cause) if cause.starts_with("GitHub HTTP 200:"))
+    );
+    assert!(
+        matches!(mismatched, ReviewWrite::Unknown(cause) if cause == "GitHub HTTP 200: Mismatched review receipt")
+    );
 }
 
 #[tokio::test]
@@ -1914,6 +2014,38 @@ async fn ancestry_proofs_follow_the_current_pull_ref_and_branch_tip() {
             .count(),
         3
     );
+}
+
+#[tokio::test]
+async fn concurrent_review_bearers_share_operator_discovery_without_locking_the_registry() {
+    let (started, request) = tokio::sync::oneshot::channel();
+    let mut started = Some(started);
+    let (resume, paused) = std::sync::mpsc::channel();
+    let id = 42.try_into().unwrap();
+    let (operator, calls) = scripted_with(
+        vec![Some(FixtureReply::ok(
+            json!({"id": 42, "login": "operator"}),
+        ))],
+        move |_| {
+            started.take().unwrap().send(()).unwrap();
+            paused.recv_timeout(Duration::from_secs(5)).unwrap();
+        },
+    );
+    let first = operator.with_review_bearer("refreshed-bearer", id);
+    let second = async {
+        request.await.unwrap();
+        let mut pending = std::pin::pin!(operator.with_review_bearer("replacement-bearer", id));
+        let waits = poll_once(pending.as_mut()).await.is_pending();
+        let registry_uninitialized = operator.accounts.get().is_none();
+        resume.send(()).unwrap();
+        (pending.await.unwrap(), waits, registry_uninitialized)
+    };
+    let (first, (second, waits, registry_uninitialized)) = tokio::join!(first, second);
+    assert_eq!(calls.join().unwrap().len(), 1);
+    assert!(waits);
+    assert!(registry_uninitialized);
+    assert!(Arc::ptr_eq(&operator.account, &first.unwrap().account));
+    assert!(Arc::ptr_eq(&operator.account, &second.account));
 }
 
 #[tokio::test]
