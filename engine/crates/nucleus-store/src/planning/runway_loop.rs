@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Lane, LaneRecord, Plan, PlanRecord, RunwayGate, RunwayItem, RunwayItemKind, RunwayItemStatus,
-    WaitTarget, WriteAt, decode,
+    WaitTarget, decode,
     lane_tells::{SETTLE_MS, delay_lane_tell, retire_lane_tells, retire_pending_lane_tell},
     read,
     runway::{current_item, one_line, pass_gate, read_items},
@@ -287,49 +287,6 @@ pub(super) fn settle_lane(
         retire_lane_tells(db, project, lane)?;
     }
     Ok(changed)
-}
-
-impl Store {
-    /// Acknowledge handling of a lane wake without granting execution authority.
-    ///
-    /// # Errors
-    /// Returns an error if the wake is unknown in the caller's project.
-    pub fn acknowledge_lane_wakeup(
-        &mut self,
-        project: &str,
-        id: &str,
-        stamp: WriteAt<'_>,
-    ) -> Result<(), StoreError> {
-        let tx = self.write_transaction()?;
-        let now = timestamp(stamp.at_ms)?;
-        if !acknowledge(&tx, project, id, stamp.actor, now)? {
-            return Err(StoreError::PlanningMissing);
-        }
-        tx.commit()?;
-        Ok(())
-    }
-}
-
-pub(super) fn acknowledge(
-    db: &Connection,
-    project: &str,
-    id: &str,
-    actor: &str,
-    now: i64,
-) -> Result<bool, StoreError> {
-    let lane: Option<String> = db.query_row(
-        "SELECT lane_key FROM lane_runway_wakeups WHERE project_id=?1 AND (id=?2 OR reminder_id=?2)",
-        params![project, id],
-        |row| row.get(0),
-    ).optional()?;
-    let Some(lane) = lane else { return Ok(false) };
-    db.execute(
-        "UPDATE lane_runway_wakeups SET settled_at=coalesce(settled_at,?2), acknowledged_by=coalesce(acknowledged_by,?4)
-         WHERE project_id=?3 AND (id=?1 OR reminder_id=?1)",
-        params![id, now, project, actor],
-    )?;
-    retire_lane_tells(db, project, &lane)?;
-    Ok(true)
 }
 
 fn linked_tasks(db: &Connection, project: &str, lane: &str) -> Result<Vec<LinkedTask>, StoreError> {
@@ -906,9 +863,7 @@ fn digest(
             "task.add --lane · lane.phase.done · lane.runway.set · lane.pause · lane.status done"
         }
     };
-    lines.push(format!(
-        "Commands · {commands} · lane.wakeup.acknowledge {id}"
-    ));
+    lines.push(format!("Commands · {commands}"));
     Ok(lines.join("\n"))
 }
 

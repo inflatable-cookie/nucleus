@@ -52,7 +52,11 @@ const CONTROL_KEY: &str = "NUCLEUS_ENGINE_CONTROL_KEY";
 const T3_CALLER_KEY: &str = "NUCLEUS_ENGINE_T3_CALLER_KEY";
 
 #[derive(Parser)]
-#[command(name = "nucleus", about = "Run the Nucleus task engine")]
+#[command(
+    name = "nucleus",
+    about = "Run the Nucleus task engine",
+    after_help = "Operator administration commands are hidden here. List them with `nucleus help --all`."
+)]
 struct Cli {
     /// The local engine API address for task commands [default: 127.0.0.1:4319].
     #[arg(long, global = true, value_parser = parse_endpoint)]
@@ -234,8 +238,6 @@ enum TaskUpdateAction {
         /// Concrete provider/model used by the PR author. Repeat for multiple models.
         #[arg(long = "author-model", value_name = "PROVIDER/MODEL")]
         author_models: Vec<String>,
-        #[arg(hide = true)]
-        legacy_file: Option<PathBuf>,
         /// The operator's exact words, when relaying them.
         #[arg(long)]
         relayed: Option<String>,
@@ -379,28 +381,59 @@ enum Placement {
     Barge,
 }
 
+/// Engine plumbing hidden from `nucleus --help`.
+const HIDDEN_ENGINE_COMMANDS: &[&str] = &[
+    "acp",
+    "mcp",
+    "ensure",
+    "configure",
+    "serve",
+    "t3",
+    "bind-acp",
+];
+
+/// Operator administration, documented in `skills/nucleus/operator-admin.md`.
+/// Hidden from `nucleus --help` and listed by `nucleus help --all`.
+const OPERATOR_COMMANDS: &[&str] = &[
+    "projects.get",
+    "project.update",
+    "project.reassign",
+    "project.clear-planner",
+    "project.remove-preview",
+    "project.remove",
+    "dispatch.get",
+    "dispatch.set",
+    "hosts.get",
+    "hosts.set",
+    "storage.get",
+    "storage.set",
+    "board.revoke-preview",
+    "board.revoke",
+    "profiles.get",
+    "profiles.set",
+    "profiles.pauses",
+    "profiles.pause",
+    "profiles.clear-pause",
+    "mcp.token.create",
+    "mcp.token.list",
+    "mcp.token.revoke",
+];
+
+/// Print every command, including the hidden plumbing and operator administration.
+fn print_all_help() -> Result<()> {
+    let mut command = Cli::command();
+    for name in HIDDEN_ENGINE_COMMANDS.iter().chain(OPERATOR_COMMANDS) {
+        command = command.mut_subcommand(name, |sub| sub.hide(false));
+    }
+    command.print_long_help()?;
+    println!();
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
-    if let Some(pointer) = planning::retired_milestone_verb() {
-        eprintln!("{pointer}");
-        std::process::exit(1);
-    }
     if std::env::args().skip(1).collect::<Vec<_>>() == ["help", "--all"] {
-        let mut command = Cli::command();
-        for name in [
-            "acp",
-            "mcp",
-            "ensure",
-            "configure",
-            "serve",
-            "t3",
-            "bind-acp",
-        ] {
-            command = command.mut_subcommand(name, |sub| sub.hide(false));
-        }
-        command.print_long_help()?;
-        println!();
-        return Ok(());
+        return print_all_help();
     }
     let Cli {
         endpoint: named,
@@ -1055,12 +1088,8 @@ impl TaskUpdateAction {
             Self::DeclareAuthorModels {
                 id,
                 author_models,
-                legacy_file,
                 relayed,
             } => {
-                if legacy_file.is_some() {
-                    return Err("Use --author-model provider/model instead of a JSON file.".into());
-                }
                 if author_models.is_empty() {
                     return Err("Pass at least one --author-model provider/model flag.".into());
                 }

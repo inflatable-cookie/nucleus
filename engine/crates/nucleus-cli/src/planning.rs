@@ -14,13 +14,13 @@ use super::{Result, read_with_limit, stdin_brief};
 #[derive(Subcommand)]
 pub(super) enum PlannerMessageAction {
     /// Create a named MCP client token (shown once).
-    #[command(name = "mcp.token.create")]
+    #[command(name = "mcp.token.create", hide = true)]
     McpTokenCreate { name: String },
     /// List MCP client token metadata.
-    #[command(name = "mcp.token.list")]
+    #[command(name = "mcp.token.list", hide = true)]
     McpTokenList,
     /// Revoke an MCP client token by ID or active name.
-    #[command(name = "mcp.token.revoke")]
+    #[command(name = "mcp.token.revoke", hide = true)]
     McpTokenRevoke { id_or_name: String },
     /// Queue an informational notice for a project planner, or all project planners.
     Tell {
@@ -65,14 +65,14 @@ pub(super) enum ProjectAction {
         reason: String,
     },
     /// Read the project registry and the revision needed to edit it.
-    #[command(name = "projects.get")]
+    #[command(name = "projects.get", hide = true)]
     ProjectsGet,
     /// Update one project registration. Use only on the operator's instruction.
     ///
     /// Read one project object from stdin, in the shape of an entry from
     /// projects.get. Keep the existing repositories in order. To re-register
     /// a removed origin, append its origin, path and base without T3 bindings.
-    #[command(name = "project.update", verbatim_doc_comment)]
+    #[command(name = "project.update", hide = true, verbatim_doc_comment)]
     ProjectUpdate {
         /// Stable project ID, as shown by projects.get.
         project: String,
@@ -83,7 +83,7 @@ pub(super) enum ProjectAction {
         reason: String,
     },
     /// Move a registered repository to an active project on the operator's instruction.
-    #[command(name = "project.reassign")]
+    #[command(name = "project.reassign", hide = true)]
     ProjectReassign {
         /// Registered GitHub origin (owner/repo).
         origin: String,
@@ -96,7 +96,7 @@ pub(super) enum ProjectAction {
         reason: String,
     },
     /// Clear a project's planner claim on the operator's instruction.
-    #[command(name = "project.clear-planner")]
+    #[command(name = "project.clear-planner", hide = true)]
     ProjectClearPlanner {
         /// Stable project ID, as shown by projects.get.
         project: String,
@@ -107,13 +107,13 @@ pub(super) enum ProjectAction {
         reason: String,
     },
     /// Preview open-task blockers and the confirmation digest that project.remove needs.
-    #[command(name = "project.remove-preview")]
+    #[command(name = "project.remove-preview", hide = true)]
     ProjectRemovePreview {
         /// Stable project ID, as shown by projects.get.
         project: String,
     },
     /// Remove a project and its planning records on the operator's instruction.
-    #[command(name = "project.remove")]
+    #[command(name = "project.remove", hide = true)]
     ProjectRemove {
         /// Stable project ID, as shown by projects.get.
         project: String,
@@ -128,7 +128,7 @@ pub(super) enum ProjectAction {
 #[derive(Subcommand)]
 pub(super) enum SettingsAction {
     /// Read the Dispatch settings and the revision that dispatch.set needs.
-    #[command(name = "dispatch.get")]
+    #[command(name = "dispatch.get", hide = true)]
     DispatchGet,
     /// Change Dispatch settings. Use only on the operator's instruction.
     ///
@@ -137,7 +137,7 @@ pub(super) enum SettingsAction {
     /// projectSlotOverrides, threadRetentionDays, threadRetentionIntervalHours
     /// and plannerModel. Each named field is replaced whole, so send every
     /// project override you want to keep.
-    #[command(name = "dispatch.set", verbatim_doc_comment)]
+    #[command(name = "dispatch.set", hide = true, verbatim_doc_comment)]
     DispatchSet {
         /// The revision from dispatch.get.
         revision: String,
@@ -146,7 +146,7 @@ pub(super) enum SettingsAction {
         reason: String,
     },
     /// Read the Hosts settings, active endpoint and the revision that hosts.set needs.
-    #[command(name = "hosts.get")]
+    #[command(name = "hosts.get", hide = true)]
     HostsGet,
     /// Change Hosts settings. Use only on the operator's instruction.
     ///
@@ -154,7 +154,7 @@ pub(super) enum SettingsAction {
     /// {"endpoint", "credentialRef"}). The endpoint must be a loopback HTTP or
     /// HTTPS URL without credentials, a path or a query; credentialRef must be
     /// an environment variable key, never a secret value.
-    #[command(name = "hosts.set", verbatim_doc_comment)]
+    #[command(name = "hosts.set", hide = true, verbatim_doc_comment)]
     HostsSet {
         /// The revision from hosts.get (settings.revision).
         revision: String,
@@ -163,7 +163,7 @@ pub(super) enum SettingsAction {
         reason: String,
     },
     /// Read the Storage settings, active roots and the revision that storage.set needs.
-    #[command(name = "storage.get")]
+    #[command(name = "storage.get", hide = true)]
     StorageGet,
     /// Change Storage settings. Use only on the operator's instruction.
     ///
@@ -172,7 +172,7 @@ pub(super) enum SettingsAction {
     /// logRoot and retention ({"keepNewest", "maxAgeDays"}). Each named field is
     /// replaced whole. Changes are staged for the next start; active roots stay
     /// pinned until then.
-    #[command(name = "storage.set", verbatim_doc_comment)]
+    #[command(name = "storage.set", hide = true, verbatim_doc_comment)]
     StorageSet {
         /// The revision from storage.get (settings.revision).
         revision: String,
@@ -181,10 +181,10 @@ pub(super) enum SettingsAction {
         reason: String,
     },
     /// Read the board pairing revision that board.revoke needs.
-    #[command(name = "board.revoke-preview")]
+    #[command(name = "board.revoke-preview", hide = true)]
     BoardRevokePreview,
     /// Revoke all board sessions, pending links and codes. Use only on the operator's instruction.
-    #[command(name = "board.revoke")]
+    #[command(name = "board.revoke", hide = true)]
     BoardRevoke {
         /// The revision from board.revoke-preview.
         revision: String,
@@ -197,13 +197,13 @@ pub(super) enum SettingsAction {
 #[derive(Subcommand)]
 pub(super) enum ProfileAction {
     /// Read Profiles settings and the revision that profiles.set needs.
-    #[command(name = "profiles.get")]
+    #[command(name = "profiles.get", hide = true)]
     ProfilesGet,
     /// Change Profiles settings. Use only on the operator's instruction.
     ///
     /// Read a JSON object from stdin with profiles, pausedGroups or both.
     /// Each supplied list replaces the whole list at that revision.
-    #[command(name = "profiles.set", verbatim_doc_comment)]
+    #[command(name = "profiles.set", hide = true, verbatim_doc_comment)]
     ProfilesSet {
         /// The revision from profiles.get.
         revision: String,
@@ -212,10 +212,10 @@ pub(super) enum ProfileAction {
         reason: String,
     },
     /// Read active provider deadlines in Unix milliseconds and their fallback groups.
-    #[command(name = "profiles.pauses")]
+    #[command(name = "profiles.pauses", hide = true)]
     ProfilesPauses,
     /// Record a subscription's reset time. Use only on the operator's instruction.
-    #[command(name = "profiles.pause")]
+    #[command(name = "profiles.pause", hide = true)]
     ProfilesPause {
         /// The configured subscription group.
         group: String,
@@ -226,7 +226,7 @@ pub(super) enum ProfileAction {
         reason: String,
     },
     /// Clear an estimated pause after a top-up. Use only on the operator's instruction.
-    #[command(name = "profiles.clear-pause")]
+    #[command(name = "profiles.clear-pause", hide = true)]
     ProfilesClearPause {
         /// The subscription group listed in fallbackGroups by profiles.pauses.
         group: String,
@@ -355,12 +355,6 @@ pub(super) enum RunwayCommand {
 
 #[derive(Subcommand)]
 pub(super) enum LaneControlAction {
-    /// Acknowledge a lane wakeup after handling it.
-    #[command(name = "lane.wakeup.acknowledge")]
-    WakeupAcknowledge {
-        #[arg(required = true, num_args = 1..=2)]
-        args: Vec<String>,
-    },
     /// Set a lane's status. A closed lane requires a note.
     #[command(
         name = "lane.status",
@@ -1027,15 +1021,6 @@ impl RunwayCommand {
 impl LaneControlAction {
     fn request(self) -> Result<(Method, String, Option<Value>)> {
         let (method, project, path, body) = match self {
-            Self::WakeupAcknowledge { args } => {
-                let (project, [id]) = project_and_args(args)?;
-                (
-                    Method::POST,
-                    project,
-                    format!("lane-wakeups/{}/acknowledge", segment(&id)?),
-                    None,
-                )
-            }
             Self::Status { args, note } => {
                 let (project, [key, status]) = project_and_args(args)?;
                 if !matches!(status.as_str(), "open" | "done" | "dropped") {
@@ -1406,37 +1391,6 @@ pub(super) fn milestone_path(project: Option<&str>, path: &str) -> Result<String
     Ok(format!("{}?{query}", url.path()))
 }
 
-pub(super) fn retired_milestone_verb() -> Option<&'static str> {
-    let mut args = std::env::args_os().skip(1);
-    let mut verb = args.next()?;
-    // The endpoint is a global flag and can precede the command.
-    if verb == "--endpoint" {
-        args.next()?;
-        verb = args.next()?;
-    } else if verb.to_str()?.starts_with("--endpoint=") {
-        verb = args.next()?;
-    }
-    Some(match verb.to_str()? {
-        "complete" => "Use done.",
-        "merge-hold.release" => "Use release.",
-        "merge-hold.amend" => "Use amend.",
-        "set-prerequisite-wait" => "Use set-dependencies.",
-        "milestone.edit" => {
-            "Use milestone.lanes for membership or milestone.cancel and milestone.add for a new scope."
-        }
-        "milestone.lane.add" => "Use milestone.lanes add.",
-        "milestone.lane.remove" => "Use milestone.lanes remove.",
-        "milestone.activate" => "milestone.add opens the milestone automatically.",
-        "milestone.reopen" => {
-            "Use lane.status open on a member to resume work, or milestone.lanes to edit an open milestone."
-        }
-        "milestone.wakeups" | "milestone.wakeup.acknowledge" => {
-            "Use milestone.get to read wakeups. Milestone actions settle them."
-        }
-        _ => return None,
-    })
-}
-
 fn milestone_add_request(
     project: Option<&str>,
     request_id: Option<String>,
@@ -1776,6 +1730,7 @@ mod tests {
     fn retired_commands_are_not_accepted() {
         assert!(Cli::try_parse_from(["nucleus", "admit", "id", "ref"]).is_err());
         assert!(Cli::try_parse_from(["nucleus", "settings"]).is_err());
+        assert!(Cli::try_parse_from(["nucleus", "complete", "id"]).is_err());
         assert!(
             Cli::try_parse_from([
                 "nucleus",
@@ -2761,11 +2716,6 @@ mod tests {
         (
             "lane.resume",
             &["lane.resume", "delivery", "--relayed", "Looks good."],
-            true,
-        ),
-        (
-            "lane.wakeup.acknowledge",
-            &["lane.wakeup.acknowledge", "project", "wu-1"],
             true,
         ),
         (

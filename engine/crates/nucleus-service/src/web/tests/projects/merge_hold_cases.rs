@@ -582,9 +582,9 @@ async fn delegated_release_requires_reason_authority_version_and_hold_identity()
     assert_eq!(scratch_resp.status(), StatusCode::FORBIDDEN);
     let unauth_resp = post_as(
         &registry.api,
-        "/v1/planner/tasks/guarded/merge-hold/release",
+        "/v1/tasks/guarded/commands",
         &[99; 32],
-        &valid,
+        &json!({"release": valid}),
     )
     .await;
     assert_eq!(unauth_resp.status(), StatusCode::UNAUTHORIZED);

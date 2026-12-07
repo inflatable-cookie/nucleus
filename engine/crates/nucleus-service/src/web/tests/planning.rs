@@ -2263,15 +2263,6 @@ async fn milestone_http_routes_enforce_auth_fences_and_membership_rules() {
         attached["receipt"]["receiptId"]
     );
 
-    let old_activate = post_as(&api, &format!("{path}/activate"), &PLANNER_KEY, &json!({})).await;
-    assert_eq!(old_activate.status(), StatusCode::GONE);
-    assert!(
-        json_body(old_activate).await["error"]
-            .as_str()
-            .unwrap()
-            .contains("milestone.add")
-    );
-
     let cancelled = post_as(
         &api,
         &format!("{path}/cancel"),

@@ -294,8 +294,8 @@ the wakeup discoverable.
 | Cancel | `milestone.cancel [PROJECT] ID REVISION --reason TEXT` | `POST .../milestones/{id}/cancel` | `milestone_cancel` |
 | Close / resolve check-in | `milestone.close PROJECT ID REVISION [--outcome OUTCOME] --reason TEXT [--relayed QUOTE]` | `POST .../milestones/{id}/close` with `revision`, `outcome`, `reason` | `milestone_close` |
 
-For one release, the retired edit, activate, reopen, individual lane and
-wakeup commands refuse with a pointer to the current workflow.
+The retired edit, activate, reopen, individual lane and wakeup commands were
+removed in quality round 3 (2026-12-07), after their one-release pointer period.
 
 Authority: any verified controller that names the project may use these verbs
 ([ruling 65](070-small-engine.md#rulings)). Planners record Release Readiness

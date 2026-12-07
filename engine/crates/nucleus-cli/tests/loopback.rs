@@ -1360,55 +1360,17 @@ async fn milestone_cli_uses_the_real_planning_api() {
     let _ = server.await;
 }
 
-#[tokio::test]
-async fn retired_milestone_cli_verbs_refuse_with_one_line() {
-    for (verb, replacement) in [
-        ("milestone.edit", "milestone.lanes"),
-        ("milestone.lane.add", "milestone.lanes add"),
-        ("milestone.lane.remove", "milestone.lanes remove"),
-        ("milestone.activate", "milestone.add"),
-        ("milestone.reopen", "lane.status open"),
-        ("milestone.wakeups", "milestone.get"),
-        ("milestone.wakeup.acknowledge", "milestone.get"),
-    ] {
-        let out = planning_cli(
-            "127.0.0.1:1".parse().unwrap(),
-            [0; 32],
-            [verb, "fixture", "ms-1", "1", "--reason", "old command"]
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
-            None,
-        )
-        .await;
-        assert!(!out.status.success());
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(
-            stderr.contains(replacement) && stderr.lines().count() == 1,
-            "{stderr}"
-        );
-        assert!(out.stdout.is_empty());
-    }
-}
-
 #[test]
-fn retired_commands_point_to_replacements_and_help_hides_plumbing() {
-    for (old, replacement) in [
-        ("complete", "done"),
-        ("merge-hold.release", "release"),
-        ("merge-hold.amend", "amend"),
-        ("set-prerequisite-wait", "set-dependencies"),
-    ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_nucleus"))
-            .arg(old)
-            .output()
-            .unwrap();
-        assert!(!output.status.success());
-        assert_eq!(
-            String::from_utf8(output.stderr).unwrap(),
-            format!("Use {replacement}.\n")
-        );
-    }
+fn removed_commands_fail_in_clap_and_help_hides_operator_commands() {
+    // One removed command proves the path: every removed verb now fails in clap.
+    let output = Command::new(env!("CARGO_BIN_EXE_nucleus"))
+        .arg("complete")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("unrecognized subcommand"), "{stderr}");
+
     let help = Command::new(env!("CARGO_BIN_EXE_nucleus"))
         .arg("--help")
         .output()
@@ -1445,6 +1407,29 @@ fn retired_commands_point_to_replacements_and_help_hides_plumbing() {
             "missing {command}"
         );
     }
+    for command in [
+        "projects.get",
+        "project.remove",
+        "dispatch.set",
+        "hosts.get",
+        "storage.set",
+        "board.revoke",
+        "profiles.pause",
+        "mcp.token.create",
+    ] {
+        assert!(
+            !help
+                .lines()
+                .any(|line| line.split_whitespace().next() == Some(command)),
+            "operator command {command} shows in --help"
+        );
+        assert!(
+            all.lines()
+                .any(|line| line.split_whitespace().next() == Some(command)),
+            "missing operator command {command} in help --all"
+        );
+    }
+    assert!(help.contains("nucleus help --all"));
 }
 
 #[tokio::test]
@@ -1719,7 +1704,7 @@ async fn cleanup_c3_cli_covers_lane_put_item_promote_report_lane_and_author_mode
 }
 
 #[tokio::test]
-async fn declare_author_models_cli_uses_repeated_flags_and_refuses_json_file() {
+async fn declare_author_models_cli_uses_repeated_flags() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let endpoint = listener.local_addr().unwrap().to_string();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -1775,17 +1760,6 @@ async fn declare_author_models_cli_uses_repeated_flags_and_refuses_json_file() {
         rx.recv().await.unwrap(),
         json!({"declareAuthorModels":["google/gemini-2.5-pro"],"relayed":"Used Gemini 2.5 Pro"})
     );
-
-    let legacy = tokio::process::Command::new(env!("CARGO_BIN_EXE_nucleus"))
-        .args(["declare-author-models", "fixture#1", "author.json"])
-        .env("NUCLEUS_ENGINE_CONTROL_KEY", hex::encode([1; 32]))
-        .env_remove("NUCLEUS_ENGINE_T3_CALLER_KEY")
-        .output()
-        .await
-        .unwrap();
-    assert!(!legacy.status.success());
-    let stderr = String::from_utf8(legacy.stderr).unwrap();
-    assert!(stderr.contains("--author-model"), "{stderr}");
 
     server.abort();
     let _ = server.await;

@@ -62,7 +62,6 @@ pub(super) async fn dispatch(
         "milestone_close" => milestone_close(service, actor, arguments).await,
         "milestone_cancel" => milestone_cancel(service, actor, arguments).await,
         "lane_runway_set" => lane_runway_set(service, actor, arguments).await,
-        "lane_wakeup_acknowledge" => lane_wakeup_acknowledge(service, actor, arguments).await,
         "plan_set" => plan_set(service, actor, arguments).await,
         "lane_put" => lane_put(service, actor, arguments).await,
         "lane_status" => lane_status(service, actor, arguments).await,
@@ -85,11 +84,7 @@ pub(super) async fn dispatch(
         "task_demote" => task_priority(service, actor, arguments, QueuePriority::Normal).await,
         "task_recheck" => task_recheck(service, actor, arguments).await,
         "task_done" => task_done(service, actor, arguments).await,
-        "task_complete" => Err(ToolError::Message("Use task_done.".into())),
         "task_set_dependencies" => task_set_dependencies(service, actor, arguments).await,
-        "task_set_prerequisite_wait" => {
-            Err(ToolError::Message("Use task_set_dependencies.".into()))
-        }
         other => Err(ToolError::Message(format!("unknown tool: {other}"))),
     };
 
@@ -574,30 +569,6 @@ async fn lane_runway_set(service: &Service, actor: &McpActor, arguments: Value) 
             )
             .await?,
     )
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LaneWakeupArgs {
-    project: String,
-    id: String,
-}
-
-async fn lane_wakeup_acknowledge(
-    service: &Service,
-    actor: &McpActor,
-    arguments: Value,
-) -> ToolResult {
-    let args: LaneWakeupArgs = parse_args(arguments)?;
-    service
-        .acknowledge_lane_wakeup(
-            Some(&args.project),
-            &args.id,
-            &actor.authority(),
-            &ControllerScope::default(),
-        )
-        .await?;
-    Ok(json!({ "id": args.id }))
 }
 
 #[derive(Deserialize)]

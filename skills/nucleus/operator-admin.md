@@ -7,6 +7,7 @@ planner thread in an active project. Each reads a `REVISION` that the matching
 instruction still applies. After another failure or a lost answer, check the
 current settings and `planner.actions` before retrying. Keep credentials,
 pairing material and sensitive data out of reasons that other controllers read.
+These commands are hidden from `nucleus --help`; list them with `nucleus help --all`.
 
 ## Project registry
 

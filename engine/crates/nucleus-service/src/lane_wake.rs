@@ -1,35 +1,17 @@
 //! Runway wake delivery: reconcile lane runways against committed task
-//! evidence, prepare the planner's notices and record their acknowledgement.
+//! evidence, prepare the planner's notices.
 
 use std::{collections::BTreeMap, time::Duration};
 
-use nucleus_core::{Authority, WaitReason};
+use nucleus_core::WaitReason;
 use nucleus_store::{
     TaskRow,
     planning::{RUNWAY_WAKEUP_PREFIX, WaitObservation, WaitTarget},
 };
 
-use crate::{
-    ControllerScope, Service, ServiceError, State, TaskWait, WaitDetail, now_ms, planning::stamp,
-    schedule::Schedule,
-};
+use crate::{Service, ServiceError, State, TaskWait, WaitDetail, now_ms, schedule::Schedule};
 
 impl Service {
-    pub(crate) async fn acknowledge_lane_wakeup(
-        &self,
-        project: Option<&str>,
-        id: &str,
-        caller: &Authority,
-        scope: &ControllerScope,
-    ) -> Result<(), ServiceError> {
-        let (mut state, project) = self.planning_state_in_scope(project, scope).await?;
-        state
-            .store
-            .acknowledge_lane_wakeup(&project, id, stamp(caller))?;
-        self.lane_changed();
-        Ok(())
-    }
-
     pub(super) fn lane_changed(&self) {
         self.planning_changes.send_replace(());
         self.tell_wake.notify_one();

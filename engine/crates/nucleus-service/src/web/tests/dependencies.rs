@@ -520,28 +520,11 @@ async fn retired_http_commands_refuse_with_replacement_pointers() {
     let service = Arc::new(service);
     add(&service, "fixture", ADMIT).await;
     let api = controller(service);
-    for (path, body, pointer) in [
-        (
-            "/v1/tasks/fixture/commands",
-            json!({"complete": {}}),
-            "Use done.",
-        ),
-        (
-            "/v1/tasks/fixture/commands",
-            json!({"set_prerequisite_wait": {}}),
-            "Use set_dependencies.",
-        ),
-        (
-            "/v1/planner/tasks/fixture/merge-hold/release",
-            json!({}),
-            "Use release.",
-        ),
-        (
-            "/v1/planner/tasks/fixture/merge-hold/amend",
-            json!({}),
-            "Use amend.",
-        ),
-    ] {
+    for (path, body, pointer) in [(
+        "/v1/tasks/fixture/commands",
+        json!({"complete": {}}),
+        "Use done.",
+    )] {
         let response = post_as(&api, path, &BOARD_KEY, &body).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
         assert_eq!(json_body(response).await["error"], pointer);

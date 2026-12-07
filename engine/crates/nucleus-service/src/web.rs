@@ -1479,11 +1479,10 @@ fn parse_shard_command(
         return Err(ApiError::Invalid);
     }
     if let Some(object) = input.as_object_mut() {
+        // `complete` is the engine's internal name for done. Refuse it as a
+        // body key so a retired caller cannot reach that command directly.
         if object.contains_key("complete") {
             return Err(ApiError::Retired("Use done."));
-        }
-        if object.contains_key("set_prerequisite_wait") {
-            return Err(ApiError::Retired("Use set_dependencies."));
         }
         if object
             .get("declareAuthorModels")
