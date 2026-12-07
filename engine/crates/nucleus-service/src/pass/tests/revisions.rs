@@ -133,7 +133,7 @@ async fn a_declared_unchanged_head_is_stored_and_returns_to_exact_head_review() 
 }
 
 #[tokio::test]
-async fn new_head_revision_returns_to_review_at_the_new_head() {
+async fn new_head_review_retries_a_failed_fetch_and_uses_the_refreshed_base() {
     let (_home, mut service) = fixture(GitHub::new("unused-fixture").unwrap());
     let native = serve_native(&mut service).await;
     let reviewed_head = &service.fixture().start;
@@ -216,7 +216,7 @@ async fn new_head_revision_returns_to_review_at_the_new_head() {
         git(checkout.path(), &["diff", "--name-only", "main...HEAD"]),
         "fix.rs\nunrelated.txt",
     );
-    assert_reviewer_launch(&service, &row, &checkout, observation, &head).await;
+    assert_reviewer_recovers_after_fetch_failure(&service, &row, &checkout, &head).await;
     assert_eq!(
         git(checkout.path(), &["rev-parse", "origin/main"]),
         published_base
@@ -236,6 +236,78 @@ async fn new_head_revision_returns_to_review_at_the_new_head() {
     server.abort();
     assert!(server.await.unwrap_err().is_cancelled());
     native.abort();
+}
+
+async fn assert_reviewer_recovers_after_fetch_failure(
+    service: &Service,
+    row: &TaskRow,
+    checkout: &Checkout<'_>,
+    head: &Head,
+) {
+    let id = &row.task.identity().id;
+    let repository = checkout.repository();
+    let host = service.host.fixture_pass();
+    let stale_base = git(repository, &["rev-parse", "origin/main"]);
+    let transport = git(repository, &["config", "--get", "core.sshCommand"]);
+    git(repository, &["config", "core.sshCommand", "false"]);
+    let failed = Box::pin(service.advance(row, &host)).await;
+    git(repository, &["config", "core.sshCommand", &transport]);
+
+    assert!(
+        matches!(
+            failed,
+            Err(ServiceError::Workspace(WorkError::Git {
+                operation: nucleus_work::GitOperation::Fetch,
+                ..
+            }))
+        ),
+        "expected a failed reviewer fetch, got {failed:?}"
+    );
+    service
+        .schedule_result(row, &failed, Priority::Effect)
+        .await
+        .unwrap();
+    {
+        let state = service.state.lock().await;
+        assert_eq!(state.wait_reason(id), Some(WaitReason::WorkspaceUnknown));
+        assert!(
+            state.schedule.due(id).is_some(),
+            "the review remains scheduled"
+        );
+    }
+    assert_eq!(
+        &service.task(id).await.unwrap(),
+        row,
+        "no reviewer reservation"
+    );
+    assert_eq!(git(repository, &["rev-parse", "origin/main"]), stale_base);
+
+    let mut action = Box::pin(service.advance(row, &host)).await.unwrap();
+    if action == Action::Wait(WaitReason::Starting) {
+        crate::profiles::tests::publish_parent_shell(service).await;
+        let host = service.host.fixture_pass();
+        action = Box::pin(service.advance(row, &host)).await.unwrap();
+    }
+    assert_eq!(
+        action,
+        Action::Launch {
+            role: Role::Reviewer,
+            via: Launch::Create
+        }
+    );
+    let review = service.task(id).await.unwrap();
+    assert_reviewer_assignment(&review, checkout, head);
+
+    let host = service.host.fixture_pass();
+    assert_eq!(
+        Box::pin(service.advance(&review, &host)).await.unwrap(),
+        Action::Launch {
+            role: Role::Reviewer,
+            via: Launch::SendPrepared
+        },
+    );
+    let sent = service.task(id).await.unwrap();
+    assert!(sent.task.run().unwrap().last_send_at_ms().is_some());
 }
 
 async fn serve_native(service: &mut Service) -> tokio::task::JoinHandle<()> {
@@ -429,6 +501,10 @@ async fn assert_reviewer_launch(
         .unwrap();
     }
     let review = service.task("revision").await.unwrap();
+    assert_reviewer_assignment(&review, checkout, head);
+}
+
+fn assert_reviewer_assignment(review: &TaskRow, checkout: &Checkout<'_>, head: &Head) {
     let launch = review.task.run().unwrap().launch();
     assert_eq!(launch.review_head.as_ref(), Some(head));
     let wire: serde_json::Value = serde_json::from_str(&launch.input).unwrap();
