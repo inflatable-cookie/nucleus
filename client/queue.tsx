@@ -395,6 +395,7 @@ export function MainSurface({
   useEffect(() => {
     setRecordNotice(null);
   }, [recordProject, selectedLeadId, openPapercutId, openDecisionId]);
+  const recordId = selectedLeadId ?? openPapercutId;
   const recordKey = `${recordProject ?? ""}|${selectedLeadId ?? ""}|${openPapercutId ?? ""}|${openDecisionId ?? ""}`;
   // Stale saved keys (a removed project) drop out, so every view treats them alike.
   // The selection is the only filter state (nucleus#1476): an empty selection shows
@@ -674,11 +675,11 @@ export function MainSurface({
         onClose={() => setRustTaskId(null)}
         invalidate={rustBoard}
       />
-    ) : selectedLeadId || openPapercutId ? (
+    ) : (selectedLeadId || openPapercutId) && recordId !== null ? (
       // The Rust engine keeps leads and papercuts as one item (Spec 071).
       <RustItemDialog
         key={recordKey}
-        id={(selectedLeadId ?? openPapercutId)!}
+        id={recordId}
         project={recordProject}
         kind={selectedLeadId ? "lead" : "papercut"}
         inline={inlineDetail}
@@ -1012,9 +1013,9 @@ export function MainSurface({
                 }}
                 items={{
                   selected:
-                    selectedLeadId || openPapercutId
+                    (selectedLeadId || openPapercutId) && recordId !== null
                       ? {
-                          id: (selectedLeadId ?? openPapercutId)!,
+                          id: recordId,
                           project: recordProject,
                         }
                       : null,

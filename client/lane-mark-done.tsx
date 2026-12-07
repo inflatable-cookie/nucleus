@@ -101,7 +101,7 @@ export function MarkDoneConfirm({
         {listed.length
           ? `Plans: ${listed
               .map(
-                (place) => `${place.name} (${horizonTitle(place.horizon!)})`,
+                (place) => `${place.name} (${place.horizon ? horizonTitle(place.horizon) : ""})`,
               )
               .join(", ")}.`
           : "No plan lists this lane yet."}

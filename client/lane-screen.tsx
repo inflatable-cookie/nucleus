@@ -1033,7 +1033,7 @@ export function LaneScreen({
             <Pill
               key={place.key}
               tone="muted"
-              text={`Also on ${place.name} (${horizonTitle(place.horizon!)})`}
+              text={`Also on ${place.name} (${place.horizon ? horizonTitle(place.horizon) : ""})`}
               c={c}
             />
           ))}
