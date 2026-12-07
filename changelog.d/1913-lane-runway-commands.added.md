@@ -1,0 +1,1 @@
+Planners can manage lane runways and link new tasks to the current phase through the CLI and MCP. Operator gates hold lane-tagged adds until the planner relays the operator’s go-ahead through the CLI.

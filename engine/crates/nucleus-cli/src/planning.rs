@@ -326,13 +326,53 @@ pub(super) enum PlanLaneAction {
     /// Create or edit a lane. Read its Markdown from stdin. Use version 0 to create.
     #[command(
         name = "lane.put",
-        override_usage = "nucleus lane.put [PROJECT] <KEY> <VERSION> <TITLE> <AIM>\n       nucleus lane.put <PROJECT> <KEY> <VERSION> --ticket <PATH>"
+        override_usage = "nucleus lane.put [PROJECT] <KEY> <VERSION> <TITLE> <AIM> [--runway <PATH>]\n       nucleus lane.put <PROJECT> <KEY> <VERSION> --ticket <PATH>"
     )]
     LanePut {
         #[arg(required = true, num_args = 1..=5, hide = true)]
         args: Vec<String>,
         #[arg(long)]
         ticket: Option<PathBuf>,
+        /// Read the upcoming runway from a JSON array file.
+        #[arg(long, conflicts_with = "ticket", value_name = "PATH")]
+        runway: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(super) enum RunwayCommand {
+    /// Read a lane's runway, state and history.
+    #[command(name = "lane.runway.get")]
+    Get {
+        #[arg(required = true, num_args = 1..=2, value_names = ["PROJECT_OR_LANE", "LANE"])]
+        args: Vec<String>,
+    },
+    /// Replace the upcoming runway with a JSON array on stdin.
+    #[command(name = "lane.runway.set")]
+    Set {
+        #[arg(required = true, num_args = 1..=2, value_names = ["PROJECT_OR_LANE", "LANE"])]
+        args: Vec<String>,
+    },
+    /// Mark the current phase done and advance.
+    #[command(name = "lane.phase.done")]
+    PhaseDone {
+        #[arg(required = true, num_args = 1..=2, value_names = ["PROJECT_OR_LANE", "LANE"])]
+        args: Vec<String>,
+    },
+    /// Pause the runway at its current position.
+    #[command(name = "lane.pause")]
+    Pause {
+        #[arg(required = true, num_args = 1..=2, value_names = ["PROJECT_OR_LANE", "LANE"])]
+        args: Vec<String>,
+    },
+    /// Activate, unpause or pass the current operator gate.
+    #[command(name = "lane.resume")]
+    Resume {
+        #[arg(required = true, num_args = 1..=2, value_names = ["PROJECT_OR_LANE", "LANE"])]
+        args: Vec<String>,
+        /// The operator's exact words approving passage through the current gate.
+        #[arg(long, value_name = "QUOTE")]
+        relayed: Option<String>,
     },
 }
 
@@ -687,6 +727,9 @@ pub(super) struct TaskAddArgs {
     project: Option<String>,
     #[arg(long)]
     repository: Option<String>,
+    /// Lane key for the task. Uses its current phase when it has a runway.
+    #[arg(long)]
+    lane: Option<String>,
     #[arg(long)]
     id: Option<String>,
     #[arg(long)]
@@ -761,6 +804,8 @@ pub(super) enum Action {
     #[command(flatten)]
     PlanLane(PlanLaneAction),
     #[command(flatten)]
+    Runway(RunwayCommand),
+    #[command(flatten)]
     SequenceEdit(SequenceEditAction),
     #[command(flatten)]
     SequenceControl(SequenceControlAction),
@@ -798,6 +843,7 @@ impl Action {
             Self::PlanLane(PlanLaneAction::LanePut {
                 args,
                 ticket: Some(ticket),
+                ..
             }) => {
                 let [project, key, version]: [String; 3] = args.try_into().map_err(|_| {
                     "run-ticket lane.put requires PROJECT KEY VERSION and reads the Markdown from stdin"
@@ -838,6 +884,7 @@ impl Action {
             Self::Profile(action) => action.request(),
             Self::CheckoutHold(action) => action.request(),
             Self::PlanLane(action) => action.request(),
+            Self::Runway(action) => action.request(),
             Self::SequenceEdit(action) => action.request(),
             Self::SequenceControl(action) => action.request(),
             Self::MilestoneEdit(action) => action.request(),
@@ -1117,19 +1164,47 @@ impl PlanLaneAction {
                 )
             }
             Self::LaneGet { .. } => return Err("use an authenticated report ticket".into()),
-            Self::LanePut { args, .. } => {
+            Self::LanePut { args, runway, .. } => {
                 let (project, [key, version, title, aim]) = project_and_args(args)?;
                 let version = version.parse::<u64>()?;
+                let mut body = json!({
+                    "version": version, "title": title, "aim": aim, "document": stdin_text()?,
+                });
+                if let Some(path) = runway {
+                    let text = stdin_text_from(std::fs::File::open(path)?)?;
+                    body["runway"] = json!(serde_json::from_str::<Vec<Value>>(&text)?);
+                }
                 (
                     Method::PUT,
                     project,
                     format!("lanes/{}", segment(&key)?),
-                    Some(json!({
-                        "version": version, "title": title, "aim": aim, "document": stdin_text()?,
-                    })),
+                    Some(body),
                 )
             }
         };
+        Ok((method, planning_path(project.as_deref(), &path)?, body))
+    }
+}
+
+impl RunwayCommand {
+    fn request(self) -> Result<(Method, String, Option<Value>)> {
+        let (args, method, suffix, body) = match self {
+            Self::Get { args } => (args, Method::GET, "", None),
+            Self::Set { args } => {
+                let runway = serde_json::from_str::<Vec<Value>>(&stdin_text()?)?;
+                (args, Method::PUT, "", Some(json!(runway)))
+            }
+            Self::PhaseDone { args } => (args, Method::POST, "/phase-done", None),
+            Self::Pause { args } => (args, Method::POST, "/pause", None),
+            Self::Resume { args, relayed } => (
+                args,
+                Method::POST,
+                "/resume",
+                Some(json!({ "relayed": relayed })),
+            ),
+        };
+        let (project, [key]) = project_and_args(args)?;
+        let path = format!("lanes/{}/runway{suffix}", segment(&key)?);
         Ok((method, planning_path(project.as_deref(), &path)?, body))
     }
 }
@@ -1499,6 +1574,7 @@ impl TaskAddArgs {
                 "id": self.id,
                 "reference": self.reference,
                 "repository": self.repository,
+                "lane": self.lane,
                 "brief": stdin_brief()?,
                 "planningCommit": self.planning_commit,
                 "manifest": manifest,
@@ -3199,6 +3275,23 @@ mod tests {
             "lane.put",
             &["lane.put", "project", "delivery", "1", "Title", "Aim"],
             false,
+        ),
+        (
+            "lane.runway.get",
+            &["lane.runway.get", "project", "delivery"],
+            true,
+        ),
+        (
+            "lane.runway.set",
+            &["lane.runway.set", "project", "delivery"],
+            false,
+        ),
+        ("lane.phase.done", &["lane.phase.done", "delivery"], true),
+        ("lane.pause", &["lane.pause", "delivery"], true),
+        (
+            "lane.resume",
+            &["lane.resume", "delivery", "--relayed", "Looks good."],
+            true,
         ),
         (
             "lane.sequence.get",

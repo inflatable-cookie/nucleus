@@ -11,7 +11,7 @@ use nucleus_store::{
     planning::{
         CheckpointHandoffInput, CloseMilestoneInput, CreateMilestoneInput, DecisionInput,
         ItemContent, ItemDisposition, ItemKind, ItemState, LaneDisposition, LaneDocument,
-        MilestoneCloseOutcome, MilestoneTargetKind, Plan, SequenceAssessmentInput,
+        MilestoneCloseOutcome, MilestoneTargetKind, Plan, RunwayItemInput, SequenceAssessmentInput,
         SequencePromotion, SequenceStep, SequenceStepEdit, StagePromotionInput,
         UpdateMilestoneInput,
     },
@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use crate::{
     DependencyCommand, McpActor, Service, ServiceError,
     attention::TaskAttention,
-    planning::{ItemPromotion, TaskAdmission, new_id, stamp},
+    planning::{ItemPromotion, LaneWrite, RunwayAction, TaskAdmission, new_id, stamp},
     presentation::HistoryEvent,
     web::{
         ControllerScope,
@@ -53,6 +53,9 @@ pub(super) async fn dispatch(
         "task_next" => task_next(service, actor, arguments).await,
         "task_history" => task_history(service, arguments).await,
         "lane_sequence_get" => lane_sequence_get(service, arguments).await,
+        "lane_runway_get" | "lane_pause" | "lane_phase_done" => {
+            lane_runway_action(service, actor, name, arguments).await
+        }
         "milestone_list" => milestone_list(service, arguments).await,
         "milestone_get" => milestone_get(service, arguments).await,
         "attention_list" => attention_list(service, actor, arguments).await,
@@ -69,6 +72,7 @@ pub(super) async fn dispatch(
             milestone_wakeup_acknowledge(service, actor, arguments).await
         }
         "lane_sequence_set" => lane_sequence_set(service, actor, arguments).await,
+        "lane_runway_set" => lane_runway_set(service, actor, arguments).await,
         "lane_sequence_step_append" | "lane_sequence_step_insert" | "lane_sequence_step_remove" => {
             lane_sequence_step_edit(service, actor, name, arguments).await
         }
@@ -533,17 +537,68 @@ async fn attention_list(service: &Service, actor: &McpActor, arguments: Value) -
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct LaneSequenceGetArgs {
+struct LaneArgs {
     project: String,
     lane: String,
 }
 
 async fn lane_sequence_get(service: &Service, arguments: Value) -> ToolResult {
-    let args: LaneSequenceGetArgs = parse_args(arguments)?;
+    let args: LaneArgs = parse_args(arguments)?;
     let (state, project) = service
         .planning_read_in_scope(Some(&args.project), &ControllerScope::default())
         .await?;
     to_json(&state.store.lane_sequence(&project, &args.lane)?)
+}
+
+async fn lane_runway_action(
+    service: &Service,
+    actor: &McpActor,
+    name: &str,
+    arguments: Value,
+) -> ToolResult {
+    let args: LaneArgs = parse_args(arguments)?;
+    let project = Some(args.project.as_str());
+    let scope = ControllerScope::default();
+    let action = match name {
+        "lane_runway_get" => {
+            return to_json(
+                &service
+                    .read_lane_runway(project, &args.lane, &scope)
+                    .await?,
+            );
+        }
+        "lane_pause" => RunwayAction::Pause,
+        "lane_phase_done" => RunwayAction::PhaseDone,
+        _ => return Err(ToolError::Message(format!("unknown tool: {name}"))),
+    };
+    to_json(
+        &service
+            .change_lane_runway(project, &args.lane, action, &scope, &actor.authority())
+            .await?,
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RunwaySetArgs {
+    project: String,
+    lane: String,
+    runway: Vec<RunwayItemInput>,
+}
+
+async fn lane_runway_set(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
+    let args: RunwaySetArgs = parse_args(arguments)?;
+    to_json(
+        &service
+            .set_lane_runway(
+                Some(&args.project),
+                &args.lane,
+                &args.runway,
+                &ControllerScope::default(),
+                &actor.authority(),
+            )
+            .await?,
+    )
 }
 
 #[derive(Deserialize)]
@@ -1072,27 +1127,28 @@ struct LanePutArgs {
     title: String,
     aim: String,
     document: String,
+    runway: Option<Vec<RunwayItemInput>>,
 }
 
 async fn lane_put(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
     let args: LanePutArgs = parse_args(arguments)?;
-    let scope = ControllerScope::default();
-    let authority = actor.authority();
-    let (mut state, project) = service
-        .planning_state_in_scope(Some(&args.project), &scope)
+    let saved = service
+        .write_lane(
+            Some(&args.project),
+            &args.key,
+            LaneWrite {
+                version: args.version,
+                document: LaneDocument {
+                    title: args.title,
+                    aim: args.aim,
+                    document: args.document,
+                },
+                runway: args.runway,
+            },
+            &ControllerScope::default(),
+            &actor.authority(),
+        )
         .await?;
-    let saved = state.store.put_lane(
-        &project,
-        &args.key,
-        args.version,
-        LaneDocument {
-            title: args.title,
-            aim: args.aim,
-            document: args.document,
-        },
-        stamp(&authority),
-    )?;
-    service.planning_changes.send_replace(());
     to_json(&saved)
 }
 
@@ -1389,6 +1445,7 @@ struct TaskAddArgs {
     project: String,
     brief: String,
     repository: Option<String>,
+    lane: Option<String>,
     id: Option<String>,
     reference: Option<String>,
     review: Option<PullRequest>,
@@ -1407,6 +1464,7 @@ async fn task_add(service: &Service, actor: &McpActor, arguments: Value) -> Tool
                 id: args.id,
                 reference: args.reference,
                 repository: args.repository,
+                lane: args.lane,
                 brief: args.brief,
                 review: args.review,
                 author_declaration: None,

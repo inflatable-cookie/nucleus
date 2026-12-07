@@ -230,6 +230,22 @@ impl Store {
         document: LaneDocument,
         stamp: WriteAt<'_>,
     ) -> Result<Lane, StoreError> {
+        self.put_lane_with_runway(project, key, version, document, None, stamp)
+    }
+
+    /// Save the lane document and replace its upcoming runway in the same transaction.
+    ///
+    /// # Errors
+    /// Returns an error if either edit is invalid, stale, or fails to commit.
+    pub fn put_lane_with_runway(
+        &mut self,
+        project: &str,
+        key: &str,
+        version: u64,
+        document: LaneDocument,
+        runway: Option<&[RunwayItemInput]>,
+        stamp: WriteAt<'_>,
+    ) -> Result<Lane, StoreError> {
         if !valid_key(key)
             || document.title.trim().is_empty()
             || document.aim.trim().is_empty()
@@ -246,6 +262,9 @@ impl Store {
             disposition: current.map_or_else(LaneDisposition::default, |lane| lane.disposition),
         };
         save(&tx, LaneRecord, project, key, "put", &lane, stamp)?;
+        if let Some(upcoming) = runway {
+            replace_runway(&tx, project, key, upcoming, stamp)?;
+        }
         tx.commit()?;
         Ok(lane)
     }
@@ -659,16 +678,17 @@ impl Store {
         Ok((item, number))
     }
 
-    /// Lanes inherited from the source item of each promoted task.
+    /// Lanes selected at admission or inherited from a promoted task's source item.
     ///
     /// # Errors
     /// Returns an error if the joined planning rows cannot be read.
-    pub fn source_lanes(&self) -> Result<Vec<(String, String, String)>, StoreError> {
+    pub fn task_lane_memberships(&self) -> Result<Vec<(String, String, String)>, StoreError> {
         let mut query = self.connection.prepare_cached(
             "SELECT s.task_id, s.project, lane.value FROM planning_task_sources s
              JOIN planning_items i ON i.project=s.project AND i.id=s.item_id
              JOIN json_each(CASE WHEN json_valid(i.snapshot) THEN i.snapshot END, '$.lanes') lane
-             WHERE lane.type='text'",
+             WHERE lane.type='text'
+             UNION ALL SELECT task_id, project_id, lane_key FROM task_runway_links",
         )?;
         Ok(query
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?

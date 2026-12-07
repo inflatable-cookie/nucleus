@@ -811,6 +811,7 @@ async fn admit(
             None,
             crate::planning::TaskAdmission {
                 repository: input.repository,
+                lane: None,
                 id: Some(input.id),
                 reference: Some(input.reference),
                 brief: input.brief,
@@ -2075,6 +2076,8 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
             | nucleus_store::StoreError::SequenceConflict { .. }
             | nucleus_store::StoreError::SequenceFence(_)
             | nucleus_store::StoreError::SequenceNext(_)
+            | nucleus_store::StoreError::RunwayRule(_)
+            | nucleus_store::StoreError::RunwayGate { .. }
             | nucleus_store::StoreError::MilestoneConflict { .. }
             | nucleus_store::StoreError::MilestoneStateConflict { .. }
             | nucleus_store::StoreError::MilestoneStaleAttempt { .. }

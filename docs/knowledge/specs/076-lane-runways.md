@@ -104,7 +104,8 @@ a drained runway never closes the lane by itself.
    blocks.
 8. **Editing.** `lane.runway.set LANE` replaces the pending items. Done items
    are immutable. The current item can be retitled or re-intented, but can't
-   be removed while it has live linked tasks. Each set writes one history
+   be removed while it has live linked tasks. A current operator gate stays
+   in place until the operator passes it. Each set writes one history
    entry: actor, time and a one-line summary of the change. This history is
    how the operator sees a plan drift. An edit retains upcoming item IDs that
    it supplies and assigns new IDs to new items. A settled task keeps its phase
@@ -127,8 +128,18 @@ a drained runway never closes the lane by itself.
 | Dispatch into the lane | `task.add --lane LANE` | `task_add` with `lane` |
 
 `lane.put` may include a `runway` array, so a planner can write the lane and
-its runway in one call. `--relayed` is required to pass a `ui_check` or
-`decision` gate from the CLI. Unpausing needs no quote.
+its runway in one call. From the CLI, use `lane.put --runway PATH` with a JSON
+array file and send the lane Markdown on stdin. For either write, supply the
+current and pending items in order, excluding done items. A phase takes
+`type: "phase"`, `title` and `intent`. A gate takes `type: "gate"`, `title`
+and `kind`, plus `targets` for a wait gate.
+
+`--relayed` is required to pass a current `ui_check` or `decision` gate from
+the CLI. The runway history records the exact quote and actor. Resuming a
+ready or paused runway brings it to its current item. If that item is an
+operator gate, use a separate relay to pass it. A manual add can still link
+to the current phase of a paused runway. When the runway has no current phase,
+resume or extend it before adding lane-tagged tasks.
 
 The **Board** reuses the existing Project plan, Roadmap and lane detail
 screens. A lane card shows its state, current phase, the wave in flight, the
