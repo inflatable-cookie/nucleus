@@ -968,13 +968,19 @@ pub(super) fn on_lane_status_changed(
     let row = read_milestone_row(tx, project, &milestone_id)?.ok_or(StoreError::PlanningMissing)?;
     match row.status {
         MilestoneStatus::Open => {
-            if matches!(disposition, LaneDisposition::Done { .. })
-                && all_active_members_complete(tx, project, &milestone_id)?
-            {
-                start_barrier_in_tx(tx, &row, Some(lane_key), stamp)?;
-            } else {
-                settle_milestone_wakeups(tx, project, &milestone_id, at_ms)?;
+            if matches!(disposition, LaneDisposition::Done { .. }) {
+                if all_active_members_complete(tx, project, &milestone_id)? {
+                    return start_barrier_in_tx(tx, &row, Some(lane_key), stamp);
+                }
+                // Recheck a completion that may still be waiting on a runway.
+                if row.barrier_after.is_none() {
+                    tx.execute(
+                        "UPDATE milestones SET barrier_after = ?1 WHERE project_id = ?2 AND id = ?3",
+                        params![at_ms, project, milestone_id],
+                    )?;
+                }
             }
+            settle_milestone_wakeups(tx, project, &milestone_id, at_ms)?;
         }
         MilestoneStatus::QaFailed if matches!(disposition, LaneDisposition::Open) => {
             settle_milestone_wakeups(tx, project, &milestone_id, at_ms)?;

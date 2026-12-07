@@ -1723,6 +1723,103 @@ fn membership_changes_restart_the_settle_window_and_lock_when_qa_starts() {
 }
 
 #[test]
+fn redirected_milestone_starts_when_a_done_members_runway_drains() {
+    use nucleus_store::planning::{
+        CloseMilestoneInput, MilestoneCloseOutcome, MilestoneStatus, RunwayItemDefinition,
+        RunwayItemInput, RunwayItemKind,
+    };
+
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    milestone_lane(&mut store, "delivery");
+    store
+        .create_milestone(
+            "project",
+            &checkpoint("ms", &["delivery"]),
+            Some("create"),
+            STAMP,
+        )
+        .unwrap();
+    let stamp = |at_ms| WriteAt { at_ms, ..STAMP };
+    done_milestone_lane(&mut store, "delivery", stamp(20));
+    let milestone = store.milestone("project", "ms").unwrap().unwrap();
+    assert_eq!(milestone.status, MilestoneStatus::CheckIn);
+    let redirected = store
+        .close_milestone(
+            "project",
+            "ms",
+            milestone.revision,
+            &CloseMilestoneInput {
+                outcome: Some(MilestoneCloseOutcome::Redirected),
+                reason: "Follow-up work".into(),
+                relayed: None,
+            },
+            None,
+            stamp(30),
+        )
+        .unwrap();
+    assert_eq!(redirected.milestone.status, MilestoneStatus::Open);
+    let after_redirect = 120_000;
+    assert!(
+        !store
+            .reconcile_milestones_store(after_redirect, |_| true)
+            .unwrap()
+    );
+    let follow_up = |elapsed| stamp(after_redirect + elapsed);
+
+    store
+        .set_lane_status("project", "delivery", LaneDisposition::Open, follow_up(10))
+        .unwrap();
+    store
+        .replace_lane_runway(
+            "project",
+            "delivery",
+            &[RunwayItemInput {
+                id: None,
+                definition: RunwayItemDefinition {
+                    title: "Follow-up".into(),
+                    kind: RunwayItemKind::Phase {
+                        intent: "Complete the redirected work".into(),
+                    },
+                },
+            }],
+            follow_up(20),
+        )
+        .unwrap();
+    store.activate_lane_runway("project", "delivery").unwrap();
+    done_milestone_lane(&mut store, "delivery", follow_up(30));
+    assert!(
+        !store
+            .reconcile_milestones_store(after_redirect + 31, |_| true)
+            .unwrap()
+    );
+    let waiting = store.milestone("project", "ms").unwrap().unwrap();
+    assert_eq!(waiting.status, MilestoneStatus::Open);
+    assert_eq!(waiting.barriers.len(), 1);
+
+    store
+        .mark_current_runway_phase_done("project", "delivery", follow_up(40))
+        .unwrap();
+    drop(store);
+    let mut store = Store::open(&storage).unwrap();
+    assert!(
+        store
+            .reconcile_milestones_store(after_redirect + 41, |_| true)
+            .unwrap()
+    );
+    assert!(
+        !store
+            .reconcile_milestones_store(after_redirect + 42, |_| true)
+            .unwrap()
+    );
+    let restarted = store.milestone("project", "ms").unwrap().unwrap();
+    assert_eq!(restarted.status, MilestoneStatus::CheckIn);
+    assert_eq!(restarted.barriers.len(), 2);
+    assert_eq!(restarted.current_barrier.unwrap().attempt, 2);
+}
+
+#[test]
 fn migrated_draft_with_done_members_waits_for_an_explicit_change() {
     use nucleus_store::planning::MilestoneStatus;
     let scratch = tempfile::tempdir().unwrap();

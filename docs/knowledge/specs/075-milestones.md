@@ -61,7 +61,7 @@ engine transitions.
 
 | Table | Columns and constraints |
 | --- | --- |
-| `milestones` | `project_id`, `id`, `revision`, `title` (nonempty), `scope`, `target_kind` (`milestone_qa`, `release`, `checkpoint`), `report_lane_key` (required for `milestone_qa` and `release`; a lane of the project that holds the QA record), `status` (`open`, `qa`, `qa_failed`, `check_in`, `settled`, `cancelled`), `outcome` (null until settled: `passed`, `release_approved`, `checked`, `held` or `cancelled`), actor, timestamps and an optional membership settle deadline. Primary key `(project_id, id)`. `settled` and `cancelled` are terminal. |
+| `milestones` | `project_id`, `id`, `revision`, `title` (nonempty), `scope`, `target_kind` (`milestone_qa`, `release`, `checkpoint`), `report_lane_key` (required for `milestone_qa` and `release`; a lane of the project that holds the QA record), `status` (`open`, `qa`, `qa_failed`, `check_in`, `settled`, `cancelled`), `outcome` (null until settled: `passed`, `release_approved`, `checked`, `held` or `cancelled`), actor, timestamps and an optional barrier recheck time. Primary key `(project_id, id)`. `settled` and `cancelled` are terminal. |
 | `milestone_lanes` | `project_id`, `milestone_id`, `lane_key`, `state` (`active` or `ended`), `added_revision`, `added_by`, `added_at`, `ended_at`, `ended_reason` (`removed`, `settled` or `cancelled`), `ended_by` and `reason`. Foreign keys to `milestones` and to the project's lane. A partial unique index on `(project_id, lane_key)` where `state = 'active'`. |
 | `milestone_barriers` | `project_id`, `milestone_id`, `attempt` (1, 2, … per milestone), `state` (`running`, `closed` or `retired`), `phase` (`qa` or `check_in`), `pin_sha` (set once, fixed for the attempt), `qa_task_id` (unique when set), `verdict` (`pass`, `fail` or `incomplete`; null until accepted), `verdict_artifact` (lane key, version and digest), `qa_result_json` (validated JSON storing slices, faults and `nextAction`), `cause` (`fail`, `incomplete`, `pin_mismatch`, `qa_cancelled`, `redirected`, `passed`, `release_approved`, `checked`, `held`), `retired_cause` (`member_reopened` or `member_dropped`), and timestamps. Primary key `(project_id, milestone_id, attempt)`. A partial unique index allows one `running` attempt per milestone. |
 | `milestone_wakeups` | `id` (primary key), `project_id`, `milestone_id`, `attempt`, `transition`, `cause_key` unique with `(project_id, milestone_id, attempt, transition)`, `payload` (validated JSON), `created_at`, `settled_at` and `acknowledged_by`. |
@@ -122,8 +122,10 @@ The engine rechecks the latest membership deadline and current members in one
 transaction when the settle window expires. Migrating an old `draft` milestone
 opens it and preserves its members without scheduling a barrier.
 
-- A member becoming `done` while the milestone is `open` starts a barrier, if
-  every member is then complete.
+- A member becoming `done` while the milestone is `open` starts a barrier if
+  every member is then complete. If completion still depends on runway work,
+  the engine records a recheck and starts the barrier when all members are
+  complete and any pending membership settle window has elapsed.
 - A member leaving `done` (to `open` or `dropped`) while the milestone is `qa` or
   `check_in` retires the running attempt in that transaction. It sets the
   attempt's `state` to `retired` with `retired_cause` `member_reopened` or
@@ -149,7 +151,7 @@ history with no verdict effect.
 | From | Event | To |
 | --- | --- | --- |
 | New milestone | `milestone.add` with its initial lanes | `open` |
-| `open` | A member becomes `done`, or the membership settle window expires, with all members complete | `qa` for `milestone_qa` or `release`, or `check_in` for `checkpoint`; new running attempt and planner wakeup |
+| `open` | A member reaches `done` with all members complete, or a pending recheck finds all members complete | `qa` for `milestone_qa` or `release`, or `check_in` for `checkpoint`; new running attempt and planner wakeup |
 | `open` or `qa_failed` | `milestone.cancel` | `cancelled`; memberships ended; `milestone_settled` wakeup |
 | `qa` | Accepted `pass`; `milestone_qa` | `settled` (`passed`); attempt `closed`; `milestone_settled` wakeup |
 | `qa` | Accepted `pass`; `release` | `check_in` (Release Readiness), same attempt; `milestone_checkin_raised` wakeup |
@@ -186,8 +188,8 @@ only to a `qa`-phase attempt. A checkpoint attempt has no pin and no QA task.
   derive missing work from durable state. A running `qa`-phase attempt with no
   `pin_sha` or `qa_task_id` gets its admission, and a running attempt with no
   wakeup gets one. Reconciliation completes the intent of an attempt that
-  already exists and starts a new attempt when an open milestone has a due
-  membership settle and complete members. QA admission applies only to the QA
+  already exists and starts a new attempt when a due recheck finds that every
+  member of an open milestone is complete. QA admission applies only to the QA
   phase. Cause keys make all of this idempotent.
 
 ## Verdict and QA failure
