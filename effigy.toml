@@ -63,6 +63,11 @@ run = "node scripts/acceptance/t3code-read-sizes.mjs {args}"
 description = "Measures T3 Code configuration and archive sizes"
 group = "board"
 
+[tasks."proof:t3code:heartbeat"]
+run = "node scripts/acceptance/t3code-heartbeat.mjs {args}"
+description = "Proves the T3 Code wire with a read-only Ping/Pong proof"
+group = "board"
+
 [tasks.check]
 run = [{ task = "check:types" }, { task = "check:publication" }]
 description = "Runs TypeScript and publication checks"
@@ -133,6 +138,26 @@ venv="$(mktemp -d "$scratch/engine-lines.XXXXXX")"
 description = "Counts Rust engine lines"
 group = "engine"
 
+[tasks."qa:engine-scripts"]
+run = '''set -eu
+tmp="${TMPDIR:?set TMPDIR to the assigned test temp before running engine script tests}"
+python=""
+for candidate in python3.13 python3.12 python3.11 python3.10 python3; do
+  if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys; raise SystemExit(sys.version_info < (3, 10))'; then
+    python="$candidate"
+    break
+  fi
+done
+test -n "$python" || { echo "qa:engine-scripts requires Python 3.10 or newer" >&2; exit 1; }
+venv="$(mktemp -d "$tmp/engine-script-tests.XXXXXX")"
+trap 'rm -rf "$venv"' EXIT
+"$python" -m venv "$venv"
+"$venv/bin/python" -m pip install --disable-pip-version-check tree-sitter==0.25.2 tree-sitter-rust==0.24.2
+"$venv/bin/python" scripts/test-count-engine-rust.py
+"$venv/bin/python" scripts/test-nextest-census-override.py'''
+description = "Runs the Python engine-script unit tests"
+group = "engine"
+
 [tasks."engine:check"]
 run = "oxide check --manifest-path engine/Cargo.toml --all-targets --locked {args}"
 visibility = "public"
@@ -184,6 +209,7 @@ run = [
   { task = "qa:docs" },
   { task = "qa:northstar" },
   { task = "engine:nextest" },
+  { task = "qa:engine-scripts" },
   { task = "test" },
 ]
 description = "Runs the full repository milestone QA board"

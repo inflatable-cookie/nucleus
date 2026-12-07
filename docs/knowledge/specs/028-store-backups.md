@@ -272,7 +272,8 @@ file. `core/store/store-compaction.ts` owns that one conversion:
   canonical content passes** — must fit the 120 s bound
   (`COMPACTION_MAX_BLOCKED_MS`). Any of those failing
   records `refused` with its numbers and leaves the store exactly as it was. The
-  runbook is [operations/store-compaction.md](../operations/store-compaction.md).
+  operator procedure was recorded in the retired TypeScript runbook alongside
+  the restore runbook.
 - **Every writer is out for the whole window, and the window proves it** (revision
   below). The store's write funnels are closed
   (`Store.beginMaintenanceWindow`) for the length of the window; that is
@@ -436,8 +437,8 @@ writes the pause key.
 the service stops. The current file set is moved aside, never deleted. A verified
 snapshot is decompressed into place, and the plugin is re-enabled and reloaded.
 Nothing writes to the live database while the service runs. The store's one-shot
-conversion and the bounded freed-page maintenance have their own runbook:
-[operations/store-compaction.md](../operations/store-compaction.md).
+conversion and the bounded freed-page maintenance were recorded in the retired
+TypeScript runbook alongside this one.
 
 ## Acceptance oracle (retired TypeScript store)
 

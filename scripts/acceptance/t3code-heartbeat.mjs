@@ -5,6 +5,7 @@ import { resolve, sep } from 'node:path';
 const args = process.argv.slice(2);
 const option = name => args[args.indexOf(name) + 1];
 if (!args.includes('--settings') || !args.includes('--output')) throw Error('Pass --settings and --output');
+if (!process.env.TMPDIR) throw Error('Set TMPDIR to the assigned test temp before running acceptance proofs (see AGENTS.md)');
 const scratch = realpathSync(process.env.TMPDIR);
 const output = resolve(option('--output'));
 if (!realpathSync(resolve(output, '..')).startsWith(scratch + sep)) throw Error('Output must be in a fresh fixture directory under TMPDIR');

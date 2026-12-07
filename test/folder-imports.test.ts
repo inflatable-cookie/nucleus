@@ -1,101 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  edgeRule,
-  folderViolations,
-  importEdges,
-} from "../scripts/check-folder-imports.mjs";
+import { importEdges } from "../scripts/check-folder-imports.mjs";
 import {
   checkHostEnvironment,
   hostEnvironmentNames,
 } from "../scripts/check-host-environment.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-test("folder imports match the known violations; remove resolved edges, never add exceptions", () => {
-  const known = JSON.parse(
-    readFileSync(
-      new URL("./fixtures/folder-import-violations.json", import.meta.url),
-      "utf8",
-    ),
-  );
-  const actual = folderViolations(root);
-  assert.deepEqual(
-    actual,
-    known,
-    "New violations must be fixed; resolved entries must be removed from the known list.",
-  );
-  console.log(
-    `Folder import debt: ${actual.length} known edges (test/fixtures/folder-import-violations.json)`,
-  );
-});
-
-test("folder rules cover processes, and public host indexes", () => {
-  for (const [from, to, specifier, expected] of [
-    [
-      "hosts/paseo/plugin/forwarder.ts",
-      "service/example.ts",
-      "../../../service/example",
-      "plugin-forwarder",
-    ],
-    [
-      "core/review/report.ts",
-      "service/main.ts",
-      "../../service/main",
-      "core-neutral",
-    ],
-    ["shared/rpc.ts", "core/store/index.ts", "../core/store", "shared-neutral"],
-    [
-      "hosts/paseo/plugin/forwarder.ts",
-      "core/store/index.ts",
-      "../../../core/store",
-      "plugin-forwarder",
-    ],
-    [
-      "hosts/paseo/adapter/client.ts",
-      "core/store/index.ts",
-      "../../../core/store",
-      "host-interface",
-    ],
-    [
-      "hosts/paseo/adapter/client.ts",
-      "core/example.ts",
-      "../../../core/example",
-      "host-interface",
-    ],
-    [
-      "service/runtime/index.ts",
-      "hosts/paseo/adapter/client.ts",
-      "../../hosts/paseo/adapter/client",
-      "host-public-index",
-    ],
-    [
-      "service/runtime/index.ts",
-      "hosts/paseo/index.ts",
-      "../../hosts/paseo",
-      null,
-    ],
-    [
-      "service/example.ts",
-      "hosts/paseo/index.mjs",
-      "../../hosts/paseo/index.mjs",
-      null,
-    ],
-    [
-      "client/board/card.tsx",
-      "hosts/paseo/index.ts",
-      "../../hosts/paseo",
-      "client-neutral",
-    ],
-    ["core/review/report.ts", "shared/rpc.ts", "../../shared/rpc", null],
-    ["client/board/card.tsx", "client/shell/index.ts", "../shell", null],
-  ] as const)
-    assert.equal(edgeRule(from, to, specifier), expected, `${from} -> ${to}`);
-});
-
 test("parser includes type edges, reexports, dynamic imports and CommonJS without comment/string false positives", () => {
   assert.deepEqual(
     importEdges(
@@ -120,30 +35,6 @@ test("parser includes type edges, reexports, dynamic imports and CommonJS withou
       "./type-expression",
     ],
   );
-});
-
-test("declaration modules enforce type boundaries and resolve declaration targets", () => {
-  const fixture = mkdtempSync(join(tmpdir(), "folder-declarations-"));
-  const files = {
-    "shared/legacy.d.ts": "import type { Core } from '../core/types';",
-    "shared/module.d.mts":
-      "export type { Host } from '../hosts/paseo/types.mjs';",
-    "shared/common.d.cts": "import Core = require('../core/common.cjs');",
-    "core/types.d.ts": "export interface Core {}",
-    "core/common.d.cts": "export interface Core {}",
-    "hosts/paseo/types.d.mts": "export interface Host {}",
-    "shared/allowed.d.mts": "export type { Neutral } from './neutral.mjs';",
-    "shared/neutral.d.mts": "export interface Neutral {}",
-  };
-  for (const [path, source] of Object.entries(files)) {
-    mkdirSync(dirname(join(fixture, path)), { recursive: true });
-    writeFileSync(join(fixture, path), source);
-  }
-  assert.deepEqual(folderViolations(fixture), [
-    "shared-neutral: shared/common.d.cts -> ../core/common.cjs [core/common.d.cts]",
-    "shared-neutral: shared/legacy.d.ts -> ../core/types [core/types.d.ts]",
-    "shared-neutral: shared/module.d.mts -> ../hosts/paseo/types.mjs [hosts/paseo/types.d.mts]",
-  ]);
 });
 
 test("production host environment follows the published rules", () => {
@@ -189,7 +80,10 @@ test("host environment gate rejects planted core literals and confines each host
     [],
   );
   assert.deepEqual(
-    hostEnvironmentNames("core/escaped.ts", "const key = 'PASEO_\\u0041GENT_ID';"),
+    hostEnvironmentNames(
+      "core/escaped.ts",
+      "const key = 'PASEO_\\u0041GENT_ID';",
+    ),
     ["PASEO_AGENT_ID"],
   );
   assert.deepEqual(

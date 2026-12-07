@@ -1140,7 +1140,7 @@ adapter. It starts the bundled server with its own store under scratch and
 checks accepted and rejected replies across a restart.
 
 ```sh
-node scripts/test-t3-hold-receipts.mjs "/Applications/T3 Code (Nightly).app" "$TMPDIR"
+node scripts/acceptance/test-t3-hold-receipts.mjs "/Applications/T3 Code (Nightly).app" "$TMPDIR"
 ```
 
 The engine upgrades a schema 14 or later database (ruling 59). It refuses an
