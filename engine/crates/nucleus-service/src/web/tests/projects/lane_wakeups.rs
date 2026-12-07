@@ -473,7 +473,7 @@ async fn stage_report_reads_only_an_earlier_delivered_stage_in_its_own_lane() {
             json_body(refused).await["error"]
                 .as_str()
                 .unwrap()
-                .contains("not an earlier stage")
+                .contains("not an earlier phase")
         );
     }
 

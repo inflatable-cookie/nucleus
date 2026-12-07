@@ -1,9 +1,9 @@
 use std::{sync::Barrier, thread};
 
 use nucleus_store::planning::{
-    ItemContent, ItemKind, ItemState, LaneDocument, RunwayGate, RunwayItem, RunwayItemDefinition,
-    RunwayItemInput, RunwayItemKind, RunwayItemStatus, RunwayResumeAuthority, RunwayState,
-    WaitTarget, WriteAt,
+    Item, ItemContent, ItemKind, ItemSource, ItemState, LaneDocument, PromotionCheck, RunwayGate,
+    RunwayItem, RunwayItemDefinition, RunwayItemInput, RunwayItemKind, RunwayItemStatus,
+    RunwayResumeAuthority, RunwayState, WaitTarget, WriteAt,
 };
 
 use super::*;
@@ -1056,9 +1056,34 @@ fn schema_28_drops_the_sequence_tables_and_keeps_the_runway() {
          PRAGMA user_version=28;",
     )
     .unwrap();
+    // An unsent Spec 074 wake must be superseded, while a runway wake stays pending.
+    for (id, state) in [
+        ("lane-wakeup-step-1", "Pending"),
+        ("lane-wakeup-runway-1", "Pending"),
+    ] {
+        db.execute(
+            "INSERT INTO project_tell_deliveries
+             (id, request_key, sender, from_project, to_project, text, recorded_at, state, retry_at)
+             VALUES (?1, 'key', 'sender', 'p', 'p', 'text', 1, json_quote(?2), 1)",
+            rusqlite::params![id, state],
+        )
+        .unwrap();
+    }
     drop(db);
 
     let store = Store::open(&storage).unwrap();
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    let state = |id: &str| -> String {
+        db.query_row(
+            "SELECT state FROM project_tell_deliveries WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(state("lane-wakeup-step-1"), "\"Superseded\"");
+    assert_eq!(state("lane-wakeup-runway-1"), "\"Pending\"");
+    drop(db);
     let runway = store.lane_runway(PROJECT, LANE).unwrap();
     assert_eq!(runway.items.len(), 1);
     assert_eq!(runway.items[0].definition.title, "Build");
@@ -1086,4 +1111,93 @@ fn schema_28_drops_the_sequence_tables_and_keeps_the_runway() {
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
     assert_eq!(version, 29);
+}
+
+fn lead(store: &mut Store, id: &str, body: &str) -> Item {
+    store
+        .add_item_with_author_project(
+            PROJECT,
+            id.into(),
+            ItemKind::Lead,
+            ItemContent {
+                title: id.into(),
+                body: body.into(),
+                lanes: vec![],
+            },
+            None,
+            STAMP,
+        )
+        .unwrap()
+}
+
+/// Promote a lead through the same store path `item.promote --lane` uses.
+fn promote_into_lane(
+    store: &mut Store,
+    lead: &Item,
+    task: &Task,
+    lane: &str,
+) -> Result<(Item, i64), StoreError> {
+    let source = ItemSource {
+        project_id: PROJECT.into(),
+        item_id: lead.id.clone(),
+    };
+    let check = PromotionCheck {
+        body: &task.brief().text,
+        version: None,
+        source_body: None,
+    };
+    store.promote_item_with_facts(
+        &source,
+        check,
+        task,
+        &event("admitted"),
+        STAMP,
+        TaskAdmissionFacts {
+            runway_lane: Some((PROJECT, lane)),
+            ..TaskAdmissionFacts::default()
+        },
+    )
+}
+
+#[test]
+fn promoting_a_lead_into_a_lane_links_its_phase_and_holds_at_a_gate() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&fixture_storage(scratch.path())).unwrap();
+    put_lane(&mut store, LANE);
+    store
+        .replace_lane_runway(PROJECT, LANE, &[phase("Ship slice")], STAMP)
+        .unwrap();
+    store.activate_lane_runway(PROJECT, LANE).unwrap();
+    put_lane(&mut store, "review");
+    store
+        .replace_lane_runway(
+            PROJECT,
+            "review",
+            &[gate("Check", RunwayGate::Decision)],
+            STAMP,
+        )
+        .unwrap();
+    store.activate_lane_runway(PROJECT, "review").unwrap();
+
+    let phased = task("1", "runway-fixture#1");
+    let phased_lead = lead(&mut store, "phased-idea", &phased.brief().text);
+    promote_into_lane(&mut store, &phased_lead, &phased, LANE).unwrap();
+    let link = store
+        .task_runway_link("1")
+        .unwrap()
+        .expect("promoted task links to its lane");
+    let runway = store.lane_runway(PROJECT, LANE).unwrap();
+    assert_eq!(link.phase_id.as_deref(), Some(runway.items[0].id.as_str()));
+
+    let gated = task("2", "runway-fixture#2");
+    let gated_lead = lead(&mut store, "gated-idea", &gated.brief().text);
+    assert!(matches!(
+        promote_into_lane(&mut store, &gated_lead, &gated, "review"),
+        Err(StoreError::RunwayGate { .. })
+    ));
+    assert_eq!(store.task_runway_link("2").unwrap(), None);
+    assert_eq!(
+        store.item(PROJECT, "gated-idea").unwrap().unwrap().state,
+        ItemState::Open
+    );
 }

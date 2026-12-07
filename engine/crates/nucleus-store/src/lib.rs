@@ -1373,27 +1373,7 @@ impl Store {
         facts: TaskAdmissionFacts<'_>,
     ) -> Result<i64, StoreError> {
         let tx = self.write_transaction()?;
-        let phase = if let Some((project, lane)) = facts.runway_lane {
-            match planning::admission_phase(&tx, project, lane) {
-                Ok(phase) => phase,
-                Err(error @ StoreError::RunwayGate { .. }) => {
-                    // The first add can reach a gate even though it cannot create a task.
-                    tx.commit()?;
-                    return Err(error);
-                }
-                Err(error) => return Err(error),
-            }
-        } else {
-            None
-        };
-        let runway_lane = facts.runway_lane;
-        let number = admit(&tx, task, event, facts)?;
-        if let Some((project, lane)) = runway_lane {
-            planning::insert_task_link(&tx, &task.identity().id, project, lane, phase.as_deref())?;
-            if let Some(actor) = task.identity().origin_thread.as_deref() {
-                planning::runway_loop::lane_acted(&tx, project, lane, actor, event.at)?;
-            }
-        }
+        let number = admit_in_runway(&tx, task, event, facts)?;
         tx.commit()?;
         Ok(number)
     }
@@ -2099,6 +2079,31 @@ fn json_column(row: &Row<'_>, column: usize) -> rusqlite::Result<Value> {
 
 fn decode_error(column: usize, error: serde_json::Error) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(column, rusqlite::types::Type::Text, Box::new(error))
+}
+
+/// Admit a task and link it to its runway phase when it names a lane.
+///
+/// A gate that holds the runway is checked before anything is written. The
+/// caller commits on that error so a Ready runway's mode change still persists.
+fn admit_in_runway(
+    tx: &Transaction<'_>,
+    task: &Task,
+    event: &EventDraft,
+    facts: TaskAdmissionFacts<'_>,
+) -> Result<i64, StoreError> {
+    let runway_lane = facts.runway_lane;
+    let phase = match runway_lane {
+        Some((project, lane)) => planning::admission_phase(tx, project, lane)?,
+        None => None,
+    };
+    let number = admit(tx, task, event, facts)?;
+    if let Some((project, lane)) = runway_lane {
+        planning::insert_task_link(tx, &task.identity().id, project, lane, phase.as_deref())?;
+        if let Some(actor) = task.identity().origin_thread.as_deref() {
+            planning::runway_loop::lane_acted(tx, project, lane, actor, event.at)?;
+        }
+    }
+    Ok(number)
 }
 
 fn admit(

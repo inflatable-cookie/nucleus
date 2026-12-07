@@ -31,7 +31,7 @@ use nucleus_core::Task;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::{EventDraft, Store, StoreError, TaskAdmissionFacts, admit, decode_error};
+use crate::{EventDraft, Store, StoreError, TaskAdmissionFacts, decode_error};
 
 pub use decisions::{USAGE_APPROVE, UsagePermission};
 pub use model::*;
@@ -647,7 +647,15 @@ impl Store {
         if let Some(body) = check.source_body {
             item.content.body = body.into();
         }
-        let number = admit(&tx, task, event, facts)?;
+        let number = match crate::admit_in_runway(&tx, task, event, facts) {
+            Ok(number) => number,
+            Err(error @ StoreError::RunwayGate { .. }) => {
+                // The gate check happens before any write; commit only the mode change.
+                tx.commit()?;
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
         link_task(&tx, source, &task.identity().id)?;
         item.state = ItemState::Promoted {
             task_id: task.identity().id.clone(),
