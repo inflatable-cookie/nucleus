@@ -1,0 +1,1 @@
+- Unified shared Rust engine dependency features and Effigy engine selector flags so dependencies compile once per build slot.

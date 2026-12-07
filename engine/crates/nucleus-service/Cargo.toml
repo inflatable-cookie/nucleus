@@ -6,12 +6,12 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-axum = "0.8.9"
+axum.workspace = true
 barge.workspace = true
-futures-util = "0.3"
-getrandom = "0.4"
-hex = "0.4"
-log = "0.4"
+futures-util.workspace = true
+getrandom.workspace = true
+hex.workspace = true
+log.workspace = true
 longhorn-core.workspace = true
 longhorn-credential-keyring.workspace = true
 longhorn-git-workspace.workspace = true
@@ -21,31 +21,30 @@ nucleus-forge = { path = "../nucleus-forge" }
 nucleus-hosts = { path = "../nucleus-hosts" }
 nucleus-store = { path = "../nucleus-store" }
 nucleus-work = { path = "../nucleus-work" }
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls"] }
-rustix = { version = "1", features = ["fs", "process"] }
+reqwest.workspace = true
+rustix.workspace = true
 secrecy = "0.10"
-serde = { version = "1.0", features = ["derive", "rc"] }
-serde_json = "1.0"
-sha2 = "0.11"
-subtle = "2.6"
-tempfile = "3"
-thiserror = "2"
-time = "0.3.47"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+time.workspace = true
 toml = "1.2"
-tokio = { version = "1", features = ["macros", "process", "rt", "sync", "time"] }
+tokio.workspace = true
 
 [dev-dependencies]
 longhorn-config.workspace = true
 longhorn-git-workspace = { workspace = true, features = ["fixture-server"] }
-axum = { version = "0.8.9", features = ["ws"] }
+axum = { workspace = true, features = ["ws"] }
 nucleus-acp = { path = "../nucleus-acp", features = ["loopback-fixture"] }
 nucleus-core = { path = "../nucleus-core", features = ["test-elide-fsync"] }
 nucleus-forge = { path = "../nucleus-forge", features = ["loopback-fixture"] }
 nucleus-hosts = { path = "../nucleus-hosts", features = ["loopback-fixture"] }
 nucleus-store = { path = "../nucleus-store", features = ["test-util"] }
-rusqlite = "0.43"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-tower = { version = "0.5", features = ["util"] }
+rusqlite.workspace = true
+tower.workspace = true
 
 [lints]
 workspace = true

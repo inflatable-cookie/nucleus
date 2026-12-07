@@ -129,7 +129,7 @@ The nextest run is unfiltered: a test-name filter or a subset of tests is
 not validation evidence. A missing unfiltered run of every affected crate is
 a review finding.
 
-`effigy engine:clippy` runs `--all-targets --all-features`, so it checks at
+`effigy engine:clippy` runs `--all-targets`, so it checks at
 least the same code as `effigy engine:check` and adds the lint. Run
 `engine:check` only where clippy cannot run.
 
