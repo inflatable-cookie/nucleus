@@ -1,3 +1,4 @@
+import { isRecord } from "./record";
 import { z } from "zod";
 
 /** UTF-8 byte length without Node Buffer, so the shared surface stays runtime-neutral. */
@@ -722,8 +723,8 @@ const hookRecordObjectSchema = z.object({
   reconciledAt: z.string().nullable().default(null),
 }).strict();
 export const hookRecordSchema = z.preprocess(value => {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-  const record = value as Record<string, unknown>;
+  if (!isRecord(value)) return value;
+  const record = value;
   const { executable, argv, ...normalized } = record;
   if (record.program) return normalized;
   if (!executable) return value;

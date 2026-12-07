@@ -1,3 +1,4 @@
+import { isRecord } from "../record";
 import { z } from "zod";
 import { repoRelativePathSchema } from "../hooks";
 import { taskSchema } from "./tasks";
@@ -41,22 +42,18 @@ export const owningDocumentPathsSchema = z
  */
 const refuseLegacyRoutingCapability = (raw: unknown): unknown => {
   if (
-    raw &&
-    typeof raw === "object" &&
-    !Array.isArray(raw) &&
-    "capability" in (raw as Record<string, unknown>)
+    isRecord(raw) &&
+    "capability" in (raw)
   )
     throw new Error(
       'Routing task type is "scope"; the legacy "capability" field is refused on routing writes',
     );
   // Retired Round 4 field: older clients still send it, so it is dropped here rather than refused.
   if (
-    raw &&
-    typeof raw === "object" &&
-    !Array.isArray(raw) &&
-    "profile" in (raw as Record<string, unknown>)
+    isRecord(raw) &&
+    "profile" in (raw)
   ) {
-    const { profile: _retired, ...rest } = raw as Record<string, unknown>;
+    const { profile: _retired, ...rest } = raw;
     return rest;
   }
   return raw;
@@ -75,8 +72,8 @@ const taskControlSchema = <T extends z.ZodType<number | undefined>>(
 /** Persisted and internal controls always carry a concrete admission version. */
 export const taskControlInputSchema = taskControlSchema(z.number());
 export const taskControlRequestSchema = z.preprocess((raw) => {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
-  const { reference, ...input } = raw as Record<string, unknown>;
+  if (!isRecord(raw)) return raw;
+  const { reference, ...input } = raw;
   if (reference === undefined) return input;
   if (input.taskId !== undefined)
     throw Error("taskId: pass exactly one of taskId or reference");

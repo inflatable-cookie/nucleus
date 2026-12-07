@@ -1,3 +1,4 @@
+import { isRecord } from "../record";
 import { z } from "zod";
 
 /**
@@ -22,9 +23,9 @@ export const repositoryIdentityInputSchema = z.union([
 
 /** Copy `repository` onto `repositories` or the reverse, then drop the alias so `.strict()` still holds. */
 export function aliasRepositoryField(value: unknown, canonical: "repository" | "repositories"): unknown {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  if (!isRecord(value)) return value;
   const alias = canonical === "repository" ? "repositories" : "repository";
-  const rec = value as Record<string, unknown>;
+  const rec = value;
   if (!(alias in rec)) return value;
   const next = { ...rec };
   if (next[canonical] == null) {

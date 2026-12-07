@@ -1,3 +1,4 @@
+import { isRecord } from "../record";
 import { z } from "zod";
 
 /**
@@ -88,8 +89,8 @@ export const externalWorkspacePlacementSchema = z
  * carrying both spellings so a renamed field never broadens permission.
  */
 export function externalWorkspacePlacementFromLegacy(raw: unknown): unknown {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
-  const record = raw as Record<string, unknown>;
+  if (!isRecord(raw)) return raw;
+  const record = raw;
   if (!("isPaseoOwnedWorktree" in record)) return raw;
   if ("hostOwnedWorktree" in record) {
     throw new Error(
