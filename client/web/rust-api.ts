@@ -433,7 +433,8 @@ export function createRustApi(fetcher: typeof fetch = fetch) {
         `/settings/projects/${encodeURIComponent(id)}/removal`,
         json("POST", input),
       ),
-    theme: () => board.read(themeInputs, "/theme"),
+    theme: (signal?: AbortSignal) =>
+      board.read(themeInputs, "/theme", { signal }),
     catalog: shareRead(() => board.read(cachedCatalog, "/profiles/catalog")),
     storage: shareRead(() => board.read(storageView, "/settings/storage")),
     storedProfiles: shareRead(() =>
