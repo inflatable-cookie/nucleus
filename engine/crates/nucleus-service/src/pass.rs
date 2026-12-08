@@ -943,7 +943,7 @@ impl Service {
                 let mut admitted = task.clone();
                 admitted.reconcile(&observation);
                 self.commit(&mut state, row, &admitted, &event("queue_admitted"), None)?;
-                state.enqueue_capacity(&admitted)?;
+                state.reserve_slot(&admitted);
                 Ok(action)
             }
             Action::Wait(WaitReason::WorkspaceUnknown) if let Err(error) = workspace => {
@@ -1532,6 +1532,16 @@ impl Service {
         let task = &authored.task;
         let identity = task.identity();
         let route = self.ensure_project_route(identity).await?;
+        {
+            let mut state = self.state.lock().await;
+            if let Some((wait, _)) = self.launch_wait_in(&state, task, false)? {
+                if state.release_slot(&identity.id) {
+                    state.wake_capacity(tokio::time::Instant::now());
+                }
+                return Ok(Action::Wait(wait));
+            }
+            state.reserve_slot(task);
+        }
         let selected = match self.select_launch(task, &observation, role, host).await? {
             LaunchSelection::Profile(selected) => selected,
             LaunchSelection::Paused => return Ok(Action::Wait(WaitReason::DispatchPaused)),

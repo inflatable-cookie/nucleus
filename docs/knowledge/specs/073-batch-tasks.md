@@ -632,14 +632,21 @@ pending wave review has approved):
 
 ## Interaction with existing Nucleus systems
 
-- **Slot and weight accounting:** Every non-terminal shard with a live/sent run
-  occupies **one active slot** under `totalSlots`, `projectDefaultSlots` /
-  `projectSlotOverrides` and (when `queue.weight == heavy`) `heavySlots`, plus
-  one managed checkout toward the project's `2 * project_limit` workspace
-  budget ([Spec 070 ruling 8](070-small-engine.md#rulings)). Fair-share
-  arbitration ([Spec 070 ruling 68](070-small-engine.md#rulings)) counts active
-  shard runs per project and dispatches waiting shards by `(promoted,
-  project_running_count, weight, admission_order, shard_index)`.
+- **Slot and weight accounting:** A shard reserves a dispatch slot before its
+  first visible step—moving from `queued` to `working`, creating its T3 parent
+  thread or allocating its checkout. Shards beyond the available slots stay
+  `queued`, wait for capacity, and leave nothing in T3 or on disk until a slot
+  frees; a shard that loses its slot before launching returns to `queued` and
+  releases any already-created thread or checkout through the ordinary paths.
+  Startup before the first host observation reports `starting` rather than
+  `host_unknown`. Every non-terminal shard with an active slot reservation or a
+  live/sent run occupies **one active slot** under `totalSlots`,
+  `projectDefaultSlots` / `projectSlotOverrides` and (when `queue.weight ==
+  heavy`) `heavySlots`, plus one managed checkout toward the project's `2 *
+  project_limit` workspace budget ([Spec 070 ruling 8](070-small-engine.md#rulings)).
+  Fair-share arbitration ([Spec 070 ruling 68](070-small-engine.md#rulings))
+  counts active shard slots per project and dispatches waiting shards by
+  `(promoted, project_running_count, weight, admission_order, shard_index)`.
 - **Wall-time allowance:** A batch task's allowance budget scales with
   `effective_shards` (`effective_shards * base_allowance` from
   [Spec 070 ruling 17](070-small-engine.md#rulings)), raising a single task-level
