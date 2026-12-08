@@ -33,10 +33,7 @@ export type TaskQuestionRequest = { agentId: string; request: NativeQuestion };
 /**
  * The card and task detail share pending questions keyed by their asking thread.
  */
-export function useTaskQuestionRequests(
-  agentIds: string[],
-  agentRefs?: string[],
-): TaskQuestionRequest[] {
+function useTaskQuestionRequests(agentIds: string[], agentRefs?: string[]): TaskQuestionRequest[] {
   const snapshot = useSyncExternalStore(subscribeQuestions, getQuestions, getQuestions);
   return (webAnswer ? (agentRefs ?? []) : agentIds).flatMap((agentId) =>
     (snapshot.get(agentId) ?? []).map((request) => ({ agentId, request })),

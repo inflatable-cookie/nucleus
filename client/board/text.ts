@@ -1,7 +1,6 @@
-import { blockingHold, isTaskPhase, phaseStateLabel } from "../../shared/task-state";
+import { isTaskPhase, phaseStateLabel } from "../../shared/task-state";
 import { taskAttention } from "../../shared/task-attention";
 import { prerequisiteReasonEntries } from "../../shared/wait-state";
-import React from "react";
 import type { HoldKind, Task, TaskDetail, TaskSummary } from "../../shared/board-contracts";
 import { repositoryShortName } from "../../shared/repository-label";
 
@@ -12,29 +11,6 @@ const HASH_TEXT = /\b(?:[0-9a-f]{40}|[0-9a-f]{64})\b/gi;
 export function plainCardText(value: string): string {
   return value.replaceAll(UUID_TEXT, "task").replaceAll(HASH_TEXT, "details");
 }
-export function plainCardNode(node: React.ReactNode): React.ReactNode {
-  if (typeof node === "string") return plainCardText(node);
-  if (Array.isArray(node)) return node.map(plainCardNode);
-  if (
-    !React.isValidElement<{
-      children?: React.ReactNode;
-      label?: string;
-      a11y?: string;
-      accessibilityLabel?: string;
-    }>(node)
-  )
-    return node;
-  const props = node.props;
-  return React.cloneElement(node, {
-    ...props,
-    ...(props.label === undefined ? {} : { label: plainCardText(props.label) }),
-    ...(props.a11y === undefined ? {} : { a11y: plainCardText(props.a11y) }),
-    ...(props.accessibilityLabel === undefined
-      ? {}
-      : { accessibilityLabel: plainCardText(props.accessibilityLabel) }),
-    ...(props.children === undefined ? {} : { children: plainCardNode(props.children) }),
-  });
-}
 export const phaseLabel = (t: {
   held: boolean;
   phase: Task["phase"];
@@ -44,37 +20,6 @@ export const phaseLabel = (t: {
 };
 // A hold pauses the icon only while it is what the task waits on; otherwise the
 // phase's own icon shows the work in progress and the hold chip names the hold.
-export const phaseIcon = (t: {
-  held: boolean;
-  phase: Task["phase"];
-  holdKind?: HoldKind;
-  holds?: { dispatch?: unknown; merge?: unknown };
-  disposition?: { status: string; kind: string } | null;
-}) =>
-  blockingHold(t)
-    ? "Pause"
-    : t.disposition && t.disposition.status !== "complete"
-      ? "LoaderCircle"
-      : (
-          {
-            queued: "Clock",
-            dispatching: "LoaderCircle",
-            working: "Hammer",
-            awaiting_review: "Eye",
-            report_ready: "Eye",
-            reviewing: "Search",
-            changes_requested: "Pencil",
-            blocked: "CircleSlash",
-            error: "TriangleAlert",
-            needs_attention: "TriangleAlert",
-            verifying: "BadgeCheck",
-            merging: "GitMerge",
-            syncing: "RefreshCw",
-            closing: "Archive",
-            done: "Check",
-            cancelled: "X",
-          } satisfies Record<Task["phase"], string>
-        )[t.phase];
 export type DisplayTask = TaskSummary | TaskDetail;
 /**
  * Whether a person must act now, from the one attention projection the board,

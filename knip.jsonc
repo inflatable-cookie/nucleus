@@ -1,0 +1,28 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // The board bundle, the repo scripts and the test files are the real entry points.
+  // `shared/` is the published contract surface for the board and tooling: its
+  // exports are kept until the retired TypeScript-engine modules get their own
+  // disposal ruling, so unused exports there are not reported as findings.
+  "entry": [
+    "client/web/engine-index.tsx",
+    "scripts/**/*.{mjs,ts,mts}",
+    "shared/**/*.{mts,ts}",
+    "test/**/*.test.ts",
+    // Bound as a module namespace through bindBoardShell(), so its hooks are used at run time.
+    "test/support/board-shell.ts",
+  ],
+  "project": [
+    "client/**/*.{ts,tsx}",
+    "hosts/**/*.ts",
+    "scripts/**/*.{mjs,mts,ts}",
+    "shared/**/*.{mts,ts}",
+    "test/**/*.{mts,ts,tsx}",
+  ],
+  "ignoreFiles": [
+    // check-moves copies this helper into its fixture repository by path.
+    "test/support/sharded-test.ts",
+  ],
+  // Provided by the toolchain and the Effigy task runner, not by npm.
+  "ignoreBinaries": ["effigy", "oxide"],
+}

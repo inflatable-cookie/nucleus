@@ -1,5 +1,5 @@
 import { activeGroupLimit } from "../shared/pool";
-import { hostModelFor, type NucleusProfile } from "../shared/profiles";
+import type { NucleusProfile } from "../shared/profiles";
 import type { AssignmentRole, PoolEntry, Profile, UiQueueState } from "../shared/board-contracts";
 import type { HostCatalog, HostFeature, HostProvider } from "../shared/host";
 import * as api from "../shared/board-contracts";
@@ -38,7 +38,7 @@ export const levelLabel = (level: string) =>
 /** Below this editor width (a phone) paired fields stack. */
 export const PAIRED_MIN_WIDTH = 460;
 export const HOST_DEFAULT = { value: "", label: "Host default" };
-export const PLAIN_KEYS: Record<string, string> = {
+const PLAIN_KEYS: Record<string, string> = {
   xhigh: "Extra high",
   xlow: "Extra low",
   max: "Maximum",
@@ -189,7 +189,7 @@ export function withCanonicalOption(
  * Sign-in and disabled map to fixed phrases; a raw host error is never stacked
  * under the field (Tom, 2026-11-08).
  */
-export function providerShortReason(provider: HostProvider): string {
+function providerShortReason(provider: HostProvider): string {
   const text = provider.problem.trim();
   const lower = text.toLowerCase();
   if (/\b(sign[- ]?in|sign[- ]?on|unauthenticated|auth(?:entication)?|log[- ]?in)\b/.test(lower))
@@ -203,15 +203,6 @@ export function providerShortReason(provider: HostProvider): string {
 export function providerOptionLabel(provider: HostProvider): string {
   const label = provider.label || provider.key;
   return provider.available ? label : `${label} · ${providerShortReason(provider)}`;
-}
-
-export function defaultPoolEntry(profile: Pick<Profile, "id" | "provider" | "model">): PoolEntry {
-  return {
-    profileId: profile.id,
-    enabled: false,
-    group: profile.provider === "omp" ? `omp-${profile.model.split("/")[0]}` : profile.provider,
-    weight: api.DEFAULT_PROFILE_WEIGHT,
-  };
 }
 
 /**
@@ -237,15 +228,6 @@ export function profileRowStatus(
         ? "Subscription paused"
         : "",
   };
-}
-
-export function modelWords(
-  profile: Pick<Profile, "provider" | "model">,
-  catalog: HostCatalog | undefined,
-): string {
-  const provider = namedProvider(profile.provider, catalog);
-  const model = provider ? hostModelFor(profile.model, provider) : null;
-  return model?.label || profile.model || "no model";
 }
 
 /** The rolling window recent-assignment counts cover (nucleus#1497): up to the last 50 recorded assignments, the sample the All view reads (`recentCounts`, `ASSIGNMENT_HISTORY_KEEP`). Rotation reads each role's own window instead (`recentRoleUsage`, nucleus#1558). */

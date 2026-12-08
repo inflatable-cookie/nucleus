@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
  * means keyboard; a mouse, pen or touch press means pointer. Hosts without a DOM
  * (native) have no pointer focus to hide, so they stay on keyboard.
  */
-export type Modality = "keyboard" | "pointer";
+type Modality = "keyboard" | "pointer";
 
 type Listener = (event: { metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean }) => void;
 type DocumentHost = {
@@ -71,12 +71,9 @@ const keyboard = (): Modality => "keyboard";
 export const modalitySubscriberCount = () => subscribers.size;
 
 /** The current modality, for code outside a component. */
-export const currentModality = () => modality;
+const currentModality = () => modality;
 
 /** The modality as React state: re-renders when a key or pointer press changes it. */
-export function useModality(): Modality {
-  return useSyncExternalStore(subscribe, currentModality, currentModality);
-}
 
 /**
  * Focus state for a control that draws the focus ring: `visible` is true only

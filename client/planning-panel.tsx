@@ -677,7 +677,7 @@ const statusWord: Record<LaneView["status"], string> = {
  * result names its project and status; opening it keeps the originating plan
  * context, because the plan column stays where it was.
  */
-export function LaneFinderResults({
+function LaneFinderResults({
   rows,
   total,
   query,

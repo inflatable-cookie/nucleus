@@ -18,7 +18,7 @@ import type { CreatedMcpToken, McpToken } from "../../shared/schema/mcp-tokens";
 import { createRustApi } from "./rust-api";
 import { isRustRefusal } from "./rust-board";
 
-export const MCP_TOKENS_KEY = ["nucleus", "mcp-tokens"] as const;
+const MCP_TOKENS_KEY = ["nucleus", "mcp-tokens"] as const;
 
 type PendingReconcile =
   | {
@@ -39,7 +39,7 @@ type PendingReconcile =
 
 type Notice = { text: string; tone: "danger" | "warning" };
 
-export function defaultMcpEndpoint(): string {
+function defaultMcpEndpoint(): string {
   const origin = typeof window !== "undefined" ? window.location?.origin : undefined;
   if (origin && origin !== "null") return `${origin}/mcp`;
   return "http://127.0.0.1:4319/mcp";

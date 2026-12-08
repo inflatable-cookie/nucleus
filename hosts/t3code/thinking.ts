@@ -27,11 +27,11 @@ import { t3codeVocabulary } from "./vocabulary";
  * may report `capabilities: null` until its options are known.
  */
 export type Descriptor = z.infer<typeof optionDescriptor>;
-export type SelectDescriptor = Extract<Descriptor, { type: "select" }>;
+type SelectDescriptor = Extract<Descriptor, { type: "select" }>;
 export type ConfigProvider = z.infer<typeof config>["providers"][number];
 export type ConfigModel = ConfigProvider["models"][number];
 /** One canonical level and the native value this model's carrier offers for it. */
-export type OfferedLevel = { level: ThinkingLevel; value: string };
+type OfferedLevel = { level: ThinkingLevel; value: string };
 
 /**
  * Whether a descriptor is a provider's own thought-level control: a select with
@@ -39,7 +39,7 @@ export type OfferedLevel = { level: ThinkingLevel; value: string };
  * from. The id list is the host table's (`vocabulary.thinkingSelects`), so the
  * catalog, the editor and the fence agree on which option carries the level.
  */
-export const isReasoningDescriptor = (descriptor: Descriptor): descriptor is SelectDescriptor =>
+const isReasoningDescriptor = (descriptor: Descriptor): descriptor is SelectDescriptor =>
   descriptor.type === "select" &&
   (descriptor.role === "reasoning" ||
     (t3codeVocabulary.thinkingSelects ?? []).includes(descriptor.id));
@@ -49,7 +49,7 @@ export const isReasoningDescriptor = (descriptor: Descriptor): descriptor is Sel
  * or a diagnostic. A model that reports none says so plainly; the placeholder
  * "reasoning option" is never the whole answer (nucleus#1375).
  */
-export const descriptorSummary = (descriptors: readonly Descriptor[]): string =>
+const descriptorSummary = (descriptors: readonly Descriptor[]): string =>
   descriptors.length
     ? descriptors
         .map(
@@ -66,7 +66,7 @@ export const modelDescriptors = (model: ConfigModel): readonly Descriptor[] =>
   model.capabilities?.optionDescriptors ?? [];
 
 /** Whether this provider instance reports any model option at all. */
-export const providerReportsOptions = (provider: ConfigProvider): boolean =>
+const providerReportsOptions = (provider: ConfigProvider): boolean =>
   provider.models.some((model) => modelDescriptors(model).length > 0);
 
 /**
@@ -100,7 +100,7 @@ const levelOf = (
 ): ThinkingLevel | null =>
   translation ? canonicalThinkingValue(translation, value) : isThinkingLevel(value) ? value : null;
 
-export const offeredLevels = (
+const offeredLevels = (
   translation: ProviderTranslation | undefined,
   carrier: SelectDescriptor,
 ): readonly OfferedLevel[] =>
@@ -110,13 +110,6 @@ export const offeredLevels = (
   });
 
 /** The canonical levels this model's carrier offers, lowest first. */
-export const offeredThinkingLevels = (
-  translation: ProviderTranslation | undefined,
-  carrier: SelectDescriptor,
-): readonly ThinkingLevel[] =>
-  THINKING_LEVELS.filter((level) =>
-    offeredLevels(translation, carrier).some((option) => option.level === level),
-  );
 
 /**
  * This provider's thinking carrier for one model. The table's own `thinkingOption`
@@ -173,7 +166,7 @@ export function t3ModelThinking(
  * selection keeps a profile the fence will wait for instead of parking it as
  * unsupported; once the provider settles, the carrier's real levels replace them.
  */
-export const tableThinkingLevels = (
+const tableThinkingLevels = (
   translation: ProviderTranslation | undefined,
 ): readonly { level: ThinkingLevel; value: string }[] =>
   THINKING_LEVELS.flatMap((level) => {
@@ -191,13 +184,3 @@ export const tableThinkingOptions = (
   }));
 
 /** Every descriptor this provider instance reports, for the `service.health` line. */
-export const providerModelShapes = (provider: ConfigProvider): string => {
-  const models = provider.models.slice(0, 8);
-  const more =
-    provider.models.length > models.length
-      ? `; +${provider.models.length - models.length} more models`
-      : "";
-  return `${provider.instanceId}(${provider.status}): ${models
-    .map((model) => `${model.slug} [${descriptorSummary(modelDescriptors(model))}]`)
-    .join("; ")}${more}`;
-};

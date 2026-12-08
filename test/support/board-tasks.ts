@@ -1,7 +1,5 @@
-import { taskNextSchema } from "../../shared/schema/task-next";
-import type { TaskNext } from "../../shared/schema/task-next";
 import { taskSchema } from "../../shared/schema/tasks";
-import type { TaskDetail, Task } from "../../shared/schema/tasks";
+import type { Task } from "../../shared/schema/tasks";
 /** Numbered board rows, in admission order within each test. */
 export function boardTasks() {
   let number = 0;
@@ -46,36 +44,4 @@ export function boardTasks() {
       ...patch,
     });
   };
-}
-
-export function boardNext(task: TaskDetail, overrides: Record<string, unknown> = {}): TaskNext {
-  return taskNextSchema.parse({
-    taskId: task.id,
-    title: task.title,
-    phase: task.phase,
-    version: task.version,
-    repository: task.repository ?? "owner/app",
-    number: task.number,
-    reference: task.number ? `app#${task.number}` : null,
-    attention: false,
-    reason: task.reason,
-    activeRun: null,
-    prHead: task.prHead,
-    prUrl: task.prUrl,
-    branch: task.branch,
-    stop: null,
-    outcome: {
-      accepted: null,
-      reported: null,
-      impediment: null,
-      impediments: [],
-      reader: null,
-      authorResult: null,
-      decision: "Nothing outstanding",
-      revision: { runs: 0, budget: 6, exhausted: false },
-    },
-    holds: task.holds,
-    verbs: [],
-    ...overrides,
-  });
 }

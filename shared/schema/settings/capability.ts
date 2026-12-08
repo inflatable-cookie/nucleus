@@ -99,7 +99,7 @@ export const profileCapabilitySchema = z.preprocess(legacyBracket, z.enum(profil
 export type DemandLevel = ProfileCapability;
 
 /** The demand scale, for the schemas that carry a bracket (Spec 052, Spec 053). */
-export const demandLevelSchema = profileCapabilitySchema;
+export const demandLevelSchema = z.preprocess(legacyBracket, z.enum(profileCapabilityLevels));
 
 /**
  * Spec 052: the operator's overall usage level, a five-stop slider (Tom,

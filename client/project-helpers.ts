@@ -4,7 +4,7 @@ import type { Project, ProjectSettingsRow } from "../shared/board-contracts";
 
 export type ProjectRepository = Project["repositories"][number];
 export const identityOf = (repo: ProjectRepository) => repo.origin ?? repo.path;
-export const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 /** A repository's name: its `owner/name`, else its folder name. A checkout path never shows. */
 export const repositoryLabel = (repo: ProjectRepository) =>
   repo.origin || folderName(repo.path) || "Repository";

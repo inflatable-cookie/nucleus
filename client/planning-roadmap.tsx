@@ -102,7 +102,7 @@ export function Pill({
 }
 
 /** The project's badge, or the folder icon when it has none. Decorative: the name beside it is the label. */
-export function ProjectMark({ badge, c }: { badge?: ProjectBadge | null; c: Colors }) {
+function ProjectMark({ badge, c }: { badge?: ProjectBadge | null; c: Colors }) {
   return badge ? (
     <ProjectBadgeMark badge={badge} c={c} />
   ) : (
@@ -111,7 +111,7 @@ export function ProjectMark({ badge, c }: { badge?: ProjectBadge | null; c: Colo
 }
 
 /** The phase groups' colours, from the theme roles only. */
-export function phaseGroupColor(group: PhaseGroup, c: Colors): string {
+function phaseGroupColor(group: PhaseGroup, c: Colors): string {
   const r = roles(c);
   switch (group) {
     case "attention":
@@ -130,7 +130,7 @@ export function phaseGroupColor(group: PhaseGroup, c: Colors): string {
 }
 
 /** The live tasks as one bar, then the counts in words and the finished count. */
-export function LaneProgress({
+function LaneProgress({
   lane,
   c,
 }: {
@@ -209,7 +209,7 @@ export function LaneProgress({
 }
 
 /** One lane on the roadmap: its title and attention, its aim, its live work and its finish line. */
-export function LaneCard({
+function LaneCard({
   step,
   lane,
   onOpen,

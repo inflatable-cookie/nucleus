@@ -29,7 +29,7 @@ function sameProjectBadge(a: ProjectBadge | null, b: ProjectBadge | null): boole
  * A group keeps a T3 refinement when its repositories agree. A known Rust
  * project can always draw its own generated badge, regardless of repo order.
  */
-export function leadProjectEntries(
+function leadProjectEntries(
   repositories: BoardLead["repositories"],
   projectForRepository: (
     repoPath: string,

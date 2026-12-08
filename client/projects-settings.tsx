@@ -34,13 +34,8 @@ import {
  */
 
 /** The filter field appears only above this many rows. */
-export const PROJECT_FILTER_MIN = 13;
-export {
-  implicitRepositories,
-  projectKeyFor,
-  repositoryLabel,
-  withoutHostPaths,
-} from "./project-helpers";
+const PROJECT_FILTER_MIN = 13;
+export { implicitRepositories, projectKeyFor, withoutHostPaths } from "./project-helpers";
 
 /** Names compare without case, then by key. */
 export function sortProjectRows(rows: readonly ProjectSettingsRow[]): ProjectSettingsRow[] {

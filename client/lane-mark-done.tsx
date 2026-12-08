@@ -10,7 +10,7 @@ import { roles, type } from "./design";
 export type MarkDoneLane = Pick<LaneView, "key" | "title" | "repositories" | "liveByPhase">;
 
 /** Live tasks summed across phases, the count the confirmation names. */
-export function markDoneLiveTasks(lane: Pick<LaneView, "liveByPhase">): number {
+function markDoneLiveTasks(lane: Pick<LaneView, "liveByPhase">): number {
   return Object.values(lane.liveByPhase).reduce((sum, count) => sum + count, 0);
 }
 

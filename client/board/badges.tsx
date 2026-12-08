@@ -1,34 +1,23 @@
 import { Linking, Platform, Pressable, Text, View } from "react-native";
 import { Icon } from "../shell";
 import React, { useState } from "react";
-import { FocusRing, StateWash, muted, noOutline, row, type Colors } from "../controls";
+import { FocusRing, StateWash, muted, noOutline, type Colors } from "../controls";
 import { useFocusVisible } from "../focus-modality";
-import type { HeavyRunView, HoldKind, TaskSummary } from "../../shared/board-contracts";
-import {
-  holdBadgeTone,
-  recordBadgeTone,
-  stopBadgeTone,
-  type BadgeTone,
-} from "../../shared/badge-tones";
-import { waitStateLabels } from "../../shared/wait-state";
-import { taskWaitCardLabel, waitOwnerLabel } from "../../shared/task-detail-summary";
+import type { HoldKind, TaskSummary } from "../../shared/board-contracts";
+import { holdBadgeTone, type BadgeTone } from "../../shared/badge-tones";
 import {
   plainCardText,
   type DisplayTask,
   attention,
   holdKindLabel,
-  presentHoldKinds,
-  stopBadgeLabel,
   budgetFields,
   budgetSummary,
-  elapsedRun,
 } from "./text";
 import {
   pullRequestBadge,
   pullRequestBadgeLabel,
   pullRequestNumberLabel,
 } from "../../shared/pull-request-badge";
-import { useTick } from "../use-tick";
 import {
   cardRow,
   roles,
@@ -42,64 +31,6 @@ import {
 export function HoldBadge({ kind, c }: { kind: HoldKind; c: Colors }) {
   const label = holdKindLabel(kind);
   return <Badge label={label} tone={holdBadgeTone(kind)} c={c} bold a11y={label} />;
-}
-export function HoldChips({
-  task,
-  c,
-  decisionTitle,
-}: {
-  task: DisplayTask;
-  c: Colors;
-  decisionTitle?: string | null;
-}) {
-  const wait = task.waitState;
-  const kinds = presentHoldKinds(task).filter(
-    (kind) => !(wait?.state === "merge_hold" && kind === "merge"),
-  );
-  return (
-    <>
-      {wait ? <WaitBadge wait={wait} c={c} decisionTitle={decisionTitle} /> : null}
-      {kinds.map((kind) => (
-        <HoldBadge key={kind} kind={kind} c={c} />
-      ))}
-    </>
-  );
-}
-/**
- * Spec 043 (a): the explicit wait badge. The visible label names the state; the
- * accessibility label carries the owner and next action, so the Pipeline shows
- * who acts and what clears it. A merge hold renders here instead of the Spec 040
- * `Merge held` badge: both state the same fact, and the wait state owns it once.
- */
-function WaitBadge({
-  wait,
-  c,
-  decisionTitle,
-}: {
-  wait: NonNullable<TaskSummary["waitState"]>;
-  c: Colors;
-  decisionTitle?: string | null;
-}) {
-  const plainWait = taskWaitCardLabel(wait, decisionTitle);
-  const label = plainWait ? "Waiting on you" : waitStateLabels[wait.state];
-  const tone: BadgeTone =
-    wait.state === "needs_operator_input" || wait.state === "needs_source_rights"
-      ? "warning"
-      : wait.state === "merge_hold"
-        ? "accent"
-        : "neutral";
-  return (
-    <Badge
-      label={label}
-      tone={tone}
-      c={c}
-      bold
-      a11y={
-        plainWait ??
-        `Wait state: ${label}; owner ${waitOwnerLabel(wait.owner)}; next ${wait.nextAction}`
-      }
-    />
-  );
 }
 /**
  * nucleus#1313 (Tom, 2026-11-17): the PR is the standard icon plus `#39` in the
@@ -300,21 +231,6 @@ export function Badge({
     </View>
   );
 }
-export function RecordChips({ chips, c }: { chips: string[]; c: Colors }) {
-  if (!chips.length) return null;
-  return (
-    <View style={{ ...row, gap: space.xs, flexWrap: "wrap" }}>
-      {chips.map((chip) => (
-        <Badge key={chip} label={chip} tone={recordBadgeTone(chip)} c={c} />
-      ))}
-    </View>
-  );
-}
-export function StopBadge({ task, c }: { task: Pick<TaskSummary, "stop">; c: Colors }) {
-  const label = stopBadgeLabel(task.stop);
-  if (!label || !task.stop) return null;
-  return <Badge label={label} tone={stopBadgeTone(task.stop)} c={c} a11y={`Stop: ${label}`} />;
-}
 export function BudgetBadge({ task, c }: { task: Pick<TaskSummary, "budget">; c: Colors }) {
   if (!task.budget) return null;
   const exhausted = budgetFields(task.budget).exhausted;
@@ -326,40 +242,5 @@ export function BudgetBadge({ task, c }: { task: Pick<TaskSummary, "budget">; c:
       c={c}
       a11y={exhausted ? `${label}, reached` : label}
     />
-  );
-}
-export function HeavyRunStatus({
-  run,
-  c,
-  detail = false,
-}: {
-  run: HeavyRunView;
-  c: Colors;
-  detail?: boolean;
-}) {
-  useTick(30_000);
-  return (
-    <View style={{ gap: space.xxs / 2 }}>
-      <Text
-        numberOfLines={1}
-        accessibilityLabel={detail ? "Heavy run status" : undefined}
-        style={{
-          color: c.statusWarning,
-          fontSize: typeScale.metadata.fontSize,
-          lineHeight: typeScale.metadata.lineHeight,
-          fontWeight: "600",
-        }}
-      >
-        {run.state === "queued"
-          ? `Waiting for QA capacity · position ${run.position ?? "—"}`
-          : `Testing: ${run.selector} · ${elapsedRun(run.launchedAt ?? run.submittedAt)}`}
-        {run.holder ? ` · behind ${run.holder}` : ""}
-      </Text>
-      {!detail && (
-        <Text numberOfLines={1} style={{ ...muted(c), fontSize: typeScale.metadata.fontSize }}>
-          {run.selector}
-        </Text>
-      )}
-    </View>
   );
 }

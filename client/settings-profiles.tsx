@@ -40,7 +40,7 @@ import {
  * profiles that have no or an unknown bracket last, keeping the current
  * relative order within each bracket (nucleus#1398).
  */
-export function orderProfilesByBracket<T extends { id: string }>(
+function orderProfilesByBracket<T extends { id: string }>(
   profiles: readonly T[],
   pool: readonly Pick<PoolEntry, "profileId" | "capability">[],
 ): T[] {

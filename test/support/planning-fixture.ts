@@ -13,17 +13,18 @@ const projectNames = { roadmap: "roadmap", idle: "idle", dormant: "dormant" };
 const repo = (name: string) => ({ origin: `fixture/${name}`, path: `/fixture/${name}` });
 const roadmap = repo(projectNames.roadmap);
 const idle = repo(projectNames.idle);
-const project = (name: string) => ({
+const project = (name: string): Project => ({
   key: name,
   name,
   version: 1,
   primary: repo(name),
   repositories: [repo(name)],
+  drain: null,
 });
 const projects: [Project, Project, Project] = [
-  project(projectNames.roadmap) as Project,
-  project(projectNames.idle) as Project,
-  project(projectNames.dormant) as Project,
+  project(projectNames.roadmap),
+  project(projectNames.idle),
+  project(projectNames.dormant),
 ];
 
 /** Contract-shaped RPC replies for Planning's read views. */

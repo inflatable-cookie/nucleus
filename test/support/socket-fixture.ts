@@ -27,13 +27,6 @@ function createSocketFixtureDirectory(socketLeaf: string, prefix = "", nameLengt
   throw new Error("Could not allocate a unique short socket fixture directory");
 }
 
-/** Create one short, exclusive fixture directory directly inside TMPDIR. */
-export function socketFixtureDirectory(socketLeaf: string, nameLength = 6): string {
-  if (!Number.isInteger(nameLength) || nameLength < 1 || nameLength > 6)
-    throw new Error("Socket fixture hash length must be between 1 and 6");
-  return createSocketFixtureDirectory(socketLeaf, "", nameLength);
-}
-
 /** Compatibility for socket fixtures that state their derived socket separately. */
 export function socketFixtureRoot(prefix: string): string {
   return createSocketFixtureDirectory("", prefix);
@@ -46,8 +39,4 @@ export function assertSocketPathFits(socketPath: string): void {
     throw new Error(
       `fixture socket path is ${length} bytes and the local transport binds fewer than ${SOCKET_PATH_BOUND}: ${socketPath}. Shorten the fixture root or derived socket directory.`,
     );
-}
-
-export function assertSocketPathWithinBound(socketPath: string): void {
-  assertSocketPathFits(socketPath);
 }

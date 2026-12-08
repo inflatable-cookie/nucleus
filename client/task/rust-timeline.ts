@@ -16,7 +16,7 @@ import type {
 
 export type TimelineTone = "accent" | "danger" | "warning" | "success" | "muted";
 /** `lit` is a step that is not current but has finished rounds (Review after changes). */
-export type TimelineState = "todo" | "current" | "done" | "lit";
+type TimelineState = "todo" | "current" | "done" | "lit";
 
 export type TimelineSegment = {
   /** `track` is a step not started; `wait` drifts while the current step waits. */
@@ -61,7 +61,7 @@ type Round = {
 };
 
 /** Seconds while under an hour, so a live value visibly ticks. */
-export function duration(ms: number): string {
+function duration(ms: number): string {
   const seconds = Math.floor(Math.max(0, ms) / 1000);
   const minutes = Math.floor(seconds / 60);
   if (minutes === 0) return `${seconds}s`;

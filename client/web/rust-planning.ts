@@ -72,7 +72,7 @@ export function boardProject(key: string, project: RustProject): api.Project {
   };
 }
 
-export function boardLane(
+function boardLane(
   lane: RustLane,
   project: RustProject,
   projectKey: string,
@@ -135,11 +135,7 @@ function boardPlan(
   };
 }
 
-export function boardItem(
-  item: RustItem,
-  project: RustProject,
-  projectKey: string,
-): api.BoardLead | null {
+function boardItem(item: RustItem, project: RustProject, projectKey: string): api.BoardLead | null {
   if (item.state !== "open" && item.state !== "parked") return null;
   return {
     id: item.id,
@@ -166,7 +162,7 @@ export function boardItem(
   };
 }
 
-export function boardDecision(
+function boardDecision(
   decision: RustDecision,
   key: string,
   project: RustProject,

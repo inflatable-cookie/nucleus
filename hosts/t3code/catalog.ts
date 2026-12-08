@@ -39,7 +39,7 @@ const runtimeModeLabels: Record<RuntimeMode, { label: string; description: strin
  * a reported list restricts it, and a request outside it would silently run as
  * `approval-required`, so that list is what the catalog publishes.
  */
-export const providerRuntimeModes = (
+const providerRuntimeModes = (
   supported: readonly RuntimeMode[] | undefined,
 ): readonly RuntimeMode[] => (supported && supported.length ? supported : runtimeModes);
 /**

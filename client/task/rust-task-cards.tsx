@@ -56,7 +56,7 @@ export function Card({ c, children, label }: { c: Colors; children: ReactNode; l
   );
 }
 
-export function Divider({ c }: { c: Colors }) {
+function Divider({ c }: { c: Colors }) {
   return (
     <View style={{ height: 1, marginHorizontal: -space.sm, backgroundColor: roles(c).hairline }} />
   );

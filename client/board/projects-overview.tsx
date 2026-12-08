@@ -50,8 +50,8 @@ import { TriageLeadCard } from "./triage-lead-card";
 
 /** A column's tabs (nucleus#1667), in header order. Active is the default. */
 /** Tab order in each column header. Active sits last but is the default (Tom, 2026-11-28). */
-export const projectColumnTabs = ["leads", "papercuts", "queue", "active"] as const;
-export type ProjectColumnTab = (typeof projectColumnTabs)[number] | "plan";
+const projectColumnTabs = ["leads", "papercuts", "queue", "active"] as const;
+type ProjectColumnTab = (typeof projectColumnTabs)[number] | "plan";
 
 /** Active stages, in the order a column lists them: queued and finished tasks stay out. */
 const activeStages: ReadonlySet<RustBoardView> = new Set([
@@ -161,10 +161,7 @@ export type ProjectItemRows = {
 const tabStorageKey = (project: string) => `nucleus.projects-overview.tab.${project}`;
 
 /** A column's stored tab; Active when storage is missing, unreadable or holds something else. */
-export function readColumnTab(
-  storage: () => ScopeStorage | undefined,
-  project: string,
-): ProjectColumnTab {
+function readColumnTab(storage: () => ScopeStorage | undefined, project: string): ProjectColumnTab {
   try {
     const value = storage()?.getItem(tabStorageKey(project));
     return value === "plan" ? "plan" : (projectColumnTabs.find((tab) => tab === value) ?? "active");

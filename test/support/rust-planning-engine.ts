@@ -51,7 +51,7 @@ type PlanningProject = {
   claimedPlannerThreads?: string[];
 };
 
-export const planningProjects: Record<
+const planningProjects: Record<
   string,
   { name: string; archived: boolean; repositories: Repository[] }
 > = {

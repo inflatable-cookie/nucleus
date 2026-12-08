@@ -53,11 +53,11 @@ export function draftAfterSave(current: LaneDraft | null, saved: LaneDraft): Lan
 
 type Mode = "preview" | "read" | "edit";
 
-export const LANE_PREVIEW_LINES = 8;
-export const LANE_PREVIEW_CHARS = 600;
+const LANE_PREVIEW_LINES = 8;
+const LANE_PREVIEW_CHARS = 600;
 
 /** The opening of a document for the lane's preview. `truncated` says there is more to read in full. */
-export function lanePreview(text: string): {
+function lanePreview(text: string): {
   text: string;
   truncated: boolean;
 } {
@@ -74,7 +74,7 @@ export function lanePreview(text: string): {
 /** Papercuts are leads tagged `papercut`; the lane screen lists them apart from other leads. */
 export const isPapercut = (lead: Pick<BoardLead, "tags">) => lead.tags.includes("papercut");
 /** Live tasks across every phase. The server computes these from the whole lane, so the total is complete. */
-export const liveTaskCount = (lane: Pick<LaneView, "liveByPhase">) =>
+const liveTaskCount = (lane: Pick<LaneView, "liveByPhase">) =>
   Object.values(lane.liveByPhase).reduce((sum, count) => sum + count, 0);
 
 const statusWord: Record<LaneView["status"], string> = {
@@ -88,9 +88,9 @@ const statusWord: Record<LaneView["status"], string> = {
  * Lead and papercut lists show one page of eight at a time. The caller's read is complete,
  * so the count and the "showing N of M" line are true totals, never a first page dressed as one.
  */
-export const LANE_LIST_PAGE = 8;
+const LANE_LIST_PAGE = 8;
 /** Recently finished shows this many until See all. */
-export const LANE_FINISHED_PREVIEW = 5;
+const LANE_FINISHED_PREVIEW = 5;
 
 /** One related list: loading, failed, empty and loaded are distinct, and a failed read never shows a count. */
 function RecordList({

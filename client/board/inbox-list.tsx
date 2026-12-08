@@ -64,7 +64,7 @@ export function usePipelineState() {
     setPapercutShown,
   };
 }
-export type PipelineState = ReturnType<typeof usePipelineState>;
+type PipelineState = ReturnType<typeof usePipelineState>;
 
 export type InboxBoardInput = {
   state: UiQueueState | undefined;
@@ -161,7 +161,7 @@ export function useInboxBoard({
   const listCounts = triageTag ? { ...inboxCounts(board, 0), planning } : counts;
   return { board, counts, listCounts, triageTagOptions };
 }
-export type InboxBoard = ReturnType<typeof useInboxBoard>;
+type InboxBoard = ReturnType<typeof useInboxBoard>;
 
 export type InboxListProps = {
   c: Colors;

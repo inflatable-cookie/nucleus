@@ -12,7 +12,7 @@ const menuEntry = (name: string) => new RegExp(`^${name}(, \\d+)?$`);
 /** The Planning menu entry, whose count names its unit (nucleus#1546). */
 export const planningEntry = /^Planning, \d+ open lanes$/;
 /** The list views, in menu order. Working, In review and Closing are top-level entries (Tom, 2026-11-21). */
-export const INBOX_LIST_VIEWS = [
+const INBOX_LIST_VIEWS = [
   "Needs you",
   "Leads",
   "Papercuts",
@@ -43,7 +43,7 @@ function eachView(tree: Tree, visit: () => boolean): boolean {
 }
 
 /** Each list view's text, joined. Leaves the last view open. */
-export function inboxText(tree: Tree): string {
+function inboxText(tree: Tree): string {
   const parts: string[] = [];
   eachView(tree, () => {
     parts.push(tree.text());

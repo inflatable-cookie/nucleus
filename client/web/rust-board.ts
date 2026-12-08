@@ -24,9 +24,7 @@ export {
   compareRustTasks,
   compareRustTasksForColumn,
   rustCardAgeAt,
-  rustColumns,
   rustTaskColumn,
-  sortRustQueueTasks,
 } from "./rust-task-order";
 export type { RustBoardView } from "./rust-task-order";
 
@@ -394,12 +392,8 @@ export type RustLifecycle = z.infer<typeof lifecycle>;
 export type RustTask = z.infer<typeof summary>;
 export type RustTaskDetail = z.infer<typeof detail>;
 export type RustNext = z.infer<typeof next>;
-export type RustVerdict = z.infer<typeof verdict>;
 export type RustHistoryPage = z.infer<typeof history>;
-export type RustRunOutcome = z.infer<typeof runOutcome>;
 export type RustDependency = z.infer<typeof dependencyFact>;
-export type RustStepVisit = z.infer<typeof stepVisit>;
-export type RustTranscript = z.infer<typeof transcript>;
 export type RustTranscriptCard = z.infer<typeof transcriptCard>;
 export type RustTranscriptOutcome = z.infer<typeof transcriptOutcome>;
 export type RustCommand =
