@@ -541,8 +541,7 @@ so a lead or papercut can be followed through to its merged outcome (Spec 025).
   **Papercuts** (open papercuts, with automatic pages of twenty-five and no tag
   filter;
   Tom, 2026-11-21), **Queue**
-  (every queued task and pending submission as one card, its held-back pages read
-  as the list nears its end; nucleus#1532),
+  (every queued task as one card; nucleus#1532 paged its held-back tasks, and nucleus#1998 retired that pager with `queue.queued-page`),
   **Working** (working tasks), **In review** (tasks awaiting or under review) and
   **Closing** (verifying, merging and closing tasks). The menu reads Needs you, a
   gap, Planning, Leads, Papercuts, Queue, a gap, Working, In review and
@@ -575,8 +574,8 @@ so a lead or papercut can be followed through to its merged outcome (Spec 025).
   reserved `papercut` tag: a papercut-tagged lead is a papercut and sits in Papercuts,
   which has no filter. The menu counts ignore the filter.
 - **The header is one row** (Tom, 2026-11-21): the title, a state pill only when
-  something is abnormal (paused or draining, dispatch held, stopped threads, queued
-  operations, connecting), the project selector, then Settings, Refresh and the Pause
+  something is abnormal (paused or draining, dispatch held, stopped threads,
+  connecting), the project selector, then Settings, Refresh and the Pause
   split button. There is no status line, and a resumed-thread count never earns a pill:
   it outlives the restart it describes (nucleus#1511). A service state (not running,
   a roll retrying, deferred or failed, or a UI older than the service) is a pill too,
@@ -585,7 +584,7 @@ so a lead or papercut can be followed through to its merged outcome (Spec 025).
   ("Projects, <selection>") and the same picker, so the title and the menu button share
   the row with the controls. The queue menu behind the split button holds Pause or
   Resume, Dispatch hold, Stop, the paused note, the slot table (global use, the project
-  default and overrides, then each project using a slot) and the bound runs.
+  default and overrides, then each project using a slot).
 - **Columns:** Triage → Decisions → Attention → Queued → Working → Review →
   Closing (Drafts retired with brief drafts; Attention and Closing added, Tom,
   2026-09-27). These are the projection's buckets, which the inbox menu groups.
@@ -628,12 +627,8 @@ so a lead or papercut can be followed through to its merged outcome (Spec 025).
 - **Cards and long lists** (Tom, 2026-09-27): every card uses the standard card
   component, drawn as a flat row in the inbox list. The list fills its pane and
   scrolls on its own, so the page never grows into one long scroll (Tom,
-  2026-09-28). Leads, Papercuts and Queue load their cards automatically as the
-  list nears its end. The board's snapshot carried five queued heads per project, so
-  the Queue list read the rest a page at a time with `queue.queued-page` (retired in nucleus#1998) and showed
-  each project's held-back tasks as ordinary cards right after its shipped ones, in
-  queue order; a short queue keeps loading until it scrolls or every queued task
-  shows, and a failed page read ends the list with a retry row (nucleus#1532).
+  2026-09-28). Leads and Papercuts load their cards automatically as the
+  list nears its end. The TypeScript board's snapshot carried five queued heads per project, and the Queue list read the rest a page at a time with `queue.queued-page`, showing each project's held-back tasks as ordinary cards after its shipped ones, in queue order, with a retry row for a failed page read (nucleus#1532). nucleus#1998 retired `queue.queued-page` with the board's old state projection; the Rust adapter has no pager, and the replacement belongs to stage 2.
 - **Card anatomy: every card is a three-line row** (Tom, 2026-11-21: the cards were
   "way too noisy right now and need redesigning"; nucleus#1515, which replaces the
   nucleus#1511 row rules):
@@ -731,7 +726,7 @@ so a lead or papercut can be followed through to its merged outcome (Spec 025).
     or the exact time.
 - **Pending submissions** (Tom, 2026-09-27): a submitted brief or handoff whose
   operation has not yet created its task shows as a Queued card marked
-  "submitting", so an accepted submission is never invisible. Brief-bearing leads
+  "submitting", so an accepted submission is never invisible. nucleus#1998 removed that card and its board field, so the guarantee lapses until stage 2 restores a Rust-backed submission row; the ruling stands. Brief-bearing leads
   show in Triage from their first version, with their check and approval state.
 - **The detail pane holds one record.** Planning lives in its own menu view (Tom,
   2026-09-27: a planning pane beside the board made it unreadable); the inbox's

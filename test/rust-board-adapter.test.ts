@@ -1,3 +1,4 @@
+import { boardProfileUsage } from "../client/web/rust-profiles";
 import { uiSnapshot as contract_uiSnapshot } from "../shared/rpc/state";
 import {
   workStorage as contract_workStorage,
@@ -2486,8 +2487,9 @@ test("the shared usage strips project recorded zero and active role windows", as
   });
   assert.equal(active.assignments["profile:w"], 12);
   assert.equal(active.assignments.team, 16);
-  // The engine reports worker and reviewer windows only; no coordinator window is fabricated.
-  assert.deepEqual(Object.keys(active.recentAssignmentRoles).sort(), ["reviewer", "worker"]);
+  // The mapper decides the role keys the board reads, before the wire parse can strip them.
+  const mapped = boardProfileUsage(await createRustApi(fake.fetcher).profileUsage());
+  assert.deepEqual(Object.keys(mapped.recentAssignmentRoles).sort(), ["reviewer", "worker"]);
 });
 
 test("paired operator and planner Profiles show stored flags, subscriptions and usage", async (t) => {
