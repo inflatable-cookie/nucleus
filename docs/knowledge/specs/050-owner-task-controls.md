@@ -17,7 +17,7 @@ Governing refs: [vision](../vision.md), [orchestration contract](../contracts/or
 Let a project's Chatterbox steer its own tasks with a few plain verbs, so a stuck
 task needs one call, not a search for the right exception control and its
 identity tuple. This is the first step of the Nucleus simplification Tom asked
-for on 2026-10-13 ([vision](../vision.md#reviewer-choice-review-loop-caps-and-coordinators-that-act)).
+for on 2026-10-13 ([Spec 070](070-small-engine.md#rulings)).
 
 
 ## Owners can always get past a failed gate (Tom, 2026-11-04)

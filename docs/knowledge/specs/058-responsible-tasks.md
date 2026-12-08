@@ -3,7 +3,7 @@
 Status: approved (Tom, 2026-11-02: "Go for it"); slices 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18 and 19 installed, rollout step 3 installed (worker-to-worker messages, task 621, 2026-11-03), rollout step 4 installed (cutover batches 1–7, 2026-11-02)
 Owner: Nucleus runtime maintainers
 Created: 2026-11-02
-Decision: [vision — Responsible tasks](../vision.md#responsible-tasks)
+Decision: [Spec 070](070-small-engine.md#rulings)
 Governing refs: [Spec 057](057-retained-change-review.md) (retained reviewer),
 [Spec 050](050-owner-task-controls.md) (owner verbs, to be narrowed),
 [vision — rename to Nucleus](../vision.md#queue-becomes-nucleus).
