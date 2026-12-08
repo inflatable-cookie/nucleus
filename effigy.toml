@@ -5,7 +5,7 @@ include = ["release.toml"]
 alias = "nucleus"
 
 [tasks."qa:docs:links"]
-run = "effigy docs check links"
+run = "effigy docs check links && node scripts/check-doc-anchors.mjs"
 visibility = "internal"
 
 [tasks."qa:docs:agent-defaults"]

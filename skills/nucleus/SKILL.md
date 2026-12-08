@@ -57,11 +57,11 @@ QA on a `release` milestone, record operator confirmation with
 ## Items and dispatch
 
 `item.list` reads leads and papercuts. `item.add`, `item.edit`, `item.park`,
-`item.drop` and `item.reopen` maintain them, and `--repository OWNER/REPO`
-selects a repository explicitly. An item stays a backlog until `item.promote
-[PROJECT] ID [--lane LANE] [--complexity LEVEL]` admits it; the task and thread
-take their title from the brief's `title:` or first `#` heading. Workers and
-reviewers file a papercut in their task's project with `papercut --ticket PATH
+`item.drop` and `item.reopen` maintain them. An item stays a backlog until
+`item.promote [PROJECT] ID [--lane LANE] [--complexity LEVEL]` admits it; the task and thread
+take their title from the brief's `title:` or first `#` heading. `item.promote`
+and `task.add` accept `--repository OWNER/REPO` to select a repository. Workers
+and reviewers file a papercut in their task's project with `papercut --ticket PATH
 TITLE` and the description on stdin.
 
 Keep the papercut backlog moving without being asked (Tom, 2026-12-08). After
@@ -90,7 +90,8 @@ State the change and its acceptance checks.
 ```
 
 `queue.weight` (`light`, `normal` or `heavy`; default `normal`) declares how
-much of the host the task takes. Other supported keys are `priority: promoted`,
+much of the host the task takes. Other supported keys include `lane` or `lanes`,
+`critical`, `batch`, `priority: promoted`,
 `notifyOriginOnCloseout: false`, `dependsOn`, `workerNoticeProjects`,
 `profileRequests`, `mergeHold` with `mergeHoldReason`, and `laneDocuments`.
 `reportOnly: true` sends findings as text; `reportLane: qa` delivers them to a
@@ -113,9 +114,10 @@ and blocked/error shards. `move`, `answer`, `cancel`, `amend`, `hold`, `release`
 and `set-dependencies` act on the task; `recheck REF --version N` follows a repair
 when Next offers it; `promote` and `demote` reorder a queued or capacity-waiting
 task. `watch REF` and `unwatch REF` control one queued completion notice.
-`done REF --reason TEXT` closes ordinary work or accepts an exact delivered
-report. `stage-report` reads a delivered report from an earlier phase in this
-run's lane or a recorded prerequisite (`queue.dependsOn`); role prompts list
+`done REF --reason TEXT` closes ordinary work. Accept a lane-backed report
+with `done REF --version V --lane KEY --artifact-version N --digest DIGEST
+--reason TEXT`, using the exact delivered artifact. `stage-report` reads a
+delivered report from an earlier phase in this run's lane or a recorded prerequisite (`queue.dependsOn`); role prompts list
 each readable prerequisite or earlier-phase task once, on one line with its bound
 `stage-report` command. The task's planner answers its work and retry questions
 and approves allowance extensions. See the

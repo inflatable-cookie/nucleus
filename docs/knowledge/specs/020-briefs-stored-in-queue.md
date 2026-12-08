@@ -90,8 +90,7 @@ refusal. The reply lists changed task fields. Removing a declared routing field
 restores its submission default; omitted `interactive` keeps the existing mode.
 Profile requests keep ordinary validation and
 sign-off; document text grants no operator authority. The
-[Nucleus skill](../../../skills/nucleus/SKILL.md#holds-cancellation-and-brief-edits)
-lists supported fields (Tom, 2026-11-10).
+[current command model](070-small-engine.md#commands) governs amendments.
 
 `queue.reportOnly` and `queue.reportLane` changes are unsupported amendments and
 refuse by name before and after dispatch, including removal with all frontmatter.
