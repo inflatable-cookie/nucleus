@@ -1,3 +1,8 @@
+use std::{
+    collections::{HashMap, hash_map},
+    sync::Arc,
+};
+
 use nucleus_core::{Authority, Entry, Phase, Task};
 use nucleus_store::{Dependencies, DependencyEdit, StoreError, TaskRow};
 use nucleus_work::Landing;
@@ -199,28 +204,20 @@ impl DependencyStatus {
     }
 
     pub(super) fn listed(
-        state: &State,
-        scope: &ControllerScope,
         dependencies: &Dependencies,
         blocking: bool,
-        rows: &std::collections::HashMap<&str, &TaskRow>,
-        unreadable: &[nucleus_store::UnreadableTask],
+        prerequisites: &mut Prerequisites<'_>,
     ) -> Result<Self, ServiceError> {
-        Self::from_facts(dependencies, blocking, |id| {
-            if let Some(row) = unreadable.iter().find(|row| row.identity.id == id) {
-                return Ok(unreadable_fact(state, scope, row));
-            }
-            Ok(fact(state, id, scope, rows.get(id).copied()))
-        })
+        Self::from_facts(dependencies, blocking, |id| prerequisites.fact(id))
     }
 
     fn from_facts(
         dependencies: &Dependencies,
         blocking: bool,
-        resolve: impl Fn(&str) -> Result<DependencyFact, ServiceError>,
+        mut resolve: impl FnMut(&str) -> Result<DependencyFact, ServiceError>,
     ) -> Result<Self, ServiceError> {
-        let facts = |ids: &[String]| -> Result<Vec<_>, ServiceError> {
-            ids.iter().map(|id| resolve(id)).collect()
+        let mut facts = |ids: &[String]| -> Result<Vec<_>, ServiceError> {
+            ids.iter().map(|id| resolve(id.as_str())).collect()
         };
         let prerequisite_wait = dependencies
             .wait
@@ -237,6 +234,49 @@ impl DependencyStatus {
             dependencies: facts(&dependencies.before_dispatch)?,
             prerequisite_wait,
             blocking,
+        })
+    }
+}
+
+/// Prerequisite facts for one task listing.
+///
+/// Rows the listing already presents are held, so their facts need no second
+/// read; every other prerequisite is read once from the store. That covers a
+/// prerequisite outside the listing's scope, which the facts describe without
+/// its details.
+pub(super) struct Prerequisites<'a> {
+    state: &'a State,
+    scope: &'a ControllerScope,
+    rows: HashMap<String, Result<Option<Arc<TaskRow>>, nucleus_store::UnreadableTask>>,
+}
+
+impl<'a> Prerequisites<'a> {
+    pub(super) fn new(state: &'a State, scope: &'a ControllerScope) -> Self {
+        Self {
+            state,
+            scope,
+            rows: HashMap::new(),
+        }
+    }
+
+    /// Hold a row this listing presents, so its facts cost no store read.
+    pub(super) fn hold(&mut self, row: Arc<TaskRow>) {
+        self.rows
+            .insert(row.task.identity().id.clone(), Ok(Some(row)));
+    }
+
+    fn fact(&mut self, id: &str) -> Result<DependencyFact, ServiceError> {
+        let row = match self.rows.entry(id.to_owned()) {
+            hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            hash_map::Entry::Vacant(entry) => entry.insert(match self.state.store.row(id) {
+                Ok(row) => Ok(row.map(Arc::new)),
+                Err(StoreError::UnreadableTask(row)) => Err(*row),
+                Err(error) => return Err(error.into()),
+            }),
+        };
+        Ok(match row {
+            Ok(row) => fact(self.state, id, self.scope, row.as_ref().map(Arc::as_ref)),
+            Err(damaged) => unreadable_fact(self.state, self.scope, damaged),
         })
     }
 }

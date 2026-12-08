@@ -1757,11 +1757,11 @@ impl CardInputs {
 }
 
 impl Card {
-    fn unreadable(row: nucleus_store::UnreadableTask) -> Self {
+    fn unreadable(row: &nucleus_store::UnreadableTask) -> Self {
         Self {
-            identity: row.identity,
+            identity: row.identity.clone(),
             number: row.number,
-            reference: row.reference,
+            reference: row.reference.clone(),
             version: row.version,
             phase: Phase::Error,
             queue_priority: QueuePriority::Normal,
