@@ -33,8 +33,10 @@ first; keep explicit per-brief manual preparation meanwhile) because it waits
 for an Effigy operation that is a network-free no-op on a current checkout,
 reports a settled outcome, and recovers an unsettled attempt itself. The
 design is in Git history of the [orchestration contract](contracts/orchestration.md)
-(removed 2026-10-31). Open: whether to admit preparation once that primitive
-exists, and by which authorisation carrier.
+(removed 2026-10-31). Open: whether Nucleus admits preparation once that
+primitive exists and by which authorisation carrier, and whether Effigy takes
+on the prepare-if-needed operation and in which contract. No producer task
+exists.
 
 ## Who may write host-wide settings?
 
