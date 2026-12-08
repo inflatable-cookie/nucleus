@@ -29,7 +29,6 @@ import { normalizeRepositoryOrigin } from "../shared/lanes";
 import { laneProjects } from "../shared/lane-finder";
 import { errorText, readErrorText, storedBoardErrorText } from "./error-text";
 import { LaneScreen, draftAfterSave, isPapercut, type LaneDraft } from "./lane-screen";
-import { projectName } from "./board/text";
 import { BoardHeader } from "./board/header";
 import { InboxList, RustListRows, useInboxBoard, usePipelineState } from "./board/inbox-list";
 import { InboxMenu, type BoardView } from "./board/inbox-menu";
@@ -50,6 +49,7 @@ import {
   groupRustTasks,
   postRustCommand,
   rustProjectActivity,
+  rustTaskLabel,
   rustSelectorCounts,
   useRustTasks,
   type RustCommand,
@@ -596,13 +596,10 @@ export function MainSurface({
         setRecordNotice={setRecordNotice}
         onOpenDecision={(id) => selectDecision(id, recordProject)}
         taskLinkLabel={(id) => {
-          const task = state?.tasks.find((item) => item.id === id);
+          const task = rustTasks.data?.find(({ identity }) => identity.id === id);
           if (!task) return null;
-          const reference =
-            task.reference ?? (task.number ? api.taskNumberLabel(task, true) : null);
-          const project =
-            projectForRepository(task.repoPath, task.repository)?.name ?? projectName(task);
-          return [reference, task.title, project].filter(Boolean).join(" · ");
+          const project = projectForRepository(task.identity.repository, task.identity.repository);
+          return [rustTaskLabel(task), task.title, project?.name].filter(Boolean).join(" · ");
         }}
         onOpenTask={(id) => {
           setOpenDecisionId(null);

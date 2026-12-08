@@ -551,6 +551,7 @@ export function RustTaskDialog({
           {notice}
         </Text>
       )}
+      {task.error && <ReadError error={task.error} retry={() => void task.refetch()} c={c} />}
       {next.error && <ReadError error={next.error} retry={() => void next.refetch()} c={c} />}
       {attention && (
         <AttentionPanel

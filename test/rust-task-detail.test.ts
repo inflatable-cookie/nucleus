@@ -172,6 +172,37 @@ const baseCommands = [
   { name: "set_prerequisite_wait", preflight: "unavailable" },
 ];
 
+void test("a failed detail refresh keeps the task visible and offers retry", async () => {
+  const id = "detail-refresh";
+  const { ui, client, detail } = await open(id, {
+    phase: "working",
+    stateLabel: "Working",
+    attention: "active",
+    steps: steps(
+      done("queued", now - HOUR, now - MINUTE),
+      { key: "working", state: "current" },
+      { key: "review", state: "todo" },
+      { key: "merge", state: "todo" },
+      { key: "close", state: "todo" },
+    ),
+    commands: baseCommands,
+  });
+  assert.equal(ui.get("Hold").props.disabled, false);
+  responses.delete(`/tasks/${id}`);
+  await client.invalidateQueries({ queryKey: ["rust-board", "task", id, "detail"] });
+  await waitFor(() => Boolean(ui.query("Retry")), 5000, "detail refresh failure is visible");
+  assert.match(ui.text(), /Fixture task detail-refresh/);
+  assert.match(ui.text(), /missing/);
+  assert.equal(ui.get("Hold").props.disabled, true);
+  responses.set(`/tasks/${id}`, detail);
+  ui.press("Retry");
+  await waitFor(
+    () => !ui.query("Retry") && !ui.get("Hold").props.disabled,
+    5000,
+    "retry restores commands",
+  );
+});
+
 test("working: no panel, a live round, the worker's activity and routine actions", async () => {
   const { ui } = await open("working", {
     phase: "working",

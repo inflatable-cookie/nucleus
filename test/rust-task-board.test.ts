@@ -1728,6 +1728,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   let usageCount = 49;
   let resetAt: number | undefined;
   let decisionOpen = true;
+  let decisionTaskLinked = false;
   let damagedDecision = true;
   let damagedProject = true;
   let decisionQuestion = "Which route should we take?";
@@ -1739,6 +1740,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     projectId: "fixture",
     author: "Fixture planner",
     question: decisionQuestion,
+    task: decisionTaskLinked ? { taskId: "board-task", taskVersion: 7 } : undefined,
     createdAtMs: now,
     options: [
       { id: "first", label: "Same label" },
@@ -3405,6 +3407,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   };
 
   decisionOpen = true;
+  decisionTaskLinked = true;
   emit("decisions");
   await eventually(() => Boolean(selector("Needs you, 1")), "the decision is back on the board");
   const decisionCard = () =>
@@ -3451,7 +3454,16 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       assert.doesNotMatch(selector(detail)!.textContent, /Check brief|Not checked|Not approved/);
       assert.equal(selector("Approve the checked version"), null);
     }
-    if (detail === "Decision detail") assert.equal(selector("Withdraw reason"), null);
+    if (detail === "Decision detail") {
+      assert.equal(selector("Withdraw reason"), null);
+      await click("Open linked task board-fixture#80 · Standalone task · Fixture project");
+      await eventually(
+        () => selector("Task detail")?.textContent?.includes("Standalone task") === true,
+        "the linked task opens",
+      );
+      card()!.click();
+      await eventually(() => Boolean(selector("Decision detail")), "the decision reopens");
+    }
 
     const collectionRoute = event === "decisions" ? route + "?pending=true" : route;
     const beforeIdle = count(route);
