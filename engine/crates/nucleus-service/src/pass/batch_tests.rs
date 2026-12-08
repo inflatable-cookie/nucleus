@@ -1839,8 +1839,9 @@ async fn batch_projection_reads_capacity_from_live_slot_accounting() {
             .unwrap(),
         Action::Advance(Phase::Working)
     );
-    // The cap fills again while the admitted shard still has no run: it is
-    // between launches, so it reads as starting even with no slot free.
+    // The cap fills again while the admitted shard still has no run. A later
+    // pass hits the slot gate and records the capacity observation, exactly
+    // as the live scheduler stores it.
     service
         .state
         .lock()
@@ -1850,6 +1851,19 @@ async fn batch_projection_reads_capacity_from_live_slot_accounting() {
         .as_mut()
         .unwrap()
         .project_default_slots = 1;
+    {
+        let mut state = service.state.lock().await;
+        let row = state.store.row(&ids[1]).unwrap().unwrap();
+        state
+            .observe_wait_detail(
+                &row.task,
+                Some(WaitReason::Capacity),
+                Some(crate::WaitDetail::SlotCap(
+                    "Waiting for a project slot (1/1)".into(),
+                )),
+            )
+            .unwrap();
+    }
     let row = service.task(&ids[2]).await.unwrap();
     assert_eq!(
         Box::pin(service.advance(&row, &host(RunState::Gone)))
@@ -1857,14 +1871,16 @@ async fn batch_projection_reads_capacity_from_live_slot_accounting() {
             .unwrap(),
         Action::Wait(WaitReason::Capacity)
     );
+    // The recorded wait and the live slot accounting disagree: the shard
+    // between launches must still read as starting.
     {
         let state = service.state.lock().await;
-        for id in &ids[1..] {
+        for (id, expected) in [(&ids[1], Some(WaitReason::Capacity)), (&ids[2], None)] {
             assert_eq!(
                 state
                     .effective_wait(&state.store.row(id).unwrap().unwrap().task)
                     .unwrap(),
-                None
+                expected
             );
         }
     }

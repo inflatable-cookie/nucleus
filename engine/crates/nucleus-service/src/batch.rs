@@ -445,6 +445,15 @@ impl State {
     fn shard_wait(&self, row: &TaskRow) -> Result<Option<WaitReason>, ServiceError> {
         let task = &row.task;
         if let Some(wait) = self.effective_wait(task)? {
+            // A Working shard with no active role is between launches even when
+            // an earlier pass recorded a capacity wait at the slot gate, which
+            // only gates the next launch.
+            let launched = task
+                .run()
+                .is_some_and(|run| !run.revoked() && run.report().is_none());
+            if wait == WaitReason::Capacity && task.phase() == Phase::Working && !launched {
+                return Ok(Some(WaitReason::Starting));
+            }
             return Ok(Some(wait));
         }
         if task.hold().is_some() || task.phase().is_terminal() {
