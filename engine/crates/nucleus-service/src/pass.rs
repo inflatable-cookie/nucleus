@@ -3190,26 +3190,30 @@ impl Service {
             ControlFlow::Continue(RerunBatch::AllRefused) => {
                 // Every rerun POST was refused by GitHub (e.g. missing actions:write
                 // or the workflow run is already in progress). Re-read once before
-                // waking the worker so a concurrent manual rerun does not trigger work.
-                if let Ok((fresh, _)) =
-                    capture_forge(self, self.forge.observe_merge_with_base(target).await)
-                    && !matches!(
-                        fresh,
-                        Forge::Open {
+                // waking the worker so a concurrent manual rerun or transient read
+                // error does not trigger work.
+                match capture_forge(self, self.forge.observe_merge_with_base(target).await) {
+                    Ok((
+                        fresh @ Forge::Open {
                             checks: CheckState::PreStartCancelled(_),
                             ..
+                        },
+                        _,
+                    )) => {
+                        observation.forge = Observed::Known(fresh);
+                        self.fall_back_from_pre_start_cancellation(row, observation, checks)
+                            .await
+                    }
+                    Ok((fresh, _)) => {
+                        observation.forge = Observed::Known(fresh);
+                        let next = decide(task, &observation);
+                        match next {
+                            Action::Merge { .. } => Ok(Action::Wait(WaitReason::ChecksPending)),
+                            _ => self.apply(row, &observation, next).await,
                         }
-                    )
-                {
-                    observation.forge = Observed::Known(fresh);
-                    let next = decide(task, &observation);
-                    return match next {
-                        Action::Merge { .. } => Ok(Action::Wait(WaitReason::ChecksPending)),
-                        _ => self.apply(row, &observation, next).await,
-                    };
+                    }
+                    Err(_) => Ok(Action::Wait(WaitReason::ForgeUnknown)),
                 }
-                self.fall_back_from_pre_start_cancellation(row, observation, checks)
-                    .await
             }
         }
     }

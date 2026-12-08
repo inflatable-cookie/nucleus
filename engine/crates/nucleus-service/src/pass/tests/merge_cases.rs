@@ -1595,10 +1595,41 @@ async fn up_to_date_base_merge_gate_checks_compare_and_passes_pre_merge_check() 
     server.abort();
 }
 
+fn pre_start_graph(head: &Head, run_id: u64, attempt: u64) -> serde_json::Value {
+    let mut graph = forge_checks(head);
+    let pr = &mut graph["data"]["repository"]["pullRequest"];
+    pr["mergeStateStatus"] = json!("BLOCKED");
+    pr["statusCheckRollup"] = json!({
+        "state": "FAILURE",
+        "contexts": {
+            "pageInfo": { "hasNextPage": false, "endCursor": null },
+            "nodes": [
+                {
+                    "__typename": "CheckRun",
+                    "name": "Linux",
+                    "conclusion": "SUCCESS",
+                    "isRequired": true,
+                    "steps": { "totalCount": 5 },
+                    "checkSuite": { "workflowRun": { "databaseId": run_id, "runAttempt": attempt } }
+                },
+                {
+                    "__typename": "CheckRun",
+                    "name": "macOS (arm64)",
+                    "conclusion": "CANCELLED",
+                    "isRequired": true,
+                    "steps": { "totalCount": 0 },
+                    "checkSuite": { "workflowRun": { "databaseId": run_id, "runAttempt": attempt } }
+                }
+            ]
+        }
+    });
+    graph
+}
+
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "covers bounded pre-start reruns, cooldown dedup, exhaustion wake, and refusal readback"
+    reason = "covers bounded pre-start reruns, cooldown dedup, and exhaustion wake"
 )]
 async fn pre_start_cancelled_checks_rerun_boundedly_before_waking_worker() {
     use std::sync::Mutex;
@@ -1620,36 +1651,7 @@ async fn pre_start_cancelled_checks_rerun_boundedly_before_waking_worker() {
         task
     };
 
-    let pre_start_graph = |attempt: u64| {
-        let mut graph = forge_checks(&head);
-        let pr = &mut graph["data"]["repository"]["pullRequest"];
-        pr["mergeStateStatus"] = json!("BLOCKED");
-        pr["statusCheckRollup"] = json!({
-            "state": "FAILURE",
-            "contexts": {
-                "pageInfo": { "hasNextPage": false, "endCursor": null },
-                "nodes": [
-                    {
-                        "__typename": "CheckRun",
-                        "name": "Linux",
-                        "conclusion": "SUCCESS",
-                        "isRequired": true,
-                        "steps": { "totalCount": 5 },
-                        "checkSuite": { "workflowRun": { "databaseId": run_id, "runAttempt": attempt } }
-                    },
-                    {
-                        "__typename": "CheckRun",
-                        "name": "macOS (arm64)",
-                        "conclusion": "CANCELLED",
-                        "isRequired": true,
-                        "steps": { "totalCount": 0 },
-                        "checkSuite": { "workflowRun": { "databaseId": run_id, "runAttempt": attempt } }
-                    }
-                ]
-            }
-        });
-        graph
-    };
+    let pre_start_graph = |attempt: u64| pre_start_graph(&head, run_id, attempt);
 
     // 1. Two consecutive pre-start cancellations rerun without waking the worker,
     //    cooldown suppresses duplicate POSTs for the same run_attempt, and passing merges.
@@ -1863,4 +1865,254 @@ async fn pre_start_cancelled_checks_rerun_boundedly_before_waking_worker() {
         usize::from(nucleus_store::MAX_PRE_START_RERUNS)
     );
     server.abort();
+}
+
+async fn seed_pre_start_merge_task(service: &Service, id: &str, head: &Head) -> String {
+    let (task, _) = code_task_at_merge(id, head);
+    let pr_url = task.pull_request().unwrap().url.clone();
+    service
+        .worktrees()
+        .checkout(&service.fixture().checkout, REPOSITORY, id)
+        .unwrap()
+        .allocate(head)
+        .unwrap();
+    service
+        .state
+        .lock()
+        .await
+        .store
+        .create_with_facts(
+            &task,
+            &event("fixture"),
+            nucleus_store::TaskAdmissionFacts::default(),
+        )
+        .unwrap();
+    pr_url
+}
+
+#[tokio::test]
+async fn pre_start_check_reruns_withhold_when_stopped_and_roll_back_on_deferral() {
+    let (_home, mut service) = registry_fixture(GitHub::new("unused-fixture").unwrap());
+    let head = service.fixture().start.clone();
+    let run_id = 47_837_171_932_u64;
+    let pr_url = seed_pre_start_merge_task(&service, "pre-start-stop-defer", &head).await;
+
+    let mut open_pull = forge_pull(&head);
+    open_pull["head"]["ref"] = json!("ns-pre-start-stop-defer");
+    let graph = pre_start_graph(&head, run_id, 1);
+    let reruns = Arc::new(AtomicUsize::new(0));
+    let r_count = Arc::clone(&reruns);
+    let (forge, server) = serve_forge(
+        Router::new()
+            .route(
+                &format!("/repos/{REPOSITORY}/pulls/1"),
+                get(move || async move { Json(open_pull) }),
+            )
+            .route("/graphql", post(move || async move { Json(graph) }))
+            .route(
+                &format!("/repos/{REPOSITORY}/actions/runs/{run_id}/rerun-failed-jobs"),
+                post(move || async move {
+                    r_count.fetch_add(1, Ordering::Relaxed);
+                    (
+                        axum::http::StatusCode::TOO_MANY_REQUESTS,
+                        [(axum::http::header::RETRY_AFTER, "60")],
+                        Json(json!({"message": "API rate limit exceeded"})),
+                    )
+                }),
+            ),
+    )
+    .await;
+    service.forge = forge;
+    service.merge_time.store(200_000, Ordering::Relaxed);
+
+    // 1. DispatchMode::Stopped withholds the POST and records no check_rerun claim.
+    service.state.lock().await.settings.dispatch = Some(nucleus_store::DispatchSettings {
+        mode: DispatchMode::Stopped,
+        ..Default::default()
+    });
+    let row = service.task("pre-start-stop-defer").await.unwrap();
+    assert_eq!(
+        service
+            .advance(&row, &service.host.fixture_pass())
+            .await
+            .unwrap(),
+        Action::Wait(WaitReason::DispatchPaused)
+    );
+    assert_eq!(reruns.load(Ordering::Relaxed), 0);
+    assert!(
+        service
+            .state
+            .lock()
+            .await
+            .store
+            .check_reruns("pre-start-stop-defer", &pr_url, &head)
+            .unwrap()
+            .is_none()
+    );
+
+    // 2. When running, a 429 deferral rolls back the claimed attempt so budget is preserved.
+    service.state.lock().await.settings.dispatch = Some(nucleus_store::DispatchSettings::default());
+    let row = service.task("pre-start-stop-defer").await.unwrap();
+    let err = service
+        .advance(&row, &service.host.fixture_pass())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, ServiceError::Forge(ForgeError::Deferred { .. })),
+        "expected Deferred, got {err:?}"
+    );
+    assert_eq!(reruns.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        service
+            .state
+            .lock()
+            .await
+            .store
+            .check_reruns("pre-start-stop-defer", &pr_url, &head)
+            .unwrap()
+            .unwrap()
+            .attempts,
+        0
+    );
+    assert_eq!(
+        service
+            .task("pre-start-stop-defer")
+            .await
+            .unwrap()
+            .task
+            .phase(),
+        Phase::Merging
+    );
+    server.abort();
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers refused rerun with cancelled readback, pending readback, and readback error"
+)]
+async fn pre_start_check_reruns_handle_refusal_readback_outcomes() {
+    use axum::http::StatusCode;
+
+    let (_home, mut service) = registry_fixture(GitHub::new("unused-fixture").unwrap());
+    let project = service.fixture().clone();
+    let head = project.start.clone();
+    let run_id = 47_837_171_933_u64;
+
+    let mut pending_graph = forge_checks(&head);
+    pending_graph["data"]["repository"]["pullRequest"]["statusCheckRollup"] = json!({
+        "state": "PENDING",
+        "contexts": {
+            "pageInfo": { "hasNextPage": false, "endCursor": null },
+            "nodes": [
+                {
+                    "__typename": "CheckRun",
+                    "name": "macOS (arm64)",
+                    "conclusion": null,
+                    "isRequired": true
+                }
+            ]
+        }
+    });
+
+    let cases = [
+        (
+            "refused-still-cancelled",
+            StatusCode::FORBIDDEN,
+            Some(pre_start_graph(&head, run_id, 1)),
+            Action::Advance(Phase::Working),
+            Phase::Working,
+        ),
+        (
+            "refused-now-pending",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Some(pending_graph),
+            Action::Wait(WaitReason::ChecksPending),
+            Phase::Merging,
+        ),
+        (
+            "refused-readback-error",
+            StatusCode::FORBIDDEN,
+            None,
+            Action::Wait(WaitReason::ForgeUnknown),
+            Phase::Merging,
+        ),
+    ];
+
+    for (id, refusal_status, readback_graph, expected_action, expected_phase) in cases {
+        seed_pre_start_merge_task(&service, id, &head).await;
+
+        let mut open_pull = forge_pull(&head);
+        open_pull["head"]["ref"] = json!(format!("ns-{id}"));
+        let initial_graph = pre_start_graph(&head, run_id, 1);
+        let pull_calls = Arc::new(AtomicUsize::new(0));
+        let graph_calls = Arc::new(AtomicUsize::new(0));
+        let p_calls = Arc::clone(&pull_calls);
+        let g_calls = Arc::clone(&graph_calls);
+        let fail_readback = readback_graph.is_none();
+        let (forge, server) =
+            serve_forge(
+                Router::new()
+                    .route(
+                        &format!("/repos/{REPOSITORY}/pulls/1"),
+                        get(move || async move {
+                            let call = p_calls.fetch_add(1, Ordering::Relaxed);
+                            if call > 0 && fail_readback {
+                                (
+                                    StatusCode::INTERNAL_SERVER_ERROR,
+                                    Json(json!({"message": "transient"})),
+                                )
+                            } else {
+                                (StatusCode::OK, Json(open_pull))
+                            }
+                        }),
+                    )
+                    .route(
+                        "/graphql",
+                        post(move || async move {
+                            let call = g_calls.fetch_add(1, Ordering::Relaxed);
+                            if call == 0 {
+                                (StatusCode::OK, Json(initial_graph))
+                            } else if let Some(reply) = readback_graph {
+                                (StatusCode::OK, Json(reply))
+                            } else {
+                                (
+                                    StatusCode::INTERNAL_SERVER_ERROR,
+                                    Json(json!({"message": "transient"})),
+                                )
+                            }
+                        }),
+                    )
+                    .route(
+                        &format!("/repos/{REPOSITORY}/actions/runs/{run_id}/rerun-failed-jobs"),
+                        post(move || async move {
+                            (refusal_status, Json(json!({"message": "refused"})))
+                        }),
+                    ),
+            )
+            .await;
+        service.forge = forge;
+        let row = service.task(id).await.unwrap();
+        assert_eq!(
+            service
+                .advance(&row, &service.host.fixture_pass())
+                .await
+                .unwrap(),
+            expected_action,
+            "{id}"
+        );
+        let updated = service.task(id).await.unwrap().task;
+        assert_eq!(updated.phase(), expected_phase, "{id}");
+        if expected_phase == Phase::Working {
+            assert!(updated.awaits_check_rerun(), "{id}");
+            assert!(
+                updated
+                    .work_instruction()
+                    .unwrap()
+                    .contains("macOS (arm64)"),
+                "{id}"
+            );
+        }
+        server.abort();
+    }
 }
