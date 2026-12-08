@@ -2852,11 +2852,18 @@ impl Service {
         };
         let task = &row.task;
         let run = task.run().ok_or(ServiceError::Input)?;
+        if task.phase().is_terminal()
+            && self.batch_execution(&task.identity().id).await?.is_some()
+            && self.host.terminal_shard_run_gone(run).await?
+        {
+            return self
+                .apply_stopped_run(row, checkout, observation, current(task, RunState::Gone)?)
+                .await;
+        }
         let head = run.launch().review_head.as_ref();
         let archive = superseded(head, &observation.forge);
         let stopping = Action::Wait(WaitReason::Stopping);
-        let route = self.project_for(task.identity()).await?;
-        let binding = route.binding(checkout)?;
+        let binding = self.project_for(task.identity()).await?.binding(checkout)?;
         if matches!(observation.forge, Observed::Known(Forge::Merged { .. }))
             && observation.workspace == Observed::Known(Workspace::Absent)
             && !run.rejected_awaiting_archive()

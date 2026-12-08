@@ -3395,25 +3395,27 @@ async fn legacy_archive_host(
                 "_tag": "Exit", "requestId": request["id"],
                 "exit": {"_tag": "Success", "value": {"snapshotSequence": 10, "threads": archived_server.lock().unwrap().clone()}}
             }),
-            Some("orchestration.subscribeThread") => {
-                let thread = request["payload"]["threadId"].as_str().unwrap();
-                json!({
-                    "_tag": "Exit", "requestId": request["id"],
-                    "exit": {"_tag": "Failure", "cause": [{"_tag": "Fail", "error": {
-                        "_tag": "OrchestrationV2GetThreadProjectionError",
-                        "threadId": thread,
-                        "cause": {
-                            "name": "ProjectionStoreThreadNotFoundError",
-                            "message": format!("No orchestration projection exists for thread {thread}.")
-                        }
-                    }}]}
-                })
-            }
+            Some("orchestration.subscribeThread") => missing_thread_reply(request),
             other => panic!("unexpected T3 RPC: {other:?}"),
         },
         None,
     )
     .await
+}
+
+fn missing_thread_reply(request: &serde_json::Value) -> serde_json::Value {
+    let thread = request["payload"]["threadId"].as_str().unwrap();
+    json!({
+        "_tag": "Exit", "requestId": request["id"],
+        "exit": {"_tag": "Failure", "cause": [{"_tag": "Fail", "error": {
+            "_tag": "OrchestrationV2GetThreadProjectionError",
+            "threadId": thread,
+            "cause": {
+                "name": "ProjectionStoreThreadNotFoundError",
+                "message": format!("No orchestration projection exists for thread {thread}.")
+            }
+        }}]}
+    })
 }
 
 async fn mcp_attention_tasks(service: &Service) -> Vec<serde_json::Value> {
@@ -3443,6 +3445,120 @@ async fn mcp_attention_tasks(service: &Service) -> Vec<serde_json::Value> {
         .as_array()
         .unwrap()
         .clone()
+}
+
+async fn cancel_shard_with_legacy_run(service: &Service, id: &str) -> (String, String) {
+    let project = service.fixture();
+    let work = service.storage.work().path();
+    let shard_path = nucleus_work::checkout_path(work, REPOSITORY, id);
+    let parent_path = nucleus_work::checkout_path(work, REPOSITORY, PARENT);
+    let binding = Binding {
+        project_id: project.host_project.clone(),
+        worktree_path: shard_path.to_str().unwrap().into(),
+        branch: format!("ns-{id}"),
+    };
+    let parent_binding = Binding {
+        project_id: binding.project_id.clone(),
+        worktree_path: parent_path.to_str().unwrap().into(),
+        branch: format!("ns-{PARENT}"),
+    };
+    let parent = nucleus_hosts::parent_thread(&parent_path);
+    let row = service.task(id).await.unwrap();
+    let mut task = row.task.clone();
+    assert!(task.set_batch_phase(Phase::Working));
+    let instance = task.next_launch_instance().unwrap();
+    let worker = format!("thread:delegated-task:{instance}");
+    let sent_at = now_ms() - nucleus_hosts::LATE_REPLY_MS;
+    task.reserve_grouped_launch(
+        &Observation {
+            host: Observed::Unknown,
+            forge: Observed::Known(Forge::Absent),
+            workspace: Observed::Known(Workspace::Clean(project.start)),
+        },
+        LaunchInputs {
+            thread: worker.clone(),
+            started_at: sent_at,
+            input: json!({
+                "binding": binding, "parent": parent, "parent_binding": parent_binding,
+                "method": "delegate", "payload": {
+                    "type": "delegated_task.request", "commandId": instance,
+                    "parentThreadId": parent, "parentRunId": "fixture-run",
+                    "completionWake": "settled_only", "workspaceStrategy": {
+                        "type": "existing_worktree", "worktreePath": binding.worktree_path,
+                        "branch": binding.branch,
+                    }
+                }
+            })
+            .to_string(),
+            scratch: None,
+        },
+        &[42; 32],
+        None,
+        "fixture".into(),
+    )
+    .unwrap();
+    task.record_send(&instance, sent_at).unwrap();
+    service.save(&row, task, &event("host_send")).await.unwrap();
+    service
+        .command(
+            id,
+            &nucleus_core::Authority::Operator {
+                actor: "fixture".into(),
+            },
+            nucleus_core::Command::Cancel,
+        )
+        .await
+        .unwrap();
+    let cancelled = service.task(id).await.unwrap();
+    assert_eq!(cancelled.task.phase(), Phase::Cancelled);
+    assert!(cancelled.task.run().unwrap().revoked());
+    (parent, worker)
+}
+
+#[tokio::test]
+async fn cancelled_shard_with_a_missing_legacy_launch_parent_and_worker_settles() {
+    let (_home, mut service, ids) = fixture(1, 1, 1, false).await;
+    let id = &ids[0];
+    let project = service.fixture();
+    let (parent, worker) = cancel_shard_with_legacy_run(&service, id).await;
+    let (native, server) = crate::tests::native_fixture_with_traffic(
+        move |request| {
+            assert_eq!(request["tag"], "orchestration.subscribeThread");
+            assert!(
+                request["payload"]["threadId"] == parent
+                    || request["payload"]["threadId"] == worker
+            );
+            missing_thread_reply(request)
+        },
+        None,
+    )
+    .await;
+    service.host = native.with_quiet_fixture_processes();
+    service.host.fixture_held_shell(&json!({
+        "kind": "snapshot", "snapshot": {
+            "snapshotSequence": 5, "projects": [{"id": project.host_project, "workspaceRoot": project.checkout}],
+            "threads": [], "archivedThreads": []
+        }
+    }));
+    for expected in [Action::Advance(Phase::Cancelled), Action::Nothing] {
+        let outcome = service
+            .pass()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|outcome| outcome.task == *id)
+            .expect("terminal shard should be due");
+        assert_eq!(outcome.result.unwrap(), expected);
+    }
+    let row = service.task(id).await.unwrap();
+    let state = service.state.lock().await;
+    assert!(row.task.run().is_none());
+    assert!(!state.store.terminal_archive_pending(&row).unwrap());
+    assert_eq!(
+        state.task_attention(&row).unwrap(),
+        crate::attention::TaskAttention::Finished
+    );
+    server.abort();
 }
 
 #[tokio::test]

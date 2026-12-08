@@ -881,6 +881,33 @@ impl T3 {
         Ok((thread, state))
     }
 
+    /// Check whether a terminal batch shard's sent role and its launch parent are gone.
+    ///
+    /// # Errors
+    /// Returns an error if the launch or either exact thread observation cannot be verified.
+    pub async fn terminal_shard_run_gone(&self, run: &Run) -> Result<bool, HostError> {
+        if !run.revoked() || run.last_send_at_ms().is_none() || run.rejected_awaiting_archive() {
+            return Ok(false);
+        }
+        let wire = Wire::read(run)?;
+        let Some(parent) = wire.parent.as_deref().filter(|_| wire.is_batch_shard()) else {
+            return Ok(false);
+        };
+        let thread = &run.launch().thread;
+        let (role, role_fence) = self
+            .observe_thread(&wire.binding, thread, ThreadRead::Exact)
+            .await?;
+        if role.is_some_and(|view| !view.deleted()) {
+            return Ok(false);
+        }
+        let (parent_view, parent_fence) = self
+            .observe_thread(wire.parent_binding(), parent, ThreadRead::Exact)
+            .await?;
+        Ok(parent_view.is_none_or(|view| view.deleted())
+            && self.rpc.same_thread(parent, &parent_fence)
+            && self.rpc.same_thread(thread, &role_fence))
+    }
+
     fn terminal_role_quiet(&self, wire: &Wire, thread: &str, revision: u64) -> bool {
         self.quiet_row_at(thread, revision, |row| retained_row_matches(wire, row))
     }
