@@ -811,13 +811,29 @@ impl T3 {
         id: &str,
         policy: ThreadRead<'_>,
     ) -> Result<(Option<Projection>, rpc::ThreadFence), HostError> {
+        self.observe_thread_with_legacy(binding, None, id, policy)
+            .await
+    }
+
+    pub(crate) async fn observe_thread_with_legacy(
+        &self,
+        binding: &Binding,
+        legacy_role_binding: Option<&Binding>,
+        id: &str,
+        policy: ThreadRead<'_>,
+    ) -> Result<(Option<Projection>, rpc::ThreadFence), HostError> {
         let rpc::ThreadObservation { reply, fence } = self.rpc.observe_thread(id, policy).await?;
         let projection = match reply {
-            ThreadReply::Closed { row, sequence } => {
-                Some(Projection::closed(&row, sequence, binding, id)?)
-            }
+            ThreadReply::Closed { row, sequence } => Some(Projection::closed_with_legacy(
+                &row,
+                sequence,
+                binding,
+                legacy_role_binding,
+                id,
+            )?),
             ThreadReply::Snapshot(value) => {
-                let mut projection = Projection::parse(value, binding, id)?;
+                let mut projection =
+                    Projection::parse_with_legacy(value, binding, legacy_role_binding, id)?;
                 if let Some(row) = &fence.row {
                     projection.use_shell_failure(row, fence.covers(projection.sequence()));
                 }

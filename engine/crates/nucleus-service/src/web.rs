@@ -71,14 +71,15 @@ fn card_wait(
     has_archive_detail: bool,
 ) -> Result<Option<WaitReason>, ServiceError> {
     Ok(match wait {
+        Some(WaitReason::ParentBindingBlocked) => wait,
         _ if has_archive_detail => Some(WaitReason::Stopping),
         Some(WaitReason::ExternalMergeBlocked) if task.hold().is_none() => wait,
         Some(WaitReason::WorkspaceUnknown | WaitReason::WorkspaceBlocked) => wait,
-        Some(
-            WaitReason::HostObservationBlocked
-            | WaitReason::ParentBindingBlocked
-            | WaitReason::PreparingStalled,
-        ) if !task.phase().is_terminal() => wait,
+        Some(WaitReason::HostObservationBlocked | WaitReason::PreparingStalled)
+            if !task.phase().is_terminal() =>
+        {
+            wait
+        }
         _ if wait.is_none()
             && !task.phase().is_terminal()
             && state.has_preparing_stalled_shard(task)? =>

@@ -489,7 +489,9 @@ async fn assert_cleanup_history(
 }
 
 /// A forge that reports the checkout's branch as published at `head`, so archive reaches retirement.
-async fn publish_checkout_forge(head: nucleus_core::Head) -> (GitHub, tokio::task::JoinHandle<()>) {
+pub(super) async fn publish_checkout_forge(
+    head: nucleus_core::Head,
+) -> (GitHub, tokio::task::JoinHandle<()>) {
     let (main, branch, single) = (head.clone(), head.clone(), head);
     crate::tests::serve_forge(
         axum::Router::new()

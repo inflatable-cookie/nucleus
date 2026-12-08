@@ -3326,3 +3326,322 @@ async fn newly_launched_shard_reports_starting_before_first_host_observation() {
     );
     server.abort();
 }
+
+async fn cancel_shard_with_worker(service: &Service, id: &str) -> String {
+    let fixture = service.fixture();
+    let worktrees = service.worktrees();
+    let checkout = worktrees
+        .checkout(&fixture.checkout, REPOSITORY, id)
+        .unwrap();
+    checkout.allocate(&fixture.start).unwrap();
+    let (instance, _, _) = reserve_wave(service, id, &checkout, true).await;
+    let row = service.task(id).await.unwrap();
+    let worker = row.task.threads().get(Role::Worker).unwrap().to_owned();
+    let mut settled = row.task.clone();
+    assert!(settled.settle_wave_worker(
+        &Observation {
+            host: Observed::Known(Host::Current {
+                instance,
+                state: RunState::Ended,
+            }),
+            workspace: Observed::Known(Workspace::Clean(fixture.start.clone())),
+            forge: Observed::Known(Forge::Absent),
+        },
+        false,
+    ));
+    service
+        .save(&row, settled, &event("fixture_settled"))
+        .await
+        .unwrap();
+    service
+        .command(
+            id,
+            &nucleus_core::Authority::Operator {
+                actor: "fixture".into(),
+            },
+            nucleus_core::Command::Cancel,
+        )
+        .await
+        .unwrap();
+    let row = service.task(id).await.unwrap();
+    assert_eq!(row.task.phase(), Phase::Cancelled);
+    assert!(row.task.run().is_none());
+    worker
+}
+
+async fn legacy_archive_host(
+    project_id: String,
+    parent_path_str: String,
+    parent_branch: String,
+) -> (nucleus_hosts::T3, tokio::task::JoinHandle<()>) {
+    use std::sync::{Arc, Mutex};
+
+    let archived = Arc::new(Mutex::new(Vec::<serde_json::Value>::new()));
+    let archived_server = Arc::clone(&archived);
+    crate::tests::native_fixture_with_traffic(
+        move |request| match request["tag"].as_str() {
+            Some("orchestration.dispatchCommand") => {
+                let thread_id = request["payload"]["threadId"].as_str().unwrap().to_owned();
+                assert_eq!(request["payload"]["type"], "thread.archive");
+                archived_server.lock().unwrap().push(json!({
+                    "id": thread_id, "projectId": project_id, "worktreePath": parent_path_str,
+                    "branch": parent_branch, "updatedAt": "2026-12-07T10:00:00Z",
+                    "archivedAt": "2026-12-07T10:05:00Z", "status": "idle",
+                    "activeRunId": null, "pendingRuntimeRequest": null, "pendingBackgroundTasks": []
+                }));
+                json!({"_tag": "Exit", "requestId": request["id"], "exit": {"_tag": "Success", "value": {"sequence": 10}}})
+            }
+            Some("orchestration.getArchivedShellSnapshot") => json!({
+                "_tag": "Exit", "requestId": request["id"],
+                "exit": {"_tag": "Success", "value": {"snapshotSequence": 10, "threads": archived_server.lock().unwrap().clone()}}
+            }),
+            Some("orchestration.subscribeThread") => {
+                let thread = request["payload"]["threadId"].as_str().unwrap();
+                json!({
+                    "_tag": "Exit", "requestId": request["id"],
+                    "exit": {"_tag": "Failure", "cause": [{"_tag": "Fail", "error": {
+                        "_tag": "OrchestrationV2GetThreadProjectionError",
+                        "threadId": thread,
+                        "cause": {
+                            "name": "ProjectionStoreThreadNotFoundError",
+                            "message": format!("No orchestration projection exists for thread {thread}.")
+                        }
+                    }}]}
+                })
+            }
+            other => panic!("unexpected T3 RPC: {other:?}"),
+        },
+        None,
+    )
+    .await
+}
+
+async fn mcp_attention_tasks(service: &Service) -> Vec<serde_json::Value> {
+    let actor = crate::McpActor {
+        id: "fixture".into(),
+        name: "fixture".into(),
+    };
+    let response = crate::mcp::handle_message(
+        service,
+        &actor,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "attention_list",
+                "arguments": {}
+            }
+        }),
+    )
+    .await
+    .unwrap();
+    let payload = serde_json::to_value(&response).unwrap();
+    let result = &payload["result"];
+    assert_eq!(result["isError"], false, "{payload}");
+    result["structuredContent"]["tasks"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+#[tokio::test]
+async fn cancelled_pre_per_shard_batch_shards_archive_and_settle_cleanly() {
+    let (_home, mut service, ids) = fixture(2, 1, 2, false).await;
+    let project = service.fixture().clone();
+    let (forge, forge_server) = super::tests::publish_checkout_forge(project.start.clone()).await;
+    service.forge = forge;
+    let parent_path =
+        nucleus_work::checkout_path(service.storage.work().path(), REPOSITORY, PARENT);
+    let parent_branch = format!("ns-{PARENT}");
+    let mut workers = Vec::new();
+    for id in &ids {
+        workers.push(Box::pin(cancel_shard_with_worker(&service, id)).await);
+    }
+
+    let (native, server) = legacy_archive_host(
+        project.host_project.clone(),
+        parent_path.to_str().unwrap().to_owned(),
+        parent_branch.clone(),
+    )
+    .await;
+    service.host = native.with_quiet_fixture_processes();
+    let live_rows: Vec<serde_json::Value> = workers
+        .iter()
+        .map(|worker| {
+            json!({
+                "id": worker, "projectId": project.host_project, "worktreePath": parent_path,
+                "branch": parent_branch, "updatedAt": "2026-12-07T10:00:00Z", "status": "idle",
+                "activeRunId": null, "pendingRuntimeRequest": null, "pendingBackgroundTasks": []
+            })
+        })
+        .collect();
+    service.host.fixture_held_shell(&json!({
+        "kind": "snapshot",
+        "snapshot": {
+            "snapshotSequence": 5,
+            "projects": [{"id": project.host_project, "workspaceRoot": project.checkout}],
+            "threads": live_rows, "archivedThreads": []
+        }
+    }));
+
+    for (id, worker) in ids.iter().zip(&workers) {
+        let row = service.task(id).await.unwrap();
+        assert_eq!(
+            service.archive_done(&row).await.unwrap(),
+            Action::Wait(WaitReason::Stopping)
+        );
+        service.host.fixture_held_shell(
+            &json!({"kind": "thread.removed", "sequence": 10, "threadId": worker}),
+        );
+    }
+    for id in &ids {
+        service.state.lock().await.schedule.wake(
+            id,
+            tokio::time::Instant::now(),
+            crate::schedule::Priority::Closeout,
+        );
+        let outcomes = service.pass().await.unwrap();
+        assert!(
+            outcomes
+                .iter()
+                .any(|o| o.task == *id && matches!(o.result, Ok(Action::Nothing))),
+            "expected clean archive settlement for {id}, got {:?}",
+            outcomes
+                .iter()
+                .map(|o| (o.task.as_str(), &o.result))
+                .collect::<Vec<_>>()
+        );
+        let row = service.task(id).await.unwrap();
+        assert!(
+            !service
+                .state
+                .lock()
+                .await
+                .store
+                .terminal_archive_pending(&row)
+                .unwrap()
+        );
+        assert!(
+            !nucleus_work::checkout_path(service.storage.work().path(), REPOSITORY, id).exists()
+        );
+    }
+    {
+        let state = service.state.lock().await;
+        let parent = service.lookup(&state, PARENT).unwrap();
+        assert_eq!(parent.task.phase(), Phase::Cancelled);
+        assert_eq!(
+            state.task_attention(&parent).unwrap(),
+            crate::attention::TaskAttention::Finished
+        );
+    }
+    let attention_tasks = mcp_attention_tasks(&service).await;
+    assert!(
+        attention_tasks
+            .iter()
+            .all(|task| task["identity"]["id"] != PARENT),
+        "cleanly settled terminal batch should not appear in attention_list: {attention_tasks:?}"
+    );
+    server.abort();
+    forge_server.abort();
+}
+
+#[tokio::test]
+async fn terminal_shard_with_foreign_thread_binding_parks_once_without_retrying() {
+    let (_home, service, ids) = fixture(1, 1, 1, false).await;
+    let id = ids[0].clone();
+    let project = service.fixture().clone();
+    let worker = Box::pin(cancel_shard_with_worker(&service, &id)).await;
+
+    // Put the shard's worker thread on a genuinely foreign project and checkout.
+    service.host.fixture_held_shell(&json!({
+        "kind": "snapshot",
+        "snapshot": {
+            "snapshotSequence": 5,
+            "projects": [{"id": project.host_project, "workspaceRoot": project.checkout}],
+            "threads": [{
+                "id": worker,
+                "projectId": "foreign-project",
+                "worktreePath": "/foreign/ns-other",
+                "branch": "ns-other",
+                "updatedAt": "2026-12-07T10:00:00Z",
+                "status": "idle",
+                "activeRunId": null,
+                "pendingRuntimeRequest": null,
+                "pendingBackgroundTasks": []
+            }],
+            "archivedThreads": []
+        }
+    }));
+
+    {
+        let mut state = service.state.lock().await;
+        state.schedule.wake(
+            &id,
+            tokio::time::Instant::now(),
+            crate::schedule::Priority::Closeout,
+        );
+    }
+    let outcomes = service.pass().await.unwrap();
+    assert!(outcomes.iter().any(|outcome| {
+        outcome.task == id
+            && matches!(
+                outcome.result,
+                Err(ServiceError::Host(nucleus_hosts::HostError::Binding))
+            )
+    }));
+
+    let mut state = service.state.lock().await;
+    assert_eq!(
+        state.wait_reason(&id),
+        Some(WaitReason::ParentBindingBlocked)
+    );
+    assert!(matches!(
+        state.wait_detail(&id),
+        Some(crate::WaitDetail::Archive(message))
+            if message.contains("the host thread does not match the configured project and checkout")
+    ));
+    let shard_row = service.lookup(&state, &id).unwrap();
+    let parent_row = service.lookup(&state, PARENT).unwrap();
+    assert_eq!(shard_row.task.phase(), Phase::Cancelled);
+    assert_eq!(parent_row.task.phase(), Phase::Cancelled);
+    assert_eq!(
+        state.task_attention(&shard_row).unwrap(),
+        crate::attention::TaskAttention::Attention
+    );
+    assert_eq!(
+        state.task_attention(&parent_row).unwrap(),
+        crate::attention::TaskAttention::Attention
+    );
+    let shards = crate::batch::shards(&state, PARENT).unwrap();
+    assert_eq!(shards.len(), 1);
+    assert_eq!(
+        serde_json::to_value(&shards[0]).unwrap()["waitReason"],
+        "parent_binding_blocked"
+    );
+    // Parked: due() is None and subsequent archive scans do not re-wake it.
+    assert_eq!(state.schedule.due(&id), None);
+    let crate::State {
+        store,
+        schedule,
+        capacity_waiters,
+        ..
+    } = &mut *state;
+    schedule.seed(
+        store,
+        tokio::time::Instant::now() + std::time::Duration::from_mins(2),
+        capacity_waiters,
+    );
+    assert_eq!(schedule.due(&id), None);
+    drop(state);
+
+    let attention_tasks = mcp_attention_tasks(&service).await;
+    let listed = attention_tasks
+        .iter()
+        .find(|task| task["identity"]["id"] == PARENT)
+        .unwrap_or_else(|| {
+            panic!("blocked terminal batch should appear in attention_list: {attention_tasks:?}")
+        });
+    assert_eq!(listed["phase"], "cancelled");
+    assert_eq!(listed["attention"], "attention");
+}

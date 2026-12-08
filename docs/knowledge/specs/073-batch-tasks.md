@@ -243,6 +243,11 @@ The engine updates the shard, its execution state and the parent phase in the
 same transaction. Each shard owns a per-shard T3 parent thread bound to its
 shard worktree and branch, and delegates its role turns under that parent
 without a `workspaceStrategy` override so T3 inherits the shard checkout.
+Terminal shard closeout also accepts legacy stored role threads bound to the
+old shared batch-parent directory so pre-per-shard terminal shards finish
+archiving and checkout retirement cleanly; any remaining terminal thread
+binding mismatch parks once under `ParentBindingBlocked` instead of retrying
+every housekeeping pass.
 A run that stays in T3 `preparing` past the startup bound surfaces as
 `Stalled while preparing`, revokes and interrupts the run, and counts each
 recovery against the per-cause 3-attempt bound in

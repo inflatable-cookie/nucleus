@@ -3402,3 +3402,122 @@ async fn preparing_run_stalls_past_bound_and_interrupts_on_stop() {
     );
     server.await.unwrap();
 }
+
+fn legacy_shell_row(
+    id: &str,
+    binding: &Binding,
+    branch: Option<&str>,
+    archived: Option<&str>,
+) -> Value {
+    json!({
+        "id": id, "projectId": binding.project_id, "worktreePath": binding.worktree_path,
+        "branch": branch, "updatedAt": "2026-12-07T10:00:00Z", "archivedAt": archived,
+        "status": "idle", "activeRunId": null,
+        "pendingRuntimeRequest": null, "pendingBackgroundTasks": []
+    })
+}
+
+fn legacy_shard_bindings() -> (Binding, Binding, Binding) {
+    let shard = Binding {
+        project_id: "fixture-project".into(),
+        worktree_path: "/fixture/ns-batch/s0".into(),
+        branch: "ns-batch-s0".into(),
+    };
+    let legacy_parent = Binding {
+        project_id: shard.project_id.clone(),
+        worktree_path: "/fixture/ns-batch".into(),
+        branch: "ns-batch".into(),
+    };
+    let foreign = Binding {
+        project_id: "other-project".into(),
+        worktree_path: "/other/ns-other".into(),
+        branch: "ns-other".into(),
+    };
+    (shard, legacy_parent, foreign)
+}
+
+#[tokio::test]
+async fn legacy_batch_parent_role_threads_archive_and_pass_quiet_checkout() {
+    let (shard, legacy_parent, foreign) = legacy_shard_bindings();
+    let shard_parent = crate::parent_thread(Path::new(&shard.worktree_path));
+    let archived_worker = legacy_shell_row(
+        THREAD,
+        &legacy_parent,
+        Some(&legacy_parent.branch),
+        Some("2026-12-07T10:05:00Z"),
+    );
+    let (host, native) = server(vec![
+        ("orchestration.dispatchCommand", Response::Success),
+        ("orchestration.dispatchCommand", Response::Success),
+        (
+            "orchestration.getArchivedShellSnapshot",
+            Response::Value(json!({"snapshotSequence": 24, "threads": [archived_worker]})),
+        ),
+        (
+            "orchestration.subscribeThread",
+            missing_thread(&shard_parent),
+        ),
+    ])
+    .await;
+    host.rpc.fixture_shell(&json!({
+        "kind": "snapshot",
+        "snapshot": {
+            "snapshotSequence": 20, "projects": [], "archivedThreads": [],
+            "threads": [
+                legacy_shell_row(THREAD, &legacy_parent, Some(&legacy_parent.branch), None),
+                legacy_shell_row("legacy-rotated", &legacy_parent, None, None),
+                legacy_shell_row("foreign-worker", &foreign, Some(&foreign.branch), None)
+            ]
+        }
+    }));
+
+    let prepare_legacy = || {
+        host.prepare_archive_with_rotations(
+            &shard,
+            Some(&legacy_parent),
+            None,
+            Some(THREAD),
+            ["legacy-rotated"],
+        )
+    };
+    assert!(matches!(
+        host.prepare_archive_with_rotations(&shard, None, None, Some(THREAD), ["legacy-rotated"]),
+        Err(HostError::Binding)
+    ));
+    assert!(matches!(
+        host.prepare_archive_with_rotations(
+            &shard,
+            Some(&legacy_parent),
+            None,
+            Some("foreign-worker"),
+            std::iter::empty(),
+        ),
+        Err(HostError::Binding)
+    ));
+    for (sequence, removed) in [(21, THREAD), (22, "legacy-rotated")] {
+        let crate::DoneArchive::Write(write) = prepare_legacy().unwrap() else {
+            panic!("expected archive write for {removed}");
+        };
+        assert!(host.write_archive(write, || true).await.unwrap());
+        host.rpc.fixture_shell(
+            &json!({"kind": "thread.removed", "sequence": sequence, "threadId": removed}),
+        );
+    }
+    assert!(matches!(prepare_legacy(), Ok(crate::DoneArchive::Finished)));
+    host.rpc.fixture_shell(&json!({
+        "kind": "thread.updated", "sequence": 23,
+        "thread": legacy_shell_row(&shard_parent, &legacy_parent, Some(&legacy_parent.branch), None)
+    }));
+    assert!(matches!(prepare_legacy(), Err(HostError::Binding)));
+    host.rpc.fixture_shell(
+        &json!({"kind": "thread.removed", "sequence": 24, "threadId": shard_parent}),
+    );
+
+    let (task, _, _) = reserve(shard.clone());
+    assert!(
+        host.prepare_quiet_checkout_with_legacy(&shard, Some(&legacy_parent), &task, &[])
+            .await
+            .is_ok()
+    );
+    let _ = native.await.unwrap();
+}
