@@ -105,11 +105,13 @@ impl NoticeFixture {
         let (messages, runs) = self.projection(id);
         json!({"kind": "snapshot", "snapshotSequence": 16, "projection": {"thread": {
             "id": id, "projectId": project,
+            "worktreePath": launched.map(|launch| &launch["workspaceStrategy"]["worktreePath"]),
+            "branch": launched.map(|launch| &launch["workspaceStrategy"]["branch"]),
             "archivedAt": (id == "closed" || (id == "alpha-planner" && archived) || self.archived_threads.contains(id)).then_some("2026-11-23T18:10:00Z"),
             "parentThreadId": (id == "child" || id == "worker-thread").then_some("parent"),
             "providerInstanceId": provider,
             "settledAt": self.settled.then_some("2026-11-23T18:10:00Z"),
-        }, "messages": messages, "runs": runs}})
+        }, "messages": messages, "runs": runs, "runtimeRequests": []}})
     }
 
     pub(super) fn launch(&mut self, request: &Value) -> Value {
@@ -150,6 +152,9 @@ impl NoticeFixture {
         let reply = if payload["type"] == "thread.unsettle" {
             self.controls.push(payload);
             self.settled = false;
+            json!({"_tag": "Success", "value": {"sequence": 17}})
+        } else if payload["type"] == "run.interrupt" {
+            self.controls.push(payload);
             json!({"_tag": "Success", "value": {"sequence": 17}})
         } else {
             assert_eq!(payload["type"], "message.dispatch");

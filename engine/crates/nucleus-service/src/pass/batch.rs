@@ -13,7 +13,7 @@ use nucleus_core::{
     RunState, Verdict, WaitReason, Workspace,
 };
 use nucleus_hosts::TaskHost;
-use nucleus_store::{StoreError, TaskRow};
+use nucleus_store::{DispatchMode, StoreError, TaskRow};
 use nucleus_work::{Checkout, Retirement};
 
 use super::RetireMode;
@@ -369,18 +369,23 @@ impl Service {
         run: &Run,
     ) -> Result<Action, ServiceError> {
         let task = &row.task;
-        let (seen, error, _) = self.read_current_run(row, run, host).await?;
+        let observed = self.read_current_run(row, run, host).await;
+        let mut observation = Observation {
+            host: Observed::Unknown,
+            workspace: Observed::Unknown,
+            forge: Observed::Known(Forge::Absent),
+        };
+        if self.dispatch_mode().await == DispatchMode::Stopped {
+            return Box::pin(self.stop_run(row, checkout, observation, host)).await;
+        }
+        let (seen, error, _) = observed?;
         if let Some(error) = error {
             return Err(error.into());
         }
         let Some(state) = exact_state(run, &seen) else {
             return Ok(Action::Wait(WaitReason::HostUnknown));
         };
-        let observation = Observation {
-            host: seen,
-            workspace: Observed::Unknown,
-            forge: Observed::Known(Forge::Absent),
-        };
+        observation.host = seen;
         if state == RunState::PreparingStalled {
             return Box::pin(self.stop_stalled_run(row, checkout, observation, host)).await;
         }

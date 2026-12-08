@@ -2,7 +2,9 @@ use super::*;
 
 use std::os::unix::fs::PermissionsExt;
 
-use nucleus_store::{DispatchMode, DispatchSettings};
+use nucleus_core::{Action, Forge, Identity, Observed, Phase, WaitReason};
+use nucleus_hosts::{Dispatch, RoleProfile, RunRequest};
+use nucleus_store::{DispatchMode, DispatchSettings, TaskRow};
 
 const SETTINGS: &str = "/v1/settings/dispatch";
 const CHANGE: &str = "/v1/planner/settings/dispatch";
@@ -134,12 +136,16 @@ async fn hold_run(registry: &Registry) {
     let (mut holder, _, _) = crate::tests::reservation("holder", Entry::Brief, &head);
     let instance = holder.run().unwrap().launch().instance.clone();
     holder.record_send(&instance, 1).unwrap();
+    store_held_run(registry, &holder).await;
+}
+
+async fn store_held_run(registry: &Registry, holder: &Task) {
     let later = tokio::time::Instant::now() + Duration::from_hours(1);
     let mut state = registry.service.state.lock().await;
     state
         .store
         .create_with_facts(
-            &holder,
+            holder,
             &event("fixture"),
             nucleus_store::TaskAdmissionFacts::default(),
         )
@@ -147,6 +153,102 @@ async fn hold_run(registry: &Registry) {
     state
         .schedule
         .wake("holder", later, crate::schedule::Priority::Refresh);
+}
+
+async fn hold_running_run(registry: &Registry) -> TaskRow {
+    let service = &registry.service;
+    let identity = Identity {
+        id: "holder".into(),
+        reference: "holder".into(),
+        repository: ALPHA_REPO.into(),
+        base: "main".into(),
+        entry: Entry::Brief,
+        origin_thread: None,
+    };
+    let route = service.ensure_project_route(&identity).await.unwrap();
+    let worktrees = service.worktrees();
+    let checkout = worktrees
+        .registered(&route.checkout, ALPHA_REPO, &identity.id)
+        .unwrap();
+    let head = git(&route.checkout, &["rev-parse", "HEAD"])
+        .parse()
+        .unwrap();
+    let observation = Observation {
+        host: Observed::Unknown,
+        forge: Observed::Known(Forge::Absent),
+        workspace: Observed::Known(checkout.allocate(&head).unwrap()),
+    };
+    let mut task = Task::new_report_only(identity, BRIEF.into(), route.project_id.clone(), None);
+    assert_eq!(
+        task.reconcile(&observation),
+        Action::Advance(Phase::Working)
+    );
+    let instance = task.next_launch_instance().unwrap();
+    let inputs = RunRequest {
+        binding: route.binding(&checkout).unwrap(),
+        dispatch: Dispatch::Create {
+            title: "Held fixture".into(),
+            profile: RoleProfile {
+                instance_id: "codex".into(),
+                model: "fixture".into(),
+                runtime_mode: "auto".into(),
+                options: Vec::new(),
+            },
+        },
+        parent: None,
+        text: "Fixture assignment".into(),
+    }
+    .inputs(&instance, "thread:holder".into(), 1)
+    .unwrap();
+    let wire: Value = serde_json::from_str(&inputs.input).unwrap();
+    task.reserve_grouped_launch(&observation, inputs, &[3; 32], None, "fixture-group".into())
+        .unwrap();
+    task.record_send(&instance, 2).unwrap();
+    {
+        let mut native = registry.notices.lock().unwrap();
+        let launch = &wire["payload"];
+        native.launches.push(launch.clone());
+        native.started = true;
+        native.sends.push(json!({
+            "threadId": launch["threadId"], "messageId": launch["initialMessage"]["messageId"],
+            "accepted": true,
+        }));
+    }
+    store_held_run(registry, &task).await;
+    service.task("holder").await.unwrap()
+}
+
+async fn assert_running_run_stopped(registry: &Registry, before: &TaskRow) {
+    let service = &registry.service;
+    let outcomes = tokio::time::timeout(
+        Duration::from_secs(10),
+        service.pass_with_host(&service.host.fixture_pass()),
+    )
+    .await
+    .expect("Stop wakes a scheduler pass")
+    .unwrap();
+    let outcome = outcomes
+        .iter()
+        .find(|outcome| outcome.task == "holder")
+        .unwrap();
+    assert_eq!(
+        *outcome.result.as_ref().unwrap(),
+        Action::Wait(WaitReason::Stopping)
+    );
+    let after = service.task("holder").await.unwrap();
+    let prior = before.task.run().unwrap();
+    let revoked = after.task.run().unwrap();
+    assert_eq!(after.version, before.version + 1);
+    assert!(revoked.revoked());
+    assert_eq!(revoked.launch().instance, prior.launch().instance);
+    assert_eq!(revoked.last_send_at_ms(), prior.last_send_at_ms());
+    assert_eq!(
+        registry.notices.lock().unwrap().controls,
+        [json!({
+            "type": "run.interrupt", "commandId": format!("{}-run.interrupt", prior.launch().instance),
+            "threadId": prior.launch().thread, "runId": "notice-run",
+        })]
+    );
 }
 
 async fn run_is_woken(registry: &Registry) -> bool {
@@ -186,13 +288,22 @@ async fn assert_incomplete(response: Response) {
 async fn a_planner_stop_wakes_held_runs() {
     let registry = registry().await;
     registry.enroll(PLANNER).await;
-    hold_run(&registry).await;
+    let before = hold_running_run(&registry).await;
+    let service = &registry.service;
+    assert_eq!(
+        Box::pin(service.advance(&before, &service.host.fixture_pass()))
+            .await
+            .unwrap(),
+        Action::Wait(WaitReason::Running),
+    );
+    assert!(!run_is_woken(&registry).await);
     let revision = read(&registry, SETTINGS).await["revision"].clone();
     let stop = json!({"mode": "stopped"});
     let response = change(&registry, PLANNER, &revision, stop.clone()).await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(saved(&registry).mode, DispatchMode::Stopped);
     assert!(run_is_woken(&registry).await);
+    assert_running_run_stopped(&registry, &before).await;
     assert_eq!(audit(&registry).await, [(stop, "applied".to_owned())]);
 }
 
@@ -229,7 +340,7 @@ async fn the_scheduler_delivers_an_owed_stop_including_after_a_restart() {
     for restart in [false, true] {
         let mut registry = registry().await;
         registry.enroll(PLANNER).await;
-        hold_run(&registry).await;
+        let before = hold_running_run(&registry).await;
         let revision = read(&registry, SETTINGS).await["revision"].clone();
         rename_column(&registry, "run", "hidden_run");
         let stop = json!({"mode": "stopped"});
@@ -238,9 +349,14 @@ async fn the_scheduler_delivers_an_owed_stop_including_after_a_restart() {
         rename_column(&registry, "hidden_run", "run");
         if restart {
             registry = registry.reopen();
+            assert_eq!(
+                published(&registry).await.unwrap().mode,
+                DispatchMode::Stopped
+            );
+            assert_eq!(registry.service.task("holder").await.unwrap(), before);
         }
 
-        assert!(schedule(&registry).await);
+        assert_running_run_stopped(&registry, &before).await;
         assert!(!registry.service.state.lock().await.stop_owed);
         let actions = json_body(get_as(&registry.api, ACTIONS, &BOARD_KEY).await).await;
         assert_eq!(actions[0]["outcome"], "incomplete", "restart: {restart}");

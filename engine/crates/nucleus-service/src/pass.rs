@@ -271,6 +271,7 @@ enum SendAttempt {
     Deferred,
     Prerequisite,
     Allowance,
+    Stopped,
     Wait(WaitReason),
     Sent(Box<(TaskRow, SendOutcome, bool)>),
 }
@@ -669,7 +670,10 @@ impl Service {
             {
                 return Box::pin(self.advance_batch_wave(row, shard, &checkout, host, run)).await;
             }
-            if task.phase() == Phase::Closing && task.pull_request().is_none() {
+            if task.phase() == Phase::Closing
+                && task.pull_request().is_none()
+                && task.run().is_none()
+            {
                 return Box::pin(self.close_empty_batch_shard(row, shard, &checkout, &route, host))
                     .await;
             }
@@ -680,9 +684,14 @@ impl Service {
                 .filter(|run| !run.revoked() && run.report().is_some())
             && self.dispatch_mode().await != DispatchMode::Stopped
         {
-            match Box::pin(self.observe_batch_report_settlement(row, run, host)).await? {
-                ControlFlow::Continue(seen) => seen,
-                ControlFlow::Break(wait) => return Ok(Action::Wait(wait)),
+            let settlement = Box::pin(self.observe_batch_report_settlement(row, run, host)).await;
+            if self.dispatch_mode().await == DispatchMode::Stopped {
+                Observed::Unknown
+            } else {
+                match settlement? {
+                    ControlFlow::Continue(seen) => seen,
+                    ControlFlow::Break(wait) => return Ok(Action::Wait(wait)),
+                }
             }
         } else {
             Observed::Unknown
@@ -690,6 +699,7 @@ impl Service {
         let run_host = if let Some(run) = task
             .run()
             .filter(|run| !run.revoked() && run.report().is_none())
+            && self.dispatch_mode().await != DispatchMode::Stopped
         {
             let (state, error, limit) = self.read_current_run(row, run, host).await?;
             if !forge_requested
@@ -698,7 +708,9 @@ impl Service {
                 && let Some(wait) = waiting_on_run(task, &state, error)
             {
                 self.observe_commands(row, &Observed::Unknown).await?;
-                return wait.map_err(ServiceError::Host);
+                if self.dispatch_mode().await != DispatchMode::Stopped {
+                    return wait.map_err(ServiceError::Host);
+                }
             }
             Some((state, error, limit))
         } else {
@@ -744,7 +756,11 @@ impl Service {
                 seen(workspace.as_ref().cloned())
             },
         };
-        // The operator's global stop and stalled preparing runs settle through stop custody too.
+        if task.run().is_some_and(nucleus_core::Run::revoked)
+            || (task.run().is_some() && self.dispatch_mode().await == DispatchMode::Stopped)
+        {
+            return Box::pin(self.stop_run(row, &checkout, observation, host)).await;
+        }
         let preparing_stalled = run_host
             .as_ref()
             .and_then(|(seen, _, _)| {
@@ -761,11 +777,6 @@ impl Service {
             .is_some();
         if preparing_stalled {
             return Box::pin(self.stop_stalled_run(row, &checkout, observation, host)).await;
-        }
-        if task.run().is_some_and(nucleus_core::Run::revoked)
-            || (task.run().is_some() && self.dispatch_mode().await == DispatchMode::Stopped)
-        {
-            return Box::pin(self.stop_run(row, &checkout, observation, host)).await;
         }
         let workspace = match workspace {
             Err(error) if crate::volume::busy(&error) => return Err(error.into()),
@@ -851,6 +862,9 @@ impl Service {
                     observation.host = host_state;
                 }
                 if let Some(wait) = dirty_review_wait(run, &observation.host) {
+                    if self.dispatch_mode().await == DispatchMode::Stopped {
+                        return Box::pin(self.stop_run(row, &checkout, observation, host)).await;
+                    }
                     return Ok(Action::Wait(wait));
                 }
             }
@@ -2400,6 +2414,9 @@ impl Service {
             SendAttempt::Sent(sent) => *sent,
             SendAttempt::Allowance => return Ok(Action::Wait(WaitReason::Question)),
             SendAttempt::Prerequisite => return Ok(Action::Wait(WaitReason::Prerequisite)),
+            SendAttempt::Stopped => {
+                return Box::pin(self.stop_run(row, checkout, observation, host)).await;
+            }
             SendAttempt::Wait(wait) => return Ok(Action::Wait(wait)),
             SendAttempt::Deferred => {
                 return Ok(self
@@ -2485,7 +2502,11 @@ impl Service {
         self.storage.database().verify()?;
         let (mut sent, dispatch) = {
             let mut state = self.state.lock().await;
-            let run = task.run().ok_or(ServiceError::Input)?;
+            // Stop and the possible send commit under the same lock. Revoked
+            // runs can still replay the exact request to settle old delivery.
+            if !run.revoked() && state.dispatch_mode() == DispatchMode::Stopped {
+                return Ok(SendAttempt::Stopped);
+            }
             if run.last_send_at_ms().is_none()
                 && state.store.dependency_blocked(&task.identity().id)?
             {
