@@ -1,11 +1,18 @@
-use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use futures_util::{
     FutureExt,
     future::{BoxFuture, Shared},
 };
 use nucleus_hosts::{HostError, PlannerIdentity, RepositoryProject, T3, ThreadHint};
-use nucleus_store::{ProjectSettings, Projects, RepositorySettings, SettingsFile, StorageError};
+use nucleus_store::{
+    ProjectSettings, Projects, RepositorySettings, SettingsFile, SettingsSnapshot, StorageError,
+};
 use sha2::{Digest, Sha256};
 use tokio::{
     sync::{Notify, RwLock, Semaphore, watch},
@@ -31,7 +38,26 @@ const CHANGED_IDENTITY: &str =
 type Verification = Shared<BoxFuture<'static, Result<(), EnrollmentFailure>>>;
 
 #[derive(Default)]
-pub(super) struct EnrollmentCache(HashMap<String, Contact>);
+pub(super) struct EnrollmentCache(
+    HashMap<String, Contact>,
+    #[cfg(test)] pub(crate) EnrollmentWriteHooks,
+);
+
+#[cfg(test)]
+type PublicationFailureHook = Box<dyn FnOnce(&SettingsFile) -> StorageError + Send>;
+
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct EnrollmentWriteHooks {
+    pub(crate) pause: Option<EnrollmentWritePause>,
+    pub(crate) publication_failure: Option<PublicationFailureHook>,
+}
+
+#[cfg(test)]
+pub(crate) struct EnrollmentWritePause {
+    pub(crate) entered: tokio::sync::oneshot::Sender<()>,
+    pub(crate) release: tokio::sync::oneshot::Receiver<()>,
+}
 
 enum Contact {
     Checking {
@@ -761,10 +787,13 @@ impl EnrollmentAttempt {
             Some(Contact::Checking { observed, .. }) => observed,
             _ => None,
         };
+        let reopened = matches!(observed, Some(EnrollmentHint::Reopened));
+        // A reopen or an epoch change invalidates the proof. The waiting request
+        // still receives a storage failure before another request can verify again.
         let result = if matches!(observed, Some(EnrollmentHint::Closed)) {
             Err(EnrollmentFailure::Refused(CLOSED_THREAD))
-        } else if matches!(observed, Some(EnrollmentHint::Reopened))
-            || state.planner_authority_epoch != epoch
+        } else if (reopened || state.planner_authority_epoch != epoch)
+            && !matches!(&result, Err(ServiceError::Settings(_)))
         {
             Err(EnrollmentFailure::AuthorityChanged)
         } else {
@@ -776,14 +805,16 @@ impl EnrollmentAttempt {
             if binding.is_some() && state.enrolled_planners.remove(&actor).is_some() {
                 self.wakes.routes_changed(&mut state);
             }
-            state.enrollment_cache.0.insert(
-                actor,
-                Contact::Failed {
-                    epoch,
-                    until: Instant::now() + RETRY_DELAY,
-                    failure,
-                },
-            );
+            if !reopened {
+                state.enrollment_cache.0.insert(
+                    actor,
+                    Contact::Failed {
+                        epoch,
+                        until: Instant::now() + RETRY_DELAY,
+                        failure,
+                    },
+                );
+            }
         }
         result
     }
@@ -930,40 +961,8 @@ impl EnrollmentAttempt {
     ) -> Result<(), ServiceError> {
         let _projects = self.project_writes.write().await;
         let mut state = timing.lock_state(&self.state).await;
-        if let Some(Contact::Checking {
-            observed: Some(observed),
-            ..
-        }) = state.enrollment_cache.0.get(&planner.id)
-        {
-            let changed = match observed {
-                EnrollmentHint::Closed => {
-                    return Err(ServiceError::PlannerEnrollmentRefused(CLOSED_THREAD));
-                }
-                EnrollmentHint::Reopened => true,
-                EnrollmentHint::Identity(hint) => hint.is_identity_change(Some(&planner)),
-            };
-            if changed {
-                return Err(ServiceError::PlannerEnrollmentUnavailable(CHANGED_IDENTITY));
-            }
-        }
-        if state.planner_authority_epoch != epoch
-            || state.planner_binding(&planner.id).as_ref() != binding
-            || repository.as_ref().is_some_and(|repo| {
-                !self
-                    .host
-                    .cached_project(&planner.project_id)
-                    .is_ok_and(|project| std::path::Path::new(&project.root) == repo.path)
-            })
-        {
-            return Err(ServiceError::PlannerEnrollmentUnavailable(
-                "The T3 project or planner proof changed during verification. Retry shortly.",
-            ));
-        }
-        if state.store.is_task_role_thread(&planner.id)? {
-            return Err(ServiceError::PlannerEnrollmentRefused(
-                "A task role cannot enroll as a project planner.",
-            ));
-        }
+        let checkout = repository.as_ref().map(|repo| repo.path.as_path());
+        self.check_enrollment_proof(&state, epoch, &planner, binding, checkout)?;
         let Some(repository) = repository else {
             state.record_enrollment(planner, None);
             return Ok(());
@@ -989,20 +988,18 @@ impl EnrollmentAttempt {
             }
             return Ok(());
         }
-        let file = self.settings.clone();
+        drop(state);
+        let checkout = repository.path.clone();
         let actor = planner.id.clone();
-        let (snapshot, changed) = tokio::task::spawn_blocking(move || {
-            let revision = file.read::<Projects>()?.revision;
-            file.edit(&revision, move |projects| {
-                register(projects, repository, actor)
-            })
-        })
-        .await
-        .map_err(|_| {
-            ServiceError::PlannerEnrollmentUnavailable(
-                "Nucleus could not save the Projects binding. Retry shortly.",
+        let (mut state, snapshot, changed) = self
+            .write_projects(
+                timing,
+                |state| {
+                    self.check_enrollment_proof(state, epoch, &planner, binding, Some(&checkout))
+                },
+                move |projects| register(projects, repository, actor),
             )
-        })??;
+            .await?;
         state.settings.projects = Some(snapshot.value);
         let binding = state
             .planner_binding(&planner.id)
@@ -1016,6 +1013,51 @@ impl EnrollmentAttempt {
         Ok(())
     }
 
+    fn check_enrollment_proof(
+        &self,
+        state: &State,
+        epoch: u64,
+        planner: &PlannerIdentity,
+        binding: Option<&PlannerBinding>,
+        checkout: Option<&Path>,
+    ) -> Result<(), ServiceError> {
+        if let Some(Contact::Checking {
+            observed: Some(observed),
+            ..
+        }) = state.enrollment_cache.0.get(&planner.id)
+        {
+            let changed = match observed {
+                EnrollmentHint::Closed => {
+                    return Err(ServiceError::PlannerEnrollmentRefused(CLOSED_THREAD));
+                }
+                EnrollmentHint::Reopened => true,
+                EnrollmentHint::Identity(hint) => hint.is_identity_change(Some(planner)),
+            };
+            if changed {
+                return Err(ServiceError::PlannerEnrollmentUnavailable(CHANGED_IDENTITY));
+            }
+        }
+        if state.planner_authority_epoch != epoch
+            || state.planner_binding(&planner.id).as_ref() != binding
+            || checkout.is_some_and(|checkout| {
+                !self
+                    .host
+                    .cached_project(&planner.project_id)
+                    .is_ok_and(|project| Path::new(&project.root) == checkout)
+            })
+        {
+            return Err(ServiceError::PlannerEnrollmentUnavailable(
+                "The T3 project or planner proof changed during verification. Retry shortly.",
+            ));
+        }
+        if state.store.is_task_role_thread(&planner.id)? {
+            return Err(ServiceError::PlannerEnrollmentRefused(
+                "A task role cannot enroll as a project planner.",
+            ));
+        }
+        Ok(())
+    }
+
     async fn revoke_planner(
         &self,
         epoch: u64,
@@ -1024,47 +1066,148 @@ impl EnrollmentAttempt {
         timing: &mut EnrollmentTiming,
     ) -> Result<(), ServiceError> {
         let _projects = self.project_writes.write().await;
-        let mut state = timing.lock_state(&self.state).await;
-        if state.planner_authority_epoch != epoch
-            || state.planner_binding(actor).as_ref() != Some(binding)
-            || matches!(
-                state.enrollment_cache.0.get(actor),
-                Some(Contact::Checking {
-                    observed: Some(_),
-                    ..
-                })
-            )
+        let check = |state: &State| {
+            if state.planner_authority_epoch != epoch
+                || state.planner_binding(actor).as_ref() != Some(binding)
+                || matches!(
+                    state.enrollment_cache.0.get(actor),
+                    Some(Contact::Checking {
+                        observed: Some(_),
+                        ..
+                    })
+                )
+            {
+                return Err(ServiceError::PlannerEnrollmentUnavailable(CHANGED_IDENTITY));
+            }
+            Ok(())
+        };
         {
-            return Err(HostError::Uncertain.into());
+            let mut state = timing.lock_state(&self.state).await;
+            check(&state)?;
+            if state.enrolled_planners.remove(actor).is_some() {
+                self.wakes.routes_changed(&mut state);
+            }
         }
-        let file = self.settings.clone();
-        let binding = binding.clone();
-        let actor = actor.to_owned();
-        let remove = actor.clone();
-        let (snapshot, _) = tokio::task::spawn_blocking(move || {
-            let revision = file.read::<Projects>()?.revision;
-            file.edit(&revision, |projects: &mut Projects| {
+        let saved_binding = binding.clone();
+        let remove = actor.to_owned();
+        let (mut state, snapshot, _) = self
+            .write_projects(timing, check, move |projects| {
                 if let Some(repo) =
                     projects
                         .projects
-                        .get_mut(&binding.project)
+                        .get_mut(&saved_binding.project)
                         .and_then(|project| {
                             project
                                 .repositories
                                 .iter_mut()
-                                .find(|repo| binding.matches(&binding.project, repo))
+                                .find(|repo| saved_binding.matches(&saved_binding.project, repo))
                         })
                 {
                     repo.planner_threads.retain(|thread| thread != &remove);
                 }
                 Ok(())
             })
+            .await?;
+        state.settings.projects = Some(snapshot.value);
+        self.wakes.settings_changed(&mut state);
+        Ok(())
+    }
+
+    /// The caller holds the project-write fence through disk and State publication.
+    async fn write_projects<'a>(
+        &'a self,
+        timing: &mut EnrollmentTiming,
+        check: impl FnOnce(&State) -> Result<(), ServiceError>,
+        patch: impl FnOnce(&mut Projects) -> Result<(), StorageError> + Send + 'static,
+    ) -> Result<
+        (
+            crate::diagnostics::StateGuard<'a>,
+            SettingsSnapshot<Projects>,
+            bool,
+        ),
+        ServiceError,
+    > {
+        #[cfg(test)]
+        let hooks = std::mem::take(&mut self.state.lock().await.enrollment_cache.1);
+        let file = self.settings.clone();
+        let (before, proposed, write) = tokio::task::spawn_blocking(move || {
+            let before = file.read::<Projects>()?;
+            let mut proposed = before.value.clone();
+            patch(&mut proposed)?;
+            let write = file.edit::<Projects>(&before.revision, |current| {
+                #[cfg(test)]
+                if let Some(pause) = hooks.pause {
+                    let _ = pause.entered.send(());
+                    let _ = pause.release.blocking_recv();
+                }
+                current.clone_from(&proposed);
+                Ok(())
+            });
+            #[cfg(test)]
+            let write = match (write, hooks.publication_failure) {
+                (Ok((_, true)), Some(fail)) => Err(fail(&file)),
+                (write, _) => write,
+            };
+            Ok::<_, StorageError>((before.value, proposed, write))
         })
         .await
         .map_err(|_| HostError::Uncertain)??;
-        state.settings.projects = Some(snapshot.value);
-        state.enrolled_planners.remove(&actor);
-        self.wakes.settings_changed(&mut state);
+
+        let (saved, changed) = match write {
+            Ok(saved) => saved,
+            Err(error) => {
+                if error.may_have_published() {
+                    self.restore_projects(before, proposed, timing).await?;
+                }
+                return Err(error.into());
+            }
+        };
+        let state = timing.lock_state(&self.state).await;
+        if let Err(error) = check(&state) {
+            drop(state);
+            if changed {
+                self.restore_projects(before, proposed, timing).await?;
+            }
+            return Err(error);
+        }
+        Ok((state, saved, changed))
+    }
+
+    async fn restore_projects(
+        &self,
+        before: Projects,
+        proposed: Projects,
+        timing: &mut EnrollmentTiming,
+    ) -> Result<(), ServiceError> {
+        // Longhorn can report a directory sync failure after replacing the file.
+        // Restore only this write, and reconcile from disk if it cannot be undone.
+        let file = self.settings.clone();
+        let failed_restore = tokio::task::spawn_blocking(move || {
+            let result = file.read::<Projects>().and_then(|current| {
+                if current.value != proposed {
+                    return Err(StorageError::SettingsConflict);
+                }
+                file.edit(&current.revision, |value| {
+                    *value = before;
+                    Ok(())
+                })?;
+                Ok(())
+            });
+            result
+                .err()
+                .map(|error| (error, file.read::<Projects>().ok().map(|saved| saved.value)))
+        })
+        .await
+        .map_err(|_| HostError::Uncertain)?;
+        if let Some((error, projects)) = failed_restore {
+            let mut state = timing.lock_state(&self.state).await;
+            if state.settings.projects != projects {
+                state.settings.projects = projects;
+                state.invalidate_planner_authority();
+                self.wakes.settings_changed(&mut state);
+            }
+            return Err(error.into());
+        }
         Ok(())
     }
 }
