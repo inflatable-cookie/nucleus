@@ -148,7 +148,7 @@ impl T3 {
         };
         Self::verify_inbox_thread(target, &thread)?;
         if project.is_none() {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         Ok((read_status(&thread)?, favicon(project)))
     }
@@ -198,7 +198,7 @@ impl T3 {
         };
         Self::verify_inbox_thread(target, &thread)?;
         if project.is_none() {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         let archived = !thread["archivedAt"].is_null();
         let pinned = pinned(&thread)?;
@@ -227,7 +227,7 @@ impl T3 {
             || !thread["parentThreadId"].is_null()
             || !thread["lineage"]["parentThreadId"].is_null()
         {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         Ok(())
     }
@@ -329,7 +329,7 @@ impl T3 {
                                 .and_then(|shell| shell.project(PROJECT))
                                 .is_some_and(|project| project.root == *root))
                 }) {
-                    return Err(HostError::Binding);
+                    return Err(HostError::binding());
                 }
                 if !self.rpc.claim_effect(&write.id) {
                     return Ok(false);
@@ -381,7 +381,7 @@ fn owned_inbox_project<'a>(shell: &'a Value, root: &str) -> Result<Option<&'a Va
         {
             Ok(None)
         }
-        _ => Err(HostError::Binding),
+        _ => Err(HostError::binding()),
     }
 }
 
@@ -399,7 +399,7 @@ fn favicon_write(
         return if desired.is_none() {
             Ok(None)
         } else {
-            Err(HostError::Binding)
+            Err(HostError::binding())
         };
     };
     if project["faviconPath"].as_str() == desired {

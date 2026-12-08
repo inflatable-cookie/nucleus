@@ -129,7 +129,7 @@ impl T3 {
             shell
                 .ok_or(HostError::Uncertain)?
                 .project(id)
-                .ok_or(HostError::Binding)
+                .ok_or(HostError::binding())
         })
     }
 
@@ -244,7 +244,7 @@ impl T3 {
                         shell
                             .and_then(|shell| target.row_in(shell))
                             .map(|row| row["title"] != title)
-                            .ok_or(HostError::Binding)
+                            .ok_or(HostError::binding())
                     })
                 },
             )

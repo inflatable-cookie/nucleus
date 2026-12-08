@@ -134,8 +134,8 @@ pub enum HostError {
     RoleReplyPending { until: tokio::time::Instant },
     #[error("the host reply could not be confirmed")]
     Protocol,
-    #[error("the host thread does not match the configured project and checkout")]
-    Binding,
+    #[error("the host thread does not match the configured project and checkout ({0})")]
+    Binding(&'static std::panic::Location<'static>),
     #[error("T3 task thread binding changed ({0})")]
     ParentBinding(&'static str),
     #[error("T3 could not confirm the task turn ({0})")]
@@ -162,6 +162,15 @@ pub enum HostError {
     AssignmentLimit,
     #[error("a process still occupies the task checkout or run scratch directory")]
     WorkspaceBusy,
+}
+
+impl HostError {
+    /// Constructs a binding error tagged with the caller's source location.
+    #[track_caller]
+    #[must_use]
+    pub const fn binding() -> Self {
+        Self::Binding(std::panic::Location::caller())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,7 +259,7 @@ impl ReplayAuthorization {
     /// # Errors
     /// Returns an error if the run or its delivery state changed after authorization.
     pub fn record(self, task: &mut nucleus_core::Task) -> Result<RunDispatch, HostError> {
-        let run = task.run().ok_or(HostError::Binding)?;
+        let run = task.run().ok_or(HostError::binding())?;
         if self.unarchive_fence.is_some()
             || run.launch().instance != self.instance
             || run.launch().input != self.input
@@ -258,10 +267,10 @@ impl ReplayAuthorization {
             || (!run.revoked() && run.report().is_some())
             || run.last_send_at_ms() != self.prior_send
         {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         task.record_send(&self.instance, clock_ms()?)
-            .map_err(|_| HostError::Binding)?;
+            .map_err(|_| HostError::binding())?;
         Ok(RunDispatch {
             instance: self.instance,
             thread: self.thread,
@@ -486,7 +495,7 @@ impl T3 {
                 || row["worktreePath"] != binding.worktree_path
                 || row["branch"] != binding.branch
             {
-                return Err(HostError::Binding);
+                return Err(HostError::binding());
             }
             match ShellCustody(&row).turn_activity() {
                 RowChildren::Active => Ok(false),
@@ -717,7 +726,7 @@ impl T3 {
     /// Returns an error when the project or snapshot cannot be verified.
     pub async fn check_project(&self, id: &str, root: &str) -> Result<(), HostError> {
         if self.registered_project(id).await?.root != root {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         Ok(())
     }
@@ -739,9 +748,9 @@ impl T3 {
         let project = matched
             .next()
             .and_then(RegisteredProject::read)
-            .ok_or(HostError::Binding)?;
+            .ok_or(HostError::binding())?;
         if matched.next().is_some() {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         Ok(project)
     }
@@ -863,7 +872,7 @@ impl T3 {
         if let (Some(thread), Some(parent)) = (&thread, &wire.parent)
             && !thread.belongs_to_parent(parent, false)
         {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         let state = match &thread {
             Some(thread)
@@ -1222,7 +1231,7 @@ impl TaskHost for T3Pass<'_> {
                 },
                 thread.clone(),
             ),
-            Launch::SendPrepared => return Err(HostError::Binding),
+            Launch::SendPrepared => return Err(HostError::binding()),
         };
         RunRequest {
             binding: request.binding,
@@ -1259,13 +1268,13 @@ impl TaskHost for T3Pass<'_> {
 
     async fn observe_run(&self, run: &Run, now_ms: u64) -> Result<RunObservation, HostError> {
         if run.revoked() {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         let wire = Wire::read(run)?;
         // A batch callback records the outcome while its child is still alive.
         // The shard keeps its slot until this exact turn settles.
         if run.report().is_some() && !wire.is_batch_shard() {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         if run.last_send_at_ms().is_none() && wire.assignment_too_large() {
             return Ok(assignment_rejected(run));
@@ -1409,7 +1418,7 @@ impl TaskHost for T3Pass<'_> {
                     .is_some_and(|thread| thread.matches_selection(selection))
             })
         {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         if state != RunState::ReadyToSend {
             return Err(HostError::Uncertain);
@@ -1450,7 +1459,7 @@ impl TaskHost for T3Pass<'_> {
     async fn write_control(&self, dispatch: ControlDispatch) -> Result<(), HostError> {
         let thread = dispatch.payload["threadId"]
             .as_str()
-            .ok_or(HostError::Binding)?
+            .ok_or(HostError::binding())?
             .to_owned();
         match self
             .host
@@ -1547,7 +1556,7 @@ impl TaskHost for T3Pass<'_> {
         mode: StopMode,
     ) -> Result<StopProgress, HostError> {
         if !run.revoked() {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         if run.last_send_at_ms().is_none() {
             return Ok(StopProgress::Settled(current(run, RunState::ReadyToSend)));
@@ -1558,7 +1567,7 @@ impl TaskHost for T3Pass<'_> {
         // bindings even if the repository later moved to another project. Live
         // non-terminal stops still require the current project and checkout binding.
         if mode != StopMode::Cancel && wire.binding != *expected {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         if run.rejected_awaiting_archive() {
             return self.observe_rejected_archive(run, &wire).await;
@@ -1878,6 +1887,17 @@ mod tests {
     use serde_json::value::to_raw_value;
 
     use super::*;
+
+    #[test]
+    fn binding_error_display_includes_caller_location() {
+        let line = line!() + 1;
+        let error = HostError::binding();
+        let display = error.to_string();
+        assert!(
+            display.contains(&format!("{}:{line}:", file!())),
+            "unexpected binding display: {display}"
+        );
+    }
 
     #[test]
     fn effect_defects_identify_only_the_rejected_reserved_command() {

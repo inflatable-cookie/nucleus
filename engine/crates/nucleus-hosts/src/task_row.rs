@@ -397,11 +397,11 @@ impl T3 {
                     }
                     let current = view
                         .and_then(|view| target.row_in(view))
-                        .ok_or(HostError::Binding)?;
+                        .ok_or(HostError::binding())?;
                     if target.thread() != thread
                         || !std::sync::Arc::ptr_eq(&current, target.marker())
                     {
-                        return Err(HostError::Binding);
+                        return Err(HostError::binding());
                     }
                     Ok(())
                 })

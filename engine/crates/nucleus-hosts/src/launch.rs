@@ -177,10 +177,10 @@ impl T3 {
     ) -> Result<LaunchInputs, HostError> {
         let prior = Wire::read(run)?;
         if prior.binding != *binding {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         let thread = run.launch().thread.clone();
-        let selection = prior.model_selection()?.ok_or(HostError::Binding)?;
+        let selection = prior.model_selection()?.ok_or(HostError::binding())?;
         let payload = continuation_payload(instance, &thread, text, &selection);
         let wire = Wire {
             selection: Some(selection),
@@ -326,7 +326,7 @@ impl Wire {
         }) || wire.parent.as_ref().is_some_and(|parent| {
             *parent != parent_thread(Path::new(&wire.parent_binding().worktree_path))
         }) {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         let message = wire.message_id(&launch.instance);
         let matches = match wire.method {
@@ -374,7 +374,7 @@ impl Wire {
         if matches && reminder_matches && payload["commandId"] == launch.instance {
             Ok(wire)
         } else {
-            Err(HostError::Binding)
+            Err(HostError::binding())
         }
     }
 }

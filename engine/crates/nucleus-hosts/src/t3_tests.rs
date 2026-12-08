@@ -445,7 +445,7 @@ async fn done_archive_uses_only_the_held_shell_and_skips_a_late_active_row() {
     foreign.project_id = "another-project".into();
     assert!(matches!(
         host.prepare_archive(&foreign, Some("reviewer"), Some("worker")),
-        Err(HostError::Binding)
+        Err(HostError::Binding(_))
     ));
     let prepare = || {
         host.prepare_archive(&binding, Some("reviewer"), Some("worker"))
@@ -621,7 +621,7 @@ async fn inbox_favicon_updates_only_the_fixed_project_and_uses_native_null_to_cl
     };
     assert!(matches!(
         host.prepare_inbox_favicon(&wrong, Some(icon)).await,
-        Err(HostError::Binding)
+        Err(HostError::Binding(_))
     ));
 
     let writes: Vec<Value> = requests
@@ -1278,7 +1278,7 @@ async fn a_hold_uses_the_shell_and_rechecks_binding_and_turn_at_the_wire() {
         .fixture_shell(&json!({"kind":"thread.updated","sequence":17,"thread":row}));
     assert!(matches!(
         host.write_parent(stale, |_| Ok(())).await,
-        Err(crate::ParentSendError::NotSent(HostError::Binding))
+        Err(crate::ParentSendError::NotSent(HostError::Binding(_)))
     ));
     row["providerInstanceId"] = json!("fixture-acp");
     row["status"] = json!("queued");
@@ -1973,7 +1973,7 @@ async fn cancellation_stop_uses_launch_binding_while_reconcile_stays_strict() {
             StopMode::Reconcile { archive: false },
         )
         .await,
-        Err(HostError::Binding)
+        Err(HostError::Binding(_))
     ));
 
     // Terminal cancel uses the launch-recorded binding and settles an absent thread.
@@ -2002,7 +2002,7 @@ async fn cancellation_stop_uses_launch_binding_while_reconcile_stays_strict() {
     assert!(matches!(
         pass.stop(run, &moved_binding, LATE_REPLY_MS + 1, StopMode::Cancel)
             .await,
-        Err(HostError::Binding)
+        Err(HostError::Binding(_))
     ));
     assert_eq!(calls.await.unwrap().len(), 3);
 }
@@ -2385,17 +2385,17 @@ async fn a_stored_continuation_without_a_model_selection_is_refused_before_any_h
         assert!(!crate::retained_worker_continuation(run));
         assert!(matches!(
             crate::launch_provider_instance(run),
-            Err(HostError::Binding)
+            Err(HostError::Binding(_))
         ));
         assert!(matches!(
             pass.authorize_send(run).await,
-            Err(HostError::Binding)
+            Err(HostError::Binding(_))
         ));
         task.record_send(&instance, 4).unwrap();
         assert!(matches!(
             pass.observe_run(task.run().unwrap(), crate::LATE_REPLY_MS + 5)
                 .await,
-            Err(HostError::Binding)
+            Err(HostError::Binding(_))
         ));
         let contacted =
             tokio::time::timeout(std::time::Duration::from_millis(100), listener.accept()).await;
@@ -2703,7 +2703,7 @@ async fn a_settled_recipient_gets_only_the_exact_recorded_notice() {
         .expect("same ID with different text");
     assert!(matches!(
         permit.record(&mut edited),
-        Err(HostError::Binding)
+        Err(HostError::Binding(_))
     ));
     assert_eq!(edited.last_send_at_ms, None);
     let permit = ready_notice(&client, &notice).await;
@@ -3632,7 +3632,7 @@ async fn legacy_batch_parent_role_threads_archive_and_pass_quiet_checkout() {
     };
     assert!(matches!(
         host.prepare_archive_with_rotations(&shard, None, None, Some(THREAD), ["legacy-rotated"]),
-        Err(HostError::Binding)
+        Err(HostError::Binding(_))
     ));
     assert!(matches!(
         host.prepare_archive_with_rotations(
@@ -3642,7 +3642,7 @@ async fn legacy_batch_parent_role_threads_archive_and_pass_quiet_checkout() {
             Some("foreign-worker"),
             std::iter::empty(),
         ),
-        Err(HostError::Binding)
+        Err(HostError::Binding(_))
     ));
     for (sequence, removed) in [(21, THREAD), (22, "legacy-rotated")] {
         let crate::DoneArchive::Write(write) = prepare_legacy().unwrap() else {
@@ -3658,7 +3658,7 @@ async fn legacy_batch_parent_role_threads_archive_and_pass_quiet_checkout() {
         "kind": "thread.updated", "sequence": 23,
         "thread": legacy_shell_row(&shard_parent, &legacy_parent, Some(&legacy_parent.branch), None)
     }));
-    assert!(matches!(prepare_legacy(), Err(HostError::Binding)));
+    assert!(matches!(prepare_legacy(), Err(HostError::Binding(_))));
     host.rpc.fixture_shell(
         &json!({"kind": "thread.removed", "sequence": 24, "threadId": shard_parent}),
     );

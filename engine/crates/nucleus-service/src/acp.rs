@@ -371,7 +371,7 @@ impl Service {
             parent_due(record)?;
             write.use_frozen(stored.write)?;
             if write.command_id() != Some(&record.command) {
-                return Err(HostError::Binding.into());
+                return Err(HostError::binding().into());
             }
         }
         let prior = prior.filter(|record| record.result == ParentResult::Pending);
@@ -485,7 +485,7 @@ impl Service {
         stored.stage = ParentStage::Blocked;
         let reason = cause.to_string();
         stored.block = Some(
-            if matches!(cause, HostError::Binding | HostError::ParentBinding(_)) {
+            if matches!(cause, HostError::Binding(_) | HostError::ParentBinding(_)) {
                 ParentBlock::Binding(reason.clone())
             } else {
                 ParentBlock::Observation(reason.clone())
