@@ -392,7 +392,9 @@ and the [pre-cutover service contract](https://github.com/inflatable-cookie/nucl
 ## Responsiveness
 
 The scheduler advances its active and archive scan cursors only after reading
-both pages. A failed read leaves both pages eligible for the next pass.
+both pages. A failed read leaves both pages eligible for the next pass. The
+active scan pages through actionable task states and outstanding prerequisite
+records in admission order, so its read cost stays flat as settled history grows.
 
 Read and render from local state. The scheduler owns bounded calls to T3 and
 GitHub. Per host, it shares a held shell and cached observations across tasks,
