@@ -580,8 +580,14 @@ impl Checkout<'_> {
         command
     }
 
-    pub(super) fn wait_for_registration_removal(&self, mut child: Child) -> Result<(), WorkError> {
+    pub(super) fn run_registration_removal(&self, mut command: Command) -> Result<(), WorkError> {
         let code = GitFailureCode::CommandUnavailable;
+        let mut child = command.spawn().map_err(|error| {
+            self.removal_error(GitFailure::Unavailable {
+                code,
+                detail: redact_git_detail(&self.worktrees.redactor, &error.to_string(), None),
+            })
+        })?;
         let mut detail = Vec::new();
         let status = wait_for_removal(&mut child, &mut detail, self.worktrees.git_timeout);
         if status.is_err() {
@@ -618,7 +624,7 @@ impl Checkout<'_> {
         }
     }
 
-    pub(super) fn removal_error(&self, source: GitFailure) -> WorkError {
+    fn removal_error(&self, source: GitFailure) -> WorkError {
         self.git_failure(
             &self.repository,
             GitOperation::Other,

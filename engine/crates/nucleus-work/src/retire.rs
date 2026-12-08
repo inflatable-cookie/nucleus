@@ -7,7 +7,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use longhorn_git_workspace::{GitFailure, GitFailureCode, WorktreeIdentity, redact_git_detail};
+use longhorn_git_workspace::{GitFailure, GitFailureCode, WorktreeIdentity};
 use nucleus_core::{Head, Workspace};
 use nucleus_store::CheckoutObject;
 
@@ -336,7 +336,7 @@ impl Checkout<'_> {
             Ok(path_stamp(common)?.map(|(device, inode, _, _)| (device, inode)))
         };
         let common_id = common_identity()?.ok_or(WorkError::WrongCheckout)?;
-        let mut command = self.registration_removal(common);
+        let command = self.registration_removal(common);
         let verify = || {
             Ok(path_stamp(&repository_link)? == repository_stamp
                 && common_identity()? == Some(common_id)
@@ -347,13 +347,7 @@ impl Checkout<'_> {
             if self.admin_head(&admin)? != head || !verify()? {
                 return Ok(Retirement::Retained);
             }
-            let child = command.spawn().map_err(|error| {
-                self.removal_error(GitFailure::Unavailable {
-                    code: GitFailureCode::CommandUnavailable,
-                    detail: redact_git_detail(&self.worktrees.redactor, &error.to_string(), None),
-                })
-            })?;
-            self.wait_for_registration_removal(child)?;
+            self.run_registration_removal(command)?;
             Ok(Retirement::Removed)
         })?;
         if outcome != Retirement::Removed {

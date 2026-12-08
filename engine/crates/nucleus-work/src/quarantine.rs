@@ -1,12 +1,18 @@
-use std::{fs, io::Write, os::unix::fs::MetadataExt, path::Path};
+use std::{
+    ffi::OsStr,
+    fs,
+    io::{self, Write},
+    os::unix::fs::MetadataExt,
+    path::Path,
+};
 
 use nucleus_store::StorageDirectory;
-use rustix::fs::{AtFlags, Mode, OFlags, open, openat, unlinkat};
+use rustix::fs::{AtFlags, Mode, OFlags, fstat, open, openat, statat, unlinkat};
 
 use crate::{
     WorkError,
-    custody::{Checkout, missing, move_directory},
-    git::{initializing, read_small_regular_file},
+    custody::{Checkout, missing, move_directory, path_stamp},
+    git::{initializing, read_small_regular_file, registration_stamp},
     trash::{read_directory_stamp, remove_trash_tree},
 };
 
@@ -51,12 +57,11 @@ pub fn prune_quarantines(scratch: &StorageDirectory, now_ms: u64) -> Result<(), 
             && let Ok(info) = entry_path.symlink_metadata()
             && info.is_dir()
             && info.dev() == device
-            && read_directory_stamp(
+            && let Some(proof) = read_directory_stamp(
                 &entry_path.join(QUARANTINE_MARKER),
                 &format!("nucleus checkout quarantine {name_str} "),
                 &[Some(info.ino())],
             )
-            .is_some()
         {
             let directory = match openat(&root_dir, &name, flags, Mode::empty()) {
                 Ok(fd) => fs::File::from(fd),
@@ -70,9 +75,50 @@ pub fn prune_quarantines(scratch: &StorageDirectory, now_ms: u64) -> Result<(), 
                 continue;
             }
             let mut reclaimed_bytes = 0;
-            remove_trash_tree(&directory, device, None, &mut reclaimed_bytes)?;
-            unlinkat(&root_dir, &name, AtFlags::REMOVEDIR).map_err(std::io::Error::from)?;
+            remove_trash_tree(
+                &directory,
+                device,
+                Some(QUARANTINE_MARKER),
+                None,
+                &mut reclaimed_bytes,
+            )?;
+            finish_quarantine_prune(&root_dir, &name, &directory, &proof)?;
         }
+    }
+    Ok(())
+}
+
+fn finish_quarantine_prune(
+    root: &fs::File,
+    name: &OsStr,
+    directory: &fs::File,
+    proof: &[u8],
+) -> io::Result<()> {
+    let opened = fstat(directory)?;
+    let current = statat(root, name, AtFlags::SYMLINK_NOFOLLOW)?;
+    if (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino) {
+        return Err(io::Error::other(
+            "quarantine directory changed during pruning",
+        ));
+    }
+    unlinkat(directory, QUARANTINE_MARKER, AtFlags::empty())?;
+    if let Err(error) = unlinkat(root, name, AtFlags::REMOVEDIR) {
+        // Restore proof to the verified directory so a later sweep can retry.
+        let restored = (|| -> io::Result<()> {
+            let marker = openat(
+                directory,
+                QUARANTINE_MARKER,
+                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC,
+                Mode::RUSR | Mode::WUSR,
+            )?;
+            fs::File::from(marker).write_all(proof)
+        })();
+        if let Err(restore) = restored {
+            return Err(io::Error::other(format!(
+                "{error}. Could not restore the quarantine marker: {restore}"
+            )));
+        }
+        return Err(error.into());
     }
     Ok(())
 }
@@ -99,7 +145,14 @@ impl Checkout<'_> {
             return Err(WorkError::WrongCheckout);
         }
         let identity = self.owned_identity()?;
-        let admin = self.admin_directory(identity.common_dir())?;
+        let common = identity.common_dir();
+        let admin = self.admin_directory(common)?;
+        let registration = registration_stamp(&admin)?;
+        let [Some((admin_device, admin_inode, ..)), ..] = registration else {
+            return Err(WorkError::WrongCheckout);
+        };
+        let lock = admin.join("locked");
+        let lock_stamp = path_stamp(&lock)?;
         let backlink = read_small_regular_file(&admin.join("gitdir"))?;
         if !initializing(&admin)?
             || !missing(&admin.join("index"))?
@@ -129,13 +182,33 @@ impl Checkout<'_> {
             let _step = self.admit()?;
             fs::hard_link(&pending, destination.join(QUARANTINE_MARKER))?;
         }
-        if !missing(&self.path)? {
-            return Err(WorkError::WrongCheckout);
+        {
+            let _step = self.admit()?;
+            let found = self.find_worktree_admin(common)?;
+            if !matches!(found, Some((path, stamp)) if path == admin && stamp == registration)
+                || path_stamp(&lock)? != lock_stamp
+                || !initializing(&admin)?
+                || !missing(&self.path)?
+            {
+                return Err(WorkError::WrongCheckout);
+            }
+            fs::remove_file(&lock)?;
         }
         {
-            // The task fence excludes allocation. Git validates the named registration.
             let _step = self.admit()?;
-            self.remove(&["--force", "--force"])?;
+            let command = self.registration_removal(common);
+            let current = registration_stamp(&admin)?;
+            // Releasing the lock changes the admin directory's ctime.
+            if !matches!(current[0], Some((dev, ino, ..)) if (dev, ino) == (admin_device, admin_inode))
+                || current[1..] != registration[1..]
+                || !missing(&lock)?
+            {
+                return Err(WorkError::WrongCheckout);
+            }
+            self.run_registration_removal(command)?;
+        }
+        if !missing(&self.path)? {
+            return Err(WorkError::WrongCheckout);
         }
         let branch = format!("refs/heads/{}", self.branch);
         let head = identity.head_oid();

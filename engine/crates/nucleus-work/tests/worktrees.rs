@@ -643,6 +643,131 @@ fn a_partial_quarantine_retry_cannot_adopt_a_changed_branch_tip() {
     assert_eq!(checkout.allocate(&old).unwrap(), Workspace::Clean(old));
 }
 
+struct RecreateAtRemoval {
+    repository: PathBuf,
+    path: PathBuf,
+}
+
+impl GitPolicy for RecreateAtRemoval {
+    fn isolate(&self, command: &mut Command) {
+        LocalGit.isolate(command);
+        if command.get_args().any(|arg| arg == "remove") {
+            assert!(!self.path.exists(), "initializing checkout was moved");
+            git(
+                &self.repository,
+                &["worktree", "add", "--detach", self.path.to_str().unwrap()],
+            );
+        }
+    }
+
+    fn credential(&self, _: &str) -> Result<Option<GitCredential>, GitFailure> {
+        Ok(None)
+    }
+
+    fn refresh_credential(&self, _: &GitCredential) -> Option<GitCredential> {
+        None
+    }
+}
+
+#[test]
+fn quarantine_registration_removal_preserves_a_recreated_checkout() {
+    let home = tempfile::tempdir().unwrap();
+    let repo = home.path().join("repository");
+    let head = repository(&repo);
+    let replacement_repo = home.path().join("replacement");
+    repository(&replacement_repo);
+    let worktrees = worktrees(home.path());
+    let storage = SettingsFile::open(home.path()).unwrap().storage().unwrap();
+    let checkout = worktrees
+        .checkout(&repo, "example/fixture", "recreated")
+        .unwrap();
+    checkout.allocate(&head).unwrap();
+    let admin = git(checkout.path(), &["rev-parse", "--absolute-git-dir"]);
+    let admin = Path::new(admin.trim_end());
+    fs::remove_file(admin.join("index")).unwrap();
+    fs::write(admin.join("locked"), "initializing").unwrap();
+    fs::write(checkout.path().join("draft"), "initializing work").unwrap();
+    let policy = RecreateAtRemoval {
+        repository: replacement_repo.clone(),
+        path: checkout.path().to_owned(),
+    };
+    let job = checkout.job(
+        policy,
+        Redactor::new([], RedactionRules::common()),
+        |checkout| checkout.quarantine_initialization(1),
+    );
+
+    let result = job(Arc::default());
+    assert_eq!(
+        fs::read_to_string(checkout.path().join("README.md")).unwrap(),
+        "fixture"
+    );
+    assert!(matches!(
+        result,
+        Err(WorkError::Git {
+            source: GitFailure::Refused { .. },
+            ..
+        })
+    ));
+    let replacement_common = git(checkout.path(), &["rev-parse", "--git-common-dir"]);
+    assert_eq!(
+        Path::new(replacement_common.trim_end()),
+        replacement_repo.canonicalize().unwrap().join(".git")
+    );
+    assert!(admin.is_dir());
+    assert!(!admin.join("locked").exists());
+    assert_eq!(
+        git(&repo, &["rev-parse", "ns-recreated"]).trim_end(),
+        head.as_str()
+    );
+    assert_eq!(
+        fs::read_to_string(
+            storage
+                .scratch()
+                .path()
+                .join("quarantine/recreated-1/draft")
+        )
+        .unwrap(),
+        "initializing work"
+    );
+}
+
+#[test]
+fn a_partial_quarantine_prune_keeps_the_marker_for_retry() {
+    let home = tempfile::tempdir().unwrap();
+    let repo = home.path().join("repository");
+    let head = repository(&repo);
+    let worktrees = worktrees(home.path());
+    let storage = SettingsFile::open(home.path()).unwrap().storage().unwrap();
+    let checkout = worktrees
+        .checkout(&repo, "example/fixture", "partial-prune")
+        .unwrap();
+    checkout.allocate(&head).unwrap();
+    let admin = git(checkout.path(), &["rev-parse", "--absolute-git-dir"]);
+    let admin = Path::new(admin.trim_end());
+    fs::remove_file(admin.join("index")).unwrap();
+    fs::write(admin.join("locked"), "initializing").unwrap();
+    checkout.quarantine_initialization(1).unwrap();
+
+    let root = storage.scratch().path().join("quarantine");
+    let entry = root.join("partial-prune-1");
+    let marker = entry.join(".nucleus-quarantine");
+    let proof = fs::read(&marker).unwrap();
+    let permissions = fs::metadata(&root).unwrap().permissions();
+    // Allow payload deletion inside the entry but block the final rmdir.
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o500)).unwrap();
+    let result = nucleus_work::prune_quarantines(storage.scratch(), u64::MAX);
+    fs::set_permissions(&root, permissions).unwrap();
+
+    assert!(
+        matches!(result, Err(WorkError::Filesystem(error)) if error.kind() == std::io::ErrorKind::PermissionDenied)
+    );
+    assert!(!entry.join("README.md").exists());
+    assert_eq!(fs::read(marker).unwrap(), proof);
+    nucleus_work::prune_quarantines(storage.scratch(), u64::MAX).unwrap();
+    assert!(!entry.exists());
+}
+
 #[test]
 fn quarantine_retention_expires_only_old_owned_directories() {
     const DAY: u64 = 24 * 60 * 60 * 1000;
