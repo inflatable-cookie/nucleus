@@ -26,7 +26,7 @@ const project = (key: string, name: string, ...repos: ReturnType<typeof repo>[])
   version: 1,
 
   repositories: repos,
-  primary: required(repos[0], "the primary repository"),
+  primary: repos[0] ?? null,
   drain: null,
 });
 const consumer = project("consumer-b-v2", "consumer-b-v2", repo("consumer"), repo("consumer-web"));
