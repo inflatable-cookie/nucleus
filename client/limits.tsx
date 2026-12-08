@@ -480,7 +480,7 @@ function ProjectOverrides({
   const configuredProjects = Object.keys(overrides);
   const availableProjects = state.projects.filter(
     (project) =>
-      ! Object.hasOwn(overrides, project.key) &&
+      !Object.hasOwn(overrides, project.key) &&
       project.key !== creating,
   );
   // The key tells two projects with one name apart; it shows nowhere else.

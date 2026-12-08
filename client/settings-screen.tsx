@@ -173,7 +173,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
   ) =>
     setPendingOverrideRemovals((prev) => {
       if (phase === null) {
-        if (! Object.hasOwn(prev, projectKey))
+        if (!Object.hasOwn(prev, projectKey))
           return prev;
         const { [projectKey]: _, ...rest } = prev;
         return rest;

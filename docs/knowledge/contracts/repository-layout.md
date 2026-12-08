@@ -21,7 +21,9 @@ carries an assume-unchanged or skip-worktree flag that would hide its edits.
 
 The lint gate runs the configured rules and a type-aware debt ratchet. Scoped
 exceptions defer existing findings; `scripts/lint-debt.json` caps each rule in
-each file, so an increase fails the check. Remove counts as debt is fixed.
+each file, so an increase fails the check. After fixing debt, run
+`node scripts/check-lint-debt.mjs --update` to remove resolved counts; it
+refuses any increase.
 
 ## Import and compatibility rules
 

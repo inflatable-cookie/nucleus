@@ -1,5 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { compareDebt, countDiagnostics } from "./lint-debt.mjs";
+
+const update = process.argv[2] === "--update";
+if (process.argv.length > (update ? 3 : 2)) {
+  process.stderr.write("Usage: node scripts/check-lint-debt.mjs [--update]\n");
+  process.exit(2);
+}
 
 // Run the unsuppressed configuration to stop deferred findings from growing.
 const result = spawnSync(process.execPath, ["node_modules/oxlint/bin/oxlint", "-c", "oxlint.config.mts", "--type-aware", "-f", "json"], {
@@ -18,13 +25,17 @@ if (!Array.isArray(output.diagnostics) || result.status === null || result.statu
   process.stderr.write(result.stderr || "oxlint did not produce a valid result\n");
   process.exit(1);
 }
-const counts = {};
-for (const diagnostic of output.diagnostics) {
-  const key = `${diagnostic.filename}:${diagnostic.code ?? diagnostic.message}`;
-  counts[key] = (counts[key] ?? 0) + 1;
-}
+const counts = countDiagnostics(output.diagnostics);
 const baseline = JSON.parse(readFileSync("scripts/lint-debt.json", "utf8"));
-const added = Object.entries(counts).filter(([key, count]) => count > (baseline[key] ?? 0));
-for (const [key, count] of added) process.stderr.write(`${key}: ${baseline[key] ?? 0} -> ${count}\n`);
-if (added.length) process.exit(1);
-process.stdout.write(`Lint debt ratchet: ${output.diagnostics.length} existing findings; none increased.\n`);
+const { increased, reduced } = compareDebt(baseline, counts);
+for (const { key, before, after } of increased) process.stderr.write(`${key}: ${before} -> ${after}\n`);
+if (increased.length) process.exit(1);
+if (update) {
+  writeFileSync("scripts/lint-debt.json", `${JSON.stringify(counts, null, 2)}\n`);
+  process.stdout.write(`Updated lint debt: ${output.diagnostics.length} findings.\n`);
+} else if (reduced.length) {
+  process.stderr.write("Lint debt decreased; run node scripts/check-lint-debt.mjs --update.\n");
+  process.exit(1);
+} else {
+  process.stdout.write(`Lint debt ratchet: ${output.diagnostics.length} existing findings; none increased.\n`);
+}

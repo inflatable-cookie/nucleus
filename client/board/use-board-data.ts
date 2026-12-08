@@ -127,7 +127,7 @@ export function usePlanningData({
   const { lanes, members, taskCounts } = useMemo(() => {
     const members = new Map<api.LaneView, RustTask[]>();
     const taskCounts = new Map<string, { live: number; attention: number }>();
-      const lanes = (planQuery.data ?? []).flatMap(plan => {
+    const lanes = (planQuery.data ?? []).flatMap(plan => {
       const project = projects?.find(candidate => candidate.key === plan.project);
       const byLane = new Map<string, RustTask[]>();
       const counts = { live: 0, attention: 0 };

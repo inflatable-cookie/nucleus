@@ -161,7 +161,7 @@ test('accessible names, roles and states never depend on the modality', async ()
   assert.equal(pointer.accessibilityHint, 'Remove');
 });
 
-test('the browser\'s own outline is off wherever the ring or a focus border shows focus, so nothing draws outside a control', async () => {
+test('a zero-width browser outline leaves focus to the ring or border', async () => {
   const { Button, StatusGlyph, HelpTip, Disclosure, Field, DropdownSelect } = await controls();
   const cases: Array<[string, () => React.ReactElement]> = [
     ['Close', () => h(Button, { c, text: 'Close', onPress: noop })],
@@ -174,7 +174,7 @@ test('the browser\'s own outline is off wherever the ring or a focus border show
   // This file runs as a DOM host (React Native Web), where the outline is a browser style.
   for (const [label, element] of cases) {
     const style = mount(element()).get(label).props.style;
-    assert.equal(style.outlineStyle, 'none', label);
+    assert.equal(style.outlineStyle, 'solid', label);
     assert.equal(style.outlineWidth, 0, label);
   }
   // A native host has no browser outline, and no `none` value to give it.
