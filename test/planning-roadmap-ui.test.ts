@@ -912,3 +912,59 @@ test("milestones group active members and show barrier and planner waits", async
   assert.match(waiting.ui.text(), /Waiting for planner conversation/);
   assert.doesNotMatch(waiting.ui.text(), /Approve release/);
 });
+
+void test("2005 mounted Rust-wire regression: PlanningTab reads PlanningStatusTask and PlanningActivityTask from Rust wire", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { createRustBoardTransport, rustProjectActivity } =
+    await import("../client/web/rust-board");
+  const raw: unknown = JSON.parse(
+    readFileSync(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"),
+  );
+  const rows = await createRustBoardTransport(async () => Response.json(raw)).list(
+    new AbortController().signal,
+  );
+  const fixtureProject: Project = {
+    ...project("alpha"),
+    key: "board-fixture",
+    name: "board-fixture",
+    repositories: [{ origin: "example/board-fixture", path: "/board-fixture" }],
+    primary: { origin: "example/board-fixture", path: "/board-fixture" },
+  };
+  const idleProject = project("idle");
+  const rustProjects = [fixtureProject, idleProject];
+  const openCount = rows.filter((row) => row.phase !== "done" && row.phase !== "cancelled").length;
+  const tasks: Array<PlanningStatusTask & PlanningActivityTask> = rows.map((row) => {
+    const atMs = row.latestEventAtMs ?? row.stateSinceMs ?? row.lifecycle.admittedAtMs;
+    return {
+      id: row.identity.id,
+      phase: row.phase,
+      repoPath: "",
+      repository: row.identity.repository,
+      updatedAt: atMs === null || atMs === undefined ? undefined : new Date(atMs).toISOString(),
+    };
+  });
+  const { ui } = await mountTab({
+    sections: [
+      { project: fixtureProject, latest: { ...latest, project: "board-fixture" }, saved },
+      { project: idleProject, latest: { ...latest, project: "idle", entries: [] }, saved },
+    ],
+    lanes: [],
+    tasks,
+    projectActivity: rustProjectActivity(rustProjects, rows, []),
+  });
+  try {
+    const activeText = ui
+      .get("Project row board-fixture")
+      .children.map((node) => (typeof node === "string" ? node : JSON.stringify(node)))
+      .join(" ");
+    const idleText = ui
+      .get("Project row idle")
+      .children.map((node) => (typeof node === "string" ? node : JSON.stringify(node)))
+      .join(" ");
+    assert.match(activeText, new RegExp(`${openCount} tasks live`));
+    assert.doesNotMatch(activeText, /No activity/);
+    assert.match(idleText, /No recent activity/);
+  } finally {
+    ui.update(h("View", null));
+  }
+});

@@ -4,7 +4,7 @@ import { blockingHold, dispatchWaitFence, taskStateLabel } from "../../shared/ta
 import React, { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Icon } from "../shell";
-import { Button, Field, StateWash, row, useCardFill, type Colors } from "../controls";
+import { StateWash, row, useCardFill, type Colors } from "../controls";
 import {
   HOST_KIND_LABELS,
   hostKindOf,
@@ -1021,106 +1021,5 @@ export const DecisionCard = React.memo(function DecisionCard({
       title={plainCardText(headline)}
       status={status}
     />
-  );
-});
-/**
- * Spec 040: an escalated hold carries operator authority, so it is the one
- * Nucleus-raised row with actions: Release continues the merge or dispatch; Keep
- * renews the hold and asks for a reason.
- */
-export const HoldPromptCard = React.memo(function HoldPromptCard({
-  task,
-  selected,
-  onPress,
-  c,
-  board = true,
-  busy,
-  onRelease,
-  onKeep,
-  projectBadge = null,
-  projectLabel,
-}: {
-  task: BoardTaskSummary;
-  selected: boolean;
-  onPress: () => void;
-  c: Colors;
-  board?: boolean;
-  busy: boolean;
-  onRelease: () => void;
-  onKeep: (reason: string) => void;
-  projectBadge?: ProjectBadge | null;
-  /** The project's display name from the board's project lookup; the checkout name otherwise. */
-  projectLabel?: string;
-}) {
-  useTick(30_000);
-  const project = projectLabel ?? projectName(task);
-  const [keeping, setKeeping] = useState(false),
-    [reason, setReason] = useState("");
-  const blocking = blockingHold(task);
-  const kind =
-    blocking === "dispatch" || (!blocking && task.holdKind === "dispatch") ? "dispatch" : "merge";
-  const hold = task.hold;
-  const ready = kind === "dispatch" ? "Ready to dispatch" : "Ready to merge";
-  const reference = taskNumberLabel(task, false) || null;
-  const since = hold?.blockingSince ?? hold?.since ?? null;
-  const kindWord = kind === "dispatch" ? "Dispatch hold" : "Merge hold";
-  const status: CardStatus = {
-    tone: "warning",
-    state: hold ? ready : rowPhaseWords(task),
-    detail: hold ? `held for ${hold.reason}` : task.reason || null,
-  };
-  return (
-    <View accessibilityLabel={`Held ${kind}: ${task.title}`}>
-      <BoardCard
-        label={`${kindWord}: ${task.title}, ${project}, ${statusLabel(status)}${hold ? plainCardText(`, owner ${hold.owner}`) : ""}`}
-        onPress={onPress}
-        selected={selected}
-        c={c}
-        board={board}
-        kind="hold"
-        meta={[kindWord, reference].filter(Boolean).join(" · ")}
-        project={<CardProject name={project} badge={projectBadge} c={c} />}
-        age={since ? decisionAge(since) : null}
-        title={task.title}
-        status={status}
-        flags={task.prUrl ? <PullRequestBadge task={task} c={c} small flag /> : undefined}
-        actions={
-          <View style={{ gap: space.xs }}>
-            <View style={{ ...row, gap: space.xs }}>
-              <Button small c={c} disabled={busy} text="Release" onPress={onRelease} />
-              <Button
-                small
-                c={c}
-                disabled={busy}
-                text="Keep"
-                selected={keeping}
-                onPress={() => setKeeping(!keeping)}
-              />
-            </View>
-            {keeping && (
-              <View style={{ gap: space.xs }}>
-                <Field
-                  c={c}
-                  label="Why keep the hold (required)"
-                  value={reason}
-                  onChange={setReason}
-                />
-                <Button
-                  small
-                  c={c}
-                  disabled={busy || !reason.trim()}
-                  text="Keep hold"
-                  onPress={() => {
-                    onKeep(reason.trim());
-                    setKeeping(false);
-                    setReason("");
-                  }}
-                />
-              </View>
-            )}
-          </View>
-        }
-      />
-    </View>
   );
 });
