@@ -2036,3 +2036,69 @@ fn pre_start_cancelled_checks_request_rerun_without_waking_worker() {
     );
     assert!(task.awaits_check_rerun());
 }
+
+#[test]
+fn a_third_startup_stall_blocks_a_report_only_task() {
+    let base = task(Entry::Brief);
+    let mut task = Task::new_report_only(
+        base.identity().clone(),
+        base.brief().text.clone(),
+        "fixture".into(),
+        None,
+    );
+    assert_eq!(
+        task.reconcile(&observation()),
+        Action::Advance(Phase::Working)
+    );
+    let clean = Observation {
+        workspace: Observed::Known(Workspace::Clean(sha('a'))),
+        ..observation()
+    };
+
+    for stall in 1..=3 {
+        let launch = if task.threads().get(Role::Worker).is_some() {
+            retained(clean.clone(), "worker", RetainedThread::Queueable)
+        } else {
+            clean.clone()
+        };
+        start(&mut task, &launch, Role::Worker, "worker", "write report");
+        task.record_send(&instance(&task), stall).unwrap();
+        task.revoke_stalled_run();
+
+        // The send stays uncertain until the host proves the run quiescent.
+        let running = host(&task, clean.clone(), RunState::Running);
+        for uncertain in [&clean, &running] {
+            assert_eq!(
+                task.reconcile(uncertain),
+                Action::Wait(WaitReason::Stopping)
+            );
+            assert!(task.run().expect("still bound").revoked());
+        }
+
+        let ended = host(&task, clean.clone(), RunState::Ended);
+        let expected = if stall < 3 {
+            Action::Relaunch(Role::Worker)
+        } else {
+            Action::Advance(Phase::Blocked)
+        };
+        assert_eq!(task.reconcile(&ended), expected);
+        assert!(task.run().is_none());
+        assert_eq!(u64::from(task.attempts()), stall);
+    }
+
+    assert_eq!(task.phase(), Phase::Blocked);
+    assert_eq!(task.question(), None);
+    assert!(task.report_task().unwrap().failure.is_some());
+    assert_eq!(decide(&task, &clean), Action::Nothing);
+
+    task.command(
+        Command::MoveWork {
+            instruction: "Try the report again".into(),
+        },
+        &planner(),
+        &clean,
+    )
+    .expect("owner retry");
+    assert_eq!(task.phase(), Phase::Working);
+    assert_eq!(task.attempts(), 0);
+}

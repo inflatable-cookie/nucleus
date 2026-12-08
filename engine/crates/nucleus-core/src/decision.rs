@@ -267,6 +267,8 @@ impl ReviewSettlement {
 
 pub(crate) enum Transition {
     Phase(Phase),
+    /// A report-only worker spent its last attempt, so the task parks as blocked.
+    Exhausted,
     SettleReview(ReviewSettlement),
     RecoverMerge(MergeRecovery),
 }
@@ -275,6 +277,7 @@ impl Transition {
     pub(crate) const fn phase(&self) -> Phase {
         match self {
             Self::Phase(phase) => *phase,
+            Self::Exhausted => Phase::Blocked,
             Self::SettleReview(settlement) => settlement.phase(),
             Self::RecoverMerge(_) => Phase::Working,
         }
@@ -359,7 +362,9 @@ pub(crate) fn decision(task: &Task, observation: &Observation) -> Decision {
         }
         Signal::Start(role, via) => Action::Launch { role, via },
         Signal::Failed(role) if task.attempts < 2 => Action::Relaunch(role),
-        Signal::Failed(_) if task.report_task().is_some() => Action::Advance(Phase::Blocked),
+        Signal::Failed(_) if task.report_task().is_some() => {
+            return Decision::Advance(Transition::Exhausted);
+        }
         Signal::Failed(role) => Action::Ask(Question::Retry { role }),
         Signal::RemindReport => Action::RemindReport,
         Signal::RerunChecks { head, cancelled } => Action::RerunChecks { head, cancelled },
