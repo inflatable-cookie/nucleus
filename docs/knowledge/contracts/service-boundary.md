@@ -37,10 +37,18 @@ once.
 Authority changes during verification require a fresh proof. A completed proof
 can carry forward when its thread and exact route still match. Failed checks
 have a five-second cooldown. A host reopen event clears a cached closure so
-the thread can prove its route again. If a reopen arrives during verification,
-the older attempt cannot grant authority and verification starts again without
-a cooldown. A later closure still refuses enrollment. Checkout cleanup shares
-verification for saved planner routes, including those in archived projects.
+the thread can prove its route again. A reopen during verification invalidates
+the older proof and allows a fresh check without a cooldown. If a settings
+write or restore also fails, the waiting request receives the
+storage error and a later request can start the fresh check. A later closure
+still refuses enrollment. Checkout cleanup shares verification for saved
+planner routes, including those in archived projects.
+Enrollment leaves service state available during Projects writes and stops
+using a revoked proof before saving the revocation. Enrollment rechecks the
+proof before publishing the route to service state and restores the previous
+registry at the written revision if the proof changed during the write.
+If the restore fails, enrollment reconciles service state with the readable
+registry and reports the storage failure to the waiting request.
 
 A verified thread may work across projects under [Spec 070, ruling 65](../specs/070-small-engine.md#rulings).
 The caller names the target when it differs from the thread's project or the
