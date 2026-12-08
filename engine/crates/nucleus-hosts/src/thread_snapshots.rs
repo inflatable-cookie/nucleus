@@ -10,7 +10,9 @@ use std::{
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use crate::{RegisteredProject, RepositoryProject, T3, rpc::closed_row, task_row::RowChildren};
+use crate::{
+    HostError, RegisteredProject, RepositoryProject, T3, rpc::closed_row, task_row::RowChildren,
+};
 
 const MAX_SNAPSHOTS: usize = 64;
 const MAX_SNAPSHOT_BYTES: usize = 1024 * 1024;
@@ -131,6 +133,84 @@ pub(crate) struct ThreadSnapshots {
     sequence: Option<u64>,
     held: BTreeMap<String, Held>,
     reads: u64,
+}
+
+pub(crate) struct ShellDelta<'a> {
+    sequence: u64,
+    change: ShellChange<'a>,
+}
+
+enum ShellChange<'a> {
+    ThreadUpdated {
+        id: &'a str,
+        row: &'a Value,
+    },
+    ThreadRemoved {
+        id: &'a str,
+        location: ShellLocation,
+    },
+    ProjectUpdated {
+        id: &'a str,
+        row: &'a Value,
+    },
+    ProjectRemoved {
+        id: &'a str,
+    },
+}
+
+#[derive(PartialEq, Eq)]
+enum ShellLocation {
+    Active,
+    Archive,
+}
+
+impl ShellLocation {
+    fn read(item: &Value) -> Result<Self, HostError> {
+        match item["location"].as_str() {
+            Some("active") => Ok(Self::Active),
+            Some("archive") => Ok(Self::Archive),
+            _ => Err(HostError::Protocol),
+        }
+    }
+}
+
+impl<'a> ShellDelta<'a> {
+    pub(crate) fn read(item: &'a Value) -> Result<Self, HostError> {
+        fn id(value: &Value) -> Result<&str, HostError> {
+            value
+                .as_str()
+                .filter(|id| !id.trim().is_empty())
+                .ok_or(HostError::Protocol)
+        }
+
+        let sequence = item["sequence"].as_u64().ok_or(HostError::Protocol)?;
+        let change = match item["kind"].as_str() {
+            Some("thread.updated") => {
+                ShellLocation::read(item)?;
+                let row = &item["thread"];
+                ShellChange::ThreadUpdated {
+                    id: id(&row["id"])?,
+                    row,
+                }
+            }
+            Some("thread.removed") => ShellChange::ThreadRemoved {
+                id: id(&item["threadId"])?,
+                location: ShellLocation::read(item)?,
+            },
+            Some("project.updated") => {
+                let row = &item["project"];
+                ShellChange::ProjectUpdated {
+                    id: id(&row["id"])?,
+                    row,
+                }
+            }
+            Some("project.removed") => ShellChange::ProjectRemoved {
+                id: id(&item["projectId"])?,
+            },
+            _ => return Err(HostError::Protocol),
+        };
+        Ok(Self { sequence, change })
+    }
 }
 
 struct Held {
@@ -257,70 +337,44 @@ impl ThreadSnapshots {
         })
     }
 
-    pub(crate) fn update(&mut self, item: &Value) -> bool {
-        if let Some(sequence) = item["sequence"].as_u64() {
-            if self.sequence.is_some_and(|prior| sequence < prior) {
-                return false;
-            }
-            self.sequence = Some(sequence);
+    pub(crate) fn update(&mut self, delta: ShellDelta<'_>, inbox: Option<&str>) -> bool {
+        let ShellDelta { sequence, change } = delta;
+        if self.sequence.is_some_and(|prior| sequence < prior) {
+            return false;
         }
-        match item["kind"].as_str() {
-            Some("thread.updated") => {
-                let row = &item["thread"];
-                if let Some(id) = row["id"].as_str()
-                    && self.rows.get(id).is_none_or(|prior| **prior != *row)
+        self.sequence = Some(sequence);
+        match change {
+            ShellChange::ThreadUpdated { id, row } => {
+                let prior = self.rows.get(id);
+                if prior.is_some_and(|prior| **prior == *row) {
+                    return inbox != Some(id);
+                }
+                if closed_row(row) && prior.is_none_or(|prior| !closed_row(prior)) {
+                    let prior = prior.cloned();
+                    self.record_removal(id, prior.as_deref().or(Some(row)), sequence);
+                }
+                self.row_revisions.insert(id.to_owned(), sequence);
+                self.held.remove(id);
+                self.rows.insert(id.to_owned(), Arc::new(row.clone()));
+            }
+            ShellChange::ThreadRemoved { id, location } => {
+                if let Some(row) = self.rows.get(id)
+                    && (location == ShellLocation::Archive) == row["archivedAt"].is_null()
                 {
-                    let revision = item["sequence"].as_u64();
-                    if (!row["archivedAt"].is_null() || !row["deletedAt"].is_null())
-                        && self.rows.get(id).is_none_or(|prior| {
-                            prior["archivedAt"].is_null() && prior["deletedAt"].is_null()
-                        })
-                    {
-                        let prior = self.rows.get(id).cloned();
-                        self.record_removal(
-                            id,
-                            prior.as_deref().or(Some(row)),
-                            revision.unwrap_or(u64::MAX),
-                        );
-                    }
-                    if let Some(revision) = revision {
-                        self.row_revisions.insert(id.to_owned(), revision);
-                    }
-                    self.held.remove(id);
-                    self.rows.insert(id.to_owned(), Arc::new(row.clone()));
+                    // A move can leave the thread listed in the other location.
+                    return false;
                 }
+                let row = self.rows.remove(id);
+                self.record_removal(id, row.as_deref(), sequence);
+                self.held.remove(id);
+                self.row_revisions.remove(id);
             }
-            Some("thread.removed") => {
-                if let Some(id) = item["threadId"].as_str() {
-                    if let Some(row) = self.rows.get(id)
-                        && let Some(location) = item["location"].as_str()
-                        && (location == "archived") == row["archivedAt"].is_null()
-                    {
-                        return false;
-                    }
-                    let row = self.rows.get(id).cloned();
-                    self.record_removal(
-                        id,
-                        row.as_deref(),
-                        item["sequence"].as_u64().unwrap_or(u64::MAX),
-                    );
-                    self.held.remove(id);
-                    self.rows.remove(id);
-                    self.row_revisions.remove(id);
-                }
+            ShellChange::ProjectUpdated { id, row } => {
+                self.projects.insert(id.to_owned(), row.clone());
             }
-            Some("project.updated") => {
-                let project = &item["project"];
-                if let Some(id) = project["id"].as_str() {
-                    self.projects.insert(id.to_owned(), project.clone());
-                }
+            ShellChange::ProjectRemoved { id } => {
+                self.projects.remove(id);
             }
-            Some("project.removed") => {
-                if let Some(id) = item["projectId"].as_str() {
-                    self.projects.remove(id);
-                }
-            }
-            _ => {}
         }
         true
     }

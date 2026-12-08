@@ -27,7 +27,7 @@ use crate::{
     HostError, ParentSendError, ProfileCatalog, T3_RETRY_DELAY,
     admission::Admission,
     catalog::CatalogRevision,
-    thread_snapshots::{ThreadRead, ThreadSnapshots},
+    thread_snapshots::{ShellDelta, ThreadRead, ThreadSnapshots},
     traffic::Traffic,
 };
 
@@ -784,7 +784,28 @@ impl Rpc {
         if item["kind"] == "snapshot" {
             *snapshots = Some(ThreadSnapshots::read(item).expect("fixture shell must be valid"));
         } else {
-            snapshots.as_mut().expect("fixture snapshot").update(item);
+            let shell = snapshots.as_mut().expect("fixture snapshot");
+            let mut with_location;
+            let item = if item.get("location").is_none() {
+                // In-process fixtures can omit the location of a thread delta.
+                let archived = match item["kind"].as_str() {
+                    Some("thread.updated") => !item["thread"]["archivedAt"].is_null(),
+                    Some("thread.removed") => item["threadId"]
+                        .as_str()
+                        .and_then(|id| shell.marker(id))
+                        .is_some_and(|row| !row["archivedAt"].is_null()),
+                    _ => false,
+                };
+                with_location = item.clone();
+                with_location["location"] = json!(if archived { "archive" } else { "active" });
+                &with_location
+            } else {
+                item
+            };
+            shell.update(
+                ShellDelta::read(item).expect("fixture delta must be valid"),
+                None,
+            );
         }
         drop(snapshots);
         self.shell_changed.notify_one();
@@ -876,16 +897,15 @@ impl Rpc {
                                     "thread.updated" | "thread.removed" | "project.updated"
                                     | "project.removed",
                                 ) => {
+                                    let delta = ShellDelta::read(item)?;
                                     let applied = if let Some(shell) = initial_snapshots.as_mut() {
-                                        update_shell(shell, item, inbox_thread)
+                                        shell.update(delta, inbox_thread)
                                     } else {
                                         self.snapshots
                                             .lock()
                                             .expect("thread snapshots")
                                             .as_mut()
-                                            .is_some_and(|shell| {
-                                                update_shell(shell, item, inbox_thread)
-                                            })
+                                            .is_some_and(|shell| shell.update(delta, inbox_thread))
                                     };
                                     if !applied {
                                         continue;
@@ -1032,17 +1052,6 @@ impl Rpc {
             .map_err(|_| HostError::Unavailable)?;
         Ok(socket)
     }
-}
-
-fn update_shell(shell: &mut ThreadSnapshots, item: &Value, inbox: Option<&str>) -> bool {
-    let duplicate_inbox = inbox.is_some_and(|id| {
-        item["kind"] == "thread.updated"
-            && item["thread"]["id"] == id
-            && shell
-                .marker(id)
-                .is_some_and(|prior| *prior == item["thread"])
-    });
-    shell.update(item) && !duplicate_inbox
 }
 
 pub(crate) fn closed_row(row: &Value) -> bool {

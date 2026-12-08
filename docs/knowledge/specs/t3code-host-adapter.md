@@ -822,6 +822,10 @@ project observations, exact lookups — answers from that copy, in a pass or not
 The live shell lists every active, non-archived thread, so a thread it does not
 list is not live.
 
+The Rust adapter checks a delta's sequence, payload identity and thread location
+before updating the held shell. A malformed delta clears the held shell and
+triggers the existing subscription reconnect. Valid replays require no resync.
+
 Freshness is bounded: the copy counts as live only while its subscription is
 open, its tail has delivered an item within five minutes
 (`LIVE_SHELL_QUIET_BOUND_MS`), and the subscription is younger than fifteen
