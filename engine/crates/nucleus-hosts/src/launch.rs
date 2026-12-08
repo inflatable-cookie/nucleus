@@ -379,6 +379,14 @@ impl Wire {
     }
 }
 
+/// Read the native binding frozen in a T3 reservation.
+///
+/// # Errors
+/// Returns an error if the reservation is not a valid T3 request.
+pub fn launch_binding(run: &Run) -> Result<Binding, HostError> {
+    Ok(Wire::read(run)?.binding)
+}
+
 /// Read the provider instance frozen in a T3 reservation.
 ///
 /// # Errors

@@ -1937,6 +1937,77 @@ async fn cancellation_settles_a_proven_absent_delivery_without_replay() {
 }
 
 #[tokio::test]
+async fn cancellation_stop_uses_launch_binding_while_reconcile_stays_strict() {
+    let checkout = checkout_fixture();
+    let launch_binding = binding(checkout.path());
+    let moved_binding = Binding {
+        project_id: "moved-project".into(),
+        worktree_path: "/moved/worktree/ns-fixture".into(),
+        branch: launch_binding.branch.clone(),
+    };
+    let (mut task, observation, instance) = reserve(launch_binding.clone());
+    task.record_send(&instance, 1).unwrap();
+    revoke(&mut task, &observation, Command::Cancel);
+    let run = task.run().unwrap();
+
+    let (client, calls) = server(vec![
+        ("orchestration.subscribeThread", absent()),
+        (
+            "orchestration.subscribeThread",
+            Response::Snapshot(snapshot(&launch_binding, &instance, "preparing", false)),
+        ),
+        (
+            "orchestration.subscribeThread",
+            Response::Snapshot(snapshot(&moved_binding, &instance, "preparing", false)),
+        ),
+    ])
+    .await;
+    let pass = quiet_pass(&client);
+
+    // Non-terminal reconcile still enforces the current project/checkout binding.
+    assert!(matches!(
+        pass.stop(
+            run,
+            &moved_binding,
+            LATE_REPLY_MS + 1,
+            StopMode::Reconcile { archive: false },
+        )
+        .await,
+        Err(HostError::Binding)
+    ));
+
+    // Terminal cancel uses the launch-recorded binding and settles an absent thread.
+    assert_eq!(
+        pass.stop(run, &moved_binding, LATE_REPLY_MS + 1, StopMode::Cancel)
+            .await
+            .unwrap(),
+        StopProgress::Settled(Host::Current {
+            instance: instance.clone(),
+            state: RunState::Gone
+        })
+    );
+
+    // Terminal cancel interrupts an active thread that matches the launch-recorded binding.
+    let StopProgress::Write(interrupt) = pass
+        .stop(run, &moved_binding, LATE_REPLY_MS + 1, StopMode::Cancel)
+        .await
+        .unwrap()
+    else {
+        panic!("expected interrupt dispatch for active thread under launch binding");
+    };
+    assert_eq!(interrupt.binding(), &launch_binding);
+    assert_eq!(interrupt.payload["type"], "run.interrupt");
+
+    // A thread whose T3 binding does not match the launch-recorded binding is still refused.
+    assert!(matches!(
+        pass.stop(run, &moved_binding, LATE_REPLY_MS + 1, StopMode::Cancel)
+            .await,
+        Err(HostError::Binding)
+    ));
+    assert_eq!(calls.await.unwrap().len(), 3);
+}
+
+#[tokio::test]
 async fn same_head_revoked_replay_interrupts_only_the_reserved_run() {
     Box::pin(revoked_replay(false)).await;
 }

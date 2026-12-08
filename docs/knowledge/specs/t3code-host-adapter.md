@@ -1457,6 +1457,10 @@ T3 serializes delegated creation and thread deletion under the same parent
 thread lock. Deletion cancels the parent's runs in the deletion commit. A
 delegation admitted before deletion has already committed its child, and a
 request handled after deletion cannot create a child for that parent run.
+When stopping a cancelled task's revoked run, Nucleus judges threads and
+authorizes stop control writes against the run's launch-recorded bindings
+rather than bindings recomputed from the current project layout; live,
+non-terminal stops still enforce the current project and checkout binding.
 
 **The turn is held, released and re-entered.** The ACP agent holds the parent's
 turn while the service says to. The adapter releases it when no role child of the

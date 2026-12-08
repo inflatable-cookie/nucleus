@@ -1,0 +1,1 @@
+Cancelled tasks now settle and stop revoked runs against their launch-recorded T3 bindings when a repository has moved to another project, while keeping strict current-project binding checks for live runs.

@@ -3608,6 +3608,343 @@ async fn cancelled_shard_with_a_missing_legacy_launch_parent_and_worker_settles(
     server.abort();
 }
 
+async fn move_repository_to_another_project(service: &Service, new_host_project: &str) {
+    let revision = service
+        .settings
+        .read::<nucleus_store::Projects>()
+        .unwrap()
+        .revision;
+    let _projects = service.project_writes.write().await;
+    let mut state = service.state.lock().await;
+    service
+        .publish_projects(
+            &mut state,
+            &revision,
+            "fixture",
+            "Move repository to another project",
+            |current| {
+                let (_, mut project) = current.projects.pop_first().expect("fixture project");
+                project.name = "Moved Fixture Project".into();
+                project.repositories[0].host_project = Some(new_host_project.into());
+                current.projects.insert("moved-project".into(), project);
+                Ok(())
+            },
+        )
+        .unwrap();
+}
+
+async fn assert_cancelled_batch_settled_without_attention(service: &Service, shard_id: &str) {
+    let row = service.task(shard_id).await.unwrap();
+    let parent_row = service.task(PARENT).await.unwrap();
+    {
+        let state = service.state.lock().await;
+        assert!(row.task.run().is_none());
+        assert!(!state.store.terminal_archive_pending(&row).unwrap());
+        assert_eq!(
+            state.task_attention(&row).unwrap(),
+            crate::attention::TaskAttention::Finished
+        );
+        assert_eq!(parent_row.task.phase(), Phase::Cancelled);
+        assert_eq!(
+            state.task_attention(&parent_row).unwrap(),
+            crate::attention::TaskAttention::Finished
+        );
+    }
+    let attention_tasks = mcp_attention_tasks(service).await;
+    assert!(
+        !attention_tasks
+            .iter()
+            .any(|task| task["identity"]["id"] == PARENT),
+        "settled cancelled batch should drop out of Needs You: {attention_tasks:?}"
+    );
+}
+
+#[tokio::test]
+async fn cancelled_shard_settles_after_repository_moves_to_another_project() {
+    let (_home, mut service, ids) = fixture(1, 1, 1, false).await;
+    let id = &ids[0];
+    let (parent, role) =
+        cancel_shard_with_legacy_run(&service, id, now_ms() - nucleus_hosts::LATE_REPLY_MS).await;
+    let moved_host_project = "moved-host-project";
+    move_repository_to_another_project(&service, moved_host_project).await;
+
+    // Seed the parked pre-roll wait on the shard and confirm the cancelled batch
+    // parent inherits Needs You attention before the pass runs.
+    {
+        let shard_row = service.task(id).await.unwrap();
+        let parent_row = service.task(PARENT).await.unwrap();
+        let mut state = service.state.lock().await;
+        state
+            .observe_wait(&shard_row.task, Some(WaitReason::ParentBindingBlocked))
+            .unwrap();
+        assert_eq!(
+            state.task_attention(&parent_row).unwrap(),
+            crate::attention::TaskAttention::Attention
+        );
+    }
+    assert!(
+        mcp_attention_tasks(&service)
+            .await
+            .iter()
+            .any(|task| task["identity"]["id"] == PARENT),
+        "parked shard should surface its cancelled batch parent in Needs You"
+    );
+
+    let reads = std::sync::Arc::new(AtomicUsize::new(0));
+    let recorded_reads = reads.clone();
+    let (native, server) = legacy_closeout_host(&service, &[], move |request| {
+        let expected =
+            [&parent, &role][recorded_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed)];
+        assert_eq!(request["payload"]["threadId"], expected["id"]);
+        missing_thread_reply(request)
+    })
+    .await;
+    let project = service.fixture();
+    native.fixture_held_shell(&json!({
+        "kind": "snapshot",
+        "snapshot": {
+            "snapshotSequence": 6,
+            "projects": [{"id": moved_host_project, "workspaceRoot": project.checkout}],
+            "threads": [],
+            "archivedThreads": []
+        }
+    }));
+    service.host = native;
+
+    for expected in [Action::Advance(Phase::Cancelled), Action::Nothing] {
+        let outcome = service
+            .pass()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|outcome| outcome.task == *id)
+            .expect("terminal shard should be due");
+        assert_eq!(outcome.result.unwrap(), expected);
+    }
+    Box::pin(assert_cancelled_batch_settled_without_attention(
+        &service, id,
+    ))
+    .await;
+    assert_eq!(reads.load(std::sync::atomic::Ordering::Relaxed), 2);
+    server.abort();
+}
+
+async fn reserve_revoked_legacy_shard_run(
+    service: &Service,
+    id: &str,
+    sent_at: u64,
+) -> (String, String, serde_json::Value, serde_json::Value) {
+    let project = service.fixture().clone();
+    let work = service.storage.work().path();
+    let shard_path = nucleus_work::checkout_path(work, REPOSITORY, id);
+    let parent_path = nucleus_work::checkout_path(work, REPOSITORY, PARENT);
+    let binding = Binding {
+        project_id: project.host_project.clone(),
+        worktree_path: shard_path.to_str().unwrap().into(),
+        branch: format!("ns-{id}"),
+    };
+    let parent_binding = Binding {
+        project_id: binding.project_id.clone(),
+        worktree_path: parent_path.to_str().unwrap().into(),
+        branch: format!("ns-{PARENT}"),
+    };
+    let parent_id = nucleus_hosts::parent_thread(&parent_path);
+    let row = service.task(id).await.unwrap();
+    let mut task = row.task.clone();
+    assert!(task.set_batch_phase(Phase::Working));
+    let instance = task.next_launch_instance().unwrap();
+    let worker_id = format!("thread:delegated-task:{instance}");
+    task.reserve_grouped_launch(
+        &Observation {
+            host: Observed::Unknown,
+            forge: Observed::Known(Forge::Absent),
+            workspace: Observed::Known(Workspace::Clean(project.start.clone())),
+        },
+        LaunchInputs {
+            thread: worker_id.clone(),
+            started_at: sent_at,
+            input: json!({
+                "binding": binding, "parent": parent_id, "parent_binding": parent_binding,
+                "method": "delegate", "payload": {
+                    "type": "delegated_task.request", "commandId": instance,
+                    "parentThreadId": parent_id, "parentRunId": "fixture-run",
+                    "completionWake": "settled_only", "workspaceStrategy": {
+                        "type": "existing_worktree", "worktreePath": binding.worktree_path,
+                        "branch": binding.branch,
+                    }
+                }
+            })
+            .to_string(),
+            scratch: None,
+        },
+        &[42; 32],
+        None,
+        "fixture".into(),
+    )
+    .unwrap();
+    task.record_send(&instance, sent_at).unwrap();
+    task.revoke_run();
+    service
+        .save(&row, task, &event("run_stopped"))
+        .await
+        .unwrap();
+    let parent_row = json!({
+        "id": parent_id, "projectId": parent_binding.project_id,
+        "worktreePath": parent_binding.worktree_path, "branch": parent_binding.branch,
+        "updatedAt": "2026-12-07T10:00:00Z", "status": "idle",
+        "activeRunId": null, "pendingRuntimeRequest": null, "pendingBackgroundTasks": []
+    });
+    let active_role = json!({
+        "id": worker_id, "projectId": binding.project_id,
+        "worktreePath": binding.worktree_path, "branch": binding.branch,
+        "parentThreadId": parent_id, "updatedAt": "2026-12-07T10:00:00Z",
+        "status": "running", "activeRunId": "native-run-1",
+        "pendingRuntimeRequest": null, "pendingBackgroundTasks": []
+    });
+    (instance, worker_id, parent_row, active_role)
+}
+
+async fn moved_active_shard_host(
+    service: &Service,
+    moved_host_project: &str,
+    instance: &str,
+    worker_id: String,
+    parent_row: serde_json::Value,
+    active_role: serde_json::Value,
+    interrupted: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> (nucleus_hosts::T3, tokio::task::JoinHandle<()>) {
+    use std::sync::atomic::Ordering;
+
+    let active_message = json!({
+        "id": format!("message:delegated-task:{instance}"),
+        "runId": "native-run-1"
+    });
+    let active_run = json!({
+        "id": "native-run-1",
+        "status": "running",
+        "requestMessageId": format!("message:delegated-task:{instance}")
+    });
+    let (native, server) = crate::tests::native_fixture_with_traffic(
+        move |request| {
+            if request["tag"] == "orchestration.dispatchCommand" {
+                assert_eq!(request["payload"]["type"], "run.interrupt");
+                assert_eq!(request["payload"]["threadId"], worker_id);
+                assert_eq!(request["payload"]["runId"], "native-run-1");
+                interrupted.store(true, Ordering::SeqCst);
+                return json!({
+                    "_tag": "Exit", "requestId": request["id"],
+                    "exit": {"_tag": "Success", "value": {}}
+                });
+            }
+            assert_eq!(request["tag"], "orchestration.subscribeThread");
+            if interrupted.load(Ordering::SeqCst) {
+                return missing_thread_reply(request);
+            }
+            if request["payload"]["threadId"] == parent_row["id"] {
+                return legacy_thread_projection(request, &parent_row, &[]);
+            }
+            assert_eq!(request["payload"]["threadId"], active_role["id"]);
+            json!({
+                "_tag": "Chunk", "requestId": request["id"], "values": [{
+                    "kind": "snapshot", "snapshotSequence": 6,
+                    "projection": {
+                        "thread": active_role, "messages": [active_message],
+                        "runs": [active_run], "runtimeRequests": []
+                    }
+                }, {"kind": "synchronized"}]
+            })
+        },
+        None,
+    )
+    .await;
+    native.fixture_held_shell(&json!({
+        "kind": "snapshot",
+        "snapshot": {
+            "snapshotSequence": 6,
+            "projects": [{"id": moved_host_project, "workspaceRoot": service.fixture().checkout}],
+            "threads": [],
+            "archivedThreads": []
+        }
+    }));
+    (native.with_quiet_fixture_processes(), server)
+}
+
+#[tokio::test]
+async fn cancelled_shard_stop_uses_launch_binding_after_move_while_live_run_stays_strict() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let (_home, mut service, ids) = fixture(1, 1, 1, false).await;
+    let id = &ids[0];
+    let (instance, worker_id, parent_row, active_role) =
+        reserve_revoked_legacy_shard_run(&service, id, now_ms() - nucleus_hosts::LATE_REPLY_MS)
+            .await;
+    let moved_host_project = "moved-host-project";
+    move_repository_to_another_project(&service, moved_host_project).await;
+
+    let interrupted = Arc::new(AtomicBool::new(false));
+    let (native, server) = moved_active_shard_host(
+        &service,
+        moved_host_project,
+        &instance,
+        worker_id,
+        parent_row,
+        active_role,
+        interrupted.clone(),
+    )
+    .await;
+    service.host = native;
+
+    // Non-terminal revoked run still fails strictly when the project binding moved.
+    let live_row = service.task(id).await.unwrap();
+    let live_result =
+        Box::pin(service.advance_due_task(&live_row, &service.host.fixture_pass())).await;
+    assert!(matches!(
+        live_result,
+        Err(ServiceError::Host(HostError::Binding))
+    ));
+
+    // Once cancelled, stop_run falls through terminal_shard_run_gone (parent is still live),
+    // interrupts the worker via its launch-recorded binding, and settles once both are gone.
+    service
+        .command(
+            id,
+            &nucleus_core::Authority::Operator {
+                actor: "fixture".into(),
+            },
+            nucleus_core::Command::Cancel,
+        )
+        .await
+        .unwrap();
+    for expected in [
+        Action::Wait(WaitReason::Stopping),
+        Action::Advance(Phase::Cancelled),
+        Action::Nothing,
+    ] {
+        service.state.lock().await.schedule.wake(
+            id,
+            tokio::time::Instant::now(),
+            crate::schedule::Priority::Closeout,
+        );
+        let outcome = service
+            .pass()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|outcome| outcome.task == *id)
+            .expect("cancelled shard should be due");
+        assert_eq!(outcome.result.unwrap(), expected);
+    }
+    assert!(interrupted.load(Ordering::SeqCst));
+    Box::pin(assert_cancelled_batch_settled_without_attention(
+        &service, id,
+    ))
+    .await;
+    server.abort();
+}
+
 #[tokio::test]
 async fn recent_cancelled_shard_keeps_its_launch_when_the_child_arrives_late() {
     use std::sync::{
@@ -3664,7 +4001,13 @@ async fn legacy_run_absence_requires_matching_and_complete_thread_evidence() {
     for (parent_read, role_read, expected_error) in [
         (Foreign, Missing, Some(HostError::Binding)),
         (Missing, Foreign, Some(HostError::Binding)),
-        (Present, Missing, Some(HostError::Uncertain)),
+        (
+            Present,
+            Missing,
+            Some(HostError::ProcessCoverage(
+                nucleus_hosts::ProcessEvidenceFailure::Scope,
+            )),
+        ),
         (Missing, Present, None),
         (Missing, Unknown, Some(HostError::Uncertain)),
     ] {
