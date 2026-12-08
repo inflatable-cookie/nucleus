@@ -218,6 +218,66 @@ pub enum Action {
     Nothing,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReviewSettlement {
+    Open(Review),
+    Merged(Review),
+}
+
+impl ReviewSettlement {
+    const fn phase(self) -> Phase {
+        match self {
+            Self::Open(Review::Changes) => Phase::Working,
+            Self::Open(Review::Approve) => Phase::Merging,
+            Self::Merged(_) => Phase::Closing,
+        }
+    }
+
+    pub(crate) const fn applied_verdict(self) -> Option<Review> {
+        match self {
+            Self::Open(review) | Self::Merged(review @ Review::Approve) => Some(review),
+            Self::Merged(Review::Changes) => None,
+        }
+    }
+}
+
+pub(crate) enum Transition {
+    Phase(Phase),
+    SettleReview(ReviewSettlement),
+    RecoverMerge(MergeRecovery),
+}
+
+impl Transition {
+    pub(crate) const fn phase(&self) -> Phase {
+        match self {
+            Self::Phase(phase) => *phase,
+            Self::SettleReview(settlement) => settlement.phase(),
+            Self::RecoverMerge(_) => Phase::Working,
+        }
+    }
+}
+
+pub(crate) enum Decision {
+    Action(Action),
+    Advance(Transition),
+}
+
+impl Decision {
+    pub(crate) fn action(&self) -> Action {
+        match self {
+            Self::Action(action) => action.clone(),
+            Self::Advance(transition) => Action::Advance(transition.phase()),
+        }
+    }
+
+    pub(crate) fn into_action(self) -> Action {
+        match self {
+            Self::Action(action) => action,
+            Self::Advance(transition) => Action::Advance(transition.phase()),
+        }
+    }
+}
+
 enum Signal {
     Finished,
     Wait(WaitReason),
@@ -230,9 +290,10 @@ enum Signal {
     RemindReport,
     WorkerReported,
     ReportSettled(Phase),
-    ReviewerReported(Review),
+    ReviewSettled(ReviewSettlement),
     NeedsReview,
     MergeConfirmed,
+    RecoverMerge(MergeRecovery),
     ReadyToMerge(Head),
     ReadyToClose(Head, CloseWorkspace),
     Question(Question),
@@ -241,7 +302,11 @@ enum Signal {
 /// Choose an action from current facts. Unknown observations grant no authority.
 #[must_use]
 pub fn decide(task: &Task, observation: &Observation) -> Action {
-    match signal(task, observation) {
+    decision(task, observation).into_action()
+}
+
+pub(crate) fn decision(task: &Task, observation: &Observation) -> Decision {
+    let action = match signal(task, observation) {
         Signal::Finished => Action::Nothing,
         Signal::Wait(reason) => Action::Wait(reason),
         Signal::ReservationDiscarded(_)
@@ -254,13 +319,16 @@ pub fn decide(task: &Task, observation: &Observation) -> Action {
         Signal::Stopped(phase) | Signal::Refresh(phase) | Signal::ReservationDiscarded(phase) => {
             Action::Advance(phase)
         }
-        Signal::Admitted | Signal::ReviewerReported(Review::Changes) => {
-            Action::Advance(Phase::Working)
-        }
+        Signal::Admitted => Action::Advance(Phase::Working),
         Signal::ReportSettled(phase) => Action::Advance(phase),
         Signal::WorkerReported | Signal::NeedsReview => Action::Advance(Phase::Reviewing),
-        Signal::ReviewerReported(Review::Approve) => Action::Advance(Phase::Merging),
+        Signal::ReviewSettled(settlement) => {
+            return Decision::Advance(Transition::SettleReview(settlement));
+        }
         Signal::MergeConfirmed => Action::Advance(Phase::Closing),
+        Signal::RecoverMerge(recovery) => {
+            return Decision::Advance(Transition::RecoverMerge(recovery));
+        }
         Signal::Start(role, via) => Action::Launch { role, via },
         Signal::Failed(role) if task.attempts < 2 => Action::Relaunch(role),
         Signal::Failed(_) if task.report_task().is_some() => Action::Advance(Phase::Blocked),
@@ -269,6 +337,10 @@ pub fn decide(task: &Task, observation: &Observation) -> Action {
         Signal::ReadyToMerge(head) => Action::Merge { head },
         Signal::ReadyToClose(commit, workspace) => Action::Close { commit, workspace },
         Signal::Question(question) => Action::Ask(question),
+    };
+    match action {
+        Action::Advance(phase) => Decision::Advance(Transition::Phase(phase)),
+        action => Decision::Action(action),
     }
 }
 
@@ -456,8 +528,11 @@ fn settled(
         return Signal::Wait(WaitReason::ForgeUnknown);
     }
     if let Observed::Known(Forge::Merged { pr, .. }) = &observation.forge {
-        let reported_approval = matches!(report, Some(Report::Review { head, decision: Review::Approve, .. }) if *head == pr.head);
-        return merged_signal(task, pr, reported_approval);
+        let pending_review = match report {
+            Some(Report::Review { head, decision, .. }) if *head == pr.head => Some(*decision),
+            _ => None,
+        };
+        return merged_signal(task, pr, pending_review);
     }
     if (role == Role::Reviewer || disposition.is_err_and(|state| state != RunState::Ended))
         && observation
@@ -516,7 +591,7 @@ fn settled(
         Some(Report::Review { head, decision, .. }) => match &observation.forge {
             Observed::Unknown => Signal::Wait(WaitReason::ForgeUnknown),
             Observed::Known(Forge::Open { pr, .. }) if *head == pr.head => {
-                Signal::ReviewerReported(*decision)
+                Signal::ReviewSettled(ReviewSettlement::Open(*decision))
             }
             Observed::Known(_) => {
                 Signal::Question(Question::Repair(Repair::PullRequestUnavailable))
@@ -569,7 +644,7 @@ fn unbound(task: &Task, observation: &Observation) -> Signal {
     ) && let Observed::Known(Forge::Merged { pr, commit }) = &observation.forge
     {
         if task.phase != Phase::Closing || !task.approves(&pr.head) {
-            return merged_signal(task, pr, false);
+            return merged_signal(task, pr, None);
         }
         return match &observation.workspace {
             Observed::Unknown => Signal::Wait(WaitReason::WorkspaceUnknown),
@@ -664,45 +739,37 @@ fn merge_signal(task: &Task, observation: &Observation) -> Signal {
             pr,
             checks: CheckState::Ready,
         }) => Signal::ReadyToMerge(pr.head.clone()),
-        Observed::Known(Forge::Open { .. }) if observation.recoverable_merge(task).is_some() => {
-            Signal::Refresh(Phase::Working)
-        }
-        Observed::Known(Forge::Open { .. }) => {
-            Signal::Question(Question::Repair(Repair::MergeBlocked))
-        }
+        Observed::Known(Forge::Open { .. }) => observation.recoverable_merge(task).map_or(
+            Signal::Question(Question::Repair(Repair::MergeBlocked)),
+            Signal::RecoverMerge,
+        ),
         Observed::Known(_) => Signal::Question(Question::Repair(Repair::PullRequestUnavailable)),
     }
 }
 
-impl Observation {
-    fn recoverable_merge(&self, task: &Task) -> Option<(&Head, &CheckState)> {
-        match &self.forge {
-            Observed::Known(Forge::Open { pr, checks })
-                if matches!(
-                    checks,
-                    CheckState::Conflict | CheckState::BaseMoved | CheckState::FailedRequired(_)
-                ) && task.phase == Phase::Merging
-                    && task.threads.get(Role::Worker).is_some()
-                    && task.approves(&pr.head) =>
-            {
-                Some((&pr.head, checks))
-            }
-            _ => None,
-        }
-    }
+pub(crate) struct MergeRecovery {
+    head: Head,
+    cause: MergeObstruction,
+}
 
-    pub(crate) fn merge_recovery(
-        &self,
-        task: &Task,
+enum MergeObstruction {
+    Conflict,
+    BaseMoved,
+    FailedRequired(Vec<String>),
+}
+
+impl MergeRecovery {
+    pub(crate) fn work_continuation(
+        self,
+        base: &str,
         pre_merge_check: Option<&str>,
-    ) -> Option<WorkContinuation> {
-        let (head, checks) = self.recoverable_merge(task)?;
-        let base = &task.identity.base;
-        let instruction = match checks {
-            CheckState::Conflict => format!(
+    ) -> WorkContinuation {
+        let Self { head, cause } = self;
+        let instruction = match &cause {
+            MergeObstruction::Conflict => format!(
                 "GitHub confirms a merge conflict at {head}. Fetch origin/{base}, update the task branch with it (rebase, or merge origin/{base} when the brief says not to rebase), resolve the conflicts, run the relevant checks, and push the same PR branch (with --force-with-lease after a rebase)."
             ),
-            CheckState::BaseMoved => match pre_merge_check {
+            MergeObstruction::BaseMoved => match pre_merge_check {
                 Some(command) => format!(
                     "The base moved at reviewed head {head}. Fetch origin/{base}, update the task branch with it (rebase, or merge origin/{base} when the brief says not to rebase), run the project's pre-merge check (`{command}`) and report its result, and push the same PR branch (with --force-with-lease after a rebase)."
                 ),
@@ -710,22 +777,47 @@ impl Observation {
                     "The base moved at reviewed head {head}. Fetch origin/{base}, update the task branch with it (rebase, or merge origin/{base} when the brief says not to rebase), run the relevant checks, and push the same PR branch (with --force-with-lease after a rebase)."
                 ),
             },
-            CheckState::FailedRequired(names) => format!(
+            MergeObstruction::FailedRequired(names) => format!(
                 "Checks that gate the merge failed at {head}: {names:?}. Inspect those failures. If the diff caused them, fix the task branch, run the relevant checks, and push the new head to the same PR branch. If they are a flake the diff did not cause, rerun the failed checks, then report the unchanged head once none is failing, with \"code_changed\": false inside \"work\", and name the rerun in the summary."
             ),
+        };
+        WorkContinuation {
+            instruction: format!("{instruction} Report the published head for fresh review."),
+            require_new_head_from: Some(head),
+            checks_may_rerun: matches!(cause, MergeObstruction::FailedRequired(_)),
+        }
+    }
+}
+
+impl Observation {
+    fn recoverable_merge(&self, task: &Task) -> Option<MergeRecovery> {
+        let Observed::Known(Forge::Open { pr, checks }) = &self.forge else {
+            return None;
+        };
+        if task.phase != Phase::Merging
+            || task.threads.get(Role::Worker).is_none()
+            || !task.approves(&pr.head)
+        {
+            return None;
+        }
+        let cause = match checks {
+            CheckState::Conflict => MergeObstruction::Conflict,
+            CheckState::BaseMoved => MergeObstruction::BaseMoved,
+            CheckState::FailedRequired(names) => MergeObstruction::FailedRequired(names.clone()),
             _ => return None,
         };
-        Some(WorkContinuation {
-            instruction: format!("{instruction} Report the published head for fresh review."),
-            require_new_head_from: Some(head.clone()),
-            checks_may_rerun: matches!(checks, CheckState::FailedRequired(_)),
+        Some(MergeRecovery {
+            head: pr.head.clone(),
+            cause,
         })
     }
 }
 
-fn merged_signal(task: &Task, pr: &PullRequest, reported_approval: bool) -> Signal {
-    if task.approves(&pr.head) || reported_approval {
-        Signal::MergeConfirmed
+fn merged_signal(task: &Task, pr: &PullRequest, pending_review: Option<Review>) -> Signal {
+    if task.approves(&pr.head) || pending_review == Some(Review::Approve) {
+        pending_review.map_or(Signal::MergeConfirmed, |review| {
+            Signal::ReviewSettled(ReviewSettlement::Merged(review))
+        })
     } else {
         Signal::Question(Question::Accept {
             head: pr.head.clone(),

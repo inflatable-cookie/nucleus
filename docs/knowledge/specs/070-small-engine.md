@@ -927,6 +927,11 @@ A pure function, `decide(task, observation) -> Action`, written as one exhaustiv
 - `Ask(question)`
 - `Nothing`
 
+For pull request review settlement and merge recovery, the decision carries the
+reason through the local update. A refresh can retire a review run without
+applying its report. The service supplies exact observations and verifies GitHub
+review publication before saving a verdict.
+
 Every action is idempotent:
 
 - Launches and sends use a deterministic label, `task-{id}-{phase}-{head}-{attempt}`.
