@@ -38,6 +38,3 @@ checks, acceptance proofs (`scripts/acceptance/`) and test runners (`npm test`
 runs `tsx scripts/run-tests.ts`). Use the repository selectors for maintenance.
 Live acceptance scripts mutate workspaces or GitHub; run them only for an
 explicitly authorized acceptance scenario.
-
-`effigy check:moves -- --shards <before> <after> <family>...` compares case
-registration sites and verifies each revision has a complete shard layout.

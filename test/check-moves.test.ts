@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkMoves, checkShardMoves } from "../scripts/check-moves";
+import { checkMoves } from "../scripts/check-moves";
 
 const OLD = `import { digest } from './store';
 const LIMIT = 2;
@@ -160,55 +160,6 @@ test("a move into the host package remains visible to the checker", (t) => {
   assert.deepEqual(
     checkMoves({ repo: dir, before: "before", after: "after", moves: ["answer"] }).results,
     [{ move: "answer", ok: true, detail: "server/old.ts -> host/new.ts" }],
-  );
-});
-
-test("shard proof accepts a complete repartition and rejects missing indexes or changed cases", (t) => {
-  const helper = "export function useShard() {}";
-  const cases = "import { test } from './support/sharded-test';\ntest('one', () => {});\n";
-  const entry = (index: number, count: number) =>
-    `useShard(${index}, ${count});\nrequire('./sample.cases');\n`;
-  const dir = repo(
-    t,
-    {
-      "test/support/sharded-test.ts": helper,
-      "test/sample.cases.ts": cases,
-      "test/sample-1.test.ts": entry(0, 2),
-      "test/sample-2.test.ts": entry(1, 2),
-    },
-    {},
-  );
-  rmSync(join(dir, "test/sample-2.test.ts"));
-  writeFileSync(join(dir, "test/sample-1.test.ts"), entry(0, 1));
-  const git = (...args: string[]) =>
-    execFileSync("git", [
-      "-C",
-      dir,
-      "-c",
-      "user.name=t",
-      "-c",
-      "user.email=t@example.invalid",
-      ...args,
-    ]);
-  git("add", "-A");
-  git("commit", "-qm", "repartition");
-  const [layout] = checkShardMoves(dir, "before", "HEAD", ["sample"]);
-  assert.ok(layout);
-  assert.match(layout, /2 -> 1 files/);
-  writeFileSync(join(dir, "test/sample-1.test.ts"), entry(1, 2));
-  git("add", "-A");
-  git("commit", "-qm", "missing");
-  assert.throws(
-    () => checkShardMoves(dir, "before", "HEAD", ["sample"]),
-    /incomplete shard layout/,
-  );
-  writeFileSync(join(dir, "test/sample-1.test.ts"), entry(0, 1));
-  writeFileSync(join(dir, "test/sample.cases.ts"), cases.replace("'one'", "'changed'"));
-  git("add", "-A");
-  git("commit", "-qm", "changed");
-  assert.throws(
-    () => checkShardMoves(dir, "before", "HEAD", ["sample"]),
-    /case registrations changed/,
   );
 });
 

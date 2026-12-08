@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { checkHostEnvironment } from "./check-host-environment.mjs";
 
 // Exact synthetic fixture files may retain deliberate artifact samples. This
 // never exempts their content or names from the private-name and path rules.
@@ -140,7 +139,7 @@ export function checkPublication(root, { env = process.env } = {}) {
     if (log || htmlDiff || (image ? !assetFolder.test(file) : binary))
       findings.push(`${label}: evidence artifact`);
   }
-  return [...findings, ...checkHostEnvironment(root, indexed)];
+  return findings;
 }
 
 if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {

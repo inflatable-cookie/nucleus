@@ -35,16 +35,6 @@ test("publication CLI accepts a clean tracked tree with no local denylist", () =
   assert.match(result.stdout, /Publication check passed/);
 });
 
-test("publication CLI rejects a planted host environment literal in core", () => {
-  const root = fixture({ "core/planted.ts": "export const hostVariable = 'PASEO_PLANTED';" });
-  const result = cli(root);
-  assert.equal(result.status, 1, result.stderr);
-  assert.match(
-    result.stderr,
-    /core\/planted\.ts: host environment PASEO_PLANTED belongs in its host integration/,
-  );
-});
-
 test("publication CLI rejects planted private names without printing the private match", () => {
   const secret = "private" + "-consumer-sample";
   const root = fixture({ "README.md": `Example: ${secret.toUpperCase()}.` });
@@ -256,28 +246,5 @@ test("publication checks indexed files even if missing from the working tree", (
   unlinkSync(join(root, "README.md"));
   assert.deepEqual(checkPublication(root, { env }), []);
   execFileSync("git", ["add", "--update"], { cwd: root });
-  assert.deepEqual(checkPublication(root, { env }), []);
-});
-
-void test("publication checks indexed host vocabulary and exceptions", () => {
-  const root = fixture({ "core/example.ts": "export const value = 'clean';" });
-  write(root, "core/example.ts", "export const value = 'PASEO_PLANTED';");
-  assert.deepEqual(checkPublication(root, { env }), []);
-  execFileSync("git", ["add", "core/example.ts"], { cwd: root });
-  write(root, "core/example.ts", "export const value = 'clean';");
-  assert.match(checkPublication(root, { env }).join("\n"), /PASEO_PLANTED/);
-});
-
-void test("publication uses indexed host environment exceptions", () => {
-  const exceptionFile = "scripts/host-environment-exceptions.json";
-  const exception = JSON.stringify([{ path: "core/example.ts", name: "PASEO_PLANTED", count: 1 }]);
-  const root = fixture({
-    "core/example.ts": "export const value = 'PASEO_PLANTED';",
-    [exceptionFile]: "[]",
-  });
-  write(root, exceptionFile, exception);
-  assert.match(checkPublication(root, { env }).join("\n"), /PASEO_PLANTED belongs/);
-  execFileSync("git", ["add", exceptionFile], { cwd: root });
-  write(root, exceptionFile, "[]");
   assert.deepEqual(checkPublication(root, { env }), []);
 });

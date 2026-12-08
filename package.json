@@ -6,7 +6,6 @@
     "typecheck": "tsc --noEmit",
     "publication:check": "node scripts/check-publication.mjs",
     "test": "tsx scripts/run-tests.ts",
-    "test:timing": "node scripts/test-timing.mjs",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "knip": "knip"

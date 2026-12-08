@@ -17,19 +17,17 @@ import activeTests from "../scripts/active-tests.json";
 import { selectTestFiles, splitRunnerArgs, testRunnerArgs } from "../scripts/run-tests";
 import { testEnvironmentImport } from "../scripts/test-runner-flags.mjs";
 import durations, { durationReporterArgs } from "../scripts/duration-reporter.mjs";
-import {
-  SERIAL_LANE_MARKER,
-  isSerialLaneSource,
-  selectTimingFiles,
-} from "../scripts/timing-source.mjs";
-import { TIMING_PREFIX, serialTestOptions } from "./support/timing";
-
 test("the default TypeScript suite retains board coverage", () => {
   const files = selectTestFiles(
     [],
     activeTests.map((file) => file.slice("test/".length)),
   );
   assert.equal(new Set(files).size, activeTests.length);
+  const onDisk = readdirSync("test", { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".test.ts"))
+    .map((entry) => join(entry.parentPath, entry.name))
+    .sort();
+  assert.deepEqual([...activeTests].sort(), onDisk);
   assert.ok(files.every(existsSync));
   for (const retained of ["rust-board-adapter", "inbox-board", "board-card-ui"]) {
     assert.ok(files.includes(`test/${retained}.test.ts`));
@@ -328,39 +326,6 @@ test("a sharded failure summary names the runnable shard", () => {
   assert.doesNotMatch(summary, /sharded-helper\.mjs/);
 });
 
-test("serial wall-clock oracles are classified by the support/timing marker", () => {
-  assert.equal(isSerialLaneSource(`import { timingTest } from '${SERIAL_LANE_MARKER}';`), true);
-  assert.equal(
-    isSerialLaneSource("import { bridgeSupport } from './support/bridge-fixture';"),
-    false,
-  );
-});
-
-test("serial oracles skip the parallel suite and run in the timing lane", () => {
-  const lane = process.env.QUEUE_TEST_LANE;
-  try {
-    delete process.env.QUEUE_TEST_LANE;
-    const skipped = serialTestOptions().skip;
-    assert.equal(typeof skipped, "string");
-    assert.match(skipped as string, /test:timing/);
-
-    process.env.QUEUE_TEST_LANE = "timing";
-    assert.equal(
-      serialTestOptions().skip,
-      false,
-      "the lane executes what the parallel suite skips",
-    );
-  } finally {
-    if (lane === undefined) delete process.env.QUEUE_TEST_LANE;
-    else process.env.QUEUE_TEST_LANE = lane;
-  }
-  assert.equal(
-    TIMING_PREFIX,
-    "timing: ",
-    "the lane runners select serial oracles by this name prefix",
-  );
-});
-
 test("QA keeps the console reporter on stdout and gives the duration reporter no destination that can fail", () => {
   for (const tty of [true, false]) {
     const args = durationReporterArgs(tty);
@@ -436,16 +401,4 @@ test("an unwritable duration file never fails the reporter", async () => {
     if (previous === undefined) delete process.env.QUEUE_QA_DURATIONS_FILE;
     else process.env.QUEUE_QA_DURATIONS_FILE = previous;
   }
-});
-
-test("the timing lane discovers marked oracles and accepts explicit files", () => {
-  const read = (file: string) =>
-    file === "test/oracle.test.ts" ? "import './support/timing';" : "";
-  assert.deepEqual(
-    selectTimingFiles([], ["oracle.test.ts", "parallel.test.ts", "notes.md"], read),
-    ["test/oracle.test.ts"],
-  );
-  assert.deepEqual(selectTimingFiles(["test/explicit.test.ts"], ["oracle.test.ts"], read), [
-    "test/explicit.test.ts",
-  ]);
 });

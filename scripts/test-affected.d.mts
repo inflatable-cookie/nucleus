@@ -1,4 +1,3 @@
-export const SERIAL_LANE_SOURCE: "./support/timing";
 export const MAX_AFFECTED: number;
 export function isGraphNode(path: string): boolean;
 export function isTestFile(path: string): boolean;
@@ -13,7 +12,6 @@ export function selectAffected(input: {
   tests: { file: string; reasons: string[] }[];
   deferred: { file: string; reasons: string[] }[];
   unmapped: string[];
-  serial: string[];
 };
 export function readBlobs(ref: string, paths: string[]): Map<string, string>;
 export function readRepository(
