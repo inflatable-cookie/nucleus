@@ -293,7 +293,7 @@ fn prune_trash_entry(
         if opened.dev() != expected.dev() || opened.ino() != expected.ino() {
             return Ok(TrashEntry::Unverified);
         }
-        if !remove_trash_tree(&directory, device, Some(deadline), reclaimed_bytes)? {
+        if !remove_trash_tree(&directory, device, None, Some(deadline), reclaimed_bytes)? {
             return Ok(TrashEntry::Yielded);
         }
         fs::remove_dir(&checkout)?;
@@ -326,6 +326,7 @@ fn prune_trash_entry(
 pub(super) fn remove_trash_tree(
     directory: &fs::File,
     device: u64,
+    preserve: Option<&str>,
     deadline: Option<Instant>,
     reclaimed_bytes: &mut u64,
 ) -> std::io::Result<bool> {
@@ -335,7 +336,10 @@ pub(super) fn remove_trash_tree(
         }
         let child = child?;
         let name = child.file_name();
-        if name.to_bytes() == b"." || name.to_bytes() == b".." {
+        if name.to_bytes() == b"."
+            || name.to_bytes() == b".."
+            || preserve.is_some_and(|preserve| name.to_bytes() == preserve.as_bytes())
+        {
             continue;
         }
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
@@ -345,7 +349,7 @@ pub(super) fn remove_trash_tree(
                 if child_dir.metadata()?.dev() != device {
                     return Err(std::io::Error::other("trash contains a mounted directory"));
                 }
-                if !remove_trash_tree(&child_dir, device, deadline, reclaimed_bytes)? {
+                if !remove_trash_tree(&child_dir, device, None, deadline, reclaimed_bytes)? {
                     return Ok(false);
                 }
                 unlinkat(directory, name, AtFlags::REMOVEDIR)?;
@@ -383,6 +387,7 @@ mod trash_batch_tests {
             !remove_trash_tree(
                 &directory,
                 device,
+                None,
                 Some(Instant::now()),
                 &mut reclaimed_bytes,
             )
@@ -394,6 +399,7 @@ mod trash_batch_tests {
             remove_trash_tree(
                 &directory,
                 device,
+                None,
                 Some(Instant::now() + Duration::from_secs(10)),
                 &mut reclaimed_bytes,
             )

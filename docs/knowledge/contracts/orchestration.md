@@ -171,7 +171,10 @@ updates and exits.
 Use exact checkout and branch evidence before adopting or repairing a partial
 create. Before any role is sent, the engine can quarantine a partially
 initialized checkout under the task fence and allocate from the verified
-start. Workspace observation errors receive the bounded recheck in
+start. After moving the checkout, the engine releases its verified initialization
+lock and removes the Git registration only while the checkout path is absent.
+Quarantine pruning preserves ownership proof when a removal needs retry.
+Workspace observation errors receive the bounded recheck in
 [Spec 070 ruling 37](../specs/070-small-engine.md#rulings).
 After repairing the checkout, the owner can use Recheck at the version shown by Next. See the [quarantine implementation](../../../engine/crates/nucleus-work/src/quarantine.rs).
 
