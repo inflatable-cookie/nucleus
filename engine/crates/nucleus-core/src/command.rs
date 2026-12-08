@@ -297,8 +297,10 @@ impl Task {
         if observation.resolves_repair(self) {
             self.question = None;
         }
+        let exhausted = matches!(transition, Transition::Exhausted);
         let run = self.settle_run(observation);
-        if run.as_ref().is_some_and(|run| run.revoked) {
+        // Stopping a revoked run leaves the task in place, unless it spent the last attempt.
+        if !exhausted && run.as_ref().is_some_and(|run| run.revoked) {
             return;
         }
         if self.phase != phase {
@@ -314,7 +316,7 @@ impl Task {
                     state,
                 ))
             });
-        let report = run.and_then(|run| run.report);
+        let report = run.filter(|run| !run.revoked).and_then(|run| run.report);
         if let Some(state) = &mut self.report_state {
             if let Some(report) = report {
                 match report {
@@ -335,7 +337,7 @@ impl Task {
                 ));
             }
             self.phase = phase;
-            self.attempts = 0;
+            self.attempts = if exhausted { 3 } else { 0 };
             return;
         }
         if let Some(pr) = observation.pr() {
