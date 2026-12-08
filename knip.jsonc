@@ -8,6 +8,9 @@
     "client/web/engine-index.tsx",
     "scripts/**/*.{mjs,ts,mts}",
     "shared/**/*.{mts,ts}",
+    // The state family is cleared (nucleus#1998): its modules are not entry points, so each export there needs a real consumer.
+    "!shared/rpc/state.ts",
+    "!shared/schema/state.ts",
     "test/**/*.test.ts",
     // Bound as a module namespace through bindBoardShell(), so its hooks are used at run time.
     "test/support/board-shell.ts",

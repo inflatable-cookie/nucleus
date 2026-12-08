@@ -87,7 +87,6 @@ const usageOf = (state: Record<string, unknown>) => ({
   recentAssignmentRoles: state.recentAssignmentRoles ?? {
     worker: { counts: {}, sample: 0 },
     reviewer: { counts: {}, sample: 0 },
-    coordinator: { counts: {}, sample: 0 },
   },
 });
 const invokeBoard = async (method: string) =>

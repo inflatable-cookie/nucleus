@@ -79,7 +79,6 @@ function boardInput(extra: Partial<Input> = {}): Input {
     selection: ["app"],
     leads: [],
     tasks: [],
-    pendingSubmissions: [],
     ...extra,
   };
 }
@@ -584,35 +583,6 @@ test("long columns hold every card and the header counts them all", () => {
 
 // 026-12a (one shared card and one list scroll) and 026-13 (no Lanes or QA destination) are
 // rendered by card-list-paging and workspace-board; their source scans are retired.
-
-test("026-15 an accepted submission shows queued as submitting until its task appears", () => {
-  const pending = {
-    id: "op-1",
-    submissionId: "sub-under-validation",
-    title: "Awaiting validation",
-    repoPath: repo.path,
-    repository: repo.origin,
-    lanes: ["first"],
-    state: "running" as const,
-    createdAt: "2026-09-27T10:10:00.000Z",
-  };
-  const view = board({ pendingSubmissions: [pending] });
-  // It is a Queued card, never a Working or Review card.
-  assert.equal(view.counts.Queued, 1);
-  assert.equal(required(view.cards.Queued[0], "the queued card").kind, "submission");
-  assert.equal(required(view.cards.Queued[0], "the queued card").id, "op-1");
-  assert.equal(view.cards.Working.length, 0);
-  assert.equal(view.cards.Review.length, 0);
-  // The task that supersedes it is the only card; the pending card leaves.
-  const replaced = board({
-    tasks: [task("task-1", ["first"])] as Input["tasks"],
-  });
-  assert.deepEqual(
-    replaced.cards.Queued.map((card) => card.kind),
-    ["task"],
-  );
-  assert.equal(replaced.counts.Queued, 1);
-});
 
 test("026-15a inbox rows open their detail, and only a queued task offers the priority action", async (t) => {
   await load();

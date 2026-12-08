@@ -276,7 +276,6 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       hostId: "t3",
       ...modeFlags(dispatch.mode),
       drained: false,
-      boundRuns: [],
       error: [
         ...all.profileIssues,
         ...Array.from(all.projectIssues).flatMap(([id, issue]) =>
@@ -292,9 +291,6 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       usage: usageView(dispatch),
       projectLimitOverrides,
       projectCapacities: [],
-      operationLimit: 64,
-      operationBacklog: 0,
-      operations: [],
       backup: { newestSnapshotAt: null, localError: null },
       tasks: [],
       profiles: profiles.map((entry) => entry.view),
@@ -307,13 +303,11 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       recentAssignmentRoles: {
         worker: { counts: {}, sample: 0 },
         reviewer: { counts: {}, sample: 0 },
-        coordinator: { counts: {}, sample: 0 },
       },
       projectActivity: [],
       queuedCounts: [],
       lanes: [],
       projects: rows.filter(({ project }) => !project.archived).map(({ board }) => board),
-      pendingSubmissions: [],
       projectBadges: undefined,
       // A saved T3 title refines the generated Nucleus project badge once bound.
       repositoryBadges: Object.fromEntries(

@@ -103,7 +103,6 @@ export function useInboxBoard({
         // Rust tasks are grouped separately; this projection owns planning cards.
         tasks: [],
         decisions: decisions ?? [],
-        pendingSubmissions: [],
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [projects, lanes, selectionKey, boardLeads, leadLinks, decisions],

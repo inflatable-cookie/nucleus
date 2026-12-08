@@ -99,7 +99,6 @@ export function boardProfileUsage(usage: RustProfileUsage) {
     recentAssignmentRoles: {
       worker: role(usage.worker),
       reviewer: role(usage.reviewer),
-      coordinator: { counts: {}, sample: 0 },
     },
   };
 }

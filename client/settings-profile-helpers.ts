@@ -248,12 +248,6 @@ export const USAGE_ROLE_TABS: readonly {
   { id: "all", text: "All", label: "All roles", noun: "" },
   { id: "worker", text: "Workers", label: "Workers", noun: "worker" },
   { id: "reviewer", text: "Reviewers", label: "Reviewers", noun: "reviewer" },
-  {
-    id: "coordinator",
-    text: "Coordinators",
-    label: "Coordinators",
-    noun: "coordinator",
-  },
 ];
 
 /** The window one view reads: its profile counts and its real sample size. */

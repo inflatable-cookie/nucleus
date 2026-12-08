@@ -974,7 +974,6 @@ test("the narrow drawer lists Working, In review and Closing top-level with grou
           summary("w1", "Working one", ["first"], "working"),
           summary("r1", "Review one", ["first"], "reviewing"),
         ],
-        pendingSubmissions: [],
         qaRuns: [],
       };
     if (method === "papercut.list") return [];
