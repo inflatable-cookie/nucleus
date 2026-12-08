@@ -268,7 +268,7 @@ test("Storage renders database and configuration backup summaries with issue cou
 void test("an unsaved storage draft survives a refresh and an unrelated save through the Rust adapter", async () => {
   const { createRustAdapter } = await import("../client/web/rust-adapter");
   const { createRustApi } = await import("../client/web/rust-api");
-  const contracts = await import("../shared/rpc/work-storage");
+  const contracts = await import("../shared/board-contracts");
   let revision = 1;
   let stored = {
     enabled: true,

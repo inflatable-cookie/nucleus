@@ -76,18 +76,6 @@ export function useProjectScope(
   return [scope, setScope];
 }
 
-/** Spec 026 row 14c: the workspace panel's selection starts preset to the workspace's
- * project and lives in the panel; it never reads or writes the main surface's scope. */
-export function usePanelScope(
-  preset: string | null,
-): [ProjectScope | null, (scope: ProjectScope) => void] {
-  const [scope, setScope] = useState<ProjectScope | null>(null);
-  useEffect(() => {
-    setScope(preset ? { projects: [preset] } : null);
-  }, [preset]);
-  return [scope, setScope];
-}
-
 /** Keep the project and lane together, including when search opens outside the filter. */
 export function usePlanningLane(
   scope: readonly string[],

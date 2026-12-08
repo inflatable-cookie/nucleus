@@ -435,8 +435,6 @@ roles, planner authority and parent decisions using the held shell.
 
 Native task titles wait 30 seconds for a transient label to settle, including
 on snoozed rows. Phase changes and states needing a person publish immediately.
-During an unsnoozed handover, committed task labels and waits that need a
-person take precedence over `Waiting`.
 The Inbox uses the same interval for routine running counts and publishes
 pending decisions and dispatch pause changes immediately. A candidate that
 reverts to the current title is discarded. Visibility and scheduler decisions

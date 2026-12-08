@@ -171,9 +171,6 @@ async fn a_planner_question_snoozes_once_idle_and_a_person_question_stays_visibl
     fixture.native.lock().unwrap().child.as_mut().unwrap()["latestRunCompletedAt"] =
         json!("2030-01-01T00:00:00Z");
     fixture.sync().await;
-    assert!(fixture.commands().is_empty());
-    fixture.elapse_visibility_ms(HANDOVER_MS);
-    fixture.sync().await;
     assert_eq!(fixture.commands(), ["thread.snooze"]);
     fixture.sync().await;
     fixture.observed_snooze().await;
@@ -334,7 +331,6 @@ async fn pre_delivery_wakes_owned_and_settled_rows_and_preserves_operator_snooze
     );
     assert_eq!(fixture.commands(), ["thread.snooze", "message.dispatch"]);
     drop(fence);
-    fixture.elapse_visibility_ms(HANDOVER_MS);
     fixture.sync().await;
     assert!(fixture.sync().await.is_empty());
     fixture.observed_snooze().await;
@@ -1200,8 +1196,8 @@ async fn operator_snooze_preserves_the_real_wait_on_each_surface() {
 }
 
 #[tokio::test]
-async fn a_handover_holds_the_parent_and_uses_the_child_completion_deadline() {
-    let mut fixture = Fixture::new(&pending_task()).await;
+async fn a_quiet_child_snoozes_immediately_and_a_running_child_restores_the_row() {
+    let fixture = Fixture::new(&pending_task()).await;
     let (task, _, _) = crate::tests::reserved_reviewer(ID, &fixture.service.fixture().start);
     let clock = 1_893_456_000_000;
     fixture
@@ -1209,63 +1205,54 @@ async fn a_handover_holds_the_parent_and_uses_the_child_completion_deadline() {
         .visibility_time
         .store(clock, std::sync::atomic::Ordering::Relaxed);
     let row = create_visibility_row(&fixture, &task).await;
-    let write = fixture.prepare_hold("Starting reviewer", None);
-    let prompt = write.freeze().prompt().unwrap().to_owned();
-    let hold = nucleus_store::ParentDelivery {
-        version: row.version,
-        command: write.command_id().unwrap().into(),
-        wire: serde_json::to_string(write.freeze()).unwrap(),
-        due_ms: 0,
-        result: nucleus_store::ParentResult::Pending,
-    };
-    assert!(
-        fixture
-            .service
-            .state
-            .lock()
-            .await
-            .store
-            .freeze_parent_delivery(ID, &hold)
-            .unwrap()
-    );
     fixture.child("worker", true);
     fixture.sync().await;
     assert_eq!(fixture.commands(), ["thread.snooze", "thread.unsnooze"]);
     fixture.child("worker", false);
-    fixture.native.lock().unwrap().child.as_mut().unwrap()["latestRunCompletedAt"] =
-        json!("2030-01-01T00:00:00Z");
+    {
+        let mut native = fixture.native.lock().unwrap();
+        let child = native.child.as_mut().unwrap();
+        child.as_object_mut().unwrap().remove("parentThreadId");
+        child["lineage"] = json!({"parentThreadId":fixture.thread,
+            "rootThreadId":fixture.thread,"relationshipToParent":"subagent"});
+        child["archivedAt"] = Value::Null;
+        child["deletedAt"] = Value::Null;
+        child["latestRunId"] = json!("worker-run");
+        child["latestRunStartedAt"] = json!("2029-12-31T23:59:50Z");
+        child["latestRunCompletedAt"] = json!("2030-01-01T00:00:00Z");
+    }
     fixture.sync().await;
-    fixture.elapse_visibility_ms(119_999);
-    fixture.restart();
+    assert_eq!(
+        fixture.commands(),
+        ["thread.snooze", "thread.unsnooze", "thread.snooze"]
+    );
     fixture.sync().await;
+    fixture.observed_snooze().await;
     {
         let service = &fixture.service;
         let mut state = service.state.lock().await;
         service.desire_phase_title(&mut state, &row.task, row.number);
         let title = state.store.pending_title(&fixture.thread).unwrap().unwrap();
-        assert!(title.desired.starts_with("Waiting:"));
+        assert!(title.desired.starts_with("Reviewing:"));
         assert!(!service.desire_title(&mut state, &row.task, row.number));
         assert!(!state.title_candidates.contains_key(&fixture.thread));
-        assert_eq!(service.working_row_count(&state).unwrap(), 1);
-        assert_eq!(
-            fixture.service.acp_turn_view(&state, &row).unwrap(),
-            (Some(prompt), false)
-        );
+        assert_eq!(service.working_row_count(&state).unwrap(), 0);
     }
     fixture.child("reviewer", true);
     fixture.sync().await;
-    fixture
-        .service
-        .state
-        .lock()
-        .await
-        .title_candidates
-        .get_mut(&fixture.thread)
-        .unwrap()
-        .ready = tokio::time::Instant::now();
     fixture.sync().await;
+    assert_eq!(
+        fixture.commands(),
+        [
+            "thread.snooze",
+            "thread.unsnooze",
+            "thread.snooze",
+            "thread.unsnooze"
+        ]
+    );
     {
         let state = fixture.service.state.lock().await;
+        assert_eq!(fixture.service.working_row_count(&state).unwrap(), 1);
         assert!(
             state
                 .store
@@ -1278,15 +1265,17 @@ async fn a_handover_holds_the_parent_and_uses_the_child_completion_deadline() {
     }
     fixture.child("reviewer", false);
     fixture.native.lock().unwrap().child.as_mut().unwrap()["latestRunCompletedAt"] =
-        json!("2030-01-01T00:01:59.999Z");
-    fixture.elapse_visibility_ms(119_999);
-    fixture.sync().await;
-    assert_eq!(fixture.commands(), ["thread.snooze", "thread.unsnooze"]);
-    fixture.elapse_visibility_ms(1);
+        json!("2030-01-01T00:00:00Z");
     fixture.sync().await;
     assert_eq!(
         fixture.commands(),
-        ["thread.snooze", "thread.unsnooze", "thread.snooze"]
+        [
+            "thread.snooze",
+            "thread.unsnooze",
+            "thread.snooze",
+            "thread.unsnooze",
+            "thread.snooze"
+        ]
     );
     fixture.native.lock().unwrap().until = json!(OPERATOR_SNOOZE);
     fixture.child("reviewer", true);
@@ -1296,11 +1285,11 @@ async fn a_handover_holds_the_parent_and_uses_the_child_completion_deadline() {
     let title = state.store.pending_title(&fixture.thread).unwrap().unwrap();
     assert_eq!(fixture.service.working_row_count(&state).unwrap(), 0);
     assert!(title.desired.starts_with("Reviewing:"));
-    assert_eq!(fixture.commands().len(), 3);
+    assert_eq!(fixture.commands().len(), 5);
 }
 
 #[tokio::test]
-async fn a_handover_publishes_permission_and_planner_titles_immediately() {
+async fn permission_and_planner_titles_publish_immediately_when_a_child_is_quiet() {
     let fixture = Fixture::new(&pending_task()).await;
     let service = &fixture.service;
     let (mut task, _, _) = crate::tests::reserved_reviewer(ID, &service.fixture().start);
@@ -1322,11 +1311,14 @@ async fn a_handover_publishes_permission_and_planner_titles_immediately() {
         )
         .unwrap();
     let row = service.lookup(&state, ID).unwrap();
-    assert!(service.role_window(&fixture.thread, &task).2.is_some());
+    assert_eq!(
+        service.role_children(&fixture.thread, &task).0,
+        RowChildren::Quiet
+    );
     let pending_title =
         |state: &crate::State| state.store.pending_title(&fixture.thread).unwrap().unwrap();
     service.desire_title(&mut state, &task, row.number);
-    assert!(pending_title(&state).desired.starts_with("Waiting:"));
+    assert!(pending_title(&state).desired.starts_with("Reviewing:"));
 
     state.set_wait(ID, Some(WaitReason::Permission));
     service.desire_title(&mut state, &task, row.number);
@@ -1383,7 +1375,7 @@ async fn a_child_starting_after_planning_prevents_the_parent_snooze() {
 }
 
 #[tokio::test]
-async fn a_send_followed_by_a_planner_hold_snoozes_once_the_waiting_window_passes() {
+async fn a_send_followed_by_a_planner_hold_snoozes_immediately_when_no_child_is_running() {
     let pending = pending_task();
     let fixture = Fixture::new(&pending).await;
     let service = &fixture.service;
@@ -1436,7 +1428,7 @@ async fn a_send_followed_by_a_planner_hold_snoozes_once_the_waiting_window_passe
             .commit(&mut state, &row, &held, &event("held"), None)
             .unwrap();
     }
-    // Simulate a child that just finished at T0+1s so the two-minute Waiting window applies,
+    // Simulate a child that just finished at T0+1s with no Waiting window,
     // and clear latestUserMessageAt to prove lastSnoozeWakeAt alone suffices.
     fixture.child("worker", false);
     {
@@ -1445,11 +1437,6 @@ async fn a_send_followed_by_a_planner_hold_snoozes_once_the_waiting_window_passe
         native.child.as_mut().unwrap()["latestRunCompletedAt"] = json!("2030-01-01T00:00:01Z");
     }
     fixture.elapse_visibility_ms(2_000);
-    assert!(fixture.sync().await.is_empty());
-    assert!(fixture.native.lock().unwrap().until.is_null());
-
-    // Once the two-minute Waiting window passes, one thread.snooze hides the row again.
-    fixture.elapse_visibility_ms(HANDOVER_MS);
     let calls = fixture.sync().await;
     assert_eq!(calls, [("orchestration.dispatchCommand", 1)].into());
     assert_eq!(
@@ -1461,7 +1448,7 @@ async fn a_send_followed_by_a_planner_hold_snoozes_once_the_waiting_window_passe
 }
 
 #[tokio::test]
-async fn prerequisite_wait_snoozes_after_a_send_and_waiting_window() {
+async fn prerequisite_wait_snoozes_immediately_after_a_send_when_no_child_is_running() {
     let pending = pending_task();
     let fixture = Fixture::new(&pending).await;
     let service = &fixture.service;
@@ -1486,9 +1473,6 @@ async fn prerequisite_wait_snoozes_after_a_send_and_waiting_window() {
         native.child.as_mut().unwrap()["latestRunCompletedAt"] = json!("2030-01-01T00:00:01Z");
     }
     fixture.elapse_visibility_ms(2_000);
-    assert!(fixture.sync().await.is_empty());
-
-    fixture.elapse_visibility_ms(HANDOVER_MS);
     let calls = fixture.sync().await;
     assert_eq!(calls, [("orchestration.dispatchCommand", 1)].into());
     assert_eq!(

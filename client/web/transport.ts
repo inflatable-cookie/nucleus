@@ -1,5 +1,5 @@
 import type { ZodType, input as ZodInput, output as ZodOutput } from "zod";
-import type { RpcContract } from "../../shared/rpc";
+import type { RpcContract } from "../../shared/board-contracts";
 
 /** What the shared screens call: one board RPC, parsed by its contract. */
 export interface BoardTransport {

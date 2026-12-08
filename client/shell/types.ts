@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 import type { ZodType, input as ZodInput, output as ZodOutput } from "zod";
-import type { RpcContract } from "../../shared/rpc";
+import type { RpcContract } from "../../shared/board-contracts";
 import type { SettingsTarget } from "../../shared/queue-navigation";
 
 /*

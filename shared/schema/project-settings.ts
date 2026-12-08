@@ -38,7 +38,7 @@ const responsibleObservationViewSchema = z
   })
   .strict();
 
-export const responsibleThreadViewSchema = z
+const responsibleThreadViewSchema = z
   .object({
     thread: z.object(responsibleThreadFieldsSchema).strict().nullable(),
     cacheAgeMs: z.number().nonnegative(),

@@ -1,9 +1,6 @@
-/** The full Rust board opens on Projects; other board surfaces open on Needs you. */
-export function initialBoardView(
-  projectsAvailable: boolean,
-  standalone: boolean,
-): "projects" | "needs" {
-  return projectsAvailable && !standalone ? "projects" : "needs";
+/** The full Rust board opens on Projects; a board without the Rust read opens on Needs you. */
+export function initialBoardView(projectsAvailable: boolean): "projects" | "needs" {
+  return projectsAvailable ? "projects" : "needs";
 }
 
 export const settingsViews = [

@@ -45,7 +45,6 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
     upsertProject = useRpc(api.projectUpsert);
   const setProjectPlanner = useRpc(api.projectSetPlanner);
   const setProfile = useRpc(api.configureProfile),
-    setPool = useRpc(api.configurePool),
     setAvailability = useRpc(api.availabilityControl),
     setUsage = useRpc(api.configureUsage),
     setCapacity = useRpc(api.configureCapacity),
@@ -105,7 +104,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
   const capacityStateQuery = useQuery({
     queryKey: ["nucleus", "capacity-state"],
     queryFn: () => fetchCapacityState({}),
-    enabled: settingsTab === "capacity" || settingsTab === "hosts",
+    enabled: settingsTab === "capacity",
   });
   const fetchCatalog = useRpc(api.readProfileVocabulary);
   const catalogQuery = useQuery({
@@ -114,9 +113,8 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
     enabled: settingsTab === "capacity" && Boolean(capacityStateQuery.data?.plannerModel),
     staleTime: 30_000,
   });
-  // Settings → Hosts (nucleus#1325): the catalogue with status and dependents, refreshed while open.
-  const fetchHosts = useRpc(api.hostList),
-    removeHost = useRpc(api.hostRemove);
+  // Settings → Hosts: the one host status card, read while the tab is open.
+  const fetchHosts = useRpc(api.hostList);
   const hostsQuery = useQuery({
     queryKey: ["nucleus", "hosts"],
     queryFn: () => fetchHosts({}),
@@ -316,7 +314,6 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
                   throw error;
                 }
               }}
-              savePoolList={(entries) => act(() => setPool({ entries }))}
               saveAvailability={(value) => act(() => setAvailability(value))}
             />
           )}
@@ -368,29 +365,6 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
                 loading={hostsQuery.isPending}
                 loadError={hostsQuery.error}
                 retry={() => void hostsQuery.refetch()}
-                defaultValues={capacityStateQuery.data?.effective ?? null}
-                saveDefaultHost={(host) =>
-                  persist(async () => {
-                    if (!capacityStateQuery.data)
-                      throw new Error("Capacity settings are unavailable");
-                    await setCapacity({
-                      ...capacityStateQuery.data.effective,
-                      operatorDefaultHostKind: host,
-                    });
-                    await queryClient.refetchQueries({
-                      queryKey: ["nucleus", "capacity-state"],
-                      exact: true,
-                    });
-                    await hostsQuery.refetch();
-                  })
-                }
-                remove={async (hostId) => {
-                  try {
-                    await removeHost({ hostId });
-                  } finally {
-                    await hostsQuery.refetch();
-                  }
-                }}
               />
             </ScrollView>
           )}

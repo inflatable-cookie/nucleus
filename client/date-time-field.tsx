@@ -15,8 +15,6 @@ import {
   withMinute,
 } from "../shared/date-time";
 
-export { formatLocalDateTime } from "../shared/date-time";
-
 /** The next whole hour from now, the default starting point for a fresh pick. */
 const nextHour = (now: number) => {
   const d = new Date(now);

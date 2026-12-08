@@ -179,9 +179,9 @@ function screenTree(
       };
     }
     if (method === "backup.list") return { snapshots: [], localError: null };
-    if (method === "queue.pool" || method === "queue.profile") {
+    if (method === "queue.profile") {
       onPool?.(input);
-      return method === "queue.profile" ? { ok: true, entry: input } : { ok: true };
+      return { ok: true, entry: input };
     }
     return {};
   };
@@ -1122,7 +1122,7 @@ test("Spec 052: a profile row shows a status only for a problem; a frontier prof
         "Remove is an icon action in the editor header",
       );
       assert.deepEqual(
-        writes.filter((method) => method === "queue.profile" || method === "queue.pool"),
+        writes.filter((method) => method === "queue.profile"),
         [],
         "reading the policy writes nothing",
       );

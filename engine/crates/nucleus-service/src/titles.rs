@@ -591,7 +591,7 @@ impl Service {
             }
             other => other,
         };
-        let (activity, _, handover) = self.role_window(thread, task);
+        let (activity, _) = self.role_children(thread, task);
         let wait = state.effective_wait(task)?.filter(|reason| {
             *reason != WaitReason::Starting || activity != nucleus_hosts::RowChildren::Active
         });
@@ -609,16 +609,7 @@ impl Service {
         } else {
             timing
         };
-        let snoozed = self
-            .host
-            .row_visibility_hint(thread)
-            .and_then(|row| row.snoozed_until_ms)
-            .is_some_and(|until| until > self.visibility_now());
-        let label = if !person_needed && !snoozed && handover.is_some() {
-            "Waiting".into()
-        } else {
-            state.display_state_label(task, wait, detail)?
-        };
+        let label = state.display_state_label(task, wait, detail)?;
         Ok((label, timing))
     }
 

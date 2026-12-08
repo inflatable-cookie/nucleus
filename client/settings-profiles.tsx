@@ -17,7 +17,7 @@ import {
 import { space, type as typeScale, radius } from "./design";
 import * as api from "../shared/board-contracts";
 import { errorText as failureText } from "./error-text";
-import { activeGroupLimit, removePoolEntry, stalePoolEntries } from "../shared/pool";
+import { activeGroupLimit } from "../shared/pool";
 import {
   profileCapabilityLevels,
   type PoolEntry,
@@ -66,7 +66,6 @@ export function ProfilesPanel({
   usageError,
   busy,
   savePool,
-  savePoolList,
   saveAvailability,
 }: {
   c: Colors;
@@ -78,7 +77,6 @@ export function ProfilesPanel({
   usageError?: unknown;
   busy: boolean;
   savePool: (entry: PoolEntry, groupChanged?: boolean) => Promise<void>;
-  savePoolList: (entries: PoolEntry[]) => Promise<boolean>;
   saveAvailability: (value: UiQueueState["availability"][number]) => Promise<unknown>;
 }) {
   const queryClient = useQueryClient();
@@ -247,7 +245,6 @@ export function ProfilesPanel({
       setRemoving(null);
     }
   }
-  const stale: ReturnType<typeof stalePoolEntries> = [];
   const groups = state
     ? [
         ...new Set(
@@ -406,17 +403,6 @@ export function ProfilesPanel({
             />
           );
         })}
-        {stale.map((entry) => (
-          <StalePoolEntry
-            key={entry.profileId}
-            c={c}
-            entry={entry}
-            busy={panelBusy || !canEdit}
-            onRemove={() =>
-              state && void savePoolList(removePoolEntry(state.pool, entry.profileId))
-            }
-          />
-        ))}
         {profilesQuery.isPending && !live.length && <Text style={muted(c)}>Reading profiles…</Text>}
         {!live.length && !profilesQuery.isPending && editor !== "new" && (
           <Text style={muted(c)}>No profiles yet. Add one from what your hosts can run.</Text>
@@ -457,58 +443,6 @@ export function ProfilesPanel({
         </Section>
       </View>
     </ScrollView>
-  );
-}
-
-function StalePoolEntry({
-  c,
-  entry,
-  busy,
-  onRemove,
-}: {
-  c: Colors;
-  entry: PoolEntry;
-  busy: boolean;
-  onRemove: () => void;
-}) {
-  return (
-    <View
-      style={{
-        paddingVertical: space.xs,
-        gap: space.xs,
-      }}
-    >
-      <HoverRow c={c}>
-        <View style={{ ...row, flexWrap: "nowrap" }}>
-          <Text
-            style={{
-              flex: 1,
-              minWidth: 0,
-              color: c.foreground,
-              fontWeight: "600",
-              fontSize: typeScale.body.fontSize,
-            }}
-          >
-            {entry.profileId}
-          </Text>
-          <ActionButton
-            c={c}
-            action="remove"
-            label={`Remove ${entry.profileId}`}
-            disabled={busy}
-            onPress={onRemove}
-          />
-        </View>
-      </HoverRow>
-      <Text
-        style={{
-          color: c.statusWarning,
-          fontSize: typeScale.metadata.fontSize,
-        }}
-      >
-        This profile is gone
-      </Text>
-    </View>
   );
 }
 

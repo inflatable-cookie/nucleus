@@ -3,23 +3,27 @@ import assert from "node:assert/strict";
 import React from "react";
 import { mount, useNativeStubs, type HostNode } from "./support/render";
 import { generatedProjectBadge, projectBadgeWebForeground } from "../shared/t3/project-badge";
-import { boardRows } from "./support/board-rows";
 
 /**
- * nucleus#1450: a board task card shows the generated T3 project badge in the colours of
- * the surface's mode, and keeps the folder icon when no badge applies. The card is mounted
- * with a board row, as the board's own card list renders it.
+ * nucleus#1450: a board row shows the generated T3 project badge on its project line in the
+ * colours of the surface's mode, and keeps the folder icon when no badge applies. The
+ * project line is mounted on its own, as the board's own rows render it.
  * nucleus#1487: the stub style is the browser-safe conversion (sRGB foreground plus the
  * same entry at 14% alpha), because react-native-web drops the pinned `oklch()` and
  * `color-mix()` declarations. The real RN Web emission is covered by
  * `test/t3-project-badge-web.test.ts`.
  */
 useNativeStubs();
-type QueueModule = typeof import("../client/queue");
-let queue: QueueModule;
+type CardsModule = typeof import("../client/board/cards");
+type LeadsModule = typeof import("../client/board/triage-lead-card");
+let cards: CardsModule;
+let leads: LeadsModule;
 const load = async () => {
-  queue = await import("../client/queue");
-  return queue;
+  [cards, leads] = await Promise.all([
+    import("../client/board/cards"),
+    import("../client/board/triage-lead-card"),
+  ]);
+  return cards;
 };
 
 const h = React.createElement;
@@ -44,15 +48,15 @@ const light = {
   foregroundMuted: "#5b6472",
 } as const;
 
-const rows = boardRows();
-function seededSummary(repoPath: string) {
-  return rows("badge-card", {
-    title: "Badge card",
-    repoPath,
-    hostId: "t3code:env-a",
-    number: null,
-    reason: "",
-  });
+const PROJECT = "biock-aase";
+
+/** The project line a live board row draws, mounted under an inert wrapper. */
+function mountProject(c: unknown, badge?: { monogram: string; color: string } | null) {
+  return mount(
+    h((props: { children: React.ReactNode }) => props.children, {
+      children: h(cards.CardProject as never, { name: PROJECT, c, badge }),
+    }),
+  );
 }
 
 /** The monogram's text node, and the colour its style resolves to. */
@@ -62,17 +66,7 @@ function monogramNode(ui: ReturnType<typeof mount>, monogram: string): HostNode 
 
 test("a matched T3 project shows its monogram in the dark surface's colour", async () => {
   await load();
-  const summary = seededSummary("/synthetic/repos/biock-aase");
-  const ui = mount(
-    h(queue.TaskCard as never, {
-      task: summary,
-      selected: false,
-      onPress: () => {},
-      c: dark as never,
-      board: true,
-      projectBadge: { monogram: "BA", color: "fuchsia" },
-    }),
-  );
+  const ui = mountProject(dark, { monogram: "BA", color: "fuchsia" });
   try {
     const node = monogramNode(ui, "BA");
     assert.ok(node, "the monogram is drawn");
@@ -95,17 +89,7 @@ test("a matched T3 project shows its monogram in the dark surface's colour", asy
 
 test("a light surface uses the 600 text value for the same badge", async () => {
   await load();
-  const summary = seededSummary("/synthetic/repos/biock-aase");
-  const ui = mount(
-    h(queue.TaskCard as never, {
-      task: summary,
-      selected: false,
-      onPress: () => {},
-      c: light as never,
-      board: true,
-      projectBadge: { monogram: "BA", color: "fuchsia" },
-    }),
-  );
+  const ui = mountProject(light, { monogram: "BA", color: "fuchsia" });
   try {
     const node = monogramNode(ui, "BA");
     assert.equal(
@@ -119,18 +103,9 @@ test("a light surface uses the 600 text value for the same badge", async () => {
   }
 });
 
-test("without a badge the card keeps the folder icon and draws no monogram", async () => {
+test("without a badge the project line keeps the folder icon and draws no monogram", async () => {
   await load();
-  const summary = seededSummary("/synthetic/repos/biock-aase");
-  const ui = mount(
-    h(queue.TaskCard as never, {
-      task: summary,
-      selected: false,
-      onPress: () => {},
-      c: dark as never,
-      board: true,
-    }),
-  );
+  const ui = mountProject(dark);
   try {
     assert.equal(monogramNode(ui, "BA"), undefined);
     assert.equal(
@@ -170,10 +145,9 @@ const leadCard = (
   targets: [],
 });
 
-test("lead and papercut cards share TaskCard's badge rendering in dark and light surfaces and keep opening actions", async () => {
+test("lead and papercut cards share the project line's badge rendering in dark and light surfaces and keep opening actions", async () => {
   await load();
   const repoPath = "/synthetic/repos/biock-aase";
-  const summary = seededSummary(repoPath);
   const repositoryBadges = {
     [repoPath]: { monogram: "BA", color: "fuchsia" },
   } as const;
@@ -184,20 +158,11 @@ test("lead and papercut cards share TaskCard's badge rendering in dark and light
     [dark, "rgb(237, 106, 255)", "rgba(237, 106, 255, 0.14)"],
     [light, "rgb(200, 0, 222)", "rgba(200, 0, 222, 0.14)"],
   ] as const) {
-    const taskUi = mount(
-      h(queue.TaskCard as never, {
-        task: summary,
-        selected: false,
-        onPress: () => {},
-        c: surface as never,
-        board: true,
-        projectBadge: repositoryBadges[repoPath],
-      }),
-    );
-    const taskNode = monogramNode(taskUi, "BA");
+    const projectUi = mountProject(surface, repositoryBadges[repoPath]);
+    const projectNode = monogramNode(projectUi, "BA");
     const opened: string[] = [];
     const leadUi = mount(
-      h(queue.TriageLeadCard as never, {
+      h(leads.TriageLeadCard as never, {
         lead: leadCard("lead-1", "Lead card", [], [{ origin: "owner/biock-aase", path: repoPath }]),
         projectForRepository,
         repositoryBadges,
@@ -208,7 +173,7 @@ test("lead and papercut cards share TaskCard's badge rendering in dark and light
       }),
     );
     const cutUi = mount(
-      h(queue.TriageLeadCard as never, {
+      h(leads.TriageLeadCard as never, {
         lead: leadCard(
           "cut-1",
           "Papercut card",
@@ -229,8 +194,8 @@ test("lead and papercut cards share TaskCard's badge rendering in dark and light
         assert.ok(node, "the monogram is drawn");
         assert.deepEqual(
           node.props.style,
-          taskNode?.props.style,
-          "lead and papercut share TaskCard's badge style",
+          projectNode?.props.style,
+          "lead and papercut share the project line's badge style",
         );
         assert.equal(node.props.style.color, expectedColor);
         assert.equal(node.props.style.backgroundColor, expectedBg);
@@ -242,7 +207,7 @@ test("lead and papercut cards share TaskCard's badge rendering in dark and light
       cutUi.press(/^Papercut: Papercut card, Status: Open · board$/);
       assert.deepEqual(opened, ["lead:lead-1", "papercut:cut-1"]);
     } finally {
-      taskUi.update(h("View", null));
+      projectUi.update(h("View", null));
       leadUi.update(h("View", null));
       cutUi.update(h("View", null));
     }
@@ -265,7 +230,7 @@ test("multi-project cards badge only unambiguous projects and never choose a bad
   } as const;
 
   const forward = mount(
-    h(queue.TriageLeadCard as never, {
+    h(leads.TriageLeadCard as never, {
       lead: leadCard("lead-fwd", "Cross project", [], [repoA, repoB]),
       projectForRepository,
       repositoryBadges,
@@ -276,7 +241,7 @@ test("multi-project cards badge only unambiguous projects and never choose a bad
     }),
   );
   const reverse = mount(
-    h(queue.TriageLeadCard as never, {
+    h(leads.TriageLeadCard as never, {
       lead: leadCard("lead-rev", "Cross project", [], [repoB, repoA]),
       projectForRepository,
       repositoryBadges,
@@ -287,7 +252,7 @@ test("multi-project cards badge only unambiguous projects and never choose a bad
     }),
   );
   const conflictedSameProject = mount(
-    h(queue.TriageLeadCard as never, {
+    h(leads.TriageLeadCard as never, {
       lead: leadCard("lead-same", "Same project split", [], [repoA, repoC]),
       projectForRepository,
       repositoryBadges,
@@ -329,7 +294,7 @@ test("multi-project cards badge only unambiguous projects and never choose a bad
 });
 
 test("Rust rows use the known project badge when its repository refinements disagree", async () => {
-  const { CardProject } = await import("../client/board/cards");
+  const { CardProject } = await load();
   const { LeadProjectEyebrow } = await import("../client/board/triage-lead-card");
   const repoA = { origin: "owner/alpha", path: "/repos/alpha" };
   const repoB = { origin: "owner/beta", path: "/repos/beta" };

@@ -132,6 +132,28 @@ async fn a_running_shard_unsnoozes_its_parent_row_to_working() {
     fixture.child(&worker.run().unwrap().launch().thread, true);
     fixture.sync().await;
     assert_eq!(fixture.commands(), ["thread.snooze", "thread.unsnooze"]);
+
+    let child_thread = worker.run().unwrap().launch().thread.clone();
+    fixture.child(&child_thread, false);
+    fixture.native.lock().unwrap().child.as_mut().unwrap()["latestRunCompletedAt"] =
+        json!(native_timestamp(fixture.service.visibility_now()));
+    fixture.sync().await;
+    assert_eq!(
+        fixture.commands(),
+        ["thread.snooze", "thread.unsnooze", "thread.snooze"]
+    );
+
+    record_wait(&fixture, &id, WaitReason::Permission).await;
+    fixture.sync().await;
+    assert_eq!(
+        fixture.commands(),
+        [
+            "thread.snooze",
+            "thread.unsnooze",
+            "thread.snooze",
+            "thread.unsnooze"
+        ]
+    );
 }
 
 #[tokio::test]

@@ -1,0 +1,1 @@
+Settings → Hosts is now one status card for the engine's single T3 host. The dead `shared/rpc/` contract directory and the handler-less `queue.pool`, `host.remove` and `project.get` methods are retired; the live board contracts live in `shared/board-contracts.ts`, and the workspace board resolves its project from the live `projects` list.

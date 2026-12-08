@@ -1,16 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { Modal, Pressable, Text, View } from "react-native";
-import {
-  useRpc,
-  useWorkspace,
-  type BoardSurfaceProps,
-  type BoardWorkspacePanelProps,
-} from "./shell";
+import { useRpc, type BoardSurfaceProps } from "./shell";
 import { Dialog, muted, type Colors } from "./controls";
 import { useBoardState } from "./board-state";
 import { PopoverHost } from "./popover";
 import { PlanningTab, type PlanEdit } from "./planning-panel";
-import { ProjectSelector, usePanelScope, useProjectScope } from "./project-scope-controls";
+import { ProjectSelector, useProjectScope } from "./project-scope-controls";
 import { useProjectSelectorActions } from "./project-selector-actions";
 import { rustLaneRunwayRead, rustLaneRunwayResume, rustPlanningProjects } from "./rust-contracts";
 import { ProjectManagementView } from "./project-management-view";
@@ -62,10 +57,8 @@ import { DecisionDialog } from "./records/decision-dialog";
 import type { RecordNoticeValue } from "./task/parts";
 import { overlay, roles, space, type as typeScale } from "./design";
 
-export { TaskCard, DecisionCard } from "./board/cards";
+export { DecisionCard } from "./board/cards";
 export { TriageLeadCard } from "./board/triage-lead-card";
-
-export type WorkspaceBoardScope = { key: string; name: string };
 
 /** The header's Settings icon opens Queue's native Paseo settings screen; the
  * client entry registers the host's `openSettings` here before any surface renders.
@@ -75,23 +68,21 @@ export function registerSettingsOpener(open: (section?: SettingsTarget) => void)
   settingsOpener = open;
 }
 
-function useSavedScope(rust: boolean) {
+/** The saved scope holds `rust:`-keyed bindings; the board reads and writes the bare project keys. */
+function useSavedScope() {
   const [stored, save] = useProjectScope();
   const bindings = stored.projects;
   const surfaceScope = useMemo(
-    () =>
-      rust
-        ? {
-            projects: bindings.filter((key) => key.startsWith("rust:")).map((key) => key.slice(5)),
-          }
-        : stored,
-    [bindings, rust, stored],
+    () => ({
+      projects: bindings.filter((key) => key.startsWith("rust:")).map((key) => key.slice(5)),
+    }),
+    [bindings],
   );
   return {
     surfaceScope,
-    unresolvedScope: rust && surfaceScope.projects.length !== bindings.length,
+    unresolvedScope: surfaceScope.projects.length !== bindings.length,
     saveSurfaceScope: (value: { projects: string[] }) =>
-      save(rust ? { projects: value.projects.map((key) => "rust:" + key) } : value),
+      save({ projects: value.projects.map((key) => "rust:" + key) }),
   };
 }
 
@@ -106,13 +97,11 @@ function useSavedScope(rust: boolean) {
 export function MainSurface({
   theme,
   layout,
-  workspaceBoard,
   rustBoard,
   planningIssues,
   failedPlans,
   boardTransport,
 }: BoardSurfaceProps & {
-  workspaceBoard?: WorkspaceBoardScope;
   now?: number;
   rustBoard?: RustInvalidation;
   planningIssues?: string;
@@ -135,9 +124,7 @@ export function MainSurface({
   const changeLaneStatus = useRpc(api.laneStatus);
   const readPlan = useRpc(api.planGet);
   const queryClient = useQueryClient();
-  const [view, setView] = useState<BoardView>(() =>
-    initialBoardView(Boolean(rustBoard), Boolean(workspaceBoard)),
-  );
+  const [view, setView] = useState<BoardView>(() => initialBoardView(Boolean(rustBoard)));
   const [menuOpen, setMenuOpen] = useState(false);
   // The reads still key on the two data shapes: Planning's, and the card lists'.
   const tab: BoardTab = view === "planning" ? "planning" : "queue";
@@ -162,10 +149,8 @@ export function MainSurface({
   const repositoryBadges = planningActive
     ? planningProjectQuery.data?.repositoryBadges
     : state?.repositoryBadges;
-  const { surfaceScope, saveSurfaceScope, unresolvedScope } = useSavedScope(!workspaceBoard);
-  const [panelScope, setPanelScope] = usePanelScope(workspaceBoard?.key ?? null);
-  const scope = workspaceBoard ? (panelScope ?? { projects: [workspaceBoard.key] }) : surfaceScope;
-  const setScope = workspaceBoard ? setPanelScope : saveSurfaceScope;
+  const { surfaceScope, unresolvedScope, saveSurfaceScope: setScope } = useSavedScope();
+  const scope = surfaceScope;
   const [, setScopeOpen] = useState(false);
   const {
     recordProject,
@@ -704,7 +689,6 @@ export function MainSurface({
       >
         <BoardHeader
           c={c}
-          workspaceName={workspaceBoard?.name}
           state={state}
           activeWorkers={rustTasks.data?.filter((task) => task.wait === "running").length ?? null}
           refetchState={stateQuery.refetch}
@@ -1002,73 +986,6 @@ export function MainSurface({
   );
 }
 
-/**
- * Spec 026 row 14c, the per-project workspace board. The panel resolves the
- * workspace's Nucleus project from its project root (`project.get` by repository)
- * and renders the main surface's board preset to that project. A workspace
- * outside every Nucleus project shows a plain message; there is no second copy of
- * board code — the panel is MainSurface with the workspace preset.
- */
-export function QueueBoardPanel(props: BoardWorkspacePanelProps) {
-  const c = props.theme.colors;
-  const workspace = useWorkspace(props.workspaceId, (w) => w);
-  const root = workspace ? workspace.projectRootPath || workspace.directory : null;
-  const fetchProject = useRpc(api.projectGet);
-  const [resolution, setResolution] = useState<
-    "loading" | "outside" | "error" | WorkspaceBoardScope
-  >("loading");
-  useEffect(() => {
-    if (!root) return;
-    let live = true;
-    setResolution("loading");
-    fetchProject({ repository: { origin: null, path: root } })
-      .then((project) => {
-        if (live) setResolution(project ? { key: project.key, name: project.name } : "outside");
-      })
-      .catch(() => {
-        if (live) setResolution("error");
-      });
-    return () => {
-      live = false;
-    };
-  }, [root, fetchProject]);
-  return (
-    <View style={{ flex: 1, minHeight: 0, backgroundColor: roles(c).canvas }}>
-      {!workspace && (
-        <BoardNotice
-          text="Nucleus cannot see this workspace, so it cannot tell which project it belongs to."
-          c={c}
-        />
-      )}
-      {workspace && !root && (
-        <BoardNotice
-          text="This workspace has no project root, so it cannot be matched to a Nucleus project."
-          c={c}
-        />
-      )}
-      {workspace && root && resolution === "loading" && (
-        <BoardNotice text="Finding this workspace's Nucleus project…" c={c} />
-      )}
-      {workspace && root && resolution === "outside" && (
-        <BoardNotice
-          text="This workspace is outside every Nucleus project. Its repository is not listed in any project, so there is no board for it here."
-          c={c}
-        />
-      )}
-      {workspace && root && resolution === "error" && (
-        <BoardNotice
-          text="Nucleus could not look up this workspace's project. Try reopening the board."
-          c={c}
-        />
-      )}
-      {workspace &&
-        root &&
-        resolution !== "loading" &&
-        resolution !== "outside" &&
-        resolution !== "error" && <MainSurface {...props} workspaceBoard={resolution} />}
-    </View>
-  );
-}
 function BoardNotice({ text, c }: { text: string; c: Colors }) {
   return (
     <View

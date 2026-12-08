@@ -1,9 +1,9 @@
 import { laneViewSchema } from "../../shared/schema/lanes";
 import type { LaneView } from "../../shared/schema/lanes";
 type LaneUpsertInput = Pick<LaneView, "key" | "title" | "aim" | "repositories">;
-import { leadBoard } from "../../shared/rpc/leads";
-import { planGet, plans } from "../../shared/rpc/plans";
-import { uiSnapshot } from "../../shared/rpc/state";
+import { leadBoard } from "../../shared/board-contracts";
+import { planGet, plans } from "../../shared/board-contracts";
+import { uiSnapshot } from "../../shared/board-contracts";
 import type { TaskPhase } from "../../shared/task-state";
 import type { ProjectPlan } from "../../shared/schema/plans";
 import type { Project } from "../../shared/schema/projects";

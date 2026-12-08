@@ -1,7 +1,5 @@
 import { LEAD_PREVIEW_MAX } from "../shared/schema/leads";
 import type { ProjectPlan } from "../shared/schema/plans";
-import type { BoardTaskSummary } from "../client/board/text";
-import { boardRows } from "./support/board-rows";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { recentProjectActivity } from "./support/project-activity";
@@ -11,9 +9,6 @@ import { PluginRpcProvider } from "./support/board-shell";
 import { mount, required, useNativeStubs, type HostNode } from "./support/render";
 import { observeIntersections } from "./support/intersection";
 import { acrossViews, openPlanning, openView, planningEntry } from "./support/inbox";
-
-import { taskStopReasons } from "../shared/task-stop";
-import { waitStates } from "../shared/wait-state";
 
 // UI lane step 2 (Tom, 2026-11-07): a board task card says what is happening, what is
 // waiting and who or what moves it next; IDs, lanes, profiles and timestamps move to the
@@ -45,13 +40,6 @@ const head = "a".repeat(40),
   at = "2026-10-27T00:00:00.000Z";
 const LONG_TITLE =
   "Board cards keep the title to two lines when the task title runs well past what a narrow column can show, so the reader still sees where the task starts";
-const MERGE = "Merge held by operator: external receipt pending";
-const DISPATCH = "Dispatch held by operator: planning owes a ruling on the cleared origin";
-const fence = (reason: string) => ({
-  owner: "operator",
-  reason,
-  since: at,
-});
 
 const repo = { origin: "owner/app", path: "/app" };
 const project = {
@@ -188,84 +176,6 @@ function pagingObserver(t: { after(fn: () => void): void }) {
   };
 }
 
-/** Board fixtures: one card per state the card renders, as the board's own rows carry them. */
-function fixtures(makeTask: ReturnType<typeof boardRows>) {
-  const long = makeTask("long-title", {
-    title: LONG_TITLE,
-    phase: "working",
-    reason: "Worker is editing",
-  });
-  const held = makeTask("both-holds", {
-    phase: "queued",
-    reason: "Waiting for dispatch",
-    held: true,
-    holds: { dispatch: fence(DISPATCH), merge: fence(MERGE) },
-  });
-  const closing = makeTask("archive-failed", {
-    phase: "closing",
-    reason: "Closing the workspace",
-    resolution: {
-      attention: false,
-      mergedCommit: null,
-      archiveRetry: { error: "EBUSY: resource busy" },
-    },
-  });
-  const stopped = makeTask("stopped", {
-    phase: "needs_attention",
-    reason: "Needs a decision",
-  });
-  const queued = makeTask("waiting-heavy", {
-    phase: "queued",
-    reason: "Waiting for dispatch",
-  });
-  const reporting = makeTask("reporting", {
-    phase: "working",
-    reason: "Worker is editing",
-  });
-  const empty = makeTask("empty-card", {
-    phase: "needs_attention",
-    reason: "",
-  });
-  return {
-    long,
-    held,
-    // The archive failure is attention: the card shows the error, not the attempt count or retry time.
-    closing,
-    stopped: {
-      ...stopped,
-      stop: "attention" as const,
-      stopRecord: {
-        reason: "operator_needed" as const,
-        detail: "Operator decides whether to restart",
-        since: at,
-        suggestedVerbs: ["restart" as const, "route" as const],
-      },
-    },
-    heavy: {
-      ...queued,
-      heavyRun: {
-        selector: "npm test",
-        state: "queued" as const,
-        position: 2,
-        submittedAt: at,
-        launchedAt: null,
-        holder: "milestone QA",
-      },
-    },
-    reporting: {
-      ...reporting,
-      headline: "Parser written; tests are next",
-    },
-    // An attention stop with no reason, no report and no next action: the chips row must not render empty.
-    empty: {
-      ...empty,
-      stop: "attention" as const,
-      waitState: undefined,
-    },
-    queued,
-  };
-}
-
 /** The shared invoke for board reads. */
 function invokeWith(
   snapshot: unknown,
@@ -299,36 +209,41 @@ function invokeWith(
   };
 }
 
-test("a T3Code task row names the host in its accessible label, not on the row", async () => {
+test("a decision card keeps stored IDs and hashes out of visible and accessible text", async () => {
   await load();
-  const makeTask = boardRows();
-  const { queued } = fixtures(makeTask);
-  const pendingUi = mount(
-    h(queue.TaskCard as never, {
-      task: { ...queued, hostId: "t3code:synthetic-environment" },
-      selected: false,
-      onPress: () => {},
-      c,
-      board: true,
-    }),
-  );
-  try {
-    assert.doesNotMatch(
-      pendingUi.text(),
-      /T3Code/,
-      "an unbound queued task with hostPending keeps the host chip hidden",
-    );
-  } finally {
-    pendingUi.update(h("View", null));
-  }
-  const task = {
-    ...queued,
-    hostId: "t3code:synthetic-environment",
-    hostPending: undefined,
+  const uuid = "7a3c4bc4-e0db-48bb-9071-4ae6f3a09222";
+  const digest = "79768fb6010d5f4859798c1040303dff4a9cb3697ad3f773f755480d4a4164a8";
+  const decision = {
+    id: "decision-card",
+    version: 1,
+    question: `Should we keep ${uuid} at ${digest}?`,
+    choices: [
+      { label: `Keep ${uuid}`, consequence: `Build ${digest}` },
+      { label: `Pause ${uuid}`, consequence: `Wait ${digest}` },
+    ],
+    recommended: `Keep ${uuid}`,
+    details: null,
+    context: null,
+    options: [],
+    recommendation: null,
+    overtakenBy: [],
+    askedBy: { agentId: "agent-asker", project: null },
+    links: { tasks: [], leads: [], papercuts: [] },
+    status: "open",
+    answer: null,
+    withdrawal: null,
+    supersededBy: null,
+    delivery: null,
+    createdAt: at,
+    updatedAt: at,
+    versions: [],
+    stale: false,
+    projectKey: "app",
   };
-  const ui = mount(
-    h(queue.TaskCard as never, {
-      task,
+  const raw = new RegExp(`(?:${uuid}|\\b[0-9a-f]{40}\\b|\\b[0-9a-f]{64}\\b)`, "i");
+  const decisionTree = mount(
+    h(queue.DecisionCard as never, {
+      decision,
       selected: false,
       onPress: () => {},
       c,
@@ -336,272 +251,16 @@ test("a T3Code task row names the host in its accessible label, not on the row",
     }),
   );
   try {
-    // The row's project badge marks a T3 project; the host kind is detail (nucleus#1515).
-    assert.doesNotMatch(ui.text(), /T3Code/, "the row draws no host chip");
-    const label = ui
-      .all(/.*/)
-      .find((node) =>
-        String(node.props.accessibilityLabel ?? "").includes("Action: open task details"),
-      )?.props.accessibilityLabel as string;
-    assert.match(label, /T3Code/);
-    assert.doesNotMatch(
-      label,
-      /t3code:synthetic-environment/,
-      "long host IDs stay in the task view",
+    assert.match(decisionTree.text(), /Should we keep task at details\?/);
+    assert.doesNotMatch(decisionTree.text(), raw);
+    assert.ok(
+      decisionTree
+        .all(/.*/)
+        .every((node) => !raw.test(String(node.props.accessibilityLabel ?? ""))),
     );
   } finally {
-    ui.update(h("View", null));
+    decisionTree.update(h("View", null));
   }
-});
-
-test("a queued hold shows its state and keeps the complete reason accessible", async () => {
-  await load();
-  const makeTask = boardRows();
-  const { held } = fixtures(makeTask);
-  const fullReason =
-    "The planner needs to record the source ruling. The task can start after that decision.";
-  const task = {
-    ...held,
-    holds: {
-      ...(held.holds ?? {}),
-      dispatch: {
-        ...(held.holds?.dispatch ?? fence(fullReason)),
-        reason: fullReason,
-      },
-    },
-  };
-  const ui = mount(
-    h(queue.TaskCard as never, {
-      task,
-      selected: false,
-      onPress: () => {},
-      c,
-      board: true,
-    }),
-  );
-  try {
-    assert.match(ui.text(), /Dispatch held/);
-    assert.doesNotMatch(ui.text(), /record the source ruling|start after that decision/);
-    const label = ui
-      .all(/.*/)
-      .find((node) => String(node.props.accessibilityLabel ?? "").includes("Full hold reason:"))
-      ?.props.accessibilityLabel as string;
-    assert.ok(label.includes(fullReason), "the accessible name retains the unmodified full reason");
-  } finally {
-    ui.update(h("View", null));
-  }
-});
-
-test("every task and decision card keeps stored IDs and hashes out of visible and accessible text", async () => {
-  await load();
-  const makeTask = boardRows();
-  let mounted: ReturnType<typeof mountBoard> | undefined;
-  try {
-    const uuid = "7a3c4bc4-e0db-48bb-9071-4ae6f3a09222";
-    const digest = "79768fb6010d5f4859798c1040303dff4a9cb3697ad3f773f755480d4a4164a8";
-    const rows = [
-      makeTask("operator-wait", {
-        phase: "blocked",
-        reason: "Needs decision",
-      }),
-      makeTask("escalation-wait", {
-        phase: "blocked",
-        reason: "Waiting with the planner or task owner " + uuid + ": blocker escalation " + digest,
-      }),
-      makeTask("source-wait", {
-        phase: "queued",
-        reason: `Waiting for source ${uuid} ${digest}`,
-      }),
-      makeTask("held-attention", {
-        phase: "needs_attention",
-        reason: `Merge held by ${uuid}: receipt ${digest}`,
-      }),
-      makeTask("reason-card", {
-        phase: "working",
-        reason: `Working on ${uuid}; ref ${digest}`,
-      }),
-    ];
-    const base = rows;
-    const reasonBase = required(base[4], "the reason card summary");
-    const decision = {
-      id: "decision-card",
-      version: 1,
-      question: `Should we keep ${uuid} at ${digest}?`,
-      choices: [
-        { label: `Keep ${uuid}`, consequence: `Build ${digest}` },
-        { label: `Pause ${uuid}`, consequence: `Wait ${digest}` },
-      ],
-      recommended: `Keep ${uuid}`,
-      details: null,
-      context: null,
-      options: [],
-      recommendation: null,
-      overtakenBy: [],
-      askedBy: { agentId: "agent-asker", project: null },
-      links: { tasks: [], leads: [], papercuts: [] },
-      status: "open",
-      answer: null,
-      withdrawal: null,
-      supersededBy: null,
-      delivery: null,
-      createdAt: at,
-      updatedAt: at,
-      versions: [],
-      stale: false,
-      projectKey: "app",
-    };
-    const cards = [
-      {
-        ...required(base[0], "the operator-wait summary"),
-        waitState: {
-          state: "needs_operator_input" as const,
-          owner: "operator",
-          nextAction: `Answer ${uuid}`,
-          decisionId: uuid,
-        },
-        reason: `Waiting on ${uuid} ${digest}`,
-      },
-      {
-        ...required(base[1], "the escalation-wait summary"),
-        stop: "run" as const,
-        stopRecord: {
-          reason: "escalated" as const,
-          detail: `Waiting with the planner or task owner ${uuid}: blocker escalation ${digest}`,
-          since: at,
-          suggestedVerbs: [],
-        },
-      },
-      {
-        ...required(base[2], "the source-wait summary"),
-        waitState: {
-          state: "needs_source_rights" as const,
-          owner: "operator",
-          nextAction: `Accept ${digest}`,
-        },
-      },
-      {
-        ...required(base[3], "the held-attention summary"),
-        hold: { owner: uuid, reason: `receipt ${uuid} ${digest}`, since: at },
-      },
-      { ...required(base[4], "the working summary"), reason: `Working on ${uuid}; ref ${digest}` },
-    ];
-    const raw = new RegExp(`(?:${uuid}|\\b[0-9a-f]{40}\\b|\\b[0-9a-f]{64}\\b)`, "i");
-    const decisionTree = mount(
-      h(queue.DecisionCard as never, {
-        decision,
-        selected: false,
-        onPress: () => {},
-        c,
-        board: true,
-      }),
-    );
-    try {
-      assert.match(decisionTree.text(), /Should we keep task at details\?/);
-      assert.doesNotMatch(decisionTree.text(), raw);
-      assert.ok(
-        decisionTree
-          .all(/.*/)
-          .every((node) => !raw.test(String(node.props.accessibilityLabel ?? ""))),
-      );
-    } finally {
-      decisionTree.update(h("View", null));
-    }
-    const assertPlainCard = (task: BoardTaskSummary) => {
-      const card = mount(
-        h(queue.TaskCard as never, {
-          task,
-          selected: false,
-          onPress: () => {},
-          c,
-          board: true,
-        }),
-      );
-      try {
-        const text = card
-          .ofType("Text")
-          .flatMap((node) =>
-            node.children.filter((child): child is string => typeof child === "string"),
-          );
-        assert.equal(
-          text.some((value) => raw.test(value)),
-          false,
-          `visible text leaks from ${task.waitState?.state ?? task.stopRecord?.reason ?? "task"}`,
-        );
-        const labels = card
-          .all(/.*/)
-          .map((node) => node.props.accessibilityLabel)
-          .filter((value): value is string => typeof value === "string");
-        assert.equal(
-          labels.some((value) => raw.test(value)),
-          false,
-          `accessible text leaks from ${task.waitState?.state ?? task.stopRecord?.reason ?? "task"}`,
-        );
-      } finally {
-        card.update(h("View", null));
-      }
-    };
-    for (const card of cards) assertPlainCard(card);
-    for (const state of waitStates)
-      assertPlainCard({
-        ...reasonBase,
-        waitState: {
-          state,
-          owner:
-            state === "needs_operator_input" || state === "needs_source_rights"
-              ? "operator"
-              : "task",
-          nextAction: `Resolve ${uuid} ${digest}`,
-          ...(state === "needs_operator_input" ? { decisionId: uuid } : {}),
-        },
-      });
-    for (const reason of taskStopReasons)
-      assertPlainCard({
-        ...reasonBase,
-        stop: "run",
-        stopRecord: {
-          reason,
-          detail:
-            reason === "held"
-              ? `Merge held by ${uuid}: receipt ${digest}`
-              : `Waiting with the planner or task owner ${uuid}: blocker escalation ${digest}`,
-          since: at,
-          suggestedVerbs: [],
-        },
-      });
-    for (const kind of ["dispatch", "merge"] as const)
-      assertPlainCard({
-        ...reasonBase,
-        holds: {
-          [kind]: {
-            owner: uuid,
-            reason: `${kind} hold ${uuid} ${digest}`,
-            since: at,
-          },
-        },
-        holdDisplayOwner: "App planner",
-      });
-  } finally {
-    mounted?.update(h("View", null));
-  }
-});
-
-test("the card drops the repository and phase chips: its meta line is the short number and the hold reason", async () => {
-  await load();
-  const makeTask = boardRows();
-  const { held } = fixtures(makeTask);
-  const ui = mount(
-    h(queue.TaskCard as never, {
-      task: held,
-      selected: false,
-      onPress: () => {},
-      c,
-      board: true,
-    }),
-  );
-  const number = `#${String(held.number).padStart(3, "0")}`;
-  assert.ok(ui.text().includes(number), "the meta line carries the short number");
-  assert.doesNotMatch(ui.text(), /\/app/, "no repository path chip on the row");
-  assert.match(ui.text(), /Dispatch held/);
 });
 
 // Triage (Tom, 2026-11-07): a lead card is a title, a kind, the project and one state line. The
