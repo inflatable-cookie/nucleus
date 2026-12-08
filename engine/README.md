@@ -280,7 +280,7 @@ key. The CLI takes the caller from T3's environment. The planner runs
 `nucleus task.add` or `nucleus item.promote <id>` from its T3 thread.
 
 On first contact, a T3 request starts or joins one verification and waits up
-to three seconds. A slower check continues in the background and the caller
+to 15 seconds. A slower check continues in the background and the caller
 can retry. The scheduler verifies the exact active top-level thread. In a
 Git checkout it checks the registered T3 root, both GitHub remotes and the
 local default branch via `refs/remotes/origin/HEAD` before saving its project
