@@ -1,5 +1,5 @@
 // Run one file on origin/main in a disposable detached checkout.
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 
@@ -19,7 +19,13 @@ try {
   const add = run("git", ["worktree", "add", "--detach", checkout, "origin/main"], repo);
   if (add.status !== 0) throw new Error("Could not create baseline checkout");
   added = true;
-  symlinkSync(resolve(repo, "node_modules"), join(checkout, "node_modules"), "dir");
+  const candidateLock = readFileSync(resolve(repo, "package-lock.json"));
+  const baselineLock = readFileSync(join(checkout, "package-lock.json"));
+  if (candidateLock.equals(baselineLock)) {
+    symlinkSync(resolve(repo, "node_modules"), join(checkout, "node_modules"), "dir");
+  } else if (run("npm", ["ci"], checkout).status !== 0) {
+    throw new Error("Could not install baseline dependencies");
+  }
   const result = run("effigy", ["test", "unit", "--", file], checkout);
   status = result.status ?? 1;
 } finally {

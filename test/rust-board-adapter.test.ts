@@ -96,7 +96,6 @@ import {
   hostKindOf as contract_hostKindOf,
 } from "../shared/host-kind";
 import { BACKUP_STALE_AFTER_MS as contract_BACKUP_STALE_AFTER_MS } from "../shared/schema/backup";
-import { hostRunRecordSchema as contract_hostRunRecordSchema } from "../shared/schema/host-runs";
 import { laneViewSchema as contract_laneViewSchema } from "../shared/schema/lanes";
 import {
   LEAD_PREVIEW_MAX as contract_LEAD_PREVIEW_MAX,
@@ -242,9 +241,14 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
       Orbit_Main: {
         name: "Orbit",
         archived: false,
-        plannerClaim: { thread: "claimed-thread", occurrence: "claim-1" } as
-          | { thread: string; occurrence: string }
-          | undefined,
+        plannerClaim: {
+          thread: "claimed-thread",
+          occurrence: "claim-1",
+          // A nested claim field this client does not know, as a later engine may add.
+          claimSequence: 7,
+        } as { thread: string; occurrence: string; claimSequence?: number } | undefined,
+        // A project field this client does not know.
+        claimedPlannerThreads: ["claimed-thread", "older-thread"],
         repositories: [
           {
             origin: "example/orbit",
@@ -272,6 +276,8 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
         ],
       },
     },
+    // The domain's own value carries removal receipts, which this client never writes.
+    removed: { retired: { reason: "Retired" } },
   };
   let removalReceipt:
     | {
@@ -299,6 +305,7 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
     dispatch: 1,
     profiles: 1,
     projects: 1,
+    storage: 1,
   };
   const writes: Array<{
     domain: string;
@@ -353,7 +360,12 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
           workRoot: null,
           scratchRoot: null,
           logRoot: null,
-          retention: { keepNewest: 5, maxAgeDays: null },
+          retention: {
+            keepNewest: 5,
+            maxAgeDays: null,
+            // A retention field this client does not know, as a later engine may add.
+            keepHourly: true,
+          },
         },
         "storage",
       ),
@@ -413,7 +425,7 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
         reason: "Retired",
       });
       if (!removalReceipt) {
-        projects = { projects: { ...projects.projects } };
+        projects = { ...projects, projects: { ...projects.projects } };
         Reflect.deleteProperty(projects.projects, "Orbit_Main");
         removalReceipt = {
           repositories: project.repositories.map(({ origin, path }) => ({
@@ -1352,7 +1364,6 @@ test("Rust Settings opens an adapter project without requesting owner candidates
       contract_DECISION_QUESTION_CLIP_MARKER,
       contract_clipDecisionQuestion,
       contract_decisionViewSchema,
-      contract_hostRunRecordSchema,
       contract_laneViewSchema,
       contract_LEAD_PREVIEW_MAX,
       contract_RESERVED_LEAD_TAGS,
@@ -1813,6 +1824,70 @@ test("a full-length Rust project name round-trips through the board and Settings
   assert.equal(fake.writes.length, 1);
 });
 
+void test("project saves keep the domain and nested claim fields this client does not know", async () => {
+  const fake = engine();
+  const adapter = createRustAdapter(createRustApi(fake.fetcher));
+  const key = projectKey("Orbit_Main");
+  const repositories = [
+    { origin: "example/orbit", path: "/work/orbit" },
+    { origin: "example/orbit-docs", path: "/work/orbit-docs" },
+  ];
+  await adapter.rpc(contract_projectUpsert, {
+    key,
+    name: "Orbit",
+    repositories,
+    primary: { origin: "example/orbit", path: "/work/orbit" },
+  });
+  await adapter.rpc(rustProjectArchive, { project: key, archived: true });
+
+  const save = z.object({
+    removed: z.object({ retired: z.object({ reason: z.string() }) }),
+    projects: z.record(
+      z.string(),
+      z.object({
+        claimedPlannerThreads: z.array(z.string()).optional(),
+        plannerClaim: z
+          .object({ thread: z.string(), occurrence: z.string(), claimSequence: z.number() })
+          .optional(),
+      }),
+    ),
+  });
+  const writes = fake.writes.filter((write) => write.domain === "projects");
+  assert.equal(writes.length, 2);
+  for (const write of writes) {
+    const value = save.parse(write.body.value);
+    assert.deepEqual(value.removed, { retired: { reason: "Retired" } });
+    assert.deepEqual(value.projects.Orbit_Main?.claimedPlannerThreads, [
+      "claimed-thread",
+      "older-thread",
+    ]);
+    assert.deepEqual(value.projects.Orbit_Main?.plannerClaim, {
+      thread: "claimed-thread",
+      occurrence: "claim-1",
+      claimSequence: 7,
+    });
+  }
+});
+
+void test("a Storage save keeps the retention fields this client does not know", async () => {
+  const fake = engine();
+  const adapter = createRustAdapter(createRustApi(fake.fetcher));
+  const saved = await adapter.rpc(contract_saveWorkStorage, { placement: "barge" });
+  assert.deepEqual(saved.retention, { keepNewest: 5, maxAgeDays: null });
+  const write = fake.writes.find((entry) => entry.domain === "storage");
+  assert.ok(write);
+  const retention = z
+    .object({
+      retention: z.object({
+        keepNewest: z.number().int().nonnegative(),
+        maxAgeDays: z.number().int().nonnegative().nullable(),
+        keepHourly: z.boolean(),
+      }),
+    })
+    .parse(write.body.value).retention;
+  assert.deepEqual(retention, { keepNewest: 5, maxAgeDays: null, keepHourly: true });
+});
+
 test("the archive control writes the Projects domain and decodes current or unavailable audit", async () => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
@@ -1920,15 +1995,14 @@ test("the Rust adapter ports project removal through one native resource", async
   );
 });
 
+const isArmed = (control: HTMLElement | null, armedTestID: string) =>
+  control?.getAttribute("data-testid") === armedTestID;
+
 test("built board blocks project removal until checkout cleanup settles and the preview refreshes", async (t) => {
   const fake = engine();
   const output = await mkdtemp(join(process.env.TMPDIR!, "checkout-removal-board-"));
   t.after(() => rm(output, { recursive: true, force: true }));
-  const { buildEngineBoard } = await (new Function(
-    "return import('../scripts/build-web.mjs')",
-  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
-  await buildEngineBoard(output);
-  const bundle = await readFile(join(output, "app.js"), "utf8");
+  const bundle = await buildBoardBundle(output);
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: "http://127.0.0.1:4319/",
     runScripts: "dangerously",
@@ -2045,16 +2119,19 @@ test("built board blocks project removal until checkout cleanup settles and the 
     const dialog = removalDialog();
     const button = deleteControl();
     const confirmation = finalConfirmationControl();
+    const refresh = control("Refresh open work");
     const reason = reasonControl();
     return {
       dialogConnected: Boolean(dialog?.isConnected),
       noOpenWork: Boolean(dialog?.textContent?.includes("No open work")),
       cleanupVisible: Boolean(dialog?.textContent?.includes("Checkout cleanup · orbit#12")),
       reason: reason?.isConnected ? reason.value.slice(0, 80) : null,
+      refreshArmed: refresh?.getAttribute("data-testid") ?? null,
       delete: button && {
         connected: button.isConnected,
         disabled: button.disabled,
         ariaDisabled: button.getAttribute("aria-disabled"),
+        armed: button.getAttribute("data-testid"),
       },
       confirmation: confirmation && {
         tagName: confirmation.tagName,
@@ -2062,6 +2139,7 @@ test("built board blocks project removal until checkout cleanup settles and the 
         connected: confirmation.isConnected,
         disabled: confirmation.hasAttribute("disabled"),
         ariaDisabled: confirmation.getAttribute("aria-disabled"),
+        armed: confirmation.getAttribute("data-testid"),
       },
       freshRemovalDigest: freshRemovalDigest?.slice(0, 128) ?? null,
       submittedRemovalBody,
@@ -2072,7 +2150,7 @@ test("built board blocks project removal until checkout cleanup settles and the 
   };
   const waitForFixture = async (check: () => boolean, what: string) => {
     try {
-      await waitFor(check, 10000, what);
+      await waitFor(check, HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS, what);
     } catch (error) {
       const detail = error instanceof Error ? error.message.slice(0, 200) : "fixture wait failed";
       assert.fail(`${detail}; fixture=${JSON.stringify(fixtureState())}`);
@@ -2089,13 +2167,16 @@ test("built board blocks project removal until checkout cleanup settles and the 
   );
   control("Remove Orbit from Nucleus")?.click();
   await waitForFixture(
-    () => Boolean(doc.body.textContent?.includes("Checkout cleanup · orbit#12")),
+    () =>
+      Boolean(doc.body.textContent?.includes("Checkout cleanup · orbit#12")) &&
+      isArmed(control("Refresh open work"), "remove-project-refresh-armed"),
     "checkout cleanup visible",
   );
   const blockedDelete = deleteControl();
   assert.ok(blockedDelete?.isConnected);
   assert.equal(blockedDelete.disabled, true);
   assert.equal(blockedDelete.getAttribute("aria-disabled"), "true");
+  assert.equal(blockedDelete.getAttribute("data-testid"), null);
   const reason = reasonControl();
   assert.ok(reason);
   const setValue = Object.getOwnPropertyDescriptor(
@@ -2104,14 +2185,18 @@ test("built board blocks project removal until checkout cleanup settles and the 
   )?.set;
   setValue?.call(reason, "Retired");
   reason.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  await waitForFixture(() => reasonControl()?.value === "Retired", "removal reason committed");
   assert.equal(deleteControl()?.getAttribute("aria-disabled"), "true");
   assert.ok(!fake.reads.some((read) => read.startsWith("POST ") && read.endsWith("/removal")));
   const previewReadsBeforeRefresh = removalReads().filter((read) => read.startsWith("GET ")).length;
   pending = false;
-  control("Refresh open work")?.click();
+  const refreshButton = control("Refresh open work");
+  assert.ok(refreshButton && isArmed(refreshButton, "remove-project-refresh-armed"));
+  refreshButton.click();
   await waitForFixture(() => {
     const dialog = removalDialog();
     const currentReason = reasonControl();
+    const button = deleteControl();
     return (
       removalReads().filter((read) => read.startsWith("GET ")).length > previewReadsBeforeRefresh &&
       Boolean(dialog?.isConnected && dialog.textContent?.includes("No open work")) &&
@@ -2119,14 +2204,22 @@ test("built board blocks project removal until checkout cleanup settles and the 
       currentReason?.isConnected === true &&
       currentReason.value === "Retired" &&
       freshRemovalDigest !== null &&
-      isActionable(deleteControl())
+      isActionable(button) &&
+      isArmed(button, "remove-project-delete-armed")
     );
   }, "refreshed preview permits removal");
   const readyDelete = deleteControl();
   assert.ok(isActionable(readyDelete), "the current connected Delete control is actionable");
+  assert.ok(
+    isArmed(readyDelete, "remove-project-delete-armed"),
+    "the Delete control is armed after the refreshed preview commits",
+  );
   readyDelete.click();
   await waitForFixture(
-    () => isActionableConfirmation(finalConfirmationControl()),
+    () =>
+      deleteControl() === null &&
+      isActionableConfirmation(finalConfirmationControl()) &&
+      isArmed(finalConfirmationControl(), "remove-project-confirm-armed"),
     "final removal confirmation",
   );
   assert.deepEqual(
@@ -2136,11 +2229,16 @@ test("built board blocks project removal until checkout cleanup settles and the 
   );
   const finalConfirmation = finalConfirmationControl();
   assert.ok(isActionableConfirmation(finalConfirmation));
+  assert.ok(
+    isArmed(finalConfirmation, "remove-project-confirm-armed"),
+    "the final confirmation control is armed",
+  );
   finalConfirmation.click();
   await waitForFixture(
     () =>
       acceptedRemovalPost !== null &&
-      fake.reads.includes("POST /settings/projects/Orbit_Main/removal"),
+      fake.reads.includes("POST /settings/projects/Orbit_Main/removal") &&
+      removalDialog() === null,
     "successful fresh removal POST",
   );
   assert.ok(
@@ -2915,11 +3013,7 @@ test("built board recovers a failed project plan", async (t) => {
   const fake = engine();
   let failed = true;
   const output = join(process.env.TMPDIR!, "planning-read-board");
-  const { buildEngineBoard } = await (new Function(
-    "return import('../scripts/build-web.mjs')",
-  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
-  await buildEngineBoard(output);
-  const bundle = await readFile(join(output, "app.js"), "utf8");
+  const bundle = await buildBoardBundle(output);
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: "http://127.0.0.1:4319/",
     runScripts: "dangerously",
@@ -3149,11 +3243,7 @@ test("built board keeps a project's last plan through a delayed, then failed, re
   let release: (() => void) | undefined;
   let frames: ReadableStreamDefaultController<Uint8Array> | undefined;
   const output = join(process.env.TMPDIR!, "planning-stale-board");
-  const { buildEngineBoard } = await (new Function(
-    "return import('../scripts/build-web.mjs')",
-  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
-  await buildEngineBoard(output);
-  const bundle = await readFile(join(output, "app.js"), "utf8");
+  const bundle = await buildBoardBundle(output);
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: "http://127.0.0.1:4319/",
     runScripts: "dangerously",
@@ -3324,11 +3414,7 @@ test("built board shows a healthy project's plan while another project's first p
   let release: (() => void) | undefined;
   let frames: ReadableStreamDefaultController<Uint8Array> | undefined;
   const output = join(process.env.TMPDIR!, "planning-cold-board");
-  const { buildEngineBoard } = await (new Function(
-    "return import('../scripts/build-web.mjs')",
-  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
-  await buildEngineBoard(output);
-  const bundle = await readFile(join(output, "app.js"), "utf8");
+  const bundle = await buildBoardBundle(output);
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: "http://127.0.0.1:4319/",
     runScripts: "dangerously",
@@ -4356,7 +4442,161 @@ test("item assessment sends the version seen to the selected project", async () 
   assert.deepEqual(sent, [{ version: 1 }]);
 });
 
-test("a project refusal settles lists until the paired session changes", async () => {
+// Builds the same web bundle the engine serves, for mounting in JSDOM.
+async function buildBoardBundle(output: string) {
+  const { buildEngineBoard } = await (new Function(
+    "return import('../scripts/build-web.mjs')",
+  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
+  await buildEngineBoard(output);
+  return readFile(join(output, "app.js"), "utf8");
+}
+
+// The mounted board keeps the previous pairing out of view until the engine confirms the
+// narrower session, and recovery from a failed confirmation retries instead of showing it.
+async function mountedNarrowerRepairing(
+  t: { after(fn: () => void): void },
+  fake: ReturnType<typeof engine>,
+) {
+  fake.setSession({ id: "operator-session", canEditSettings: true, planningProjects: null });
+  const output = join(process.env.TMPDIR!, "repairing-board");
+  const bundle = await buildBoardBundle(output);
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', {
+    url: "http://127.0.0.1:4319/",
+    runScripts: "dangerously",
+    pretendToBeVisual: true,
+  });
+  t.after(() => dom.window.close());
+  let expired = false;
+  let stream: { close(): void } | undefined;
+  let gate: Promise<void> | null = null;
+  let gated = false;
+  let failConfirmation = false;
+  let confirmations = 0;
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = String(input);
+    if (path === "/api/engine/events") {
+      if (expired) return Response.json({ error: "expired" }, { status: 401 });
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            let open = true;
+            const close = () => {
+              if (!open) return;
+              open = false;
+              controller.close();
+            };
+            stream = { close };
+            controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
+            init?.signal?.addEventListener("abort", close, { once: true });
+          },
+        }),
+      );
+    }
+    if (path === "/api/engine/theme") return Response.json({ theme: null });
+    if (path === "/api/engine/pair/redeem") {
+      expired = false;
+      return new Response(null, { status: 204 });
+    }
+    if (path.endsWith("/session")) {
+      confirmations++;
+      if (gate) {
+        gated = true;
+        await gate;
+        if (failConfirmation) {
+          failConfirmation = false;
+          return Response.json({ error: "unavailable" }, { status: 503 });
+        }
+      }
+    }
+    return fake.fetcher(input, init);
+  };
+  Object.assign(dom.window, {
+    innerWidth: 1280,
+    matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }),
+    fetch: fetcher,
+    TextDecoder,
+    TextEncoder,
+    AbortController,
+  });
+  Object.defineProperty(dom.window, "crypto", { value: webcrypto });
+  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", {
+    value: () => ({ fillStyle: "" }),
+  });
+  const document = dom.window.document;
+  const buttonNamed = (text: string) =>
+    [...document.querySelectorAll<HTMLElement>('[role="button"], button')].find(
+      (element) => element.textContent?.trim() === text,
+    );
+  const connecting = () => document.body.textContent?.includes("Connecting to the Nucleus engine");
+  dom.window.eval(`(() => { ${bundle} })()`);
+  await waitFor(
+    () => Boolean(document.querySelector('[aria-label^="Planning,"]')),
+    10000,
+    "broad board ready",
+  );
+  document.querySelector<HTMLElement>('[aria-label^="Planning,"]')?.click();
+  await waitFor(
+    () => Boolean(document.querySelector('[aria-label^="Status for Orbit:"]')),
+    10000,
+    "broad board shows Orbit",
+  );
+  assert.ok(document.querySelector('[aria-label^="Status for Lantern:"]'));
+
+  // The engine closes the pairing. The stream's reconnect is refused, and recovery names nucleus ui.
+  expired = true;
+  stream?.close();
+  await waitFor(
+    () => Boolean(document.querySelector("[data-live-error]")?.textContent?.includes("nucleus ui")),
+    15000,
+    "expired link recovery",
+  );
+  assert.match(document.querySelector("[data-live-error]")?.textContent ?? "", /Run nucleus ui/);
+  assert.ok(document.querySelector('[aria-label="Pair this device"]'));
+
+  // A narrower pairing: its first confirmation is held, then fails once before it succeeds.
+  fake.setSession({ id: "narrow-session", canEditSettings: false, planningProjects: ["lantern"] });
+  const readsBefore = fake.reads.length;
+  const input = document.querySelector<HTMLInputElement>('input[placeholder="XXXX-XXXX"]');
+  assert.ok(input);
+  Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")?.set?.call(
+    input,
+    "K7QM-3XRD",
+  );
+  input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  let release!: () => void;
+  gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  failConfirmation = true;
+  gated = false;
+  buttonNamed("Pair")?.click();
+  await waitFor(() => gated, 10000, "narrower session confirmation held");
+  assert.ok(connecting(), "the new pairing waits in Connecting");
+  assert.equal(document.querySelector('[aria-label^="Status for Orbit:"]'), null);
+  assert.equal(document.querySelector('[aria-label^="Status for Lantern:"]'), null);
+
+  gate = null;
+  release();
+  await waitFor(() => confirmations >= 2, 10000, "confirmation retried after a failure");
+  await waitFor(
+    () => Boolean(document.querySelector('[aria-label^="Planning,"]')),
+    10000,
+    "narrower board ready",
+  );
+  document.querySelector<HTMLElement>('[aria-label^="Planning,"]')?.click();
+  await waitFor(
+    () => Boolean(document.querySelector('[aria-label^="Status for Lantern:"]')),
+    10000,
+    "narrower board shows Lantern",
+  );
+  assert.equal(document.querySelector('[aria-label^="Status for Orbit:"]'), null);
+  assert.equal(
+    fake.reads.slice(readsBefore).some((path) => path.includes("/planning/Orbit_Main/")),
+    false,
+  );
+}
+
+test("a project refusal settles lists until the paired session changes, and a narrower re-pairing shows only its projects", async (t) => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
   fake.denied.add("lantern");
@@ -4401,6 +4641,29 @@ test("a project refusal settles lists until the paired session changes", async (
     (await decisions()).map(({ id }) => id),
     ["d-Orbit_Main", "d-lantern"],
   );
+  // A narrower re-pairing replaces the adapter. The new /session wire alone decides what
+  // the board, Planning and writes may read; the old pairing's cache plays no part.
+  fake.setSession({ id: "narrow-session", canEditSettings: false, planningProjects: ["lantern"] });
+  const readsBefore = fake.reads.length;
+  const narrow = createRustAdapter(createRustApi(fake.fetcher));
+  const board = await narrow.rpc(contract_uiSnapshot, {});
+  assert.ok(!("unchanged" in board));
+  assert.deepEqual(
+    board.projects.map((project) => project.name),
+    ["Lantern"],
+  );
+  assert.equal(board.canEditSettings, false);
+  assert.deepEqual(
+    (await narrow.rpc(contract_plans, {})).map((plan) => plan.project),
+    [projectKey("lantern")],
+  );
+  assert.equal((await narrow.rpc(rustPlanningProjects, {})).canEditSettings, false);
+  assert.ok(fake.reads.slice(readsBefore).includes("GET /session"));
+  assert.equal(
+    fake.reads.slice(readsBefore).some((path) => path.includes("/planning/Orbit_Main/")),
+    false,
+  );
+  await mountedNarrowerRepairing(t, fake);
 });
 
 test("the selected item's project scopes detail, drop, reopen and assessment", async () => {
@@ -4676,11 +4939,7 @@ test("reassigning the final repository leaves its source project and lanes reada
 
 test("built board acknowledges the committed plan independently of refresh and refusal", async (t) => {
   const output = join(process.env.TMPDIR!, "plan-save-board");
-  const { buildEngineBoard } = await (new Function(
-    "return import('../scripts/build-web.mjs')",
-  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
-  await buildEngineBoard(output);
-  const bundle = await readFile(join(output, "app.js"), "utf8");
+  const bundle = await buildBoardBundle(output);
   for (const scenario of [
     "failed refresh",
     "later writer",
@@ -4979,11 +5238,7 @@ test("a newer read during a plan write stays displayed while the write acknowled
 
 test("built board keeps a lane closed during editing in Finished after the save", async (t) => {
   const output = join(process.env.TMPDIR!, "closed-plan-save-board");
-  const { buildEngineBoard } = await (new Function(
-    "return import('../scripts/build-web.mjs')",
-  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
-  await buildEngineBoard(output);
-  const bundle = await readFile(join(output, "app.js"), "utf8");
+  const bundle = await buildBoardBundle(output);
   const fake = engine();
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: "http://127.0.0.1:4319/",
@@ -5101,11 +5356,7 @@ test("built board keeps a lane closed during editing in Finished after the save"
 test("built board refreshes and saves one project while another plan read is held", async (t) => {
   const fake = engine();
   const output = join(process.env.TMPDIR!, "planning-isolation-board");
-  const { buildEngineBoard } = await (new Function(
-    "return import('../scripts/build-web.mjs')",
-  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
-  await buildEngineBoard(output);
-  const bundle = await readFile(join(output, "app.js"), "utf8");
+  const bundle = await buildBoardBundle(output);
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: "http://127.0.0.1:4319/",
     runScripts: "dangerously",

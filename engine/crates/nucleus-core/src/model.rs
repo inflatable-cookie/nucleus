@@ -845,10 +845,11 @@ struct AuthorRelay {
     relayed: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Durable task state. Equality covers the stored fields used by write fences.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(try_from = "StoredTask")]
 pub struct Task {
-    /// Display metadata from the linked planning item, read alongside the task.
+    /// Display metadata from the linked planning item, excluded from task equality.
     #[serde(skip)]
     pub papercut_title: Option<String>,
     pub(crate) identity: Identity,
@@ -870,6 +871,44 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "QueuePriority::is_normal")]
     pub(crate) queue_priority: QueuePriority,
 }
+
+impl PartialEq for Task {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            papercut_title: _,
+            identity,
+            brief,
+            phase,
+            threads,
+            run,
+            pr,
+            verdict,
+            attempts,
+            question,
+            hold,
+            merge_hold,
+            work_continuation,
+            report_state,
+            queue_priority,
+        } = self;
+        identity == &other.identity
+            && brief == &other.brief
+            && phase == &other.phase
+            && threads == &other.threads
+            && run == &other.run
+            && pr == &other.pr
+            && verdict == &other.verdict
+            && attempts == &other.attempts
+            && question == &other.question
+            && hold == &other.hold
+            && merge_hold == &other.merge_hold
+            && work_continuation == &other.work_continuation
+            && report_state == &other.report_state
+            && queue_priority == &other.queue_priority
+    }
+}
+
+impl Eq for Task {}
 
 #[derive(Deserialize)]
 struct StoredTask {

@@ -20,10 +20,31 @@ import { DevicePairPrompt } from "./device-pairing";
 import { boardThemeFromT3 } from "../../hosts/t3code/board-theme";
 import type * as api from "../../shared/board-contracts";
 
+// Each pairing gets its own adapter and query cache, so no session, scope or
+// cached read outlives the pairing that produced it.
+function createPairing(epoch: number) {
+  return {
+    epoch,
+    adapter: createRustAdapter(),
+    query: new QueryClient({
+      defaultOptions: {
+        queries: {
+          staleTime: Infinity,
+          refetchOnWindowFocus: false,
+          refetchOnReconnect: false,
+          retry: (attempt, error) =>
+            !isRustHttpError(error, 401) && !isRustHttpError(error, 403) && attempt < 2,
+        },
+      },
+    }),
+  };
+}
+
 export function WebApp() {
   const [planningIssues, setPlanningIssues] = useState<Record<string, string>>({});
   const [failedPlans, setFailedPlans] = useState<Record<string, string>>({});
-  const adapter = useMemo(() => createRustAdapter(), []);
+  const [pairing, setPairing] = useState(() => createPairing(0));
+  const { adapter, query, epoch: sessionEpoch } = pairing;
   useEffect(
     () =>
       listenForPlanningIssues(adapter.rust, (collection, issues, failedProjects) => {
@@ -53,22 +74,6 @@ export function WebApp() {
   // the reader says why in the meantime instead of failing silently.
   const [liveError, setLiveError] = useState<string | null>(null);
   const [settings, setSettings] = useState(window.location.pathname === "/settings");
-  const [sessionEpoch, setSessionEpoch] = useState(0);
-  const query = useMemo(
-    () =>
-      new QueryClient({
-        defaultOptions: {
-          queries: {
-            staleTime: Infinity,
-            refetchOnWindowFocus: false,
-            refetchOnReconnect: false,
-            retry: (attempt, error) =>
-              !isRustHttpError(error, 401) && !isRustHttpError(error, 403) && attempt < 2,
-          },
-        },
-      }),
-    [sessionEpoch],
-  );
   // Each project's plan reaches the board as its own read settles, so a slow project
   // never holds the others back. The final list from the read replaces these results.
   useEffect(
@@ -111,37 +116,50 @@ export function WebApp() {
       openSettings(true);
     });
   }, [openSettings]);
+  // A new pairing replaces the adapter, query client and notices together. The
+  // board stays hidden until the engine confirms that pairing's session.
+  const startSession = useCallback(() => {
+    setPlanningIssues({});
+    setFailedPlans({});
+    setReady(false);
+    setPairing((previous) => createPairing(previous.epoch + 1));
+  }, []);
   // The Rust engine pushes task and settings invalidations; every board read
   // goes through the adapter again, never by polling.
   useEffect(() => {
     const controller = new AbortController();
     const invalidateBoard = createPushInvalidator(query);
-    let initialRead = sessionEpoch === 0;
-    const startReads = () => {
-      if (!initialRead) return false;
-      initialRead = false;
-      setReady(true);
-      return true;
-    };
+    let confirmRetry: ReturnType<typeof setTimeout> | undefined;
     const refreshBoard = () => {
       if (!controller.signal.aborted) invalidateBoard({ queryKey: ["nucleus"] });
     };
+    // A session the adapter has not read yet is confirmed here. A different session
+    // from this adapter's last read starts a new pairing instead.
+    const confirmSession = () => {
+      clearTimeout(confirmRetry);
+      void adapter.refreshSession().then(
+        (changed) => {
+          if (controller.signal.aborted) return;
+          if (changed) {
+            startSession();
+            return;
+          }
+          setReady(true);
+          refreshBoard();
+        },
+        (error: unknown) => {
+          // An expired pairing is reported by the stream; other failures retry.
+          if (controller.signal.aborted || isRustHttpError(error, 401)) return;
+          confirmRetry = setTimeout(confirmSession, 2000);
+        },
+      );
+    };
     void listenForRustChanges(invalidateRust, controller.signal, {
       resync: () => {
-        // The initial marker starts the first reads after the subscription is open.
-        if (startReads()) return;
+        // Every marker, including the first one after the subscription opens, re-reads
+        // the session before the board renders or refreshes.
         invalidateRust();
-        void adapter
-          .refreshSession()
-          .then((changed) => {
-            if (controller.signal.aborted) return;
-            if (changed) {
-              setPlanningIssues({});
-              setFailedPlans({});
-              setSessionEpoch((value) => value + 1);
-            } else refreshBoard();
-          })
-          .catch(refreshBoard);
+        confirmSession();
       },
       // The stream does not identify a Settings domain, so any settings event may
       // be a registry change and must invalidate project-scoped collections.
@@ -188,20 +206,22 @@ export function WebApp() {
         invalidateBoard({ queryKey: ["nucleus", "profiles", "compatibility"] });
       },
       connection: (state) => {
-        if (state !== "live") startReads();
         setLive(state === "live");
         setAuthExpired(state === "expired");
         setLiveError(
           state === "expired"
-            ? "The board link expired. Open a fresh one using nucleus-engine ui"
+            ? "The board link expired. Run nucleus ui to open a fresh one"
             : state === "retrying"
               ? "Reconnecting to the engine"
               : null,
         );
       },
     });
-    return () => controller.abort();
-  }, [adapter, query, invalidateRust, sessionEpoch]);
+    return () => {
+      controller.abort();
+      clearTimeout(confirmRetry);
+    };
+  }, [adapter, query, invalidateRust, startSession]);
   useEffect(() => {
     document.documentElement.style.colorScheme = appearance;
     document.body.style.background = theme.colors.surface0;
@@ -245,7 +265,7 @@ export function WebApp() {
                     onPaired={() => {
                       setAuthExpired(false);
                       setLiveError(null);
-                      setSessionEpoch((value) => value + 1);
+                      startSession();
                     }}
                   />
                 ) : !ready ? (

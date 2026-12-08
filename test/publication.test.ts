@@ -156,11 +156,14 @@ test("publication redacts private filenames from CLI diagnostics", () => {
   assert.ok(!result.stderr.includes(name));
 });
 
-test("publication scans pending tracked edits, staged additions and private names in filenames", () => {
+test("publication scans indexed content even when the working tree differs", () => {
   const root = fixture({ "README.md": "Clean" });
   write(root, "README.md", join("/", "Users", "example", "work"));
-  assert.match(checkPublication(root, { env }).join("\n"), /absolute home or volume path/);
+  assert.deepEqual(checkPublication(root, { env }), []);
+  execFileSync("git", ["add", "README.md"], { cwd: root });
   write(root, "README.md", "Clean");
+  assert.match(checkPublication(root, { env }).join("\n"), /absolute home or volume path/);
+  execFileSync("git", ["add", "README.md"], { cwd: root });
   write(root, "private-consumer.md", "Clean content");
   execFileSync("git", ["add", "private-consumer.md"], { cwd: root });
   write(root, ".publication-denylist", "private-consumer");
@@ -179,8 +182,10 @@ test("publication allows designated assets and exact synthetic artifacts without
   });
   assert.deepEqual(checkPublication(root, { env }), []);
   write(root, "test/fixtures/publication/synthetic.log", join("/", "Users", "example", "work"));
+  execFileSync("git", ["add", "test/fixtures/publication/synthetic.log"], { cwd: root });
   assert.match(checkPublication(root, { env }).join("\n"), /absolute home or volume path/);
   write(root, "test/fixtures/publication/synthetic.log", "private-consumer");
+  execFileSync("git", ["add", "test/fixtures/publication/synthetic.log"], { cwd: root });
   write(root, ".publication-denylist", "private-consumer");
   assert.match(checkPublication(root, { env }).join("\n"), /private name/);
   write(root, "test/fixtures/publication/unlisted.log", "Synthetic");
@@ -217,8 +222,10 @@ test("publication synthetic volume exceptions apply only to the exact file and p
     "test/backups-panel-ui.test.ts",
     sample.replace("example-volume", "example-volume-other"),
   );
+  execFileSync("git", ["add", "test/backups-panel-ui.test.ts"], { cwd: root });
   assert.match(checkPublication(root, { env }).join("\n"), /absolute home or volume path/);
   write(root, "test/backups-panel-ui.test.ts", `${sample}/../../other-volume/file`);
+  execFileSync("git", ["add", "test/backups-panel-ui.test.ts"], { cwd: root });
   assert.match(checkPublication(root, { env }).join("\n"), /absolute home or volume path/);
   write(root, "test/backups-panel-ui.test.ts", sample);
   write(root, "test/unlisted.test.ts", sample);
@@ -229,6 +236,7 @@ test("publication synthetic volume exceptions apply only to the exact file and p
   );
   write(root, "test/backups-panel-ui.test.ts", `${sample} private-consumer`);
   write(root, ".publication-denylist", "private-consumer");
+  execFileSync("git", ["add", "test/backups-panel-ui.test.ts"], { cwd: root });
   assert.match(
     checkPublication(root, { env }).join("\n"),
     /backups-panel-ui.test.ts: private name/,
@@ -243,10 +251,33 @@ test("publication scans symlink targets without reading through them", () => {
   assert.deepEqual(checkPublication(root, { env }), ["machine-link: absolute home or volume path"]);
 });
 
-test("publication requires missing tracked files to be staged as deletions", () => {
+test("publication checks indexed files even if missing from the working tree", () => {
   const root = fixture({ "README.md": "Clean" });
   unlinkSync(join(root, "README.md"));
-  assert.match(checkPublication(root, { env }).join("\n"), /tracked file missing/);
+  assert.deepEqual(checkPublication(root, { env }), []);
   execFileSync("git", ["add", "--update"], { cwd: root });
+  assert.deepEqual(checkPublication(root, { env }), []);
+});
+
+void test("publication checks indexed host vocabulary and exceptions", () => {
+  const root = fixture({ "core/example.ts": "export const value = 'clean';" });
+  write(root, "core/example.ts", "export const value = 'PASEO_PLANTED';");
+  assert.deepEqual(checkPublication(root, { env }), []);
+  execFileSync("git", ["add", "core/example.ts"], { cwd: root });
+  write(root, "core/example.ts", "export const value = 'clean';");
+  assert.match(checkPublication(root, { env }).join("\n"), /PASEO_PLANTED/);
+});
+
+void test("publication uses indexed host environment exceptions", () => {
+  const exceptionFile = "scripts/host-environment-exceptions.json";
+  const exception = JSON.stringify([{ path: "core/example.ts", name: "PASEO_PLANTED", count: 1 }]);
+  const root = fixture({
+    "core/example.ts": "export const value = 'PASEO_PLANTED';",
+    [exceptionFile]: "[]",
+  });
+  write(root, exceptionFile, exception);
+  assert.match(checkPublication(root, { env }).join("\n"), /PASEO_PLANTED belongs/);
+  execFileSync("git", ["add", exceptionFile], { cwd: root });
+  write(root, exceptionFile, "[]");
   assert.deepEqual(checkPublication(root, { env }), []);
 });

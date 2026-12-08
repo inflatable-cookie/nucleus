@@ -11,7 +11,7 @@ use axum::{
     routing::{get, post},
 };
 use futures_util::{Stream, stream};
-use nucleus_core::acp::{InboxAnswer, InboxSnapshot};
+use nucleus_core::acp::{InboxAnswer, InboxReceipt, InboxSnapshot};
 
 use super::{Api, ApiError, body, credential};
 use crate::Service;
@@ -21,18 +21,29 @@ pub(super) fn routes() -> Router<Api> {
         .route("/v1/acp/inbox", get(snapshot))
         .route("/v1/acp/inbox/events", get(events))
         .route("/v1/acp/inbox/answer", post(answer))
-        .route("/v1/acp/inbox/replies", post(take_replies))
+        .route("/v1/acp/inbox/replies", post(replies))
+        .route("/v1/acp/inbox/replies/ack", post(acknowledge_replies))
 }
 
-async fn take_replies(
+async fn replies(
     State(api): State<Api>,
     headers: HeaderMap,
     input: Option<Json<String>>,
-) -> Result<Json<Vec<String>>, ApiError> {
-    Ok(Json(api.service.take_inbox_replies(
+) -> Result<Json<Vec<InboxReceipt>>, ApiError> {
+    Ok(Json(api.service.inbox_replies(
         &credential(&headers)?,
         input.as_ref().map(|Json(run)| run.as_str()),
     )?))
+}
+
+async fn acknowledge_replies(
+    State(api): State<Api>,
+    headers: HeaderMap,
+    input: Result<Json<Vec<String>>, JsonRejection>,
+) -> Result<StatusCode, ApiError> {
+    api.service
+        .acknowledge_inbox_replies(&credential(&headers)?, &body(input)?)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn snapshot(

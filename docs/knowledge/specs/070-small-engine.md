@@ -472,6 +472,7 @@ Later decisions carry their own attribution.
     - Every other step acts on what it can observe now and is idempotent. Repeating it is harmless. A T3 effect is re-sent under its same command ID, which T3 deduplicates, rather than proved absent.
     - Parent holds follow ruling 57. Operator snoozes affect presentation under ruling 62. Holds, role sends and planner messages use their normal delivery checks while the row is hidden. Task-row visibility follows ruling 22.
     - Held task and Inbox ACP streams use the service's keepalives to detect broken connections. EOF, transport errors and 45 seconds without a complete keepalive or invalidation trigger capped reconnect backoff. The new stream refreshes the view.
+    - A task prompt's first detail read retries transport and engine errors on the bounded attach schedule (waits of 1, 2, 4, 8 and 15 seconds). Live follow starts only after a read shows the exact hold. If every attempt fails, the turn ends with the last error.
     - ACP request failures and requests slower than two seconds record UTC time, route, status or transport outcome, latency and attempt in `acp.log`, without request content or credentials. Engine errors retain the response message; transport failures and deadlines remain unavailable errors. The service timestamps its log lines and records ACP 5xx responses. Slow ACP detail reads record state-lock wait and hold time to distinguish contention from response errors.
     - A report-ready or prerequisite-release notice can make one fresh attempt
       after T3 proves it rejected the exact command. See [Commands](#commands).
@@ -926,6 +927,11 @@ A pure function, `decide(task, observation) -> Action`, written as one exhaustiv
 - `Ask(question)`
 - `Nothing`
 
+For pull request review settlement and merge recovery, the decision carries the
+reason through the local update. A refresh can retire a review run without
+applying its report. The service supplies exact observations and verifies GitHub
+review publication before saving a verdict.
+
 Every action is idempotent:
 
 - Launches and sends use a deterministic label, `task-{id}-{phase}-{head}-{attempt}`.
@@ -1109,6 +1115,10 @@ discards that result, and the task keeps the checkout for a later pass. Each
 destructive removal step rechecks Dispatch and the project route.
 
 Adapter reads run outside the store lock. A pass applies its observations under the task's version fence; host activity also checks the run instance. A stale observation is discarded and wakes the current task. Store changes and audit events commit together, including send intent before a native write. Effects and commands take their per-task fence after preflight.
+
+Write fences compare the task version and durable task state. The board's task
+list cache checks the linked papercut title separately so a rename can refresh
+the card at the same task version.
 
 Host request failures defer reads for 15 seconds, doubling up to four minutes. Scheduler retry deadlines and displayed waits stay in memory; durable task rows hold task state, while parent-delivery receipts and deadlines are persisted separately. A free slot allows a launch, and waiting for a slot does not spend an attempt.
 

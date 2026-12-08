@@ -86,6 +86,7 @@ export const project = z
         occurrence: z.string(),
         replaced: z.string().optional(),
       })
+      .loose()
       .optional(),
     name: z.string(),
     archived: z.boolean(),
@@ -106,10 +107,12 @@ const storage = z
     workRoot: z.string().nullable(),
     scratchRoot: z.string().nullable(),
     logRoot: z.string().nullable(),
-    retention: z.object({
-      keepNewest: integer,
-      maxAgeDays: integer.nullable(),
-    }),
+    retention: z
+      .object({
+        keepNewest: integer,
+        maxAgeDays: integer.nullable(),
+      })
+      .loose(),
   })
   .loose();
 

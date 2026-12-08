@@ -71,16 +71,16 @@ export function ProjectManagementView({
     setError("");
     setConfirming(false);
     setLoading(true);
-    void previewRpc({ key })
-      .then((value) => {
+    void (async () => {
+      try {
+        const value = await previewRpc({ key });
         if (alive) setPreview(value);
-      })
-      .catch((error_) => {
+      } catch (error_) {
         if (alive) setError(message(error_));
-      })
-      .finally(() => {
+      } finally {
         if (alive) setLoading(false);
-      });
+      }
+    })();
     return () => {
       alive = false;
     };
@@ -138,6 +138,7 @@ export function ProjectManagementView({
             confirmLabel={effect}
             label={project.name}
             busy={busy}
+            confirmArmedTestID="remove-project-confirm-armed"
             onConfirm={() => void run()}
             onCancel={() => setConfirming(false)}
           />
@@ -149,6 +150,7 @@ export function ProjectManagementView({
               text={busy ? "Working…" : effect}
               label={effect}
               disabled={unavailable}
+              armedTestID="remove-project-delete-armed"
               onPress={() => setConfirming(true)}
             />
           </View>
@@ -187,6 +189,7 @@ export function ProjectManagementView({
               action="refresh"
               label="Refresh open work"
               disabled={busy || loading}
+              armedTestID="remove-project-refresh-armed"
               onPress={() => setRefresh((value) => value + 1)}
             />
           </View>

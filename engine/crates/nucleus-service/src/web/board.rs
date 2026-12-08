@@ -153,6 +153,13 @@ impl Board {
     }
 
     #[cfg(test)]
+    pub(crate) fn expire_pair_links_for_test(&self) {
+        for link in self.grants.lock().expect("board grants").links.values_mut() {
+            link.expires = Instant::now();
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn set_session_limit_for_test(&self, limit: usize) {
         self.grants.lock().expect("board grants").session_limit = limit;
     }
@@ -728,7 +735,6 @@ async fn redeem_pair_code(
         .map(|byte| byte.to_ascii_uppercase())
         .collect();
     let supplied = code_digest(&normalized);
-    let now = Instant::now();
     // Hold `session_disk` before consuming the code so a concurrent revocation
     // either clears this code before exchange or clears the issued session after.
     let disk = board.session_disk.lock().await;
@@ -740,7 +746,7 @@ async fn redeem_pair_code(
         let Some(entry) = grants.code.as_mut() else {
             return Err(ApiError::Unauthorized);
         };
-        if entry.expires <= now {
+        if entry.expires <= Instant::now() {
             grants.code = None;
             return Err(ApiError::Unauthorized);
         }
@@ -764,7 +770,6 @@ async fn pair(
 ) -> Result<impl IntoResponse, ApiError> {
     browser_request(&headers)?;
     let link = credential(&headers)?;
-    let now = Instant::now();
     // Hold `session_disk` before consuming the link so a concurrent revocation
     // either clears this link before exchange or clears the issued session after.
     let disk = board.session_disk.lock().await;
@@ -776,7 +781,7 @@ async fn pair(
         let grant = grants
             .links
             .remove(&link)
-            .filter(|grant| grant.expires > now)
+            .filter(|grant| grant.expires > Instant::now())
             .ok_or(ApiError::Unauthorized)?;
         grants.revision += 1;
         (grant.authority, grant.scope)

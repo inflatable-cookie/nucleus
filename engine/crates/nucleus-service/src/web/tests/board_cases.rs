@@ -2710,6 +2710,69 @@ async fn board_session_renewal_persists_durably_off_async_worker() {
 }
 
 #[tokio::test]
+async fn board_pair_and_code_expiring_while_session_write_stalls_are_rejected() {
+    use std::time::Duration;
+
+    let (_home, service, api, _planner_host) = board_pair_fixture().await;
+    let board = service.board.get().unwrap().clone();
+    let cookie = pair_board(&api, &BOARD_KEY).await;
+    let link = json_body(post_as(&api, "/v1/board/link", &BOARD_KEY, &json!({})).await).await;
+    let token = link["url"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("http://127.0.0.1:9/#token=")
+        .unwrap();
+    let code = issue_pair_code(&api, &cookie).await;
+    board.flush_sessions_for_test().await;
+    let hook = board.install_session_write_hook_for_test();
+    let (entered_before, _, _, _) = hook.snapshot();
+    hook.pause();
+    let write_task = tokio::spawn({
+        let board = board.clone();
+        let cookie = cookie.clone();
+        async move {
+            board
+                .age_session_for_test(&cookie, crate::now_ms() + 60_000)
+                .await;
+        }
+    });
+    assert!(
+        hook.wait_entered(entered_before + 1, Duration::from_secs(2))
+            .await
+    );
+
+    let pair = api.clone().oneshot(
+        Request::builder()
+            .method(Method::POST)
+            .uri("/api/engine/pair")
+            .header(HOST, LOCAL_HOST)
+            .header(ORIGIN, "http://127.0.0.1:9")
+            .header("x-nucleus-board", "1")
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap(),
+    );
+    let redeem = redeem_code(&api, &code);
+    tokio::pin!(pair, redeem);
+    assert!(futures_util::poll!(&mut pair).is_pending());
+    assert!(futures_util::poll!(&mut redeem).is_pending());
+    board.expire_pair_links_for_test();
+    board.expire_pair_code_for_test();
+    hook.resume();
+    write_task.await.unwrap();
+
+    for response in [pair.await.unwrap(), redeem.await] {
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert!(
+            response
+                .headers()
+                .get(axum::http::header::SET_COOKIE)
+                .is_none()
+        );
+    }
+}
+
+#[tokio::test]
 async fn board_pair_and_code_redemption_do_not_survive_concurrent_revocation() {
     use std::time::Duration;
 

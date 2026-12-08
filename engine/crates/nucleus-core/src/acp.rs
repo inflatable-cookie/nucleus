@@ -72,6 +72,13 @@ pub struct InboxSnapshot {
     pub reply_run: Option<String>,
 }
 
+/// A command confirmation, kept for its native run until the client acknowledges its id.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct InboxReceipt {
+    pub id: String,
+    pub text: String,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InboxForm {

@@ -59,6 +59,7 @@ missing rather than folded into an aggregate:
 
 ```sh
 effigy --run-id "qa-<sha7>-engine-fmt" engine:fmt
+effigy --run-id "qa-<sha7>-release-test" release:test
 effigy --run-id "qa-<sha7>-engine-deny" engine:deny
 effigy --run-id "qa-<sha7>-engine-machete" engine:machete
 effigy --run-id "qa-<sha7>-engine-check" engine:check
@@ -68,8 +69,12 @@ effigy --run-id "qa-<sha7>-docs" qa:docs
 effigy --run-id "qa-<sha7>-northstar" qa:northstar
 effigy --run-id "qa-<sha7>-engine-nextest" engine:nextest
 effigy --run-id "qa-<sha7>-engine-doc-test" engine:doc-test
+effigy --run-id "qa-<sha7>-qa-engine-scripts" qa:engine-scripts
 effigy --run-id "qa-<sha7>-test" test
 ```
+
+These are the slices of `effigy qa`, in its order; `effigy.toml` `[tasks.qa]`
+owns that list, so re-read it when the board changes.
 
 `effigy run status <key> --json` and `effigy run logs <key>` re-read a slice's
 state, exit code, cleanup and retained log by key after a turnover. Copy a log

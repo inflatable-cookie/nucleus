@@ -12,7 +12,9 @@ use std::{
 
 use nucleus_core::{
     Identity, Phase, PullRequest,
-    acp::{InboxAnswer, InboxSnapshot, SessionBinding, lifecycle::Lifecycle, session_id},
+    acp::{
+        InboxAnswer, InboxReceipt, InboxSnapshot, SessionBinding, lifecycle::Lifecycle, session_id,
+    },
 };
 use reqwest::{
     Client, Method, Response, StatusCode,
@@ -310,10 +312,10 @@ impl ServiceClient {
         self.get("").await
     }
 
-    pub(crate) async fn take_inbox_replies(
+    pub(crate) async fn inbox_replies(
         &self,
         run: Option<&str>,
-    ) -> Result<Vec<String>, Failure> {
+    ) -> Result<Vec<InboxReceipt>, Failure> {
         let mut request = self.request(Method::POST, "/replies", &self.auth);
         if let Some(run) = run {
             request = request.json(run);
@@ -323,6 +325,14 @@ impl ServiceClient {
                 .map_err(|_| Failure::Engine("malformed reply".into()))
         })
         .await
+    }
+
+    pub(crate) async fn acknowledge_inbox_replies(&self, ids: &[&str]) -> Result<(), Failure> {
+        let request = self
+            .request(Method::POST, "/replies/ack", &self.auth)
+            .json(ids);
+        self.call("/replies/ack", request, |_| async { Ok(()) })
+            .await
     }
 
     pub(crate) async fn answer(&self, answer: &InboxAnswer) -> Result<(), Failure> {

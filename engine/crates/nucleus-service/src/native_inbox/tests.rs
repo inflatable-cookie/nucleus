@@ -166,7 +166,7 @@ async fn an_upgrade_closes_open_author_models_decisions() {
 }
 
 #[tokio::test]
-async fn an_inbox_ui_attempt_is_claimed_once_and_the_reply_is_consumed() {
+async fn an_inbox_ui_attempt_is_claimed_once_and_a_lost_reply_can_be_read_again() {
     let (_home, mut service) = fixture(GitHub::new("unused").unwrap());
     service.native_inbox = Some(std::sync::Arc::new(NativeInbox::open(&service).unwrap()));
     let inbox = service.native_inbox.as_ref().unwrap();
@@ -189,23 +189,35 @@ async fn an_inbox_ui_attempt_is_claimed_once_and_the_reply_is_consumed() {
             .unwrap()
             .replies_ready
     );
-    assert!(service.take_inbox_replies(&[0; 32], Some("turn")).is_err());
-    assert_eq!(
+    assert!(service.inbox_replies(&[0; 32], Some("turn")).is_err());
+    let read = || reply_texts(&service, inbox, Some("turn"));
+    let confirmation = ["The local board is unavailable. Please type ui again to retry."];
+    // The first response never reaches the client. The retry sees the same outcome.
+    assert_eq!(read(), confirmation);
+    assert_eq!(read(), confirmation);
+    let ids = ["synthetic-typed-message".to_owned()];
+    assert!(service.acknowledge_inbox_replies(&[0; 32], &ids).is_err());
+    assert_eq!(read(), confirmation);
+    // A client can lose the acknowledgement's response and send it again.
+    for _ in 0..2 {
         service
-            .take_inbox_replies(&inbox.credential, Some("turn"))
-            .unwrap(),
-        ["The local board is unavailable. Please type ui again to retry."]
-    );
+            .acknowledge_inbox_replies(&inbox.credential, &ids)
+            .unwrap();
+    }
     service
         .serve_inbox_commands(inbox, &messages)
         .await
         .unwrap();
-    assert!(
-        service
-            .take_inbox_replies(&inbox.credential, Some("turn"))
-            .unwrap()
-            .is_empty()
-    );
+    assert!(read().is_empty());
+}
+
+fn reply_texts(service: &Service, inbox: &NativeInbox, run: Option<&str>) -> Vec<String> {
+    service
+        .inbox_replies(&inbox.credential, run)
+        .unwrap()
+        .into_iter()
+        .map(|receipt| receipt.text)
+        .collect()
 }
 
 #[tokio::test]
@@ -235,12 +247,7 @@ async fn cancelled_inbox_turn_cannot_drain_into_the_next_ui() {
             .unwrap()
             .replies_ready
     );
-    assert!(
-        service
-            .take_inbox_replies(&inbox.credential, Some("cancelled"))
-            .unwrap()
-            .is_empty()
-    );
+    assert!(reply_texts(&service, inbox, Some("cancelled")).is_empty());
 
     observe_inbox_turn(&service, inbox, "next");
     service
@@ -249,24 +256,16 @@ async fn cancelled_inbox_turn_cannot_drain_into_the_next_ui() {
         .unwrap();
     let snapshot = service.inbox_snapshot(&inbox.credential).await.unwrap();
     assert_eq!(snapshot.reply_run.as_deref(), Some("next"));
-    assert!(
-        service
-            .take_inbox_replies(&inbox.credential, Some("cancelled"))
-            .unwrap()
-            .is_empty()
-    );
+    assert!(reply_texts(&service, inbox, Some("cancelled")).is_empty());
     assert_eq!(
-        service
-            .take_inbox_replies(&inbox.credential, snapshot.reply_run.as_deref())
-            .unwrap(),
+        reply_texts(&service, inbox, snapshot.reply_run.as_deref()),
         ["The local board is unavailable. Please type ui again to retry."]
     );
-    assert!(
-        service
-            .take_inbox_replies(&inbox.credential, None)
-            .unwrap()
-            .is_empty()
-    );
+    service
+        .acknowledge_inbox_replies(&inbox.credential, &["message-next".to_owned()])
+        .unwrap();
+    // The cancelled run's receipt stays out of this one.
+    assert!(reply_texts(&service, inbox, None).is_empty());
 }
 
 fn observe_inbox_turn(service: &Service, inbox: &NativeInbox, run: &str) {
@@ -340,12 +339,20 @@ async fn preview_opens_once_per_connection_and_each_claimed_ui_has_one_attempt()
     };
     let reconcile = || service.reconcile_inbox(inbox, &target);
     let take_replies = || {
-        service
-            .take_inbox_replies(
+        let receipts = service
+            .inbox_replies(
                 &inbox.credential,
                 Some(&ui_run(message.load(Ordering::Relaxed))),
             )
-            .unwrap()
+            .unwrap();
+        let ids: Vec<_> = receipts.iter().map(|receipt| receipt.id.clone()).collect();
+        service
+            .acknowledge_inbox_replies(&inbox.credential, &ids)
+            .unwrap();
+        receipts
+            .into_iter()
+            .map(|receipt| receipt.text)
+            .collect::<Vec<_>>()
     };
 
     reconcile().await.unwrap();

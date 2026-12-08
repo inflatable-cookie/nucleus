@@ -20,8 +20,8 @@ use nucleus_hosts::{
     RoleLeftover, RoleStop, SendOutcome, StopProgress, T3, TaskHost, launch_diagnostic,
 };
 use nucleus_store::{
-    CheckoutObject, CriticalReviewFallback, DispatchMode, MergeAnswer, MergeBinding, MergeBlock,
-    MergeClaim, ParentDelivery, ParentResult, StoreError, TaskRow, TestTempPlacement,
+    CheckoutObject, CriticalReviewFallback, DispatchMode, EventDraft, MergeAnswer, MergeBinding,
+    MergeBlock, MergeClaim, ParentDelivery, ParentResult, StoreError, TaskRow, TestTempPlacement,
 };
 use nucleus_work::{
     Checkout, CheckoutEntry, CommitGraph, Retirement, RetirementStep, TerminalWorkspace, WorkError,
@@ -886,7 +886,11 @@ impl Service {
             }
             observation.workspace = Observed::Known(review_workspace);
         }
-        let mut action = decide(task, &observation);
+        let planned_action = |observation: &Observation| {
+            let plan = task.plan_reconciliation(observation);
+            (plan.action(), plan.requires_review_publication())
+        };
+        let (mut action, mut publish_review) = planned_action(&observation);
         if let Some(target) = target.as_ref()
             && let Some(block) = self
                 .merge_handoff(task, &observation.forge, base_tip.as_ref(), &action)
@@ -920,7 +924,7 @@ impl Service {
                     Ok(state) => observation.host = state,
                     Err(error) => host_error = Some(error),
                 }
-                action = decide(task, &observation);
+                (action, publish_review) = planned_action(&observation);
             }
         }
         match action {
@@ -991,9 +995,7 @@ impl Service {
             }
             action @ Action::Advance(_)
                 if let Some(target) = target.as_ref()
-                    && task.run().is_some_and(|run| {
-                        !run.revoked() && matches!(run.report(), Some(Report::Review { .. }))
-                    }) =>
+                    && publish_review =>
             {
                 self.apply_reviewer_transition(row, target, &observation, action)
                     .await
@@ -1376,27 +1378,7 @@ impl Service {
         Ok(in_flight < slots.saturating_mul(2))
     }
 
-    async fn reconcile_applied(
-        &self,
-        kind: &str,
-        task: &Task,
-        observation: &Observation,
-    ) -> Result<Task, ServiceError> {
-        let pre_merge_check = if kind == "merge_returned_to_work" {
-            self.project_for(task.identity())
-                .await
-                .ok()
-                .and_then(|route| {
-                    route
-                        .require_up_to_date_base
-                        .then_some(route.pre_merge_check)
-                        .flatten()
-                })
-        } else {
-            None
-        };
-        let mut updated = task.clone();
-        let _ = updated.reconcile_with_pre_merge_check(observation, pre_merge_check.as_deref());
+    async fn rotate_outdated_wave_reviewer(&self, updated: &mut Task) -> Result<(), ServiceError> {
         if updated.phase() == Phase::Reviewing
             && let Some(pr) = updated.pull_request()
             && let Some(shard) = self.batch_execution(&updated.identity().id).await?
@@ -1407,7 +1389,14 @@ impl Service {
         {
             updated.rotate_wave_reviewer();
         }
-        Ok(updated)
+        Ok(())
+    }
+
+    async fn configured_pre_merge_check(&self, task: &Task) -> Option<String> {
+        let route = self.project_for(task.identity()).await.ok()?;
+        route
+            .pre_merge_check
+            .filter(|_| route.require_up_to_date_base)
     }
 
     pub(super) async fn apply(
@@ -1426,6 +1415,8 @@ impl Service {
         action: Action,
         limit: Option<&serde_json::Value>,
     ) -> Result<Action, ServiceError> {
+        let reconciliation = row.task.plan_reconciliation(observation);
+        let merge_recovery = reconciliation.returns_to_work_after_merge_check();
         let kind = match &action {
             Action::Advance(_)
                 if matches!(
@@ -1460,9 +1451,7 @@ impl Service {
             {
                 "delegated_parent_ended"
             }
-            Action::Advance(Phase::Working) if row.task.phase() == Phase::Merging => {
-                "merge_returned_to_work"
-            }
+            Action::Advance(_) if merge_recovery => "merge_returned_to_work",
             Action::Advance(Phase::ReportReady) => "report_ready",
             Action::Advance(Phase::Blocked | Phase::Error) => "report_only_worker_returned",
             Action::Advance(_) => "phase_reconciled",
@@ -1471,7 +1460,13 @@ impl Service {
             Action::Ask(_) => "question_asked",
             _ => return Ok(action),
         };
-        let mut updated = self.reconcile_applied(kind, &row.task, observation).await?;
+        let pre_merge_check = if merge_recovery {
+            self.configured_pre_merge_check(&row.task).await
+        } else {
+            None
+        };
+        let mut updated = reconciliation.into_updated_task(pre_merge_check.as_deref());
+        self.rotate_outdated_wave_reviewer(&mut updated).await?;
         let mut audit = event(kind);
         if kind == "provider_limit" {
             audit.detail =
@@ -1498,6 +1493,21 @@ impl Service {
             })
             .to_string();
         }
+        self.note_report_ready(row, &mut updated, &mut audit)
+            .await?;
+        if row.task.phase() != updated.phase() && updated.phase() == Phase::Closing {
+            crate::presentation::note_merge(&mut audit, &observation.forge);
+        }
+        self.save(row, updated, &audit).await?;
+        Ok(action)
+    }
+
+    async fn note_report_ready(
+        &self,
+        row: &TaskRow,
+        updated: &mut Task,
+        audit: &mut EventDraft,
+    ) -> Result<(), ServiceError> {
         if updated.phase() == Phase::ReportReady
             && let Some(report) = updated.report_task()
             && let Some(delivery) = &report.delivery
@@ -1519,11 +1529,7 @@ impl Service {
                 updated.reopen_report_notice();
             }
         }
-        if row.task.phase() != updated.phase() && updated.phase() == Phase::Closing {
-            crate::presentation::note_merge(&mut audit, &observation.forge);
-        }
-        self.save(row, updated, &audit).await?;
-        Ok(action)
+        Ok(())
     }
 
     #[expect(

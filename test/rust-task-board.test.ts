@@ -13,6 +13,7 @@ import { profilesSnapshot, type storageView } from "../client/web/rust-api";
 import {
   createRustBoardTransport,
   groupRustTasks,
+  listenForRustChanges,
   rustCardAgeAt,
   rustProjectActivity,
   rustQuestionText,
@@ -854,6 +855,53 @@ async function eventually(check: () => boolean, message: string, timeout = 4000)
   assert.ok(check(), message);
 }
 
+/** Settle the stream's pending microtasks without advancing a mocked clock. */
+async function flushTurns() {
+  for (let turn = 0; turn < 12; turn++) await Promise.resolve();
+}
+
+/** A board whose event stream never sends a chunk until the test drives it. */
+function liveStreamProbe() {
+  const controllers: ReadableStreamDefaultController<Uint8Array>[] = [];
+  const cancels: number[] = [];
+  const signals: (AbortSignal | null | undefined)[] = [];
+  let fetches = 0;
+  const fetcher: typeof fetch = (_input, init) => {
+    const attempt = ++fetches;
+    signals.push(init?.signal);
+    return Promise.resolve(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start: (controller) => controllers.push(controller),
+          cancel: () => {
+            cancels.push(attempt);
+          },
+        }),
+      ),
+    );
+  };
+  return { fetcher, controllers, cancels, signals, fetches: () => fetches };
+}
+
+/** The board callbacks a live stream drives, plus what the test can observe. */
+function liveStreamBoard() {
+  const states: string[] = [];
+  const observed = { resyncs: 0 };
+  const board = {
+    resync: () => {
+      observed.resyncs++;
+    },
+    settingsChanged: () => {},
+    storageChanged: () => {},
+    planningChanged: () => {},
+    profileUsageChanged: () => {},
+    connection: (state: "live" | "retrying" | "expired") => {
+      states.push(state);
+    },
+  };
+  return { board, states, observed };
+}
+
 test("the paired Board tracks Rust task changes and uses the next command contract", async (t) => {
   const root = await mkdtemp(join(process.env.TMPDIR!, "rust-board-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -1504,6 +1552,128 @@ test("typed Board commands match Rust serde shapes and pending is a single write
   assert.deepEqual(sent, commands);
 });
 
+void test("tearing down the live stream cancels its reader and stops reconnecting", async () => {
+  const probe = liveStreamProbe();
+  const { board, states } = liveStreamBoard();
+  const abort = new AbortController();
+  const listening = listenForRustChanges(
+    () => {},
+    abort.signal,
+    board,
+    createRustBoardTransport(probe.fetcher),
+  );
+  await flushTurns();
+  assert.deepEqual(states, ["live"]);
+  abort.abort();
+  await listening;
+  assert.deepEqual(probe.cancels, [1], "teardown cancels the read that abort settled");
+  assert.equal(probe.signals[0]?.aborted, true);
+  await flushTurns();
+  assert.equal(probe.fetches(), 1, "teardown does not reconnect");
+  assert.deepEqual(states, ["live"], "teardown does not report a retry");
+});
+
+void test("a missed heartbeat cancels the stalled read and reconnects once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const probe = liveStreamProbe();
+  const { board, states, observed } = liveStreamBoard();
+  const abort = new AbortController();
+  const listening = listenForRustChanges(
+    () => {},
+    abort.signal,
+    board,
+    createRustBoardTransport(probe.fetcher),
+  );
+  await flushTurns();
+  assert.deepEqual(states, ["live"]);
+  t.mock.timers.tick(44_999);
+  await flushTurns();
+  assert.deepEqual(probe.cancels, [], "an idle stream keeps its read open inside the window");
+  t.mock.timers.tick(1);
+  await flushTurns();
+  assert.deepEqual(probe.cancels, [1], "the missed heartbeat cancels the stalled read");
+  assert.deepEqual(states, ["live", "retrying"]);
+  assert.equal(probe.signals[0]?.aborted, true);
+  t.mock.timers.tick(3000);
+  await flushTurns();
+  assert.equal(probe.fetches(), 2, "the expired attempt reconnects once");
+  assert.deepEqual(states, ["live", "retrying", "live"]);
+  probe.controllers[1]!.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
+  await flushTurns();
+  assert.equal(observed.resyncs, 1, "the replacement stream reaches the board");
+  t.mock.timers.tick(44_000);
+  await flushTurns();
+  probe.controllers[1]!.enqueue(new TextEncoder().encode(": keepalive\n\n"));
+  await flushTurns();
+  t.mock.timers.tick(44_999);
+  await flushTurns();
+  assert.equal(states.at(-1), "live", "a frame inside the window replaces the deadline");
+  t.mock.timers.tick(1);
+  await flushTurns();
+  assert.equal(states.at(-1), "retrying", "the replacement stream still expires when it stalls");
+  abort.abort();
+  await listening;
+  assert.deepEqual(probe.cancels, [1, 2], "each attempt cancels the read it opened");
+});
+
+void test("a busy stream keeps one reader, one abort negotiation and one cancel", async () => {
+  const chunks = 500;
+  const cancels: number[] = [];
+  let delivered = 0;
+  const fetcher: typeof fetch = () =>
+    Promise.resolve(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (delivered === chunks) return new Promise<void>(() => {});
+            controller.enqueue(
+              new TextEncoder().encode(
+                `event: invalidate\ndata: {"taskId":"fixture","version":${delivered++}}\n\n`,
+              ),
+            );
+          },
+          cancel: () => {
+            cancels.push(1);
+          },
+        }),
+      ),
+    );
+  const invalidations: (string | undefined)[] = [];
+  const abort = new AbortController();
+  const nativeRace = Promise.race;
+  let negotiations = 0;
+  Promise.race = ((values: Iterable<unknown>) => {
+    negotiations++;
+    return nativeRace.call(Promise, [...values]);
+  }) as typeof Promise.race;
+  try {
+    const listening = listenForRustChanges(
+      (id) => invalidations.push(id),
+      abort.signal,
+      liveStreamBoard().board,
+      createRustBoardTransport(fetcher),
+    );
+    await eventually(() => invalidations.length === chunks, "every chunk reaches the board");
+    abort.abort();
+    await listening;
+  } finally {
+    Promise.race = nativeRace;
+  }
+  assert.deepEqual(
+    [...new Set(invalidations)],
+    ["fixture"],
+    "every chunk is decoded once through the same reader",
+  );
+  assert.deepEqual(cancels, [1], "teardown cancels the one open reader");
+  // A shared abort promise that each chunk races keeps one reaction on it for
+  // the life of the stream. Count the races this stream starts, not the chunks
+  // it reads: the abort negotiation must not scale with traffic.
+  assert.ok(
+    negotiations <= 4,
+    `the stream negotiated abort ${negotiations} times for ${chunks} chunks`,
+  );
+});
+
 test("the standalone bundle is the shared web board on the Rust routes and refreshes on push", async (t) => {
   const root = await mkdtemp(join(process.env.TMPDIR!, "engine-board-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -1558,6 +1728,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   let usageCount = 49;
   let resetAt: number | undefined;
   let decisionOpen = true;
+  let decisionTaskLinked = false;
   let damagedDecision = true;
   let damagedProject = true;
   let decisionQuestion = "Which route should we take?";
@@ -1569,6 +1740,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     projectId: "fixture",
     author: "Fixture planner",
     question: decisionQuestion,
+    task: decisionTaskLinked ? { taskId: "board-task", taskVersion: 7 } : undefined,
     createdAtMs: now,
     options: [
       { id: "first", label: "Same label" },
@@ -3235,6 +3407,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   };
 
   decisionOpen = true;
+  decisionTaskLinked = true;
   emit("decisions");
   await eventually(() => Boolean(selector("Needs you, 1")), "the decision is back on the board");
   const decisionCard = () =>
@@ -3281,7 +3454,16 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       assert.doesNotMatch(selector(detail)!.textContent, /Check brief|Not checked|Not approved/);
       assert.equal(selector("Approve the checked version"), null);
     }
-    if (detail === "Decision detail") assert.equal(selector("Withdraw reason"), null);
+    if (detail === "Decision detail") {
+      assert.equal(selector("Withdraw reason"), null);
+      await click("Open linked task board-fixture#80 · Standalone task · Fixture project");
+      await eventually(
+        () => selector("Task detail")?.textContent?.includes("Standalone task") === true,
+        "the linked task opens",
+      );
+      card()!.click();
+      await eventually(() => Boolean(selector("Decision detail")), "the decision reopens");
+    }
 
     const collectionRoute = event === "decisions" ? route + "?pending=true" : route;
     const beforeIdle = count(route);

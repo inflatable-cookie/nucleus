@@ -37,8 +37,10 @@ once.
 Authority changes during verification require a fresh proof. A completed proof
 can carry forward when its thread and exact route still match. Failed checks
 have a five-second cooldown. A host reopen event clears a cached closure so
-the thread can prove its route again. Checkout cleanup shares verification for
-saved planner routes, including those in archived projects.
+the thread can prove its route again. If a reopen arrives during verification,
+the older attempt cannot grant authority and verification starts again without
+a cooldown. A later closure still refuses enrollment. Checkout cleanup shares
+verification for saved planner routes, including those in archived projects.
 
 A verified thread may work across projects under [Spec 070, ruling 65](../specs/070-small-engine.md#rulings).
 The caller names the target when it differs from the thread's project or the
@@ -274,7 +276,7 @@ and the [stored record](../../../engine/crates/nucleus-store/src/planner_actions
 The engine serves the board and Settings on its own loopback listener. Use
 `nucleus ui` to issue a short-lived, single-use pairing grant for the current
 authority. The browser removes the link fragment, exchanges
-the grant and uses an HttpOnly, SameSite=Strict cookie. A link exchange must succeed before the board loads, even when the browser has an existing session. Refused links and connection failures show recovery via `nucleus ui`; a stalled exchange times out after ten seconds. A paired browser can also pair another device, such as the T3 mobile web view, from Settings → Devices: it shows a short code that is single-use, lasts five minutes and burns after five wrong attempts. Only one code is open at a time, and the engine stores only its digest. The code exchange makes the same Host and Origin checks, and it gives the new device an ordinary session that revocation also clears. The engine stores
+the grant and uses an HttpOnly, SameSite=Strict cookie. A link exchange must succeed before the board loads, even when the browser has an existing session. Refused links and connection failures show recovery via `nucleus ui`; a stalled exchange times out after ten seconds. A paired browser can also pair another device, such as the T3 mobile web view, from Settings → Devices: it shows a short code that is single-use, lasts five minutes and burns after five wrong attempts. Only one code is open at a time, and the engine stores only its digest. Both links and codes must still be valid when consumed, including after waiting for session persistence. The code exchange makes the same Host and Origin checks, and it gives the new device an ordinary session that revocation also clears. The engine stores
 only a session digest and its authority and expiry in the owner-only profile.
 Active sessions survive an engine restart. At the 64-session limit, a new
 pairing first expires stale sessions, then replaces the least recently used one
@@ -392,7 +394,9 @@ and the [pre-cutover service contract](https://github.com/inflatable-cookie/nucl
 ## Responsiveness
 
 The scheduler advances its active and archive scan cursors only after reading
-both pages. A failed read leaves both pages eligible for the next pass.
+both pages. A failed read leaves both pages eligible for the next pass. The
+active scan pages through actionable task states and outstanding prerequisite
+records in admission order, so its read cost stays flat as settled history grows.
 
 Read and render from local state. The scheduler owns bounded calls to T3 and
 GitHub. Per host, it shares a held shell and cached observations across tasks,
