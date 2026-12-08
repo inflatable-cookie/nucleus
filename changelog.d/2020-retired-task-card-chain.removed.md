@@ -1,0 +1,1 @@
+Removed the retired board components the shipped web board never rendered: the old TypeScript task card and its status and badge helpers, the per-project workspace panel, and the native question answer surface. Cards render only the live inbox rows.

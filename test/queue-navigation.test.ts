@@ -4,7 +4,7 @@ import { headerControls, settingsViews } from "../shared/queue-navigation";
 import { inboxViews } from "../shared/inbox-board";
 
 // The rendered board, its header and the Settings tabs are asserted by
-// workspace-board, board-queue-controls and settings-navigation-ui.
+// board-queue-controls and settings-navigation-ui.
 
 test("the menu is Planning, Needs you, Leads, Papercuts, Queue, Working, In review and Closing; QA runs is not a board view", () => {
   assert.deepEqual(
@@ -80,7 +80,6 @@ test("open-task predicate keeps terminal tasks with either origin error", async 
 
 test("the board starts on Projects only when that view is available on the full board", async () => {
   const { initialBoardView } = await import("../shared/queue-navigation");
-  assert.equal(initialBoardView(true, false), "projects");
-  assert.equal(initialBoardView(true, true), "needs");
-  assert.equal(initialBoardView(false, false), "needs");
+  assert.equal(initialBoardView(true), "projects");
+  assert.equal(initialBoardView(false), "needs");
 });
