@@ -36,13 +36,19 @@ pub(super) struct EnrollmentCache(HashMap<String, Contact>);
 enum Contact {
     Checking {
         verification: Verification,
-        observed: Option<Box<ThreadHint>>,
+        observed: Option<EnrollmentHint>,
     },
     Failed {
         epoch: u64,
         until: Instant,
         failure: EnrollmentFailure,
     },
+}
+
+enum EnrollmentHint {
+    Identity(Box<ThreadHint>),
+    Closed,
+    Reopened,
 }
 
 #[derive(Clone, Copy)]
@@ -361,10 +367,15 @@ impl State {
         if let Some(Contact::Checking { observed, .. }) =
             self.enrollment_cache.0.get_mut(&hint.thread)
         {
-            // Preserve closure evidence even if another update arrives during the attempt.
-            if hint.is_identity_change(None) && !observed.as_ref().is_some_and(|hint| hint.closed())
-            {
-                *observed = Some(Box::new(hint.clone()));
+            if hint.is_identity_change(None) {
+                *observed = Some(match observed {
+                    _ if hint.closed() => EnrollmentHint::Closed,
+                    // Even a matching identity needs a new proof after a closure.
+                    Some(EnrollmentHint::Closed | EnrollmentHint::Reopened) => {
+                        EnrollmentHint::Reopened
+                    }
+                    _ => EnrollmentHint::Identity(Box::new(hint.clone())),
+                });
             }
         } else if hint.closed()
             && self
@@ -750,9 +761,11 @@ impl EnrollmentAttempt {
             Some(Contact::Checking { observed, .. }) => observed,
             _ => None,
         };
-        let result = if observed.is_some_and(|hint| hint.closed()) {
+        let result = if matches!(observed, Some(EnrollmentHint::Closed)) {
             Err(EnrollmentFailure::Refused(CLOSED_THREAD))
-        } else if state.planner_authority_epoch != epoch {
+        } else if matches!(observed, Some(EnrollmentHint::Reopened))
+            || state.planner_authority_epoch != epoch
+        {
             Err(EnrollmentFailure::AuthorityChanged)
         } else {
             result.map_err(EnrollmentFailure::from)
@@ -918,14 +931,18 @@ impl EnrollmentAttempt {
         let _projects = self.project_writes.write().await;
         let mut state = timing.lock_state(&self.state).await;
         if let Some(Contact::Checking {
-            observed: Some(hint),
+            observed: Some(observed),
             ..
         }) = state.enrollment_cache.0.get(&planner.id)
         {
-            if hint.closed() {
-                return Err(ServiceError::PlannerEnrollmentRefused(CLOSED_THREAD));
-            }
-            if hint.is_identity_change(Some(&planner)) {
+            let changed = match observed {
+                EnrollmentHint::Closed => {
+                    return Err(ServiceError::PlannerEnrollmentRefused(CLOSED_THREAD));
+                }
+                EnrollmentHint::Reopened => true,
+                EnrollmentHint::Identity(hint) => hint.is_identity_change(Some(&planner)),
+            };
+            if changed {
                 return Err(ServiceError::PlannerEnrollmentUnavailable(CHANGED_IDENTITY));
             }
         }

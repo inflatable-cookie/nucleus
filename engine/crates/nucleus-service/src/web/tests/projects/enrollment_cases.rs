@@ -869,21 +869,11 @@ async fn paired_board_gives_verified_planners_access_to_both_projects() {
 #[tokio::test]
 async fn first_contact_uses_stable_identity_even_while_the_caller_is_active() {
     let registry = registry().await;
-    for (actor, closes) in [("active-planner", false), ("closed-during-proof", true)] {
-        // Hold the commit until a shell update has arrived during the exact read.
-        let write = registry.service.project_writes.write().await;
-        let service = Arc::clone(&registry.service);
-        let check = tokio::spawn(async move { service.ensure_enrolled(actor).await });
-        tokio::time::timeout(Duration::from_secs(5), registry.read_started.notified())
-            .await
-            .expect("exact caller proof started");
-        if closes {
-            let hint = nucleus_hosts::ThreadHint::fixture(&json!({
-                "kind": "thread.removed", "threadId": actor,
-            }))
-            .expect("closure");
-            registry.service.wake_from_host(hint).await;
-        }
+    let actor = "active-planner";
+    let held = HeldDiscovery::first(&registry);
+    let enroll = registry.enroll(actor);
+    let activity = async {
+        held.entered().await;
         let hint = nucleus_hosts::ThreadHint::fixture(&json!({
             "kind": "thread.updated",
             "thread": {
@@ -893,22 +883,55 @@ async fn first_contact_uses_stable_identity_even_while_the_caller_is_active() {
         }))
         .expect("ordinary activity");
         registry.service.wake_from_host(hint).await;
-        drop(write);
-        assert_eq!(check.await.expect("finished proof").is_err(), closes);
+        held.0.release();
+    };
+    tokio::join!(enroll, activity);
+    assert_eq!(
+        submit(&registry.api, actor, actor, None).await.status(),
+        StatusCode::CREATED
+    );
+    assert_eq!(registry.reads.load(Ordering::Relaxed), 1);
+}
 
-        let response = submit(&registry.api, actor, actor, None).await;
-        if closes {
+#[tokio::test]
+async fn first_contact_applies_closure_and_live_hints_in_order() {
+    for closes_last in [false, true] {
+        let registry = registry().await;
+        let actor = "alpha-planner";
+        let held = HeldDiscovery::first(&registry);
+        let submit_task = || submit(&registry.api, actor, "hint-order", None);
+        let hints = async {
+            // Start from an exact live read and deliver both hints before it can publish.
+            held.entered().await;
+            for closed in [!closes_last, closes_last] {
+                let hint = nucleus_hosts::ThreadHint::fixture(&json!({
+                    "kind": "thread.updated",
+                    "thread": {
+                        "id": actor, "projectId": "alpha-native",
+                        "archivedAt": closed.then_some("2026-11-23T18:10:00Z"),
+                    },
+                }))
+                .expect("thread identity hint");
+                registry.service.wake_from_host(hint).await;
+            }
+            registry.archived.store(closes_last, Ordering::Relaxed);
+            held.0.release();
+        };
+        let (response, ()) = tokio::join!(submit_task(), hints);
+        if closes_last {
             assert_eq!(response.status(), StatusCode::FORBIDDEN);
             assert_eq!(
                 json_body(response).await["error"],
                 "The T3 planner thread is archived or gone."
             );
-            assert!(registry.service.task(actor).await.is_err());
+            assert_eq!(submit_task().await.status(), StatusCode::FORBIDDEN);
+            assert!(registry.service.task("hint-order").await.is_err());
+            assert_eq!(registry.reads.load(Ordering::Relaxed), 1);
         } else {
             assert_eq!(response.status(), StatusCode::CREATED);
+            assert_eq!(registry.reads.load(Ordering::Relaxed), 2);
         }
     }
-    assert_eq!(registry.reads.load(Ordering::Relaxed), 2);
 }
 
 #[tokio::test]
