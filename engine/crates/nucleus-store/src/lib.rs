@@ -6,6 +6,7 @@ mod barge;
 pub mod batch;
 mod board_state;
 pub use board_state::{BoardTimes, CardHead};
+mod check_rerun;
 mod checkout_cleanup;
 pub use checkout_cleanup::{
     CheckoutCleanup, CheckoutObject, CleanupDisposition, CleanupRecord, CleanupResolution,
@@ -43,6 +44,10 @@ use rusqlite::{
 use serde_json::{Value, json};
 
 pub use allowance::{Allowance, AllowanceExtension, AllowanceObservation, AllowanceView};
+pub use check_rerun::{
+    CheckRerunBinding, CheckRerunBlock, CheckRerunClaim, CheckRerunRecord, MAX_PRE_START_RERUNS,
+    RERUN_SPACING_MS,
+};
 pub use dependencies::{
     Dependencies, DependencyClock, DependencyEdit, PrerequisiteRelease, PrerequisiteWait,
 };

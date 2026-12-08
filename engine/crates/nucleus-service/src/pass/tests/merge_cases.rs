@@ -1594,3 +1594,273 @@ async fn up_to_date_base_merge_gate_checks_compare_and_passes_pre_merge_check() 
     assert_eq!(puts.load(Ordering::Relaxed), 1);
     server.abort();
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers bounded pre-start reruns, cooldown dedup, exhaustion wake, and refusal readback"
+)]
+async fn pre_start_cancelled_checks_rerun_boundedly_before_waking_worker() {
+    use std::sync::Mutex;
+
+    let (_home, mut service) = registry_fixture(GitHub::new("unused-fixture").unwrap());
+    let project = service.fixture().clone();
+    let head = project.start.clone();
+    let merge_commit: Head = "f".repeat(40).parse().unwrap();
+    let run_id = 47_837_171_931_u64;
+
+    let seed = |service: &Service, id: &str| {
+        let (task, _) = code_task_at_merge(id, &head);
+        service
+            .worktrees()
+            .checkout(&project.checkout, REPOSITORY, id)
+            .unwrap()
+            .allocate(&head)
+            .unwrap();
+        task
+    };
+
+    let pre_start_graph = |attempt: u64| {
+        let mut graph = forge_checks(&head);
+        let pr = &mut graph["data"]["repository"]["pullRequest"];
+        pr["mergeStateStatus"] = json!("BLOCKED");
+        pr["statusCheckRollup"] = json!({
+            "state": "FAILURE",
+            "contexts": {
+                "pageInfo": { "hasNextPage": false, "endCursor": null },
+                "nodes": [
+                    {
+                        "__typename": "CheckRun",
+                        "name": "Linux",
+                        "conclusion": "SUCCESS",
+                        "isRequired": true,
+                        "steps": { "totalCount": 5 },
+                        "checkSuite": { "workflowRun": { "databaseId": run_id, "runAttempt": attempt } }
+                    },
+                    {
+                        "__typename": "CheckRun",
+                        "name": "macOS (arm64)",
+                        "conclusion": "CANCELLED",
+                        "isRequired": true,
+                        "steps": { "totalCount": 0 },
+                        "checkSuite": { "workflowRun": { "databaseId": run_id, "runAttempt": attempt } }
+                    }
+                ]
+            }
+        });
+        graph
+    };
+
+    // 1. Two consecutive pre-start cancellations rerun without waking the worker,
+    //    cooldown suppresses duplicate POSTs for the same run_attempt, and passing merges.
+    let task = seed(&service, "pre-start-recovers");
+    service
+        .state
+        .lock()
+        .await
+        .store
+        .create_with_facts(
+            &task,
+            &event("fixture"),
+            nucleus_store::TaskAdmissionFacts::default(),
+        )
+        .unwrap();
+    let mut open_pull = forge_pull(&head);
+    open_pull["head"]["ref"] = json!("ns-pre-start-recovers");
+    let mut merged_pull = open_pull.clone();
+    merged_pull["state"] = json!("closed");
+    merged_pull["merged"] = json!(true);
+    merged_pull["merge_commit_sha"] = json!(merge_commit);
+
+    let graph_state = Arc::new(Mutex::new(pre_start_graph(1)));
+    let merged = Arc::new(AtomicBool::new(false));
+    let reruns = Arc::new(AtomicUsize::new(0));
+    let (g_read, m_read, m_write, r_count) = (
+        Arc::clone(&graph_state),
+        Arc::clone(&merged),
+        Arc::clone(&merged),
+        Arc::clone(&reruns),
+    );
+    let (forge, server) = serve_forge(
+        Router::new()
+            .route(
+                &format!("/repos/{REPOSITORY}/pulls/1"),
+                get(move || async move {
+                    Json(if m_read.load(Ordering::Relaxed) {
+                        merged_pull
+                    } else {
+                        open_pull
+                    })
+                }),
+            )
+            .route(
+                "/graphql",
+                post(move || async move { Json(g_read.lock().unwrap().clone()) }),
+            )
+            .route(
+                &format!("/repos/{REPOSITORY}/actions/runs/{run_id}/rerun-failed-jobs"),
+                post(move || async move {
+                    r_count.fetch_add(1, Ordering::Relaxed);
+                    (axum::http::StatusCode::CREATED, Json(json!({})))
+                }),
+            )
+            .route(
+                &format!("/repos/{REPOSITORY}/pulls/1/merge"),
+                put(move || async move {
+                    m_write.store(true, Ordering::Relaxed);
+                    Json(json!({"merged": true, "sha": merge_commit}))
+                }),
+            ),
+    )
+    .await;
+    service.forge = forge;
+    service.merge_time.store(100_000, Ordering::Relaxed);
+
+    // Attempt 1 cancelled pre-start -> rerun #1, stay in Merging (ChecksPending).
+    let row = service.task("pre-start-recovers").await.unwrap();
+    assert_eq!(
+        service
+            .advance(&row, &service.host.fixture_pass())
+            .await
+            .unwrap(),
+        Action::Wait(WaitReason::ChecksPending)
+    );
+    assert_eq!(reruns.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        service
+            .task("pre-start-recovers")
+            .await
+            .unwrap()
+            .task
+            .phase(),
+        Phase::Merging
+    );
+
+    // Poll 15s later still seeing attempt 1 -> wait without a duplicate POST.
+    service.merge_time.fetch_add(15_000, Ordering::Relaxed);
+    let row = service.task("pre-start-recovers").await.unwrap();
+    assert_eq!(
+        service
+            .advance(&row, &service.host.fixture_pass())
+            .await
+            .unwrap(),
+        Action::Wait(WaitReason::ChecksPending)
+    );
+    assert_eq!(reruns.load(Ordering::Relaxed), 1);
+
+    // Attempt 2 also cancelled pre-start -> rerun #2, still no worker wake.
+    *graph_state.lock().unwrap() = pre_start_graph(2);
+    service.merge_time.fetch_add(15_000, Ordering::Relaxed);
+    let row = service.task("pre-start-recovers").await.unwrap();
+    assert_eq!(
+        service
+            .advance(&row, &service.host.fixture_pass())
+            .await
+            .unwrap(),
+        Action::Wait(WaitReason::ChecksPending)
+    );
+    assert_eq!(reruns.load(Ordering::Relaxed), 2);
+    assert_eq!(
+        service
+            .task("pre-start-recovers")
+            .await
+            .unwrap()
+            .task
+            .phase(),
+        Phase::Merging
+    );
+
+    // Attempt 3 passes -> merges cleanly.
+    *graph_state.lock().unwrap() = forge_checks(&head);
+    let row = service.task("pre-start-recovers").await.unwrap();
+    assert_eq!(
+        service
+            .advance(&row, &service.host.fixture_pass())
+            .await
+            .unwrap(),
+        Action::Advance(Phase::Closing)
+    );
+    server.abort();
+
+    // 2. Repeated exhaustion beyond MAX_PRE_START_RERUNS wakes the worker.
+    let task = seed(&service, "pre-start-exhausted");
+    service
+        .state
+        .lock()
+        .await
+        .store
+        .create_with_facts(
+            &task,
+            &event("fixture"),
+            nucleus_store::TaskAdmissionFacts::default(),
+        )
+        .unwrap();
+    let mut open_pull = forge_pull(&head);
+    open_pull["head"]["ref"] = json!("ns-pre-start-exhausted");
+    let graph_state = Arc::new(Mutex::new(pre_start_graph(1)));
+    let reruns = Arc::new(AtomicUsize::new(0));
+    let (g_read, r_count) = (Arc::clone(&graph_state), Arc::clone(&reruns));
+    let (forge, server) = serve_forge(
+        Router::new()
+            .route(
+                &format!("/repos/{REPOSITORY}/pulls/1"),
+                get(move || async move { Json(open_pull) }),
+            )
+            .route(
+                "/graphql",
+                post(move || async move { Json(g_read.lock().unwrap().clone()) }),
+            )
+            .route(
+                &format!("/repos/{REPOSITORY}/actions/runs/{run_id}/rerun-failed-jobs"),
+                post(move || async move {
+                    r_count.fetch_add(1, Ordering::Relaxed);
+                    (axum::http::StatusCode::CREATED, Json(json!({})))
+                }),
+            ),
+    )
+    .await;
+    service.forge = forge;
+    for attempt in 1..=u64::from(nucleus_store::MAX_PRE_START_RERUNS) {
+        *graph_state.lock().unwrap() = pre_start_graph(attempt);
+        service.merge_time.fetch_add(15_000, Ordering::Relaxed);
+        let row = service.task("pre-start-exhausted").await.unwrap();
+        assert_eq!(
+            service
+                .advance(&row, &service.host.fixture_pass())
+                .await
+                .unwrap(),
+            Action::Wait(WaitReason::ChecksPending)
+        );
+    }
+    assert_eq!(
+        reruns.load(Ordering::Relaxed),
+        usize::from(nucleus_store::MAX_PRE_START_RERUNS)
+    );
+
+    // Next pre-start cancellation exhausts the bound and returns to Working.
+    *graph_state.lock().unwrap() =
+        pre_start_graph(u64::from(nucleus_store::MAX_PRE_START_RERUNS) + 1);
+    service.merge_time.fetch_add(15_000, Ordering::Relaxed);
+    let row = service.task("pre-start-exhausted").await.unwrap();
+    assert_eq!(
+        service
+            .advance(&row, &service.host.fixture_pass())
+            .await
+            .unwrap(),
+        Action::Advance(Phase::Working)
+    );
+    let updated = service.task("pre-start-exhausted").await.unwrap().task;
+    assert_eq!(updated.phase(), Phase::Working);
+    assert!(updated.awaits_check_rerun());
+    assert!(
+        updated
+            .work_instruction()
+            .unwrap()
+            .contains("macOS (arm64)")
+    );
+    assert_eq!(
+        reruns.load(Ordering::Relaxed),
+        usize::from(nucleus_store::MAX_PRE_START_RERUNS)
+    );
+    server.abort();
+}

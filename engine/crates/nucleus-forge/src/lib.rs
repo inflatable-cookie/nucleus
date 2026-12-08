@@ -38,7 +38,7 @@ const CHECKS_QUERY: &str = "
             pageInfo{hasNextPage endCursor}
             nodes{
               __typename
-              ... on CheckRun{name conclusion isRequired(pullRequestNumber:$number)}
+              ... on CheckRun{name conclusion isRequired(pullRequestNumber:$number) steps(first:1){totalCount} checkSuite{workflowRun{databaseId runAttempt}}}
               ... on StatusContext{context state isRequired(pullRequestNumber:$number)}
             }
           }
@@ -105,6 +105,15 @@ fn http_failure(error: &reqwest::Error) -> &'static str {
     } else {
         "transport"
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RerunWrite {
+    Queued,
+    Refused { status: StatusCode },
+    Unknown,
+    Deferred { until: SystemTime },
+    Withheld,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -942,6 +951,26 @@ impl GitHub {
         )
     }
 
+    /// Request a rerun of failed jobs for a GitHub Actions workflow run on this
+    /// pull request's repository. `admit` is awaited immediately before the POST
+    /// leaves, after the account wait and write pacing; `false` withholds it.
+    pub async fn rerun_failed_jobs<Admission: Future<Output = bool>>(
+        &self,
+        target: &PullTarget,
+        workflow_run_id: u64,
+        admit: impl FnOnce() -> Admission,
+    ) -> RerunWrite {
+        let Ok(url) = self.repository_url(
+            &target.branches,
+            &format!("actions/runs/{workflow_run_id}/rerun-failed-jobs"),
+        ) else {
+            return RerunWrite::Unknown;
+        };
+        let request = self.client.post(url).json(&json!({}));
+        let reply = self.request(request, Some(admit()), raw_success).await;
+        classify_rerun(&reply)
+    }
+
     /// Recheck the merge decision against fresh GitHub facts, submit its exact
     /// SHA once. Return positive receipts before starting their follow-up read.
     /// The target, base and gating checks are read again in the PUT's own
@@ -1077,6 +1106,20 @@ impl GitHub {
             }
         }
         Ok(observed)
+    }
+}
+
+fn classify_rerun(reply: &Result<(StatusCode, Vec<u8>), ForgeError>) -> RerunWrite {
+    match reply {
+        Ok((status, _)) if status.is_success() => RerunWrite::Queued,
+        Err(ForgeError::Deferred { until }) => RerunWrite::Deferred { until: *until },
+        Err(ForgeError::Withheld) => RerunWrite::Withheld,
+        Err(ForgeError::Status(status))
+            if status.is_client_error() && *status != StatusCode::REQUEST_TIMEOUT =>
+        {
+            RerunWrite::Refused { status: *status }
+        }
+        _ => RerunWrite::Unknown,
     }
 }
 

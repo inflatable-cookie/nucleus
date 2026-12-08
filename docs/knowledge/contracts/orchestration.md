@@ -361,6 +361,17 @@ CI check rollup: required checks gate when any are marked required, and every
 reported check on that head gates when none are marked required (a pull request
 with no reported checks merges).
 
+When a gating GitHub Actions check ends `cancelled` with zero steps run (a
+pre-start runner-acquisition failure) and no other gating check has failed or is
+still pending (including other jobs in the same workflow run), Nucleus reruns
+the failed jobs (`POST /repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs`)
+up to three times per PR head before waking the worker, waiting 60 seconds
+before retrying the same workflow run attempt if GitHub has not yet reflected
+the rerun. Dispatch Stop withholds the rerun POST; real failures, cancellations
+after steps ran, refused reruns whose readback stays cancelled, and exhausted
+rerun budgets return the task to its worker (or ask the operator when no worker
+thread exists). See [check rerun tracking](../../../engine/crates/nucleus-store/src/check_rerun.rs).
+
 A project may opt in to **Up-to-date base** in Settings → Projects, optionally
 naming a single-line **Pre-merge check** command
 ([Spec 070 ruling 70](../specs/070-small-engine.md#rulings)). In the final

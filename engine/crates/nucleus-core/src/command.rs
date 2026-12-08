@@ -264,6 +264,7 @@ impl Task {
             | Action::RemindReport
             | Action::Wait(_)
             | Action::Merge { .. }
+            | Action::RerunChecks { .. }
             | Action::Close { .. }
             | Action::Nothing => {}
         }
