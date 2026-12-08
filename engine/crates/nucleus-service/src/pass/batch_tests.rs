@@ -1629,8 +1629,10 @@ async fn batch_projections_include_shards_and_item_counts() {
     let listed = serde_json::to_value(listed).unwrap();
     assert_eq!(listed[0]["batch"]["totalItems"], 4);
     assert_eq!(listed[0]["batch"]["doneItems"], 0);
+    assert_eq!(listed[0]["batch"]["shardStates"]["queued"], 2);
     for view in [&next, &detail] {
         assert_eq!(view["batch"]["shardCount"], 2);
+        assert_eq!(view["batch"]["shardStates"]["queued"], 2);
         assert_eq!(view["batch"]["totalItems"], 4);
         assert_eq!(view["batch"]["pending"], 4);
         assert_eq!(view["batch"]["doneItems"], 0);
@@ -1638,6 +1640,106 @@ async fn batch_projections_include_shards_and_item_counts() {
         assert_eq!(view["shards"][0]["shardIndex"], 0);
         assert_eq!(view["shards"][0]["itemCounts"]["pending"], 2);
     }
+}
+
+#[tokio::test]
+async fn batch_projection_counts_states_from_stored_shards() {
+    let (_home, service, ids) = fixture(8, 1, 8, false).await;
+    let project = service.fixture();
+    let worktrees = service.worktrees();
+    let checkout = worktrees
+        .checkout(&project.checkout, REPOSITORY, &ids[0])
+        .unwrap();
+    checkout.allocate(&project.start).unwrap();
+
+    let row = service.task(&ids[0]).await.unwrap();
+    assert_eq!(
+        Box::pin(service.advance(&row, &host(RunState::Gone)))
+            .await
+            .unwrap(),
+        Action::Advance(Phase::Working)
+    );
+    let row = service.task(&ids[0]).await.unwrap();
+    let observation = Observation {
+        host: Observed::Unknown,
+        forge: Observed::Known(Forge::Absent),
+        workspace: Observed::Known(checkout.observe().unwrap()),
+    };
+    let mut task = row.task.clone();
+    task.reserve_grouped_launch(
+        &observation,
+        LaunchInputs {
+            thread: "thread:active-shard".into(),
+            started_at: now_ms(),
+            input: "fixture".into(),
+            scratch: None,
+        },
+        &[42; 32],
+        None,
+        "fixture".into(),
+    )
+    .unwrap();
+    service
+        .save(&row, task, &event("run_reserved"))
+        .await
+        .unwrap();
+
+    {
+        let mut state = service.state.lock().await;
+        state.waits.insert(
+            ids[1].clone(),
+            crate::TaskWait {
+                reason: Some(WaitReason::Capacity),
+                since: tokio::time::Instant::now(),
+                timed: false,
+                detail: None,
+            },
+        );
+        for (index, phase) in [
+            (1, "queued"),
+            (2, "queued"),
+            (3, "pr_reviewing"),
+            (4, "done"),
+            (5, "cancelled"),
+            (6, "blocked"),
+            (7, "error"),
+        ] {
+            let mut shard = state
+                .store
+                .batch_shards(PARENT)
+                .unwrap()
+                .into_iter()
+                .find(|shard| shard.index == index)
+                .unwrap();
+            shard.phase = phase.into();
+            state.store.update_batch_shard(PARENT, &shard).unwrap();
+        }
+    }
+
+    let next = serde_json::to_value(
+        crate::web::task_next_for(
+            &service,
+            PARENT,
+            &crate::web::ControllerScope::default(),
+            &nucleus_core::Authority::Operator {
+                actor: "fixture".into(),
+            },
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        next["batch"]["shardStates"],
+        json!({
+            "running": 1,
+            "waitingCapacity": 1,
+            "queued": 1,
+            "inReview": 1,
+            "done": 2,
+            "blockedOrError": 2,
+        })
+    );
 }
 
 #[tokio::test]

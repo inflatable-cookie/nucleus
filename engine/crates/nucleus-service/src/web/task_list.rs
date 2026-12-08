@@ -79,7 +79,8 @@ impl ListCard {
         {
             return Ok(Arc::clone(card));
         }
-        let card = Arc::new(Card::read(row, state, &inputs, None)?);
+        let batch = crate::batch::projection(state, &row.task.identity().id)?;
+        let card = Arc::new(Card::read(row, state, &inputs, &batch, None)?);
         self.rendered = Some((inputs, Arc::clone(&card)));
         Ok(card)
     }

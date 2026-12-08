@@ -13,9 +13,20 @@ export const batchItemCountsSchema = z.object({
   skipped: count,
 });
 
+/** Durable shard state counts shared by task summaries and Next. */
+export const batchShardStateCountsSchema = z.object({
+  running: count,
+  waitingCapacity: count,
+  queued: count,
+  inReview: count,
+  done: count,
+  blockedOrError: count,
+});
+
 /** The aggregate projection attached to Rust Board task-list and detail rows. */
 export const batchSummarySchema = batchItemCountsSchema.extend({
   shardCount: count,
+  shardStates: batchShardStateCountsSchema,
   totalItems: count,
   /** `done` plus `approved`, as exposed by the service summary. */
   doneItems: count,
@@ -55,6 +66,7 @@ export const batchShardViewSchema = z.object({
 });
 
 export type BatchItemCounts = z.infer<typeof batchItemCountsSchema>;
+export type BatchShardStateCounts = z.infer<typeof batchShardStateCountsSchema>;
 export type BatchSummary = z.infer<typeof batchSummarySchema>;
 export type BatchQuestionProjection = z.infer<typeof batchQuestionProjectionSchema>;
 export type BatchShardView = z.infer<typeof batchShardViewSchema>;

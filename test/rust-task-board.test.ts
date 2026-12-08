@@ -88,6 +88,14 @@ test("task-card progress shows batch totals and failures while leaving ordinary 
     ...task("batch-progress", "working"),
     batch: {
       shardCount: 3,
+      shardStates: {
+        running: 1,
+        waitingCapacity: 0,
+        queued: 0,
+        inReview: 1,
+        done: 0,
+        blockedOrError: 1,
+      },
       totalItems: 12,
       doneItems: 6,
       failedItems: 2,

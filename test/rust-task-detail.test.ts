@@ -252,7 +252,7 @@ test("working: no panel, a live round, the worker's activity and routine actions
 
 test("batch Progress card shows aggregate state and per-shard status with an opened PR link", async () => {
   const pr = "https://github.com/example/board-fixture/pull/234";
-  const { ui } = await open("batch", {
+  const { ui, detail } = await open("batch", {
     phase: "working",
     stateLabel: "Working",
     attention: "active",
@@ -265,6 +265,14 @@ test("batch Progress card shows aggregate state and per-shard status with an ope
     ),
     batch: {
       shardCount: 3,
+      shardStates: {
+        running: 1,
+        waitingCapacity: 0,
+        queued: 0,
+        inReview: 1,
+        done: 1,
+        blockedOrError: 0,
+      },
       totalItems: 12,
       doneItems: 6,
       failedItems: 2,
@@ -346,6 +354,14 @@ test("batch Progress card shows aggregate state and per-shard status with an ope
     commands: baseCommands,
   });
 
+  assert.deepEqual(detail.batch?.shardStates, {
+    running: 1,
+    waitingCapacity: 0,
+    queued: 0,
+    inReview: 1,
+    done: 1,
+    blockedOrError: 0,
+  });
   assert.ok(ui.query("Batch progress"));
   assert.match(ui.text(), /3 shards · Wave review/);
   assert.match(ui.text(), /6\/12 items/);
