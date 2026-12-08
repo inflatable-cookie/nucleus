@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { checkHostEnvironment } from "./check-host-environment.mjs";
 
@@ -69,13 +69,36 @@ export function publicationDenylist(root, env = process.env) {
 
 export function checkPublication(root, { env = process.env } = {}) {
   const names = publicationDenylist(root, env).map((name) => name.toLowerCase());
-  const files = execFileSync("git", ["ls-files", "-z", "--cached"], {
+  const entries = execFileSync("git", ["ls-files", "-z", "--stage"], {
     cwd: root,
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
   })
     .split("\0")
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((entry) => {
+      const match = /^(\d+) ([0-9a-f]+) (\d)\t([\s\S]*)$/.exec(entry);
+      if (!match || match[3] !== "0") throw new Error("Unmerged or invalid index entry");
+      return { mode: match[1], oid: match[2], file: match[4] };
+    });
+  const objects = execFileSync("git", ["cat-file", "--batch"], {
+    cwd: root,
+    input: entries.map(({ oid }) => oid).join("\n") + "\n",
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  let offset = 0;
+  const indexed = new Map();
+  for (const { mode, oid, file } of entries) {
+    const end = objects.indexOf(10, offset);
+    const header = objects.subarray(offset, end).toString();
+    const match = /^([0-9a-f]+) blob (\d+)$/.exec(header);
+    if (!match || match[1] !== oid || !["100644", "100755", "120000"].includes(mode))
+      throw new Error("Unsupported index entry");
+    const size = Number(match[2]);
+    offset = end + 1;
+    indexed.set(file, objects.subarray(offset, offset + size));
+    offset += size + 1;
+  }
   const findings = [];
   const display = (file) => {
     let safe = file.replaceAll(machinePath, "[machine-path]");
@@ -86,28 +109,8 @@ export function checkPublication(root, { env = process.env } = {}) {
       );
     return safe;
   };
-  for (const file of new Set(files)) {
-    const full = resolve(root, file);
+  for (const [file, bytes] of indexed) {
     const label = display(file);
-    let stat;
-    try {
-      stat = lstatSync(full);
-    } catch (error) {
-      if (error.code === "ENOENT") {
-        findings.push(
-          `${label}: tracked file missing; stage its deletion before checking publication`,
-        );
-        continue;
-      }
-      throw error;
-    }
-    if (!stat.isFile() && !stat.isSymbolicLink()) {
-      findings.push(
-        `${label}: unsupported tracked file (only regular publication files are allowed)`,
-      );
-      continue;
-    }
-    const bytes = stat.isSymbolicLink() ? Buffer.from(readlinkSync(full)) : readFileSync(full);
     const text = bytes.toString("utf8");
     const content = searchableContent(file, text);
     // Do not echo matches: local names and machine paths must stay local.
@@ -137,7 +140,7 @@ export function checkPublication(root, { env = process.env } = {}) {
     if (log || htmlDiff || (image ? !assetFolder.test(file) : binary))
       findings.push(`${label}: evidence artifact`);
   }
-  return [...findings, ...checkHostEnvironment(root)];
+  return [...findings, ...checkHostEnvironment(root, indexed)];
 }
 
 if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
@@ -149,9 +152,7 @@ if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
       console.error(`Publication check failed:\n${findings.join("\n")}`);
       process.exitCode = 1;
     } else {
-      console.log(
-        "Publication check passed (tracked tree; private denylist is local and optional).",
-      );
+      console.log("Publication check passed (Git index; private denylist is local and optional).");
     }
   } catch (error) {
     const reason =

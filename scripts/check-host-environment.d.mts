@@ -5,4 +5,4 @@ export interface HostEnvironmentViolation {
 }
 export function hostEnvironmentNames(path: string, source: string): string[];
 export function hostEnvironmentViolations(root: string): HostEnvironmentViolation[];
-export function checkHostEnvironment(root: string): string[];
+export function checkHostEnvironment(root: string, indexed?: Map<string, Buffer>): string[];
