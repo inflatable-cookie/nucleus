@@ -1,10 +1,5 @@
 import { z } from "zod";
-import { laneDrainSchema, projectCloseoutSchema } from "./lanes";
-import { projectValidationSchema } from "./validation";
-import { projectQaSchema } from "./qa-config";
-import { RETIRED_VALIDATION_POLICY_FIELD } from "./repository-identity";
-import { hostKindSchema } from "../host-kind";
-import { workspaceProviderSchema } from "./workspace";
+import { laneDrainSchema } from "./lanes";
 
 /** The same repository identity as outcomes, lanes and task numbers: normalised origin plus a local path hint. The path hint may be empty when only the origin is known. */
 export const projectRepositorySchema = z
@@ -14,116 +9,8 @@ export const projectRepositorySchema = z
   })
   .strict();
 
-export const projectReviewerSchema = z
-  .object({
-    login: z
-      .string()
-      .trim()
-      .min(1)
-      .max(200)
-      .regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "Reviewer login must be a GitHub login"),
-  })
-  .strict();
-
-export type ProjectReviewer = z.infer<typeof projectReviewerSchema>;
-
-/**
- * Task 382: one explicit per-repository hosted-check policy. `all` keeps every
- * check blocking — the behaviour every repository had before the setting — and
- * `required` makes only the checks GitHub requires for the PR's base branch
- * blocking, recording every other hosted check as advisory evidence at the
- * exact head. Required GitHub checks, branch rules and protections are never
- * weakened: Queue discovers them from the forge for the exact base and head.
- */
-export const repositoryChecksPolicySchema = z.enum(["all", "required"]);
-export const repositoryAffectedTestsSchema = z
-  .object({ command: z.string().trim().min(1).max(1000) })
-  .strict();
-
-export type RepositoryChecksPolicy = z.infer<typeof repositoryChecksPolicySchema>;
-
-export const DEFAULT_REPOSITORY_CHECKS_POLICY: RepositoryChecksPolicy = "all";
-
-export const repositorySettingsSchema = z
-  .object({
-    repository: projectRepositorySchema,
-    scratchNamespace: z
-      .string()
-      .regex(/^[a-z0-9](?:[a-z0-9-]{0,29}[a-z0-9])?$/)
-      .nullable()
-      .default(null),
-    closeout: projectCloseoutSchema.nullable().default(null),
-    validation: projectValidationSchema.nullable().default(null),
-    reviewer: projectReviewerSchema.nullable().default(null),
-    qa: projectQaSchema.nullable().default(null),
-    affectedTests: repositoryAffectedTestsSchema.nullable().default(null),
-    // Null is the unconfigured default, so existing rows keep the blocking policy.
-    checksPolicy: repositoryChecksPolicySchema.nullable().default(null),
-    /** Optional repository host override; null means use the operator and planner defaults. */
-    hostKind: hostKindSchema.nullable().default(null),
-    /** Optional workspace provider override; null keeps Queue's local git-worktree default. */
-    workspaceProvider: workspaceProviderSchema.nullable().default(null),
-    note: z.string().max(4000).default(""),
-    updatedAt: z.string(),
-    revision: z.number().int().nonnegative().default(0),
-    /** Rust engine: the base branch tasks start from and merge into. */
-    base: z.string().trim().min(1).max(255).optional(),
-  })
-  .strict();
-
-export type RepositorySettings = z.infer<typeof repositorySettingsSchema>;
-
-/** Origin identity outranks a path hint; a reused path cannot cross known origins. */
-export function repositoryMatchSpecificity(
-  row: Pick<RepositorySettings, "repository">,
-  repoPath: string,
-  origin?: string | null,
-): 0 | 1 | 2 {
-  if (origin && row.repository.origin) return row.repository.origin === origin ? 2 : 0;
-  if (row.repository.path && row.repository.path === repoPath) return 1;
-  return 0;
-}
-
-export const repositorySetInputSchema = z
-  .object({
-    repository: z.string().trim().min(1).max(1024),
-    scratchNamespace: z
-      .string()
-      .regex(/^[a-z0-9](?:[a-z0-9-]{0,29}[a-z0-9])?$/)
-      .nullable()
-      .optional(),
-    // Patch semantics: an absent field is untouched, an explicit null clears it.
-    closeout: projectCloseoutSchema.nullable().optional(),
-    validation: projectValidationSchema.nullable().optional(),
-    reviewer: projectReviewerSchema.nullable().optional(),
-    qa: projectQaSchema.nullable().optional(),
-    affectedTests: repositoryAffectedTestsSchema.nullable().optional(),
-    // Parsed only so the refusal below names the replacement; no stored row keeps it.
-    [RETIRED_VALIDATION_POLICY_FIELD]: z.unknown().optional(),
-    checksPolicy: repositoryChecksPolicySchema.nullable().optional(),
-    workspaceProvider: workspaceProviderSchema.nullable().optional(),
-    hostKind: hostKindSchema.nullable().optional(),
-    note: z.string().max(4000).optional(),
-  })
-  .strict()
-  .superRefine((input, ctx) => {
-    if (input.validationPolicy !== undefined)
-      ctx.addIssue({
-        code: "custom",
-        path: ["validationPolicy"],
-        message:
-          "validationPolicy is no longer available; put it in the repository's AGENTS.md Validate section",
-      });
-  });
-
-export type RepositorySetInput = z.input<typeof repositorySetInputSchema>;
-
-export const repositoryQuerySchema = z
-  .object({ repository: z.string().trim().min(1).max(1024) })
-  .strict();
-
 /** Spec 042: the thread that owns a project's project-level prompts. `assignedBy` is "operator" or the claiming agent's id. */
-export const projectOwnerSchema = z
+const projectOwnerSchema = z
   .object({
     agentId: z.string().trim().min(1).max(300),
     assignedBy: z.string().trim().min(1).max(300),
@@ -131,8 +18,6 @@ export const projectOwnerSchema = z
     note: z.string().max(4000).default(""),
   })
   .strict();
-
-export type ProjectOwner = z.infer<typeof projectOwnerSchema>;
 
 /** A name the operator and other threads use to address one registered thread. */
 export const projectAgentNameSchema = z
@@ -148,7 +33,7 @@ export const projectAgentNameSchema = z
  * name always resolves to one thread: renaming or reassigning it replaces the
  * entry and revokes its participant ticket.
  */
-export const projectAgentSchema = z
+const projectAgentSchema = z
   .object({
     name: projectAgentNameSchema,
     purpose: z.string().trim().min(1).max(400),
@@ -159,8 +44,6 @@ export const projectAgentSchema = z
   })
   .strict();
 
-export type ProjectAgent = z.infer<typeof projectAgentSchema>;
-
 /** The project registry accepts a nonempty display name of at most 240 UTF-8 bytes. */
 export const projectNameSchema = z
   .string()
@@ -170,7 +53,7 @@ export const projectNameSchema = z
   .refine((name) => new TextEncoder().encode(name).length <= 240, "Name is over 240 UTF-8 bytes");
 
 /** Where a project's run test temp is allocated (nucleus#1910). RAM is the default; `scratch` keeps it on the scratch drive. */
-export const projectTestTempSchema = z.enum(["ram", "scratch"]);
+const projectTestTempSchema = z.enum(["ram", "scratch"]);
 
 export type ProjectTestTemp = z.infer<typeof projectTestTempSchema>;
 
@@ -229,31 +112,6 @@ export const projectSchema = z
 
 export type Project = z.infer<typeof projectSchema>;
 
-/** Spec 042, re-derived for the planner (Spec 058 cutover 5): a project is silent when no planner thread and no live owner record stands behind it. */
-export const projectDormant = (
-  project: Pick<Project, "owner" | "ownerMissingAt" | "planner">,
-): boolean => !project.planner?.agentId && (!project.owner || Boolean(project.ownerMissingAt));
-
-/**
- * A Spec 042 seed id was a thread id prefix until its first liveness check resolved it. The
- * owner role is retired, but an old row can still carry an unresolved seed id.
- */
-export const UNRESOLVED_OWNER_SEED = /^[0-9a-f]{8}$/;
-
-/**
- * The drain prompts need a recipient Queue can name: a project with no planner and no live
- * owner record is silent, and an owner id not yet resolved from its seed prefix is not routable.
- */
-export const projectOwnerRoutable = (
-  project: Pick<Project, "owner" | "ownerMissingAt" | "planner">,
-): boolean =>
-  !projectDormant(project) &&
-  !(
-    project.owner &&
-    !project.planner?.agentId &&
-    UNRESOLVED_OWNER_SEED.test(project.owner.agentId)
-  );
-
 /**
  * Spec 027: removing a project record writes a permanent tombstone so an export
  * or import never resurrects it, mirroring the submission tombstones (Spec 029).
@@ -283,18 +141,6 @@ export const projectRemovalBlockerKindSchema = z.enum([
   "operation",
   "qa",
 ]);
-
-export const projectRemovalBlockerSchema = z
-  .object({
-    kind: projectRemovalBlockerKindSchema,
-    label: z.string().min(1),
-    names: z.array(z.string()),
-  })
-  .strict();
-
-export type ProjectRemovalBlocker = z.infer<typeof projectRemovalBlockerSchema>;
-
-export type ProjectRemovalBlockerKind = z.infer<typeof projectRemovalBlockerKindSchema>;
 
 export const projectUpsertInputSchema = z
   .object({

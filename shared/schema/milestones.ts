@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /** Board-facing fields from the milestone HTTP projection. */
-export const milestoneBarrierSchema = z
+const milestoneBarrierSchema = z
   .object({
     attempt: z.number(),
     state: z.enum(["running", "closed", "retired"]),

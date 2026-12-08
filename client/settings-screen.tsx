@@ -41,7 +41,6 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
   const inset = compact ? 16 : 24;
   const { stateQuery, state } = useBoardState();
   const canManageGitHub = state?.canEditSettings === true;
-  const fetchRepositories = useRpc(api.repositories);
   const fetchProjectSettings = useRpc(api.projectSettings),
     upsertProject = useRpc(api.projectUpsert);
   const setProjectPlanner = useRpc(api.projectSetPlanner);
@@ -76,11 +75,6 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
           ],
         }
       : state;
-  const repositoriesQuery = useQuery({
-    queryKey: ["nucleus", "repositories"],
-    queryFn: () => fetchRepositories({}),
-    enabled: settingsTab === "profiles",
-  });
   // The list is saved data only: it never waits on a host.
   const projectsQuery = useQuery({
     queryKey: ["nucleus", "project-settings"],
@@ -204,10 +198,6 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
         queryKey: ["nucleus", "state"],
         exact: true,
       });
-      await queryClient.refetchQueries({
-        queryKey: ["nucleus", "repositories"],
-        exact: true,
-      });
       return true;
     } catch (error_) {
       setError(errorText(error_));
@@ -296,7 +286,6 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
               stateError={stateQuery.error}
               usageReady={Boolean(profileUsage)}
               usageError={profileUsageQuery.error}
-              repositories={Array.isArray(repositoriesQuery.data) ? repositoriesQuery.data : []}
               busy={busy}
               savePool={async (entry, groupChanged) => {
                 try {

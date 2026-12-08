@@ -37,37 +37,13 @@ export const taskStopReasons = [
   // (stop active threads). It clears when Queue resumes the thread on unpause.
   "paused_stop",
 ] as const;
-export const taskStopReasonSchema = z.enum(taskStopReasons);
-/** Queue's reason for a queued task with nothing in its way but dispatch itself. */
-export const DISPATCH_WAIT_REASON = "Waiting for dispatch";
+const taskStopReasonSchema = z.enum(taskStopReasons);
 
-/**
- * Spec 069 §3, one owner per field: the task funnel never clears a stop because a
- * write changed `reason` (two writers alternating made a stop oscillate on 22 Nov).
- * A writer whose new reason ends the task's stop says so, with the task as it
- * stands now (read it in the same synchronous step). It clears only when the
- * reason really changes: re-asserting the same reason never clears, so it cannot
- * alternate with the stop's owner recording that same text.
- *
- * `endsStopOnReason` is spread into a resolution literal the write already
- * carries; `stopClearedPatch` is spread into a write that carries none.
- */
-export function endsStopOnReason(current: { reason: string }, reason: string): { stop?: null } {
-  return reason !== current.reason ? { stop: null } : {};
-}
-export function stopClearedPatch<R extends { stop: unknown }>(
-  current: { reason: string; resolution: R },
-  reason: string,
-): { resolution?: R } {
-  return reason !== current.reason ? { resolution: { ...current.resolution, stop: null } } : {};
-}
 /**
  * The words a task with no stop or wait reads with. It is prose, not a fault: no
  * writer may turn it into a stop (nucleus#1437). A settled wait leaves it behind.
  */
-export const TASK_PROGRESSING_REASON = "No stop or wait; the task is progressing.";
-/** The explicit unknown a blocked phase names when no recorded cause says why it is blocked. */
-export const UNKNOWN_TASK_ATTENTION_REASON = "Task needs attention";
+const TASK_PROGRESSING_REASON = "No stop or wait; the task is progressing.";
 /** Whether a reason is the settled-wait prose, which can never be a stop's cause. */
 export const isSettledWaitProse = (text: string | null | undefined): boolean =>
   (text ?? "").trim() === TASK_PROGRESSING_REASON;
@@ -80,7 +56,7 @@ export type TaskStopReason = z.infer<typeof taskStopReasonSchema>;
  * integration turn arrive (lean audit 2026-10-15: 11-16 coordinator runs per
  * task were spent on these).
  */
-export const waitingTaskStopReasons = [
+const waitingTaskStopReasons = [
   "awaiting_proof",
   "origin_busy",
   "capacity",
@@ -98,27 +74,8 @@ export const waitingTaskStopReasons = [
   "paused_stop",
   "host_unavailable",
 ] as const satisfies readonly TaskStopReason[];
-export const isWaitingTaskStop = (reason: TaskStopReason): boolean =>
+const isWaitingTaskStop = (reason: TaskStopReason): boolean =>
   (waitingTaskStopReasons as readonly string[]).includes(reason);
-
-/**
- * Spec 067: mechanical waits that no external fact is guaranteed to clear on its own.
- * Once such a stop stays unresolved past its window (or holds an uncertain creation),
- * Nucleus launches the task's coordinator with the explicit commands available.
- */
-export const mechanicalStallStopReasons = [
-  "lifecycle",
-  "workspace_unavailable",
-  "pr_head_lag",
-  "validation",
-  "external_unavailable",
-  "origin_busy",
-] as const satisfies readonly TaskStopReason[];
-export const isMechanicalStallStop = (reason: TaskStopReason): boolean =>
-  (mechanicalStallStopReasons as readonly string[]).includes(reason);
-export const isUncertainCreationStop = (
-  stop: Pick<TaskStopRecord, "fact"> | null | undefined,
-): boolean => stop?.fact?.code === "creation_lookup" || stop?.fact?.code === "worker_lookup";
 
 /**
  * A read-only GitHub or git probe that failed for a reason that clears on its
@@ -128,7 +85,7 @@ export const isUncertainCreationStop = (
  * must *be* the probe failure: an escalation that quotes one (an uncertain
  * merge past its proof window) stays a real stop.
  */
-export function isTransientExternalFailure(detail: string): boolean {
+function isTransientExternalFailure(detail: string): boolean {
   if (/\s(?:-X|--method)\s*(?!GET\b)[A-Z]+\b|\bgh pr merge\b|\bgit push\b/.test(detail))
     return false;
   const readOnly =
@@ -151,7 +108,7 @@ export function isTransientExternalFailure(detail: string): boolean {
  * budget stop names `extend_budget` (nucleus#1153): the pause is answered by an
  * extension, and a stop that listed nothing left the task reading as stranded.
  */
-export const taskStopVerbs = [
+const taskStopVerbs = [
   "restart",
   "route",
   "move",
@@ -173,11 +130,11 @@ export const taskStopVerbsFor = (reason: TaskStopReason): TaskStopVerb[] =>
  * attention, not a quiet wait. The detail this prefix opens names the blocking
  * effects, and the owner's one exit is the observation-first `retry_effect`.
  */
-export const BLOCKED_EFFECT_ATTENTION_PREFIX = "An uncertain side effect blocks review";
-export const taskStopVerbSchema = z.enum(taskStopVerbs);
+const BLOCKED_EFFECT_ATTENTION_PREFIX = "An uncertain side effect blocks review";
+const taskStopVerbSchema = z.enum(taskStopVerbs);
 export type TaskStopVerb = z.infer<typeof taskStopVerbSchema>;
 
-export const taskDecisionFactSchema = z
+const taskDecisionFactSchema = z
   .object({
     code: z.enum([
       "integration_turn",
@@ -312,7 +269,7 @@ const decisionPatterns: ReadonlyArray<[TaskDecisionFact["code"], RegExp]> = [
 ];
 
 /** Decode old text at the persistence boundary and typed upstream diagnostics at their write. */
-export function taskDecisionFact(text: string): TaskDecisionFact | null {
+function taskDecisionFact(text: string): TaskDecisionFact | null {
   if (isSshAuthExhausted(text)) return { code: "ssh_auth" };
   for (const [code, pattern] of decisionPatterns) {
     const match = pattern.exec(text);
@@ -333,7 +290,7 @@ export function taskDecisionFact(text: string): TaskDecisionFact | null {
 }
 
 /** Durable current stop. A matching observation preserves `since`; clearing it starts no new episode. */
-export const taskStopRecordSchema = z
+const taskStopRecordSchema = z
   .object({
     reason: taskStopReasonSchema,
     detail: z.string().trim().min(1).max(4000),
@@ -511,14 +468,6 @@ export function recordedStopIsHeld(record: Pick<TaskStopRecord, "reason">): bool
   return record.reason === "held";
 }
 
-/**
- * Dispatch found no eligible profile for the task's next role. The recorded typed stop is the
- * fact every reader uses; the visible reason text is never parsed for it.
- */
-export const routeUnavailableStop = (task: {
-  resolution: { stop: { reason: string } | null };
-}): boolean => task.resolution.stop?.reason === "route_unavailable";
-
 /** A stop's suggested verbs follow its typed reason unless the caller names them; never its detail text. */
 export function taskStopRecord(
   reason: TaskStopReason,
@@ -545,38 +494,6 @@ export function taskStopRecord(
 }
 
 /** Spec 050: the stop or wait category `task.next` reports; the board badge reuses the same derivation. */
-export const taskStopKindSchema = z.enum([
-  "hold",
-  "incident",
-  "recovery",
-  "attention",
-  "wait",
-  "run",
-]);
+const taskStopKindSchema = z.enum(["hold", "incident", "recovery", "attention", "wait", "run"]);
 
 export type TaskStopKind = z.infer<typeof taskStopKindSchema>;
-
-/**
- * A stop that names this run as its subject: an uncertain-creation wait, or a
- * stalled-turn stop bound to it. Once the run is released the stop describes
- * history, so the release clears it (Spec 068 §5; bovine-accelerator#6863 kept
- * "Uncertain reviewer creation <old run>" after its replacement).
- */
-export function stopNamesRun(
-  task: {
-    resolution: {
-      stop: TaskStopRecord | null;
-      incident?: { runId?: string | null } | null;
-      stalledTurnStop?: { runId: string } | null;
-    };
-  },
-  runId: string,
-): boolean {
-  const stop = task.resolution.stop;
-  if (!stop) return false;
-  if (stop.fact?.subject === runId) return true;
-  return (
-    stop.reason === "run_stalled" &&
-    (task.resolution.incident?.runId === runId || task.resolution.stalledTurnStop?.runId === runId)
-  );
-}

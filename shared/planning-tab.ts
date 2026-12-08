@@ -173,7 +173,7 @@ export type RoadmapStep = {
   /** Spec 041: the open drain episode; its `since` is the flag's age. */
   drained: { since: string } | null;
 };
-export type RoadmapDone = {
+type RoadmapDone = {
   lane: string;
   title: string;
   note: string;

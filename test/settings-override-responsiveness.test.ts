@@ -118,7 +118,6 @@ test("Settings override removal stays locked across tab switches, distinguishes 
           {
             repository: { origin: "owner/demo", path: "/demo" },
             primary: true,
-            settings: null,
           },
         ],
         slots: {

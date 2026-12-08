@@ -45,10 +45,3 @@ export function repositoryLabel(
     );
   return clash ? mine : short;
 }
-
-/** Every record's label, with the whole set as the peer context that decides ambiguity. */
-export function repositoryLabels<T extends RepositoryLabelled>(
-  tasks: readonly T[],
-): Map<T, string> {
-  return new Map(tasks.map((task) => [task, repositoryLabel(task, tasks)]));
-}

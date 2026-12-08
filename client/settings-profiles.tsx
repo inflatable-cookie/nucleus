@@ -22,7 +22,6 @@ import {
   profileCapabilityLevels,
   type PoolEntry,
   type Profile,
-  type RepositorySettings,
   type UiQueueState,
 } from "../shared/board-contracts";
 import { type NucleusProfile } from "../shared/profiles";
@@ -77,7 +76,6 @@ export function ProfilesPanel({
   stateError?: unknown;
   usageReady?: boolean;
   usageError?: unknown;
-  repositories: RepositorySettings[];
   busy: boolean;
   savePool: (entry: PoolEntry, groupChanged?: boolean) => Promise<void>;
   savePoolList: (entries: PoolEntry[]) => Promise<boolean>;

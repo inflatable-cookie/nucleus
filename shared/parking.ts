@@ -3,7 +3,7 @@
  * recheck is a calendar day, read in the operator's local time: the default is two weeks out, and a
  * chosen day is checked at 09:00 local, so the stored instant and the day shown agree everywhere.
  */
-export const PARK_DEFAULT_DAYS = 14;
+const PARK_DEFAULT_DAYS = 14;
 const RECHECK_HOUR = 9;
 const DAY_MS = 86_400_000;
 
@@ -36,11 +36,4 @@ export function recheckDateLabel(iso: string): string {
     month: "short",
     year: "numeric",
   });
-}
-
-/** The parked status's detail: "check again 6 Dec 2026", or a plain note when the park has no date. */
-export function parkedCheckLabel(revisitAt: string | null): string {
-  return revisitAt
-    ? `${Date.parse(revisitAt) <= Date.now() ? "revisit due" : "check again"} ${recheckDateLabel(revisitAt)}`
-    : "no recheck date set";
 }

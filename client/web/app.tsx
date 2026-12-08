@@ -174,7 +174,6 @@ export function WebApp() {
               "leads",
               "decisions",
               "profiles",
-              "repositories",
               "project-settings",
               "capacity-state",
               "hosts",

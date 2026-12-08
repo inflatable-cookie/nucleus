@@ -18,7 +18,7 @@ export { leadBoard } from "./rpc/leads";
 export { planGet, planSet, plans } from "./rpc/plans";
 export { projectManage, projectManagementPreview, projectMerge } from "./rpc/project-management";
 export { projectSettings } from "./rpc/project-settings";
-export { projectGet, projectSetPlanner, projectUpsert, repositories } from "./rpc/projects";
+export { projectGet, projectSetPlanner, projectUpsert } from "./rpc/projects";
 export type { ProfileCompatibilityHost, ProfileCompatibilityRow } from "./rpc/settings";
 export {
   availabilityControl,
@@ -66,7 +66,6 @@ export type {
   ProjectTestTemp,
   ProjectTombstone,
   ProjectUpsertInput,
-  RepositorySettings,
 } from "./schema/projects";
 export { projectSchema } from "./schema/projects";
 export type { ProfileWeight, UsageLevel } from "./schema/settings/capability";
@@ -84,12 +83,5 @@ export type {
 export { MAX_GLOBAL_SLOTS } from "./schema/settings/capacity";
 export type { PoolEntry, Profile } from "./schema/settings/pool";
 export { poolSchema, profileSchema } from "./schema/settings/pool";
-export type {
-  AssignmentRole,
-  PlanningRevisions,
-  UiBoard,
-  UiQueueState,
-  UnchangedBoard,
-} from "./schema/state";
-export { isUnchangedBoard } from "./schema/state";
+export type { AssignmentRole, UiBoard, UiQueueState } from "./schema/state";
 export { taskNumberLabel } from "./task-state";

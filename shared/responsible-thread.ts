@@ -14,5 +14,3 @@ export const RESPONSIBLE_THREAD_REASONS = [
   "registered-agent",
   "repository-worker",
 ] as const;
-
-export type ResponsibleThreadReason = (typeof RESPONSIBLE_THREAD_REASONS)[number];

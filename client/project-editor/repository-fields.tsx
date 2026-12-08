@@ -2,7 +2,6 @@ import React from "react";
 import { Text, View } from "react-native";
 import { FieldCaption, type Colors } from "../controls";
 import { space, type } from "../design";
-import type { RepositorySettings } from "../../shared/board-contracts";
 
 /**
  * The operator's per-repository settings on the Rust engine: the base branch is the
@@ -12,11 +11,11 @@ import type { RepositorySettings } from "../../shared/board-contracts";
 export function RepositoryFields({
   c,
   label,
-  settings,
+  base,
 }: {
   c: Colors;
   label: string;
-  settings: RepositorySettings | null;
+  base: string | null | undefined;
 }) {
   return (
     <View style={{ gap: space.sm }}>
@@ -26,7 +25,7 @@ export function RepositoryFields({
           accessibilityLabel={`Base branch for ${label}`}
           style={{ color: c.foreground, fontSize: type.body.fontSize }}
         >
-          {settings?.base ?? "Unresolved"}
+          {base?.trim() || "Unresolved"}
         </Text>
       </View>
     </View>

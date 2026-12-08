@@ -15,7 +15,7 @@ export const planEntrySchema = z
   .strict();
 
 /** A plan entry whose lane is now done or abandoned, as read from the plan's history (Spec 041 Done band). */
-export const planDoneEntrySchema = planEntrySchema
+const planDoneEntrySchema = planEntrySchema
   .extend({ status: z.enum(["done", "abandoned"]), closedAt: z.string().nullable() })
   .strict();
 

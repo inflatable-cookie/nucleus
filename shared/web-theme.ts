@@ -28,7 +28,7 @@ const boardPaletteSchema = z.object({
 });
 export type BoardPalette = z.infer<typeof boardPaletteSchema>;
 
-export const boardThemeSnapshotSchema = z.object({
+const boardThemeSnapshotSchema = z.object({
   appearance: z.enum(["system", "light", "dark"]),
   themeId: z.string().max(64).nullable(),
   light: boardPaletteSchema.optional(),

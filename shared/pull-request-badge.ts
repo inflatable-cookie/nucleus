@@ -11,12 +11,12 @@
  * over task attention, then attention makes an open PR a warning, and an unknown
  * state is muted.
  */
-export type PullRequestState = "OPEN" | "CLOSED" | "MERGED";
+type PullRequestState = "OPEN" | "CLOSED" | "MERGED";
 
 /** The four theme roles plus muted, exactly as `client/board/badges.tsx` renders them. */
-export type PullRequestTone = "success" | "accent" | "danger" | "warning" | "muted";
+type PullRequestTone = "success" | "accent" | "danger" | "warning" | "muted";
 
-export type PullRequestIcon = "GitPullRequest" | "GitMerge" | "GitPullRequestClosed";
+type PullRequestIcon = "GitPullRequest" | "GitMerge" | "GitPullRequestClosed";
 
 export interface PullRequestBadgeFacts {
   /** The PR state the surface observed; null while it is unknown. */

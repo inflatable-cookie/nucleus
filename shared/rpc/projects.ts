@@ -4,16 +4,9 @@ import {
   projectSchema,
   projectSetPlannerInputSchema,
   projectUpsertInputSchema,
-  repositorySettingsSchema,
 } from "../schema/projects";
 import { z } from "zod";
 import { responsibleThreadViewSchema } from "../schema/project-settings";
-
-export const repositories = defineRpc({
-  name: "repositories",
-  input: z.object({}).strict(),
-  output: z.array(repositorySettingsSchema),
-});
 
 export const projectUpsert = defineRpc({
   name: "project.upsert",

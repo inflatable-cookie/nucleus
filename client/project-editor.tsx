@@ -342,8 +342,8 @@ function OpenedProject({
     });
   };
   const single = members.length === 1;
-  const settingsFor = (repo: ProjectRepository) =>
-    entry.repositories.find((item) => identityOf(item.repository) === identityOf(repo))?.settings ??
+  const baseFor = (repo: ProjectRepository) =>
+    entry.repositories.find((item) => identityOf(item.repository) === identityOf(repo))?.base ??
     null;
 
   return (
@@ -515,7 +515,7 @@ function OpenedProject({
               primary={index === 0}
               single={single}
               open={open}
-              settings={settingsFor(repo)}
+              base={baseFor(repo)}
               onToggle={() => setOpenRepo(open ? null : id)}
             />
           );

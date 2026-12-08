@@ -1,5 +1,6 @@
 import { laneViewSchema } from "../../shared/schema/lanes";
-import type { LaneUpsertInput, LaneView } from "../../shared/schema/lanes";
+import type { LaneView } from "../../shared/schema/lanes";
+type LaneUpsertInput = Pick<LaneView, "key" | "title" | "aim" | "repositories">;
 import { leadBoard } from "../../shared/rpc/leads";
 import { planGet, plans } from "../../shared/rpc/plans";
 import { uiSnapshot } from "../../shared/rpc/state";
@@ -302,13 +303,11 @@ export function planningFixture() {
         return uiSnapshot.output.parse({
           revision: 1,
           connected: true,
-          hostId: "host",
           paused: false,
           error: "",
           quiet: true,
           activeWorkers: 0,
           unsettled: 0,
-          globalLimit: 32,
           projectLimit: 5,
           profiles: [],
           pool: [],

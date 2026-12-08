@@ -36,16 +36,9 @@ export const laneRunwaySchema = z
   .passthrough();
 export type LaneRunway = z.infer<typeof laneRunwaySchema>;
 
-/** The denormalised title and aim of one attached lane, in membership order, for prompts and detail. */
-export const laneContextSchema = z
-  .object({ key: laneKeySchema, title: z.string(), aim: z.string() })
-  .strict();
+const laneStatusSchema = z.enum(["active", "paused", "done", "abandoned"]);
 
-export type LaneContext = z.infer<typeof laneContextSchema>;
-
-export const laneStatusSchema = z.enum(["active", "paused", "done", "abandoned"]);
-
-export const laneRepositorySchema = z
+const laneRepositorySchema = z
   .object({
     origin: z
       .string()
@@ -72,18 +65,14 @@ export const laneDrainSchema = z
   })
   .strict();
 
-export type LaneDrain = z.infer<typeof laneDrainSchema>;
-
 /** Spec 041: the recorded answer that ended a lane's drain episode. */
-export const laneKeepSchema = z
+const laneKeepSchema = z
   .object({
     reason: z.string().trim().min(1).max(4000),
     at: z.string(),
     by: z.string().min(1).max(240),
   })
   .strict();
-
-export type LaneKeep = z.infer<typeof laneKeepSchema>;
 
 export const laneSchema = z
   .object({
@@ -108,9 +97,7 @@ export const laneSchema = z
   })
   .strict();
 
-export type Lane = z.infer<typeof laneSchema>;
-
-export const laneOutcomeSummarySchema = z
+const laneOutcomeSummarySchema = z
   .object({
     taskId: z.string().min(1),
     title: z.string(),
@@ -136,23 +123,6 @@ export const laneViewSchema = laneSchema
 
 export type LaneView = z.infer<typeof laneViewSchema>;
 
-export const laneUpsertInputSchema = z
-  .object({
-    key: laneKeySchema,
-    title: z.string().trim().min(1).max(200),
-    aim: z.string().trim().min(1),
-    repositories: z
-      .array(laneRepositorySchema)
-      .min(1)
-      .refine(
-        (repos) => new Set(repos.map((repo) => repo.origin)).size === repos.length,
-        "Duplicate repository origin",
-      ),
-  })
-  .strict();
-
-export type LaneUpsertInput = z.infer<typeof laneUpsertInputSchema>;
-
 export const laneAddressSchema = z
   .object({
     project: z.string().min(1),
@@ -164,27 +134,6 @@ export const laneStatusInputSchema = laneAddressSchema
   .extend({
     status: laneStatusSchema,
     note: z.string().optional(),
-  })
-  .strict();
-
-export const lanesQuerySchema = z
-  .object({
-    status: laneStatusSchema.optional(),
-    repository: z.string().min(1).max(1024).optional(),
-  })
-  .strict();
-
-/** Spec 022: a project's closeout override for a repository with no manifest. */
-export const projectCloseoutSchema = z.enum(["queue", "agent"]);
-
-export type ProjectCloseout = z.infer<typeof projectCloseoutSchema>;
-
-/** Spec 041: keep answers a lane's drain prompt; the required reason ends the episode. */
-export const laneKeepInputSchema = z
-  .object({
-    key: laneKeySchema,
-    reason: z.string().trim().min(1).max(4000),
-    author: z.string().trim().min(1).max(240).default("operator"),
   })
   .strict();
 

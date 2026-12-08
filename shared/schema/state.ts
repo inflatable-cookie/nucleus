@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { projectSchema } from "./projects";
 import { projectActivitySchema } from "../project-activity";
-import { capacityStateFields, projectDispatchLimitOverridesSchema } from "./settings/capacity";
+import { projectDispatchLimitOverridesSchema } from "./settings/capacity";
 import { poolSchema, profileSchema } from "./settings/pool";
 import { usageViewSchema } from "./settings/usage";
 import { backupHealthSchema } from "./backup";
@@ -32,21 +32,15 @@ const roleAssignmentUsageSchema = z.object({
 
 const stateSchema = z.object({
   canEditSettings: z.boolean().optional(),
-  prStates: z.record(z.string(), z.enum(["OPEN", "CLOSED", "MERGED"])).default({}),
   connected: z.boolean(),
-  hostId: z.string(),
   paused: z.boolean(),
   dispatchHeld: z.boolean().default(false),
-  drained: z.boolean().default(false),
   error: z.string(),
   quiet: z.boolean(),
   activeWorkers: z.number(),
   unsettled: z.number(),
-  /** Queue #650: live threads the operator stopped while paused and still waiting to resume, and threads resumed since the last stop action. */
+  /** Queue #650: live threads the operator stopped while paused and still waiting to resume. */
   stoppedThreads: z.number().int().nonnegative().default(0),
-  resumedThreads: z.number().int().nonnegative().default(0),
-  occupiedSlots: z.number().int().nonnegative().optional(),
-  globalLimit: z.number(),
   projectLimit: z.number(),
   usage: usageViewSchema.default({
     level: "normal",
@@ -72,7 +66,6 @@ const stateSchema = z.object({
         .strict(),
     )
     .default([]),
-  ...capacityStateFields,
   // Spec 028: snapshot health rides the board, so the stale warning on a Settings tab
   // is not a `backup.list` poll of its own.
   backup: backupHealthSchema.default({
@@ -118,41 +111,9 @@ export const uiStateSchema = stateSchema.extend({
 export type UiQueueState = z.infer<typeof uiStateSchema>;
 
 /**
- * Bounded unchanged-board acknowledgement (Contract 007): when the caller sends
- * its last observed store revision and nothing changed, the service answers
- * with global counters only instead of another complete projection.
- */
-const boardAckSchema = z
-  .object({
-    unchanged: z.literal(true),
-    revision: z.number().int().nonnegative(),
-    connected: z.boolean(),
-    paused: z.boolean(),
-    dispatchHeld: z.boolean().default(false),
-    drained: z.boolean().default(false),
-    quiet: z.boolean(),
-    activeWorkers: z.number(),
-    unsettled: z.number(),
-    error: z.string(),
-    occupiedSlots: z.number().int().nonnegative().optional(),
-    stoppedThreads: z.number().int().nonnegative(),
-    resumedThreads: z.number().int().nonnegative(),
-  })
-  .strict();
-
-export type UnchangedBoard = z.infer<typeof boardAckSchema>;
-
-/** The bounded acknowledgement, told apart from a full projection by its `unchanged` mark. */
-export function isUnchangedBoard(value: unknown): value is UnchangedBoard {
-  return (
-    typeof value === "object" && value !== null && "unchanged" in value && value.unchanged === true
-  );
-}
-
-/**
  * Per-domain read keys for the board's planning lists (task 1030). Each moves only when its
  * own records are written, and every such write also advances the board revision, so a full
- * projection always carries the current values and the bounded acknowledgement needs none.
+ * projection always carries the current values.
  */
 const planningRevisionsSchema = z
   .object({
@@ -161,15 +122,11 @@ const planningRevisionsSchema = z
     plans: z.number().int().nonnegative(),
   })
   .strict();
-export type PlanningRevisions = z.infer<typeof planningRevisionsSchema>;
-/** The native board reads this: a full compact projection (with revision) or a bounded acknowledgement. */
-export const uiBoardSchema = z.union([
-  uiStateSchema.extend({
-    revision: z.number().int().nonnegative(),
-    planning: planningRevisionsSchema.optional(),
-  }),
-  boardAckSchema,
-]);
+/** The native board reads this revisioned projection. */
+export const uiBoardSchema = uiStateSchema.extend({
+  revision: z.number().int().nonnegative(),
+  planning: planningRevisionsSchema.optional(),
+});
 
 export type UiBoard = z.infer<typeof uiBoardSchema>;
 

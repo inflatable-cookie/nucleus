@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { hostKindSchema, DEFAULT_HOST_KIND } from "../../host-kind";
+import { hostKindSchema } from "../../host-kind";
 
 /**
  * The dispatch and timing limits: one bound and one default per field, read here
@@ -128,22 +128,6 @@ export const capacityAuthorityValuesSchema = legacyCapacitySchema.extend({
 });
 
 export type CapacityAuthorityValues = z.infer<typeof capacityAuthorityValuesSchema>;
-
-/**
- * The capacity fields the board state carries, with the default an absent stored
- * setting reads as. The state schema spreads this group instead of restating the
- * bounds, so a limit has one answer wherever it is read.
- */
-export const capacityStateFields = {
-  hostCallLimit: capacityValue("hostCallLimit").default(capacityBounds.hostCallLimit.fallback),
-  threadRetentionDays: capacityValue("threadRetentionDays").default(
-    capacityBounds.threadRetentionDays.fallback,
-  ),
-  threadRetentionIntervalHours: capacityValue("threadRetentionIntervalHours").default(
-    capacityBounds.threadRetentionIntervalHours.fallback,
-  ),
-  operatorDefaultHostKind: hostKindSchema.nullable().default(DEFAULT_HOST_KIND),
-};
 
 /**
  * `queue.capacity-state` is the operator's read of the Settings-only boundary: the

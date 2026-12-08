@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { projectRepositorySchema, projectSchema, repositorySettingsSchema } from "./projects";
+import { projectRepositorySchema, projectSchema } from "./projects";
 import { projectAgentViewSchema } from "./project-agents";
 import { RESPONSIBLE_THREAD_REASONS } from "../responsible-thread";
 
@@ -8,35 +8,18 @@ import { RESPONSIBLE_THREAD_REASONS } from "../responsible-thread";
  * `project.upsert`, `project.set-planner`, `queue.project-dispatch-limit` and
  * `repository.set`. In-flight is always twice the slots (Tom, 2026-11-08).
  */
-export const projectQaStateSchema = z.enum([
-  "queued",
-  "running",
-  "passed",
-  "failed",
-  "hold",
-  "timed_out",
-  "cancelled",
-  "lost",
-]);
-
-export type ProjectQaState = z.infer<typeof projectQaStateSchema>;
-
-export const projectSettingsProblemSchema = z.union([
+const projectSettingsProblemSchema = z.union([
   z.enum(["Planner thread is gone", "No planner", "Planner ticket pending"]),
   z.string().startsWith("Planner unroutable: "),
 ]);
 
-export type ProjectSettingsProblem = z.infer<typeof projectSettingsProblemSchema>;
-
-export const projectSettingsRepositorySchema = z
+const projectSettingsRepositorySchema = z
   .object({
     repository: projectRepositorySchema,
     primary: z.boolean(),
-    settings: repositorySettingsSchema.nullable(),
+    base: z.string().optional(),
   })
   .strict();
-
-export type ProjectSettingsRepository = z.infer<typeof projectSettingsRepositorySchema>;
 
 const responsibleThreadFieldsSchema = {
   agentId: z.string(),
@@ -46,7 +29,7 @@ const responsibleThreadFieldsSchema = {
   reasons: z.array(z.enum(RESPONSIBLE_THREAD_REASONS)),
 };
 
-export const responsibleObservationViewSchema = z
+const responsibleObservationViewSchema = z
   .object({
     /** routable; unverified (slow, failed or inconclusive read, kept in rank); unroutable (a different thread). */
     state: z.enum(["routable", "unverified", "unroutable"]),
@@ -71,7 +54,7 @@ export const responsibleThreadViewSchema = z
   })
   .strict();
 
-export const projectArchiveAuditSchema = z
+const projectArchiveAuditSchema = z
   .object({
     actor: z.string().min(1),
     actorLabel: z.string().min(1).optional(),
@@ -82,7 +65,7 @@ export const projectArchiveAuditSchema = z
 
 export type ProjectArchiveAudit = z.infer<typeof projectArchiveAuditSchema>;
 
-export const projectSettingsRowSchema = z
+const projectSettingsRowSchema = z
   .object({
     project: projectSchema,
     repositories: z.array(projectSettingsRepositorySchema),

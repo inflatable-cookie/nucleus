@@ -54,7 +54,6 @@ const settingsRowOf = (p: Project): ProjectSettingsRow => ({
   repositories: p.repositories.map((repository, index) => ({
     repository,
     primary: index === 0,
-    settings: null,
   })),
   slots: { value: 4, override: null },
   plannerLive: null,

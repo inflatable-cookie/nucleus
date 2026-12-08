@@ -1,10 +1,6 @@
 import { z } from "zod";
-import { laneKeyListSchema, laneKeySchema } from "./lane-keys";
-import {
-  REPOSITORY_IDENTITY_SHAPE,
-  papercutRepositorySchema,
-  repositoryIdentityInputSchema,
-} from "./repository-identity";
+import { laneKeyListSchema } from "./lane-keys";
+import { papercutRepositorySchema } from "./repository-identity";
 import {
   briefDigestSchema,
   draftApprovalSchema,
@@ -13,27 +9,24 @@ import {
 } from "./briefs";
 import { leadParkSchema, leadRecheckSchema } from "./parking";
 
-/** Paseo agent and workspace titles accept at most 200 characters. */
-const MAX_TITLE_LENGTH = 200;
-
 /** Spec 026: a triage lead body is long-form Markdown, up to 1 MB. */
-export const LEAD_BODY_MAX = 1_000_000;
+const LEAD_BODY_MAX = 1_000_000;
 
-export const leadStateSchema = z.enum(["open", "promoted", "dropped", "closed"]);
+const leadStateSchema = z.enum(["open", "promoted", "dropped", "closed"]);
 
-export const leadTagSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
+const leadTagSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
 
 /** Spec 026: tags Queue owns, with their display names. They list ahead of free-form tags. */
 export const RESERVED_LEAD_TAGS: Readonly<Record<string, string>> = {
   papercut: "Papercut",
 };
 
-export const leadTagsSchema = z
+const leadTagsSchema = z
   .array(leadTagSchema)
   .max(32)
   .refine((tags) => new Set(tags).size === tags.length, "Duplicate tag");
 
-export const leadClosureSchema = z
+const leadClosureSchema = z
   .object({
     reason: z.enum(["completed", "deprecated"]),
     note: z.string().nullable(),
@@ -41,7 +34,7 @@ export const leadClosureSchema = z
   })
   .strict();
 
-export const leadPapercutSchema = z
+const leadPapercutSchema = z
   .object({
     area: z.string().nullable(),
     happened: z.string(),
@@ -55,7 +48,7 @@ export const leadPapercutSchema = z
   })
   .strict();
 
-export const leadTargetSchema = z
+const leadTargetSchema = z
   .object({
     kind: z.enum(["draft", "task", "question", "knowledge"]),
     repository: z.string().nullable(),
@@ -65,7 +58,7 @@ export const leadTargetSchema = z
   .strict();
 
 /** Durable planning audit for one reopen of a dropped lead: the actor, time and reason, plus the prior drop's disposition kept after its current-state fields clear. */
-export const leadReopenSchema = z
+const leadReopenSchema = z
   .object({
     reason: z.string().min(1),
     by: z.string().min(1),
@@ -74,12 +67,7 @@ export const leadReopenSchema = z
   })
   .strict();
 
-export type LeadReopen = z.infer<typeof leadReopenSchema>;
-
-export { leadParkSchema, leadRecheckSchema } from "./parking";
-export type { LeadPark, LeadRecheck } from "./parking";
-
-export const leadSchema = z
+const leadSchema = z
   .object({
     id: z.string(),
     title: z.string().trim().min(1).max(400),
@@ -125,7 +113,7 @@ export const leadSchema = z
 
 export type Lead = z.infer<typeof leadSchema>;
 
-export const leadVersionSchema = z
+const leadVersionSchema = z
   .object({
     version: z.number().int().positive(),
     title: z.string(),
@@ -138,11 +126,9 @@ export const leadVersionSchema = z
   })
   .strict();
 
-export type LeadVersion = z.infer<typeof leadVersionSchema>;
+const leadVersionMetadataSchema = leadVersionSchema.omit({ body: true });
 
-export const leadVersionMetadataSchema = leadVersionSchema.omit({ body: true });
-
-export const leadHistoryVersionSchema = z.union([leadVersionSchema, leadVersionMetadataSchema]);
+const leadHistoryVersionSchema = z.union([leadVersionSchema, leadVersionMetadataSchema]);
 
 export const leadActionsSchema = z
   .object({
@@ -156,7 +142,7 @@ export const leadActionsSchema = z
   })
   .strict();
 
-export const leadDetailSchema = leadSchema
+const leadDetailSchema = leadSchema
   .extend({
     actions: leadActionsSchema,
     versions: z.array(leadHistoryVersionSchema),
@@ -166,63 +152,6 @@ export const leadDetailSchema = leadSchema
   .strict();
 
 export type LeadDetail = z.infer<typeof leadDetailSchema>;
-
-export const leadRepositoriesInputSchema = z.union(
-  [
-    z.array(repositoryIdentityInputSchema).min(1).max(32),
-    repositoryIdentityInputSchema.transform((repo) => [repo]),
-  ],
-  { error: `expected ${REPOSITORY_IDENTITY_SHAPE} or an array of those` },
-);
-
-export const leadTitleInputSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(MAX_TITLE_LENGTH, "Lead title must be 200 characters or fewer");
-
-export const leadListInputSchema = z
-  .object({
-    repository: z.string().optional(),
-    lane: laneKeySchema.optional(),
-    state: leadStateSchema.default("open"),
-    pageSize: z.number().int().min(1).max(8).optional(),
-    before: z
-      .object({ createdAt: z.string(), id: z.string().min(1) })
-      .strict()
-      .optional(),
-  })
-  .strict()
-  .refine(
-    (input) => !input.before || input.pageSize !== undefined,
-    "A lead cursor requires pageSize",
-  );
-
-export type LeadListInput = z.infer<typeof leadListInputSchema>;
-
-export const leadPageSchema = z
-  .object({
-    items: z.array(leadSchema).max(8),
-    next: z
-      .object({ createdAt: z.string(), id: z.string().min(1) })
-      .strict()
-      .nullable(),
-  })
-  .strict();
-
-export type LeadPage = z.infer<typeof leadPageSchema>;
-
-const leadImportLocationSchema = z
-  .object({ file: z.string(), line: z.number().int().positive() })
-  .strict();
-
-export const leadImportReportSchema = z
-  .object({
-    imported: z.array(leadImportLocationSchema),
-    duplicate: z.array(leadImportLocationSchema),
-    unparsed: z.array(leadImportLocationSchema.extend({ text: z.string() }).strict()),
-  })
-  .strict();
 
 /** The lead facts list surfaces read without bodies: board cards, selector counts, roadmap counts and lane leads. Full Lead and the narrow board read both satisfy it. */
 export type LeadListFacts = Pick<Lead, "id" | "title" | "state" | "lanes" | "repositories"> & {

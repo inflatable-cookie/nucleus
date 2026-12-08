@@ -98,23 +98,8 @@ export const nucleusProfileUpdateSchema = z
   );
 export type NucleusProfileUpdate = z.infer<typeof nucleusProfileUpdateSchema>;
 
-/** What the one-time import copied, and that it ran. */
-export const profileImportRecordSchema = z
-  .object({
-    at: z.string(),
-    /** Where the copied list came from: the host's own profile list. */
-    source: z.string().min(1),
-    imported: z.number().int().nonnegative(),
-    /** Records already present under the same id, which the import never overwrote. */
-    kept: z.number().int().nonnegative(),
-    /** Host entries the schema refused to store; they stay out rather than half-copied. */
-    skipped: z.number().int().nonnegative().default(0),
-  })
-  .strict();
-export type ProfileImportRecord = z.infer<typeof profileImportRecordSchema>;
-
 /** The provider of a host catalog with this host key, or null. */
-export function hostProviderFor(key: string, catalog: HostCatalog): HostProvider | null {
+function hostProviderFor(key: string, catalog: HostCatalog): HostProvider | null {
   return catalog.providers.find((candidate) => candidate.key === key) ?? null;
 }
 
@@ -292,7 +277,7 @@ export function routingProfiles(
   });
 }
 
-export type CompatibilityStatus = "works" | "unavailable";
+type CompatibilityStatus = "works" | "unavailable";
 
 /** One profile on one host: whether it can run there, why not, and what it launches with. */
 export interface ProfileCompatibility extends ProfileAvailability {

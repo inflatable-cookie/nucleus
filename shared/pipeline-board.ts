@@ -5,7 +5,7 @@ import { effectiveSelection } from "./project-scope";
 import { taskAttention, type AttentionFence } from "./task-attention";
 import type { HoldKind, TaskPhase } from "./task-state";
 
-export type PipelineTask = {
+type PipelineTask = {
   id: string;
   phase: TaskPhase;
   repoPath: string;
@@ -124,7 +124,7 @@ export function triageStatus(lead: BoardLead): TriageStatus {
  * other leads awaiting approval, then approved leads waiting on promotion, then papercuts.
  * The sort is stable, so the board's newest-first order holds within a rank.
  */
-export function triageRank(lead: BoardLead): number {
+function triageRank(lead: BoardLead): number {
   if (triageKind(lead) === "papercut") return 3;
   if (lead.approved) return 2;
   return lead.check?.ok ? 0 : 1;

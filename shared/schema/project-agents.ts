@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { projectAgentNameSchema, projectSchema } from "./projects";
+import { projectAgentNameSchema } from "./projects";
 
 /**
  * Task 1110: a project's named agents are its non-task threads — planners,
@@ -10,9 +10,7 @@ import { projectAgentNameSchema, projectSchema } from "./projects";
  * Live state is `running`, `idle`, `archived`, `gone` or `unknown`. A host that
  * cannot be read, or a thread it cannot describe, is `unknown` — never `gone`.
  */
-export const projectAgentStateSchema = z.enum(["running", "idle", "archived", "gone", "unknown"]);
-
-export type ProjectAgentState = z.infer<typeof projectAgentStateSchema>;
+const projectAgentStateSchema = z.enum(["running", "idle", "archived", "gone", "unknown"]);
 
 export const projectAgentViewSchema = z
   .object({
@@ -27,10 +25,3 @@ export const projectAgentViewSchema = z
     fallback: z.boolean(),
   })
   .strict();
-
-export type ProjectAgentView = z.infer<typeof projectAgentViewSchema>;
-
-export const projectAgentsQuerySchema = z.object({ project: projectSchema.shape.key }).strict();
-
-/** The name a fallback planner is registered under when `project.set-planner` gains a thread. */
-export const DEFAULT_PLANNER_AGENT_NAME = "planner";
